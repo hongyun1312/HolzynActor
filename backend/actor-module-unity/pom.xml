@@ -1,0 +1,91 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.holzyn</groupId>
+        <artifactId>holzyn-actor-parent</artifactId>
+        <version>1.1.4-beta.1</version>
+    </parent>
+
+    <artifactId>actor-module-unity</artifactId>
+    <name>actor-module-unity</name>
+    <description>Unity 插件：协议桥、WebSocket 通道</description>
+
+    <!--
+      依赖铁律（设计文档 §4.3 / §4.7）：
+        · 只允许依赖 actor-shared + 第三方库；
+        · 不依赖任何 actor-module-*（sandbox / world / agent 的事实一律走 shared.port）；
+        · 不依赖 actor-runtime / actor-legacy（反向：legacy 允许依赖本构件，R7 消失）。
+
+      B3 起本构件装真代码：Unity 通道（协议编解码、会话注册表、坐标换算、WS 配置）。
+      与 legacy 之间的全部接缝就是 com.holzyn.actor.transition.unity 下的适配器，
+      R7 删除 legacy 时那些适配器由各领域自己的端口实现替代。
+    -->
+
+    <dependencies>
+        <dependency>
+            <groupId>com.holzyn</groupId>
+            <artifactId>actor-shared</artifactId>
+        </dependency>
+
+        <!-- 插件装配面：@Component / @Configuration / @ConfigurationProperties / @Value -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-autoconfigure</artifactId>
+        </dependency>
+        <!-- @PreDestroy / @PostConstruct（jakarta.annotation） -->
+        <dependency>
+            <groupId>jakarta.annotation</groupId>
+            <artifactId>jakarta.annotation-api</artifactId>
+        </dependency>
+
+        <!-- REST 桥（/unity 端点）与 WebSocket 通道 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-webmvc</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-websocket</artifactId>
+        </dependency>
+
+        <!-- Jackson 3（tools.jackson）：信封编解码 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-json</artifactId>
+        </dependency>
+
+        <!-- 事务注解（@Transactional）：外部时钟上报的「刷倍率 + 推进」必须同一事务 -->
+        <dependency>
+            <groupId>org.springframework</groupId>
+            <artifactId>spring-tx</artifactId>
+        </dependency>
+
+        <!-- 日志：SLF4J 门面（实现由 app 的 logback 提供） -->
+        <dependency>
+            <groupId>org.slf4j</groupId>
+            <artifactId>slf4j-api</artifactId>
+        </dependency>
+
+        <!-- Lombok：@Slf4j / @RequiredArgsConstructor / @Data（编译期生效） -->
+        <dependency>
+            <groupId>org.projectlombok</groupId>
+            <artifactId>lombok</artifactId>
+            <optional>true</optional>
+        </dependency>
+
+        <!-- 测试：JUnit 5 + Mockito + Spring 测试工具（ReflectionTestUtils） -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-webmvc-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.mockito</groupId>
+            <artifactId>mockito-core</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+</project>

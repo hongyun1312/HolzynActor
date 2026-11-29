@@ -17,21 +17,32 @@
  */
 
 // 世界沙盘 API（S1：读接口 + 上次项目记录；S2：SSE 实时流 + 干预）
-import http, { AI_TIMEOUT } from './http'
+// 传输层=R6-A3 生成客户端：path 前缀/解包/错误语义统一由 client.js 承担，本文件只做参数收口；
+// 沙盘 SSE 地址构建函数列入例外清单（只把前缀换成 /api/v1）。
+import { configuration, unwrap } from './client'
+import { LocalAccountApi } from './generated/api/local-account-api'
+import { NpcStateApi } from './generated/api/npc-state-api'
+import { SandboxApi } from './generated/api/sandbox-api'
+import { AI_TIMEOUT } from './http'
+
+const sandboxApi = new SandboxApi(configuration)
+const localAccountApi = new LocalAccountApi(configuration)
+const npcStateApi = new NpcStateApi(configuration)
 
 /**
  * 沙盘总览：场景（含主场景）+ 全部 NPC 沙盘状态（读取前后端惰性初始化状态行）。
  *
  * @param {number|string} projectId 项目 ID
  */
-export const fetchSandboxOverview = (projectId) => http.get(`/api/worlds/${projectId}/sandbox/overview`)
+export const fetchSandboxOverview = (projectId) => unwrap(sandboxApi.sandboxOverview(projectId))
 
 /**
  * 记录「上次所在项目」（应用启动直达上次项目；只写不清，返回画廊不清空）。
  *
  * @param {number|string} projectId 项目 ID
  */
-export const setLastProject = (projectId) => http.post('/api/local-account/last-project', { projectId: Number(projectId) })
+export const setLastProject = (projectId) =>
+  unwrap(localAccountApi.localaccountSetLastProject({ projectId: Number(projectId) }))
 
 // ==================== S2：SSE 实时流（订阅型长连接，10 事件契约） ====================
 
@@ -41,7 +52,8 @@ export const setLastProject = (projectId) => http.post('/api/local-account/last-
  *
  * @param {number|string} projectId 项目 ID
  */
-export const sandboxStreamUrl = (projectId) => `/api/worlds/${projectId}/sandbox/stream`
+// 例外：原生 EventSource 不接受 axios 配置，保留手写 URL（只改用版本化前缀）。
+export const sandboxStreamUrl = (projectId) => `/api/v1/worlds/${projectId}/sandbox/stream`
 
 // ==================== S2：干预（统一委托后端既有能力） ====================
 
@@ -53,7 +65,7 @@ export const sandboxStreamUrl = (projectId) => `/api/worlds/${projectId}/sandbox
  * @param {{npcRef: string, content: string}} data 插话请求
  */
 export const sandboxInterveneTalk = (projectId, data) =>
-  http.post(`/api/worlds/${projectId}/sandbox/intervene/talk`, data, { timeout: AI_TIMEOUT })
+  unwrap(sandboxApi.sandboxInterveneTalk(projectId, data, { timeout: AI_TIMEOUT }))
 
 /**
  * 干预-触发行动：手动触发特殊角色一轮思考决策 + 行动（AI 不可用时程序化兜底；人群不支持）。
@@ -63,7 +75,7 @@ export const sandboxInterveneTalk = (projectId, data) =>
  * @param {{npcRef: string, reason?: string}} data 触发请求（npcRef 统一身份引用，形如 npc:{id}）
  */
 export const sandboxInterveneAction = (projectId, data) =>
-  http.post(`/api/worlds/${projectId}/sandbox/intervene/action`, data, { timeout: AI_TIMEOUT })
+  unwrap(sandboxApi.sandboxInterveneAction(projectId, data, { timeout: AI_TIMEOUT }))
 
 /**
  * 干预-手动事件：向世界注入一条事件（持久化 + 事件总线广播，沙盘经 scene:event 实时可视化）。
@@ -74,8 +86,7 @@ export const sandboxInterveneAction = (projectId, data) =>
  *
  * @returns {Promise<object>} 新增事件视图（同时间线接口）
  */
-export const sandboxInterveneEvent = (projectId, data) =>
-  http.post(`/api/worlds/${projectId}/sandbox/intervene/event`, data)
+export const sandboxInterveneEvent = (projectId, data) => unwrap(sandboxApi.sandboxInterveneEvent(projectId, data))
 
 /**
  * 干预-时间控制：更新世界时钟（rate/paused/worldRunning）或手动补推一轮（advance=true）。
@@ -87,7 +98,7 @@ export const sandboxInterveneEvent = (projectId, data) =>
  * @returns {Promise<object>} advance=false → { clock }；advance=true → 推进结果 Map
  */
 export const sandboxInterveneClock = (projectId, data) =>
-  http.post(`/api/worlds/${projectId}/sandbox/intervene/clock`, data, { timeout: 30000 })
+  unwrap(sandboxApi.sandboxInterveneClock(projectId, data, { timeout: 30000 }))
 
 // ==================== S4：天气切换 ====================
 
@@ -100,7 +111,7 @@ export const sandboxInterveneClock = (projectId, data) =>
  * @param {string} condition 天气条件（晴 / 雨 / 雪 / 阴）
  */
 export const sandboxSwitchWeather = (projectId, condition) =>
-  http.post(`/api/worlds/${projectId}/sandbox/weather`, { condition })
+  unwrap(sandboxApi.sandboxSwitchWeather(projectId, { condition }))
 
 // ====================：NPC 内部状态（actor_npc_state 读接口） ====================
 
@@ -113,15 +124,15 @@ export const sandboxSwitchWeather = (projectId, condition) =>
  *
  * @returns {Promise<object>} NpcStateVO（需求/心情/情绪/urgency + fatigue + needLabels）
  */
-export const fetchNpcState = (projectId, npcRef) =>
-  http.get(`/api/worlds/${projectId}/npc-state/${encodeURIComponent(npcRef)}`)
+// 生成客户端已对 path 参数做 encodeURIComponent，故这里传原始 npcRef（不要再手工编码）。
+export const fetchNpcState = (projectId, npcRef) => unwrap(npcStateApi.npcstateOne(projectId, npcRef))
 
 /**
  * 项目全部 NPC 内部状态（调试/批量展示）。
  *
  * @param {number|string} projectId 项目 ID
  */
-export const fetchAllNpcStates = (projectId) => http.get(`/api/worlds/${projectId}/npc-state`)
+export const fetchAllNpcStates = (projectId) => unwrap(npcStateApi.npcstateList(projectId))
 
 /**
  * 单 NPC 状态历史快照。
@@ -133,6 +144,4 @@ export const fetchAllNpcStates = (projectId) => http.get(`/api/worlds/${projectI
  * @param {number} [limit] 返回条数上限（可空=全部，默认对齐保留上限）
  */
 export const fetchNpcStateHistory = (projectId, npcRef, limit) =>
-  http.get(`/api/worlds/${projectId}/npc-state/history`, {
-    params: { npcRef, limit }
-  })
+  unwrap(npcStateApi.npcstateHistory(projectId, npcRef, limit))

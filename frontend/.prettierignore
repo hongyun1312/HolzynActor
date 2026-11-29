@@ -1,0 +1,10 @@
+# 生成代码不参与格式化（由 openapi-generator 产出，重生成会覆盖）
+src/shared/api/generated/**
+
+# 构建产物与依赖
+dist/
+node_modules/
+
+# 锁文件
+package-lock.json
+pnpm-lock.yaml

@@ -1,0 +1,115 @@
+{
+  "src/features/character/components/RelationTopology.vue": {
+    "no-unused-vars": {
+      "count": 1
+    }
+  },
+  "src/features/character/topology/components/RelationDetailDock.vue": {
+    "no-unused-vars": {
+      "count": 1
+    }
+  },
+  "src/features/character/topology/lib/communities.js": {
+    "no-unused-vars": {
+      "count": 2
+    }
+  },
+  "src/features/character/topology/lib/deterministicLayout.js": {
+    "no-unused-vars": {
+      "count": 2
+    }
+  },
+  "src/features/character/topology/lib/g6Adapter.js": {
+    "no-unused-vars": {
+      "count": 1
+    }
+  },
+  "src/features/character/topology/lib/relationGraphModel.js": {
+    "no-unused-vars": {
+      "count": 2
+    }
+  },
+  "src/features/character/views/CharacterView.vue": {
+    "no-unused-vars": {
+      "count": 2
+    }
+  },
+  "src/features/chat/views/ChatView.vue": {
+    "no-unused-vars": {
+      "count": 3
+    }
+  },
+  "src/features/dev/components/DevParamTable.vue": {
+    "vue/no-dupe-keys": {
+      "count": 1
+    }
+  },
+  "src/features/dialogue/views/DialogueView.vue": {
+    "no-unused-vars": {
+      "count": 1
+    }
+  },
+  "src/features/home/components/HomeTopbar.vue": {
+    "no-unused-vars": {
+      "count": 1
+    }
+  },
+  "src/features/home/map/mapStage.js": {
+    "no-unused-vars": {
+      "count": 1
+    },
+    "no-useless-assignment": {
+      "count": 1
+    }
+  },
+  "src/features/observe/views/WorldGraphView.vue": {
+    "no-unused-vars": {
+      "count": 1
+    }
+  },
+  "src/features/settings/views/ProjectAppearanceSettings.vue": {
+    "no-unused-vars": {
+      "count": 1
+    }
+  },
+  "src/features/settings/views/ProjectUsageSettings.vue": {
+    "no-unused-vars": {
+      "count": 1
+    }
+  },
+  "src/features/timeline/views/TimelineView.vue": {
+    "no-unused-vars": {
+      "count": 1
+    }
+  },
+  "src/shared/components/HIcon.vue": {
+    "vue/no-side-effects-in-computed-properties": {
+      "count": 1
+    }
+  },
+  "src/shared/components/WorldSettingForm.vue": {
+    "vue/no-mutating-props": {
+      "count": 10
+    }
+  },
+  "src/shared/components/cloudTrainRenderer.js": {
+    "no-unused-vars": {
+      "count": 1
+    }
+  },
+  "src/shared/router/index.js": {
+    "no-useless-assignment": {
+      "count": 1
+    }
+  },
+  "src/shared/sse/sseClient.js": {
+    "no-unused-vars": {
+      "count": 3
+    }
+  },
+  "src/shared/worldSession.js": {
+    "no-useless-assignment": {
+      "count": 2
+    }
+  }
+}

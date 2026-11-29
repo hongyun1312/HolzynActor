@@ -1,8 +1,8 @@
 @echo off
 rem ============================================================
 rem  HolzynActor full build: frontend -> static -> backend jar
-rem  Run from repo root. Produces backend\target\holzyn-actor-1.1.3-beta.1.jar
-rem  (run it with run.bat, or java -jar directly)
+rem  Run from repo root. Produces backend\actor-app\target\holzyn-actor-1.1.4-beta.1.jar
+rem  (唯一打包点 actor-app 产出；run it with run.bat, or java -jar directly)
 rem
 rem  Requires: JDK 21 + Maven + Node.js (npm)
 rem ============================================================
@@ -50,16 +50,15 @@ call npm run build
 if errorlevel 1 goto :fail
 popd
 
-rem ---- 2. sync dist -> backend static (clear old assets) ----
-echo [build] sync dist -^> backend/src/main/resources/static ...
-if exist "%ROOT%backend\src\main\resources\static\assets" rd /s /q "%ROOT%backend\src\main\resources\static\assets"
-xcopy /e /i /y "%ROOT%frontend\dist\*" "%ROOT%backend\src\main\resources\static\" >nul
+rem ---- 2. sync dist -> actor-app static (clear old assets) ----
+echo [build] sync dist -^> backend/actor-app/src/main/resources/static ...
+if exist "%ROOT%backend\actor-app\src\main\resources\static\assets" rd /s /q "%ROOT%backend\actor-app\src\main\resources\static\assets"
+xcopy /e /i /y "%ROOT%frontend\dist\*" "%ROOT%backend\actor-app\src\main\resources\static\" >nul
 
-rem ---- 2b. sync debug dist -> backend static/debug (clear old) ----
-echo [build] sync debug dist -^> backend/src/main/resources/static/debug ...
-if exist "%ROOT%backend\src\main\resources\static\debug" rd /s /q "%ROOT%backend\src\main\resources\static\debug"
-xcopy /e /i /y "%ROOT%debug-frontend\dist\*" "%ROOT%backend\src\main\resources\static\debug\" >nul
-if exist "%ROOT%backend\target\classes\static" rd /s /q "%ROOT%backend\target\classes\static"
+rem ---- 2b. sync debug dist -> actor-app static/debug (clear old) ----
+echo [build] sync debug dist -^> backend/actor-app/src/main/resources/static/debug ...
+if exist "%ROOT%backend\actor-app\src\main\resources\static\debug" rd /s /q "%ROOT%backend\actor-app\src\main\resources\static\debug"
+xcopy /e /i /y "%ROOT%debug-frontend\dist\*" "%ROOT%backend\actor-app\src\main\resources\static\debug\" >nul
 
 rem ---- 3. backend package (clean) ----
 echo [build] mvn clean package ...
@@ -67,7 +66,7 @@ echo [build] mvn clean package ...
 if errorlevel 1 goto :fail
 
 echo.
-echo [build] OK: backend\target\holzyn-actor-1.1.3-beta.1.jar
+echo [build] OK: backend\actor-app\target\holzyn-actor-1.1.4-beta.1.jar
 echo [build] Tip: run it with run.bat (auto-builds the jar if missing).
 pause
 exit /b 0

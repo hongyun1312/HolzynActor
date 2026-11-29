@@ -13,7 +13,7 @@
 -->
 <template>
   <!--
-    新首页顶栏控制条（M4 建；第 65 次精简；V2.0 第 68 次按「工具条预算」重排）。
+    新首页顶栏控制条（M4 建；精简；V2.0 按「工具条预算」重排）。
 
     V2.0 改造要点（依据界面审计 UI-07 与本轮实测）：
     ① 改造前一行有 9 个可点控件、视觉权重几乎相同（速率 / 继续暂停 / 推进一轮 / 运行态开关 /
@@ -43,14 +43,15 @@
       <!-- 世界运行开关：直接控制常驻运行（关闭=引擎完全不推进本项目；开启=常驻自转），与状态徽标同组同义 -->
       <label class="hm-run" :title="worldRunningHint">
         <span class="hm-run-label">世界运行</span>
-        <el-switch
-          v-model="worldRunningValue" size="small"
-          :loading="clockBusy" :disabled="clockBusy"
-        />
+        <el-switch v-model="worldRunningValue" size="small" :loading="clockBusy" :disabled="clockBusy" />
       </label>
       <el-select
-        v-model="rateValue" size="small" class="hm-rate"
-        :disabled="clockBusy" title="世界时间流速：每真实小时推进多少游戏小时" @change="onRateChange"
+        v-model="rateValue"
+        size="small"
+        class="hm-rate"
+        :disabled="clockBusy"
+        title="世界时间流速：每真实小时推进多少游戏小时"
+        @change="onRateChange"
       >
         <el-option v-for="r in [1, 2, 4, 8, 12, 24, 48, 96]" :key="r" :label="`×${r}`" :value="r" />
       </el-select>
@@ -71,15 +72,19 @@
         {{ mainBtn.text }}
       </el-button>
       <el-button
-        size="small" :loading="advancing"
+        size="small"
+        :loading="advancing"
         title="只推进一个游戏小时（单步）；与「开始推进」的持续运行不同"
         @click="emit('advance')"
-      >推进一轮</el-button>
+        >推进一轮</el-button
+      >
       <el-button
-        size="small" class="hm-intervene-btn"
+        size="small"
+        class="hm-intervene-btn"
         title="插话 / 触发行动 / 注入事件 / 调时钟"
         @click="emit('open-intervene')"
-      >⚡ 干预</el-button>
+        >⚡ 干预</el-button
+      >
     </div>
 
     <!-- 组 3：右侧——「⋯ 更多」（天气 / 对戏·演绎 / 实时决策手动常开）+ 布局收放（视图控制） -->
@@ -90,9 +95,7 @@
         </button>
         <template #dropdown>
           <el-dropdown-menu>
-            <el-dropdown-item command="roleplay">
-              🎭 对戏 / 演绎
-            </el-dropdown-item>
+            <el-dropdown-item command="roleplay"> 🎭 对戏 / 演绎 </el-dropdown-item>
             <el-dropdown-item command="rt-switch">
               {{ rtDecision.manualEnabled ? '✓ ' : '' }}实时决策·手动常开
             </el-dropdown-item>
@@ -102,33 +105,14 @@
             <el-dropdown-item v-if="!weather.condition" disabled>
               <span class="hm-dd-title hm-dd-note">{{ weatherHint }}</span>
             </el-dropdown-item>
-            <el-dropdown-item
-              v-for="c in WEATHERS" :key="c" :command="'weather-' + c"
-              :disabled="weatherBusy"
-            >
+            <el-dropdown-item v-for="c in WEATHERS" :key="c" :command="'weather-' + c" :disabled="weatherBusy">
               {{ WEATHER_ICONS[c] }} {{ c }}{{ weather.condition === c ? '（当前）' : '' }}
             </el-dropdown-item>
           </el-dropdown-menu>
         </template>
       </el-dropdown>
 
-      <!-- 布局收放：视图控制（不是动作），保持图标化常驻，避免把地图让位藏在二级菜单里 -->
-      <div class="hm-group hm-group-layout">
-        <button
-          type="button" class="hm-layout-btn" :class="{ off: leftCollapsed }"
-          :title="leftCollapsed ? '展开角色活动流' : '收起角色活动流（把画面留给地图）'"
-          @click="emit('toggle-left')"
-        >
-          <span class="hm-layout-glyph">{{ leftCollapsed ? '▏' : '◧' }}</span>
-        </button>
-        <button
-          type="button" class="hm-layout-btn" :class="{ off: rightCollapsed }"
-          :title="rightCollapsed ? '展开世界演化面板' : '收起世界演化面板（把画面留给地图）'"
-          @click="emit('toggle-right')"
-        >
-          <span class="hm-layout-glyph">{{ rightCollapsed ? '▕' : '◨' }}</span>
-        </button>
-      </div>
+      <!-- 布局收放已随「地图占满」下线：地图恒为整宽，角色/世界改为按需召唤的抽屉 -->
     </div>
   </div>
 </template>
@@ -155,16 +139,18 @@ const props = defineProps({
   clockBusy: { type: Boolean, default: false },
   advancing: { type: Boolean, default: false },
   rtBusy: { type: Boolean, default: false },
-  weatherBusy: { type: Boolean, default: false },
-  /** 左栏是否收起 */
-  leftCollapsed: { type: Boolean, default: false },
-  /** 右栏是否收起 */
-  rightCollapsed: { type: Boolean, default: false }
+  weatherBusy: { type: Boolean, default: false }
 })
 const emit = defineEmits([
-  'rate-change', 'toggle-pause', 'advance', 'rt-toggle', 'weather-change',
-  'open-intervene', 'open-roleplay', 'toggle-left', 'toggle-right',
-  'world-running-change', 'enable-run'
+  'rate-change',
+  'toggle-pause',
+  'advance',
+  'rt-toggle',
+  'weather-change',
+  'open-intervene',
+  'open-roleplay',
+  'world-running-change',
+  'enable-run'
 ])
 
 const WEATHERS = ['晴', '雨', '雪', '阴']
@@ -172,9 +158,16 @@ const WEATHER_ICONS = { 晴: '☀️', 雨: '🌧️', 雪: '❄️', 阴: '☁�
 
 /** 速率（本地态：父组件回填 clock.rate 后同步，避免下拉显示滞后） */
 const rateValue = ref(props.clock?.rate || 4)
-watch(() => props.clock?.rate, (v) => { if (v != null) rateValue.value = v })
+watch(
+  () => props.clock?.rate,
+  (v) => {
+    if (v != null) rateValue.value = v
+  }
+)
 
-function onRateChange(v) { emit('rate-change', v) }
+function onRateChange(v) {
+  emit('rate-change', v)
+}
 
 /**
  * 世界运行开关（常驻运行 worldRunning）。
@@ -210,7 +203,11 @@ const hmState = computed(() => {
 const mainBtn = computed(() => {
   const clock = props.clock || {}
   if (clock.worldRunning !== 1) {
-    return { text: '▶ 开启世界运行', title: '世界运行已关闭。点击开启：引擎恢复推进本项目（同时恢复暂停）', type: 'success' }
+    return {
+      text: '▶ 开启世界运行',
+      title: '世界运行已关闭。点击开启：引擎恢复推进本项目（同时恢复暂停）',
+      type: 'success'
+    }
   }
   if (clock.paused) {
     return { text: '▶ 开始推进', title: '恢复推进：世界时间从冻结处继续（常驻运行已开启）', type: 'success' }
@@ -219,7 +216,10 @@ const mainBtn = computed(() => {
 })
 
 function onMainBtn() {
-  if (props.clock?.worldRunning !== 1) { emit('enable-run'); return }
+  if (props.clock?.worldRunning !== 1) {
+    emit('enable-run')
+    return
+  }
   emit('toggle-pause')
 }
 
@@ -233,8 +233,14 @@ function onMainBtn() {
  * @param {string} cmd `roleplay` | `rt-switch` | `weather-<天气>`
  */
 function onMore(cmd) {
-  if (cmd === 'roleplay') { emit('open-roleplay'); return }
-  if (cmd === 'rt-switch') { emit('rt-toggle', !props.rtDecision.manualEnabled); return }
+  if (cmd === 'roleplay') {
+    emit('open-roleplay')
+    return
+  }
+  if (cmd === 'rt-switch') {
+    emit('rt-toggle', !props.rtDecision.manualEnabled)
+    return
+  }
   if (typeof cmd === 'string' && cmd.startsWith('weather-')) emit('weather-change', cmd.slice('weather-'.length))
 }
 
@@ -279,98 +285,223 @@ const weatherHint = computed(() => {
 
 <style scoped>
 .hm-topbar {
-  display: flex; align-items: center;
+  display: flex;
+  align-items: center;
   /* V2.0：**禁止折行**（改造前 @1024 折行后第二行左半整片留白）。
      空间不足时靠时钟文本省略与「⋯ 更多」消化，而不是换行。 */
   flex-wrap: nowrap;
   gap: 10px;
   padding: 8px 12px;
-  background: var(--hm-panel); backdrop-filter: blur(8px);
-  border: 1px solid var(--hm-border); border-radius: 12px;
+  background: var(--hm-panel);
+  backdrop-filter: blur(8px);
+  border: 1px solid var(--hm-border);
+  border-radius: 12px;
   color: var(--hm-text);
   overflow: hidden;
 }
 /* 分组：组内紧、组间用分隔线（从「一排按钮」变成「几组信息」） */
-.hm-group { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.hm-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
 /* 时间控制组不参与压缩（主行动必须永远可点） */
-.hm-group-actions { flex-shrink: 0; }
+.hm-group-actions {
+  flex-shrink: 0;
+}
 /* 右侧动作区（更多 + 布局）：整体靠右 */
-.hm-tail { margin-left: auto; gap: 10px; flex-shrink: 0; }
-.hm-sep { width: 1px; height: 22px; background: var(--hm-border-soft); flex-shrink: 0; }
+.hm-tail {
+  margin-left: auto;
+  gap: 10px;
+  flex-shrink: 0;
+}
+.hm-sep {
+  width: 1px;
+  height: 22px;
+  background: var(--hm-border-soft);
+  flex-shrink: 0;
+}
 
 /* 唯一断点（档位值）：窄屏只收掉非关键的「实时/重连中」小标签，保留状态徽标与全部动作 */
 @media (max-width: 1024px) {
-  .hm-topbar { gap: 8px; padding: 7px 10px; }
-  .hm-sep { display: none; }
-  .hm-live { display: none; }
+  .hm-topbar {
+    gap: 8px;
+    padding: 7px 10px;
+  }
+  .hm-sep {
+    display: none;
+  }
+  .hm-live {
+    display: none;
+  }
 }
 
-.hm-clock { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.hm-clock-title { font-size: 12.5px; font-weight: 700; color: var(--hm-text-dim); display: flex; align-items: center; gap: 6px; }
-.hm-live { font-size: 12px; font-weight: 600; color: var(--hm-amber); display: inline-flex; align-items: center; gap: 4px; }
-.hm-live::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--hm-amber); }
-.hm-live.on { color: var(--hm-green); }
-.hm-live.on::before { background: var(--hm-green); box-shadow: 0 0 6px var(--hm-green); animation: pulse 1.2s infinite; }
-.hm-clock-text {
-  font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap;
-  overflow: hidden; text-overflow: ellipsis;
+.hm-clock {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
 }
-.hm-rate { width: 78px; flex-shrink: 0; }
+.hm-clock-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--hm-text-dim);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.hm-live {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--hm-amber);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.hm-live::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--hm-amber);
+}
+.hm-live.on {
+  color: var(--hm-green);
+}
+.hm-live.on::before {
+  background: var(--hm-green);
+  box-shadow: 0 0 6px var(--hm-green);
+  animation: pulse 1.2s infinite;
+}
+.hm-clock-text {
+  font-size: 15px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hm-rate {
+  width: 78px;
+  flex-shrink: 0;
+}
 
 /* V2.2 世界运行开关：直接控制常驻运行（与状态徽标同组、同义） */
 .hm-run {
-  display: inline-flex; align-items: center; gap: 5px;
-  padding: 2px 8px; border-radius: 999px;
-  border: 1px solid var(--hm-border); background: var(--hm-panel);
-  flex-shrink: 0; cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--hm-border);
+  background: var(--hm-panel);
+  flex-shrink: 0;
+  cursor: pointer;
 }
 .hm-run-label {
-  font-size: 12px; font-weight: 700; color: var(--hm-text-dim);
-  white-space: nowrap; user-select: none;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--hm-text-dim);
+  white-space: nowrap;
+  user-select: none;
 }
-.hm-run .el-switch { --el-switch-on-color: var(--hm-green, var(--state-success)); }
-.hm-run:hover { border-color: var(--hm-border-strong); }
+.hm-run .el-switch {
+  --el-switch-on-color: var(--hm-green, var(--state-success));
+}
+.hm-run:hover {
+  border-color: var(--hm-border-strong);
+}
 
 /* V2.0 世界运行状态徽标：**唯一**的"世界是否在推进"指示器（与时间控制按钮同处一组） */
 .hm-state {
-  display: inline-flex; align-items: center; gap: 4px;
-  padding: 1px 7px; border-radius: 999px;
-  font-size: 12px; font-weight: 700;
-  border: 1px solid var(--hm-border); color: var(--hm-text-dim);
-  cursor: help; white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  border: 1px solid var(--hm-border);
+  color: var(--hm-text-dim);
+  cursor: help;
+  white-space: nowrap;
 }
-.hm-state-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--hm-dot); }
-.hm-state.is-running { color: var(--hm-green); border-color: color-mix(in srgb, var(--hm-green) 45%, transparent); }
-.hm-state.is-running .hm-state-dot { background: var(--hm-green); box-shadow: 0 0 6px var(--hm-green); animation: pulse 1.2s infinite; }
-.hm-state.is-paused { color: var(--hm-amber); border-color: color-mix(in srgb, var(--hm-amber) 45%, transparent); }
-.hm-state.is-paused .hm-state-dot { background: var(--hm-amber); }
-.hm-state.is-stopped { color: var(--hm-text-faint); border-color: var(--hm-border); }
-.hm-state.is-stopped .hm-state-dot { background: var(--hm-text-faint); }
+.hm-state-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--hm-dot);
+}
+.hm-state.is-running {
+  color: var(--hm-green);
+  border-color: color-mix(in srgb, var(--hm-green) 45%, transparent);
+}
+.hm-state.is-running .hm-state-dot {
+  background: var(--hm-green);
+  box-shadow: 0 0 6px var(--hm-green);
+  animation: pulse 1.2s infinite;
+}
+.hm-state.is-paused {
+  color: var(--hm-amber);
+  border-color: color-mix(in srgb, var(--hm-amber) 45%, transparent);
+}
+.hm-state.is-paused .hm-state-dot {
+  background: var(--hm-amber);
+}
+.hm-state.is-stopped {
+  color: var(--hm-text-faint);
+  border-color: var(--hm-border);
+}
+.hm-state.is-stopped .hm-state-dot {
+  background: var(--hm-text-faint);
+}
 
 /* 「⋯ 更多」：降权入口（天气 / 对戏·演绎 / 实时决策手动常开） */
 .hm-more-btn {
-  width: 28px; height: 26px; display: inline-flex; align-items: center; justify-content: center;
-  border: 1px solid var(--hm-border); background: transparent; border-radius: 8px;
-  cursor: pointer; color: var(--hm-text-dim); font-weight: 700; letter-spacing: 1px;
-  transition: all .15s var(--dsw-ease);
+  width: 28px;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--hm-border);
+  background: transparent;
+  border-radius: 8px;
+  cursor: pointer;
+  color: var(--hm-text-dim);
+  font-weight: 700;
+  letter-spacing: 1px;
+  transition: all 0.15s var(--dsw-ease);
 }
-.hm-more-btn:hover { color: var(--hm-text); background: var(--bg-hover); border-color: var(--hm-border-strong); }
-.hm-dd-title { font-size: 0.72rem; color: var(--text-tertiary); }
+.hm-more-btn:hover {
+  color: var(--hm-text);
+  background: var(--bg-hover);
+  border-color: var(--hm-border-strong);
+}
+.hm-dd-title {
+  font-size: 0.72rem;
+  color: var(--text-tertiary);
+}
 /* 天气不可用时的原因说明（正常换行、给足行长——这是给用户看的解释，不是装饰） */
-.hm-dd-note { display: block; max-width: 22em; white-space: normal; line-height: 1.5; }
-
-.hm-intervene-btn, .hm-roleplay-btn { white-space: nowrap; }
-
-/* 布局收放 */
-.hm-group-layout { gap: 4px; }
-.hm-layout-btn {
-  width: 26px; height: 26px; display: inline-flex; align-items: center; justify-content: center;
-  border: 1px solid var(--hm-border); background: transparent; border-radius: 8px;
-  cursor: pointer; color: var(--hm-text-dim); transition: all .15s var(--dsw-ease);
+.hm-dd-note {
+  display: block;
+  max-width: 22em;
+  white-space: normal;
+  line-height: 1.5;
 }
-.hm-layout-btn:hover { color: var(--hm-text); background: var(--bg-hover); border-color: var(--hm-border-strong); }
-.hm-layout-btn.off { color: var(--hm-text-faint); border-style: dashed; }
-.hm-layout-glyph { font-size: 12px; line-height: 1; }
 
-@keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
+.hm-intervene-btn,
+.hm-roleplay-btn {
+  white-space: nowrap;
+}
+
+@keyframes pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.4;
+  }
+}
 </style>

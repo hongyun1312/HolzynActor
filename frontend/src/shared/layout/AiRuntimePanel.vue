@@ -55,7 +55,10 @@
     </div>
     <div v-else-if="!traceEnabled" class="arp-warn">
       <el-icon :size="14"><HIcon name="ic_public_security" /></el-icon>
-      <span>AI 调用留痕未开启，此处看不到调用统计（开启 <code>holzyn.actor.debug.ai-log.enabled</code> 后生效）。世界仍在正常运行。</span>
+      <span
+        >AI 调用留痕未开启，此处看不到调用统计（开启
+        <code>holzyn.actor.debug.ai-log.enabled</code> 后生效）。世界仍在正常运行。</span
+      >
     </div>
 
     <div class="arp-block-head">
@@ -159,14 +162,22 @@ const tab = ref('recent')
  * 快照回来后 watch 会把本地值对齐后端实际生效的窗口（后端会钳制到 1~10080）。
  */
 const window = ref(30)
-watch(() => layout.aiRuntime?.windowMinutes, (v) => { if (v) window.value = v }, { immediate: true })
+watch(
+  () => layout.aiRuntime?.windowMinutes,
+  (v) => {
+    if (v) window.value = v
+  },
+  { immediate: true }
+)
 
 /**
  * 切换窗口。
  *
  * @param {number} v 新的窗口分钟数
  */
-function onWindowChange(v) { setRuntimeWindow(v) }
+function onWindowChange(v) {
+  setRuntimeWindow(v)
+}
 
 const sampled = computed(() => !!snapshotRaw.value.sampled)
 
@@ -174,7 +185,9 @@ const sampled = computed(() => !!snapshotRaw.value.sampled)
 const snapshotRaw = computed(() => layout.aiRuntime || {})
 
 /** 手动刷新：调用模块级单例轮询（快照写入 store，全站共享） */
-function refreshNow() { refreshAiRuntime() }
+function refreshNow() {
+  refreshAiRuntime()
+}
 
 const snapshot = computed(() => layout.aiRuntime || {})
 const inFlight = computed(() => Number(snapshot.value.inFlight || 0))
@@ -206,7 +219,7 @@ const cacheText = computed(() => `${Math.round(cacheHitRate.value * 100)}%`)
 const latencyText = computed(() => `${avgDurationMs.value} / ${p95DurationMs.value}ms`)
 
 /** 场景分布条形宽度（以最大次数为 100%，最小 6% 保证可见） */
-const maxSceneCount = computed(() => Math.max(1, ...byScene.value.map(s => Number(s.count || 0))))
+const maxSceneCount = computed(() => Math.max(1, ...byScene.value.map((s) => Number(s.count || 0))))
 
 /**
  * 场景条宽度。
@@ -246,78 +259,211 @@ function goUsage() {
 
 /** 打开调试台（新标签页；调试台独立打包在 /debug/） */
 function goDebug() {
-  window.open('/debug/#/ai', '_blank', 'noopener')
+  // R6-A1 P0 修复：组件内 `const window = ref(30)` 遮蔽了全局 window，
+  // 原写法 `window.open(...)` 实际是在 ref 对象上取 .open，点击必然 TypeError。
+  // 用 globalThis 显式指向全局对象；不重命名 ref 是为了把改动限制在一行（模板 v-model="window" 不动）。
+  globalThis.open('/debug/#/ai', '_blank', 'noopener')
 }
 </script>
 
 <style scoped>
-.arp { display: flex; flex-direction: column; gap: var(--space-3, 12px); }
+.arp {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3, 12px);
+}
 
-.arp-summary { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--space-2, 8px); }
-.arp-summary.is-second { margin-top: calc(-1 * var(--space-2, 8px)); }
+.arp-summary {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: var(--space-2, 8px);
+}
+.arp-summary.is-second {
+  margin-top: calc(-1 * var(--space-2, 8px));
+}
 .arp-metric {
-  display: flex; flex-direction: column; align-items: center; gap: 2px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
   padding: 10px 6px;
   background: var(--bg-layer-2);
   border-radius: var(--radius-md, 12px);
 }
-.arp-metric-num { font-size: 1.4rem; font-weight: 700; color: var(--text-primary); line-height: 1.1; }
-.arp-summary.is-second .arp-metric-num { font-size: 1.05rem; }
-.arp-metric-num.busy { color: var(--accent-text); }
-.arp-metric-num.bad { color: var(--state-error); }
-.arp-metric-label { font-size: 0.72rem; color: var(--text-tertiary); }
-
-.arp-tabs :deep(.el-tabs__header) { margin-bottom: 6px; }
-.arp-tabs :deep(.el-tabs__item) { font-size: var(--density-font-sm, 0.82rem); height: 32px; line-height: 32px; }
-.arp-window { width: 100%; }
-.arp-window :deep(.el-radio-button) { flex: 1; }
-.arp-window :deep(.el-radio-button__inner) { width: 100%; padding: 6px 4px; font-size: 0.74rem; }
-.arp-hint {
-  margin-top: 8px; padding: 8px 10px;
-  font-size: 0.72rem; line-height: 1.6; color: var(--text-tertiary);
-  background: var(--bg-layer-2); border-radius: var(--radius-sm, 8px);
+.arp-metric-num {
+  font-size: 1.4rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  line-height: 1.1;
 }
-.arp-row.is-fail .arp-row-sub { color: var(--state-error); opacity: .85; }
+.arp-summary.is-second .arp-metric-num {
+  font-size: 1.05rem;
+}
+.arp-metric-num.busy {
+  color: var(--accent-text);
+}
+.arp-metric-num.bad {
+  color: var(--state-error);
+}
+.arp-metric-label {
+  font-size: 0.72rem;
+  color: var(--text-tertiary);
+}
+
+.arp-tabs :deep(.el-tabs__header) {
+  margin-bottom: 6px;
+}
+.arp-tabs :deep(.el-tabs__item) {
+  font-size: var(--density-font-sm, 0.82rem);
+  height: 32px;
+  line-height: 32px;
+}
+.arp-window {
+  width: 100%;
+}
+.arp-window :deep(.el-radio-button) {
+  flex: 1;
+}
+.arp-window :deep(.el-radio-button__inner) {
+  width: 100%;
+  padding: 6px 4px;
+  font-size: 0.74rem;
+}
+.arp-hint {
+  margin-top: 8px;
+  padding: 8px 10px;
+  font-size: 0.72rem;
+  line-height: 1.6;
+  color: var(--text-tertiary);
+  background: var(--bg-layer-2);
+  border-radius: var(--radius-sm, 8px);
+}
+.arp-row.is-fail .arp-row-sub {
+  color: var(--state-error);
+  opacity: 0.85;
+}
 
 /* 场景分布条 */
-.arp-scene { display: flex; align-items: center; gap: 8px; padding: 4px 0; }
-.arp-scene-name { width: 84px; flex-shrink: 0; font-size: var(--density-font-sm, 0.82rem); color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.arp-scene-bar { flex: 1; height: 8px; background: var(--bg-layer-2); border-radius: 999px; overflow: hidden; }
-.arp-scene-fill { display: block; height: 100%; background: var(--accent); border-radius: 999px; transition: width .2s var(--dsw-ease); }
-.arp-scene-num { flex-shrink: 0; font-size: 0.72rem; color: var(--text-tertiary); font-family: var(--dsw-font-family-code); }
+.arp-scene {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+}
+.arp-scene-name {
+  width: 84px;
+  flex-shrink: 0;
+  font-size: var(--density-font-sm, 0.82rem);
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.arp-scene-bar {
+  flex: 1;
+  height: 8px;
+  background: var(--bg-layer-2);
+  border-radius: 999px;
+  overflow: hidden;
+}
+.arp-scene-fill {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  border-radius: 999px;
+  transition: width 0.2s var(--dsw-ease);
+}
+.arp-scene-num {
+  flex-shrink: 0;
+  font-size: 0.72rem;
+  color: var(--text-tertiary);
+  font-family: var(--dsw-font-family-code);
+}
 
 .arp-warn {
-  display: flex; align-items: flex-start; gap: 6px;
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
   padding: 8px 10px;
-  font-size: 0.76rem; line-height: 1.6;
+  font-size: 0.76rem;
+  line-height: 1.6;
   color: var(--state-warn);
   background: var(--state-warn-bg, var(--bg-layer-2));
   border-radius: var(--radius-sm, 8px);
 }
 
 .arp-block-head {
-  display: flex; align-items: center; gap: var(--space-2, 8px);
-  font-size: 0.76rem; font-weight: 700; letter-spacing: .04em;
-  color: var(--text-tertiary); text-transform: uppercase;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2, 8px);
+  font-size: 0.76rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--text-tertiary);
+  text-transform: uppercase;
   padding-top: var(--space-2, 8px);
   border-top: 1px solid var(--border-l1);
 }
-.arp-updated { font-weight: 400; letter-spacing: 0; text-transform: none; }
-.arp-refresh { margin-left: auto; }
+.arp-updated {
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: none;
+}
+.arp-refresh {
+  margin-left: auto;
+}
 
-.arp-empty { padding: 16px 0; text-align: center; font-size: 0.8rem; color: var(--text-tertiary); }
+.arp-empty {
+  padding: 16px 0;
+  text-align: center;
+  font-size: 0.8rem;
+  color: var(--text-tertiary);
+}
 
 .arp-row {
-  display: flex; align-items: center; gap: var(--space-2, 8px);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2, 8px);
   padding: 6px 0;
   border-bottom: 1px dashed var(--border-l1);
 }
-.arp-row:last-of-type { border-bottom: none; }
-.arp-row-main { display: flex; flex-direction: column; min-width: 0; flex: 1; }
-.arp-row-title { font-size: var(--density-font-sm, 0.82rem); color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.arp-row-sub { font-size: 0.72rem; color: var(--text-tertiary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.arp-row-time { font-size: 0.72rem; color: var(--text-tertiary); flex-shrink: 0; font-family: var(--dsw-font-family-code); }
+.arp-row:last-of-type {
+  border-bottom: none;
+}
+.arp-row-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+.arp-row-title {
+  font-size: var(--density-font-sm, 0.82rem);
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.arp-row-sub {
+  font-size: 0.72rem;
+  color: var(--text-tertiary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.arp-row-time {
+  font-size: 0.72rem;
+  color: var(--text-tertiary);
+  flex-shrink: 0;
+  font-family: var(--dsw-font-family-code);
+}
 
-.arp-error { font-size: 0.72rem; color: var(--state-error); word-break: break-all; }
-.arp-foot { margin-top: auto; padding-top: var(--space-2, 8px); }
+.arp-error {
+  font-size: 0.72rem;
+  color: var(--state-error);
+  word-break: break-all;
+}
+.arp-foot {
+  margin-top: auto;
+  padding-top: var(--space-2, 8px);
+}
 </style>

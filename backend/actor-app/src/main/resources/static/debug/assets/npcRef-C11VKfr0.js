@@ -1,0 +1,1 @@
+function e(e){let t=Number(e);return Number.isFinite(t)&&t>0?`npc:${t}`:null}function t(e){if(!e||typeof e!=`string`)return null;let t=e.trim();if(!t.startsWith(`npc:`))return null;let n=Number(t.slice(4));return Number.isFinite(n)&&n>0?n:null}export{e as n,t};

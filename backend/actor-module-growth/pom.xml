@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.holzyn</groupId>
+        <artifactId>holzyn-actor-parent</artifactId>
+        <version>1.1.4-beta.1</version>
+    </parent>
+
+    <artifactId>actor-module-growth</artifactId>
+    <name>actor-module-growth</name>
+    <description>成长插件：人格、谱系、婚育、面具、阶段、遗传、空间、演化、注意力</description>
+
+    <!--
+      依赖铁律（设计文档 §4.3）：插件只允许依赖 actor-shared（+ 技术支撑 actor-support）。
+        · 不依赖 actor-runtime / actor-infra-ai（AI 只能走 shared.port.AiGateway）；
+        · 不依赖 actor-legacy（反向禁止：legacy 允许依赖插件，插件看不见 legacy）；
+        · 不依赖任何 actor-module-*（跨域事实一律走 shared.port）。
+
+      **整域闭合**：105 个主源码全部在本构件（含随域搬入的 GrowthDebugController），
+      legacy 的 domain/growth 已删除。
+      判据是「依赖闭包」而不是「谁看起来属于成长域」：
+        ① 文件本身不引用其它模块；② 它依赖的同域文件也在搬走集合里（否则搬进来就看不见对方）。
+      施工顺序是「先清出边、再搬文件」：
+        · `growth -> decision` 26 处 → 0（DecisionGatePort 加宽 12 个场景动词 + 11 个判定 DTO，5 个场景 judge 搬进 growth）
+        · `growth -> agent` 32 处 → 0（WorldEventPublishPort / AgentContextPort.memoryChainContext /
+          AgentRelationPort.applyDialogPairDelta / DecisionReActParse 的纯文本部分下沉为 shared.util.DecisionTexts）
+        · `growth -> memory` 8 处 → 0（MemoryQueryPort.coreMemoriesOf + P118 WorkingMemoryPort）
+        · `growth -> project` 1 处 → 0（ProjectPort.nameOf）
+      出边清零后仍留在 legacy 的两条是**入边**（agent 18 文件、ops 调试台 905 行），不属于本批施工面。
+    -->
+
+    <dependencies>
+        <dependency>
+            <groupId>com.holzyn</groupId>
+            <artifactId>actor-shared</artifactId>
+        </dependency>
+
+        <!-- 技术支撑：JsonColumnConverter（persona_json 等列的 JPA 转换）与 AfterCommit（提交后执行） -->
+        <dependency>
+            <groupId>com.holzyn</groupId>
+            <artifactId>actor-support</artifactId>
+        </dependency>
+
+        <!-- 成长域自带 JPA 实体（阶段/遗传/谱系/面具/里程碑/人格版本），表所有权要求自己持有映射 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-data-jpa</artifactId>
+        </dependency>
+
+        <!-- @Service / @Component / @ConfigurationProperties -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-autoconfigure</artifactId>
+        </dependency>
+
+        <!-- 实体与解析的 JSON 列（包内 13 个类用 com.fasterxml，9 个用 tools.jackson） -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-json</artifactId>
+        </dependency>
+
+        <!-- 领域服务的短事务（只包写，不包 AI） -->
+        <dependency>
+            <groupId>org.springframework</groupId>
+            <artifactId>spring-tx</artifactId>
+        </dependency>
+
+        <dependency>
+            <groupId>org.slf4j</groupId>
+            <artifactId>slf4j-api</artifactId>
+        </dependency>
+
+        <dependency>
+            <groupId>org.projectlombok</groupId>
+            <artifactId>lombok</artifactId>
+        </dependency>
+
+        <!-- 测试：与 actor-module-npc / map 同口径（单测不加载 Spring 上下文） -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-webmvc-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.mockito</groupId>
+            <artifactId>mockito-core</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+</project>

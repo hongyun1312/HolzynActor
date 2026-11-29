@@ -318,8 +318,8 @@ async function onChannelChange(v) {
 /**
  * 版本号点击：开发者模式 5 连击解锁。
  *
- * <p>前 3 次完全静默（有提示等于暴露隐藏入口）；第 4 次提示「再点 1 次」；
- * 第 5 次解锁并弹出显眼的警告确认——用户必须读一遍风险才能进入。</p>
+ * <p>前 3 次完全静默（有提示等于暴露隐藏入口）；提示「再点 1 次」；
+ * 解锁并弹出显眼的警告确认——用户必须读一遍风险才能进入。</p>
  */
 async function onVersionTap() {
   const result = onVersionClick()

@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.holzyn</groupId>
+        <artifactId>holzyn-actor-parent</artifactId>
+        <version>1.1.4-beta.1</version>
+    </parent>
+
+    <artifactId>actor-shared</artifactId>
+    <name>actor-shared</name>
+    <description>纯契约：port / event / dto / kernel / contract（零内部依赖、零运行期第三方依赖）</description>
+
+    <!--
+      设计文档 §4.5 S3：actor-shared 内部依赖必须为 0。
+      本 POM 刻意不声明任何 compile 作用域的 dependency —— 需要 JDK 之外的库时先走 ADR；
+      一旦 shared 引入 Spring/JPA/HTTP 类型，所有插件的「只依赖契约」就退化成「依赖实现」。
+
+      R2（2026-11-10）：仅新增 test 作用域依赖（ArchUnit + JUnit），用于 ContractGuardTest
+      逐条断言「shared 是纯的、port 是接口、dto 是 record、契约都带 @FrozenApi」。
+      test 作用域不进 jar、不传给消费者，因此不违反上面的 0 依赖红线。
+    -->
+
+    <dependencies>
+        <!-- 响应信封（R/R/PageResult/ErrorResponse）沿用既有 Lombok @Data 写法：Lombok 是编译期注解处理器，
+             生成的字节码只依赖 java.util，不产生运行期依赖，因此不违反上面的 0 依赖红线。
+             为什么不改写成 record：R/PageResult 是 HTTP 响应信封（可变 + Jackson 序列化），
+             且被 500+ 处调用点以 getter/setter 使用，改 record 会把「搬包」变成「改行为」。 -->
+        <dependency>
+            <groupId>org.projectlombok</groupId>
+            <artifactId>lombok</artifactId>
+            <optional>true</optional>
+        </dependency>
+        <!-- 契约守卫（设计文档 §8.2 / V1.2.0 §5.3）：字节码级断言，不引入运行期依赖。 -->
+        <dependency>
+            <groupId>com.tngtech.archunit</groupId>
+            <artifactId>archunit-junit5</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <!-- 让本构件能独立跑测试（surefire 需要 JUnit 平台）；版本由 spring-boot-starter-parent 的 junit-bom 管理。 -->
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+</project>

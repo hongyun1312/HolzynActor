@@ -1,19 +1,9 @@
-/*
- * Copyright (c) 2026 HONGYUN
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- * http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
- *
- * SPDX-License-Identifier: Apache-2.0
- */
+/* * Copyright (c) 2026 HONGYUN * * Licensed under the Apache License, Version 2.0 (the "License"); * you may not use
+this file except in compliance with the License. * You may obtain a copy of the License at *
+http://www.apache.org/licenses/LICENSE-2.0 * * Unless required by applicable law or agreed to in writing, software *
+distributed under the License is distributed on an "AS IS" BASIS, * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either
+express or implied. * See the License for the specific language governing permissions and * limitations under the
+License. * * SPDX-License-Identifier: Apache-2.0 */
 <!--
   CompactStepper：紧凑分段步骤器（表现层组件，零业务逻辑）。
 
@@ -113,7 +103,10 @@ function pick(i) {
   font-variant-numeric: tabular-nums;
   border: 1px solid var(--border-l2, rgba(255, 255, 255, 0.18));
   color: var(--text-tertiary);
-  transition: background 0.2s, border-color 0.2s, color 0.2s;
+  transition:
+    background 0.2s,
+    border-color 0.2s,
+    color 0.2s;
 }
 .cstep__label {
   min-width: 0;
@@ -135,21 +128,60 @@ function pick(i) {
   border-color: var(--accent);
   color: var(--accent-contrast, #fff);
 }
-.is-active .cstep__label { color: var(--text-primary); font-weight: 600; }
-.is-active .cstep__line { background: var(--accent-border); }
+.is-active .cstep__label {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+.is-active .cstep__line {
+  background: var(--accent-border);
+}
 /* 已完成：描边品牌色 + 数字保留（不换成勾，避免 HIcon 未知图标静默空白） */
-.is-done .cstep__dot { border-color: var(--accent-border); color: var(--accent-text); }
-.is-done .cstep__label { color: var(--text-secondary); }
-.is-done .cstep__line { background: var(--accent-border); }
+.is-done .cstep__dot {
+  border-color: var(--accent-border);
+  color: var(--accent-text);
+}
+.is-done .cstep__label {
+  color: var(--text-secondary);
+}
+.is-done .cstep__line {
+  background: var(--accent-border);
+}
 /* 当前步失败 */
 .is-error .cstep__dot {
   background: var(--state-danger, #e5484d);
   border-color: var(--state-danger, #e5484d);
   color: #fff;
 }
-.is-error .cstep__label { color: var(--state-danger, #e5484d); font-weight: 600; }
+.is-error .cstep__label {
+  color: var(--state-danger, #e5484d);
+  font-weight: 600;
+}
 /* 可点击步：指针 + 悬停提亮（键盘用户不依赖它，页面另有按钮兜底） */
-.is-clickable { cursor: pointer; }
-.is-clickable:hover .cstep__label { color: var(--accent-text); }
-.is-clickable:hover .cstep__dot { border-color: var(--accent-border); }
+.is-clickable {
+  cursor: pointer;
+}
+.is-clickable:hover .cstep__label {
+  color: var(--accent-text);
+}
+.is-clickable:hover .cstep__dot {
+  border-color: var(--accent-border);
+}
+
+/* 手机竖屏：一行放不下 4 个中文标签时，只留当前步的文字，其余退化为序号圆点
+   （全塞进去只会被省略号切成「世…」「创…」，等于没有标签） */
+@media (max-width: 560px) {
+  .cstep {
+    gap: 4px;
+  }
+  .cstep__item:not(.is-active) .cstep__label {
+    display: none;
+  }
+  .cstep__line {
+    width: 14px;
+    margin: 0;
+  }
+  .cstep__label {
+    max-width: 12ch;
+  }
+}
 </style>

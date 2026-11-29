@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.holzyn</groupId>
+        <artifactId>holzyn-actor-parent</artifactId>
+        <version>1.1.4-beta.1</version>
+    </parent>
+
+    <artifactId>actor-runtime</artifactId>
+    <name>actor-runtime</name>
+    <description>轻量运行容器：模块装配 / tick 调度 / 事件总线 / SPI 目录 / 健康检查</description>
+
+    <dependencies>
+        <!-- 容器只认契约（设计文档 §4.3）：不允许依赖任何 actor-module-* -->
+        <dependency>
+            <groupId>com.holzyn</groupId>
+            <artifactId>actor-shared</artifactId>
+        </dependency>
+
+        <!-- R4a（施工图 §4.5/§6.6）：/actuator/modules 用官方端点机制。
+             为什么不是 spring-boot-starter-webmvc：容器不提供 Web 能力（那是 actor-app 的装配职责），
+             它只声明「我是一个 Actuator 端点」；HTTP 映射由打包点的 Web 栈完成。
+             这条依赖同时带来 spring-boot-health（Boot 4 起健康 API 独立成模块，
+             HealthIndicator 在 org.springframework.boot.health.contributor 下）。 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-actuator</artifactId>
+        </dependency>
+
+        <!-- R4a-A3：域事件总线的「是否处于事务中」判定（账本旁路与业务同事务的前提）。
+             spring-tx 只是那个判定的宿主（TransactionSynchronizationManager），不含数据源、
+             不含 JPA——容器仍然不碰数据访问。版本由 spring-boot-dependencies 管理。 -->
+        <dependency>
+            <groupId>org.springframework</groupId>
+            <artifactId>spring-tx</artifactId>
+        </dependency>
+
+        <!-- R4a：容器的单元测试（总线隔离、报告形状）。
+             只进 test 作用域，绝不向插件传播——插件若需要这些能力，说明它想做容器的事。 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+</project>

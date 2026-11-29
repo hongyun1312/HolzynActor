@@ -19,7 +19,7 @@
 | JDK | **21**（LTS） | `JAVA_HOME` 指向 JDK 21 |
 | Maven | 3.9+ | `mvn` 在 PATH（或设 `MAVEN_HOME`） |
 | Node.js | 20+ | 前端与桌面端构建 |
-| npm | 随 Node | 前端包管理（无 lockfile，`npm install` 即可） |
+| npm | 随 Node | 前端包管理（已带 `package-lock.json`，`npm ci` 或 `npm install` 均可） |
 
 ## 快速上手
 
@@ -37,17 +37,17 @@ desktop\build-desktop.bat
 
 开发联调：后端 `mvn -f backend/pom.xml spring-boot:run`；前端 `cd frontend && npm run dev`（Vite 代理 /api → 18080）。
 
+跑后端测试：`mvn -f backend/pom.xml -Pci test`。`ci` profile 会跳过几条读取架构台账（`backend/architecture/`、`backend/archunit_store/`）的守卫测试——这两份台账不随开源仓发布，不带 `-Pci` 时它们会因找不到台账而失败。
+
 ## 仓库结构
 
 ```
-backend/             Spring Boot 后端（domain 按功能域分包 + common / ai / config / agent）
+backend/             Spring Boot 后端，Maven 反应堆：19 个构件（契约层 + 容器 + AI 网关 + 15 个业务插件 + 装配根）
 frontend/            主前端（Vue3；src/features 功能域 + src/shared 公共）
 debug-frontend/      调试可视化前端（构建进 static/debug）
 desktop/             Electron 桌面端壳（main.js + electron-builder 配置）
 packaging/           桌面端配套：jlink 裁剪 JRE、图标源与产物
-docs/                文档（中文；含 主对接文档 / 次对接文档 / 架构 等治理文档）
-scripts/             开发/测试辅助脚本
-tests/               浏览器端到端验证等
+docs/                理论参考与借鉴来源
 ```
 
 ## 开发约定（重要）

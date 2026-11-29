@@ -1,0 +1,117 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.holzyn</groupId>
+        <artifactId>holzyn-actor-parent</artifactId>
+        <version>1.1.4-beta.1</version>
+    </parent>
+
+    <artifactId>actor-module-agent</artifactId>
+    <name>actor-module-agent</name>
+    <description>智能体插件：感知、思考、决策编排、角色扮演、引擎运行时、学习、主动性</description>
+
+    <!--
+      依赖铁律（设计文档 §4.3）：插件只允许依赖 actor-shared + actor-support。
+        · 不依赖 actor-runtime / actor-infra-ai（AI 只能走 shared.port.AiGateway，
+          判定闸门走 P20/P21/P22/P135 等端口，向量存取走 P135 KnowledgeVectorPort）；
+        · 不依赖 actor-legacy（反向禁止：legacy 允许依赖插件，插件看不见 legacy）；
+        · 不依赖 actor-module-*（记忆走 P19 MemoryPort/MemoryQueryPort，判定走 P22 DecisionGatePort，
+          知识检索走 P135，prompt 走 P15，用量走 P16，身份走 P16b）。
+
+      **整域闭合**：138 个主源码全部在本构件
+        （domain.agent 117 + domain.knowledge 16 + domain.action 2
+         + domain.conversation.controller 2 + domain.conversation.event 1）。
+       把后三个 conversation 子包并入 domain.agent.conversation（domain.agent 117 → 120）。
+
+      与 B7-B12 不同，本批次的六条出边在**搬文件之前**就已清零，故不再有「搬完才知道」的返工：
+        · agent -> decision  → 0（P22 DecisionGatePort：SocialWillingnessGate 本体改判给 decision 域，
+          agent 侧只保留 evaluateSocialWillingness / socialDenialText 的端口调用）
+        · agent -> memory    → 0（P19 MemoryPort / MemoryQueryPort：AgentMemoryService 本体改判给 memory 域，
+          它才是 actor_memory 的唯一写入口；agent 侧只留端口）
+        · agent -> infra-ai  → 0（P135 KnowledgeVectorPort：知识向量化与检索不再 import langchain4j）
+        · agent -> ops       → 0（P131 AiCallObservationPort / P21 TraceContextPort）
+        · agent -> platform  → 0（B12 已收口：P15/P16/P16b/P129）
+        · agent -> project   → 0（B11 已收口：P128/P125/P126）
+      反向入边：decision -> agent、memory -> agent 已随上面两个类的改判同时清零；
+      剩下的 ops -> agent（10 个文件）与 transition -> agent 按 B11「ops -> project」先例
+      留到 B15 / R7，故 legacy 仍保持 compile 作用域（见 actor-legacy/pom.xml 注释）。
+
+      为什么这里没有 langchain4j / spring-ai-*：智体层不该知道任何具体模型 SDK，
+      它只认 shared.port.AiGateway + shared.dto 的四类类型（AGENTS.md §8.1 第 11 条）。
+    -->
+
+    <dependencies>
+        <dependency>
+            <groupId>com.holzyn</groupId>
+            <artifactId>actor-shared</artifactId>
+        </dependency>
+
+        <!-- SSE 生命周期（角色对话流式推送）+ AfterCommit（事务后回调） -->
+        <dependency>
+            <groupId>com.holzyn</groupId>
+            <artifactId>actor-support</artifactId>
+        </dependency>
+
+        <!-- 智能体的实体（AgentEntity/ActorMemory 视图）+ JPA 仓库 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-data-jpa</artifactId>
+        </dependency>
+
+        <!-- @Service / @Component / @ConfigurationProperties -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-autoconfigure</artifactId>
+        </dependency>
+
+        <!-- 角色对话/知识/行动 REST 端点（含 SseEmitter） -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-webmvc</artifactId>
+        </dependency>
+
+        <!-- 请求/响应体与 JSON 列（tools.jackson） -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-json</artifactId>
+        </dependency>
+
+        <!-- 入参校验（@Valid 请求模型） -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-validation</artifactId>
+        </dependency>
+
+        <!-- 短事务（只包写，不包 AI——AiCallOutsideTransactionTest 是本条的守卫） -->
+        <dependency>
+            <groupId>org.springframework</groupId>
+            <artifactId>spring-tx</artifactId>
+        </dependency>
+
+        <dependency>
+            <groupId>org.slf4j</groupId>
+            <artifactId>slf4j-api</artifactId>
+        </dependency>
+
+        <dependency>
+            <groupId>org.projectlombok</groupId>
+            <artifactId>lombok</artifactId>
+            <optional>true</optional>
+        </dependency>
+
+        <!-- 测试：本构件的单元测试全部用 Mockito 替身，不加载 Spring 上下文 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-webmvc-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.mockito</groupId>
+            <artifactId>mockito-core</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+</project>

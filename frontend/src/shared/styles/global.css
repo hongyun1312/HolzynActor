@@ -123,9 +123,12 @@ img { max-width: 100%; display: block; }
   flex-wrap: wrap;
 }
 .page-title {
-  font-size: 1.3rem;
-  font-weight: 700;
-  line-height: 1.3;
+  /* 《Web 桌面端界面设计规范 v1.0》§2：页面内标题区 28–32px Semibold。
+     根字号 17px → 1.65rem ≈ 28px；字重 600（700 在 28px 上会发闷）。 */
+  font-size: 1.65rem;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
   color: var(--text-primary);
   margin: 0;
 }
@@ -350,15 +353,21 @@ body.is-resizing * { cursor: col-resize !important; }
   --glass-input: rgba(255, 255, 255, 0.82);
   --glass-border: rgba(15, 17, 21, 0.1);
   --glass-scrim: rgba(246, 249, 253, 0.55);       /* 全页可读性压暗层：背景再花也压得下去 */
+  /* 网格方块背景专用压暗层：背景只有 1px 细线 + 10px 小色块，用云间列车那档 0.55 会把效果洗没 */
+  --glass-scrim-grid: rgba(246, 249, 253, 0.30);
+  --grid-line: rgba(31, 35, 40, 0.055);           /* 10px 网格线：1px 线覆盖 10% 面积，透明度须低于 0.06 */
   --glass-topbar-bg: rgba(255, 255, 255, 0.9);
   --glass-topbar-border: rgba(15, 17, 21, 0.1);
   --glass-blur: 18px;
   --glass-saturate: 1.35;
 
-  /* 分层背景（浅色玻璃）：层 1 承载内容 → 不透明到 0.9；层 2/3 是内嵌块，也要够实 */
-  --bg-layer-1: rgba(255, 255, 255, 0.9);
-  --bg-layer-2: rgba(255, 255, 255, 0.78);
-  --bg-layer-3: rgba(255, 255, 255, 0.86);
+  /* 分层背景（浅色）：内容面一律不透明——玻璃只留给导航层与控制层 */
+  --bg-layer-1: #ffffff;
+  --bg-layer-2: #f5f8fc;
+  --bg-layer-3: #eef2f7;
+  /* 内容面：卡片与表格取这一档，背景画布不再透上来干扰正文，只在容器之间的缝隙里露出来。 */
+  --surface-content: #ffffff;
+  --surface-content-2: #f5f8fc;
   --bg-hover: rgba(15, 17, 21, 0.06);
   --bg-active: rgba(15, 17, 21, 0.12);
   --bg-mask: rgba(15, 17, 21, 0.4);
@@ -394,14 +403,16 @@ body.is-resizing * { cursor: col-resize !important; }
   --el-fill-color: var(--glass-input);
   --el-fill-color-light: rgba(255, 255, 255, 0.4);
   --el-fill-color-lighter: rgba(255, 255, 255, 0.3);
-  --el-fill-color-blank: transparent;
+  /* 输入框/下拉的底：原来是 transparent，玻璃场景下控件只剩一圈描边，
+     一排筛选器看着像「全部禁用」（普通人群页实测）。给一档接近不透明的白底，控件才立得起来。 */
+  --el-fill-color-blank: rgba(255, 255, 255, 0.92);
   --el-fill-color-dark: rgba(15, 17, 21, 0.08);
   --el-disabled-bg-color: rgba(15, 17, 21, 0.05);
   --el-mask-color: var(--bg-mask);
-  /* 表格（透明底露出卡片磨砂，表头略白） */
-  --el-table-bg-color: transparent;
+  /* 表格（内容面）：整表必须有底，否则行文字直接压在背景画布上（普通人群页实测不可读） */
+  --el-table-bg-color: var(--surface-content);
   --el-table-tr-bg-color: transparent;
-  --el-table-header-bg-color: rgba(255, 255, 255, 0.28);
+  --el-table-header-bg-color: var(--surface-content-2);
   --el-table-border-color: var(--border-l1);
   --el-table-row-hover-bg-color: rgba(15, 17, 21, 0.05);
   /* 折叠面板 / 标签页透明化（让所在卡片磨砂透出） */
@@ -414,8 +425,8 @@ body.is-resizing * { cursor: col-resize !important; }
      （用户原话「界面中间与背景靠色…背景与文字混杂」）。承载正文的面板一律 ≥0.9，
      只留边缘与顶部栏做玻璃感；描边同时加深，容器边界必须看得见。 */
   --hm-page-bg: transparent;
-  --hm-panel: rgba(255, 255, 255, 0.9);
-  --hm-panel-strong: rgba(255, 255, 255, 0.95);
+  --hm-panel: #ffffff;
+  --hm-panel-strong: #ffffff;
   --hm-border: rgba(90, 125, 205, 0.34);
   --hm-border-soft: rgba(90, 125, 205, 0.2);
 }
@@ -428,6 +439,9 @@ body.is-resizing * { cursor: col-resize !important; }
   --glass-input: rgba(255, 255, 255, 0.08);
   --glass-border: rgba(255, 255, 255, 0.14);
   --glass-scrim: rgba(4, 8, 16, 0.4);
+  /* 夜空下网格方块同样用更轻的一档压暗层；格线反相为浅色细线 */
+  --glass-scrim-grid: rgba(4, 8, 16, 0.30);
+  --grid-line: rgba(255, 255, 255, 0.075);
   --glass-topbar-bg: rgba(8, 14, 22, 0.55);
   --glass-topbar-border: rgba(255, 255, 255, 0.1);
   --glass-blur: 18px;
@@ -444,10 +458,13 @@ body.is-resizing * { cursor: col-resize !important; }
   --accent-contrast: #fff;
   --brand-primary: #8ab0ff;
 
-  /* 分层背景（夜空玻璃） */
-  --bg-layer-1: var(--glass-bg-strong);
-  --bg-layer-2: rgba(255, 255, 255, 0.05);
-  --bg-layer-3: var(--glass-input);
+  /* 分层背景（夜空）：内容面同样不透明 */
+  --bg-layer-1: #131c2b;
+  --bg-layer-2: #182334;
+  --bg-layer-3: #1d2939;
+  /* 内容面（深色同样不透明：亮色桥体与白天云层会透过半透明卡片，在正文下形成灰带） */
+  --surface-content: #131c2b;
+  --surface-content-2: #182334;
   --bg-hover: rgba(255, 255, 255, 0.1);
   --bg-active: rgba(255, 255, 255, 0.16);
   --bg-mask: rgba(0, 0, 0, 0.55);
@@ -483,13 +500,13 @@ body.is-resizing * { cursor: col-resize !important; }
   --el-fill-color: rgba(255, 255, 255, 0.1);
   --el-fill-color-light: rgba(255, 255, 255, 0.08);
   --el-fill-color-lighter: rgba(255, 255, 255, 0.06);
-  --el-fill-color-blank: transparent;
+  --el-fill-color-blank: rgba(255, 255, 255, 0.07);
   --el-fill-color-dark: rgba(255, 255, 255, 0.16);
   --el-disabled-bg-color: rgba(255, 255, 255, 0.05);
   --el-mask-color: var(--bg-mask);
-  --el-table-bg-color: transparent;
+  --el-table-bg-color: var(--surface-content);
   --el-table-tr-bg-color: transparent;
-  --el-table-header-bg-color: rgba(255, 255, 255, 0.09);
+  --el-table-header-bg-color: var(--surface-content-2);
   --el-table-border-color: rgba(255, 255, 255, 0.1);
   --el-table-row-hover-bg-color: rgba(255, 255, 255, 0.06);
   --el-collapse-header-bg-color: transparent;
@@ -507,27 +524,57 @@ body.is-resizing * { cursor: col-resize !important; }
   --el-color-info-light-8: color-mix(in srgb, var(--el-color-info) 20%, rgba(10, 16, 26, 0.9));
   --el-color-info-light-9: color-mix(in srgb, var(--el-color-info) 12%, rgba(10, 16, 26, 0.9));
 
-  /* 主页世界地图（夜空玻璃） */
+  /* 主页世界地图（夜空） */
   --hm-page-bg: transparent;
-  --hm-panel: rgba(13, 20, 36, 0.5);
-  --hm-panel-strong: rgba(13, 20, 36, 0.62);
+  --hm-panel: #101a29;
+  --hm-panel-strong: #131f31;
   --hm-border: rgba(120, 160, 255, 0.2);
   --hm-border-soft: rgba(120, 160, 255, 0.14);
 }
 
-/* ===== 液态玻璃材质：全站主要面统一为「半透明 + 背景模糊」 =====
+/* ===== 材质分工（规范 §7）：玻璃只给导航层与控制层，内容面用不透明表面 =====
+   2026-11-27 调整依据：《Web 桌面端界面设计规范 v1.0》§7「玻璃材质仅用于导航层和控制层：
+   桌面 Sidebar、顶部工具栏、Popover、浮动面板。主内容区、长列表、表格禁止使用 backdrop-filter」。
+   旧实现把 .tech-card / .set-card / .el-card 也做成「半透明 + 背景模糊」，云间列车画布直接透过卡片，
+   实测出现两类问题：① 表格行文字压在画面上读不清（普通人群页）；② 空白页整片露出背景，页面像没做完。
    ⚠️ 声明顺序：-webkit-backdrop-filter 必须在 backdrop-filter 之前，
    lightningcss 才会同时保留两者（标准属性在前会被前缀合并吞掉，实测 Chrome 已不支持 -webkit- 别名）。 */
-.glass-scene .tech-card,
-.glass-scene .set-card,
-.glass-scene .el-card,
 .glass-scene .domain-sidebar {
   background: var(--glass-bg-strong);
   -webkit-backdrop-filter: blur(var(--glass-blur, 18px)) saturate(var(--glass-saturate, 1.35));
   backdrop-filter: blur(var(--glass-blur, 18px)) saturate(var(--glass-saturate, 1.35));
 }
+/* 内容面（卡片）：不透明表面 + 细描边，不加模糊 —— 层级由「卡片之间露出的背景」承担 */
+.glass-scene .tech-card,
+.glass-scene .set-card,
+.glass-scene .el-card {
+  background: var(--surface-content, var(--bg-layer-1));
+}
+
+/* 表格内容面：EP 在 `.el-table` 自身上重新声明了 --el-table-*（变量在元素本层赋值，
+   祖先的继承值会被它盖掉），所以必须直接命中 `.el-table`，改 .glass-scene 那一层不生效。
+   实测（2026-11-27）：不写这段时整表透明，行文字直接压在云间列车画布上。 */
+.el-table {
+  --el-table-bg-color: var(--surface-content, var(--bg-layer-1));
+  --el-table-tr-bg-color: transparent;
+  --el-table-header-bg-color: var(--surface-content-2, var(--bg-layer-2));
+}
 /* 科技卡悬浮态恢复主色描边（不被上方玻璃规则吞掉） */
 .glass-scene .tech-card:hover { border-color: var(--accent-border); }
+
+/* 内容层里的 el-tag(plain)：EP 的 plain 变体用 --el-fill-color-blank（≈白）作底、
+   语义色的 text/light 级作字与描边，铺在白卡片上只剩一层浅灰（实测 info 标签
+   #909399 文字 + #c8c9cc 边框，1440 下看着像空列）。补一层内容面底 + 更实的描边，
+   并把 info 文字压到 regular 级；深色主题共用同一套变量，无需另写。 */
+.glass-scene .el-tag.is-plain,
+body.holzyn-glass .el-tag.is-plain {
+  background: var(--surface-content-2, var(--bg-layer-2));
+  border-color: var(--border-l2);
+}
+.glass-scene .el-tag--info.is-plain,
+body.holzyn-glass .el-tag--info.is-plain {
+  --el-tag-text-color: var(--text-regular);
+}
 
 /* 玻璃面板通用类：磨砂半透明 + 背景模糊 + 内顶高光 + 微描边（颜色随主题取 --glass-*） */
 .glass-panel {
@@ -548,9 +595,11 @@ body.holzyn-glass {
   --glass-overlay-border: rgba(15, 17, 21, 0.12);
   --glass-overlay-shadow: 0 24px 64px rgba(15, 17, 21, 0.28);
 
-  --bg-layer-1: rgba(255, 255, 255, 0.85);
-  --bg-layer-2: rgba(255, 255, 255, 0.6);
-  --bg-layer-3: rgba(255, 255, 255, 0.7);
+  /* 内容面（卡片/表格底）：规范 §7「玻璃仅用于导航层与控制层，主内容区、长列表、表格禁止 backdrop-filter」。
+     这里的 0.94 是「近乎不透明」而非纯实色——保留一档空气感，但背景画布不再透上来干扰正文（旧值 0.85 实测表格文字压在画面上）。 */
+  --bg-layer-1: rgba(255, 255, 255, 0.94);
+  --bg-layer-2: rgba(244, 246, 250, 0.9);
+  --bg-layer-3: rgba(236, 239, 245, 0.92);
   --bg-hover: rgba(15, 17, 21, 0.06);
   --bg-active: rgba(15, 17, 21, 0.12);
   --bg-mask: rgba(15, 17, 21, 0.4);
@@ -572,13 +621,14 @@ body.holzyn-glass {
   --el-fill-color: rgba(255, 255, 255, 0.7);
   --el-fill-color-light: rgba(255, 255, 255, 0.6);
   --el-fill-color-lighter: rgba(255, 255, 255, 0.55);
-  --el-fill-color-blank: rgba(255, 255, 255, 0.85);
+  --el-fill-color-blank: rgba(255, 255, 255, 0.94);
   --el-fill-color-dark: rgba(15, 17, 21, 0.1);
   --el-disabled-bg-color: rgba(15, 17, 21, 0.05);
   --el-mask-color: var(--bg-mask);
-  --el-table-bg-color: transparent;
+  /* 表格是「内容」，必须自带不透明底：此前整表 transparent，行文字直接压在背景画布上（普通人群页实测不可读） */
+  --el-table-bg-color: var(--bg-layer-1);
   --el-table-tr-bg-color: transparent;
-  --el-table-header-bg-color: rgba(255, 255, 255, 0.6);
+  --el-table-header-bg-color: var(--bg-layer-2);
   --el-table-border-color: rgba(15, 17, 21, 0.1);
   --el-table-row-hover-bg-color: rgba(15, 17, 21, 0.06);
 }
@@ -592,7 +642,7 @@ html[data-theme="dark"] body.holzyn-glass {
   --text-secondary: #b7c5d9;
   --text-tertiary: #90a1ba;
   --text-placeholder: #6c7d97;
-  --bg-layer-1: rgba(18, 27, 41, 0.88);
+  --bg-layer-1: rgba(18, 27, 41, 0.94);
   --bg-layer-2: rgba(255, 255, 255, 0.06);
   --bg-layer-3: rgba(255, 255, 255, 0.1);
   --bg-hover: rgba(255, 255, 255, 0.1);
@@ -620,8 +670,8 @@ html[data-theme="dark"] body.holzyn-glass {
   --el-fill-color-dark: rgba(255, 255, 255, 0.16);
   --el-disabled-bg-color: rgba(255, 255, 255, 0.05);
   --el-mask-color: rgba(3, 8, 14, 0.6);
-  --el-table-bg-color: rgba(255, 255, 255, 0.04);
-  --el-table-tr-bg-color: rgba(255, 255, 255, 0.04);
+  --el-table-bg-color: var(--bg-layer-1);
+  --el-table-tr-bg-color: transparent;
   --el-table-header-bg-color: rgba(255, 255, 255, 0.09);
   --el-table-border-color: rgba(255, 255, 255, 0.12);
   --el-table-row-hover-bg-color: rgba(255, 255, 255, 0.08);
@@ -668,6 +718,18 @@ body.holzyn-glass .el-popper.is-light {
   color: var(--text-primary);
   box-shadow: 0 10px 28px rgba(15, 17, 21, 0.18);
 }
+
+/* ===== 全高抽屉（.h-drawer）=====
+   抽屉里承载的是整块面板（如角色名单、世界演化），面板自带页头与内边距，
+   抽屉壳不再套第二层 padding，也不显示空的 header——否则会出现「两层标题 + 双层留白」。
+   抽屉 teleport 到 body，故这些规则必须非 scoped。 */
+.h-drawer .el-drawer__header { display: none; }
+.h-drawer .el-drawer__body {
+  padding: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.h-drawer .el-drawer__body > * { height: 100%; }
 
 /* ===== 统一弹窗规范（.h-dialog）=====
    项目画廊三个入口弹窗（导入项目 / 新增项目 / 设置）共用，收口「头部 → 说明 → 内容 → 页脚」
@@ -785,4 +847,60 @@ body.holzyn-glass .el-popper.is-light {
   max-width: var(--content-max-w, var(--page-w-wide, 1440px));
   margin-inline: auto;
   min-width: 0;
+}
+
+/* ============================================================
+   网格方块动效 · 方块本体（界面背景三选一之「网格方块」）
+   为什么放在全局而不是某个组件的 scoped <style>：
+   方块由 `shared/components/gridTileFx.js` 在运行时 createElement 生成，
+   Vue 的 scoped 样式靠编译期打在模板元素上的 data-v 属性匹配，运行时节点匹配不到；
+   而这一份样式同时服务两处宿主（`GridTileBackground` 背景位 / `GridTileFxLayer` 爆点位），
+   放全局只写一次，也避免两个组件各写一份关键帧。
+   ============================================================ */
+.gtb-tile {
+  position: absolute;
+  top: 0;
+  left: 0;            /* 实际 left/top 由 JS 按 10px 网格写入（一次性布局，不逐帧改） */
+  width: 10px;
+  height: 10px;
+  /* 只动 transform / opacity：这两个属性不走布局与重绘，交给合成器线程（§4.1 依据 MDN） */
+  will-change: transform, opacity;
+  animation-name: gtb-tile-life;
+  animation-duration: 600ms;   /* JS 会按 ±15% 抖动覆盖 */
+  animation-timing-function: cubic-bezier(0.2, 0.75, 0.3, 1);
+  animation-fill-mode: forwards;
+}
+@keyframes gtb-tile-life {
+  0%   { opacity: 0; transform: scale(0.35); }
+  12%  { opacity: 1; transform: scale(1); }
+  58%  { opacity: 1; transform: scale(1); }
+  100% { opacity: 0; transform: scale(0.55); }
+}
+
+/* ============================================================
+   网格方块动效 · 雨滴涟漪 / 水面涌浪（新增两种背景形态）
+   两种形态复用 .gtb-tile 的定位与合成器属性，只换动画名与时长：
+   - is-rip  波前：单圈 600ms，亮起后在 60% 处开始收，峰值与膨胀由 JS 写 --peak / --bloom；
+   - is-wave 光点：1100ms，不缩放只呼吸，避免整条波峰像扫描条。
+   峰值必须走 CSS 变量而不是内联 opacity——内联 opacity 会被关键帧直接覆盖。
+   ============================================================ */
+.gtb-tile.is-rip {
+  animation-name: gtb-tile-rip;
+  animation-timing-function: cubic-bezier(0.15, 0.7, 0.25, 1);
+}
+@keyframes gtb-tile-rip {
+  0%   { opacity: 0; transform: scale(0.55); }
+  14%  { opacity: var(--peak, 1); transform: scale(1); }
+  60%  { opacity: calc(var(--peak, 1) * 0.82); transform: scale(calc(var(--bloom, 1) * 0.96)); }
+  100% { opacity: 0; transform: scale(var(--bloom, 1)); }
+}
+
+.gtb-tile.is-wave {
+  animation-name: gtb-tile-wave;
+  animation-timing-function: ease-in-out;
+}
+@keyframes gtb-tile-wave {
+  0%   { opacity: 0; transform: scale(0.9); }
+  22%  { opacity: var(--peak, 0.22); transform: scale(1); }
+  100% { opacity: 0; transform: scale(1); }
 }

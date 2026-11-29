@@ -17,8 +17,10 @@
  */
 
 import { createRouter, createWebHistory } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { useAccountStore } from '@/shared/store'
+import { CAPABILITY_STATE, useModeStore } from '@/shared/store/mode'
+import { COMPANION_HOME, findItemByPath, interfaceOfPath, modeInfo } from '@/shared/layout/navModel'
 import { fetchCurrentWorld, openWorld, closeWorld } from '@/shared/api'
 import { isGuideArmed } from '@/shared/onboarding/firstRunGuide'
 import { isDevUnlocked } from '@/shared/composables/useDevMode'
@@ -33,7 +35,7 @@ import { consumeSkipStartupRedirect, markDevEntry } from '@/features/dev/devCont
 let startupRedirectHandled = false
 
 /**
- * 深链兜底（V1.1.2-beta.1 M5 §3.12）：最近一次已确认挂载的世界 id。
+ * 深链兜底（V1.1.2-beta.1 §3.12）：最近一次已确认挂载的世界 id。
  *
  * <p>单活动世界模型下，`/world/:id/**` 的页面全都要读世界库；若那个世界没挂载，
  * 这些接口会 409/空数据，用户看到的是"页面空白"而不是"请先打开世界"。所以每次进入
@@ -59,7 +61,7 @@ export function resetEnsuredWorld() {
 
 /**
  * HolzynActor 前端路由。
- * 顶层路由：/onboarding（首次设置向导）、/（世界画廊，V1.1.2-beta.1 M5 起）、/world/new（新建世界）。
+ * 顶层路由：/onboarding（首次设置向导）、/（世界画廊，V1.1.2-beta.1 起）、/world/new（新建世界）。
  * 世界空间路由（带 :id，全部位于 ProjectLayout 骨架内）：
  * /world/:id/sandbox（世界地图·世界主页，默认落地）、/world/:id/dialogue（对谈·静止世界聊天）、
  * /world/:id/dashboard（世界仪表盘）、
@@ -68,8 +70,8 @@ export function resetEnsuredWorld() {
  * /crowds（普通型人群）、/timeline（时间线）、/knowledge（知识库）
  * —— 后三个原为隐藏页， 恢复侧边栏入口。
  * 已移除：/login、/register（登录鉴权整体移除，首次启动引导本地账户设置）；
- * /evolve（世界演化旧路由，M4 起能力拆入新首页右栏「世界演化面板」+ 对戏抽屉，路由一并移除）。
- * 路径词汇（M5 §3.13）：对外 HTTP/前端路由一律用 world(s)，Java 实体/服务名/project_id 列保留旧名。
+ * /evolve（世界演化旧路由，能力拆入新首页右栏「世界演化面板」+ 对戏抽屉，路由一并移除）。
+ * 路径词汇（对外 HTTP/前端路由一律用 world(s)，Java 实体/服务名/project_id 列保留旧名）。
  */
 const routes = [
   // ==================== 首次设置向导（本地个人账户） ====================
@@ -116,9 +118,9 @@ const routes = [
       { path: 'usage', name: 'global-settings-usage', component: () => import('@/features/settings/views/ProjectUsageSettings.vue'), meta: { requiresAccount: true, title: 'AI 用量 · HolzynActor', domain: 'observe' } },
       // 界面与布局（全局）：面板宽度/信息密度/抽屉固定/导览重看——不依赖具体项目，故项目内外共用同一页
       { path: 'appearance', name: 'global-settings-appearance', component: () => import('@/features/settings/views/ProjectAppearanceSettings.vue'), meta: { requiresAccount: true, title: '界面与布局 · HolzynActor', domain: 'settings' } },
-      // 项目级 AI 助手（M1+M2）：能力说明 + docs 索引管理与工具清单
+      // 项目级 AI 助手：能力说明 + docs 索引管理与工具清单
       { path: 'assistant', name: 'global-settings-assistant', component: () => import('@/features/settings/views/ProjectAssistantSettings.vue'), meta: { requiresAccount: true, title: '助手设置 · HolzynActor', domain: 'settings' } },
-      // 玩家档案（M3）：persona 六维（用户级）；每角色关系设定需在项目内编辑
+      // 玩家档案：persona 六维（用户级）；每角色关系设定需在项目内编辑
       { path: 'player-profile', name: 'global-settings-player-profile', component: () => import('@/features/settings/views/PlayerProfileView.vue'), meta: { requiresAccount: true, title: '玩家档案 · HolzynActor', domain: 'settings' } },
       // 更新与版本（U1 桌面端更新机制）：当前版本/检查更新/下载进度/数据备份回滚/更新说明
       { path: 'update', name: 'global-settings-update', component: () => import('@/features/settings/views/UpdateSettingsView.vue'), meta: { requiresAccount: true, title: '更新与版本 · HolzynActor', domain: 'settings' } }
@@ -150,7 +152,7 @@ const routes = [
     ]
   },
 
-  // ==================== 世界画廊（默认落地页，V1.1.2-beta.1 M5） ====================
+  // ==================== 世界画廊（默认落地页，V1.1.2-beta.1） ====================
   {
     path: '/',
     name: 'gallery',
@@ -176,6 +178,24 @@ const routes = [
     meta: { requiresAccount: true, title: '世界初始化 · HolzynActor' }
   },
 
+  // ==================== 陪伴空间（项目外：不依赖任何世界） ====================
+  // 顶层路由，必须同步 SpaForwardController 白名单（否则打 jar 后刷新 404）。
+  // 与 /world/:id/** 完全分开：陪伴角色可以没有项目，界面也就不该出现项目侧栏。
+  // 这里刻意写路径字面量而不是 COMPANION_HOME：`SpaRouteWhitelistTest` 按路由表里的
+  // 字符串字面量推导「哪些页面需要后端转发」，用常量会解析不到，白名单条目就成了「来历不明」。
+  {
+    path: '/companion',
+    name: 'companion-space',
+    component: () => import('@/features/companion/views/CompanionSpaceView.vue'),
+    meta: { requiresAccount: true, title: '陪伴空间 · HolzynActor' }
+  },
+  {
+    path: '/companion/:id(\\d+)',
+    name: 'companion-chat',
+    component: () => import('@/features/companion/views/CompanionChatView.vue'),
+    meta: { requiresAccount: true, title: '陪伴 · HolzynActor' }
+  },
+
   // ==================== 项目空间（悬浮岛侧边栏 + 顶部栏 + 内容区） ====================
   {
     path: '/world/:id',
@@ -185,7 +205,7 @@ const routes = [
       // 世界沙盘 S1：项目默认落地页 = 世界沙盘（绝对主界面，侧边栏第一位）
       // 注意：相对 redirect 在本项目 vue-router 下会按根路径解析（潜藏坑），此处用函数生成绝对路径
       { path: '', redirect: (to) => `/world/${to.params.id}/sandbox` },
-      // 1. 世界地图：项目默认落地页（M4 新首页：2D 地图 + 双主角并置，取代旧 3D 沙盘）
+      // 1. 世界地图：项目默认落地页（新首页：2D 地图 + 双主角并置，取代旧 3D 沙盘）
       //    meta.fullbleed 不再需要（三层壳内布局，非全屏 3D 画布）
       { path: 'sandbox', name: 'project-sandbox', component: () => import('@/features/home/views/NewHomeView.vue'), meta: { title: '世界地图 · HolzynActor', domain: 'world' } },
       // V2.0 §4.2 P4：世界直播（纯前端聚合：事件流 + 角色当前行动 + 宏观指标 + 世界时钟）
@@ -243,9 +263,9 @@ const routes = [
           { path: 'usage', name: 'project-settings-usage', component: () => import('@/features/settings/views/ProjectUsageSettings.vue'), meta: { title: 'AI 用量 · HolzynActor', domain: 'observe' } },
           // 界面与布局（新增）：面板宽度、信息密度、内容宽度、抽屉固定、导览重看
           { path: 'appearance', name: 'project-settings-appearance', component: () => import('@/features/settings/views/ProjectAppearanceSettings.vue'), meta: { title: '界面与布局 · HolzynActor', domain: 'settings' } },
-          // 项目级 AI 助手（M1+M2）
+          // 项目级 AI 助手
           { path: 'assistant', name: 'project-settings-assistant', component: () => import('@/features/settings/views/ProjectAssistantSettings.vue'), meta: { title: '助手设置 · HolzynActor', domain: 'settings' } },
-          // 玩家档案（M3）：persona 六维 + 本项目角色关系设定/关系行
+          // 玩家档案：persona 六维 + 本项目角色关系设定/关系行
           { path: 'player-profile', name: 'project-settings-player-profile', component: () => import('@/features/settings/views/PlayerProfileView.vue'), meta: { title: '玩家档案 · HolzynActor', domain: 'settings' } },
           // 更新与版本（U1 桌面端更新机制）
           { path: 'update', name: 'project-settings-update', component: () => import('@/features/settings/views/UpdateSettingsView.vue'), meta: { title: '更新与版本 · HolzynActor', domain: 'settings' } }
@@ -354,7 +374,7 @@ router.beforeEach(async (to, from) => {
     return { path: '/onboarding', query: { redirect: to.fullPath } }
   }
 
-  // 深链兜底守卫（M5 §3.12）：直接访问/刷新 /world/:id/** 时，先把该世界挂上。
+  // 深链兜底守卫（§3.12）：直接访问/刷新 /world/:id/** 时，先把该世界挂上。
   // 单活动世界模型下世界内接口都要求"已挂载"；不在这里补一次 open，用户看到的就是
   // 一堆空面板或 409，而不是"这个世界被打开了"。
   // 切世界（顶栏世界切换器）也走这条路：当前挂着 A、目标 B → 先 close(A) 再 open(B)，
@@ -377,7 +397,7 @@ router.beforeEach(async (to, from) => {
   // 世界沙盘 S1：应用启动直达上次所在项目（仅画廊落地页首次导航触发；会话内回画廊不再重定向）
   // v1.1.0-beta.2：新用户引导「待启动」时屏蔽直达——刚完成首次向导的用户必须落在画廊看到引导
   // （否则「安装完成 → 直接进示例世界」绕过了引导；待启动标记由 FirstRunGuide 消费后清除）。
-  // V1.1.2-beta.1 M5：「上次所在项目」改由目录库的"当前挂载世界"提供（GET /api/worlds/current）——
+  // V1.1.2-beta.1：「上次所在项目」改由目录库的"当前挂载世界"提供（GET /api/worlds/current）——
   // 单活动世界模型下，"世界还开着"是唯一的自动直达理由；没挂载就老老实实停在世界画廊。
   if (!startupRedirectHandled && account.isOnboarded && to.path === '/' && !isGuideArmed()
       && !consumeSkipStartupRedirect()) {
@@ -385,16 +405,127 @@ router.beforeEach(async (to, from) => {
     try {
       const current = await fetchCurrentWorld()
       if (current && current.id && current.mounted !== false) {
-        return { path: `/world/${current.id}/sandbox` }
+        // 落点跟随运行模式：聊天模式下直接回对谈。写死 /sandbox 会让「上次停在聊天模式」的用户
+        // 一开应用就被问「要不要切回世界模式」——那不是他刚做的事，只是启动快捷方式不认识模式。
+        const modeStore = useModeStore()
+        await modeStore.load(current.id)
+        const mode = modeInfo(modeStore.modeOf(current.id))
+        // 陪伴模式的落点在项目之外（/companion），不能拼成 /world/:id/companion
+        if (mode.key === 'companion') return { path: COMPANION_HOME }
+        return { path: `/world/${current.id}/${mode.routeReady ? mode.landing : 'sandbox'}` }
       }
     } catch (_) {
       // 后端未就绪 / 目录库还没有世界 → 留在世界画廊
     }
   }
+  // 运行模式能力守卫：目标页声明了能力、而当前模式下它不可用时，先问「要不要切过去」，
+  // 用户不肯切才回落地页。判定源只有两个：后端能力矩阵（GET /api/modes/capabilities）与
+  // 当前模式（GET operating-mode），这里不写任何「聊天模式不该有地图」这类硬编码——矩阵改了，守卫自动跟着改。
+  // 失败一律放行：把「没查到」当成「不可用」，一次网络抖动就会把用户困在原地。
+  if (deepLink) {
+    const projectId = Number(deepLink[1])
+    const capability = findItemByPath(to.path, projectId)?.capability
+    if (capability) {
+      const decision = await resolveModeGate(projectId, capability, to.path, from.path)
+      if (decision !== null) return decision
+    }
+  }
   return true
 })
 
-router.afterEach((to) => { if (to.meta?.title) document.title = to.meta.title })
+/**
+ * 运行模式能力守卫（放行返回 {@code null}）。
+ *
+ * <p><b>{@code SWITCH_REQUIRED} 是「换一种模式就能用」，不是「不能来」</b>：这里弹一次确认，
+ * 用户同意就地切换（{@code source=page}——页面入口引导的切换），然后继续导航到本来要去的页面。
+ * 「世界模式下点对谈 → 确认 → 切到聊天模式」「聊天模式下点世界 → 确认 → 解冻并切回」都是这一条路。</p>
+ *
+ * <p>弹窗必须写清代价（会冻结 / 会恢复世界时间），而不是切完再让用户去顶栏找原因：模式切换会改变
+ * 世界的运行状态，静默改变正是「点了一下对谈，世界就停了却没人知道」的来源。</p>
+ *
+ * <p>{@code UNAVAILABLE} 才回落地页：那种能力在任何可进入的模式下都没有，把入口留着只会让人反复点。</p>
+ *
+ * @param {number} projectId 项目 ID
+ * @param {string} capability 目标页声明的能力
+ * @param {string} path 目标路径（与落地页比较，避免自我重定向）
+ * @param {string} fromPath 来源路径（判断「取消切换」时该留在原地还是回落地页）
+ * @returns {Promise<true|false|{path: string}|null>} true/false=放行/取消导航；{path}=重定向；null=放行
+ */
+async function resolveModeGate(projectId, capability, path, fromPath) {
+  const modeStore = useModeStore()
+  try {
+    await modeStore.loadMatrix()
+    await modeStore.load(projectId)
+  } catch (_) { /* 读取失败按放行处理（见调用处注释） */ }
+
+  if (modeStore.capabilityOf(projectId, capability) === CAPABILITY_STATE.SWITCH_REQUIRED) {
+    const targetKey = modeStore.modeFor(projectId, capability)
+    const target = targetKey ? modeInfo(targetKey) : null
+    if (target?.routeReady) {
+      if (await askSwitchMode(target)) {
+        try {
+          await modeStore.switchMode(projectId, target.key, {
+            confirmThaw: target.key === 'world',
+            source: 'page'
+          })
+          ElMessage.success(`已切换到${target.name}`)
+          // 陪伴模式的落点在项目之外：切换完成后要把人送到陪伴空间，而不是继续进世界子页
+          return target.key === 'companion' ? { path: COMPANION_HOME } : null
+        } catch (e) {
+          ElMessage.error('切换运行模式失败：' + (e?.message || '请稍后重试'))
+        }
+      } else if (fromPath && fromPath.startsWith(`/world/${projectId}/`)) {
+        // 用户选择留在当前模式，且他本来就在这个世界里：取消导航即可，不必把人挪到别处
+        return false
+      }
+    }
+  }
+  if (modeStore.isAllowed(projectId, capability)) {
+    return null
+  }
+  // 回当前模式的落地页；落地页自己也不可用时不重定向——那会把用户送进另一个「不可用」并可能形成死循环
+  const currentMode = modeInfo(modeStore.modeOf(projectId))
+  // 陪伴模式的落点在项目之外（/companion），不能拼成 /world/:id/companion
+  const landing = currentMode.key === 'companion'
+    ? COMPANION_HOME
+    : `/world/${projectId}/${currentMode.landing}`
+  const landingCapability = currentMode.key === 'companion'
+    ? null
+    : findItemByPath(landing, projectId)?.capability
+  if (path !== landing && (!landingCapability || modeStore.isAllowed(projectId, landingCapability))) {
+    ElMessage.warning('当前运行模式下这个页面不可用，已回到可用的入口')
+    return { path: landing }
+  }
+  return null
+}
+
+/**
+ * 确认是否切换运行模式（写清代价）。
+ *
+ * @param {object} target 目标模式元信息（{@link modeInfo} 的返回值）
+ * @returns {Promise<boolean>} true=用户同意切换
+ */
+function askSwitchMode(target) {
+  const consequence = target.key === 'world'
+    ? '切回世界模式会把世界时间从冻结处恢复运行（冻结期间的时间不补推）。'
+    : target.key === 'chat'
+      ? '切到聊天模式会冻结世界时间：世界停止推进，只保留与角色的对话。'
+      : `${target.desc}。`
+  return ElMessageBox.confirm(`${consequence}要现在切换吗？`, `切换到${target.name}`, {
+    confirmButtonText: '切换并进入',
+    cancelButtonText: '留在当前模式',
+    type: 'warning'
+  }).then(() => true).catch(() => false)
+}
+
+router.afterEach((to) => {
+  if (to.meta?.title) document.title = to.meta.title
+  // 记住每个界面最后停留的位置：切换运行模式后回到原处，而不是永远回落地页
+  if (WORLD_DEEP_LINK.test(to.path)) {
+    const projectId = Number(WORLD_DEEP_LINK.exec(to.path)[1])
+    useModeStore().rememberPath(interfaceOfPath(to.path, projectId), to.path)
+  }
+})
 
 /**
  * 全局导航错误兜底：懒加载路由组件失败 / 守卫异常时给出可见提示，

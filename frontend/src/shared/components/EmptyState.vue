@@ -30,8 +30,8 @@
     <EmptyState
       icon="ic_public_message"
       title="与角色对谈"
-      desc="对谈是独立的静止世界模式：创建会话即冻结世界，聊天期间世界零推进。"
-      :points="['创建即冻结', '聊天期间世界零推进', '可随时手动恢复']"
+      desc="对谈运行在聊天模式下：创建会话即冻结世界，聊天期间世界零推进。"
+      :points="['创建即进入聊天模式', '聊天期间世界零推进', '可随时切回世界模式']"
       primary-text="新建对谈" primary-icon="Plus"
       @primary="create"
     >

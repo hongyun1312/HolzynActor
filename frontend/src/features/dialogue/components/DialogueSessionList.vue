@@ -16,49 +16,43 @@
   <aside class="dialogue-session-list" data-tour="dlg-sessions">
     <!-- 头部：新建对谈 -->
     <div class="dsl-header">
-      <span class="dsl-title">对谈会话</span>
+      <span class="dsl-title">对话</span>
       <el-button size="small" type="primary" text @click="$emit('create')">
         <el-icon><HIcon name="Plus" /></el-icon>&nbsp;新建
       </el-button>
     </div>
 
     <!-- 搜索 -->
-    <el-input
-      v-model="keyword"
-      size="small"
-      clearable
-      placeholder="搜索标题 / 角色名 / 地点"
-      class="dsl-search"
-    >
-      <template #prefix><el-icon><HIcon name="Search" /></el-icon></template>
+    <el-input v-model="keyword" size="small" clearable placeholder="搜索标题 / 角色名 / 地点" class="dsl-search">
+      <template #prefix
+        ><el-icon><HIcon name="Search" /></el-icon
+      ></template>
     </el-input>
 
     <!-- 会话列表（按角色分组；记忆态=落盘） -->
     <!-- V2.0（§5.6 空态规范）：侧栏**不放独立空态卡**——同屏只能有 1 个主体空态（中栏那张
          「与角色对谈」教学卡），侧栏无内容时只留一行提示；这里也不重复「+ 新建」CTA
          （标题栏已有），避免"同一屏三个新建入口"。 -->
-    <EmptyState
-      v-if="props.sessions.length === 0"
-      size="panel"
-      title="还没有对谈会话"
-    />
-    <EmptyState
-      v-else-if="filteredGroups.length === 0"
-      size="panel"
-      title="没有匹配的会话"
-    />
+    <EmptyState v-if="props.sessions.length === 0" size="panel" title="还没有对话" />
+    <EmptyState v-else-if="filteredGroups.length === 0" size="panel" title="没有匹配的会话" />
     <div v-else class="dsl-groups">
       <div v-for="g in filteredGroups" :key="g.key" class="dsl-group">
         <div class="dsl-group-head">
-          <el-avatar v-if="g.characterName" :size="18" class="dsl-group-avatar">{{ g.characterName.charAt(0) }}</el-avatar>
+          <el-avatar v-if="g.characterName" :size="18" class="dsl-group-avatar">{{
+            g.characterName.charAt(0)
+          }}</el-avatar>
           <span class="dsl-group-name">{{ g.characterName || '群聊' }}</span>
-          <span class="dsl-group-count">{{ g.sessions.length }}<template v-if="g.sessions.length > 1"> 分支</template></span>
+          <span class="dsl-group-count"
+            >{{ g.sessions.length }}<template v-if="g.sessions.length > 1"> 分支</template></span
+          >
           <button
             type="button"
             class="dsl-branch-plus"
             :title="g.type === 'group' ? '新建群聊' : '与' + (g.characterName || '该角色') + '新建分支会话'"
             @click="$emit('create-branch', g)"
-          >+</button>
+          >
+            +
+          </button>
         </div>
         <div
           v-for="s in g.sessions"
@@ -129,7 +123,7 @@ function matches(s, kw) {
 /** 搜索过滤后的会话分组（按角色名分组，组内按 updatedAt 倒序；组头携带分支新建信息） */
 const filteredGroups = computed(() => {
   const kw = keyword.value.trim().toLowerCase()
-  const filtered = kw ? props.sessions.filter(s => matches(s, kw)) : props.sessions
+  const filtered = kw ? props.sessions.filter((s) => matches(s, kw)) : props.sessions
   const map = new Map()
   for (const s of filtered) {
     const key = s.characterName || '群聊'
@@ -160,32 +154,120 @@ const filteredGroups = computed(() => {
   overflow: hidden;
   flex-shrink: 0;
 }
-.dsl-header { display: flex; align-items: center; justify-content: space-between; padding: 2px 4px; }
-.dsl-title { font-weight: 700; font-size: 0.9rem; color: var(--text-primary); }
-.dsl-search { flex-shrink: 0; }
-.dsl-groups { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
-.dsl-empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; color: var(--text-secondary); font-size: 0.82rem; text-align: center; padding: 12px; }
-.dsl-empty-sub { color: var(--text-tertiary); font-size: 0.72rem; margin-top: 6px; }
-.dsl-group-head { display: flex; align-items: center; gap: 6px; padding: 2px 4px 4px; color: var(--text-secondary); font-size: 0.76rem; font-weight: 600; }
-.dsl-group-avatar { font-size: 0.6rem; }
-.dsl-group-count { margin-left: auto; color: var(--text-tertiary); font-size: 0.7rem; }
+.dsl-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 4px;
+}
+.dsl-title {
+  font-weight: 700;
+  font-size: 0.9rem;
+  color: var(--text-primary);
+}
+.dsl-search {
+  flex-shrink: 0;
+}
+.dsl-groups {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.dsl-empty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-secondary);
+  font-size: 0.82rem;
+  text-align: center;
+  padding: 12px;
+}
+.dsl-empty-sub {
+  color: var(--text-tertiary);
+  font-size: 0.72rem;
+  margin-top: 6px;
+}
+.dsl-group-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 4px 4px;
+  color: var(--text-secondary);
+  font-size: 0.76rem;
+  font-weight: 600;
+}
+.dsl-group-avatar {
+  font-size: 0.6rem;
+}
+.dsl-group-count {
+  margin-left: auto;
+  color: var(--text-tertiary);
+  font-size: 0.7rem;
+}
 .dsl-branch-plus {
-  border: 1px solid var(--border-l2); background: var(--bg-layer-1); cursor: pointer;
-  color: var(--text-tertiary); font-size: 0.8rem; line-height: 1;
-  width: 16px; height: 16px; border-radius: 4px; display: inline-flex;
-  align-items: center; justify-content: center; padding: 0;
+  border: 1px solid var(--border-l2);
+  background: var(--bg-layer-1);
+  cursor: pointer;
+  color: var(--text-tertiary);
+  font-size: 0.8rem;
+  line-height: 1;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
 }
-.dsl-branch-plus:hover { color: var(--state-primary); border-color: color-mix(in srgb, var(--state-primary) 50%, transparent); }
+.dsl-branch-plus:hover {
+  color: var(--state-primary);
+  border-color: color-mix(in srgb, var(--state-primary) 50%, transparent);
+}
 .dsl-item {
-  display: flex; align-items: center; gap: 6px;
-  padding: 7px 8px; border-radius: 8px; cursor: pointer;
-  border: 1px solid transparent; transition: all 0.15s;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 8px;
+  border-radius: 8px;
+  cursor: pointer;
+  border: 1px solid transparent;
+  transition: all 0.15s;
 }
-.dsl-item:hover { background: var(--bg-layer-2); }
-.dsl-item.active { background: color-mix(in srgb, var(--state-primary) 12%, transparent); border-color: color-mix(in srgb, var(--state-primary) 40%, transparent); }
-.dsl-item-main { flex: 1; min-width: 0; }
-.dsl-item-title { font-size: 0.82rem; color: var(--text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.dsl-item-sub { font-size: 0.68rem; color: var(--text-tertiary); margin-top: 2px; }
-.dsl-item-ops { display: none; align-items: center; flex-shrink: 0; }
-.dsl-item:hover .dsl-item-ops, .dsl-item.active .dsl-item-ops { display: inline-flex; }
+.dsl-item:hover {
+  background: var(--bg-layer-2);
+}
+.dsl-item.active {
+  background: color-mix(in srgb, var(--state-primary) 12%, transparent);
+  border-color: color-mix(in srgb, var(--state-primary) 40%, transparent);
+}
+.dsl-item-main {
+  flex: 1;
+  min-width: 0;
+}
+.dsl-item-title {
+  font-size: 0.82rem;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dsl-item-sub {
+  font-size: 0.68rem;
+  color: var(--text-tertiary);
+  margin-top: 2px;
+}
+.dsl-item-ops {
+  display: none;
+  align-items: center;
+  flex-shrink: 0;
+}
+.dsl-item:hover .dsl-item-ops,
+.dsl-item.active .dsl-item-ops {
+  display: inline-flex;
+}
 </style>

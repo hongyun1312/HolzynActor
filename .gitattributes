@@ -1,0 +1,7 @@
+# 构建产物按字节入库，禁止做行尾转换。
+# 背景：Git 的 autocrlf 会把 Vite 产物当文本转换，导致每次构建同步后
+# 几十个静态资源都被标成「已修改」（实为纯换行差异），真实改动反而看不出来。
+backend/actor-app/src/main/resources/static/** -text
+
+# 生成物同理：SDK 由 openapi-generator 重写，按字节比对才看得出真实漂移。
+frontend/src/shared/api/generated/** -text

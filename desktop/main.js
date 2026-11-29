@@ -648,12 +648,14 @@ function main() {
   // ==================== 后端 sidecar 生命周期 ====================
 
   /**
-   * 开发模式下解析后端 fat jar：取 backend/target 里最新的 holzyn-actor-*.jar。
+   * 开发模式下解析后端 fat jar：取 backend/actor-app/target 里最新的 holzyn-actor-*.jar。
+   *
+   * <p>重构 R1：唯一打包点从 backend/target 迁到 backend/actor-app/target（设计文档 §4.7）。</p>
    *
    * @returns {string} jar 绝对路径（找不到时回退到旧版固定名，交给后面「未找到后端 jar」的提示兜底）
    */
   function resolveLatestDevJar() {
-    const targetDir = path.resolve(__dirname, '..', 'backend', 'target');
+    const targetDir = path.resolve(__dirname, '..', 'backend', 'actor-app', 'target');
     try {
       const jars = fs.readdirSync(targetDir)
         .filter((f) => /^holzyn-actor-.*\.jar$/.test(f))
@@ -671,7 +673,7 @@ function main() {
       // 开发模式：直接用仓库构建产物 + 本机 JDK（免打包快速联调）
       //
       // 为什么按 mtime 取最新 jar 而不是写死版本号：这里曾经硬编码 holzyn-actor-1.1.2-beta.1.jar，
-      // 版本号一升，dev 模式直接「未找到后端 jar」，坑的是联调而不是发布。
+      // 版本升到 1.1.3-beta.1 后 dev 模式直接「未找到后端 jar」，坑的是联调而不是发布。
       // 打包模式（extraResources）仍由 desktop/package.json 的 from 路径决定，与这里无关。
       const jar = resolveLatestDevJar();
       const java = process.env.JAVA_HOME

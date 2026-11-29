@@ -16,10 +16,15 @@
     <!-- 统一页头（与「世界图谱」「项目记忆」同款）：本页此前是 fullbleed 整页画布，
          内容直接从侧栏边缘起画（实测 x=276 / w=1164），与其它页的内容列（x=300 / w=1108）
          差 24px，切页时整块画布会横向跳一格。收进标准内容列后，栅格与页头层级一致。 -->
-    <PageHeader
-      title="关系拓扑"
-      desc="全部角色、普通人群与幽灵角色的关系网络：点节点看档案，可在画布上拖动布局，也可让 AI 补全缺失关系。"
-    />
+    <PageHeader title="关系拓扑" desc="角色之间的关系网络">
+      <template #actions>
+        <!-- AI 补全原本是浮动工具条里的主按钮，工具条一行放不下就折到第二行、压在画布顶边上
+             （实测 1440 下按钮压住画布圆角）。页级 AI 动作归页头操作区，工具条只留视图控制。 -->
+        <el-button type="primary" :loading="topo?.generating" @click="topo?.runGenerate()">
+          <el-icon><HIcon name="MagicStick" /></el-icon>&nbsp;{{ topo?.generateText || 'AI 补全全部项目关系' }}
+        </el-button>
+      </template>
+    </PageHeader>
 
     <!--
       全局关系拓扑页：整页容器渲染全项目角色/普通人群/幽灵关系网络图；
@@ -27,9 +32,11 @@
     -->
     <div class="topology-view">
       <RelationTopology
+        ref="topoRef"
         :project-id="projectId"
         :active="true"
         variant="page"
+        hide-generate
         @navigate-supplement="goSupplement"
       />
     </div>
@@ -45,14 +52,19 @@
  * 保存成功后回跳本页，后端已按名称全表扫描关系表完成关联。</p>
  * <p>数据源与渲染全部复用 RelationTopology（variant=page）。</p>
  */
+import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import PageShell from '@/shared/layout/PageShell.vue'
 import PageHeader from '@/shared/layout/PageHeader.vue'
+import HIcon from '@/shared/components/HIcon.vue'
 import RelationTopology from '../components/RelationTopology.vue'
 
 const route = useRoute()
 const router = useRouter()
 const projectId = Number(route.params.id)
+/** 画布组件引用：页头 AI 按钮借它读生成态并触发同一条生成链路 */
+const topoRef = ref(null)
+const topo = computed(() => topoRef.value || null)
 
 /** 幽灵角色「前往补充」：跳项目 NPC 角色页，带 from=topology&name=角色名（页面自动开新增弹窗预填） */
 function goSupplement(name) {

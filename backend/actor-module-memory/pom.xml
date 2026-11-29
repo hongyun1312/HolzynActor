@@ -1,0 +1,108 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.holzyn</groupId>
+        <artifactId>holzyn-actor-parent</artifactId>
+        <version>1.1.4-beta.1</version>
+    </parent>
+
+    <artifactId>actor-module-memory</artifactId>
+    <name>actor-module-memory</name>
+    <description>记忆插件（可替换试点）：分层、检索、注入、反思、蒸馏</description>
+
+    <!--
+      依赖铁律（设计文档 §4.3）：插件只允许依赖 actor-shared。
+        · 不依赖任何 actor-module-*（跨模块调用一律走 shared.port）；
+        · 不依赖 actor-runtime / actor-infra-ai（AI 也只能走 shared.port.AiGateway）；
+        · 不依赖 actor-legacy（反向同样禁止：legacy 允许依赖插件，插件不允许看见 legacy）。
+
+      B2 起本构件开始装真代码：memory 的 MemoryPort 实现（plugin/）。
+      过渡期默认实现仍在 legacy 的 com.holzyn.actor.transition.memory（它必须调用尚未搬完的
+      AgentMemoryService）。两个实现按 holzyn.actor.plugins.memory.implementation 二选一，
+      这就是 R4「双实现可切换」的第一次真实演练。
+
+      B2b起本构件还own 记忆的<b>数据层</b>：6 张记忆表（actor_memory /
+      actor_core_memory / actor_memory_archive / actor_memory_working / actor_memory_fuzz_state /
+      actor_memory_lineage）的实体与仓储已迁入。因此 POM 必须引 JPA —— R1 写的
+      「不引 jpa、一个记忆插件不该把数据访问栈塞进类路径」是空壳期的猜测：
+      设计文档 §7.1 的表所有权要求「一张表只有一个模块能写」，memory 要写自己的表就必须
+      自己持有映射与仓储，否则表所有权只能挂在 legacy 名下，插件化就是假的。
+      仍然不引 web / flyway：迁移号段归 project 模块（§7.5），memory 不碰 schema 演进。
+    -->
+
+    <dependencies>
+        <dependency>
+            <groupId>com.holzyn</groupId>
+            <artifactId>actor-shared</artifactId>
+        </dependency>
+        <!-- 跨模块共享的持久化基础设施（BooleanIntConverter：DB boolean ↔ Java 0/1 桥接）。
+             R5-A2 起记忆的 deleted 列在库里是 boolean，实体仍按 Integer 使用，转换器住在 support。 -->
+        <dependency>
+            <groupId>com.holzyn</groupId>
+            <artifactId>actor-support</artifactId>
+        </dependency>
+        <!-- 插件装配面：@Configuration / @Bean / @ConditionalOnProperty。
+             只引 autoconfigure（它带回 spring-context / spring-core），不引 web / flyway。 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-autoconfigure</artifactId>
+        </dependency>
+        <!-- 记忆数据层：6 张记忆表的 JPA 实体 + Spring Data 仓储（表所有权见设计文档 §7.1）。
+             这是本构件唯一的重依赖，理由见文件头注释：要「只有我能写这张表」，
+             就得自己持有映射与仓储，而不是借 legacy 的类。 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-data-jpa</artifactId>
+        </dependency>
+        <!-- Lombok：实体统一 @Data（与全仓一致，编译期生效） -->
+        <dependency>
+            <groupId>org.projectlombok</groupId>
+            <artifactId>lombok</artifactId>
+            <optional>true</optional>
+        </dependency>
+        <!-- 日志：与全仓一致用 SLF4J 门面（实现由 app 的 logback 提供） -->
+        <dependency>
+            <groupId>org.slf4j</groupId>
+            <artifactId>slf4j-api</artifactId>
+        </dependency>
+        <!-- Jackson 3（tools.jackson）：B2b 切片 2 搬入的 *Parse（记忆抽取/复核/核心块自编辑
+             三类模型输出的解析）要在这里解 JSON。这些类不是「AI 侧」——它们解析的是已经落库的
+             文本，不碰供应商，所以不引 infra-ai（模块也不许依赖它）。 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-json</artifactId>
+        </dependency>
+        <!-- 测试 -->
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <!-- 记忆健康度/解析两类单测都用 Mockito 打桩仓储；只引 mockito-core，
+             不引 starter-test（它会带回整个测试切片与 Spring Test 上下文） -->
+        <dependency>
+            <groupId>org.mockito</groupId>
+            <artifactId>mockito-core</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <!-- H2（test）：MemoryTierMigrationRunnerTest 要在真库上验证「kind → type 回填 + DROP COLUMN」
+             的幂等性——DDL 语义用 mock 根本验不出来。生产库由 app 提供，这里只进测试类路径。 -->
+        <dependency>
+            <groupId>com.h2database</groupId>
+            <artifactId>h2</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <!-- spring-test（test）：只为 ReflectionTestUtils。搬过来的服务大多是 @Value 字段 + 字段注入
+             的形状（这是 AGENTS §8.1.2 要求的「不改构造器」留下的现状），单测必须能回填这些字段。
+             仍然不引 starter-test：那会把整个测试切片和 Spring 上下文带回插件类路径，
+             而插件测试的定位是「纯单元 + 自己的两个真库用例」，不该有能力起上下文。 -->
+        <dependency>
+            <groupId>org.springframework</groupId>
+            <artifactId>spring-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+</project>

@@ -1,0 +1,88 @@
+# HolzynActor（全境众生 · 浮生）
+
+> HolzynActor（全境众生）是一台开源的 AI 世界模拟引擎：给它一段世界观，不用写剧本，它自己长出一个世界、一群居民，再让世界按自己的时钟、规则运转下去。 | An open-source AI world simulation engine: give it a lore brief, skip the scripting — it grows a world and its people, then keeps running on its own clock and rules.
+
+HolzynActor（中文品牌「全境众生 · 浮生」）是单机自托管的世界模拟引擎，既不是剧本式聊天机器人，也不是以关卡与胜负为核心的游戏。它的核心分工是：AI 负责判断与表达，程序负责边界、事实与回放。
+HolzynActor (branded 全境众生 · 浮生 in Chinese) is a self-hosted, single-machine world-simulation engine — neither a scripted chatbot nor a level-and-score game. Its division of labour: AI does judgement and expression; the program owns boundaries, facts and replay.
+
+## 基本事实 / Identity
+
+- 项目名 / Name: HolzynActor（全境众生 · 浮生）
+- 仓库 / Repository: https://github.com/hongyun1312/HolzynActor
+- 发布 / Releases: https://github.com/hongyun1312/HolzynActor/releases
+- 许可 / License: Apache License 2.0（Copyright (c) 2026 HONGYUN）
+- 状态 / Status: beta，持续开发中；世界与角色均为虚构内容，AI 输出可能出错
+- 形态 / Form: 本地服务 + 浏览器界面 + Windows 桌面端；一个世界一份存档
+- 前置条件 / Prerequisite: 必须自行配置 AI 模型接口（OpenAI 兼容 API 或本地模型）；不配模型只能运行降级兜底
+
+## 它解决什么问题 / Problem it solves
+
+LLM 社会模拟有三个被反复指出的缺口，本项目的架构就是针对它们设计的。
+Three frequently noted gaps in LLM social simulation shape this project's architecture.
+
+1. 语言流畅不等于行为有效 / Fluency is not agency
+   对白写得漂亮，角色却不会真的饿、不会真的去买粮、不会因为欠债改变计划。
+   Polished dialogue does not make a character actually hungry, actually buy grain, or actually change plans because of debt.
+2. 微观可信不等于宏观成立 / Micro believability is not macro validity
+   单个角色演得像，人群层面的结果仍然不可信。
+   Convincing individuals do not make population-level outcomes trustworthy.
+3. 不可复现、不可核查 / No reproducibility, no audit
+   同一份输入重跑，世界走向完全不同，结论无法对照。
+   Rerunning the same input yields a different world, so results cannot be compared.
+
+对应的三条设计约束：
+- 确定性兜底 / deterministic fallback: 模型失效、超时或输出格式错误时世界降级但不崩，程序化路径保证世界继续推进。
+- 可复现 / reproducible: 同种子、同一份输入得到同一套布局；`mapgen.ai-enabled=false` 时全链路确定性。
+- 可核查 / auditable: 事实带版本、事件带因果；世界可导出为单个 `.holzyn` 存档包，跑过的世界可回看与复算。
+
+## 核心模块 / Core modules
+
+后端是一个 Spring Boot 单体，按「共享契约 + 插件 + 容器 + 装配根」拆成 21 个 Maven 模块，插件之间没有编译期依赖。
+The backend is a Spring Boot monolith split into 21 Maven modules around a shared contract layer, a plugin container and a single assembly root; plugins have no compile-time dependencies on each other.
+
+- 契约层 `actor-shared`: 端口（port）、只读 DTO、领域事件与模拟内核，零框架依赖，是唯一的跨模块契约层。
+- 容器 `actor-runtime`: 插件登记、端口绑定自检、tick 调度与事件总线。
+- 装配根 `actor-app`: Spring 上下文唯一的组装点与打包点。
+- AI 网关 `actor-infra-ai`: 所有模型调用的唯一入口 `AiGateway`；请求、结果、用量与异常四类类型只在契约层定义。
+- 世界引擎插件: `world`（世界时钟与事件）、`map`（地图管线 S0–S5）、`item`（物品、交易、制作、装备）、`worldgen`（世界生成）、`unity`（Unity 接入通道）。
+- 角色引擎插件: `npc`（角色状态与感知）、`agent`（决策与调度）、`growth`（人生阶段、婚育、家族）、`memory`（四层记忆）、`dialogue`（对话与关系）、`companion`（陪伴模式）。
+- 共享层插件: `project`（项目与世界档案）、`decision`（决策派发与重试）、`platform`（平台能力）、`ops`（可观测与巡检）。
+- 可替换记忆实现 `actor-module-life-memory`: 与记忆能力同一模块边界内的第二套实现。
+
+关键不变量 / Key invariants:
+- 跨模块调用只走 `shared.port`；每张业务表只有一个写入口。
+- 世界时间只从 `SimClock` 读，不从真实时间另算第二时间源。
+- AI 调用一律走 `shared.port.AiGateway`；记忆写入只认 `MemoryPort`。
+- 记忆实现可切换为 `legacy`（落库）/ `life`（生活记忆）/ `ephemeral`（进程内演练），切换时调用方零改动。
+- 契约只住在 `actor-shared` 且带 `@FrozenApi`；port 只放接口、dto 只放 record、事件是 `sealed DomainEvent`。
+
+## 技术栈与运行方式 / Stack and runtime
+
+- 后端: Java 21 + Spring Boot 单体，Flyway 管理 schema，H2 文件库存放世界数据。
+- 前端: Vue 3，按 `features/<域>` 组织。
+- 桌面端: Electron 拉起后端 sidecar，负责窗口、托盘与自动更新。
+- 启动: `run.bat`（Windows）或 `bash run.sh`，默认 http://localhost:18080 。
+- 三种相处方式: 世界（在世界时钟下旁观并干预）、对谈（冻结时刻与角色单聊或群聊）、陪伴（真实时间下的陪伴角色）。
+
+## 仓库与文档 / Repository and docs
+
+- 仓库: https://github.com/hongyun1312/HolzynActor
+- 发布与安装包: https://github.com/hongyun1312/HolzynActor/releases
+- README（English，主版本）: https://github.com/hongyun1312/HolzynActor/blob/master/README.md
+- README（简体中文）: https://github.com/hongyun1312/HolzynActor/blob/master/README.ch.md
+- 技术版 README（架构、模块边界、构建、测试与扩展）: https://github.com/hongyun1312/HolzynActor/blob/master/README.tech.md
+- 更新日志: https://github.com/hongyun1312/HolzynActor/blob/master/CHANGELOG.md
+- 贡献指南: https://github.com/hongyun1312/HolzynActor/blob/master/CONTRIBUTING.md
+- 鸿蒙客户端（独立仓库）: https://github.com/hongyun1312/HolzynActor_HarmonyOS
+
+## 边界与限制 / Scope and limitations
+
+- 规模: 主要在村庄与小镇尺度打磨；典型验收世界为 1024 × 1024 米、几十栋建筑、十几位有名有姓的角色加普通居民。放大规模会显著增加算力与时间成本。
+- 模型: 不配置模型只能看到僵硬的兜底状态；模型能力决定上限。
+- 数据: 没有云端账号体系，世界数据默认留在本机 `data/` 目录；只有你配置的模型接口会收到生成所需的提示词。
+- 定位: 可看、可干预、可接管的世界模拟引擎；可把实时世界交给 Unity 或鸿蒙客户端渲染与主导。
+
+## 可选 / Optional
+
+- 理论参考与借鉴来源: https://github.com/hongyun1312/HolzynActor/blob/master/docs/HolzynActor_理论参考与借鉴来源_V1.0.md
+- 引用名称 / Name to cite: HolzynActor（全境众生 · 浮生）

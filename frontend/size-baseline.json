@@ -1,0 +1,18 @@
+{
+  "debug-frontend/src/views/AiCallDetailView.vue": 715,
+  "debug-frontend/src/views/LifeView.vue": 1095,
+  "debug-frontend/src/views/MacroView.vue": 781,
+  "frontend/src/features/account/views/FirstRunSetup.vue": 856,
+  "frontend/src/features/character/components/CharacterMemoryPanel.vue": 873,
+  "frontend/src/features/character/components/PersonaEditorDialog.vue": 607,
+  "frontend/src/features/dev/views/DataDevView.vue": 632,
+  "frontend/src/features/dialogue/components/DialogueContextPanel.vue": 853,
+  "frontend/src/features/gallery/views/NewProjectView.vue": 730,
+  "frontend/src/features/gallery/views/SaveLibraryView.vue": 829,
+  "frontend/src/features/home/components/WorldMap2D.vue": 832,
+  "frontend/src/features/live/views/WorldLiveView.vue": 735,
+  "frontend/src/features/project/views/DashboardView.vue": 666,
+  "frontend/src/features/project/views/WorldInitView.vue": 622,
+  "frontend/src/features/settings/views/DecisionModelSettings.vue": 708,
+  "frontend/src/shared/layout/FirstRunGuide.vue": 622
+}

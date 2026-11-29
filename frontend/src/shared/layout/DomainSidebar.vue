@@ -13,11 +13,10 @@
 -->
 <template>
   <!--
-    域侧栏：把 navModel（六域导航模型）接到 SideNav 表现层 + 路由。
-    与上一版 ProjectLayout 内联侧栏的区别：
-      ① 导航数据来自共享 navModel（顶栏图标抽屉、命令面板共用同一份，不再各自维护）；
-      ② 宽度由 CSS 变量 --shell-side-w 驱动（可拖拽、可记忆、可折叠），不再硬编码 248px；
-      ③ 右侧带拖拽手柄，双击复原默认宽度。
+    项目侧栏：把 navModel（世界 / 人物 / 档案 / 设置）接到 SideNav 表现层 + 路由。
+    ① 导航数据来自共享 navModel（顶栏面板抽屉、命令面板共用同一份，不再各自维护）；
+    ② 宽度由 CSS 变量 --shell-side-w 驱动（可拖拽、可记忆、可折叠），不硬编码像素；
+    ③ 右侧带拖拽手柄，双击复原默认宽度。
   -->
   <aside class="domain-sidebar" :class="{ 'is-icon-only': isIconOnly }">
     <!-- 侧栏头部：折叠/展开控制就放在侧栏自己身上（不再占用顶栏最左侧的位置） -->
@@ -47,9 +46,7 @@
           <el-tag size="small" :type="statusType(project?.status)" effect="plain">
             {{ statusText(project?.status) }}
           </el-tag>
-          <span v-if="project?.characterCount != null" class="status-count">
-            {{ project.characterCount }} 角色
-          </span>
+          <span v-if="project?.characterCount != null" class="status-count"> {{ project.characterCount }} 角色 </span>
         </div>
       </template>
     </SideNav>
@@ -69,15 +66,11 @@
 /**
  * 域侧栏（项目空间）。
  *
- * <p>职责：① 依据 {@link navModel} 生成「置顶项 + 五域分组」导航（浮生界面），
- * 或「对谈界面独立项」导航（对谈界面）；② 处理点击导航（路由跳转 +
- * 窄屏覆盖式侧栏自动收起）；③ 提供宽度拖拽手柄；④ 展示项目状态小卡。</p>
- *
- * <p>导航顺序（对齐设计规格 §2.1）：浮生 = 置顶（世界地图 / 对话）+ 域（世界 / 角色 / 心智 / 观测 / 设置）；
- * 对谈 = 独立侧边栏（对谈会话 / 玩家档案），与浮生完全分开。</p>
+ * <p>职责：① 依据 {@link navModel} 生成「世界 / 人物 / 档案 / 设置」四组导航；
+ * ② 处理点击导航（路由跳转 + 窄屏覆盖式侧栏自动收起）；③ 提供宽度拖拽手柄；④ 展示项目状态小卡。</p>
  *
  * <p>高亮规则：由 {@link findItemByPath} 按当前路由反查命中的导航项 key，
- * 因此「旧路由（如 /world/edit）仍可直接访问，且高亮落在合并入口（世界详情）上」。</p>
+ * 因此「旧路由（如 /world/edit）仍可直接访问，且高亮落在合并入口（世界设定）上」。</p>
  */
 import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -85,7 +78,8 @@ import { ElMessage } from 'element-plus'
 import SideNav from './SideNav.vue'
 import { useShellLayout } from './useShellLayout'
 import { openContextMenu } from './useContextMenu'
-import { DOMAINS, PINNED_ITEMS, NAV_ITEMS, DIALOGUE_ITEMS, DIALOGUE_SECTIONS, itemPath, findItemByPath } from './navModel'
+import { sectionsOfInterface, itemPath, findItemByPath } from './navModel'
+import { useModeStore } from '@/shared/store/mode'
 
 const props = defineProps({
   /** 项目 ID（用于拼装绝对路径） */
@@ -102,22 +96,27 @@ const route = useRoute()
 const router = useRouter()
 const { startResize, resetWidth, toggleSidebar, layout } = useShellLayout()
 
-const isDialogue = computed(() => props.interfaceKey === 'dialogue')
-
-/** 置顶项（补全绝对路径，供 SideNav 展示与 title 提示）：对谈界面 = 对谈界面独立项 */
-const pinnedItems = computed(() => (isDialogue.value ? DIALOGUE_ITEMS : PINNED_ITEMS).map(i => ({ ...i })))
+/** 运行模式 store：侧栏裁剪与顶栏切换器共用同一份缓存（能力矩阵来自后端，不在这里硬编码） */
+const modeStore = useModeStore()
 
 /**
- * 域分组：浮生 = 五域；对谈 = 对谈分组（「设置」共享页收进一组，置顶项仍为对谈会话/玩家档案）。
+ * 能力裁剪：声明了 `capability` 的入口要按当前模式过滤；未声明的入口始终显示。
+ * <p>能力未知（矩阵还没拉到 / 请求失败）时一律放行——把「没查到」当成「不可用」，
+ * 会让一次网络抖动变成用户点不动任何入口。</p>
  */
-const sections = computed(() => isDialogue.value
-  ? DIALOGUE_SECTIONS.map(s => ({ ...s, items: s.items.map(i => ({ ...i })) }))
-  : DOMAINS.map(d => ({
-      key: d.key,
-      name: d.name,
-      icon: d.icon,
-      items: NAV_ITEMS.filter(i => i.domain === d.key).map(i => ({ ...i }))
-    })).filter(s => s.items.length > 0))
+function visible(item) {
+  return !item.capability || modeStore.isAllowed(props.projectId, item.capability)
+}
+
+/** 项目空间没有「置顶项」这一层：世界地图本身就是「世界」区的第一项 */
+const pinnedItems = computed(() => [])
+
+/** 侧栏分组：世界 / 人物 / 档案 / 设置（单条目分组由 SideNav 扁平化） */
+const sections = computed(() =>
+  sectionsOfInterface()
+    .map((s) => ({ ...s, items: s.items.filter(visible) }))
+    .filter((s) => s.items.length > 0)
+)
 
 /** 当前激活项 key：按路由反查（含 aliases 与子路径匹配） */
 const activeKey = computed(() => {
@@ -191,15 +190,19 @@ async function copyLink(text) {
   }
 }
 
-function onResizeStart(ev) { startResize(ev) }
-function onResizeReset() { resetWidth() }
+function onResizeStart(ev) {
+  startResize(ev)
+}
+function onResizeReset() {
+  resetWidth()
+}
 
 /** 项目状态文案（0 草稿 / 1 已生成角色卡 / 2 进行中） */
 function statusText(s) {
-  return s === 1 ? '已生成角色卡' : (s === 2 ? '进行中' : '草稿')
+  return s === 1 ? '已生成角色卡' : s === 2 ? '进行中' : '草稿'
 }
 function statusType(s) {
-  return s === 1 ? 'success' : (s === 2 ? 'primary' : 'info')
+  return s === 1 ? 'success' : s === 2 ? 'primary' : 'info'
 }
 </script>
 
@@ -219,10 +222,12 @@ function statusType(s) {
   flex-direction: column;
   min-height: 0;
   position: relative;
-  transition: width .16s var(--dsw-ease);
+  transition: width 0.16s var(--dsw-ease);
 }
 /* 拖拽过程中禁用宽度过渡，避免跟手感变差 */
-:global(body.is-resizing) .domain-sidebar { transition: none; }
+:global(body.is-resizing) .domain-sidebar {
+  transition: none;
+}
 
 /* 侧栏头部：左侧「导航」小标题 + 右侧折叠按钮；收起为图标栏时只留居中按钮。
    高度与行高体系分开（头部是区域标题，不是可点行）。
@@ -236,12 +241,15 @@ function statusType(s) {
   height: var(--side-head-h, 44px);
   padding: 0 calc(var(--side-inset, 8px) + var(--side-pad-x, 10px));
 }
-.side-headbar.is-icon-only { justify-content: center; padding: 0; }
+.side-headbar.is-icon-only {
+  justify-content: center;
+  padding: 0;
+}
 .side-headbar-title {
   /* 与分组头同字号（同为「区域标签」），随三档密度一起变，不写死 */
   font-size: var(--side-font-head, 12px);
   font-weight: 600;
-  letter-spacing: .06em;
+  letter-spacing: 0.06em;
   color: var(--text-tertiary);
   user-select: none;
 }
@@ -258,24 +266,46 @@ function statusType(s) {
   background: transparent;
   color: var(--text-tertiary);
   cursor: pointer;
-  transition: background .15s var(--dsw-ease), color .15s var(--dsw-ease);
+  transition:
+    background 0.15s var(--dsw-ease),
+    color 0.15s var(--dsw-ease);
 }
-.side-collapse-btn:hover { background: var(--bg-hover); color: var(--text-primary); }
-.side-collapse-btn:focus-visible { outline: none; box-shadow: var(--focus-ring-inset); }
+.side-collapse-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.side-collapse-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring-inset);
+}
 
 /* 宽度拖拽手柄：贴在右缘的 8px 热区（旧 6px，鼠标要瞄得很准；右侧留白 12 足够放宽） */
 .side-resize {
   position: absolute;
-  top: 0; right: -4px; bottom: 0;
+  top: 0;
+  right: -4px;
+  bottom: 0;
   width: 8px;
   cursor: col-resize;
   z-index: 2;
 }
-.side-resize:hover { background: var(--accent-soft); }
+.side-resize:hover {
+  background: var(--accent-soft);
+}
 
 /* 项目状态小卡：左内边距由 SideNav 的 .side-foot 统一给（与导航行图标左缘对齐），
    这里不再叠一层，否则底部小卡会比导航行多缩进 10px、两侧留白也不对称 */
-.side-status { display: flex; align-items: center; gap: var(--side-gap, 10px); flex-wrap: wrap; }
-.side-status :deep(.el-tag) { border-radius: 6px; }
-.status-count { font-size: var(--side-font-sub, 11px); color: var(--text-tertiary); }
+.side-status {
+  display: flex;
+  align-items: center;
+  gap: var(--side-gap, 10px);
+  flex-wrap: wrap;
+}
+.side-status :deep(.el-tag) {
+  border-radius: 6px;
+}
+.status-count {
+  font-size: var(--side-font-sub, 11px);
+  color: var(--text-tertiary);
+}
 </style>

@@ -29,9 +29,13 @@
 //
 import axios from 'axios'
 import http from './http'
+import { configuration, unwrap } from './client'
+import { WorldLifecycleApi } from './generated/api/world-lifecycle-api'
+
+const worldLifecycleApi = new WorldLifecycleApi(configuration)
 
 /** 世界列表（只读目录库摘要列，不挂载任何世界） */
-export const fetchWorlds = () => http.get('/api/worlds')
+export const fetchWorlds = () => unwrap(worldLifecycleApi.worldlifecycleList())
 
 /**
  * 当前挂载的世界（未挂载时后端返回 null，保留 null 语义，便于调用方判空）。
@@ -39,10 +43,10 @@ export const fetchWorlds = () => http.get('/api/worlds')
  * <p>注意：不要把它写成 `|| {}`——"未挂载"和"挂载了一个没有字段的世界"必须可区分，
  * 否则启动守卫会把空对象当成已有世界而跳过世界画廊。</p>
  */
-export const fetchCurrentWorld = () => http.get('/api/worlds/current').then((data) => data || null)
+export const fetchCurrentWorld = () => unwrap(worldLifecycleApi.worldlifecycleCurrent()).then((data) => data || null)
 
 /** 单个存档详情（含 dbPresent / lockPresent / sizeBytes 等诊断字段） */
-export const fetchWorld = (id) => http.get(`/api/worlds/${id}`)
+export const fetchWorld = (id) => unwrap(worldLifecycleApi.worldlifecycleDetail(id))
 
 /**
  * 新建世界（建目录 + Flyway 建库 + manifest + 索引行）。
@@ -50,16 +54,16 @@ export const fetchWorld = (id) => http.get(`/api/worlds/${id}`)
  * <p>后端在"当前没有挂载世界"时会自动挂载新世界并返回 `opened=true`，
  * 所以前端创建成功后可以直接进世界初始化，无需再调 {@link openWorld}。</p>
  */
-export const createWorld = (name) => http.post('/api/worlds', { name }, { timeout: 120000 })
+export const createWorld = (name) => unwrap(worldLifecycleApi.worldlifecycleCreate({ name }, { timeout: 120000 }))
 
 /** 打开（挂载）世界：成功后可访问该项目下所有世界内接口 */
-export const openWorld = (id) => http.post(`/api/worlds/${id}/open`, null, { timeout: 120000 })
+export const openWorld = (id) => unwrap(worldLifecycleApi.worldlifecycleOpen(id, { timeout: 120000 }))
 
 /** 关闭（卸载）世界：后端会压盘世界库、同步镜像、回写摘要；之后世界内接口不再可用 */
-export const closeWorld = (id) => http.post(`/api/worlds/${id}/close`, null, { timeout: 120000 })
+export const closeWorld = (id) => unwrap(worldLifecycleApi.worldlifecycleClose(id, { timeout: 120000 }))
 
 /** 归档删除世界（世界目录移入 archive/deleted-worlds/，索引行软删；可救回） */
-export const deleteWorld = (id) => http.delete(`/api/worlds/${id}`, { timeout: 120000 })
+export const deleteWorld = (id) => unwrap(worldLifecycleApi.worldlifecycleDelete(id, { timeout: 120000 }))
 
 /**
  * 改名 / 封面 / 概要（只写目录库，不打开世界）。
@@ -67,7 +71,7 @@ export const deleteWorld = (id) => http.delete(`/api/worlds/${id}`, { timeout: 1
  * @param id   目录库主键
  * @param data {@code {name?, summary?, coverUrl?}}，空串表示"不改该字段"
  */
-export const updateWorldMeta = (id, data) => http.put(`/api/worlds/${id}`, data)
+export const updateWorldMeta = (id, data) => unwrap(worldLifecycleApi.worldlifecycleUpdateMeta(id, data))
 
 /**
  * 封面 URL：把索引里的相对文件名（如 {@code cover.png}）翻译成可访问的接口地址。
@@ -82,11 +86,14 @@ export const updateWorldMeta = (id, data) => http.put(`/api/worlds/${id}`, data)
 export const worldCoverUrl = (world) => {
   const id = world?.id
   const fileName = world?.coverUrl
-  return id && fileName ? `/api/worlds/${id}/cover` : ''
+  return id && fileName ? `/api/v1/worlds/${id}/cover` : ''
 }
 
 /**
  * 上传 / 替换世界封面（PNG / JPG，≤8MB；后端会等比缩到最长边 1280）。
+ *
+ * <p>multipart 上传列入例外清单（施工图 §4.3.6）：契约把该端点建模成 JSON 请求体，
+ * 生成的客户端不会发 `multipart/form-data`，所以这里保留手写传输，只把前缀换成 /api/v1。</p>
  *
  * @param {number} id   目录库主键
  * @param {File}   file 用户选中的图片
@@ -96,7 +103,7 @@ export const worldCoverUrl = (world) => {
 export const uploadWorldCover = (id, file) => {
   const fd = new FormData()
   fd.append('file', file, file.name || 'cover.png')
-  return http.post(`/api/worlds/${id}/cover`, fd, { timeout: 0 })
+  return http.post(`/api/v1/worlds/${id}/cover`, fd, { timeout: 0 })
 }
 
 /**
@@ -106,10 +113,10 @@ export const uploadWorldCover = (id, file) => {
  *
  * @returns 更新后的存档卡片（coverUrl = null）
  */
-export const removeWorldCover = (id) => http.delete(`/api/worlds/${id}/cover`)
+export const removeWorldCover = (id) => unwrap(worldLifecycleApi.worldlifecycleRemoveCover(id))
 
 /** 读取世界清单（manifest.json 原文，只读，用于"这个世界是哪个版本建的"） */
-export const fetchWorldManifest = (id) => http.get(`/api/worlds/${id}/manifest`)
+export const fetchWorldManifest = (id) => unwrap(worldLifecycleApi.worldlifecycleManifest(id))
 
 /**
  * 导出世界为 `.holzyn` 包（v3 = 世界目录 zip，后端流式直出）。
@@ -126,7 +133,7 @@ export const fetchWorldManifest = (id) => http.get(`/api/worlds/${id}/manifest`)
  * @return `{blob, fileName}`（fileName 已按后端建议名解好，缺失时给兜底名）
  */
 export const exportWorld = async (id) => {
-  const resp = await axios.get(`/api/worlds/${id}/export`, {
+  const resp = await axios.get(`/api/v1/worlds/${id}/export`, {
     responseType: 'blob',
     timeout: 0 // 打包几 GB 资源时不能掐表
   })
@@ -137,10 +144,14 @@ export const exportWorld = async (id) => {
     try {
       const parsed = JSON.parse(text)
       msg = parsed.message || msg
-    } catch (_) { /* 非 JSON 就沿用默认文案 */ }
+    } catch (_) {
+      /* 非 JSON 就沿用默认文案 */
+    }
     throw new Error(msg)
   }
-  const fileName = pickFileName(resp.headers && (resp.headers['content-disposition'] || resp.headers['Content-Disposition']))
+  const fileName = pickFileName(
+    resp.headers && (resp.headers['content-disposition'] || resp.headers['Content-Disposition'])
+  )
   return { blob, fileName: fileName || `world-${id}.holzyn` }
 }
 
@@ -154,7 +165,8 @@ export const exportWorld = async (id) => {
 export const importWorld = (file) => {
   const fd = new FormData()
   fd.append('file', file, file.name || 'import.holzyn')
-  return http.post('/api/worlds/import', fd, { timeout: 0 })
+  // 例外：multipart 上传，契约把该端点建模成 JSON 请求体（同 uploadWorldCover）
+  return http.post('/api/v1/worlds/import', fd, { timeout: 0 })
 }
 
 /**

@@ -1,0 +1,13 @@
+{
+  "name": "holzynactor-desktop",
+  "productName": "HolzynActor",
+  "version": "1.1.4-beta.1",
+  "description": "HolzynActor 全境众生 · 浮生 —— AI 世界模拟引擎桌面端（Electron 壳 + Spring Boot 后端 sidecar + 内置裁剪 JRE）",
+  "main": "main.js",
+  "author": "HONGYUN",
+  "license": "Apache-2.0",
+  "private": true,
+  "dependencies": {
+    "electron-updater": "^6.8.10"
+  }
+}

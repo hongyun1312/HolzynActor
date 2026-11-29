@@ -18,8 +18,13 @@
 
 // 世界初始化 API：初始化状态（唯一判定）、单步执行（SSE）、跳过可选步、世界名与简介建议/落库。
 // 事件约定与 workflow.js 一致：log={level,message,time}、stage={name,index,total}、result=本步结果、error={message}
-import http, { AI_TIMEOUT } from './http'
+// R6-A3：普通请求换成生成客户端；单步 SSE 走 streamFetch。
+import { configuration, unwrap } from './client'
+import { AI_TIMEOUT } from './http'
+import { WorldInitApi } from './generated/api/world-init-api'
 import { streamFetch, SSE_EVENTS } from '@/shared/sse/sseClient'
+
+const worldInitApi = new WorldInitApi(configuration)
 
 /**
  * 查询世界初始化状态（画廊角标 / 详情页横幅 / 初始化向导共用）。
@@ -31,7 +36,7 @@ import { streamFetch, SSE_EVENTS } from '@/shared/sse/sseClient'
  *          requiredDoneCount, requiredTotalCount, currentStepCode, message, steps:[{code,index,label,
  *          required,optional,wizardOnly,status,satisfied,itemCount,message,attemptCount,finishedAt}]}
  */
-export const fetchWorldInitStatus = (projectId) => http.get(`/api/worlds/${projectId}/init-status`)
+export const fetchWorldInitStatus = (projectId) => unwrap(worldInitApi.worldinitStatus(projectId))
 
 /**
  * 执行单个初始化步骤（SSE 流式，只跑这一步）。
@@ -40,25 +45,36 @@ export const fetchWorldInitStatus = (projectId) => http.get(`/api/worlds/${proje
  *
  * @param stepCode  步骤编码（后端 WorldInitStep.code，如 LOCATIONS / CHARACTERS）
  *
- * @param handlers  事件回调：{ onLog(line), onStage(stage), onResult(result) }
+ * @param handlers  事件回调：{ onLog(line), onStage(stage), onProgress(p), onResult(result) }
  *
- * @param rebuild   true=全量重建 / false=跳过已生成（幂等）
+ * @param options   运行参数：{ rebuild, castCount, npcCount }；
+ *                  兼容旧调用（直接传布尔 rebuild）
  *
  * @return Promise<WorldInitResultVO>
  */
-export const runInitStepStream = async (projectId, stepCode, handlers = {}, rebuild = false) => {
+export const runInitStepStream = async (projectId, stepCode, handlers = {}, options = {}) => {
+  const opts = typeof options === 'boolean' ? { rebuild: options } : options || {}
   let lastErr = null
   const { promise } = streamFetch({
-    url: `/api/worlds/${projectId}/init/step/stream`,
+    url: `/api/v1/worlds/${projectId}/init/step/stream`,
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ stepCode, rebuild: !!rebuild }),
+    body: JSON.stringify({
+      stepCode,
+      rebuild: !!opts.rebuild,
+      // 世界规模：只在明确给了正数时下发，避免把「未提供」误解成「0 位」
+      ...(opts.castCount > 0 ? { castCount: opts.castCount } : {}),
+      ...(opts.npcCount >= 0 && opts.npcCount != null ? { npcCount: opts.npcCount } : {})
+    }),
     onEvent: (name, data) => {
       if (name === SSE_EVENTS.LOG) handlers.onLog?.(data)
       else if (name === SSE_EVENTS.STAGE) handlers.onStage?.(data)
+      else if (name === SSE_EVENTS.PROGRESS) handlers.onProgress?.(data)
       else if (name === SSE_EVENTS.RESULT) handlers.onResult?.(data)
     },
-    onError: (err) => { lastErr = err }
+    onError: (err) => {
+      lastErr = err
+    }
   })
   const result = await promise
   if (lastErr) throw lastErr
@@ -74,8 +90,7 @@ export const runInitStepStream = async (projectId, stepCode, handlers = {}, rebu
  *
  * @return Promise<WorldInitStatusVO> 跳过后的最新状态
  */
-export const skipInitStep = (projectId, stepCode) =>
-  http.post(`/api/worlds/${projectId}/init/skip`, { stepCode })
+export const skipInitStep = (projectId, stepCode) => unwrap(worldInitApi.worldinitSkip(projectId, { stepCode }))
 
 /**
  * 根据当前世界观设定生成世界名与世界简介（AI，不写库）。
@@ -88,7 +103,7 @@ export const skipInitStep = (projectId, stepCode) =>
  * @return Promise<{name, summary}>
  */
 export const suggestWorldMeta = (projectId) =>
-  http.post(`/api/worlds/${projectId}/meta-suggest`, null, { timeout: AI_TIMEOUT })
+  unwrap(worldInitApi.worldinitMetaSuggest(projectId, { timeout: AI_TIMEOUT }))
 
 /**
  * 依据「尚未落库的世界观草稿」生成世界名与世界简介（AI，不读库不写库）。
@@ -105,7 +120,7 @@ export const suggestWorldMeta = (projectId) =>
  * @return Promise<{name, summary}>
  */
 export const suggestWorldMetaFromDraft = (draft) =>
-  http.post('/api/worlds/meta-suggest', draft, { timeout: AI_TIMEOUT })
+  unwrap(worldInitApi.worldinitMetaSuggestFromDraft(draft, { timeout: AI_TIMEOUT }))
 
 /**
  * 保存世界名与世界简介（同时写世界库项目、世界观名称与目录库画廊快照）。
@@ -116,7 +131,7 @@ export const suggestWorldMetaFromDraft = (draft) =>
  *
  * @return Promise<ProjectVO>
  */
-export const saveWorldMeta = (projectId, data) => http.post(`/api/worlds/${projectId}/meta`, data)
+export const saveWorldMeta = (projectId, data) => unwrap(worldInitApi.worldinitSaveMeta(projectId, data))
 
 /**
  * 世界类别（固定八类）与世界程度（四档）的可选项。
@@ -126,7 +141,7 @@ export const saveWorldMeta = (projectId, data) => http.post(`/api/worlds/${proje
  *
  * @return Promise<{categories:[{code,label}], tones:[{code,label,summary,boundary}]}>
  */
-export const fetchWorldOptions = () => http.get('/api/worlds/world-options')
+export const fetchWorldOptions = () => unwrap(worldInitApi.worldinitWorldOptions())
 
 /** 世界名长度约束（与后端 WorldMetaSuggestService.NAME_MAX 一致） */
 export const WORLD_NAME_MAX = 14

@@ -20,12 +20,24 @@
   -->
   <div
     class="app-shell glass-scene"
-    :class="{ 'is-fullbleed': fullbleed, 'is-overlay-mode': shellMode === 'overlay' && showSidebar, 'is-sidebar-overlay': sidebarIsOverlay, 'is-glass': true, 'no-cloudtrain': !cloudTrainEnabled }"
+    :class="{
+      'is-fullbleed': fullbleed,
+      'is-overlay-mode': shellMode === 'overlay' && showSidebar,
+      'is-sidebar-overlay': sidebarIsOverlay,
+      'is-glass': true,
+      'bg-grid': background === 'grid',
+      'no-background': background === 'solid'
+    }"
     :style="shellVars"
   >
-    <!-- 云间列车液态玻璃背景：全站唯一实例（铺满视口、z-index:-1），浅色=落日云间 / 深色=夜空。
-         可在「设置 → 通用设置 → 主题与外观」关闭（关闭后为纯色背景，玻璃材质保留）或调整渲染分辨率。 -->
-    <CloudTrainBackground v-if="cloudTrainEnabled" :overrides="cloudTrainOverrides" />
+    <!-- 界面背景（三选一，互斥，全站唯一实例，铺满视口、z-index:-1）：
+         solid=纯色（跟随深浅主题）/ cloud=云间列车（浅色落日云间、深色夜空）/ grid=网格方块。
+         入口在「设置 → 通用设置 → 主题与外观 → 界面背景」；纯色时玻璃材质保留。 -->
+    <CloudTrainBackground v-if="background === 'cloud'" :overrides="cloudTrainOverrides" />
+    <GridTileBackground v-else-if="background === 'grid'" :seed="gridSeed" />
+    <!-- 生成/初始化爆点层（z-index:25，常驻，与背景三选一无关）：初始化每步完成、世界生成每阶段
+         推进时由 gridFx.burstAt() 往这里撒方块；纯色/云间列车下同样出现（阶段反馈不是背景装饰）。 -->
+    <GridTileFxLayer />
     <ShellTopbar
       :mode="mode"
       :project-id="projectId"
@@ -40,7 +52,7 @@
       @back="onBack"
       @toggle-sidebar="toggleSidebar"
       @open-command="layout.setCommandOpen(true)"
-      @switch-interface="switchInterface"
+      @switch-mode="onSwitchMode"
     >
       <template #actions><slot name="topbar-actions"></slot></template>
     </ShellTopbar>
@@ -132,15 +144,28 @@ import ShortcutHelpPanel from './ShortcutHelpPanel.vue'
 import ContextMenu from './ContextMenu.vue'
 import AiRuntimePanel from './AiRuntimePanel.vue'
 import CloudTrainBackground from '@/shared/components/CloudTrainBackground.vue'
+import GridTileBackground from '@/shared/components/GridTileBackground.vue'
+import GridTileFxLayer from '@/shared/components/GridTileFxLayer.vue'
 import { useGlassScene } from '@/shared/composables/useGlassScene'
 import AssistantWidget from '@/features/assistant/AssistantWidget.vue'
 import { useShellLayout, SIDEBAR_MARGIN } from './useShellLayout'
 import { useAiRuntime } from './useAiRuntime'
 import { useContextDrawer } from './useContextDrawer'
 import { matchShortcut, isEditableTarget } from './shortcuts'
-import { DOMAINS, PINNED_ITEMS, NAV_ITEMS, DIALOGUE_ITEMS, DIALOGUE_SETTINGS_ITEMS, DRAWER_PANELS, itemPath, interfaceOfPath, interfaceInfo } from './navModel'
+import {
+  DOMAINS,
+  PINNED_ITEMS,
+  NAV_ITEMS,
+  DIALOGUE_ITEMS,
+  DIALOGUE_SETTINGS_ITEMS,
+  DRAWER_PANELS,
+  itemPath,
+  interfaceOfPath
+} from './navModel'
 import { registerCommands, unregisterCommandsByPrefix } from './commandRegistry'
 import { DENSITY_MODES } from '@/shared/store/layout'
+import { useModeStore } from '@/shared/store/mode'
+import { useModeSwitch } from './useModeSwitch'
 
 const props = defineProps({
   /** project | global */
@@ -191,8 +216,20 @@ const { effectiveSidebarWidth, sidebarIsIconOnly, toggleSidebar, afterNavigate, 
 /** 液态玻璃场景：全站唯一外壳常驻 → body 常挂 holzyn-glass（Teleport 浮层吃到玻璃令牌） */
 useGlassScene()
 
-/** 云间列车背景是否渲染（设置页可开关；关闭后为纯色背景，玻璃材质保留） */
-const cloudTrainEnabled = computed(() => themeApi.theme.value.cloudTrain?.enabled !== false)
+/** 界面背景模式（三选一，互斥）：solid 纯色 / cloud 云间列车 / grid 网格方块 */
+const background = computed(() => themeApi.theme.value.background || 'cloud')
+
+/**
+ * 入口页的网格方块「种子」粒数：进页面先撒一把，避免第一眼是空屏等散落。
+ * <p>只给入口级页面（画廊 / 新建世界 / 教程）——项目内页面在做事，撒一把反而像卡顿。</p>
+ */
+const GRID_SEED_ROUTES = ['/', '/world/new', '/tutorial', '/onboarding']
+const GRID_SEED_COUNT = 36
+const gridSeed = computed(() => {
+  const path = (route.path || '/').replace(/\/+$/, '') || '/'
+  return GRID_SEED_ROUTES.includes(path) ? GRID_SEED_COUNT : 0
+})
+
 /** 云间列车渲染参数覆盖（当前仅分辨率；主题夜空/落日参数由组件内部处理） */
 const cloudTrainOverrides = computed(() => {
   const r = Number(themeApi.theme.value.cloudTrain?.resolution)
@@ -205,43 +242,58 @@ const aiRuntime = useAiRuntime(() => props.projectId)
 /** 当前所处界面（浮生 / 对谈）：由路由路径判定，切换界面即切换侧边栏 */
 const interfaceKey = computed(() => interfaceOfPath(route.path, props.projectId))
 
+/** 运行模式 store（顶栏切换器、侧栏裁剪、路由守卫共用一份缓存） */
+const modeStore = useModeStore()
+
+/** 模式切换（切换器与命令面板共用一条路径：写后端 → 刷缓存 → 落到目标界面） */
+const { activate: activateModeSwitch, switchByInterface } = useModeSwitch(() => props.projectId)
+
+/** 顶栏切换器的意图转交给统一的切换入口 */
+function onSwitchMode(payload) {
+  activateModeSwitch(payload)
+}
+
 /** 「界面导览已看过」的账户权威值（跨重启/跨端口；本机 localStorage 只是缓存） */
 const layoutTourSeenRemote = computed(() => Number(accountStore.account?.layoutTourSeen) === 1)
 
 /**
- * 切换界面（浮生 ⇄ 对谈）：跳转到另一界面的落地页。
- * <p>由左上角世界名右侧的切换按钮触发；两侧边栏完全独立，互不混排。</p>
+ * 切换界面（命令面板用）：本质是切换运行模式（世界 ⇄ 聊天）。
+ *
+ * <p>界面不是独立状态——它由模式决定。只跳路由而不切模式，会得到「界面变了、世界还在跑」的分叉；
+ * 因此这里与顶栏切换器走同一条路（{@link switchByInterface}）。</p>
  */
 function switchInterface() {
-  const target = interfaceKey.value === 'dialogue' ? 'fusheng' : 'dialogue'
-  const landing = interfaceInfo(target).landing
-  if (props.projectId == null) return
-  router.push(itemPath(props.projectId, landing))
+  switchByInterface()
 }
 
 /** 抽屉声明（元数据唯一来源 = navModel.DRAWER_PANELS；此处只补「内容组件」映射，
  *  这样顶栏「面板」下拉与抽屉层永远列的是同一批面板，不会各写一份而漂移） */
 const DRAWER_COMPONENTS = {
-  pinned: { comp: QuickNavDrawer, props: () => ({ domainKey: 'pinned', projectId: props.projectId, interfaceKey: interfaceKey.value }) },
+  pinned: {
+    comp: QuickNavDrawer,
+    props: () => ({ domainKey: 'pinned', projectId: props.projectId, interfaceKey: interfaceKey.value })
+  },
   cast: { comp: QuickNavDrawer, props: () => ({ domainKey: 'cast', projectId: props.projectId }) },
   mind: { comp: QuickNavDrawer, props: () => ({ domainKey: 'mind', projectId: props.projectId }) },
   world: { comp: QuickNavDrawer, props: () => ({ domainKey: 'world', projectId: props.projectId }) },
   'ai-runtime': { comp: AiRuntimePanel, props: () => ({}) },
   help: { comp: ShortcutHelpPanel, props: () => ({}) }
 }
-const drawerDefs = computed(() => DRAWER_PANELS.map(d => ({
-  ...d,
-  comp: DRAWER_COMPONENTS[d.id]?.comp,
-  compProps: DRAWER_COMPONENTS[d.id]?.props() || {}
-})))
+const drawerDefs = computed(() =>
+  DRAWER_PANELS.map((d) => ({
+    ...d,
+    comp: DRAWER_COMPONENTS[d.id]?.comp,
+    compProps: DRAWER_COMPONENTS[d.id]?.props() || {}
+  }))
+)
 
 /** 固定抽屉造成的左右内缩量（多个同侧固定面板按各自宽度累加） */
-const pinnedLeftWidth = computed(() => drawerDefs.value
-  .filter(d => d.side === 'left' && layout.pinnedOpen[d.id])
-  .reduce((sum, d) => sum + d.width, 0))
-const pinnedRightWidth = computed(() => drawerDefs.value
-  .filter(d => d.side === 'right' && layout.pinnedOpen[d.id])
-  .reduce((sum, d) => sum + d.width, 0))
+const pinnedLeftWidth = computed(() =>
+  drawerDefs.value.filter((d) => d.side === 'left' && layout.pinnedOpen[d.id]).reduce((sum, d) => sum + d.width, 0)
+)
+const pinnedRightWidth = computed(() =>
+  drawerDefs.value.filter((d) => d.side === 'right' && layout.pinnedOpen[d.id]).reduce((sum, d) => sum + d.width, 0)
+)
 
 /**
  * 侧栏实际占位宽度（px，含其自身外边距，相对外壳左缘）。
@@ -256,7 +308,10 @@ const sidebarOccupiedWidth = ref(0)
 let sidebarObserver = null
 function measureSidebar() {
   const el = sidebarSlotEl.value
-  if (!el) { sidebarOccupiedWidth.value = 0; return }
+  if (!el) {
+    sidebarOccupiedWidth.value = 0
+    return
+  }
   const shell = el.closest('.app-shell') || el
   const rect = el.getBoundingClientRect()
   const shellRect = shell.getBoundingClientRect()
@@ -276,7 +331,9 @@ const shellVars = computed(() => ({
 const sidebarIsOverlay = computed(() => shellMode.value === 'overlay' && layout.overlaySidebarOpen)
 
 /** 返回世界画廊 */
-function goGallery() { router.push('/') }
+function goGallery() {
+  router.push('/')
+}
 
 /**
  * 顶栏返回按钮：宿主给了 `backTo` 就回宿主指定位置（replace，避免回退又落回本页），
@@ -294,7 +351,7 @@ function onBack() {
 /** 注册系统命令（导航 + 界面开关）；每次 projectId 变化重新注册 */
 function registerSystemCommands() {
   const pid = props.projectId
-  const navCmds = [...PINNED_ITEMS, ...NAV_ITEMS, ...DIALOGUE_ITEMS, ...DIALOGUE_SETTINGS_ITEMS].map(i => ({
+  const navCmds = [...PINNED_ITEMS, ...NAV_ITEMS, ...DIALOGUE_ITEMS, ...DIALOGUE_SETTINGS_ITEMS].map((i) => ({
     id: `nav.${i.key}`,
     title: i.name,
     group: '导航',
@@ -305,7 +362,7 @@ function registerSystemCommands() {
     run: () => router.push(itemPath(pid, i.path))
   }))
   const domainCmds = DOMAINS.map((d, idx) => {
-    const first = NAV_ITEMS.find(i => i.domain === d.key)
+    const first = NAV_ITEMS.find((i) => i.domain === d.key)
     return {
       id: `domain.${d.key}`,
       title: `前往「${d.name}」域首项`,
@@ -318,23 +375,93 @@ function registerSystemCommands() {
     }
   })
   const uiCmds = [
-    { id: 'ui.command', title: '打开命令面板', group: '界面', icon: 'ic_public_search', hotkey: 'Ctrl+K', keywords: ['命令', '搜索'], run: () => layout.setCommandOpen(true) },
-    // 浮生 ⇄ 对谈界面切换（P0-1：两个独立界面的顶层入口）
-    { id: 'ui.interface', title: interfaceKey.value === 'dialogue' ? '切换到「浮生」界面（世界运行）' : '切换到「对谈」界面（与角色对谈）', group: '界面', icon: interfaceKey.value === 'dialogue' ? 'ic_public_worldclock' : 'ic_public_message', keywords: ['浮生', '对谈', '界面', '切换', '聊天'], run: () => switchInterface() },
-    { id: 'ui.sidebar', title: effectiveSidebarWidth.value <= 60 ? '展开侧栏' : '收起侧栏', group: '界面', icon: 'ic_public_view_list', hotkey: 'Ctrl+B', keywords: ['侧栏', '折叠'], run: () => toggleSidebar() },
-    { id: 'ui.theme', title: '切换浅色 / 深色主题', group: '界面', icon: 'ic_public_brightness', hotkey: 'Ctrl+Shift+L', keywords: ['主题', '深色', '浅色'], run: () => themeApi.toggleMode() },
-    ...DENSITY_MODES.map(d => ({
-      id: `ui.density.${d.key}`, title: `信息密度：${d.name}`, group: '界面', icon: 'ic_public_view_list',
-      hint: d.desc, keywords: ['密度', d.name], run: () => layout.setDensity(d.key)
+    {
+      id: 'ui.command',
+      title: '打开命令面板',
+      group: '界面',
+      icon: 'ic_public_search',
+      hotkey: 'Ctrl+K',
+      keywords: ['命令', '搜索'],
+      run: () => layout.setCommandOpen(true)
+    },
+    // 运行模式切换（世界 ⇄ 聊天）：模式决定世界是否推进，与「进哪个页面」解耦
+    {
+      id: 'ui.interface',
+      title:
+        modeStore.modeOf(props.projectId) === 'chat' ? '切换世界模式（世界继续推进）' : '切换聊天模式（世界停在此刻）',
+      group: '界面',
+      icon: modeStore.modeOf(props.projectId) === 'chat' ? 'ic_public_worldclock' : 'ic_public_message',
+      keywords: ['世界模式', '聊天模式', '模式', '切换', '冻结'],
+      run: () => switchInterface()
+    },
+    {
+      id: 'ui.sidebar',
+      title: effectiveSidebarWidth.value <= 60 ? '展开侧栏' : '收起侧栏',
+      group: '界面',
+      icon: 'ic_public_view_list',
+      hotkey: 'Ctrl+B',
+      keywords: ['侧栏', '折叠'],
+      run: () => toggleSidebar()
+    },
+    {
+      id: 'ui.theme',
+      title: '切换浅色 / 深色主题',
+      group: '界面',
+      icon: 'ic_public_brightness',
+      hotkey: 'Ctrl+Shift+L',
+      keywords: ['主题', '深色', '浅色'],
+      run: () => themeApi.toggleMode()
+    },
+    ...DENSITY_MODES.map((d) => ({
+      id: `ui.density.${d.key}`,
+      title: `信息密度：${d.name}`,
+      group: '界面',
+      icon: 'ic_public_view_list',
+      hint: d.desc,
+      keywords: ['密度', d.name],
+      run: () => layout.setDensity(d.key)
     })),
-    { id: 'ui.width.reset', title: '侧栏宽度恢复默认', group: '界面', icon: 'ic_public_refresh', keywords: ['宽度', '重置'], run: () => layout.resetSidebarWidth() },
-    { id: 'ui.tour', title: '重看界面导览', group: '帮助', icon: 'ic_public_highlight', hotkey: 'Ctrl+Shift+T', keywords: ['导览', '教程'], run: () => layout.startTour() },
-    { id: 'ui.tutorial', title: '打开新手上手教程', group: '帮助', icon: 'ic_public_albums', keywords: ['教程', '新手', '入门', '怎么用', '上手'], run: () => router.push('/tutorial') },
-    ...drawerDefs.value.map(d => ({
-      id: `drawer.${d.id}`, title: `打开「${d.title}」面板`, group: '面板', icon: d.icon,
-      keywords: ['面板', d.title], run: () => layout.openDrawer(d.id)
+    {
+      id: 'ui.width.reset',
+      title: '侧栏宽度恢复默认',
+      group: '界面',
+      icon: 'ic_public_refresh',
+      keywords: ['宽度', '重置'],
+      run: () => layout.resetSidebarWidth()
+    },
+    {
+      id: 'ui.tour',
+      title: '重看界面导览',
+      group: '帮助',
+      icon: 'ic_public_highlight',
+      hotkey: 'Ctrl+Shift+T',
+      keywords: ['导览', '教程'],
+      run: () => layout.startTour()
+    },
+    {
+      id: 'ui.tutorial',
+      title: '打开新手上手教程',
+      group: '帮助',
+      icon: 'ic_public_albums',
+      keywords: ['教程', '新手', '入门', '怎么用', '上手'],
+      run: () => router.push('/tutorial')
+    },
+    ...drawerDefs.value.map((d) => ({
+      id: `drawer.${d.id}`,
+      title: `打开「${d.title}」面板`,
+      group: '面板',
+      icon: d.icon,
+      keywords: ['面板', d.title],
+      run: () => layout.openDrawer(d.id)
     })),
-    { id: 'drawer.ai-runtime.refresh', title: '刷新 AI 运行状态', group: '面板', icon: 'ic_public_refresh', keywords: ['ai', '状态'], run: () => layout.openDrawer('ai-runtime') }
+    {
+      id: 'drawer.ai-runtime.refresh',
+      title: '刷新 AI 运行状态',
+      group: '面板',
+      icon: 'ic_public_refresh',
+      keywords: ['ai', '状态'],
+      run: () => layout.openDrawer('ai-runtime')
+    }
   ]
   registerCommands([...navCmds, ...domainCmds, ...uiCmds])
 }
@@ -349,17 +476,35 @@ function onKeydown(ev) {
 
   if (hit === 'escape') {
     // Esc 逐层关闭：命令面板 → 覆盖式抽屉 → 上下文抽屉 → 窄屏侧栏（固定的面板不关）
-    if (layout.commandOpen) { layout.setCommandOpen(false); ev.preventDefault(); return }
-    if (layout.openDrawerId) { layout.closeDrawer(layout.openDrawerId); ev.preventDefault(); return }
-    if (layout.contextDrawerOpen) { ctx.close(); ev.preventDefault(); return }
-    if (sidebarIsOverlay.value) { layout.setOverlaySidebar(false); ev.preventDefault() }
+    if (layout.commandOpen) {
+      layout.setCommandOpen(false)
+      ev.preventDefault()
+      return
+    }
+    if (layout.openDrawerId) {
+      layout.closeDrawer(layout.openDrawerId)
+      ev.preventDefault()
+      return
+    }
+    if (layout.contextDrawerOpen) {
+      ctx.close()
+      ev.preventDefault()
+      return
+    }
+    if (sidebarIsOverlay.value) {
+      layout.setOverlaySidebar(false)
+      ev.preventDefault()
+    }
     return
   }
   if (hit.startsWith('domain-')) {
     const n = Number(hit.split('-')[1])
     const d = DOMAINS[n - 1]
-    const first = d && NAV_ITEMS.find(i => i.domain === d.key)
-    if (first && props.projectId != null) { router.push(itemPath(props.projectId, first.path)); ev.preventDefault() }
+    const first = d && NAV_ITEMS.find((i) => i.domain === d.key)
+    if (first && props.projectId != null) {
+      router.push(itemPath(props.projectId, first.path))
+      ev.preventDefault()
+    }
     return
   }
   const map = {
@@ -370,19 +515,30 @@ function onKeydown(ev) {
     density: () => layout.cycleDensity(),
     tour: () => layout.startTour()
   }
-  if (map[hit]) { map[hit](); ev.preventDefault() }
+  if (map[hit]) {
+    map[hit]()
+    ev.preventDefault()
+  }
 }
 
 /** 路由变化：关闭覆盖式抽屉（避免「跳页后面板还盖着」），并收起窄屏侧栏 */
-watch(() => route.fullPath, () => {
-  layout.closeTransientDrawers()
-  afterNavigate()
-})
+watch(
+  () => route.fullPath,
+  () => {
+    layout.closeTransientDrawers()
+    afterNavigate()
+  }
+)
 
 onMounted(() => {
   registerSystemCommands()
   window.addEventListener('keydown', onKeydown)
   aiRuntime.start()
+  // 运行模式与能力矩阵：整壳只拉一次（切换器、侧栏裁剪、路由守卫共用这份缓存）
+  if (props.projectId != null) {
+    modeStore.load(props.projectId)
+    modeStore.loadMatrix()
+  }
   // 侧栏实际占位宽度：用 ResizeObserver 实测（覆盖自定义插槽侧栏与折叠/拖拽改宽）
   measureSidebar()
   if (typeof ResizeObserver !== 'undefined') {
@@ -412,15 +568,26 @@ watch([() => props.showSidebar, () => props.mode], () => {
 })
 
 // 界面导览看完 → 写后端权威标记（跨重启/跨端口生效；本机 localStorage 只作缓存）
-watch(() => layout.tourSeen, (seen) => {
-  if (seen && !layoutTourSeenRemote.value) accountStore.markLayoutTourSeen()
-})
+watch(
+  () => layout.tourSeen,
+  (seen) => {
+    if (seen && !layoutTourSeenRemote.value) accountStore.markLayoutTourSeen()
+  }
+)
 
-watch(() => props.projectId, () => {
-  unregisterCommandsByPrefix('nav.')
-  unregisterCommandsByPrefix('domain.')
-  registerSystemCommands()
-})
+watch(
+  () => props.projectId,
+  (id) => {
+    unregisterCommandsByPrefix('nav.')
+    unregisterCommandsByPrefix('domain.')
+    registerSystemCommands()
+    // 切世界：模式是项目级事实，旧世界的模式不能继续用来裁剪新世界的入口
+    if (id != null) {
+      modeStore.load(id, { force: true })
+      modeStore.loadMatrix()
+    }
+  }
+)
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeydown)
@@ -446,20 +613,37 @@ onBeforeUnmount(() => {
 }
 
 /* 主体：相对定位容器（抽屉绝对定位的参照物） */
-.shell-body { flex: 1; min-height: 0; display: flex; position: relative; overflow: hidden; }
+.shell-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  position: relative;
+  overflow: hidden;
+}
 
 /* 侧栏 + 内容区这一列 */
-.shell-main { flex: 1; min-width: 0; display: flex; overflow: hidden; }
+.shell-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  overflow: hidden;
+}
 
 /* 侧栏测量容器：保持原 flex 行为（不伸缩、按内容定宽），仅为固定面板提供「让位宽度」 */
-.shell-sidebar-slot { display: flex; flex-shrink: 0; min-width: 0; }
+.shell-sidebar-slot {
+  display: flex;
+  flex-shrink: 0;
+  min-width: 0;
+}
 
 /* ===== 覆盖式模式（<1024）：侧栏做成「滑入抽屉」，内容区占满 =====
    侧栏脱离文档流浮在内容之上（z 高于遮罩）；收起时 --shell-side-w=0 → 宽度 0 自然不可见，
    展开时从左侧滑入。旧实现没有这套定位，侧栏始终占 flex 位，内容被挤窄且遮罩无效。 */
 .app-shell.is-overlay-mode .shell-sidebar-slot {
   position: absolute;
-  top: 0; bottom: 0; left: 0;
+  top: 0;
+  bottom: 0;
+  left: 0;
   z-index: var(--z-sidebar, 30);
 }
 /* 贴左缘的抽屉观感：去左留白、右侧圆角、阴影作边缘（覆盖式下弃用 border，
@@ -475,7 +659,9 @@ onBeforeUnmount(() => {
   box-shadow: var(--shadow-lv3);
   overflow: hidden;
 }
-.app-shell.is-overlay-mode :deep(.side-resize) { display: none; }
+.app-shell.is-overlay-mode :deep(.side-resize) {
+  display: none;
+}
 
 /* 内容区：唯一滚动容器 + 统一内边距（令牌驱动，随密度档变化）
    margin 由固定面板注入（--pinned-*-inset）：这就是「固定面板挤压内容区」的实现，
@@ -499,7 +685,11 @@ onBeforeUnmount(() => {
 }
 /* fullbleed：交给页面自绘（沙盘 3D），去内边距并禁滚动。
    画布类页面按「真实可用宽」铺满，故不预留滚动条槽位（overflow:hidden 本身也不会触发抖动）。 */
-.shell-content.is-fullbleed { padding: 0; overflow: hidden; scrollbar-gutter: auto; }
+.shell-content.is-fullbleed {
+  padding: 0;
+  overflow: hidden;
+  scrollbar-gutter: auto;
+}
 
 /* 全屏沙盘：侧栏改为毛玻璃悬浮在 3D 之上（保留导航可用性） */
 .app-shell.is-fullbleed :deep(.domain-sidebar) {
@@ -509,14 +699,18 @@ onBeforeUnmount(() => {
   box-shadow: var(--shadow-lv2);
 }
 
-/* ===== 云间列车液态玻璃场景（全站常驻）：外壳透明化 + 顶栏玻璃 =====
+/* ===== 液态玻璃场景（全站常驻）：外壳透明化 + 顶栏玻璃 =====
    外壳背景改为主题自适应压暗层（--glass-scrim，global.css 的 .glass-scene 定义，
-   浅色=浅玻璃白纱 / 深色=夜空暗纱），让云间列车画布透出且文字始终可读 */
+   浅色=浅玻璃白纱 / 深色=夜空暗纱），让背景层透出且文字始终可读 */
 .app-shell.is-glass {
   background: var(--glass-scrim, transparent);
 }
-/* 关闭云间列车背景：背景退化为纯色（跟随深浅主题），玻璃材质（glass-scene 令牌）仍保留 */
-.app-shell.is-glass.no-cloudtrain {
+/* 网格方块背景：只有 1px 细线 + 10px 小色块，压暗层改用更轻一档，否则效果被白纱洗没 */
+.app-shell.is-glass.bg-grid {
+  background: var(--glass-scrim-grid, var(--glass-scrim, transparent));
+}
+/* 纯色背景：不渲染任何背景层，外壳退化为主题底色（玻璃材质保留） */
+.app-shell.is-glass.no-background {
   background: var(--bg-page);
 }
 /* 顶栏玻璃化：浅色=浅玻璃（继承深色文字令牌）；深色=深玻璃（本地文字令牌切浅色）。
@@ -528,7 +722,7 @@ onBeforeUnmount(() => {
   border-bottom: 1px solid var(--glass-topbar-border, rgba(255, 255, 255, 0.1));
 }
 /* 深色：顶栏背景深玻璃时，内部文字/控件令牌切到浅色系 */
-:global(html[data-theme="dark"]) .app-shell.is-glass :deep(.shell-topbar) {
+:global(html[data-theme='dark']) .app-shell.is-glass :deep(.shell-topbar) {
   --text-primary: #f2f6fc;
   --text-regular: #dbe4f0;
   --text-secondary: #b7c5d9;
@@ -543,9 +737,19 @@ onBeforeUnmount(() => {
 }
 
 /* 窄屏侧栏遮罩 */
-.shell-mask { position: absolute; inset: 0; background: var(--bg-scrim); z-index: calc(var(--z-sidebar, 30) - 1); }
+.shell-mask {
+  position: absolute;
+  inset: 0;
+  background: var(--bg-scrim);
+  z-index: calc(var(--z-sidebar, 30) - 1);
+}
 
 /* 滚动条 */
-.shell-content::-webkit-scrollbar { width: 8px; }
-.shell-content::-webkit-scrollbar-thumb { background: var(--scrollbar-thumb, #cdd5e2); border-radius: 4px; }
+.shell-content::-webkit-scrollbar {
+  width: 8px;
+}
+.shell-content::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb, #cdd5e2);
+  border-radius: 4px;
+}
 </style>

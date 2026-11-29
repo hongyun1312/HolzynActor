@@ -21,7 +21,7 @@ desktop/
 
 ## 打包流程（Windows）
 
-1. 构建后端 fat jar（含前端产物）：仓库根 `build.bat`，产物 `backend\target\holzyn-actor-1.1.3-beta.1.jar`。
+1. 构建后端 fat jar（含前端产物）：仓库根 `build.bat`，产物 `backend\actor-app\target\holzyn-actor-1.1.4-beta.1.jar`（重构 R1 起唯一打包点是 `actor-app`，jar 名不变）。
 2. 生成裁剪 JRE 运行时：`packaging/runtime`（jlink，约 62MB；缺失时 `build-desktop.bat` 会自动生成）。
 3. 打包安装包：在 `desktop/` 目录执行：
 
@@ -98,7 +98,7 @@ npm start
 ```bat
 set JAVA_HOME=C:\path\to\jdk21
 cd desktop
-npm start     :: 直接用 ../backend/target 下的 jar + 本机 JDK 启动窗口
+npm start     :: 直接用 ../backend/actor-app/target 下的 jar + 本机 JDK 启动窗口
 ```
 
 ### 闪屏设计评审（预览模式）

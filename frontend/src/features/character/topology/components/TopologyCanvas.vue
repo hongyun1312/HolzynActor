@@ -69,11 +69,16 @@
  *
  * <p>性能约定：节点集合不变时只做样式重绘（draw），位置变化走位移动画（translate），
  * 只有「节点集合/主题」变化才重建画布——保证 20~60 节点的村庄规模每次交互都是即时响应。</p>
+ *
+ * <p>本文件只保留「容器 + 装配 + 同步编排 + 星海底图」：G6 装配、几何视野、拖拽状态分别落在
+ * lib/topologyGraph.js、lib/topologyLayout.js、lib/topologyInteractions.js，三者都只经显式
+ * 注入的 props/refs/getter 读状态，没有模块级单例。</p>
  */
 import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
-import { Graph } from '@antv/g6'
-import { buildCanvasData, createNodeStyle, createEdgeStyle, nodeStateStyles, edgeStateStyles, shouldShowAllEdgeLabels, labelSetOf, tooltipOf } from '../lib/g6Adapter.js'
-import { nodeSizeOf } from '../lib/relationPalette.js'
+import { buildCanvasData } from '../lib/g6Adapter.js'
+import { createTopologyGraph } from '../lib/topologyGraph.js'
+import { createTopologyLayout, worldToStage } from '../lib/topologyLayout.js'
+import { createTopologyInteractions } from '../lib/topologyInteractions.js'
 import { seededRandom, hashString } from '../lib/deterministicLayout.js'
 import { alphaColor } from '../lib/topologyTheme.js'
 
@@ -152,492 +157,28 @@ const emit = defineEmits([
 const rootRef = ref(null)
 const stageRef = ref(null)
 const minimapRef = ref(null)
+const skyRef = ref(null)
 
 const hasNodes = computed(() => props.nodes.length > 0)
 
-// ==================== G6 实例 ====================
-let graph = null
-let resizeObserver = null
-/** 已渲染的节点 ID 指纹（判断「集合是否变化」以决定重建还是位移动画） */
-let nodeSig = ''
-/** 已应用的插件指纹（避免每次重绘都重建插件导致小地图闪烁） */
-let pluginSig = ''
-
-/** 当前是否处于「缩得很小」的视野（LOD 依据） */
-const zoomedOut = ref(false)
+// ==================== 分层装配（布局 → 交互 → 画布） ====================
 
 /**
- * 常显标签的节点集合（LOD）。
+ * 画布实例的延迟取用（布局层/交互层先建，运行时才取实例，初始化期不做反向解引用）。
  *
- * @returns {Set<string>} 节点 ID 集合
+ * @returns {object|null} G6 实例
  */
-function currentLabelSet() {
-  return labelSetOf({ nodes: props.nodes, degree: props.degree, zoomOut: zoomedOut.value })
+function currentGraph() {
+  return graphLayer.getGraph()
 }
 
-/**
- * 关系文字是否常显。
- *
- * @returns {boolean} 是否全显
- */
-function showAllEdgeLabels() {
-  return shouldShowAllEdgeLabels({ mode: props.showEdgeLabels, edgeCount: props.edges.length })
-}
-
-/** 节点样式函数（每次重建/选项变化都重新生成：内部闭包持有当前 LOD 判定） */
-function nodeStyleFn() {
-  const labelSet = currentLabelSet()
-  return createNodeStyle({
-    theme: props.theme,
-    degree: props.degree,
-    visibleLabel: (id) => labelSet.has(id),
-    sky: props.sky
-  })
-}
-
-/** 边样式函数 */
-function edgeStyleFn() {
-  const all = showAllEdgeLabels()
-  return createEdgeStyle({
-    theme: props.theme,
-    showLabel: () => all,
-    sky: props.sky
-  })
-}
-
-/** 节点选项（type + 样式回调 + 状态样式；setNode 是整体替换，必须每次给全） */
-function nodeOptions() {
-  return {
-    type: 'circle',
-    style: nodeStyleFn(),
-    state: nodeStateStyles(props.theme, props.sky)
-  }
-}
-
-/** 边选项 */
-function edgeOptions() {
-  return {
-    type: 'line',
-    style: edgeStyleFn(),
-    state: edgeStateStyles(props.theme, props.sky)
-  }
-}
-
-/**
- * 圈子外框插件配置（key=hull-<圈子 ID>）。
- *
- * @param {Array} hulls buildCanvasData 输出的圈子外框
- *
- * @returns {Array} 插件配置数组
- */
-function hullPlugins(hulls) {
-  return hulls.map(h => ({
-    type: 'hull',
-    key: `hull-${h.id}`,
-    members: h.members,
-    padding: 14,
-    corner: 'smooth',
-    concavity: Infinity,
-    // ⚠ 关键：$layer=background 让外框画在节点之下（Hull 默认 appendChild 到 main 层会盖住节点）
-    $layer: 'background',
-    fill: props.theme.hullFill(h.color),
-    stroke: props.theme.hullStroke(h.color),
-    lineWidth: 1.8,
-    lineDash: [7, 5],
-    label: true,
-    labelText: `${h.label}${h.typeLabel ? ' · ' + h.typeLabel : ''}（${h.size}）`,
-    labelPlacement: 'top',
-    // 中文标签不跟随外框曲线旋转（默认 closeToPath+autoRotate 会把"往来商帮"拧成斜的，很难读）
-    labelCloseToPath: false,
-    labelAutoRotate: false,
-    labelFill: props.theme.hullLabelFill,
-    labelFontSize: 11,
-    labelFontWeight: 600,
-    labelBackground: true,
-    labelBackgroundFill: props.theme.hullLabelBg,
-    labelBackgroundRadius: 6,
-    labelPadding: [2, 6],
-    labelOffsetY: -4,
-    zIndex: 0
-  }))
-}
-
-/** 稳定插件（小地图/网格/提示）——只有配置真变了才重建 */
-function basePlugins() {
-  const list = [{
-    type: 'tooltip',
-    key: 'tip',
-    trigger: 'hover',
-    // ⚠ 覆盖 @antv/component 硬编码的 tooltip 浅色样式（背景 rgba(255,255,255,0.96)、
-    // 深色文字 rgba(0,0,0,0.65)、Roboto 字体），它们不随深浅主题变化 → 深色模式下卡片仍是浅色。
-    // 改用主题令牌 + CSS 变量：内联样式的 var() 会在主题切换时实时重新求值，深浅自动适配。
-    // 注意属性名必须是 kebab-case：applyStyleSheet 用 cssText 拼接，camelCase 会被浏览器忽略。
-    style: {
-      '.tooltip': {
-        'background': 'var(--bg-layer-1)',
-        'color': 'var(--text-primary)',
-        'box-shadow': 'var(--shadow-lv2)',
-        'border': '1px solid var(--border-light)',
-        'border-radius': 'var(--radius-md)',
-        'padding': '10px 12px',
-        'font-family': 'inherit'
-      }
-    },
-    getContent: (ev) => {
-      const id = String(ev?.target?.id || '')
-      const datum = id ? graph?.getElementData(id) : null
-      if (!datum) return ''
-      const kind = id.startsWith('e:') ? 'edge' : 'node'
-      return tooltipOf({ datum, kind })
-    }
-  }]
-  if (props.showGrid) {
-    list.push({
-      type: 'grid-line',
-      key: 'grid',
-      size: 30,
-      stroke: props.theme.gridStroke,
-      border: false,
-      follow: true,
-      zIndex: -2
-    })
-  }
-  if (props.showMinimap && minimapRef.value) {
-    list.push({
-      type: 'minimap',
-      key: 'minimap',
-      container: minimapRef.value,
-      size: [162, 108],
-      padding: 5,
-      shape: 'key',
-      // 边不画进小地图（小地图的用途是「我在哪」，不是看关系细节）
-      filter: (id, elementType) => elementType === 'node'
-    })
-  }
-  return list
-}
-
-/** 全部插件（稳定插件 + 圈子外框） */
-function allPlugins(hulls) {
-  return [...basePlugins(), ...(props.showHulls ? hullPlugins(hulls) : [])]
-}
-
-/** 插件指纹（变了才 setPlugins，避免小地图无谓重建） */
-function pluginSignature(hulls) {
-  if (!props.showHulls) return `nohull|${props.showMinimap}|${props.showGrid}`
-  return `${props.showMinimap}|${props.showGrid}|` + hulls.map(h => `${h.id}:${h.members.join(',')}:${h.label}`).join(';')
-}
-
-/**
- * 创建画布实例。
- *
- * @param {object} data buildCanvasData 输出
- *
- * @returns {Graph|null} 实例
- */
-function createGraph(data) {
-  const el = stageRef.value
-  if (!el) return null
-  const width = el.clientWidth || 800
-  const height = el.clientHeight || 520
-  if (width < 20 || height < 20) return null
-
-  const g = new Graph({
-    container: el,
-    width,
-    height,
-    // 位置完全由我们提供（确定性布局），因此不配置 layout —— 见 lib/deterministicLayout.js
-    data: { nodes: data.nodes, edges: data.edges },
-    node: nodeOptions(),
-    edge: edgeOptions(),
-    behaviors: [
-      'drag-canvas',
-      'zoom-canvas',
-      // 自由拖动：星海档必开（拖一颗星带动邻居），其余档跟随「显示选项」的开关。
-      // ⚠ 用 enable 谓词而不是在 behaviors 数组里增删：增删会重建整个画布实例，
-      // 切布局时既掉帧，又会让 G6 插件的延迟回调（小地图的 renderMinimap）打到
-      // 已销毁的实例上抛 "Cannot read properties of undefined (reading 'getData')"。
-      { type: 'drag-element', enable: () => props.sky || props.draggable },
-      { type: 'hover-activate', degree: 1, state: 'active', inactiveState: 'inactive' }
-    ],
-    plugins: allPlugins(data.hulls),
-    theme: props.theme.isDark ? 'dark' : 'light',
-    // 背景交给 CSS（fullbleed 时与外壳同色，画布不再是一个"白框"）
-    background: 'transparent',
-    padding: 56,
-    zoomRange: [0.12, 3.5],
-    autoResize: false,
-    animation: false
-  })
-  bindEvents(g)
-  return g
-}
-
-/**
- * 绑定交互事件（统一转成工作台语义：选中谁 / 右键谁 / 点了空白）。
- *
- * @param {Graph} g 画布实例
- */
-function bindEvents(g) {
-  g.on('node:click', (ev) => emit('node-click', String(ev?.target?.id || ''), ev))
-  g.on('edge:click', (ev) => emit('edge-click', String(ev?.target?.id || ''), ev))
-  g.on('canvas:click', () => emit('blank-click'))
-  g.on('node:dblclick', (ev) => emit('node-dblclick', String(ev?.target?.id || ''), ev))
-  g.on('node:contextmenu', (ev) => {
-    ev?.preventDefault?.()
-    emit('node-menu', String(ev?.target?.id || ''), ev)
-  })
-  g.on('edge:contextmenu', (ev) => {
-    ev?.preventDefault?.()
-    emit('edge-menu', String(ev?.target?.id || ''), ev)
-  })
-  g.on('canvas:contextmenu', (ev) => {
-    ev?.preventDefault?.()
-    emit('blank-menu', ev)
-  })
-  g.on('viewport:change', () => {
-    const z = g.getZoom()
-    const out = z < 0.55
-    if (out !== zoomedOut.value) {
-      zoomedOut.value = out
-      // 视野档位变化才重算 LOD 标签（避免每次平移都重排标签）
-      void applyStyleOptions()
-    }
-    // 星海：星云团跟着相机走（合并到下一帧，平移时不会每个事件都重画一次）
-    if (props.sky) scheduleSky()
-    emit('viewport-change', { zoom: z, position: g.getPosition() })
-  })
-  // 星海牵引：drag-element 负责挪被拖的那颗，这里只登记「谁被拖了/拖完松手了」。
-  // ⚠ 必须无条件注册：画布实例只在主题变化时重建，若按「当前是否星海」决定注册，
-  // 从别的布局切到星海（例如角色页 Tab 默认圈子分区）后就没有牵引，只有节点自己在动。
-  // 两个回调内部都按 props.sky 提前返回，非星海档不会有任何副作用。
-  g.on('node:dragstart', onPullStart)
-  g.on('node:dragend', onPullEnd)
-}
-
-/**
- * 应用节点/边样式选项（不重跑数据、不重置视口）。
- *
- * <p>用于：LOD 档位变化、关系文字档位切换——只重绘元素，位置与视口保持不动。</p>
- *
- * @returns {Promise<void>} 完成
- */
-async function applyStyleOptions() {
-  if (!graph || graph.destroyed) return
-  graph.setNode(nodeOptions())
-  graph.setEdge(edgeOptions())
-  await graph.draw()
-  await applyStates()
-}
-
-/**
- * 应用选中/搜索高亮状态。
- *
- * @returns {Promise<void>} 完成
- */
-async function applyStates() {
-  if (!graph || graph.destroyed) return
-  const selNodes = new Set()
-  const selEdges = new Set()
-  const center = props.selectedNodeId
-  if (center) {
-    selNodes.add(center)
-    for (const e of props.edges) {
-      if (e.source === center || e.target === center) {
-        selEdges.add(e.id)
-        selNodes.add(e.source)
-        selNodes.add(e.target)
-      }
-    }
-  }
-  const highlight = new Set(props.highlightIds || [])
-  const hasFocus = !!center
-  const map = {}
-  for (const n of props.nodes) {
-    if (highlight.has(n.id)) map[n.id] = ['highlight']
-    else if (!hasFocus) map[n.id] = []
-    else map[n.id] = selNodes.has(n.id) ? ['selected'] : ['inactive']
-  }
-  for (const e of props.edges) {
-    if (hasFocus) {
-      if (e.id === props.selectedEdgeId) map[e.id] = ['selected']
-      else if (e.id === props.hoverEdgeId) map[e.id] = ['active']
-      else if (selEdges.has(e.id)) map[e.id] = ['active']
-      else map[e.id] = ['inactive']
-    } else if (e.id === props.selectedEdgeId) {
-      map[e.id] = ['selected']
-    } else if (e.id === props.hoverEdgeId) {
-      map[e.id] = ['active']
-    } else if (highlight.size && (highlight.has(e.source) || highlight.has(e.target))) {
-      map[e.id] = ['highlight']
-    } else {
-      map[e.id] = []
-    }
-  }
-  await graph.setElementState(map, false)
-}
-
-/**
- * 完整重建数据（节点集合或主题变化时）。
- *
- * @param {object} data buildCanvasData 输出
- *
- * @param {object} [opts] 选项
- *
- * @param {boolean} [opts.fit] 渲染后是否自适应视野
- *
- * @returns {Promise<void>} 完成
- */
-async function rebuildData(data, opts = {}) {
-  if (!graph || graph.destroyed) return
-  graph.setData({ nodes: data.nodes, edges: data.edges })
-  await graph.render()
-  nodeSig = signatureOf(data.nodes)
-  if (opts.fit) await fitView(true)
-  await applyStates()
-}
-
-/** 节点集合指纹（顺序无关） */
-function signatureOf(list) {
-  return list.map(n => String(n.id)).sort().join('|')
-}
-
-/**
- * 同步串行化。
- *
- * <p>同一 tick 里可能连着发好几次同步：切到星海时「星海开关」和「位置表」两个 watcher
- * 都会各叫一次，前后两次都去 setData / translate / draw 的话，中间那次的位置与样式会被
- * 后一次覆盖，画面上就是一次抖动或者停在半路。这里排成队列，后一次永远等前一次收尾。</p>
- */
-let syncChain = Promise.resolve()
-
-/**
- * 同步数据（自动选择「重建」还是「位移动画」）。
- *
- * @param {object} [opts] 选项
- *
- * @param {boolean} [opts.animate] 位置变化时是否走位移动画
- *
- * @param {boolean} [opts.fit] 是否自适应视野
- *
- * @returns {Promise<void>} 完成
- */
-function sync(opts = {}) {
-  syncChain = syncChain.then(() => syncNow(opts)).catch((err) => {
-    // 画布被销毁、数据中途换掉都会让 G6 抛错 —— 记一笔即可，不让一次失败卡死后面的同步
-    if (import.meta.env.DEV) console.error('[topology] sync failed', err)
-  })
-  return syncChain
-}
-
-/**
- * 同步的真实实现（由 {@link sync} 串行调用，不直接对外）。
- *
- * @param {object} [opts] 同 sync
- *
- * @returns {Promise<void>} 完成
- */
-async function syncNow(opts = {}) {
-  if (!hasNodes.value) {
-    destroyGraph()
-    return
-  }
-  if (!stageRef.value) return
-  const data = buildCanvasData({
-    nodes: props.nodes,
-    edges: props.edges,
-    positions: props.positions,
-    clusterOf: props.clusterOf,
-    clusters: props.clusters,
-    degree: props.degree,
-    theme: props.theme
-  })
-
-  if (!graph || graph.destroyed) {
-    graph = createGraph(data)
-    if (!graph) return
-    pluginSig = pluginSignature(data.hulls)
-    await graph.render()
-    nodeSig = signatureOf(data.nodes)
-    await fitView(false)
-    await applyStates()
-    // 开发期调试钩子（生产构建下 import.meta.env.DEV 为 false，整段被摇树掉）：
-    // 现场验收脚本需要读取真实缩放/元素包围盒来判断"图有没有真的铺满画布"
-    if (import.meta.env.DEV) window.__holzynTopo = graph
-    syncSky()
-    emit('ready')
-    return
-  }
-
-  // 尺寸变化（外壳折叠/展开、窗口缩放）
-  syncSize()
-
-  const sig = signatureOf(data.nodes)
-  const sigChanged = sig !== nodeSig
-  const pluginChanged = pluginSignature(data.hulls) !== pluginSig
-
-  // ⚠ 插件必须先于任何 render 同步：圈子外框的成员列表若还停留在上一轮的可见集合上，
-  // 它会在 AFTER_RENDER 里对已被筛掉的节点调用 getNodeData → graphlib 抛
-  // "Node not found for id"。先换插件再渲染，外框成员与画面永远一致。
-  if (pluginChanged) {
-    graph.setPlugins(allPlugins(data.hulls))
-    pluginSig = pluginSignature(data.hulls)
-  }
-
-  if (sigChanged) {
-    // 节点集合变了（筛选/ego/圈子收窄）：重画后按安全区整体适配——
-    // 筛完只剩一个圈子却还停在原来那张全图的视野里，是图谱产品最常见的"点了没反应"观感
-    await rebuildData(data, { fit: true })
-  } else {
-    // 节点集合没变：只更新边与样式（保留用户当前视野，不打断观察）
-    graph.setData({ nodes: data.nodes, edges: data.edges })
-    if (opts.animate) {
-      // ⚠ G6 v5 的 Point 类型是 [x, y] 数组（不是 {x,y} 对象）：传对象会在
-      // translateNodeTo 里解构失败并抛 "position is not iterable"，动画与后续同步一起中断。
-      const moved = {}
-      for (const n of data.nodes) {
-        const p = props.positions[n.id]
-        if (p) moved[n.id] = [p.x, p.y]
-      }
-      await graph.translateElementTo(moved, true)
-    }
-    // ⚠ 样式选项必须在位移动画**之后**再设：setNode/setEdge 内部走 model.refreshData()，
-    // 把全部元素标成「已更新」，而 translateElementTo 的绘制阶段是 stage='translate'
-    // （只认 x/y/z，样式一律忽略）。先设样式的话这批更新会被位移动画消费掉，
-    // 等到 draw() 时变更已空 —— 实测表现就是「切到下一档后节点还是上一档的样式」。
-    // translateElementTo 会等动画结束才 resolve，所以这里设样式不会打断滑动过渡。
-    graph.setEdge(edgeOptions())
-    graph.setNode(nodeOptions())
-    await graph.draw()
-    // 新装的圈子外框要等一次完整渲染才会画出来（AFTER_RENDER）
-    if (pluginChanged) await graph.render()
-    // 位置变了（换布局）：节点滑到位后再把视野适配到安全区，形成"整体滑过去"的过渡
-    if (opts.animate) await fitView(true)
-  }
-
-  if (opts.fit) await fitView(true)
-  await applyStates()
-  // 星海底图跟着「这一轮到底显示谁」重画一次（星云团心来自布局，节点数变了也要换星尘密度）
-  syncSky()
-}
-
-/**
- * 画布尺寸与容器同步
- */
-function syncSize() {
-  if (!graph || graph.destroyed || !stageRef.value) return
-  const w = stageRef.value.clientWidth
-  const h = stageRef.value.clientHeight
-  if (w < 20 || h < 20) return
-  graph.setSize(w, h)
-}
+const layout = createTopologyLayout({ props, stageRef, getGraph: currentGraph })
+const interactions = createTopologyInteractions({ props, getGraph: currentGraph })
+const graphLayer = createTopologyGraph({
+  props, emit, stageRef, minimapRef, layout, interactions, scheduleSky
+})
 
 // ==================== 星海底图（nebula 布局专用） ====================
-
-const skyRef = ref(null)
-
-/** 星尘种子：同一张图每次进来星位一致（星空可以很安静，但不该每次眨眼都换位置） */
-const skySeed = computed(() => hashString(props.nodes.map(n => n.id).sort().join('|') + '#' + props.clouds.length))
 
 /** 上次绘制时的「尺寸 + 主题 + 星云」指纹（只在这些真变了的时候整块重画） */
 let skySig = ''
@@ -681,7 +222,8 @@ function paintSky() {
   ctx.fillStyle = base
   ctx.fillRect(0, 0, w, h)
 
-  const rand = seededRandom(skySeed.value)
+  // 星尘种子：同一张图每次进来星位一致（星空可以很安静，但不该每次眨眼都换位置）
+  const rand = seededRandom(hashString(props.nodes.map(n => n.id).sort().join('|') + '#' + props.clouds.length))
 
   // ② 远处星云（屏幕固定）：只给色温层次，不表达数据
   for (let i = 0; i < 3; i++) {
@@ -698,9 +240,10 @@ function paintSky() {
   }
 
   // ③ 团内星云：世界坐标 → 舞台像素，跟着相机走（这是「圈子」在星海里的化身）
-  if (graph && !graph.destroyed && props.clouds.length) {
-    const zoom = graph.getZoom()
-    const pos = graph.getPosition()
+  if (props.clouds.length && graphLayer.isAlive()) {
+    const g6 = graphLayer.getGraph()
+    const zoom = g6.getZoom()
+    const pos = g6.getPosition()
     for (const c of props.clouds) {
       if (!c || !c.color) continue
       const [px, py] = worldToStage({ x: c.x || 0, y: c.y || 0 }, zoom, pos)
@@ -763,504 +306,88 @@ function scheduleSky() {
   })
 }
 
-// ==================== 星海牵引（拖一颗星，两跳内的星跟着摆） ====================
+// ==================== 数据同步 ====================
 
 /**
- * 牵引权重（按跳数）：1 跳明显跟动，2 跳轻微牵连，3 跳以外一律不动。
+ * 同步串行化。
  *
- * <p>为什么不是「全图一起动」：用户的原话是「不要整体都剧烈晃动」。两跳正好覆盖
- * 「我碰的这个人 + 他的直接关系 + 关系的关系」——看得出的因果，又不会把整张图拖走。</p>
+ * <p>同一 tick 里可能连着发好几次同步：切到星海时「星海开关」和「位置表」两个 watcher
+ * 都会各叫一次，前后两次都去 setData / translate / draw 的话，中间那次的位置与样式会被
+ * 后一次覆盖，画面上就是一次抖动或者停在半路。这里排成队列，后一次永远等前一次收尾。</p>
  */
-const PULL_WEIGHT = [0, 0.46, 0.15]
+let syncChain = Promise.resolve()
 
 /**
- * 各跳的时间常数（秒）：2 跳慢半拍，看起来是「被带着走」而不是整体平移；
- * 全部是<b>临界阻尼</b>（指数逼近，无过冲），所以松手不会出现果冻式回弹。
+ * 同步数据（自动选择「重建」还是「位移动画」）。
+ *
+ * @param {object} [opts] 选项
+ *
+ * @param {boolean} [opts.animate] 位置变化时是否走位移动画
+ *
+ * @param {boolean} [opts.fit] 是否自适应视野
+ *
+ * @returns {Promise<void>} 完成
  */
-const PULL_TAU = [0, 0.11, 0.17]
-
-/** 牵引运行时状态 */
-const pull = {
-  /** 是否正被指针拖着（true=拖拽中，false=松手归位中） */
-  active: false,
-  /** 被拖的星 ID（拖拽中由 G6 负责它的位置，本模块只读它的位移） */
-  draggingId: '',
-  /** 当前整体位移（世界坐标） */
-  delta: { x: 0, y: 0 },
-  /** id → { w, tau, home, x, y } */
-  items: new Map(),
-  raf: 0,
-  last: 0,
-  /** 上一帧的 translate 还没画完就不再叠（避免低帧率机器上请求堆积） */
-  inflight: false
-}
-
-/** 每个节点一个固定的时间常数抖动（同一个人每次被带动的手感一致） */
-function pullJitter(id) {
-  return ((hashString(String(id)) % 1000) / 1000)
+function sync(opts = {}) {
+  syncChain = syncChain.then(() => syncNow(opts)).catch((err) => {
+    // 画布被销毁、数据中途换掉都会让 G6 抛错 —— 记一笔即可，不让一次失败卡死后面的同步
+    if (import.meta.env.DEV) console.error('[topology] sync failed', err)
+  })
+  return syncChain
 }
 
 /**
- * 以 startId 为心，按 BFS 收集 1~2 跳邻居。
+ * 同步的真实实现（由 {@link sync} 串行调用，不直接对外）。
  *
- * @param {string} startId 起点
+ * @param {object} [opts] 同 sync
  *
- * @returns {Map<string, number>} id → 跳数（起点为 0）
+ * @returns {Promise<void>} 完成
  */
-function pullDepths(startId) {
-  const adj = new Map()
-  for (const e of props.edges) {
-    if (!adj.has(e.source)) adj.set(e.source, [])
-    if (!adj.has(e.target)) adj.set(e.target, [])
-    adj.get(e.source).push(e.target)
-    adj.get(e.target).push(e.source)
-  }
-  const depth = new Map([[startId, 0]])
-  let frontier = [startId]
-  for (let hop = 1; hop <= 2; hop++) {
-    const next = []
-    for (const id of frontier) {
-      for (const nb of adj.get(id) || []) {
-        if (depth.has(nb)) continue
-        depth.set(nb, hop)
-        next.push(nb)
-      }
-    }
-    frontier = next
-  }
-  return depth
-}
-
-/**
- * 开始牵引：记录参与节点的主位（home）与当前位，启动缓动循环。
- *
- * @param {string} id 被拖的星
- */
-function beginPull(id) {
-  if (!props.sky || !graph || graph.destroyed || !id) return
-  const homes = props.positions || {}
-  if (!homes[id]) return
-  const depth = pullDepths(id)
-  pull.items.clear()
-  for (const [nid, hop] of depth) {
-    const home = homes[nid]
-    if (!home) continue
-    let cur = null
-    try { cur = graph.getElementPosition(nid) } catch (e) { cur = null }
-    const x = Array.isArray(cur) ? Number(cur[0]) : Number(cur?.x)
-    const y = Array.isArray(cur) ? Number(cur[1]) : Number(cur?.y)
-    pull.items.set(nid, {
-      w: PULL_WEIGHT[hop] || 0,
-      tau: PULL_TAU[hop] * (0.84 + 0.32 * pullJitter(nid)),
-      home: { x: home.x, y: home.y },
-      x: Number.isFinite(x) ? x : home.x,
-      y: Number.isFinite(y) ? y : home.y
-    })
-  }
-  pull.active = true
-  pull.draggingId = id
-  pull.delta.x = 0
-  pull.delta.y = 0
-  pull.last = 0
-  startPullLoop()
-}
-
-/** 启动缓动循环（已在跑则不重复排帧） */
-function startPullLoop() {
-  if (pull.raf) return
-  pull.raf = window.requestAnimationFrame(stepPull)
-}
-
-/**
- * 缓动循环：把每颗星推向「主位 + 权重 × 位移」。
- *
- * <p>用指数逼近而不是弹簧：弹簧在临界阻尼附近仍有可见过冲，用户明确说过不要果冻感；
- * 指数逼近单调收敛，松手后就是干脆地滑回去。</p>
- *
- * @param {number} ts 帧时间戳
- */
-function stepPull(ts) {
-  pull.raf = 0
-  if (!props.sky || !graph || graph.destroyed) {
-    resetPull(false)
+async function syncNow(opts = {}) {
+  if (!hasNodes.value) {
+    graphLayer.destroy()
     return
   }
-  const dt = pull.last ? Math.min(0.05, Math.max(0.008, (ts - pull.last) / 1000)) : 0.016
-  pull.last = ts
+  if (!stageRef.value) return
+  const data = buildCanvasData({
+    nodes: props.nodes,
+    edges: props.edges,
+    positions: props.positions,
+    clusterOf: props.clusterOf,
+    clusters: props.clusters,
+    degree: props.degree,
+    theme: props.theme
+  })
 
-  // 拖拽中：被拖的那颗由 G6 的 drag-element 挪，这里只读它的位移（不覆盖它）
-  if (pull.active && pull.draggingId) {
-    const it = pull.items.get(pull.draggingId)
-    // 筛选/删除可能让被拖的星在循环跑到一半时消失：读不到就当作松手，交给归位逻辑
-    let cur = null
-    try { cur = graph.getElementPosition(pull.draggingId) } catch (e) { cur = null }
-    if (it && Array.isArray(cur)) {
-      it.x = Number(cur[0])
-      it.y = Number(cur[1])
-      pull.delta.x = it.x - it.home.x
-      pull.delta.y = it.y - it.home.y
-    } else {
-      pull.active = false
-      pull.delta.x = 0
-      pull.delta.y = 0
-    }
+  if (!graphLayer.isAlive()) {
+    if (!(await graphLayer.createGraph(data))) return
+    await layout.fitView(false)
+    await interactions.applyStates()
+    // 开发期调试钩子（生产构建下 import.meta.env.DEV 为 false，整段被摇树掉）：
+    // 现场验收脚本需要读取真实缩放/元素包围盒来判断"图有没有真的铺满画布"
+    if (import.meta.env.DEV) window.__holzynTopo = graphLayer.getGraph()
+    syncSky()
+    emit('ready')
+    return
   }
 
-  const moved = {}
-  let pending = false
-  for (const [id, it] of pull.items) {
-    const tx = it.home.x + it.w * pull.delta.x
-    const ty = it.home.y + it.w * pull.delta.y
-    const k = 1 - Math.exp(-dt / Math.max(0.02, it.tau))
-    it.x += (tx - it.x) * k
-    it.y += (ty - it.y) * k
-    if (Math.abs(tx - it.x) > 0.1 || Math.abs(ty - it.y) > 0.1) {
-      pending = true
-    } else {
-      it.x = tx
-      it.y = ty
-    }
-    // 拖拽期间跳过被拖的那颗（G6 正在管它），松手后才由这里把它送回主位
-    if (!(pull.active && id === pull.draggingId)) moved[id] = [it.x, it.y]
-  }
-
-  if (Object.keys(moved).length && !pull.inflight) {
-    pull.inflight = true
-    // ⚠ G6 v5 的位置是 [x, y] 数组（传对象会在 translateNodeTo 里解构失败）
-    // catch 兜住「元素已被筛掉」这类瞬时错误，否则一帧失败会让整个循环停摆
-    graph.translateElementTo(moved, false)
-      .catch(() => {})
-      .finally(() => { pull.inflight = false })
-  }
-
-  if (pull.active || pending) startPullLoop()
-  else resetPull(true)
+  // 尺寸同步 → 插件 → 重建/位移 → 样式 → 视野
+  await graphLayer.applyData(data, opts)
+  if (opts.fit) await layout.fitView(true)
+  await interactions.applyStates()
+  // 星海底图跟着「这一轮到底显示谁」重画一次（星云团心来自布局，节点数变了也要换星尘密度）
+  syncSky()
 }
 
-/**
- * 结束牵引并把所有星送回主位。
- *
- * @param {boolean} snap 是否立刻回到主位（销毁/切换布局时用）
- */
-function resetPull(snap) {
-  if (pull.raf) {
-    window.cancelAnimationFrame(pull.raf)
-    pull.raf = 0
-  }
-  pull.active = false
-  pull.draggingId = ''
-  pull.delta.x = 0
-  pull.delta.y = 0
-  pull.last = 0
-  if (snap && graph && !graph.destroyed) {
-    const homes = {}
-    for (const [id, it] of pull.items) homes[id] = [it.home.x, it.home.y]
-    if (Object.keys(homes).length) graph.translateElementTo(homes, false).catch(() => {})
-  }
-  pull.items.clear()
-}
-
-/** 拖拽开始（G6 的 drag-element 已经在移动节点，这里只做登记） */
-function onPullStart(ev) {
-  if (!props.sky) return
-  const id = String(ev?.target?.id || '')
-  if (id) beginPull(id)
-}
-
-/** 拖拽结束：位移归零 → 循环把整团星滑回主位 */
-function onPullEnd() {
-  if (!props.sky) return
-  if (!pull.active) return
-  pull.active = false
-  pull.delta.x = 0
-  pull.delta.y = 0
-  startPullLoop()
-}
-
-// ==================== 对外能力（工作台通过 ref 调用） ====================
-
-/**
- * 浮层之外的安全区（舞台内像素坐标）。
- *
- * <p>左侧额外做了一次收口：图例展开时是一条宽面板，但内嵌（tab）变体的画布只有 400 多像素宽，
- * 直接让开整块面板会把图挤成一个点。所以规则是「让位，但必须给内容留下至少 320px」——
- * 一开始写成「最多让出画布宽度的 34%」，结果 828px 的画布只让 281px，图例右边 85px 里的人
- * 照样压在面板下面（验收脚本的「浮层不压住任何人」断言抓到就是这条）。</p>
- *
- * @returns {{x0:number,y0:number,x1:number,y1:number}} 安全区矩形
- */
-function safeArea() {
-  const w = stageRef.value ? stageRef.value.clientWidth : 0
-  const h = stageRef.value ? stageRef.value.clientHeight : 0
-  const ins = props.insets || {}
-  const left = Math.min(ins.left || 0, Math.max(0, w - 320))
-  return { x0: left, y0: ins.top || 0, x1: w - (ins.right || 0), y1: h - (ins.bottom || 0) }
-}
-
-/**
- * 一组节点的外接尺寸（世界坐标）：节点圆 + 下方姓名标签 + 圈子外框留白的估算。
- *
- * <p>为什么不直接用 G6 的 getElementRenderBounds：那要等元素渲染完成才准，
- * 而"该缩到多大"必须在缩放前就知道。这里用与渲染同源的尺寸口径（nodeSizeOf）
- * 加标签宽度估算，代价是略有保守（名字长时多留一点），收益是自适应稳定、不抖动。</p>
- *
- * @param {Array} list 节点列表
- *
- * @returns {{minX:number,minY:number,maxX:number,maxY:number}|null} 包围盒
- */
-function extentOf(list) {
-  let minX = Infinity
-  let minY = Infinity
-  let maxX = -Infinity
-  let maxY = -Infinity
-  for (const n of list) {
-    const p = props.positions[n.id]
-    if (!p) continue
-    const size = nodeSizeOf(n, props.degree[n.id] || 0)
-    const halfW = Math.max(size / 2, Math.min(76, String(n.name || '').length * 6.2)) + 20
-    const halfH = size / 2 + 15 + 20
-    minX = Math.min(minX, p.x - halfW)
-    maxX = Math.max(maxX, p.x + halfW)
-    minY = Math.min(minY, p.y - halfH)
-    maxY = Math.max(maxY, p.y + halfH)
-  }
-  if (!Number.isFinite(minX)) return null
-  return { minX, minY, maxX, maxY }
-}
-
-/**
- * 当前可见内容的包围盒。
- *
- * @returns {{minX:number,minY:number,maxX:number,maxY:number}|null} 包围盒
- */
-function contentExtent() {
-  return extentOf(props.nodes)
-}
-
-/**
- * 「某人 + 一跳邻居」的包围盒（聚焦用：只看这个人，会把他身边的处境也一起框进来）。
- *
- * @param {string} id 节点 ID
- *
- * @returns {{minX:number,minY:number,maxX:number,maxY:number}|null} 包围盒
- */
-function egoExtent(id) {
-  const ego = new Set([id])
-  for (const e of props.edges) {
-    if (e.source === id) ego.add(e.target)
-    else if (e.target === id) ego.add(e.source)
-  }
-  return extentOf(props.nodes.filter(n => ego.has(n.id))) || extentOf(props.nodes.filter(n => n.id === id))
-}
-
-/**
- * 世界坐标 → 舞台内像素坐标。
- *
- * <p>⚠ G6 v5 的相机是「位置 + 缩放」两个量，且 <b>getPosition 返回的是"世界单位"位移</b>，
- * 真正的屏幕映射是 {@code px = (world + position) × zoom}（不是 {@code world × zoom + position}）。
- * 这一点在源码里看不出来，只能靠 viewportByCanvas([0,0]) 反推：
- * position=[514,489]、zoom=0.6697 时 viewportByCanvas([0,0])=[344.19,327.41]=position×zoom。
- * 按错的口径算「重新居中」会偏出上百像素，表现为"切到力导后整张图跑到画布外"（实测就是这个 bug）。
- * 注意：{@code graph.translateBy(dx, dy)} 的入参是<b>屏幕像素</b>（它会自己除以 zoom 写回 position），
- * 所以「算位移」与「下指令」两处单位不同，不要混用。</p>
- *
- * @param {{x:number,y:number}} world 世界坐标
- *
- * @param {number} zoom 缩放
- *
- * @param {Array<number>} pos getPosition() 结果
- *
- * @returns {Array<number>} [px, py] 舞台内像素坐标
- */
-function worldToStage(world, zoom, pos) {
-  return [(world.x + pos[0]) * zoom, (world.y + pos[1]) * zoom]
-}
-
-/**
- * 把某个包围盒适配进「浮层之外的安全区」（缩放 + 居中一次算完）。
- *
- * @param {object} bb 包围盒（世界坐标）
- *
- * @param {object} [opts] 选项
- *
- * @param {boolean} [opts.animate] 是否动画
- *
- * @param {number} [opts.maxZoom] 缩放上限（聚焦时用：别把全图上下文缩没）
- *
- * @returns {Promise<void>} 完成
- */
-async function fitExtent(bb, opts = {}) {
-  if (!graph || graph.destroyed || !stageRef.value || !bb) return
-  const area = safeArea()
-  const availW = Math.max(120, area.x1 - area.x0)
-  const availH = Math.max(120, area.y1 - area.y0)
-  const range = graph.getZoomRange() || [0.12, 3.5]
-  const spanX = Math.max(1, bb.maxX - bb.minX)
-  const spanY = Math.max(1, bb.maxY - bb.minY)
-  let target = Math.min(availW / spanX, availH / spanY)
-  if (opts.maxZoom) target = Math.min(target, opts.maxZoom)
-  // 最小缩放下限：opts.minZoom 显式给出（fitAll 传 0 表示不限制）时优先，否则用 prop
-  const minZ = opts.minZoom != null ? opts.minZoom : props.minFitZoom
-  if (minZ) target = Math.max(target, minZ)
-  const scale = Math.min(range[1], Math.max(range[0], target))
-  const timing = opts.animate ? { duration: 260 } : false
-  await graph.zoomTo(scale, timing)
-  await recenterExtent(bb, opts.animate)
-}
-
-/**
- * 自适应视野：把内容缩放到「浮层之外的安全区」里并居中。
- *
- * <p>只调用 G6 的 fitView 会有两个问题：① 它按整块画布留白，图会正好居中在画布正中，
- * 而四周恰好是工具条/图例/小地图/状态条（节点藏在面板下面）；② 它不认浮层，
- * 浮层一变就得整体重算。这里自己按 insets 算目标缩放与目标中心，浮层开合只影响边长。</p>
- *
- * @param {boolean} [animate] 是否带动画
- *
- * @param {object} [opts] 附加选项（透传给 fitExtent：minZoom/maxZoom 等）
- *
- * @returns {Promise<void>} 完成
- */
-async function fitView(animate = true, opts = {}) {
-  await fitExtent(contentExtent(), { animate, ...opts })
-}
-
-/**
- * 自适应视野——「回到全图」：显式忽略最小缩放下限，把全部内容装进安全区。
- *
- * <p>与 fitView 的区别：fitView 在 minFitZoom 配置下会至少放大到该倍数（默认视图更清晰），
- * 但用户点了「自适应视野（回到全图）」（工具栏按钮 / 键盘 f）时语义是「看全」，
- * 此时不能再受下限约束，否则永远看不到全图。</p>
- *
- * @param {boolean} [animate] 是否带动画
- *
- * @returns {Promise<void>} 完成
- */
-async function fitAll(animate = true) {
-  await fitExtent(contentExtent(), { animate, minZoom: 0 })
-}
-
-/**
- * 把某个包围盒的中心移到安全区中心（不改缩放）。
- *
- * <p>用途：① 图例/小地图展开收起后画布可用区域变了，但用户当前的缩放不该被打断——
- * 大厂图谱里「面板一动图就跳回全图」是很烦人的一类交互；② 聚焦某人时先算包围盒再居中。</p>
- *
- * @param {object} bb 包围盒（世界坐标）
- *
- * @param {boolean} [animate] 是否带动画
- *
- * @returns {Promise<void>} 完成
- */
-async function recenterExtent(bb, animate = true) {
-  if (!graph || graph.destroyed || !stageRef.value || !bb) return
-  const zoom = graph.getZoom()
-  const pos = graph.getPosition()
-  const center = { x: (bb.minX + bb.maxX) / 2, y: (bb.minY + bb.maxY) / 2 }
-  const [contentX, contentY] = worldToStage(center, zoom, pos)
-  const area = safeArea()
-  const safeX = (area.x0 + area.x1) / 2
-  const safeY = (area.y0 + area.y1) / 2
-  // translateBy 的入参是「屏幕像素」（实测 translateBy([100,0]) 让 getPosition 增了 100/zoom，
-  // 而世界原点在视口里正好右移 100px），所以这里直接用屏幕位移，不要再除以 zoom。
-  const dx = safeX - contentX
-  const dy = safeY - contentY
-  if (Math.abs(dx) > 1.5 || Math.abs(dy) > 1.5) {
-    await graph.translateBy([dx, dy], animate ? { duration: 240 } : false)
-  }
-}
-
-/**
- * 只按浮层安全边距重新居中（不改缩放）。
- *
- * @param {boolean} [animate] 是否带动画
- *
- * @returns {Promise<void>} 完成
- */
-async function recenterToSafeArea(animate = true) {
-  await recenterExtent(contentExtent(), animate)
-}
-
-/** 容器尺寸变化时：只有内容装不下才重新适配（否则会打断用户当前的缩放/平移） */
-async function fitViewIfOverflow() {
-  if (!graph || graph.destroyed || !stageRef.value) return
-  const bb = contentExtent()
-  if (!bb) return
-  const z = graph.getZoom()
-  const area = safeArea()
-  const availW = area.x1 - area.x0
-  const availH = area.y1 - area.y0
-  if ((bb.maxX - bb.minX) * z > availW || (bb.maxY - bb.minY) * z > availH) {
-    await fitView(false)
-  }
-}
-
-/**
- * 缩放到指定倍数。
- *
- * @param {number} zoom 倍数
- *
- * @returns {Promise<void>} 完成
- */
-async function zoomTo(zoom) {
-  if (!graph || graph.destroyed) return
-  await graph.zoomTo(zoom, { duration: 180 })
-}
-
-/**
- * 在当前倍数上按比例缩放。
- *
- * @param {number} ratio 比例
- *
- * @returns {Promise<void>} 完成
- */
-async function zoomBy(ratio) {
-  if (!graph || graph.destroyed) return
-  await graph.zoomBy(ratio, { duration: 160 })
-}
-
-/** 当前缩放倍数 */
-function getZoom() {
-  return graph && !graph.destroyed ? graph.getZoom() : 1
-}
-
-/**
- * 聚焦某个角色：把他和「一跳邻居」一起框进安全区，并平滑过渡。
- *
- * <p>为什么不用 G6 的 focusElement：它会把缩放直接拉到 1（或指定 zoom），
- * 对一个 0.67 倍的全景来说等于「一按定位，村里其他人全出画」——用户刚建立的空间记忆被抹掉。
- * 这里改成「聚焦 ego 邻域 + 缩放置顶 1 倍」：看得清这个人，也看得见他身边的人。</p>
- *
- * @param {string} id 节点 ID
- *
- * @param {object} [opts] 选项
- *
- * @param {number} [opts.maxZoom] 缩放上限（默认 1=原始大小；超过 1 会让村里其他人整片出画）
- *
- * @returns {Promise<void>} 完成
- */
-async function focusNode(id, opts = {}) {
-  if (!graph || graph.destroyed || !id) return
-  await fitExtent(egoExtent(id), { animate: true, maxZoom: opts.maxZoom || 1 })
-}
-
-/**
- * 闪烁若干条边（实时关系事件到达时的视觉提示）。
- *
- * @param {Array<string>} edgeIds 边 ID
- *
- * @param {number} [duration] 闪烁时长（ms）
- *
- * @returns {Promise<void>} 完成
- */
-async function flashEdges(edgeIds, duration = 1800) {
-  if (!graph || graph.destroyed) return
-  const ids = (edgeIds || []).filter(Boolean)
-  if (!ids.length) return
-  const map = {}
-  ids.forEach(id => { map[id] = ['pulse'] })
-  await graph.setElementState(map, false)
-  window.setTimeout(() => { void applyStates() }, duration)
+// ==================== 导出 ====================
+/** DataURL → HTMLImageElement（导出叠图用） */
+function loadImage(src) {
+  return new Promise((resolve, reject) => {
+    const img = new Image()
+    img.onload = () => resolve(img)
+    img.onerror = () => reject(new Error('图片解码失败'))
+    img.src = src
+  })
 }
 
 /**
@@ -1273,10 +400,11 @@ async function flashEdges(edgeIds, duration = 1800) {
  * @returns {Promise<string>} DataURL（失败返回空串）
  */
 async function exportPNG() {
-  if (!graph || graph.destroyed) return ''
+  if (!graphLayer.isAlive()) return ''
+  if (!props.sky) return graphLayer.snapshot('overall')
+  const shot = await graphLayer.snapshot('viewport')
+  if (!shot) return ''
   try {
-    if (!props.sky) return await graph.toDataURL({ mode: 'overall', type: 'image/png' })
-    const shot = await graph.toDataURL({ mode: 'viewport', type: 'image/png' })
     const img = await loadImage(shot)
     const cv = document.createElement('canvas')
     cv.width = img.width || (skyRef.value ? skyRef.value.width : 1200)
@@ -1286,43 +414,22 @@ async function exportPNG() {
     if (skyRef.value && skyRef.value.width) ctx.drawImage(skyRef.value, 0, 0, cv.width, cv.height)
     ctx.drawImage(img, 0, 0, cv.width, cv.height)
     return cv.toDataURL('image/png')
-  } catch (e) {
+  } catch {
     return ''
   }
 }
 
-/** DataURL → HTMLImageElement（导出叠图用） */
-function loadImage(src) {
-  return new Promise((resolve, reject) => {
-    const img = new Image()
-    img.onload = () => resolve(img)
-    img.onerror = () => reject(new Error('图片解码失败'))
-    img.src = src
-  })
-}
-
-/** 销毁画布实例 */
-function destroyGraph() {
-  if (graph) {
-    try { graph.destroy() } catch (e) { /* 忽略销毁异常 */ }
-    graph = null
-  }
-  nodeSig = ''
-  pluginSig = ''
-}
-
 // ==================== 生命周期与响应式桥接 ====================
-
 /** 主题变化：状态样式与插件配色都烘焙在实例里，直接重建最稳 */
 watch(() => props.theme, () => {
-  destroyGraph()
+  graphLayer.destroy()
   skySig = ''
   void nextTick(() => sync({ fit: true }))
 })
 
 /** 星海开关（切布局）：底图重画 + 停掉牵引；否则会残留上一档的光晕与位移 */
 watch(() => props.sky, () => {
-  resetPull(false)
+  interactions.resetPull(false)
   skySig = ''
   void nextTick(() => sync({ fit: false }))
 })
@@ -1339,7 +446,7 @@ watch(
   ([, , , newPos], [, , , oldPos]) => {
     const animated = !!newPos && !!oldPos && newPos !== oldPos && props.nodes.length > 0
     // 位置表换了（切布局/筛选）：先把牵引归零，否则旧的主位会把节点拉住
-    if (animated) resetPull(false)
+    if (animated) interactions.resetPull(false)
     void sync({ animate: animated })
   }
 )
@@ -1352,7 +459,7 @@ watch(
 
 /** 交互状态：只重算状态，不重绘数据（保证点选零延迟） */
 watch([() => props.selectedNodeId, () => props.selectedEdgeId, () => props.hoverEdgeId, () => props.highlightIds], () => {
-  void applyStates()
+  void interactions.applyStates()
 })
 
 /**
@@ -1363,7 +470,9 @@ watch([() => props.selectedNodeId, () => props.selectedEdgeId, () => props.hover
  */
 
 /** 浮层安全边距变化（图例/小地图开合）：只重新居中，不打断用户当前缩放 */
-watch(() => props.insets, () => { void recenterToSafeArea(true) })
+watch(() => props.insets, () => { void layout.recenterToSafeArea(true) })
+
+let resizeObserver = null
 
 onMounted(async () => {
   await nextTick()
@@ -1371,9 +480,9 @@ onMounted(async () => {
   syncSky()
   if (stageRef.value) {
     resizeObserver = new ResizeObserver(() => {
-      syncSize()
+      layout.syncSize()
       syncSky()
-      void fitViewIfOverflow()
+      void layout.fitViewIfOverflow()
     })
     resizeObserver.observe(stageRef.value)
   }
@@ -1382,13 +491,17 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   if (resizeObserver) { resizeObserver.disconnect(); resizeObserver = null }
   if (skyRaf) { window.cancelAnimationFrame(skyRaf); skyRaf = 0 }
-  resetPull(false)
-  destroyGraph()
+  // 停掉牵引的 rAF 与未到期的闪烁定时器，再销毁实例（顺序固定，只调用一次）
+  interactions.dispose()
+  graphLayer.destroy()
 })
 
 defineExpose({
-  fitView, fitAll, zoomTo, zoomBy, getZoom, focusNode, flashEdges, exportPNG, applyStates, recenterToSafeArea
-})</script>
+  fitView: layout.fitView, fitAll: layout.fitAll, zoomTo: layout.zoomTo, zoomBy: layout.zoomBy,
+  getZoom: layout.getZoom, focusNode: layout.focusNode, flashEdges: interactions.flashEdges,
+  exportPNG, applyStates: interactions.applyStates, recenterToSafeArea: layout.recenterToSafeArea
+})
+</script>
 
 <style scoped>
 .topo-canvas {

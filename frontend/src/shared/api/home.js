@@ -23,7 +23,12 @@
 //   ① world-map 的 regions/placements/homes 坐标为【地图坐标域 [0, scene_size)】，
 //      与沙盘状态 / SSE / movements 的【中心化坐标域】不一致，统一在此换算；
 //   ② 2D 地图渲染、移动轨迹、在场判定全部以【中心化坐标】为唯一口径（对齐沙盘）。
-import http from './http'
+//
+// R6-A3：传输层换成 OpenAPI 生成客户端；坐标换算与导出面保持不变。
+import { configuration, unwrap } from './client'
+import { WorldMapApi } from './generated/api/world-map-api'
+
+const worldMapApi = new WorldMapApi(configuration)
 
 // ==================== 世界地图（M1：布局/住所） ====================
 
@@ -35,7 +40,7 @@ import http from './http'
  * @returns {Promise<object>} { sceneSize, regions[], roads[], placements[], homes[] }
  */
 export const fetchHomeWorldMap = async (projectId) => {
-  const vo = await http.get(`/api/worlds/${projectId}/world-map`)
+  const vo = await unwrap(worldMapApi.worldmapWorldMap(projectId))
   const size = Number(vo?.sceneSize) || 500
   const centered = (c) => (Number.isFinite(Number(c)) ? Number(c) - size / 2 : 0)
   return {
@@ -51,9 +56,7 @@ export const fetchHomeWorldMap = async (projectId) => {
     })),
     roads: (vo?.roads || []).map((r) => ({
       ...r,
-      path: (r.path || []).map((pt) => (Array.isArray(pt) && pt.length >= 2
-        ? [centered(pt[0]), centered(pt[1])]
-        : pt))
+      path: (r.path || []).map((pt) => (Array.isArray(pt) && pt.length >= 2 ? [centered(pt[0]), centered(pt[1])] : pt))
     })),
     placements: (vo?.placements || []).map((p) => ({
       ...p,
@@ -78,7 +81,7 @@ export const fetchHomeWorldMap = async (projectId) => {
  * @returns {Promise<object>} WorldMapLocationVO（地图坐标域原值）
  */
 export const fetchHomeLocationDetail = (projectId, locationId) =>
-  http.get(`/api/worlds/${projectId}/world-map/location/${locationId}`)
+  unwrap(worldMapApi.worldmapLocationDetail(projectId, locationId))
 
 /**
  * 单角色住所（无住所返回 null；坐标中心化）。
@@ -88,7 +91,7 @@ export const fetchHomeLocationDetail = (projectId, locationId) =>
  * @returns {Promise<object|null>} HomeVO 或 null
  */
 export const fetchHomeNpcHome = async (projectId, ref) => {
-  const vo = await http.get(`/api/worlds/${projectId}/world-map/npc/${encodeURIComponent(ref)}/home`)
+  const vo = await unwrap(worldMapApi.worldmapNpcHome(projectId, ref))
   if (!vo) return null
   const size = Number(vo?.sceneSize) || 500
   const centered = (c) => (Number.isFinite(Number(c)) ? Number(c) - size / 2 : 0)
@@ -105,7 +108,7 @@ export const fetchHomeNpcHome = async (projectId, ref) => {
  * @param {number|string} projectId 项目 ID
  * @returns {Promise<Array>} MovementVO[]
  */
-export const fetchHomeMovements = (projectId) => http.get(`/api/worlds/${projectId}/world-map/movements`)
+export const fetchHomeMovements = (projectId) => unwrap(worldMapApi.worldmapMovements(projectId))
 
 // ==================== 沙盘（状态/干预/实时决策，复用既有 sandbox.js 出口） ====================
 

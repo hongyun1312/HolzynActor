@@ -1,0 +1,97 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.holzyn</groupId>
+        <artifactId>holzyn-actor-parent</artifactId>
+        <version>1.1.4-beta.1</version>
+    </parent>
+
+    <artifactId>actor-module-item</artifactId>
+    <name>actor-module-item</name>
+    <description>物品插件：物品、制作、交易、装备、耐久</description>
+
+    <!--
+      依赖铁律（设计文档 §4.3）：插件只允许依赖 actor-shared。
+        · 不依赖 actor-runtime / actor-infra-ai（AI 只能走 shared.port.AiGateway）；
+        · 不依赖 actor-legacy（反向禁止：legacy 允许依赖插件，插件看不见 legacy）；
+        · 不依赖任何 actor-module-*（跨域事实一律走 shared.port）。
+
+      **整域闭合**：41 个主源码全部在本构件
+      （item 20 + craft 8 + market 7 + equip 4；3 个 smoke runner 按「组装层验收脚本」
+      归属改判搬 actor-app，见 module-dependencies.yaml 的 item 段）。
+      施工顺序同 B8/B9「先清出边、再搬文件」：
+        · item -> platform 1 文件 → 0（P16 IdentityPort）
+        · item -> agent 2 文件 → 0（P12 MemoryPort）
+        · item -> project 2 文件 → 0（P17 ProjectPort + smoke runner 搬 app）
+        · project -> item 1 文件 → 0（P127 ItemProvisionPort，适配器留 legacy）
+        · agent -> item 1 文件 → 0（P39 ItemPolicyPort / P18 ItemQueryPort /
+          P104 ProvisionQueryPort 加宽 wornOutOf/surplusOf）
+    -->
+
+    <dependencies>
+        <dependency>
+            <groupId>com.holzyn</groupId>
+            <artifactId>actor-shared</artifactId>
+        </dependency>
+        <!-- BooleanIntConverter：R5 起 item/market 的布尔列在库里是 boolean，实体仍用 0/1 -->
+        <dependency>
+            <groupId>com.holzyn</groupId>
+            <artifactId>actor-support</artifactId>
+        </dependency>
+
+        <!-- 物品域自带 JPA 实体（定义/持有栈/账本/配方/作业/装备/行情/成交） -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-data-jpa</artifactId>
+        </dependency>
+
+        <!-- @Service / @ConfigurationProperties / @ConditionalOnProperty -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-autoconfigure</artifactId>
+        </dependency>
+
+        <!-- ItemController 的 8 组只读端点 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-webmvc</artifactId>
+        </dependency>
+
+        <!-- 配方 JSON 列与制作产物属性（tools.jackson） -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-json</artifactId>
+        </dependency>
+
+        <!-- 领域服务的短事务（只包写，不包 AI） -->
+        <dependency>
+            <groupId>org.springframework</groupId>
+            <artifactId>spring-tx</artifactId>
+        </dependency>
+
+        <dependency>
+            <groupId>org.slf4j</groupId>
+            <artifactId>slf4j-api</artifactId>
+        </dependency>
+
+        <dependency>
+            <groupId>org.projectlombok</groupId>
+            <artifactId>lombok</artifactId>
+        </dependency>
+
+        <!-- 测试：与 actor-module-dialogue / npc / map 同口径（单测不加载 Spring 上下文） -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-webmvc-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.mockito</groupId>
+            <artifactId>mockito-core</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+</project>

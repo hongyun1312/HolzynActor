@@ -16,17 +16,25 @@
     <!-- 统一页头（项目/全局两态说明不同） -->
     <PageHeader
       title="API 配置"
-      :desc="projectId
-        ? '以供应商为单位配置 AI 接口（OpenAI 兼容协议）：一个供应商填一次 Base URL 与 Key，其下添加多个模型并分配文本 / 向量 / 决策角色。本项目空间同时展示项目级（优先）与用户级（回退）。'
-        : '以供应商为单位配置用户级默认 AI 接口（OpenAI 兼容协议）：一个供应商填一次地址与 Key，其下添加模型并分配角色；所有项目共享回退。'"
+      :desc="projectId ? '按供应商填地址与 Key，再给每个供应商添加模型。' : '用户级默认接口，所有项目共用。'"
     />
-    <!-- 项目级/用户级 API 配置说明（双模式） -->
-    <el-alert v-if="projectId" type="success" :closable="false" show-icon
-      title="API 配置为项目级独立（随 .holzyn 包导入导出，导出可选携带敏感数据）。"
-      description="本页同时展示用户级默认供应商（卡片标记「用户级」）：运行时「项目级优先、用户级回退」——未配置项目级时自动使用用户级默认供应商。项目级供应商可新增/设为默认；用户级供应商可编辑/测试/删除（影响所有项目），其默认由全局设置管理。API Key 加密存储，仅显示脱敏尾 4 位。" />
-    <el-alert v-else type="success" :closable="false" show-icon
-      title="API 配置为「用户级默认」（全局，首页/未进入项目时配置）。"
-      description="此处配置的供应商与模型是所有项目的用户级回退默认（新建/解析文件建项目、对话等都需要可用模型），所有项目共享；项目级配置在对应项目空间 → 设置 → API 配置 中单独维护（项目级优先）。API Key 加密存储，仅显示脱敏尾 4 位。" />
+    <!-- 归属与生效范围：只讲会影响到用户操作的两件事（谁生效、Key 怎么存） -->
+    <el-alert
+      v-if="projectId"
+      type="info"
+      :closable="false"
+      show-icon
+      title="项目级优先，未配置时回退到用户级。"
+      description="标记「用户级」的供应商对所有项目生效。Key 加密存储，只显示尾 4 位。"
+    />
+    <el-alert
+      v-else
+      type="info"
+      :closable="false"
+      show-icon
+      title="这里是所有项目的默认接口。"
+      description="项目内可单独覆盖。Key 加密存储，只显示尾 4 位。"
+    />
     <!-- 复用现有模型 API 配置组件（compact：本页自带页头与说明，隐藏组件内标题） -->
     <ModelApiSettings :project-id="projectId" compact />
   </div>

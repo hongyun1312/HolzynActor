@@ -37,9 +37,10 @@
   平铺长表单，否则输入区又会被挤回半屏。</p>
 -->
 <template>
-  <div class="firstrun-page glass-scene" :class="{ 'no-cloudtrain': !cloudTrainEnabled }">
-    <!-- 云间列车动态背景（全站统一；可在「设置 → 主题与外观」关闭或调分辨率） -->
-    <CloudTrainBackground v-if="cloudTrainEnabled" :overrides="cloudTrainOverrides" />
+  <div class="firstrun-page glass-scene" :class="{ 'bg-grid': background === 'grid', 'no-background': background === 'solid' }">
+    <!-- 界面背景（三选一，与全站一致）：纯色 / 云间列车 / 网格方块 -->
+    <CloudTrainBackground v-if="background === 'cloud'" :overrides="cloudTrainOverrides" />
+    <GridTileBackground v-else-if="background === 'grid'" :seed="36" />
     <!--
       无边框窗口：本页不走 AppShell（全屏向导），所以自己提供窗口标题栏能力——
       顶部 52px 拖拽条（可拖动窗口/双击最大化）+ 右上角自绘三键。
@@ -307,6 +308,7 @@ import { savePlayerProfile, fetchPlayerProfile, fetchModelApis, generatePlayerPr
 import ModelApiSettings from '@/features/settings/views/ModelApiSettings.vue'
 import { armGuide } from '@/shared/onboarding/firstRunGuide'
 import CloudTrainBackground from '@/shared/components/CloudTrainBackground.vue'
+import GridTileBackground from '@/shared/components/GridTileBackground.vue'
 import CompactStepper from '@/shared/components/CompactStepper.vue'
 import WindowControls from '@/shared/layout/WindowControls.vue'
 import { useGlassScene } from '@/shared/composables/useGlassScene'
@@ -319,8 +321,9 @@ const themeApi = useTheme()
 /** 云间列车液态玻璃场景：给 body 挂玻璃浮层令牌（弹窗/消息等 Teleport 到 body 的部件） */
 useGlassScene()
 
-/** 云间列车背景是否渲染 + 渲染参数（与全站设置一致：设置页可开关/调分辨率） */
-const cloudTrainEnabled = computed(() => themeApi.theme.value.cloudTrain?.enabled !== false)
+/** 界面背景模式（三选一，与全站设置一致）：solid 纯色 / cloud 云间列车 / grid 网格方块 */
+const background = computed(() => themeApi.theme.value.background || 'cloud')
+/** 云间列车渲染参数（仅 background='cloud' 时生效） */
 const cloudTrainOverrides = computed(() => {
   const r = Number(themeApi.theme.value.cloudTrain?.resolution)
   return Number.isFinite(r) && r > 0 ? { resolution: r } : {}
@@ -606,15 +609,20 @@ onMounted(init)
   align-items: center;
   justify-content: center;
   padding: 40px 16px;
-  /* 云间列车画布铺底（z-index:-1，见 CloudTrainBackground）；此处只叠主题自适应的可读性压暗层
-     （--glass-scrim：浅色=白纱 / 深色=夜空暗纱，见 global.css .glass-scene） */
+  /* 背景层铺底（z-index:-1，见 CloudTrainBackground / GridTileBackground）；此处只叠主题自适应的
+     可读性压暗层（--fr-scrim 按背景模式取 --glass-scrim 或更轻的 --glass-scrim-grid） */
+  --fr-scrim: var(--glass-scrim, rgba(5, 9, 14, 0.42));
   background:
     radial-gradient(1000px 500px at 12% -10%, rgba(90, 140, 255, 0.12), transparent 60%),
     radial-gradient(800px 460px at 108% 112%, rgba(130, 90, 255, 0.1), transparent 60%),
-    var(--glass-scrim, rgba(5, 9, 14, 0.42));
+    var(--fr-scrim);
 }
-/* 关闭云间列车背景：引导页背景退化为纯色（跟随深浅主题），玻璃材质保留 */
-.firstrun-page.no-cloudtrain {
+/* 网格方块背景：细线 + 小色块，压暗层换轻一档（与 AppShell 的 .bg-grid 同口径） */
+.firstrun-page.bg-grid {
+  --fr-scrim: var(--glass-scrim-grid, var(--glass-scrim, rgba(5, 9, 14, 0.3)));
+}
+/* 纯色背景：引导页背景退化为主题底色（跟随深浅），玻璃材质保留 */
+.firstrun-page.no-background {
   background: var(--bg-page);
 }
 

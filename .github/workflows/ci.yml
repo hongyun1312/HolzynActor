@@ -29,8 +29,9 @@ jobs:
           java-version: '21'
           cache: maven
 
+      # -Pci：CI 检出不含源码树内的架构台账，依赖台账的守卫测试在该 profile 下跳过。
       - name: Maven test
-        run: mvn -B -ntp -f backend/pom.xml test
+        run: mvn -B -ntp -f backend/pom.xml -Pci -fae test
 
   frontend-build:
     name: Frontend · build (main)

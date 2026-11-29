@@ -17,45 +17,38 @@
  */
 
 // 工作流世界观生成 API：创意发散生成任务 / 节点操作 / 6 维预览确认 / SSE 进度
-// 后端 WorldGenController（/api/worldgen）：
-// GET /workflows：可用工作流定义列表（build_v1 等）
-// POST /tasks：创建并异步执行任务 {projectId, workflowCode, inputs} → {taskId}
-// GET /tasks/{taskId}：任务状态/节点进度/Token 汇总（轮询刷新节点状态）
-// GET /tasks/{taskId}/nodes/{nodeId}：节点产物详情（输入/输出/尝试历史）
-// POST /tasks/{taskId}/nodes/{nodeId}/retry|skip：失败节点原地续跑（CAS expectedAttemptCount）
-// GET /tasks/{taskId}/preview：6 维产物 → 分节/地点映射预览（不写库）
-// POST /tasks/{taskId}/confirm：预览确认后落库（分节 + 地点表，幂等防覆盖）
-// GET /tasks/{taskId}/stream：SSE 进度流（log/stage/result/error，含回放）
-// ：统一走 shared/sse/sseClient（streamFetch GET 流型，对齐）。
-
-import http from './http'
+// 后端 WorldGenController（/api/worldgen）。R6-A3：普通请求换成生成客户端；两条 SSE 走 streamFetch。
+import { configuration, unwrap } from './client'
+import { WorldGenApi } from './generated/api/world-gen-api'
 import { streamFetch, SSE_EVENTS } from '@/shared/sse/sseClient'
+
+const worldGenApi = new WorldGenApi(configuration)
 
 // ==================== 工作流定义 ====================
 // 可用工作流模板列表（WorldGenWorkflowVO[]：id/code/name/version/nodeCount/enabled）
-export const fetchWorldgenWorkflows = () => http.get('/api/worldgen/workflows')
+export const fetchWorldgenWorkflows = () => unwrap(worldGenApi.worldgenWorkflows())
 
 // ==================== 任务 ====================
 // 创建并异步执行世界观生成任务 → {taskId}
-export const createWorldgenTask = (data) => http.post('/api/worldgen/tasks', data)
+export const createWorldgenTask = (data) => unwrap(worldGenApi.worldgenCreateTask(data))
 // 任务详情（节点进度 + 尝试历史 + Token 汇总；retry/skip 也返回任务 VO）
-export const fetchWorldgenTask = (taskId) => http.get(`/api/worldgen/tasks/${taskId}`)
+export const fetchWorldgenTask = (taskId) => unwrap(worldGenApi.worldgenTask(taskId))
 // 节点详情（输入/输出/尝试历史）
-export const fetchWorldgenNode = (taskId, nodeId) => http.get(`/api/worldgen/tasks/${taskId}/nodes/${nodeId}`)
+export const fetchWorldgenNode = (taskId, nodeId) => unwrap(worldGenApi.worldgenNode(taskId, nodeId))
 
 // ==================== 节点操作（失败节点原地续跑，CAS） ====================
 // 重试本节点（expectedAttemptCount = 客户端看到的该节点当前尝试数，防并发双击）
 export const retryWorldgenNode = (taskId, nodeId, expectedAttemptCount) =>
-  http.post(`/api/worldgen/tasks/${taskId}/nodes/${nodeId}/retry`, { expectedAttemptCount })
+  unwrap(worldGenApi.worldgenRetryNode(taskId, nodeId, { expectedAttemptCount }))
 // 跳过本节点（标记 skipped 后从下一节点继续）
 export const skipWorldgenNode = (taskId, nodeId, expectedAttemptCount) =>
-  http.post(`/api/worldgen/tasks/${taskId}/nodes/${nodeId}/skip`, { expectedAttemptCount })
+  unwrap(worldGenApi.worldgenSkipNode(taskId, nodeId, { expectedAttemptCount }))
 
 // ==================== 6 维产物预览 / 确认落库 ====================
 // 预览（不写库）：WorldGenPreviewVO{ taskId, projectId, workflowCode, dimensions[], sections{}, locations[] }
-export const fetchWorldgenPreview = (taskId) => http.get(`/api/worldgen/tasks/${taskId}/preview`)
+export const fetchWorldgenPreview = (taskId) => unwrap(worldGenApi.worldgenPreview(taskId))
 // 确认落库（幂等防覆盖）：{ taskId, projectId, sections{}, locationAdded, locationCandidates }
-export const confirmWorldgenTask = (taskId) => http.post(`/api/worldgen/tasks/${taskId}/confirm`)
+export const confirmWorldgenTask = (taskId) => unwrap(worldGenApi.worldgenConfirm(taskId))
 
 // ==================== SSE 进度流（生成型，GET） ====================
 // 事件约定：log={level,message,time}（控制台行）、stage={name,index,total}（阶段进度）、
@@ -64,14 +57,16 @@ export const confirmWorldgenTask = (taskId) => http.post(`/api/worldgen/tasks/${
 export const worldgenStream = async (taskId, handlers = {}) => {
   let lastErr = null
   const { promise } = streamFetch({
-    url: `/api/worldgen/tasks/${taskId}/stream`,
+    url: `/api/v1/worldgen/tasks/${taskId}/stream`,
     method: 'GET',
     onEvent: (name, data) => {
       if (name === SSE_EVENTS.LOG) handlers.onLog?.(data)
       else if (name === SSE_EVENTS.STAGE) handlers.onStage?.(data)
       else if (name === SSE_EVENTS.RESULT) handlers.onResult?.(data)
     },
-    onError: (err) => { lastErr = err }
+    onError: (err) => {
+      lastErr = err
+    }
   })
   const result = await promise
   if (lastErr) throw lastErr
@@ -85,14 +80,16 @@ export const worldgenStream = async (taskId, handlers = {}) => {
 export const worldgenPipelineStream = async (buildTaskId, handlers = {}) => {
   let lastErr = null
   const { promise } = streamFetch({
-    url: `/api/worldgen/pipelines/${buildTaskId}/stream`,
+    url: `/api/v1/worldgen/pipelines/${buildTaskId}/stream`,
     method: 'GET',
     onEvent: (name, data) => {
       if (name === SSE_EVENTS.LOG) handlers.onLog?.(data)
       else if (name === SSE_EVENTS.STAGE) handlers.onStage?.(data)
       else if (name === SSE_EVENTS.RESULT) handlers.onResult?.(data)
     },
-    onError: (err) => { lastErr = err }
+    onError: (err) => {
+      lastErr = err
+    }
   })
   const result = await promise
   if (lastErr) throw lastErr
@@ -103,4 +100,4 @@ export const worldgenPipelineStream = async (buildTaskId, handlers = {}) => {
 // 项目故事规划列表（版本链升序）：每版含 storyPlanJson/styleProfileJson JSON 原文 +
 // storyPlanMd/styleProfileMd Markdown 渲染 + atmosphereSegment 世界氛围片段 + createdAt。
 // 供世界详情页「故事规划展示区」（含历史版本切换）与「生成故事规划」按钮完成态刷新。
-export const fetchStoryPlans = (projectId) => http.get(`/api/worldgen/worlds/${projectId}/story-plans`)
+export const fetchStoryPlans = (projectId) => unwrap(worldGenApi.worldgenStoryPlans(projectId))

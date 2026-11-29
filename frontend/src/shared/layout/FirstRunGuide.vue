@@ -148,26 +148,18 @@ const STEPS = [
   {
     id: 'welcome',
     route: isGallery,
-    title: '这里是「世界画廊」',
-    desc: () => '每个世界都有自己的世界观、角色、时间与记忆，彼此互不干扰。下面三分钟，我们按「建世界 → 跑世界 → 聊角色」的顺序走一遍。'
-  },
-  {
-    id: 'new-project',
-    route: isGallery,
-    targets: ['[data-tour="fr-add-project"]'],
-    title: '新建一个世界',
-    desc: () => '点这里「新建世界」，有四种建法：手动填写 / 创意发散生成 / 文件解析（上传小说或设定，AI 帮你拆成世界观）/ 导入 .holzyn 世界包。AI 生成与文件解析需要先接入模型——上方黄色提醒可以直接去配。'
+    title: '先建一个世界',
+    desc: () => '每个世界有自己的世界观、角色与时间，互不干扰。'
   },
   {
     id: 'enter-world',
     route: isGallery,
     targets: ['[data-guide-demo="1"]', '[data-tour="project-card"]'],
-    title: '进入一个世界',
+    title: '进入世界',
     desc: () => {
       if (!projectsLoaded.value) return '正在读取你的世界…'
-      if (!guideProject.value) return '画廊里还没有世界：先用「新建世界」建一个，再回来继续这一步。'
-      const name = guideProject.value.name || '这个世界'
-      return `点「${name}」的卡片就能进入世界。里面是世界地图：左边是功能域侧栏，顶上是世界时钟与运行控制，角色会按自己的日程生活。`
+      if (!guideProject.value) return '画廊里还没有世界，先用「新建世界」建一个。'
+      return `点「${shortName(guideProject.value.name)}」的卡片进入。`
     },
     cta: () => {
       const p = guideProject.value
@@ -179,65 +171,22 @@ const STEPS = [
     id: 'clock',
     route: isWorldHome,
     targets: ['[data-tour="fr-clock"]'],
-    title: '世界时钟：默认是静止的',
-    desc: '左上角「世界时钟」显示游戏时间与运行状态。打开「世界运行」后世界才会自己推进（关掉页面也会继续，流速 ×N 可调）；主按钮随状态变化——开启世界运行 / 开始推进 / 暂停。「推进一轮」只走一个游戏小时，适合一步步看角色做了什么。'
+    title: '世界默认静止',
+    desc: '开「世界运行」它才会自己走；「推进一轮」只走一个游戏小时。'
   },
   {
-    id: 'dialogue-switch',
-    route: isWorldHome,
-    targets: ['[data-tour="interface-switch"]'],
-    title: '浮生 ⇄ 对谈：两个独立界面',
-    desc: '世界名右侧的胶囊按钮可切换「浮生」（世界地图 / 角色 / 记忆 / 观测 / 设置）与「对谈」（世界停在当前时刻，只和角色聊天）。对谈不会改动世界进度，切回来还在原时刻。下一步我们去对谈界面看看。',
-    cta: () => (currentProjectId.value
-      ? { label: '去对谈界面 →', route: `/world/${currentProjectId.value}/dialogue` }
-      : null)
-  },
-  {
-    id: 'dialogue-list',
-    route: isDialogue,
-    targets: ['[data-tour="dlg-sessions"]'],
-    title: '对谈：左栏是会话列表',
-    desc: '每次和某个角色（或一群角色）的对话都是一个独立会话：可新建、重命名、关闭。创建会话即冻结世界——自动暂停并快照当前时刻，聊多久世界都不会往前走；需要时再手动恢复。'
-  },
-  {
-    id: 'dialogue-input',
-    route: isDialogue,
-    // 有会话 → 指向输入框；还没有会话 → 指向 hero 的「新建对谈」（首次进入就是这个状态）
-    targets: () => (hasEl('[data-tour="dlg-composer"]') ? ['[data-tour="dlg-composer"]'] : ['[data-tour="dlg-hero-new"]']),
-    title: '对谈：怎么开口',
-    desc: () => (hasEl('[data-tour="dlg-composer"]')
-      ? '底部就是输入框：Enter 发送、Shift + Enter 换行。角色会带着自己的记忆、情绪与和你的关系回应；说过的话还能改写、重生成或删除。'
-      : '首次进对谈通常还没有会话：点「新建对谈」选一位角色，世界会立刻冻结在当下时刻。会话建好后底部就是输入框——Enter 发送、Shift + Enter 换行，也可以先点「生成开场白」让角色先开口。')
-  },
-  {
-    id: 'dialogue-context',
-    route: isDialogue,
-    targets: ['[data-tour="dlg-context"]'],
-    title: '对谈：右侧「对谈详情」',
-    desc: '右栏汇总这个角色此刻的档案、你与他的关系（好感 / 信任 / 过往）、相关世界书与记忆片段——角色为什么这样回应，答案通常在这里。窄屏下它收成顶部的「对谈详情」按钮。',
-    cta: () => (currentProjectId.value
-      ? { label: '回到浮生继续 →', route: `/world/${currentProjectId.value}/sandbox` }
-      : null)
-  },
-  {
-    id: 'sidebar',
-    route: isWorldHome,
-    targets: ['[data-tour="sidebar"]'],
-    title: '左侧域侧栏 + 命令面板',
-    desc: '侧栏按「世界 / 角色 / 心智 / 观测 / 设置」分组，点组名可折叠、右缘可拖宽；「世界地图」与「对谈」固定在最上面。记不住页面在哪就按 Ctrl + K 打开命令面板，输入「地图」「记忆」「密度」直接跳转或执行。'
-  },
-  {
-    id: 'assistant',
-    route: isWorldHome,
-    targets: ['[data-tour="assistant-float"]'],
-    title: '右下角：项目级 AI 助手',
-    desc: '这个浮窗是你的世界讲解员（也可以按 Ctrl + Shift + A）：可以问「沈守拙现在在做什么」「青屿镇最近发生了什么」「他为什么做这个决定」，也能让它干预世界（改天气、推动事件）——涉及改动时会先给你一张确认卡。它只回答这一个世界的事。'
+    id: 'talk',
+    route: (path) => isWorldHome(path) || isDialogue(path),
+    targets: ['button.hm-dock-btn', '[data-tour="mode-switch"]'],
+    title: '和角色说话',
+    desc: '点侧栏「对话」找人说话；对话时世界停在此刻。',
+    cta: () => (currentProjectId.value ? { label: '去对话 →', route: `/world/${currentProjectId.value}/chat` } : null)
   },
   {
     id: 'done',
     route: () => true,
-    title: '你已经会玩了',
-    desc: '还有更多可以在侧栏里探索：关系拓扑、时间线、记忆归档、世界演化……右上角「?」帮助抽屉里有完整教程与快捷键，也能在那里「重看新手引导」。祝你玩得开心！'
+    title: '可以开始了',
+    desc: '随时按 Ctrl + K 找页面或命令。'
   }
 ]
 
@@ -246,13 +195,13 @@ const current = computed(() => STEPS[index.value] || STEPS[0])
 /** 动态文案（desc 支持字符串或函数） */
 const currentDesc = computed(() => {
   const d = current.value?.desc
-  return typeof d === 'function' ? d() : (d || '')
+  return typeof d === 'function' ? d() : d || ''
 })
 
 /** 动态 CTA（按运行期数据生成；无则本步用「下一步」推进） */
 const currentCta = computed(() => {
   const c = current.value?.cta
-  return typeof c === 'function' ? c() : (c || null)
+  return typeof c === 'function' ? c() : c || null
 })
 
 const isLast = computed(() => index.value === STEPS.length - 1)
@@ -335,11 +284,6 @@ const popStyle = computed(() => {
   return { left: `${clampLeft(r.left + r.width / 2 - w / 2)}px`, top: `${clampTop(top)}px`, width: `${w}px` }
 })
 
-/** 某个引导目标当前是否在 DOM 里（步骤⑦借它区分「已有会话→输入框」与「还没会话→新建对谈」） */
-function hasEl(sel) {
-  try { return !!document.querySelector(sel) } catch (_) { return false }
-}
-
 /**
  * 解析当前步骤的目标选择器。
  * <p>`targets` 允许写成函数：对谈页首次进入时没有会话，输入框根本不存在
@@ -400,7 +344,11 @@ async function measure() {
   const r0 = el.getBoundingClientRect()
   const vh = window.innerHeight
   if (r0.top < 80 || r0.bottom > vh - 80) {
-    try { el.scrollIntoView({ block: 'center', inline: 'nearest' }) } catch (_) { /* 老内核不支持参数，忽略 */ }
+    try {
+      el.scrollIntoView({ block: 'center', inline: 'nearest' })
+    } catch (_) {
+      /* 老内核不支持参数，忽略 */
+    }
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
   }
   const r = el.getBoundingClientRect()
@@ -416,7 +364,11 @@ async function measure() {
 function next() {
   if (currentCta.value) return
   for (let i = index.value + 1; i < STEPS.length; i++) {
-    if (matches(STEPS[i])) { index.value = i; measure(); return }
+    if (matches(STEPS[i])) {
+      index.value = i
+      measure()
+      return
+    }
   }
   finish()
 }
@@ -424,7 +376,11 @@ function next() {
 /** 上一步：往前找第一个当前作用域内可用的步骤 */
 function prev() {
   for (let i = index.value - 1; i >= 0; i--) {
-    if (matches(STEPS[i])) { index.value = i; measure(); return }
+    if (matches(STEPS[i])) {
+      index.value = i
+      measure()
+      return
+    }
   }
 }
 
@@ -446,8 +402,13 @@ async function doCta(cta) {
   if (!cta || !cta.route) return
   if (cta.openWorldId) {
     ctaBusy.value = true
-    try { await openWorld(cta.openWorldId) } catch (_) { /* 失败交由沙盘页提示 */ }
-    finally { ctaBusy.value = false }
+    try {
+      await openWorld(cta.openWorldId)
+    } catch (_) {
+      /* 失败交由沙盘页提示 */
+    } finally {
+      ctaBusy.value = false
+    }
   }
   router.push(cta.route)
 }
@@ -467,7 +428,7 @@ function finish() {
 async function loadGuideProject() {
   try {
     const res = await fetchProjects({ page: 1, size: 100 })
-    const list = (res && res.list) ? res.list : (Array.isArray(res) ? res : [])
+    const list = res && res.list ? res.list : Array.isArray(res) ? res : []
     guideProject.value = pickGuideProject(list)
   } catch (_) {
     guideProject.value = null
@@ -483,7 +444,11 @@ async function loadGuideProject() {
  */
 async function maybeStart() {
   if (active.value) return
-  try { await account.loadAccount() } catch (_) { /* 失败按未加载处理 */ }
+  try {
+    await account.loadAccount()
+  } catch (_) {
+    /* 失败按未加载处理 */
+  }
   // 账户都没取到（后端未就绪/离线）时不启动：既无法判断是否已完成，也不该在坏状态下打扰用户
   if (!account.account) return
   if (!shouldStartGuide(account.account)) return
@@ -503,11 +468,23 @@ async function maybeStart() {
  * 所以立刻量一次之后 400ms 再补量一次——否则聚光灯会短暂停在上一页的坐标上。</p>
  */
 function onRouteChange() {
-  if (!active.value) { maybeStart(); return }
-  if (matches(current.value)) { measure(); remeasureSoon(); return }
+  if (!active.value) {
+    maybeStart()
+    return
+  }
+  if (matches(current.value)) {
+    measure()
+    remeasureSoon()
+    return
+  }
   // 排除收尾步骤：用户中途回画廊时引导暂隐，回到作用域再自动接续，而不是直接结束
   for (let i = index.value + 1; i < STEPS.length - 1; i++) {
-    if (matches(STEPS[i])) { index.value = i; measure(); remeasureSoon(); return }
+    if (matches(STEPS[i])) {
+      index.value = i
+      measure()
+      remeasureSoon()
+      return
+    }
   }
   // 无更靠后的可用步骤：保持当前步骤（visible=false 暂隐），等用户回到作用域
 }
@@ -516,7 +493,9 @@ function onRouteChange() {
 let remeasureTimer = null
 function remeasureSoon() {
   if (remeasureTimer) clearTimeout(remeasureTimer)
-  remeasureTimer = setTimeout(() => { if (active.value) measure() }, 400)
+  remeasureTimer = setTimeout(() => {
+    if (active.value) measure()
+  }, 400)
 }
 
 /** 键盘：←/→/Enter 推进（输入框内不拦截，避免干扰表单） */
@@ -526,14 +505,21 @@ function onKeydown(e) {
   if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return
   // 焦点在引导气泡内的按钮上时不再拦截：Enter/空格本就该触发该按钮，否则会「一次按键走两步」
   if (t && typeof t.closest === 'function' && t.closest('.frg-pop')) return
-  if (e.key === 'ArrowRight' || e.key === 'Enter') { e.preventDefault(); runPrimary() }
-  else if (e.key === 'ArrowLeft') { e.preventDefault(); prev() }
+  if (e.key === 'ArrowRight' || e.key === 'Enter') {
+    e.preventDefault()
+    runPrimary()
+  } else if (e.key === 'ArrowLeft') {
+    e.preventDefault()
+    prev()
+  }
 }
 
 let onResize = null
 onMounted(() => {
   maybeStart()
-  onResize = () => { if (active.value) measure() }
+  onResize = () => {
+    if (active.value) measure()
+  }
   window.addEventListener('resize', onResize, { passive: true })
   window.addEventListener('keydown', onKeydown)
 })
@@ -544,18 +530,25 @@ onBeforeUnmount(() => {
 })
 
 watch(() => route.fullPath, onRouteChange)
-watch(visible, (v) => { if (v) measure() })
+watch(visible, (v) => {
+  if (v) measure()
+})
 </script>
 
 <style scoped>
-.frg-root { position: fixed; inset: 0; z-index: var(--z-tour, 65); pointer-events: none; }
+.frg-root {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-tour, 65);
+  pointer-events: none;
+}
 
 /* 挖洞：单矩形 + 超大扩散阴影 = 全屏压暗且中间透明；圆角让边缘不突兀 */
 .frg-hole {
   position: fixed;
   border-radius: var(--radius-md, 12px);
   box-shadow: 0 0 0 9999px var(--bg-scrim);
-  transition: all .22s var(--dsw-ease);
+  transition: all 0.22s var(--dsw-ease);
   pointer-events: none;
 }
 
@@ -572,7 +565,7 @@ watch(visible, (v) => { if (v) measure() })
   border: 1px solid var(--border-l2);
   border-radius: var(--radius-lg, 16px);
   box-shadow: var(--shadow-lv3);
-  transition: all .22s var(--dsw-ease);
+  transition: all 0.22s var(--dsw-ease);
 }
 /* 正文区：唯一滚动容器（步骤文案长短差异大，长的内部滚，不撑破气泡） */
 .frg-pop-body {
@@ -580,7 +573,11 @@ watch(visible, (v) => { if (v) measure() })
   overflow-y: auto;
   overscroll-behavior: contain;
 }
-.frg-pop-head { display: flex; align-items: baseline; gap: var(--space-2, 8px); }
+.frg-pop-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2, 8px);
+}
 .frg-step {
   font-family: var(--dsw-font-family-code);
   font-size: 0.72rem;
@@ -590,12 +587,33 @@ watch(visible, (v) => { if (v) measure() })
   border-radius: 4px;
   white-space: nowrap;
 }
-.frg-title { font-size: 0.95rem; font-weight: 700; color: var(--text-primary); }
-.frg-desc { margin: 10px 0 8px; font-size: 0.82rem; line-height: 1.75; color: var(--text-secondary); }
-.frg-dots { display: flex; gap: 4px; }
-.frg-dot { width: 12px; height: 3px; border-radius: 2px; background: var(--border-l2); }
-.frg-dot.done { background: var(--accent-border); }
-.frg-dot.on { background: var(--accent); }
+.frg-title {
+  font-size: 0.95rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+.frg-desc {
+  margin: 10px 0 8px;
+  font-size: 0.82rem;
+  line-height: 1.75;
+  color: var(--text-secondary);
+}
+.frg-dots {
+  display: flex;
+  gap: 4px;
+}
+.frg-dot {
+  width: 12px;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--border-l2);
+}
+.frg-dot.done {
+  background: var(--accent-border);
+}
+.frg-dot.on {
+  background: var(--accent);
+}
 
 /* 底部按钮区：可换行，动作组右对齐（跳过引导恒在左） */
 .frg-pop-foot {
@@ -609,7 +627,9 @@ watch(visible, (v) => { if (v) measure() })
   border-top: 1px solid var(--border-l1);
   flex-shrink: 0;
 }
-.frg-skip { margin-left: -8px; }
+.frg-skip {
+  margin-left: -8px;
+}
 .frg-actions {
   display: flex;
   align-items: center;

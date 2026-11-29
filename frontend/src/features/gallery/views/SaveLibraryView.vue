@@ -25,9 +25,10 @@
             <el-button plain :disabled="busy" @click="load">
               <el-icon><HIcon name="Refresh" /></el-icon>&nbsp;刷新
             </el-button>
-            <!-- 导入世界：v3 包 = 世界目录 zip；导入后是一个新世界，不会覆盖已有世界 -->
+            <!-- 导入存档：.holzyn 可能是世界包，也可能是陪伴角色档案；后端按包内清单自动识别。
+                 世界包导入后是一个新世界（不会覆盖已有世界）；角色档案会提示去陪伴空间确认导入方式。 -->
             <el-button plain :disabled="busy || importing" :loading="importing" @click="pickImportFile">
-              <el-icon><HIcon name="Upload" /></el-icon>&nbsp;导入世界
+              <el-icon><HIcon name="Upload" /></el-icon>&nbsp;导入存档
             </el-button>
             <!-- data-tour：新手引导第 2 步的聚光灯目标（改前该属性不存在，引导只能居中不挖洞） -->
             <el-button type="primary" :disabled="busy" data-tour="fr-add-project" @click="goNewWorld">
@@ -84,9 +85,15 @@
             <div class="section-head">
               <div>
                 <div class="section-title">全部世界</div>
-                <div class="section-sub">共 {{ worlds.length }} 个世界 · 打开即挂载，同一时刻只有一个世界在运行</div>
+                <div class="section-sub">共 {{ worlds.length }} 个世界</div>
               </div>
-              <el-input v-model="searchText" placeholder="搜索世界名称…" clearable class="all-search" :prefix-icon="Search" />
+              <el-input
+                v-model="searchText"
+                placeholder="搜索世界名称…"
+                clearable
+                class="all-search"
+                :prefix-icon="Search"
+              />
             </div>
 
             <div v-if="filteredWorlds.length === 0" class="section-empty">没有匹配的世界</div>
@@ -101,21 +108,29 @@
                 data-tour="project-card"
                 :data-guide-demo="w.id === guideDemoId ? '1' : null"
               >
-                <!-- 有封面用封面图；没有则铺「预备背面」（内置 SVG 卡背）。两种都压一层底部渐变，保证白字世界名可读 -->
-                <div class="card-cover" :class="{ 'is-back': !worldCoverUrl(w) }" :style="coverStyle(w)" @click="continueWorld(w)">
-                  <span class="cover-name">{{ w.name || '未命名世界' }}</span>
+                <!-- 有封面用封面图；没有则铺「预备背面」（内置 SVG 卡背）。两种都压一层底部渐变，保证角标可读。
+                     2026-11-27：封面上的世界名去掉——卡片正文里已有同名标题，同一张卡出现两遍名字
+                     且封面那行更早被截断（「仙侠·灵气循雾流转的架空大陆，…」）。封面只留状态角标。 -->
+                <div
+                  class="card-cover"
+                  :class="{ 'is-back': !worldCoverUrl(w) }"
+                  :style="coverStyle(w)"
+                  @click="continueWorld(w)"
+                >
                   <el-tag v-if="w.mounted" size="small" type="success" class="cover-tag">运行中</el-tag>
-                  <el-tag v-else-if="w.characterCount" size="small" class="cover-tag">{{ w.characterCount }} 角色</el-tag>
+                  <el-tag v-else-if="w.characterCount" size="small" class="cover-tag"
+                    >{{ w.characterCount }} 角色</el-tag
+                  >
                 </div>
                 <div class="card-body">
-                  <div class="card-name" @click="continueWorld(w)">
+                  <div class="card-name" :title="w.name" @click="continueWorld(w)">
                     {{ w.name || '未命名世界' }}
                     <!-- 世界类别 · 世界程度：画廊一眼看出这个世界的题材与尺度（老世界没快照时不显示） -->
                     <el-tag v-if="classifyText(w)" size="small" type="info" effect="plain" class="name-tag">
                       {{ classifyText(w) }}
                     </el-tag>
                   </div>
-                  <div class="card-summary" :title="w.summary">{{ w.summary || '暂无描述' }}</div>
+                  <div class="card-summary" :title="w.summary">{{ summaryText(w) }}</div>
                   <!-- 世界初始化状态：没初始化完的世界在这里直接给入口，不必先打开世界再找 -->
                   <div v-if="initState(w)" class="card-init">
                     <template v-if="initState(w) === 'pending'">
@@ -139,21 +154,35 @@
                     </span>
                   </div>
                   <div class="card-foot">
-                    <el-tag size="small" effect="light" :type="statusType(w.worldStatus)">{{ w.worldStatusLabel || w.worldStatus }}</el-tag>
+                    <!-- 运行中的世界封面上已经有「运行中」角标，页脚不再重复同一个状态 -->
+                    <el-tag v-if="!w.mounted" size="small" effect="light" :type="statusType(w.worldStatus)">{{
+                      w.worldStatusLabel || w.worldStatus
+                    }}</el-tag>
                     <div class="foot-actions">
-                      <el-button size="small" type="primary" :disabled="busy || !w.mountable && !w.mounted" @click="continueWorld(w)">
+                      <el-button
+                        size="small"
+                        type="primary"
+                        :disabled="busy || (!w.mountable && !w.mounted)"
+                        @click="continueWorld(w)"
+                      >
                         {{ w.mounted ? '继续游戏' : '打开世界' }}
                       </el-button>
                       <el-dropdown trigger="click" @command="(cmd) => onCommand(cmd, w)">
-                        <el-button size="small" text :disabled="busy"><el-icon><HIcon name="MoreFilled" /></el-icon></el-button>
+                        <el-button size="small" text :disabled="busy"
+                          ><el-icon><HIcon name="MoreFilled" /></el-icon
+                        ></el-button>
                         <template #dropdown>
                           <el-dropdown-menu>
                             <el-dropdown-item command="init">世界初始化…</el-dropdown-item>
                             <el-dropdown-item command="rename">世界设置（改名/概要）</el-dropdown-item>
-                            <el-dropdown-item command="cover">{{ w.coverUrl ? '更换封面…' : '上传封面…' }}</el-dropdown-item>
+                            <el-dropdown-item command="cover">{{
+                              w.coverUrl ? '更换封面…' : '上传封面…'
+                            }}</el-dropdown-item>
                             <el-dropdown-item v-if="w.coverUrl" command="cover-remove">移除封面</el-dropdown-item>
                             <el-dropdown-item command="manifest">查看世界清单</el-dropdown-item>
-                            <el-dropdown-item command="export" :disabled="!!w.mounted" divided>导出世界…</el-dropdown-item>
+                            <el-dropdown-item command="export" :disabled="!!w.mounted" divided
+                              >导出世界…</el-dropdown-item
+                            >
                             <el-dropdown-item command="delete">归档删除…</el-dropdown-item>
                           </el-dropdown-menu>
                         </template>
@@ -175,7 +204,14 @@
           <el-input v-model="metaDialog.name" maxlength="100" show-word-limit placeholder="世界名" />
         </el-form-item>
         <el-form-item label="概要">
-          <el-input v-model="metaDialog.summary" type="textarea" :rows="4" maxlength="500" show-word-limit placeholder="一句话介绍这个世界" />
+          <el-input
+            v-model="metaDialog.summary"
+            type="textarea"
+            :rows="4"
+            maxlength="500"
+            show-word-limit
+            placeholder="一句话介绍这个世界"
+          />
         </el-form-item>
       </el-form>
       <template #footer>
@@ -188,6 +224,9 @@
     <el-dialog v-model="manifestDialog.visible" title="世界清单" width="720px">
       <pre class="manifest-pre">{{ manifestDialog.text }}</pre>
     </el-dialog>
+
+    <!-- 陪伴角色档案：通用导入识别到 companion 内容块后转给这个弹窗确认（覆盖 / 另存为新角色） -->
+    <CompanionArchiveImportDialog v-model="archiveDialogVisible" :file="archiveFile" @imported="onCompanionImported" />
 
     <GlobalSettingsDialog ref="settingsRef" @closed="checkApiReady" />
   </AppShell>
@@ -222,8 +261,20 @@ import EmptyState from '@/shared/components/EmptyState.vue'
 import HIcon from '@/shared/components/HIcon.vue'
 import SettingsButton from '@/shared/components/SettingsButton.vue'
 import GlobalSettingsDialog from '@/features/settings/views/GlobalSettingsDialog.vue'
-import { fetchWorlds, openWorld, deleteWorld, updateWorldMeta, fetchWorldManifest, exportWorld, importWorld,
-  worldCoverUrl, uploadWorldCover, removeWorldCover, fetchAiReadiness } from '@/shared/api'
+import CompanionArchiveImportDialog from '@/features/companion/components/CompanionArchiveImportDialog.vue'
+import {
+  fetchWorlds,
+  openWorld,
+  deleteWorld,
+  updateWorldMeta,
+  fetchWorldManifest,
+  exportWorld,
+  importArchive,
+  worldCoverUrl,
+  uploadWorldCover,
+  removeWorldCover,
+  fetchAiReadiness
+} from '@/shared/api'
 import { pickGuideProject } from '@/shared/onboarding/guideProject'
 import { formatCompactDayTime } from '@/shared/worldClock'
 import cardBackUrl from '@/assets/world-card-back.svg'
@@ -244,8 +295,12 @@ const showApiBanner = computed(() => !apiReady.value && !bannerDismissed.value)
 const metaDialog = ref({ visible: false, id: null, name: '', summary: '' })
 const manifestDialog = ref({ visible: false, text: '' })
 
-/** 导入世界中（禁用按钮 + loading） */
+/** 导入中（禁用按钮 + loading） */
 const importing = ref(false)
+
+/** 识别为陪伴角色档案后，转交确认弹窗的文件 */
+const archiveFile = ref(null)
+const archiveDialogVisible = ref(false)
 
 /** 隐藏的 file input（导入世界） */
 const fileInputRef = ref(null)
@@ -256,11 +311,11 @@ const coverInputRef = ref(null)
 /** 当前正在换封面的世界 id（文件选择框是共用的，选完文件靠它找回目标世界） */
 const coverTargetId = ref(null)
 
-const headerDesc = computed(() => (
+const headerDesc = computed(() =>
   worlds.value.length
     ? '打开一个世界即挂载它：同一时刻只有一个世界在运行，关闭时会把世界库压盘并回写摘要。'
     : '每个世界都有自己的世界观、角色、时间与记忆。新建之后会自动打开它，并进入世界初始化。'
-))
+)
 
 const filteredWorlds = computed(() => {
   const key = searchText.value.trim().toLowerCase()
@@ -354,6 +409,18 @@ function classifyText(w) {
 }
 
 /**
+ * 卡片概要：去掉「由「创意发散」创建：」这类来源前缀。
+ *
+ * <p>该前缀来自创意发散的入库文案，只说明这个世界怎么来的，不提供任何世界内信息；
+ * 卡片上它挤掉了概要前 10 个字，而「怎么创建」在流程里已经一目了然。</p>
+ */
+function summaryText(w) {
+  const raw = (w?.summary || '').trim()
+  if (!raw) return '暂无描述'
+  return raw.replace(/^由\s*[「『][^」』]{1,12}[」』]\s*(创建|生成|发散)\s*[：:]\s*/, '')
+}
+
+/**
  * 世界程度的展示标签（与后端 WorldTone.label 一致；后端未返回时前端兜底）。
  * 只用于展示，真正的边界判定在后端 —— 前端不参与"该不该出势力斗争"的决策。
  */
@@ -400,8 +467,8 @@ async function onCommand(cmd, w) {
   if (cmd === 'delete') {
     try {
       await ElMessageBox.confirm(
-        `将把「${w.name || w.id}」的整个世界目录移入 归档目录（archive/deleted-worlds/），`
-        + '并从世界列表移除。数据不会被真正删除，需要时仍可从归档目录找回。',
+        `将把「${w.name || w.id}」的整个世界目录移入 归档目录（archive/deleted-worlds/），` +
+          '并从世界列表移除。数据不会被真正删除，需要时仍可从归档目录找回。',
         '归档删除',
         { type: 'warning', confirmButtonText: '归档删除', cancelButtonText: '取消' }
       )
@@ -459,27 +526,67 @@ function pickImportFile() {
   fileInputRef.value?.click()
 }
 
-/** 选完文件 → 立即导入（失败保留原世界，后端会回滚已落位的目录） */
+/**
+ * 选完文件 → 交给通用导入端点（世界包直接导入；角色档案转确认弹窗）。
+ *
+ * <p>为什么不再直接调 {@code /api/worlds/import}：同一个扩展名现在可能装的是陪伴角色档案。
+ * 通用端点先读包内清单再分派，页面不需要自己判断"这是世界还是角色"。</p>
+ */
 async function onImportFilePicked(ev) {
   const file = ev?.target?.files?.[0]
   if (ev?.target) ev.target.value = '' // 允许再次选同一个文件
   if (!file) return
   importing.value = true
-  const tip = ElMessage({ message: `正在导入「${file.name}」…`, duration: 0, type: 'info' })
+  const tip = ElMessage({ message: `正在读取「${file.name}」…`, duration: 0, type: 'info' })
   try {
-    const r = await importWorld(file)
+    const outcome = await importArchive(file)
     tip.close()
-    ElMessage.success(
-      `已导入「${r.name}」${r.uidRewritten ? '（世界标识冲突，已作为新世界）' : ''}`
-      + `：角色 ${r.characterCount ?? 0} 位，世界时间 ${r.gameSecond ? formatCompactDayTime(r.gameSecond) : '未开始'}`
-    )
-    await load()
+    if (outcome?.kind === 'world') {
+      const r = outcome.world
+      ElMessage.success(
+        `已导入「${r.name}」${r.uidRewritten ? '（世界标识冲突，已作为新世界）' : ''}` +
+          `：角色 ${r.characterCount ?? 0} 位，世界时间 ${r.gameSecond ? formatCompactDayTime(r.gameSecond) : '未开始'}`
+      )
+      await load()
+      return
+    }
+    const report = (outcome?.reports || [])[0]
+    if (report?.status === 'CONFLICT') {
+      // 本机已有同一个她：让用户在「覆盖 / 另存为新角色」之间选，选完再真正写库
+      archiveFile.value = file
+      archiveDialogVisible.value = true
+      return
+    }
+    if (report?.status === 'IMPORTED') {
+      onCompanionImported({ name: report.label, companionId: report.targetId })
+      return
+    }
+    ElMessage.warning(report?.detail || `包里没有能导入的内容（${outcome?.kind || '未知'}）`)
   } catch (e) {
     tip.close()
     ElMessage.error('导入失败：' + (e?.message || '未知错误'))
   } finally {
     importing.value = false
   }
+}
+
+/**
+ * 陪伴档案导入完成：提示并给一个"去陪她"的入口。
+ *
+ * @param {{name?:string, companionId?:number}} result 导入结果
+ */
+function onCompanionImported(result) {
+  archiveDialogVisible.value = false
+  archiveFile.value = null
+  ElMessage.success(`已导入陪伴角色「${result?.name || '她'}」`)
+  if (!result?.companionId) return
+  ElMessageBox.confirm('档案已导入陪伴空间，现在去跟她说话？', '导入完成', {
+    confirmButtonText: '去陪伴空间',
+    cancelButtonText: '留在这里',
+    type: 'success'
+  })
+    .then(() => router.push(`/companion/${result.companionId}`))
+    .catch(() => {})
 }
 
 /**
@@ -531,7 +638,7 @@ async function removeCoverOf(w) {
   }
 }
 
-/** 保存世界设置（只写目录库） */async function saveMeta() {
+/** 保存世界设置（只写目录库） */ async function saveMeta() {
   const { id, name, summary } = metaDialog.value
   busy.value = true
   try {
@@ -581,11 +688,16 @@ function relativeText(iso) {
 /** 状态标签色 */
 function statusType(status) {
   switch (status) {
-    case 'mounted': return 'success'
-    case 'broken': return 'danger'
-    case 'missing': return 'warning'
-    case 'incompatible': return 'info'
-    default: return ''
+    case 'mounted':
+      return 'success'
+    case 'broken':
+      return 'danger'
+    case 'missing':
+      return 'warning'
+    case 'incompatible':
+      return 'info'
+    default:
+      return ''
   }
 }
 
@@ -601,7 +713,11 @@ function coverStyle(w) {
 
 function dismissApiBanner() {
   bannerDismissed.value = true
-  try { localStorage.setItem('holzyn.apiBannerDismissed', '1') } catch (_) { /* 隐私模式忽略 */ }
+  try {
+    localStorage.setItem('holzyn.apiBannerDismissed', '1')
+  } catch (_) {
+    /* 隐私模式忽略 */
+  }
 }
 
 function openSettingsDialog(tab = 'general') {
@@ -631,7 +747,11 @@ function onWindowFocus() {
 }
 
 onMounted(async () => {
-  try { bannerDismissed.value = localStorage.getItem('holzyn.apiBannerDismissed') === '1' } catch (_) { bannerDismissed.value = false }
+  try {
+    bannerDismissed.value = localStorage.getItem('holzyn.apiBannerDismissed') === '1'
+  } catch (_) {
+    bannerDismissed.value = false
+  }
   window.addEventListener('focus', onWindowFocus)
   await checkApiReady()
   load()
@@ -696,7 +816,9 @@ onBeforeUnmount(() => {
 }
 .world-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  /* 260 → 320：260 在 1440 屏会排成 5 列、卡宽 255，世界名十来个字就被省略号切掉；
+     320 在同样的宽度下回到 4 列、卡宽约 330，标题可读字数翻倍，卡片高度也更舒展。 */
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
   gap: 14px;
 }
 .world-card {
@@ -704,20 +826,24 @@ onBeforeUnmount(() => {
   flex-direction: column;
   overflow: hidden;
   border-radius: 12px;
-  background: var(--hz-card-bg, var(--el-bg-color-overlay));
+  /* 内容面用 --surface-content（深色 0.94）：原来走 --el-bg-color-overlay，
+     深色主题下那档是 0.58 的浮层玻璃色，主题背景的云桥会直接透到卡面文字底下（规范 §7） */
+  background: var(--surface-content, var(--el-bg-color-overlay));
   border: 1px solid var(--el-border-color-lighter);
-  transition: transform .16s ease, box-shadow .16s ease;
+  transition:
+    transform 0.16s ease,
+    box-shadow 0.16s ease;
 }
 .world-card:hover {
   transform: translateY(-2px);
   box-shadow: var(--el-box-shadow-light);
 }
 .world-card.is-broken {
-  opacity: .72;
+  opacity: 0.72;
 }
 .card-cover {
   position: relative;
-  height: 108px;
+  height: 132px;
   display: flex;
   align-items: flex-end;
   padding: 10px;
@@ -757,7 +883,8 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: 10px 12px 12px;}
+  padding: 10px 12px 12px;
+}
 .card-name {
   font-size: 14px;
   font-weight: 600;
@@ -770,8 +897,13 @@ onBeforeUnmount(() => {
   gap: 6px;
 }
 /* 类别 · 程度小标签：跟随世界名右侧，世界名过长时优先压缩名字 */
-.card-name .name-tag { flex: 0 0 auto; font-weight: 400; }
-.card-name .name-tag :deep(.el-tag__content) { font-size: 0.72rem; }
+.card-name .name-tag {
+  flex: 0 0 auto;
+  font-weight: 400;
+}
+.card-name .name-tag :deep(.el-tag__content) {
+  font-size: 0.72rem;
+}
 .card-summary {
   font-size: 12px;
   color: var(--el-text-color-secondary);

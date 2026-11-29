@@ -1,0 +1,108 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.holzyn</groupId>
+        <artifactId>holzyn-actor-parent</artifactId>
+        <version>1.1.4-beta.1</version>
+    </parent>
+
+    <artifactId>actor-module-world</artifactId>
+    <name>actor-module-world</name>
+    <description>世界插件：时钟、地点、事实、编年史、宏观推进、裁决</description>
+
+    <!--
+      依赖铁律（设计文档 §4.3）：插件只允许依赖 actor-shared（+ 技术支撑 actor-support）。
+        · 不依赖 actor-runtime / actor-infra-ai（AI 只能走 shared.port.AiGateway）；
+        · 不依赖 actor-legacy（反向禁止：legacy 允许依赖插件，插件看不见 legacy）；
+        · 不依赖任何 actor-module-*（跨域事实一律走 shared.port）。
+
+       首批只迁入「世界 JPA 层」四个包：entity / repository / dto / model，
+      共 64 个主源码。选它们的唯一依据是**依赖闭合**：这四个包对本域其它包的依赖为 0
+      （repository 只 import entity），因此可以整包搬走而不带动任何服务。
+      service(49) / fact(22) / vo(18) / controller(12) / adjudicate(11) / config(11) /
+      authority(10) / dialog(8) / effect(8) 仍在 legacy，待 B5 次批把跨域引用换成契约后再迁。
+    -->
+
+    <dependencies>
+        <dependency>
+            <groupId>com.holzyn</groupId>
+            <artifactId>actor-shared</artifactId>
+        </dependency>
+
+        <!--
+          技术支撑（星型拓扑允许的第二条边）：SSE 生命周期工具（SseLifecycle）住在本构件之外。
+          世界侧两个 Controller 要用它做「客户端断开即停推」，自研一份就是第二个实现。
+        -->
+        <dependency>
+            <groupId>com.holzyn</groupId>
+            <artifactId>actor-support</artifactId>
+        </dependency>
+
+        <!--
+          世界侧的 12 个 Controller（B5 第二批随主源码迁入）：@RestController / ResponseEntity / SseEmitter。
+          与 actor-module-worldgen 同口径——带 HTTP 面的领域构件直接引 webmvc starter，
+          而不是把 Controller 留在 legacy（那样「世界模块的对外契约」会散在两个构件里）。
+        -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-webmvc</artifactId>
+        </dependency>
+
+        <!-- @Service / @Configuration / @ConfigurationProperties -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-autoconfigure</artifactId>
+        </dependency>
+        <!-- 世界表的实体与仓储（表所有权：本构件是唯一写入口） -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-data-jpa</artifactId>
+        </dependency>
+        <!-- @NotBlank / @Size / @Min / @Max（实体列约束） -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-validation</artifactId>
+        </dependency>
+        <!-- Jackson 3（tools.jackson）：多列存 JSON 文本（involved_entities / event_ids / tags 等） -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-json</artifactId>
+        </dependency>
+        <!-- @Transactional（仓储上的 @Modifying 查询） -->
+        <dependency>
+            <groupId>org.springframework</groupId>
+            <artifactId>spring-tx</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.slf4j</groupId>
+            <artifactId>slf4j-api</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.projectlombok</groupId>
+            <artifactId>lombok</artifactId>
+            <optional>true</optional>
+        </dependency>
+
+        <!-- 测试：JUnit 5 + Mockito -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-webmvc-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.mockito</groupId>
+            <artifactId>mockito-core</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <!-- R4a-A3：账本「同事务」是必须证明的语义，而它只能靠真库证明（回滚后行必须消失）。
+             与 legacy 的 WorldScheduledGateTest 同一手法：内存 H2 + 真事务管理器，不启动 Spring 上下文。 -->
+        <dependency>
+            <groupId>com.h2database</groupId>
+            <artifactId>h2</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+</project>

@@ -157,7 +157,7 @@
      用法：首页各组件一律引用 --hm-*，不再硬编码 hex。
      ============================================================ */
   --hm-page-bg: #eef2f9;                     /* 页面底（浅） */
-  --hm-panel: rgba(255, 255, 255, 0.9);      /* 面板底（毛玻璃） */
+  --hm-panel: #ffffff;                       /* 面板底（内容面不透明，层级由间距与描边承担） */
   --hm-panel-strong: #ffffff;                /* 详情卡底 */
   --hm-border: rgba(90, 125, 205, 0.28);     /* 面板描边 */
   --hm-border-soft: rgba(90, 125, 205, 0.16);/* 细分隔线 */
@@ -183,7 +183,7 @@
   --hm-home: rgba(184, 134, 11, 0.55);       /* 住所 */
   --hm-home-stroke: rgba(184, 134, 11, 0.9); /* 住所描边 */
   --hm-trail: #b8860b;                       /* 移动轨迹 */
-  /* ===== 地图制图（第 65 次：村落地图专业化配色）===== */
+  /* ===== 地图制图（村落地图专业化配色）===== */
   --hm-grid: rgba(90, 125, 205, 0.10);            /* 底图比例网格 */
   --hm-region-settlement: rgba(198, 156, 74, 0.16);      /* 聚落面 */
   --hm-region-settlement-stroke: rgba(176, 132, 44, 0.65);
@@ -272,9 +272,11 @@
   --shell-bp-md: var(--bp-lg);
   --sb-inset-left: 256px;              /* 沙盘 3D 向左延伸量（JS 写入实测值 = 左留白 12 + 侧栏宽 232 + 右留白 12） */
 
-  /* ===== 内容区（替换各页 11 处互不相同的 max-width）===== */
-  --content-pad-x: 24px;
-  --content-pad-y: 20px;
+  /* ===== 内容区（替换各页 11 处互不相同的 max-width）=====
+     左右边距按《Web 桌面端界面设计规范 v1.0》§1.1 的断点策略取值：
+     桌面宽屏（≥1024）32–48px；紧凑档 18 / 宽松档 28 由 html[data-density] 覆盖。 */
+  --content-pad-x: 32px;
+  --content-pad-y: 24px;
   --content-gap: 16px;
   --page-header-gap: 16px;             /* 页头标题与右侧操作区的最小间距 */
 
@@ -349,25 +351,33 @@
      ⑤ --side-inset / --side-radius / --side-indent / --side-head-h 三档恒定：
         侧栏外圆角 16 − 内留白 8 = 行圆角 8，保持同心，不随密度漂移。 */
   --side-row-h: 40px;                  /* 行高（= 点击热区高度，≥40 才够「好点」） */
-  --side-font: 14px;                   /* 行字号（名称） */
-  --side-font-head: 12px;              /* 分组头字号（比行名小一档，层级靠字号而非居中） */
-  --side-font-sub: 11px;               /* 副标签字号（如「世界运行中」） */
-  --side-icon: 13px;                   /* 行图标（= 行字号 − 1） */
+  --side-font: 15px;                   /* 行字号（名称）——14px 在 1440 下偏小，实测阅读吃力；15px 仍落在 40 行高内 */
+  --side-font-head: 13px;              /* 分组头字号（比行名小一档，层级靠字号而非居中） */
+  --side-font-sub: 12px;               /* 副标签字号（如「世界运行中」） */
+  --side-icon: 14px;                   /* 行图标（= 行字号 − 1） */
   --side-icon-rail: 18px;              /* 收起为图标栏时的图标（无文字可参照，放大到 18 才点得准） */
   --side-pad-x: 12px;                  /* 行内左右内边距（图标左缘 = 侧栏内留白 + 它） */
-  --side-gap: 12px;                    /* 行内图文间距（唯一值，禁止行内再写第二种子间距） */
-  --side-item-gap: 4px;                /* 组内行间距 */
-  --side-group-gap: 16px;              /* 组间间距（= 组内 ×4，分组才成立） */
+  --side-gap: 10px;                    /* 行内图文间距（唯一值，禁止行内再写第二种子间距） */
+  --side-item-gap: 2px;                /* 组内行间距（40 行高已自带视觉空隙，再叠 4px 会显得散） */
+  --side-group-gap: 12px;              /* 组间间距（= 组内 ×6，分组仍成立，但不再整屏空荡） */
   --side-inset: 8px;                   /* 侧栏内容左右留白（头部/导航/底部共用，两侧必须相等） */
   --side-radius: 8px;                  /* 行与组头圆角（= 16 − 8，同心） */
   --side-indent: 16px;                 /* 子项相对组头的缩进（一级即可，不做二级缩进） */
   --side-head-h: 44px;                 /* 侧栏头部（「导航」+ 折叠按钮）高度 */
+  /* 分组头行高：分组头是「标签」不是导航目标，不需要 40 的行高，
+     改前与子项同高（40）时 5 个组头白吃 200px，整列显得空、末几项被顶到折叠线以下。 */
+  --side-group-row-h: 34px;
 
   /* ===== 层级（唯一权威，禁止各页自定 z-index）=====
      顺序语义：内容 < 域侧栏 < 非固定抽屉 < 顶栏 < 点空白遮罩 < 导览 < 命令面板/右键菜单 < 浮层提示。
      导览刻意低于命令面板与右键菜单：首次导览进行中按 Ctrl+K 时，命令面板必须完全可见，
      而不是被导览的全屏遮罩压暗（真实渲染验证中发现的问题）。 */
+  /* 背景层（纯色 / 云间列车 / 网格方块三选一，互斥）：负层级 = 画在 .app-shell 自身压暗层之下、
+     根背景之上，玻璃卡片 backdrop-filter 仍能采到它 */
+  --z-backdrop: -1;
   --z-content: 1;
+  /* 生成爆点层：高于页面内容、低于侧栏/抽屉/顶栏，只做瞬时可视线索，不参与任何交互 */
+  --z-fx: 25;
   --z-sidebar: 30;
   --z-drawer: 40;
   --z-topbar: 50;
@@ -396,15 +406,16 @@ html[data-density="compact"] {
   --content-pad-y: 14px;
   /* 侧栏紧凑档：行高 36（仍高于 WCAG 2.5.8 的 24 下限，也比旧 30 更稳） */
   --side-row-h: 36px;
-  --side-font: 13px;
-  --side-font-head: 11px;
-  --side-font-sub: 10px;
-  --side-icon: 12px;
+  --side-font: 14px;
+  --side-font-head: 12px;
+  --side-font-sub: 11px;
+  --side-icon: 13px;
   --side-icon-rail: 17px;
   --side-pad-x: 8px;
   --side-gap: 8px;
   --side-item-gap: 2px;
-  --side-group-gap: 12px;
+  --side-group-gap: 10px;
+  --side-group-row-h: 30px;
 }
 html[data-density="comfortable"] {
   --density-row-h: 40px;
@@ -417,15 +428,16 @@ html[data-density="comfortable"] {
   --content-pad-y: 24px;
   /* 侧栏宽松档 */
   --side-row-h: 44px;
-  --side-font: 15px;
-  --side-font-head: 13px;
-  --side-font-sub: 12px;
-  --side-icon: 14px;
+  --side-font: 16px;
+  --side-font-head: 14px;
+  --side-font-sub: 13px;
+  --side-icon: 15px;
   --side-icon-rail: 19px;
   --side-pad-x: 12px;
   --side-gap: 12px;
   --side-item-gap: 4px;
-  --side-group-gap: 20px;
+  --side-group-gap: 14px;
+  --side-group-row-h: 38px;
 }
 
 /* ===== 内容宽度模式 =====
@@ -486,7 +498,7 @@ html[data-content-mode="wide"] {
 
   /* 新首页专用令牌（深色：保留 M4 地图仪表盘的深蓝黑观感，与全局深色一致） */
   --hm-page-bg: #0b1220;
-  --hm-panel: rgba(13, 20, 36, 0.85);
+  --hm-panel: #101a29;
   --hm-panel-strong: rgba(13, 20, 36, 0.94);
   --hm-border: rgba(120, 160, 255, 0.25);
   --hm-border-soft: rgba(120, 160, 255, 0.18);

@@ -17,30 +17,35 @@
     <PageHeader
       v-if="!embedded"
       title="通用设置"
-      :desc="projectId
-        ? '项目级设置：基本信息、世界时钟、导入导出与危险区操作；用户级偏好（账户、主题外观）在此一并可达。'
-        : '全局（用户级）设置：本地账户、主题与外观、群聊每轮回复上限。项目专属设置请进入对应项目空间 → 设置。'"
+      :desc="
+        projectId
+          ? '项目级设置：基本信息、世界时钟、导入导出与危险区操作；用户级偏好（账户、主题外观）在此一并可达。'
+          : '用户级全局设置：本地账户、主题与外观、群聊回复上限。项目专属设置请进对应项目空间 → 设置。'
+      "
     />
-    <!-- 全局设置提示：仅首页/未进入项目时显示（项目专属设置在项目空间内；内嵌弹窗时由弹窗顶部说明承担） -->
-    <div v-if="!projectId && !embedded" class="set-card">
-      <div class="set-card-title">全局设置（首页）</div>
-      <div class="set-card-desc">此处为「用户级」全局设置：本地账户、主题与外观、群聊每轮回复上限（全局）。
-        项目专属设置（基本信息 / 世界时钟 / 导入导出 / 危险区）请进入对应项目空间 → 设置 中配置。</div>
-    </div>
 
     <!-- ⓪ 本地账户（本地单用户；按钮唤起独立填写弹窗——字段与新用户引导「我的形象」页一致：基本信息 + NPC 眼中的你 + 玩家 persona 六维 + AI 补充生成） -->
     <div class="set-card">
       <div class="set-card-title">本地账户</div>
-      <div class="set-card-desc">本地个人账户信息（昵称 / 头像 / 个性签名 + 「NPC 眼中的你」：身份 / 职业 / 喜好 / 禁忌 / 个人档案 + 对谈「玩家 persona」六维）。
-        这些信息会注入 NPC 对话上下文，让角色基于对你的了解做出定制化回应；所有字段选填，与新用户引导「我的形象」页填写一致。</div>
-      <el-button type="primary" plain @click="openAccountEditor"><el-icon><HIcon name="User" /></el-icon>&nbsp;编辑本地账户</el-button>
+      <div class="set-card-desc">
+        本地个人账户信息（昵称 / 头像 / 个性签名 + 「NPC 眼中的你」：身份 / 职业 / 喜好 / 禁忌 / 个人档案 + 对谈「玩家
+        persona」六维）。 这些信息会注入 NPC
+        对话上下文，让角色基于对你的了解做出定制化回应；所有字段选填，与新用户引导「我的形象」页填写一致。
+      </div>
+      <el-button type="primary" plain @click="openAccountEditor"
+        ><el-icon><HIcon name="User" /></el-icon>&nbsp;编辑本地账户</el-button
+      >
     </div>
 
     <!-- ⓪.5 主题与外观（双主题分层 + 可换肤主色 + 世界题材联动） -->
     <div class="set-card">
       <div class="set-card-title">主题与外观</div>
-      <div class="set-card-desc" v-if="projectId">深浅主题（可跟随系统）、个性化主色，以及按本项目世界观题材自动换肤（恋爱→粉、科幻→蓝青、奇幻→紫…）。</div>
-      <div class="set-card-desc" v-else>深浅主题（可跟随系统）、个性化主色（全局默认）；世界题材联动在进入项目时按题材自动应用。</div>
+      <div class="set-card-desc" v-if="projectId">
+        深浅主题（可跟随系统）、个性化主色，以及按本项目世界观题材自动换肤（恋爱→粉、科幻→蓝青、奇幻→紫…）。
+      </div>
+      <div class="set-card-desc" v-else>
+        深浅主题（可跟随系统）、个性化主色（全局默认）；世界题材联动在进入项目时按题材自动应用。
+      </div>
       <el-form label-width="140px" class="set-form">
         <el-form-item label="深浅模式">
           <el-radio-group v-model="theme.mode" @change="onModeChange">
@@ -61,29 +66,41 @@
               @click="onPickAccent(p.color)"
             ></button>
             <el-color-picker v-model="accentModel" size="small" @change="onPickAccent" />
-            <span class="set-hint">当前主色：<b class="accent-text">{{ projectOverride || theme.accent }}</b></span>
+            <span class="set-hint"
+              >当前主色：<b class="accent-text">{{ projectOverride || theme.accent }}</b></span
+            >
           </div>
         </el-form-item>
         <el-form-item label="世界题材换肤">
           <el-switch v-model="theme.genreFollow" @change="onGenreFollow" />
-          <span class="set-hint" v-if="worldGenre">当前题材：<b>{{ worldGenre }}</b>{{ theme.genreFollow ? '（已自动应用题材主色）' : '（未启用）' }}</span>
+          <span class="set-hint" v-if="worldGenre"
+            >当前题材：<b>{{ worldGenre }}</b
+            >{{ theme.genreFollow ? '（已自动应用题材主色）' : '（未启用）' }}</span
+          >
           <span class="set-hint" v-else-if="projectId">本项目暂无世界观题材</span>
           <span class="set-hint" v-else>进入项目后按世界观题材自动换肤</span>
         </el-form-item>
         <el-form-item v-if="projectId" label="本项目主色">
           <div class="theme-swatches">
             <el-color-picker v-model="projectOverrideModel" size="small" @change="onProjectOverride" />
-            <el-button v-if="projectOverride" size="small" text type="danger" @click="onResetProjectOverride">重置为默认/题材色</el-button>
+            <el-button v-if="projectOverride" size="small" text type="danger" @click="onResetProjectOverride"
+              >重置为默认/题材色</el-button
+            >
             <span class="set-hint">仅影响本项目的界面主色（覆盖题材联动）</span>
           </div>
         </el-form-item>
-        <el-form-item label="云间列车背景">
-          <el-switch v-model="cloudTrainEnabled" @change="onCloudTrainToggle" />
-          <span class="set-hint">{{ cloudTrainEnabled
-            ? '全站动态背景：浅色=落日云间 / 深色=夜空'
-            : '已关闭：背景为纯色（跟随深浅主题），组件仍保持液态玻璃材质' }}</span>
+        <el-form-item label="界面背景">
+          <el-radio-group v-model="background" @change="onBackgroundChange">
+            <el-radio-button value="solid">纯色</el-radio-button>
+            <el-radio-button value="cloud">云间列车</el-radio-button>
+            <el-radio-button value="grid">网格方块</el-radio-button>
+          </el-radio-group>
+          <span class="set-hint">{{ backgroundHint }}</span>
+          <span v-if="background === 'grid' && reducedMotion" class="set-hint set-hint-blocked">
+            系统已开启「减少动态效果」，方块动效已停用（静态网格线保留）
+          </span>
         </el-form-item>
-        <el-form-item v-if="cloudTrainEnabled" label="背景渲染分辨率">
+        <el-form-item v-if="background === 'cloud'" label="背景渲染分辨率">
           <el-slider
             v-model="cloudTrainResolution"
             :min="0.25"
@@ -94,7 +111,10 @@
             style="width: 260px"
             @change="onCloudTrainResolution"
           />
-          <span class="set-hint">{{ Math.round(cloudTrainResolution * 100) }}%（调低可降低 GPU 负担；GPU 吃力时渲染器还会自动降低噪点细节）</span>
+          <span class="set-hint"
+            >{{ Math.round(cloudTrainResolution * 100) }}%（调低可降低 GPU 负担；GPU
+            吃力时渲染器还会自动降低噪点细节）</span
+          >
         </el-form-item>
       </el-form>
     </div>
@@ -124,7 +144,10 @@
          「暂停」只在世界地图页顶栏作为随手冻结的快捷按钮（从属于世界运行），设置页不再重复放一个暂停开关。 -->
     <div v-if="projectId" class="set-card">
       <div class="set-card-title">世界时钟</div>
-      <div class="set-card-desc">「世界运行」是唯一的世界开关：开启后世界按「时间流速」自动运转（即使不打开页面也在推进）；关闭后引擎完全停止推进本项目。想临时冻结一下，用世界地图顶栏的「⏸ 暂停」。锚点校准折叠在「高级设置」中，一般无需修改。</div>
+      <div class="set-card-desc">
+        「世界运行」是唯一的世界开关：开启后世界按「时间流速」自动运转（即使不打开页面也在推进）；关闭后引擎完全停止推进本项目。想临时冻结一下，用世界地图顶栏的「⏸
+        暂停」。锚点校准折叠在「高级设置」中，一般无需修改。
+      </div>
 
       <!-- 世界运行状态条：唯一权威状态（运行中 / 已暂停 / 已停止） -->
       <div class="clock-status-bar" :class="'is-' + clockStatus.kind">
@@ -138,22 +161,36 @@
         <el-form-item label="世界运行">
           <el-switch v-model="clockForm.worldRunning" :loading="savingClock" @change="onWorldRunningChange" />
           <span class="set-hint">
-            {{ clockForm.worldRunning ? '开启：关闭页面世界也会按流速自动推进' : '关闭：引擎完全不推进本项目，需重新开启' }}
+            {{
+              clockForm.worldRunning ? '开启：关闭页面世界也会按流速自动推进' : '关闭：引擎完全不推进本项目，需重新开启'
+            }}
           </span>
         </el-form-item>
 
         <!-- 时间流速：立即生效 -->
         <el-form-item label="时间流速">
           <el-input-number v-model="clockForm.rate" :min="1" :max="240" style="width: 140px" @change="onRateChange" />
-          <span class="set-hint">×{{ clockForm.rate }}：1 真实小时推进 {{ clockForm.rate }} 个游戏小时（默认 24 = 1 真实小时推进 1 游戏日）</span>
+          <span class="set-hint"
+            >×{{ clockForm.rate }}：1 真实小时推进 {{ clockForm.rate }} 个游戏小时（默认 24 = 1 真实小时推进 1
+            游戏日）</span
+          >
         </el-form-item>
 
         <!-- 高级设置：锚点校准（需点保存生效） -->
         <el-collapse class="clock-adv" v-model="clockAdvOpen">
           <el-collapse-item title="高级设置：世界时间锚点" name="adv">
-            <div class="set-tip clock-adv-tip">一般无需修改。锚点用于校准「真实时刻 ↔ 世界时间」的对应关系：修改「起始游戏时刻」会把世界时间直接拨到指定时刻。</div>
+            <div class="set-tip clock-adv-tip">
+              一般无需修改。锚点用于校准「真实时刻 ↔
+              世界时间」的对应关系：修改「起始游戏时刻」会把世界时间直接拨到指定时刻。
+            </div>
             <el-form-item label="锚点真实时刻">
-              <el-date-picker v-model="clockForm.worldStartAt" type="datetime" value-format="YYYY-MM-DDTHH:mm:ss" placeholder="锚点时间（世界时间起算点）" style="width: 240px" />
+              <el-date-picker
+                v-model="clockForm.worldStartAt"
+                type="datetime"
+                value-format="YYYY-MM-DDTHH:mm:ss"
+                placeholder="锚点时间（世界时间起算点）"
+                style="width: 240px"
+              />
             </el-form-item>
             <el-form-item label="起始游戏时刻">
               <el-input-number v-model="clockForm.worldStartGameHour" :min="0" style="width: 140px" />
@@ -170,25 +207,31 @@
     <!-- ②.5 智能体运行模式（，仅项目空间） -->
     <div v-if="projectId" class="set-card">
       <div class="set-card-title">智能体运行模式</div>
-      <div class="set-card-desc">项目级世界引擎运行模式三档，控制「该项目下的 AI 投入」：
-        <b>极简</b>=系统自动能力降级/关闭（目标/日计划/反思机制化，预算压到最低，省钱优先）；
-        <b>普通（默认）</b>=现状 + 机制化日计划（普通 NPC 机制，特殊 NPC 正常 AI）；
-        <b>极致</b>=全量 AI（普通 NPC 也 AI 生成当日计划，预算拉满、反思优先）。特殊 NPC 仍尊重各自的脑力配置（不强制覆盖）。
-        <br /><b>M5 AI 强度</b>为独立四档维度（与运行模式正交可叠加：运行模式管引擎节奏，AI 强度管智能体 AI 使用密度）：
-        <b>纯规则</b>=零 AI（宏观层全机制化）；<b>轻 AI</b>=预算减半；<b>标准（默认）</b>=阈值 AI 叙事 + 常规 AI；
-        <b>全 AI</b>=宏观事件全部 AI 叙事、叙事拉满。微观层（实时决策/记忆提炼等）全量接线列入 M5.5 阶段。</div>
+      <div class="set-card-desc">
+        项目级世界引擎运行模式三档，控制「该项目下的 AI 投入」：
+        <b>极简</b>=系统自动能力降级/关闭（目标/日计划/反思机制化，预算压到最低，省钱优先）； <b>普通（默认）</b>=现状 +
+        机制化日计划（普通 NPC 机制，特殊 NPC 正常 AI）； <b>极致</b>=全量 AI（普通 NPC 也 AI
+        生成当日计划，预算拉满、反思优先）。特殊 NPC 仍尊重各自的脑力配置（不强制覆盖）。 <br /><b>M5 AI 强度</b
+        >为独立四档维度（与运行模式正交可叠加：运行模式管引擎节奏，AI 强度管智能体 AI 使用密度）： <b>纯规则</b>=零
+        AI（宏观层全机制化）；<b>轻 AI</b>=预算减半；<b>标准（默认）</b>=阈值 AI 叙事 + 常规 AI；
+        <b>全 AI</b>=宏观事件全部 AI 叙事、叙事拉满。微观层（实时决策/记忆提炼等）全量接线列入 M5.5 阶段。
+      </div>
       <el-form label-width="140px" class="set-form">
         <el-form-item label="运行模式">
           <el-select v-model="engineForm.runMode" style="width: 220px" :loading="engineLoading">
             <el-option v-for="m in RUN_MODES" :key="m.value" :label="m.label" :value="m.value" />
           </el-select>
-          <span class="set-hint" v-if="engineForm.runModeLabel">当前：<b>{{ engineForm.runModeLabel }}</b></span>
+          <span class="set-hint" v-if="engineForm.runModeLabel"
+            >当前：<b>{{ engineForm.runModeLabel }}</b></span
+          >
         </el-form-item>
         <el-form-item label="AI 强度（M5）">
           <el-select v-model="engineForm.aiIntensity" style="width: 220px" :loading="engineLoading">
             <el-option v-for="l in AI_INTENSITY_LEVELS" :key="l.value" :label="l.label" :value="l.value" />
           </el-select>
-          <span class="set-hint" v-if="engineForm.aiIntensityLabel">当前：<b>{{ engineForm.aiIntensityLabel }}</b></span>
+          <span class="set-hint" v-if="engineForm.aiIntensityLabel"
+            >当前：<b>{{ engineForm.aiIntensityLabel }}</b></span
+          >
         </el-form-item>
         <el-form-item>
           <el-button type="primary" :loading="savingEngine" @click="saveEngine">保存运行模式 / AI 强度</el-button>
@@ -216,15 +259,21 @@
         导出要求世界已关闭——请先「返回画廊」再用卡片菜单里的「导出世界」；导入同在该页（会把包作为一个<b>新世界</b>加入，不影响已有世界）。
       </div>
       <div class="io-ops">
-        <el-button type="primary" @click="goToLibrary"><el-icon><HIcon name="Back" /></el-icon>&nbsp;返回世界画廊</el-button>
+        <el-button type="primary" @click="goToLibrary"
+          ><el-icon><HIcon name="Back" /></el-icon>&nbsp;返回世界画廊</el-button
+        >
       </div>
     </div>
 
     <!-- ⑤ 危险区（仅项目空间） -->
     <div v-if="projectId" class="set-card is-danger">
       <div class="set-card-title">危险区</div>
-      <div class="set-card-desc">删除项目为软删（不可恢复），删除后该项目的世界观/角色/对话/知识/记忆等数据将不可访问。</div>
-      <el-button type="danger" plain @click="doDeleteProject"><el-icon><HIcon name="Delete" /></el-icon>&nbsp;删除项目</el-button>
+      <div class="set-card-desc">
+        删除项目为软删（不可恢复），删除后该项目的世界观/角色/对话/知识/记忆等数据将不可访问。
+      </div>
+      <el-button type="danger" plain @click="doDeleteProject"
+        ><el-icon><HIcon name="Delete" /></el-icon>&nbsp;删除项目</el-button
+      >
     </div>
 
     <!-- 本地账户填写弹窗（独立弹窗，避免内嵌表单挤占设置页版式；字段与首次引导「我的形象」页一致）。
@@ -240,7 +289,9 @@
       class="h-dialog settings-dialog account-editor-dialog"
       destroy-on-close
     >
-      <div class="ac-dialog-desc">与首次引导「我的形象」页填写一致：基本信息 + NPC 眼中的你 + 玩家 persona 六维 + AI 补充生成。保存后即时生效。</div>
+      <div class="ac-dialog-desc">
+        与首次引导「我的形象」页填写一致：基本信息 + NPC 眼中的你 + 玩家 persona 六维 + AI 补充生成。保存后即时生效。
+      </div>
       <LocalAccountForm @saved="onAccountSaved" />
       <template #footer>
         <el-button @click="accountDialog = false">取消</el-button>
@@ -258,15 +309,20 @@
  * 并提示项目专属设置在项目空间内配置。</p>
  * <p>数据来源：projects、world-clock、group-chat/config 现有接口；主题配置走本地 localStorage（useTheme）。</p>
  */
-import { ref, reactive, computed, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
-  fetchProject, updateProject, deleteProject,
-  fetchWorldClock, updateWorldClock,
-  fetchGroupChatConfig, saveGroupChatConfig,
+  fetchProject,
+  updateProject,
+  deleteProject,
+  fetchWorldClock,
+  updateWorldClock,
+  fetchGroupChatConfig,
+  saveGroupChatConfig,
   fetchWorldSetting,
-  fetchWorldEngineConfig, updateWorldEngineConfig
+  fetchWorldEngineConfig,
+  updateWorldEngineConfig
 } from '@/shared/api'
 import { useTheme, THEME_PRESETS } from '@/shared/theme'
 import { leaveToLibrary } from '@/shared/worldSession'
@@ -292,7 +348,9 @@ const accentModel = ref(theme.value.accent)
 const projectOverrideModel = ref(projectOverride.value || theme.value.accent)
 
 /** 切换深浅模式（radio change 触发） */
-function onModeChange() { themeApi.setMode(theme.value.mode) }
+function onModeChange() {
+  themeApi.setMode(theme.value.mode)
+}
 
 /** 选择个性化主色（预设或自由取色） */
 function onPickAccent(color) {
@@ -302,7 +360,9 @@ function onPickAccent(color) {
 }
 
 /** 开关题材联动 */
-function onGenreFollow() { themeApi.setGenreFollow(theme.value.genreFollow) }
+function onGenreFollow() {
+  themeApi.setGenreFollow(theme.value.genreFollow)
+}
 
 /** 设置本项目主色覆盖 */
 function onProjectOverride(color) {
@@ -318,16 +378,34 @@ function onResetProjectOverride() {
   projectOverrideModel.value = theme.value.accent
 }
 
-// ===== 云间列车液态玻璃背景（全站偏好：是否渲染 + 渲染分辨率） =====
-const cloudTrainEnabled = ref(theme.value.cloudTrain?.enabled !== false)
+// ===== 界面背景（三选一，全站偏好；互斥渲染）：纯色 / 云间列车 / 网格方块 =====
+/** 各模式的说明文案（与设置页 hint 同口径） */
+const BACKGROUND_HINTS = {
+  solid: '背景为纯色（跟随深浅主题），最省性能',
+  cloud: '全站动态背景：浅色=落日云间 / 深色=夜空',
+  grid: '10px 网格 + 鼠标掠过留下的彩色方块（约 0.6 秒消散），方块颜色跟随当前主色'
+}
+const background = ref(theme.value.background || 'cloud')
+const backgroundHint = computed(() => BACKGROUND_HINTS[background.value] || '')
 const cloudTrainResolution = ref(theme.value.cloudTrain?.resolution ?? 0.25)
 
-/** 开关云间列车背景（关闭后玻璃材质保留、背景为纯色） */
-function onCloudTrainToggle() {
-  themeApi.setCloudTrainEnabled(cloudTrainEnabled.value)
+/**
+ * 系统「减少动态效果」偏好：开启时网格背景只留静态格线，不生成任何方块。
+ * <p>设置页需要如实告诉用户「选了网格却没动」是系统偏好挡掉的，否则会以为功能坏了。</p>
+ */
+const reducedMotionQuery = window.matchMedia('(prefers-reduced-motion: reduce)')
+const reducedMotion = ref(reducedMotionQuery.matches)
+function onReducedMotionChange(e) {
+  reducedMotion.value = e.matches
+}
+reducedMotionQuery.addEventListener?.('change', onReducedMotionChange)
+
+/** 切换界面背景（三选一；同一时刻只渲染一层，切换即热更新，不需要重载页面） */
+function onBackgroundChange() {
+  themeApi.setBackground(background.value)
 }
 
-/** 设置背景渲染分辨率（0.25~1） */
+/** 设置背景渲染分辨率（0.25~1，仅云间列车模式可见） */
 function onCloudTrainResolution(v) {
   themeApi.setCloudTrainResolution(v)
 }
@@ -392,8 +470,11 @@ async function loadEngineConfig() {
     engineForm.runModeLabel = c.runModeLabel || ''
     engineForm.aiIntensity = c.aiIntensity || 'full'
     engineForm.aiIntensityLabel = c.aiIntensityLabel || ''
-  } catch (_) { /* 引擎行懒创建，读取失败保持默认 */ }
-  finally { engineLoading.value = false }
+  } catch (_) {
+    /* 引擎行懒创建，读取失败保持默认 */
+  } finally {
+    engineLoading.value = false
+  }
 }
 
 /** 保存运行模式 / AI 强度 */
@@ -410,10 +491,14 @@ async function saveEngine() {
     engineForm.aiIntensity = c.aiIntensity
     engineForm.aiIntensityLabel = c.aiIntensityLabel
     ElMessage.success(`运行模式「${c.runModeLabel}」· AI 强度「${c.aiIntensityLabel}」已保存`)
-  } catch (e) { ElMessage.error(e.message || '保存失败') } finally { savingEngine.value = false }
+  } catch (e) {
+    ElMessage.error(e.message || '保存失败')
+  } finally {
+    savingEngine.value = false
+  }
 }
 
-const groupReplies = ref(5)
+const groupReplies = ref(12)
 
 /** 本地账户填写弹窗（独立弹窗，字段与首次引导「我的形象」页一致） */
 const accountDialog = ref(false)
@@ -425,22 +510,30 @@ async function loadAll() {
     try {
       const p = await fetchProject(projectId.value)
       Object.assign(infoForm, { name: p.name, code: p.code, summary: p.summary })
-    } catch (_) { /* 忽略 */ }
+    } catch (_) {
+      /* 忽略 */
+    }
     try {
       const c = await fetchWorldClock(projectId.value)
       if (c) syncClockForm(c)
-    } catch (_) { /* 忽略 */ }
+    } catch (_) {
+      /* 忽略 */
+    }
     // 当前项目世界观题材（主题联动展示）
     try {
       const w = await fetchWorldSetting(projectId.value)
       worldGenre.value = w?.genre || null
-    } catch (_) { /* 忽略 */ }
+    } catch (_) {
+      /* 忽略 */
+    }
     await loadEngineConfig()
   }
   try {
     const r = await fetchGroupChatConfig()
-    groupReplies.value = r.maxReplies || 5
-  } catch (_) { /* 默认 5 */ }
+    groupReplies.value = r.maxReplies || 12
+  } catch (_) {
+    /* 默认 12 */
+  }
 }
 
 /** 保存项目信息 */
@@ -449,9 +542,17 @@ async function saveInfo() {
   if (!infoForm.name.trim()) return ElMessage.warning('项目名称不能为空')
   savingInfo.value = true
   try {
-    await updateProject(projectId.value, { name: infoForm.name.trim(), code: infoForm.code || null, summary: infoForm.summary || null })
+    await updateProject(projectId.value, {
+      name: infoForm.name.trim(),
+      code: infoForm.code || null,
+      summary: infoForm.summary || null
+    })
     ElMessage.success('项目信息已保存')
-  } catch (e) { ElMessage.error(e.message || '保存失败') } finally { savingInfo.value = false }
+  } catch (e) {
+    ElMessage.error(e.message || '保存失败')
+  } finally {
+    savingInfo.value = false
+  }
 }
 
 /** 把世界时钟 VO 同步回表单（加载 / 保存 / 失败回滚共用） */
@@ -466,7 +567,11 @@ function syncClockForm(c) {
 
 /** 重新拉取时钟（失败回滚为服务端实际状态） */
 async function reloadClock() {
-  try { syncClockForm(await fetchWorldClock(projectId.value)) } catch (_) { /* 忽略 */ }
+  try {
+    syncClockForm(await fetchWorldClock(projectId.value))
+  } catch (_) {
+    /* 忽略 */
+  }
 }
 
 /**
@@ -482,7 +587,9 @@ async function onWorldRunningChange(v) {
   } catch (e) {
     ElMessage.error(e.message || '操作失败')
     await reloadClock()
-  } finally { savingClock.value = false }
+  } finally {
+    savingClock.value = false
+  }
 }
 
 /** 时间流速：立即生效 */
@@ -496,7 +603,9 @@ async function onRateChange(v) {
   } catch (e) {
     ElMessage.error(e.message || '操作失败')
     await reloadClock()
-  } finally { savingClock.value = false }
+  } finally {
+    savingClock.value = false
+  }
 }
 
 /** 保存锚点设置（高级校准；同时回传全部时钟字段做回声容忍，未变更字段不触发校准） */
@@ -513,7 +622,11 @@ async function saveClock() {
     })
     syncClockForm(c)
     ElMessage.success('世界时钟锚点已保存')
-  } catch (e) { ElMessage.error(e.message || '保存失败') } finally { savingClock.value = false }
+  } catch (e) {
+    ElMessage.error(e.message || '保存失败')
+  } finally {
+    savingClock.value = false
+  }
 }
 
 /** 保存群聊回复上限（当前为全局配置） */
@@ -522,7 +635,9 @@ async function saveGroupReplies() {
     const r = await saveGroupChatConfig({ maxReplies: groupReplies.value })
     groupReplies.value = r.maxReplies
     ElMessage.success(`每轮回复上限已设为 ${r.maxReplies}`)
-  } catch (e) { ElMessage.error(e.message || '保存失败') }
+  } catch (e) {
+    ElMessage.error(e.message || '保存失败')
+  }
 }
 
 /**
@@ -544,53 +659,130 @@ async function doDeleteProject() {
     await deleteProject(projectId.value)
     ElMessage.success('项目已删除')
     router.replace('/')
-  } catch (_) { /* 用户取消或失败 */ }
+  } catch (_) {
+    /* 用户取消或失败 */
+  }
 }
 
 onMounted(loadAll)
+// 设置页会被反复进出：媒体查询监听必须随组件卸载解绑，否则每进一次设置就多一个常驻监听
+onBeforeUnmount(() => reducedMotionQuery.removeEventListener?.('change', onReducedMotionChange))
 </script>
 
 <style scoped>
 /* V2.1：卡片/标题/描述/表单/提示一律走全局设置页规范（.settings-stack/.set-card 等），
    此处仅保留本页特有的控件样式。 */
 /* 主题色板 */
-.theme-swatches { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.theme-swatches {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+/* 「减少动态效果」把网格方块停用时的提示：用警示色，避免被当成普通说明漏看 */
+.set-hint-blocked {
+  color: var(--el-color-warning);
+}
 .swatch {
-  width: 24px; height: 24px; border-radius: 999px; border: 2px solid transparent;
-  cursor: pointer; padding: 0; transition: transform .15s var(--dsw-ease), box-shadow .15s var(--dsw-ease);
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  border: 2px solid transparent;
+  cursor: pointer;
+  padding: 0;
+  transition:
+    transform 0.15s var(--dsw-ease),
+    box-shadow 0.15s var(--dsw-ease);
   box-shadow: var(--shadow-lv1);
 }
-.swatch:hover { transform: scale(1.15); }
-.swatch.active { border-color: var(--text-primary); box-shadow: 0 0 0 2px var(--bg-layer-1), var(--shadow-lv2); }
-.io-ops { display: flex; gap: var(--space-3, 12px); }
-.set-hint-btn { margin-left: 10px; }
+.swatch:hover {
+  transform: scale(1.15);
+}
+.swatch.active {
+  border-color: var(--text-primary);
+  box-shadow:
+    0 0 0 2px var(--bg-layer-1),
+    var(--shadow-lv2);
+}
+.io-ops {
+  display: flex;
+  gap: var(--space-3, 12px);
+}
+.set-hint-btn {
+  margin-left: 10px;
+}
 /* 世界时钟：状态条（V2.2 唯一权威状态：运行中 / 已暂停 / 已停止） */
 .clock-status-bar {
-  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
-  padding: 9px 14px; margin-bottom: 10px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 9px 14px;
+  margin-bottom: 10px;
   border-radius: var(--radius-md);
   border: 1px solid var(--border-l1);
   background: var(--bg-layer-2);
 }
-.clock-status-dot { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; }
-.clock-status-bar.is-running { border-color: color-mix(in srgb, var(--state-success) 40%, transparent); }
-.clock-status-bar.is-running .clock-status-dot { background: var(--state-success); box-shadow: 0 0 6px var(--state-success); }
-.clock-status-bar.is-paused { border-color: color-mix(in srgb, var(--el-color-warning) 45%, transparent); }
-.clock-status-bar.is-paused .clock-status-dot { background: var(--el-color-warning); }
-.clock-status-bar.is-stopped { border-color: color-mix(in srgb, var(--text-tertiary) 35%, transparent); }
-.clock-status-bar.is-stopped .clock-status-dot { background: var(--text-tertiary); }
-.clock-status-text { font-size: 0.9rem; font-weight: 700; color: var(--text-primary); }
-.clock-status-desc { font-size: 0.78rem; color: var(--text-secondary); }
+.clock-status-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.clock-status-bar.is-running {
+  border-color: color-mix(in srgb, var(--state-success) 40%, transparent);
+}
+.clock-status-bar.is-running .clock-status-dot {
+  background: var(--state-success);
+  box-shadow: 0 0 6px var(--state-success);
+}
+.clock-status-bar.is-paused {
+  border-color: color-mix(in srgb, var(--el-color-warning) 45%, transparent);
+}
+.clock-status-bar.is-paused .clock-status-dot {
+  background: var(--el-color-warning);
+}
+.clock-status-bar.is-stopped {
+  border-color: color-mix(in srgb, var(--text-tertiary) 35%, transparent);
+}
+.clock-status-bar.is-stopped .clock-status-dot {
+  background: var(--text-tertiary);
+}
+.clock-status-text {
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+.clock-status-desc {
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+}
 /* 高级锚点折叠：去默认描边，头部与常规行控件同高 */
-.clock-adv { border: none; margin-top: 2px; }
+.clock-adv {
+  border: none;
+  margin-top: 2px;
+}
 .clock-adv :deep(.el-collapse-item__header) {
-  height: auto; line-height: 1.5; padding: 6px 0;
+  height: auto;
+  line-height: 1.5;
+  padding: 6px 0;
   font-size: var(--density-font-sm, 0.82rem);
-  font-weight: 600; color: var(--text-secondary);
+  font-weight: 600;
+  color: var(--text-secondary);
   border-bottom: 1px dashed var(--border-l1);
 }
-.clock-adv :deep(.el-collapse-item__arrow) { color: var(--text-tertiary); }
-.clock-adv-tip { display: block; margin-bottom: 12px; }
+.clock-adv :deep(.el-collapse-item__arrow) {
+  color: var(--text-tertiary);
+}
+.clock-adv-tip {
+  display: block;
+  margin-bottom: 12px;
+}
 /* 本地账户填写弹窗：顶部说明小字 */
-.ac-dialog-desc { font-size: 0.82rem; color: var(--text-secondary); line-height: 1.7; margin-bottom: 4px; }
+.ac-dialog-desc {
+  font-size: 0.82rem;
+  color: var(--text-secondary);
+  line-height: 1.7;
+  margin-bottom: 4px;
+}
 </style>

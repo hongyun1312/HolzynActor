@@ -16,18 +16,19 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-// 遗传婚育谱系 API
+// 遗传婚育谱系 API（R6-A3：传输层换成生成客户端）
 // 数据源：LineageService.familyTree / ActorGrowthGenomeRepository（调试控制器代理）
-import http from './http'
+import { configuration, unwrap } from './client'
+import { GrowthDebugApi } from './generated/api/growth-debug-api'
+
+const growthDebugApi = new GrowthDebugApi(configuration)
 
 /**
  * 三代家族树（以本人为中心）。
  */
-export const fetchLineageTree = (projectId, npcRef) =>
-  http.get(`/api/debug/growth/lineage`, { params: { projectId, npcRef } })
+export const fetchLineageTree = (projectId, npcRef) => unwrap(growthDebugApi.growthdebugLineage(projectId, npcRef))
 
 /**
  * 基因档案（15 位点 + derived_traits + 表观印记 + 父母引用）。
  */
-export const fetchGenome = (projectId, npcRef) =>
-  http.get(`/api/debug/growth/genome`, { params: { projectId, npcRef } })
+export const fetchGenome = (projectId, npcRef) => unwrap(growthDebugApi.growthdebugGenome(projectId, npcRef))

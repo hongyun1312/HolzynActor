@@ -1,0 +1,184 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.holzyn</groupId>
+        <artifactId>holzyn-actor-parent</artifactId>
+        <version>1.1.4-beta.1</version>
+    </parent>
+
+    <artifactId>actor-app</artifactId>
+    <name>actor-app</name>
+    <description>唯一打包点：启动类、装配、配置、静态资源、Flyway 聚合、Spa 回退、repackage</description>
+
+    <dependencies>
+        <!-- 装配点（设计文档 §4.3）：唯一允许依赖任意构件的构件 -->
+        <dependency>
+            <groupId>com.holzyn</groupId>
+            <artifactId>actor-shared</artifactId>
+        </dependency>
+        <!-- 技术支撑构件（SSE 生命周期等），全插件共用 -->
+        <dependency>
+            <groupId>com.holzyn</groupId>
+            <artifactId>actor-support</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.holzyn</groupId>
+            <artifactId>actor-runtime</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.holzyn</groupId>
+            <artifactId>actor-infra-ai</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.holzyn</groupId>
+            <artifactId>actor-module-world</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.holzyn</groupId>
+            <artifactId>actor-module-map</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.holzyn</groupId>
+            <artifactId>actor-module-npc</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.holzyn</groupId>
+            <artifactId>actor-module-agent</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.holzyn</groupId>
+            <artifactId>actor-module-growth</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.holzyn</groupId>
+            <artifactId>actor-module-memory</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.holzyn</groupId>
+            <artifactId>actor-module-life-memory</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.holzyn</groupId>
+            <artifactId>actor-module-dialogue</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.holzyn</groupId>
+            <artifactId>actor-module-worldgen</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.holzyn</groupId>
+            <artifactId>actor-module-item</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.holzyn</groupId>
+            <artifactId>actor-module-project</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.holzyn</groupId>
+            <artifactId>actor-module-decision</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.holzyn</groupId>
+            <artifactId>actor-module-platform</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.holzyn</groupId>
+            <artifactId>actor-module-unity</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.holzyn</groupId>
+            <artifactId>actor-module-ops</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.holzyn</groupId>
+            <artifactId>actor-module-companion</artifactId>
+        </dependency>
+        <!-- 过渡构件已于删除：113 个端口适配器归位到 com.holzyn.actor.app.plugin，
+             129 个未迁出主源码归位到 app / 各插件，303 个测试与全部主资源随迁本构件。 -->
+
+        <!-- 装配冒烟（R1 新增，AGENTS.md §8.4.3 指出的缺口：本仓此前 0 个 @SpringBootTest，
+             配置写坏/Bean 环只会在真实启动时炸）。测试只能落在唯一打包点，因为启动类在本构件。 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-webmvc-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+
+        <!-- 契约导出（R6-A3）：只进 test scope——生产 jar 零新增依赖，/v3/api-docs 不对运行态暴露。
+             spec 由 OpenApiSpecExportTest 在临时 data dir + 随机端口下导出到 backend/architecture/contracts/。
+             版本与 Boot 4.1.0 对齐：springdoc 3.1.0 的 release notes 明确「Upgrade Spring Boot to version 4.1.0」。 -->
+        <dependency>
+            <groupId>org.springdoc</groupId>
+            <artifactId>springdoc-openapi-starter-webmvc-api</artifactId>
+            <version>3.1.0</version>
+            <scope>test</scope>
+        </dependency>
+
+        <!-- 架构守卫 R15/R16/R18（R4a-A5）：这三条规则的主语与宾语分属不同构件
+             （插件包 vs runtime 包 / 账本实现 vs world 包），而 legacy 不依赖 runtime
+             （星型拓扑），只有装配点同时看得见两侧。版本仍由父 pom 的 archunit.version 统一。 -->
+        <dependency>
+            <groupId>com.tngtech.archunit</groupId>
+            <artifactId>archunit-junit5</artifactId>
+            <scope>test</scope>
+        </dependency>
+
+        <!-- Lombok（剩余次批）：跨模块冒烟 Runner（IntegrationSmokeRunner / WearSmokeRunner）
+             从 legacy 的 domain 包搬到本构件——它们是「同时需要多个模块」的启动期冒烟，
+             只有装配点有资格同时看见这些模块。它们用 @Slf4j，故本构件需要编译期注解处理器；
+             optional=true 保证不向消费者传播（与其它构件同口径）。 -->
+        <dependency>
+            <groupId>org.projectlombok</groupId>
+            <artifactId>lombok</artifactId>
+            <optional>true</optional>
+        </dependency>
+
+        <!-- H2TcpServerConfig 随 common 归位到本构件，它直接使用 org.h2.tools.Server。
+             legacy 里这条依赖原本就在（compile），迁走后必须显式带过来；版本由 Boot BOM 管理。 -->
+        <dependency>
+            <groupId>com.h2database</groupId>
+            <artifactId>h2</artifactId>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <!-- 产物名保持不变（holzyn-actor-<version>.jar）：build.bat/build.sh、desktop extraResources、
+             run.bat/run.sh、VersionConsistencyTest 全锚定这个名字；变的只是目标目录 -->
+        <finalName>${app.jar.finalName}</finalName>
+        <plugins>
+            <!-- 装配点豁免跨模块禁令（设计文档 §4.3：actor-app 是唯一允许依赖任意构件的构件）；
+                 工具链检查（JDK21 / Maven3.9 / 重复版本）仍生效 -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-enforcer-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>enforce-module-boundaries</id>
+                        <configuration>
+                            <skip>true</skip>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+            <!-- legacy 的 303 个测试整体迁入本构件后，测试工作目录继续钉在 backend/。
+                 原因与 R1 的 legacy 配置一致：一批测试按 cwd 相对路径读 architecture/*.yaml、
+                 actor-*/src/main/java、archunit_store、target/assertion-baseline；cwd 变成构件目录
+                 （backend/actor-app）会让这些路径集体失效，且失效方式是「读不到 → 断言静默跳过」。 -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <configuration>
+                    <workingDirectory>${project.basedir}/..</workingDirectory>
+                </configuration>
+            </plugin>
+            <!-- 全仓唯一 repackage（设计文档 §4.7） -->
+            <plugin>
+                <groupId>org.springframework.boot</groupId>
+                <artifactId>spring-boot-maven-plugin</artifactId>
+            </plugin>
+        </plugins>
+    </build>
+</project>

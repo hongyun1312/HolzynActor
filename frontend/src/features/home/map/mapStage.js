@@ -34,7 +34,7 @@ import { Application, Assets, Container, Graphics, Sprite } from 'pixi.js'
 import { buildFeatureLayer, DETAIL_PX_PER_M, FINE_PX_PER_M } from './mapRenderFeatures'
 import { buildGroundLayer } from './mapRenderGround'
 import { buildRoadLayer } from './mapRenderRoads'
-import { drawCharacters } from './mapRenderCharacters'
+import { drawCharacters, drawCompanions, drawPlayer } from './mapRenderCharacters'
 import { NIGHT_TINT } from './mapPalette'
 import { boundsOf, pointAtArc, polylineLength } from './mapGeometry'
 
@@ -136,6 +136,8 @@ export class MapStage {
     this._serverAt = 0           // 快照到达时的本地时间戳
     this._clockPaused = false    // 世界是否暂停（暂停就停表，别自己往前跑）
     this._actors = []            // 服务端角色快照（含在途轨迹）
+    this._player = null          // 玩家化身（null=不在场；他在图上的位置与角色点同源）
+    this._companions = []        // 跟着你的陪伴影子（空数组=没人在跟）
     // ---- 布局编辑（拖拽/旋转草稿；保存前只在本地生效）----
     this.editMode = false
     this.drafts = new Map()      // code → {code,name,baseX,baseZ,baseRot,x,z,rot}
@@ -879,14 +881,49 @@ export class MapStage {
       this.charLayer.clear()
       return
     }
-    drawCharacters(this.charLayer, this.characters, {
+    const view = {
       scale: this.scale,
       tx: this.tx,
       ty: this.ty,
       width: this.host.clientWidth || 1,
       height: this.host.clientHeight || 1,
       night: this.night
-    })
+    }
+    drawCharacters(this.charLayer, this.characters, view)
+    // 「你」与角色点共用同一层与同一套相机：两者必须在同一坐标系里才不会错位
+    drawPlayer(this.charLayer, this._player, view)
+    // 影子画在你之后：主从关系要在图上看得出来（她比你小一号、在你的上方偏一点）
+    drawCompanions(this.charLayer, this._companions, view)
+  }
+
+  /**
+   * 设置「你」在地图上的位置（离场传 null 即抹掉标记）。
+   *
+   * <p>为什么坐标由后端给：他的位置是「站在哪个地点」这一行事实，与世界地点表同源；
+   * 前端如果自己按选中地点算坐标，图上显示的位置就会和 NPC 感知到的地点不是同一处。</p>
+   *
+   * @param {{x:number, z:number, name?:string}|null} player 玩家位置
+   */
+  applyPlayer(player) {
+    this._player = player && Number.isFinite(Number(player.x)) && Number.isFinite(Number(player.z))
+      ? { x: Number(player.x), z: Number(player.z), name: player.name || '' }
+      : null
+    this.redrawCharacters()
+  }
+
+  /**
+   * 设置跟着你的影子（空数组即抹掉全部标记）。
+   *
+   * <p>与「你」分开设置，而不是塞进 applyPlayer 的参数里：两者来自不同的读接口，
+   * 一个失败不该让另一个也画不出来——她读不到时你还在图上，你离线时她本来也该跟着消失。</p>
+   *
+   * @param {Array<{x:number, z:number, name?:string}>} companions 影子位置
+   */
+  applyCompanions(companions) {
+    this._companions = (Array.isArray(companions) ? companions : [])
+      .filter((c) => c && Number.isFinite(Number(c.x)) && Number.isFinite(Number(c.z)))
+      .map((c) => ({ x: Number(c.x), z: Number(c.z), name: c.name || '' }))
+    this.redrawCharacters()
   }
 
   /**

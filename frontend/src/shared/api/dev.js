@@ -29,20 +29,59 @@
  * </ul>
  * <p>这样做的目的是让「哪些调用是调试专用的」在代码里一目了然：以后下线 debug-frontend 时，
  * 只需看本文件与 features/dev 目录。</p>
+ *
+ * <p>传输层=R6-A3 生成客户端：path 前缀 / R 解包 / 错误语义统一由 client.js 承担，本文件只做参数收口；
+ * 契约里没有声明的旧筛选键不再透传（实测后端也未消费）。末尾三条 SSE 通道属于例外清单，
+ * 仍由页面自建 EventSource（URL 已切到 /api/v1）。</p>
  */
 
-import http from './http'
+import { configuration, unwrap } from './client'
+import { DebugApi } from './generated/api/debug-api'
+import { DecisionApi } from './generated/api/decision-api'
+import { DecisionCoordinationApi } from './generated/api/decision-coordination-api'
+import { DevApi } from './generated/api/dev-api'
+import { GrowthDebugApi } from './generated/api/growth-debug-api'
+import { GuardRailApi } from './generated/api/guard-rail-api'
+import { MemoryApi } from './generated/api/memory-api'
+import { NpcStateTuningApi } from './generated/api/npc-state-tuning-api'
+import { PromptMetricsApi } from './generated/api/prompt-metrics-api'
+import { RealtimeStimulusApi } from './generated/api/realtime-stimulus-api'
+import { SceneRoutingApi } from './generated/api/scene-routing-api'
+import { SystemInfoApi } from './generated/api/system-info-api'
+import { TestApi } from './generated/api/test-api'
+import { UnityBridgeApi } from './generated/api/unity-bridge-api'
+import { WorldEngineApi } from './generated/api/world-engine-api'
+import { WorldEngineDecisionApi } from './generated/api/world-engine-decision-api'
+import { WorldMemoryApi } from './generated/api/world-memory-api'
+
+const devApi = new DevApi(configuration)
+const debugApi = new DebugApi(configuration)
+const decisionApi = new DecisionApi(configuration)
+const decisionCoordinationApi = new DecisionCoordinationApi(configuration)
+const growthDebugApi = new GrowthDebugApi(configuration)
+const guardRailApi = new GuardRailApi(configuration)
+const memoryApi = new MemoryApi(configuration)
+const npcStateTuningApi = new NpcStateTuningApi(configuration)
+const promptMetricsApi = new PromptMetricsApi(configuration)
+const realtimeStimulusApi = new RealtimeStimulusApi(configuration)
+const sceneRoutingApi = new SceneRoutingApi(configuration)
+const systemInfoApi = new SystemInfoApi(configuration)
+const testApi = new TestApi(configuration)
+const unityBridgeApi = new UnityBridgeApi(configuration)
+const worldEngineApi = new WorldEngineApi(configuration)
+const worldEngineDecisionApi = new WorldEngineDecisionApi(configuration)
+const worldMemoryApi = new WorldMemoryApi(configuration)
 
 /* ==================== 1. /api/dev（本轮新增） ==================== */
 
 /** 开发者总览（引擎/内容/成本/参数 + 最近异常） */
-export const fetchDevOverview = (projectId) => http.get('/api/dev/overview', { params: { projectId } })
+export const fetchDevOverview = (projectId) => unwrap(devApi.devOverview(projectId))
 
 /** 前置条件自检（DB/迁移/世界挂载/AI 供应商/决策模型/目录可写） */
-export const fetchDevHealth = (projectId) => http.get('/api/dev/health', { params: { projectId } })
+export const fetchDevHealth = (projectId) => unwrap(devApi.devHealth(projectId))
 
 /** 系统环境（版本/JDK/OS/内存/目录/迁移/覆盖文件） */
-export const fetchDevSystem = () => http.get('/api/dev/system')
+export const fetchDevSystem = () => unwrap(devApi.devSystem())
 
 /**
  * 参数目录。
@@ -50,51 +89,52 @@ export const fetchDevSystem = () => http.get('/api/dev/system')
  * @param {{domain?: string, keyword?: string}} params 过滤条件
  * @returns {Promise<{rows: Array, stats: Object}>} 参数行 + 统计
  */
-export const fetchDevParams = (params = {}) => http.get('/api/dev/params', { params })
+export const fetchDevParams = (params = {}) => unwrap(devApi.devParams(params.domain, params.keyword))
 
 /** 参数目录统计（总数/已改/待重启/按域分布） */
-export const fetchDevParamStats = () => http.get('/api/dev/params/stats')
+export const fetchDevParamStats = () => unwrap(devApi.devParamStats())
 
 /** 已改参数（覆盖行） */
-export const fetchDevOverriddenParams = () => http.get('/api/dev/params/overridden')
+export const fetchDevOverriddenParams = () => unwrap(devApi.devOverridden())
 
 /**
  * 写入单个参数。
  *
  * @param {{key: string, value: string, confirm?: boolean, page?: string, operator?: string}} body 载荷
  */
-export const saveDevParam = (body) => http.put('/api/dev/params', body)
+export const saveDevParam = (body) => unwrap(devApi.devSaveParam(body))
 
 /**
  * 单键恢复默认。
  *
  * @param {{key: string, page?: string, operator?: string}} params 查询参数
  */
-export const resetDevParam = (params) => http.delete('/api/dev/params', { params })
+export const resetDevParam = (params) => unwrap(devApi.devResetParam(params.key, params.page, params.operator))
 
 /**
  * 全部恢复默认（confirm 必须为 true）。
  *
  * @param {{confirm: boolean, page?: string, operator?: string}} body 载荷
  */
-export const resetAllDevParams = (body) => http.post('/api/dev/params/reset-all', body)
+export const resetAllDevParams = (body) => unwrap(devApi.devResetAll(body))
 
 /**
  * 审计分页。
  *
  * @param {{page?: number, size?: number, action?: string, target?: string}} params 查询参数
  */
-export const fetchDevAudit = (params = {}) => http.get('/api/dev/audit', { params })
+export const fetchDevAudit = (params = {}) =>
+  unwrap(devApi.devAudit(params.page, params.size, params.action, params.target))
 
 /**
  * 追加审计（重启后端 / 导出数据等前端动作留痕）。
  *
  * @param {object} body {action, target, oldValue?, newValue?, effect?, page?, operator?, note?}
  */
-export const appendDevAudit = (body) => http.post('/api/dev/audit', body)
+export const appendDevAudit = (body) => unwrap(devApi.devAppendAudit(body))
 
 /** 角色列表（特殊型 + 普通型，含状态摘要） */
-export const fetchDevNpcs = (projectId) => http.get(`/api/dev/worlds/${projectId}/npcs`)
+export const fetchDevNpcs = (projectId) => unwrap(devApi.devNpcs(projectId))
 
 /**
  * NPC 全息详情。
@@ -104,50 +144,80 @@ export const fetchDevNpcs = (projectId) => http.get(`/api/dev/worlds/${projectId
  * @param {number} [gameSecond] 游戏时刻（空=取引擎时钟）
  */
 export const fetchDevNpcHologram = (projectId, ref, gameSecond) =>
-  http.get(`/api/dev/worlds/${projectId}/npc-hologram`, { params: { ref, gameSecond } })
+  unwrap(devApi.devHologram(projectId, ref, gameSecond))
 
 /* ==================== 2. /api/debug（既有只读调试面） ==================== */
 
 /** 调试总览 */
-export const fetchDebugOverview = () => http.get('/api/debug/overview')
+export const fetchDebugOverview = () => unwrap(debugApi.debugOverview())
 
 /** 世界引擎快照（时钟 + 引擎配置 + 角色状态 + 近期事件 + 近期 AI 调用） */
-export const fetchEngineSnapshot = (projectId) => http.get('/api/debug/engine/snapshot', { params: { projectId } })
+export const fetchEngineSnapshot = (projectId) => unwrap(debugApi.debugEngineSnapshot(projectId))
 
 /** AgentRuntime 概览（脑力档/组件级状态/预算使用） */
-export const fetchAgentRuntimeOverview = (projectId) =>
-  http.get('/api/debug/agent/runtime-overview', { params: { projectId } })
+export const fetchAgentRuntimeOverview = (projectId) => unwrap(debugApi.debugAgentRuntimeOverview(projectId))
 
 /** 日志缓冲分页 */
-export const fetchLogBuffer = (params = {}) => http.get('/api/debug/logs/buffer', { params })
+// 契约只声明 page/size/level/keyword；旧调用点传的 limit 后端从未消费，故不收
+export const fetchLogBuffer = (params = {}) =>
+  unwrap(debugApi.debugLogsBuffer(params.page, params.size, params.level, params.keyword))
 
 /** AI 调用列表（分页） */
-export const fetchAiCalls = (params = {}) => http.get('/api/debug/ai-calls', { params })
+export const fetchAiCalls = (params = {}) =>
+  unwrap(
+    debugApi.debugAiCalls(
+      params.projectId,
+      params.scene,
+      params.status,
+      params.keyword,
+      params.startDate,
+      params.endDate,
+      params.sort,
+      params.failedFirst,
+      params.page,
+      params.size
+    )
+  )
 
 /** 单条 AI 调用详情（含 detailJson） */
-export const fetchAiCallDetail = (id) => http.get(`/api/debug/ai-calls/${id}`)
+export const fetchAiCallDetail = (id) => unwrap(debugApi.debugAiCallDetail(id))
 
 /** 决策链路列表 */
-export const fetchAiTraces = (params = {}) => http.get('/api/debug/ai-calls/traces', { params })
+export const fetchAiTraces = (params = {}) =>
+  unwrap(
+    debugApi.debugAiCallTraces(
+      params.projectId,
+      params.characterId,
+      params.scene,
+      params.status,
+      params.keyword,
+      params.startDate,
+      params.endDate,
+      params.page,
+      params.size
+    )
+  )
 
 /** 单条决策链路详情 */
-export const fetchAiTraceDetail = (traceId) => http.get(`/api/debug/ai-calls/trace/${traceId}`)
+export const fetchAiTraceDetail = (traceId) => unwrap(debugApi.debugAiCallTraceDetail(traceId))
 
 /** 某角色最近 N 次决策链路 */
 export const fetchCharacterTraces = (characterId, limit = 10) =>
-  http.get(`/api/debug/ai-calls/character/${characterId}/traces`, { params: { limit } })
+  unwrap(debugApi.debugCharacterTraces(characterId, limit))
 
 /** 漂移度量 */
-export const fetchDriftMetrics = (params = {}) => http.get('/api/debug/drift-metrics', { params })
+export const fetchDriftMetrics = (params = {}) =>
+  unwrap(debugApi.debugDriftMetrics(params.projectId, params.characterId, params.days))
 
 /** 用量聚合 */
-export const fetchUsageStats = (days = 30) => http.get('/api/debug/usage/stats', { params: { days } })
+export const fetchUsageStats = (days = 30) => unwrap(debugApi.debugUsageStats(days))
 
 /** DB 白名单表清单 */
-export const fetchDbTables = () => http.get('/api/debug/db/tables')
+export const fetchDbTables = () => unwrap(debugApi.debugDbTables())
 
 /** DB 白名单表分页浏览 */
-export const fetchDbTable = (table, params = {}) => http.get(`/api/debug/db/${table}`, { params })
+export const fetchDbTable = (table, params = {}) =>
+  unwrap(debugApi.debugDbBrowse(table, params.page, params.size, params.keyword))
 
 /* ---- 数据域：系统库 / 存档库分开浏览（开发者页专用，按范围显式指定目标库） ---- */
 
@@ -156,7 +226,7 @@ export const fetchDbTable = (table, params = {}) => http.get(`/api/debug/db/${ta
  *
  * @returns {Promise<{system: object, archives: Array}>} 范围清单
  */
-export const fetchDevDbScopes = () => http.get('/api/dev/db/scopes')
+export const fetchDevDbScopes = () => unwrap(devApi.devDbScopes())
 
 /**
  * 指定范围的表清单（行数 / 列数）。
@@ -164,7 +234,7 @@ export const fetchDevDbScopes = () => http.get('/api/dev/db/scopes')
  * @param {{scope?: string, worldId?: number}} params scope=system|world
  * @returns {Promise<Array>} 表信息列表
  */
-export const fetchDevDbTables = (params = {}) => http.get('/api/dev/db/tables', { params })
+export const fetchDevDbTables = (params = {}) => unwrap(devApi.devDbTables(params.scope, params.worldId))
 
 /**
  * 指定范围的表只读分页浏览。
@@ -173,7 +243,8 @@ export const fetchDevDbTables = (params = {}) => http.get('/api/dev/db/tables', 
  * @param {{scope?: string, worldId?: number, page?: number, size?: number, keyword?: string}} params 参数
  * @returns {Promise<object>} {table,page,size,total,columns,items}
  */
-export const fetchDevDbTable = (table, params = {}) => http.get(`/api/dev/db/${table}`, { params })
+export const fetchDevDbTable = (table, params = {}) =>
+  unwrap(devApi.devDbBrowse(table, params.scope, params.worldId, params.page, params.size, params.keyword))
 
 /**
  * 某存档的目录结构（存档形态：世界库 + 清单 + 资源目录）。
@@ -181,123 +252,142 @@ export const fetchDevDbTable = (table, params = {}) => http.get(`/api/dev/db/${t
  * @param {number} worldId 存档 ID
  * @returns {Promise<object>} 目录结构
  */
-export const fetchDevDbFiles = (worldId) => http.get('/api/dev/db/files', { params: { worldId } })
+export const fetchDevDbFiles = (worldId) => unwrap(devApi.devDbFiles(worldId))
 
 /** 配置脱敏查看（供应商 + Prompt 模板清单） */
-export const fetchDebugConfig = () => http.get('/api/debug/config')
+export const fetchDebugConfig = () => unwrap(debugApi.debugConfig())
 
 /** Prompt 指标规格 */
-export const fetchPromptSpecs = () => http.get('/api/debug/prompt-metrics/specs')
+export const fetchPromptSpecs = () => unwrap(promptMetricsApi.promptmetricsSpecs())
 
 /** Prompt 指标统计 */
-export const fetchPromptStats = () => http.get('/api/debug/prompt-metrics/stats')
+export const fetchPromptStats = () => unwrap(promptMetricsApi.promptmetricsStats())
 
 /** Prompt 指标告警 */
-export const fetchPromptAlerts = () => http.get('/api/debug/prompt-metrics/alerts')
+export const fetchPromptAlerts = () => unwrap(promptMetricsApi.promptmetricsAlerts())
 
 /** 护栏状态 */
-export const fetchGuardRails = () => http.get('/api/debug/guard-rails/status')
+export const fetchGuardRails = () => unwrap(guardRailApi.guardrailStatus())
 
 /** 场景路由生效表 */
-export const fetchSceneRouting = () => http.get('/api/debug/scene-routing/effective')
+export const fetchSceneRouting = () => unwrap(sceneRoutingApi.sceneroutingEffective())
 
 /** 系统 schema 迁移状态 */
-export const fetchSystemSchema = () => http.get('/api/system/schema')
+export const fetchSystemSchema = () => unwrap(systemInfoApi.systeminfoSchema())
 
 /* ==================== 3. 调试面之外的既有只读接口补封装 ==================== */
 
 /** 刺激日志（最近 N 条；projectId 可空=全部） */
-export const fetchStimulusLog = (params = {}) => http.get('/api/realtime-stimulus/log', { params })
+export const fetchStimulusLog = (params = {}) =>
+  unwrap(realtimeStimulusApi.realtimestimulusLog(params.projectId, params.limit))
 
 /** 刺激/护栏命中统计 */
-export const fetchStimulusStats = (projectId) => http.get('/api/realtime-stimulus/stats', { params: { projectId } })
+export const fetchStimulusStats = (projectId) => unwrap(realtimeStimulusApi.realtimestimulusStats(projectId))
 
 /** 决策模型 判定层状态（逐场景开关） */
-export const fetchDecisionStatus = () => http.get('/api/debug/decision/gate/status')
+export const fetchDecisionStatus = () => unwrap(decisionApi.decisionStatus())
 
 /** 决策模型 判定统计（分布/top1Prob/熵/采纳） */
-export const fetchDecisionGateStats = (max = 50) => http.get('/api/debug/decision/gate/stats', { params: { max } })
+export const fetchDecisionGateStats = (max = 50) => unwrap(decisionApi.decisionStats(max))
 
 /** 认知 LOD + 微决策（N5） */
-export const fetchN5Cognition = () => http.get('/api/debug/growth/n5')
+export const fetchN5Cognition = () => unwrap(growthDebugApi.growthdebugN5())
 
 /** 成长模块概览 */
-export const fetchGrowthOverview = () => http.get('/api/debug/growth/overview')
+export const fetchGrowthOverview = () => unwrap(growthDebugApi.growthdebugOverview())
 
 /** 记忆健康度 */
 export const fetchMemoryHealth = (projectId, characterRef) =>
-  http.get(`/api/worlds/${projectId}/memory-health`, { params: { characterRef } })
+  unwrap(memoryApi.memoryMemoryHealth(projectId, characterRef))
 
 /** 记忆注入预览 */
 export const fetchInjectionPreview = (projectId, params = {}) =>
-  http.get(`/api/worlds/${projectId}/memory-injection/preview`, { params })
+  unwrap(memoryApi.memoryInjectionPreview(projectId, params.characterRef, params.scenario, params.query))
 
 /** 记忆注入路由预览 */
 export const fetchInjectRoute = (projectId, params = {}) =>
-  http.get(`/api/worlds/${projectId}/memories/inject-route`, { params })
+  unwrap(
+    memoryApi.memoryInjectRoutePreview(projectId, params.characterRef, params.scenario, params.query, params.urgency)
+  )
 
 /** 项目记忆概览 */
-export const fetchWorldMemoryOverview = (projectId) => http.get(`/api/worlds/${projectId}/world-memory/overview`)
+export const fetchWorldMemoryOverview = (projectId) => unwrap(worldMemoryApi.worldmemoryOverview(projectId))
 
 /** 项目记忆编年史 */
+// 契约只声明 fromDay/toDay/entityKey/importance/page/size；旧调用点传的 limit 后端从未消费
 export const fetchChronicle = (projectId, params = {}) =>
-  http.get(`/api/worlds/${projectId}/world-memory/chronicle`, { params })
+  unwrap(
+    worldMemoryApi.worldmemoryChronicle(
+      projectId,
+      params.fromDay,
+      params.toDay,
+      params.entityKey,
+      params.importance,
+      params.page,
+      params.size
+    )
+  )
 
 /** 项目记忆实体状态 */
+// 同上：旧调用点传的 limit 不在契约内，后端也未消费
 export const fetchWorldEntities = (projectId, params = {}) =>
-  http.get(`/api/worlds/${projectId}/world-memory/entities`, { params })
+  unwrap(worldMemoryApi.worldmemoryEntities(projectId, params.type, params.asOfGameDay, params.page, params.size))
 
 /** 决策协调 · 前置推演 */
-export const fetchForesight = (projectId) => http.get(`/api/worlds/${projectId}/decision/foresight`)
+export const fetchForesight = (projectId) =>
+  unwrap(decisionCoordinationApi.decisioncoordinationForesightList(projectId))
 
 /** 决策协调 · 冲突 */
-export const fetchDecisionConflicts = (projectId) => http.get(`/api/worlds/${projectId}/decision/conflicts`)
+export const fetchDecisionConflicts = (projectId) =>
+  unwrap(decisionCoordinationApi.decisioncoordinationConflictList(projectId))
 
 /** 决策协调 · 资源占用 */
-export const fetchDecisionOccupancy = (projectId) => http.get(`/api/worlds/${projectId}/decision/occupancy`)
+export const fetchDecisionOccupancy = (projectId) =>
+  unwrap(decisionCoordinationApi.decisioncoordinationOccupancyList(projectId))
 
 /** 世界引擎状态（tick/预算/重试） */
-export const fetchWorldEngine = (projectId) => http.get(`/api/worlds/${projectId}/world-engine`)
+export const fetchWorldEngine = (projectId) => unwrap(worldEngineApi.worldengineGet(projectId))
 
 /** 世界引擎决策统计 */
-export const fetchDecisionStats = (projectId) => http.get(`/api/worlds/${projectId}/world-engine/decision-stats`)
+export const fetchDecisionStats = (projectId) => unwrap(worldEngineDecisionApi.worldenginedecisionDecisionStats(projectId))
 
 /** 行为评估批跑列表 */
-export const fetchEvalRuns = (projectId) => http.get(`/api/worlds/${projectId}/test/eval-runs`)
+export const fetchEvalRuns = (projectId) => unwrap(testApi.testListEvalRuns(projectId))
 
 /** 评估批跑详情 */
-export const fetchEvalRunDetail = (projectId, evalRunId) =>
-  http.get(`/api/worlds/${projectId}/test/eval-runs/${evalRunId}`)
+export const fetchEvalRunDetail = (projectId, evalRunId) => unwrap(testApi.testEvalRunDetail(projectId, evalRunId))
 
 /** 测试会话列表 */
-export const fetchTestRuns = (projectId) => http.get(`/api/worlds/${projectId}/test/runs`)
+export const fetchTestRuns = (projectId) => unwrap(testApi.testListRuns(projectId))
 
 /** Unity 对接状态 */
-export const fetchUnityStatus = (projectId) => http.get(`/api/worlds/${projectId}/unity/status`)
+export const fetchUnityStatus = (projectId) => unwrap(unityBridgeApi.unitybridgeStatus(projectId))
 
 /** NPC 状态调参 · 全量可调参数（既有注册表） */
-export const fetchNpcStateConfig = () => http.get('/api/npc-state-config')
+export const fetchNpcStateConfig = () => unwrap(npcStateTuningApi.npcstatetuningEffective())
 
 /** NPC 状态调参 · 保存单键 */
-export const saveNpcStateConfig = (key, value) =>
-  http.put(`/api/npc-state-config/${encodeURIComponent(key)}`, { value })
+export const saveNpcStateConfig = (key, value) => unwrap(npcStateTuningApi.npcstatetuningSave(key, { value }))
 
 /** NPC 状态调参 · 单键重置 */
-export const resetNpcStateConfig = (key) => http.delete(`/api/npc-state-config/${encodeURIComponent(key)}`)
+export const resetNpcStateConfig = (key) => unwrap(npcStateTuningApi.npcstatetuningReset(key))
 
 /* ==================== 4. SSE 地址（页面自行用 EventSource 订阅） ==================== */
 
 /** 实时日志流（补发最近 500 条 + 实时） */
+// 例外：SSE 通道（EventSource 自建 URL，无 axios 解包），保留手写传输，仅把前缀切到 /api/v1
 export const debugLogStreamUrl = (params = {}) => {
   const q = new URLSearchParams()
   if (params.level) q.set('level', params.level)
   if (params.keyword) q.set('keyword', params.keyword)
   const s = q.toString()
-  return `/api/debug/logs/stream${s ? `?${s}` : ''}`
+  return `/api/v1/debug/logs/stream${s ? `?${s}` : ''}`
 }
 
 /** 调试事件流（行动事件 + 世界事件） */
-export const debugEventStreamUrl = () => '/api/debug/events/stream'
+// 例外：SSE 通道（同上）
+export const debugEventStreamUrl = () => '/api/v1/debug/events/stream'
 
 /** 世界事件流（按世界） */
-export const worldEventStreamUrl = (projectId) => `/api/worlds/${projectId}/world-events/stream`
+// 例外：SSE 通道（同上）
+export const worldEventStreamUrl = (projectId) => `/api/v1/worlds/${projectId}/world-events/stream`

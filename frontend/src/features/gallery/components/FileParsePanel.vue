@@ -31,7 +31,9 @@
       </template>
     </PageHeader>
     <div v-else class="fp-action-bar tech-card">
-      <div class="fp-action-tip">上传世界观 txt / md 文件（可多选），AI 自动分段、扩写并建库；解析完成后进入下一步改世界观。</div>
+      <div class="fp-action-tip">
+        上传世界观 txt / md 文件（可多选），AI 自动分段、扩写并建库；解析完成后进入下一步改世界观。
+      </div>
       <div class="fp-action-ops">
         <el-button type="primary" plain :disabled="parsing" @click="fileInputRef?.click()">
           <el-icon><HIcon name="UploadFilled" /></el-icon>&nbsp;选择文件
@@ -46,14 +48,22 @@
     <div class="expand-bar tech-card">
       <el-switch v-model="autoExpand" size="small" />
       <span class="expand-label">自动 AI 扩写不足 1500 字的分段</span>
-      <span class="expand-tip">{{ autoExpand ? '开启：分段后不足 1500 字将调用 AI 扩写（更耗时）' : '关闭（默认）：分段后原样入库，不足 1500 字的分段保留原文' }}</span>
+      <span class="expand-tip">{{
+        autoExpand
+          ? '开启：分段后不足 1500 字将调用 AI 扩写（更耗时）'
+          : '关闭（默认）：分段后原样入库，不足 1500 字的分段保留原文'
+      }}</span>
     </div>
 
     <!-- AI API 缺失预警 -->
     <div v-if="apiReady === false" class="api-warn">
-      <el-alert type="warning" :closable="false" show-icon
+      <el-alert
+        type="warning"
+        :closable="false"
+        show-icon
         title="尚未配置 AI API — 解析文件需要调用 AI 能力"
-        description="请先添加并启用「主 AI 对话」用途的用户级 API（如 DeepSeek），配置完成后返回本页即可继续解析；也可改用「手动添加」手动创建项目。">
+        description="请先添加并启用「主 AI 对话」用途的用户级 API（如 DeepSeek），配置完成后返回本页即可继续解析；也可改用「手动添加」手动创建项目。"
+      >
         <template #default>
           <div class="api-warn-ops">
             <el-button size="small" type="primary" @click="goConfigApi">立即去配置 API</el-button>
@@ -64,7 +74,14 @@
     </div>
 
     <!-- 隐藏的文件选择框 -->
-    <input ref="fileInputRef" type="file" multiple accept=".txt,.md,.markdown" style="display: none" @change="onFileSelected" />
+    <input
+      ref="fileInputRef"
+      type="file"
+      multiple
+      accept=".txt,.md,.markdown"
+      style="display: none"
+      @change="onFileSelected"
+    />
 
     <!-- 已选文件信息：文件名 / 格式 / 大小 -->
     <div v-if="files.length" class="file-info-card tech-card">
@@ -74,7 +91,9 @@
         <span class="file-name" :title="f.name">{{ f.name }}</span>
         <el-tag size="small" effect="plain">{{ fileExt(f.name) }}</el-tag>
         <span class="file-size">{{ fileSize(f.size) }}</span>
-        <el-button class="file-remove" size="small" text type="danger" @click="removeFile(i)"><el-icon><HIcon name="Delete" /></el-icon></el-button>
+        <el-button class="file-remove" size="small" text type="danger" @click="removeFile(i)"
+          ><el-icon><HIcon name="Delete" /></el-icon
+        ></el-button>
       </div>
     </div>
 
@@ -101,7 +120,7 @@ import PageHeader from '@/shared/layout/PageHeader.vue'
 const router = useRouter()
 
 const fileInputRef = ref(null)
-const files = ref([])      // 已选原始 File 对象
+const files = ref([]) // 已选原始 File 对象
 const parsing = ref(false)
 const consoleRef = ref(null)
 const autoExpand = ref(false) // 是否自动 AI 扩写不足 1500 字的分段（默认关闭，由用户决定）
@@ -114,7 +133,7 @@ const apiChecking = ref(false)
 function isChatCapableApi(a) {
   if (!a) return false
   if (Array.isArray(a.models)) {
-    return a.models.some(m => (m.role || 'text') === 'text' && m.enabled !== 0)
+    return a.models.some((m) => (m.role || 'text') === 'text' && m.enabled !== 0)
   }
   const p = a.purpose
   if (!p) return a.embeddingEnabled !== 1
@@ -127,12 +146,17 @@ async function checkApiReady() {
   try {
     const apis = await fetchModelApis()
     apiReady.value = (apis || []).some(isChatCapableApi)
-  } catch (_) { apiReady.value = false }
-  finally { apiChecking.value = false }
+  } catch (_) {
+    apiReady.value = false
+  } finally {
+    apiChecking.value = false
+  }
 }
 
 /** 打开全局设置弹窗并定位到「API 配置」Tab（父级通过事件注入） */
-function goConfigApi() { emit('open-settings', 'apis') }
+function goConfigApi() {
+  emit('open-settings', 'apis')
+}
 
 /** 文件选择回调：记录原始 File 对象（清空 input 支持重复选择） */
 function onFileSelected(e) {
@@ -161,14 +185,22 @@ function fileSize(bytes) {
 
 /** 解析失败错误处理：命中「未配置 API」时引导去配置 */
 function handleApiError(e, fallback) {
-  const msg = (e && e.message) ? e.message : fallback
+  const msg = e && e.message ? e.message : fallback
   if (/未配置|没有可用的|请先.*API/.test(msg)) {
     apiReady.value = false
-    ElMessageBox.confirm(`${msg}\n\n是否现在去「设置 → API 配置」添加用户级 API？配置后可返回本页继续。`, '需要配置 AI API', {
-      confirmButtonText: '去配置 API',
-      cancelButtonText: '稍后再说',
-      type: 'warning'
-    }).then(() => goConfigApi()).catch(() => { /* 用户取消 */ })
+    ElMessageBox.confirm(
+      `${msg}\n\n是否现在去「设置 → API 配置」添加用户级 API？配置后可返回本页继续。`,
+      '需要配置 AI API',
+      {
+        confirmButtonText: '去配置 API',
+        cancelButtonText: '稍后再说',
+        type: 'warning'
+      }
+    )
+      .then(() => goConfigApi())
+      .catch(() => {
+        /* 用户取消 */
+      })
   } else {
     ElMessage.error(msg)
   }
@@ -180,15 +212,26 @@ async function doParse() {
   parsing.value = true
   consoleRef.value?.clear()
   consoleRef.value?.setRunning(true)
-  consoleRef.value?.push({ level: 'info', time: now(), message: `[文件解析] 任务开始：文件 ${files.value.length} 个（${files.value.map(f => f.name).join('、')}），自动扩写=${autoExpand.value ? '开启' : '关闭（默认）'}` })
+  consoleRef.value?.push({
+    level: 'info',
+    time: now(),
+    message: `[文件解析] 任务开始：文件 ${files.value.length} 个（${files.value.map((f) => f.name).join('、')}），自动扩写=${autoExpand.value ? '开启' : '关闭（默认）'}`
+  })
   try {
     const result = await parseWorkflowStream(files.value, autoExpand.value, {
-      onLog: (log) => consoleRef.value?.push({ level: log.level || 'info', time: log.time || now(), message: log.message }),
-      onStage: () => { /* 阶段由日志体现；进度条用于初始化页 */ }
+      onLog: (log) =>
+        consoleRef.value?.push({ level: log.level || 'info', time: log.time || now(), message: log.message }),
+      onStage: () => {
+        /* 阶段由日志体现；进度条用于初始化页 */
+      }
     })
     consoleRef.value?.setRunning(false)
     if (!result) throw new Error('解析未返回结果')
-    consoleRef.value?.push({ level: 'success', time: now(), message: `[文件解析] 完成：项目「${result.projectName}」已创建（世界观=${result.worldName}，角色 ${result.characterCount} 位，知识文档 ${result.knowledgeDocCount} 条）` })
+    consoleRef.value?.push({
+      level: 'success',
+      time: now(),
+      message: `[文件解析] 完成：项目「${result.projectName}」已创建（世界观=${result.worldName}，角色 ${result.characterCount} 位，知识文档 ${result.knowledgeDocCount} 条）`
+    })
     ElMessage.success(`项目「${result.projectName}」解析完成`)
     if (props.embedded) {
       // 嵌入向导：把新建好的项目交回父级，由向导继续「改世界观 → 初始化」
@@ -216,14 +259,16 @@ function askInit(projectId, projectName) {
       distinguishCancelAndClose: true,
       type: 'info'
     }
-  ).then(() => {
-    router.replace(`/world/${projectId}/init`)
-  }).catch((action) => {
-    if (action === 'cancel') {
-      router.replace(`/world/${projectId}/sandbox`)
-    }
-    // close（点 X）留在本页
-  })
+  )
+    .then(() => {
+      router.replace(`/world/${projectId}/init`)
+    })
+    .catch((action) => {
+      if (action === 'cancel') {
+        router.replace(`/world/${projectId}/sandbox`)
+      }
+      // close（点 X）留在本页
+    })
 }
 
 /** 当前时间 HH:mm:ss */
@@ -241,18 +286,52 @@ const props = defineProps({
   embedded: { type: Boolean, default: false }
 })
 onMounted(checkApiReady)
-watch(() => files.value.length, () => { if (apiReady.value === null) checkApiReady() })
+watch(
+  () => files.value.length,
+  () => {
+    if (apiReady.value === null) checkApiReady()
+  }
+)
 </script>
 
 <style scoped>
 /* V2.0 批次二：1100 硬编码 → 全站栅格令牌 */
-.file-parse-panel { width: 100%; max-width: var(--page-w-content, 1200px); margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+.file-parse-panel {
+  width: 100%;
+  max-width: var(--page-w-content, 1200px);
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  height: 100%;
+  min-height: 0;
+}
 /* 嵌入向导：宽度交给向导，自身不再抢 max-width */
-.file-parse-panel.is-embedded { max-width: none; margin: 0; }
+.file-parse-panel.is-embedded {
+  max-width: none;
+  margin: 0;
+}
 /* 嵌入模式的操作条（页头由向导提供） */
-.fp-action-bar { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 12px 18px; flex-wrap: wrap; }
-.fp-action-tip { font-size: 0.8rem; color: var(--text-secondary); line-height: 1.6; flex: 1; min-width: 240px; }
-.fp-action-ops { display: flex; gap: 8px; flex-shrink: 0; }
+.fp-action-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 12px 18px;
+  flex-wrap: wrap;
+}
+.fp-action-tip {
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+  line-height: 1.6;
+  flex: 1;
+  min-width: 240px;
+}
+.fp-action-ops {
+  display: flex;
+  gap: 8px;
+  flex-shrink: 0;
+}
 /* 没选文件时「开始解析」是 disabled 态，主题白字压浅绿几乎看不清，统一成可读的灰底深字 */
 .fp-action-ops :deep(.el-button.is-disabled) {
   color: #7b8794 !important;
@@ -261,20 +340,72 @@ watch(() => files.value.length, () => { if (apiReady.value === null) checkApiRea
 }
 /* 页头（size="sm"）样式由全局类提供 */
 /* 扩写开关条 */
-.expand-bar { display: flex; align-items: center; gap: 10px; padding: 12px 18px; }
-.expand-label { font-size: 0.85rem; color: var(--text-primary); font-weight: 600; }
-.expand-tip { font-size: 0.75rem; color: var(--text-secondary); }
-.api-warn { }
-.api-warn-ops { margin-top: 10px; display: flex; gap: 8px; }
+.expand-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 18px;
+}
+.expand-label {
+  font-size: 0.85rem;
+  color: var(--text-primary);
+  font-weight: 600;
+}
+.expand-tip {
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+}
+.api-warn {
+}
+.api-warn-ops {
+  margin-top: 10px;
+  display: flex;
+  gap: 8px;
+}
 /* 已选文件信息卡 */
-.file-info-card { padding: 14px 18px; }
-.file-info-title { font-weight: 600; color: var(--text-primary); margin-bottom: 10px; font-size: 0.9rem; }
-.file-info-row { display: flex; align-items: center; gap: 10px; padding: 7px 6px; border-bottom: 1px solid var(--border-light); }
-.file-info-row:last-child { border-bottom: none; }
-.file-icon { color: var(--text-secondary); }
-.file-name { font-size: 0.85rem; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
-.file-size { font-size: 0.75rem; color: var(--text-secondary); flex-shrink: 0; }
-.file-remove { flex-shrink: 0; }
-/* 控制台日志区（固定高度，撑满剩余空间） */
-.console-wrap { height: 460px; }
+.file-info-card {
+  padding: 14px 18px;
+}
+.file-info-title {
+  font-weight: 600;
+  color: var(--text-primary);
+  margin-bottom: 10px;
+  font-size: 0.9rem;
+}
+.file-info-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 6px;
+  border-bottom: 1px solid var(--border-light);
+}
+.file-info-row:last-child {
+  border-bottom: none;
+}
+.file-icon {
+  color: var(--text-secondary);
+}
+.file-name {
+  font-size: 0.85rem;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+  min-width: 0;
+}
+.file-size {
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+  flex-shrink: 0;
+}
+.file-remove {
+  flex-shrink: 0;
+}
+/* 控制台日志区：基准 460px，卡片撑高时吃掉剩余高度 */
+.console-wrap {
+  height: 460px;
+  flex: 1 1 auto;
+  min-height: 240px;
+}
 </style>

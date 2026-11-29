@@ -14,7 +14,7 @@
 <template>
   <div :class="['dlg-msg', msg.role]" :data-key="msg._key">
     <!-- 角色头像（说话人身份一眼可辨；玩家消息不加头像，靠右对齐 + 主色气泡区分） -->
-    <el-avatar v-if="isNpc" class="dlg-avatar" :size="28">{{ initial }}</el-avatar>
+    <el-avatar v-if="isNpc" class="dlg-avatar" :size="28" :style="avatarStyle">{{ initial }}</el-avatar>
 
     <div class="dlg-col">
       <!-- 说话人 + 标记（移到气泡外：与主流 IM 一致，气泡内只留正文） -->
@@ -33,7 +33,11 @@
             <el-button size="small" type="primary" :disabled="!draft.trim()" @click="saveEdit">保存</el-button>
           </div>
         </div>
-        <div v-else-if="isNpc" class="markdown-body" v-html="renderMarkdown(msg.content || '')"></div>
+        <template v-else-if="isNpc">
+          <!-- 动作旁白单独一行弱化（V1.3 视觉：整段动作混在台词里读起来像小说） -->
+          <div v-if="actionPart" class="dlg-action">{{ actionPart }}</div>
+          <div class="markdown-body" v-html="renderMarkdown(bodyPart)"></div>
+        </template>
         <span v-else class="dlg-user-text">{{ msg.content }}</span>
 
         <!-- 打字机光标 -->
@@ -117,6 +121,34 @@ const initial = computed(() => (props.msg.characterName || '角色').charAt(0))
 /** 备选回复队列（metaJson.swipes，视图已归一化到 msg.swipes） */
 const swipes = computed(() => (props.msg && Array.isArray(props.msg.swipes)) ? props.msg.swipes : [])
 
+/**
+ * 角色头像配色（V1.3 视觉）：按角色名散列出色相，同一角色恒定同色、不同角色一眼可分。
+ * 群聊里四个头像全是同一个主色时，很难快速分辨谁在说话。
+ */
+const avatarStyle = computed(() => {
+  const key = props.msg.characterRef || props.msg.characterName || 'npc'
+  let h = 0
+  for (let i = 0; i < key.length; i++) h = (h * 31 + key.charCodeAt(i)) % 360
+  return {
+    background: `hsl(${h} 42% 90%)`,
+    color: `hsl(${h} 45% 32%)`
+  }
+})
+
+/** 段首动作旁白（「（放下茶碗）…」）：单独一行弱化显示，不混进台词 */
+const actionPart = computed(() => {
+  const text = (props.msg.content || '').trim()
+  const m = /^[（(]([^）)]{1,40})[）)]/.exec(text)
+  return m ? `（${m[1]}）` : ''
+})
+
+/** 台词正文（去掉段首动作旁白） */
+const bodyPart = computed(() => {
+  const text = (props.msg.content || '').trim()
+  if (!actionPart.value) return text
+  return text.slice(actionPart.value.length).trim()
+})
+
 /** 开始编辑（仅玩家消息） */
 function startEdit() {
   draft.value = props.msg.content || ''
@@ -176,6 +208,16 @@ async function copy() {
 }
 .dlg-bubble.group { border-left: 2px solid color-mix(in srgb, var(--state-primary) 45%, transparent); }
 .dlg-bubble.is-streaming { box-shadow: 0 0 0 1px color-mix(in srgb, var(--state-primary) 30%, transparent); }
+
+/* 动作旁白：弱化、斜体、与台词留一点距离（V1.3 视觉） */
+.dlg-action {
+  font-size: 0.76rem;
+  color: var(--text-secondary);
+  opacity: .85;
+  font-style: italic;
+  margin-bottom: 4px;
+  line-height: 1.5;
+}
 
 .dlg-msg-head { display: flex; align-items: center; gap: 6px; margin: 0 0 4px 2px; }
 .dlg-name { font-weight: 600; color: var(--accent-text, var(--text-primary)); font-size: 0.78rem; }

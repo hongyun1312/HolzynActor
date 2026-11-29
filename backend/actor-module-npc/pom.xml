@@ -1,0 +1,112 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.holzyn</groupId>
+        <artifactId>holzyn-actor-parent</artifactId>
+        <version>1.1.4-beta.1</version>
+    </parent>
+
+    <artifactId>actor-module-npc</artifactId>
+    <name>actor-module-npc</name>
+    <description>角色插件：档案、状态、关系、目标、生理、人群、战斗</description>
+
+    <!--
+      依赖铁律（设计文档 §4.3）：插件只允许依赖 actor-shared（+ 技术支撑 actor-support）。
+        · 不依赖 actor-runtime / actor-infra-ai（AI 只能走 shared.port.AiGateway）；
+        · 不依赖 actor-legacy（反向禁止：legacy 允许依赖插件，插件看不见 legacy）；
+        · 不依赖任何 actor-module-*（跨域事实一律走 shared.port）。
+
+      整域迁移：65 个主源码一次性迁入，分四组——
+        npc/{action,goal,physio,player,profile,relation,state} 35 个、
+        character 15 / crowd 12 / combat 3。
+      为什么能一次搬走：入边 8 条已在第 146–150 次全部归零（`grep` 对四个包在 legacy 主源码里
+      零命中，唯一残留是 MarketService 的一行 Javadoc 注释——不进字节码）。
+      出边只剩 `npc -> dialogue` 一条（读 ActorConversationMember 判「是否在对话中」），
+      该处的契约化随 B9 dialogue 批一起做，故本批 POM 不引任何 actor-module-*。
+
+      21 个单测随源迁入（physio 1 / player 1 / state 8 / character 5 / crowd 3 / combat 1），
+      迁入而非复制：legacy 侧一个字都不留，否则「同一套件跑两遍」会把失败数翻倍。
+    -->
+
+    <dependencies>
+        <dependency>
+            <groupId>com.holzyn</groupId>
+            <artifactId>actor-shared</artifactId>
+        </dependency>
+
+        <!--
+          技术支撑（星型拓扑允许的第二条边）：JsonColumnConverter（JPA JSON 列转换）与
+          AfterCommit（提交后执行）住在这里，并被 legacy 的 growth/knowledge 实体共用——
+          放进本构件会让那两处反过来依赖 npc，正好把刚清掉的两条入边重新造出来。
+          SseLifecycle 也被 CrowdController 用到（居民批量生成的进度流）。
+        -->
+        <dependency>
+            <groupId>com.holzyn</groupId>
+            <artifactId>actor-support</artifactId>
+        </dependency>
+
+        <!--
+          §8.1.4 单一写入口的物理底座：角色/状态/关系/目标/日志六张表的实体与仓储在本构件，
+          要自己持有映射就必须自己引 JPA（与 actor-module-memory / actor-module-map 同口径）。
+        -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-data-jpa</artifactId>
+        </dependency>
+
+        <!-- 6 个 Controller（NpcState / NpcStateTuning / Character / OrdinaryNpc / Crowd / Combat） -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-webmvc</artifactId>
+        </dependency>
+
+        <!-- @Service / @Configuration / @ConfigurationProperties -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-autoconfigure</artifactId>
+        </dependency>
+
+        <!-- 入参校验（NpcStateTuningController 的 @Min/@Max 与 DTO 上的 @NotBlank） -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-validation</artifactId>
+        </dependency>
+
+        <!-- 状态列的 JSON 编解码（persona_json / physio_json / action_json） -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-json</artifactId>
+        </dependency>
+
+        <!-- 领域服务里的 @Transactional（短事务：只包写，不包 AI） -->
+        <dependency>
+            <groupId>org.springframework</groupId>
+            <artifactId>spring-tx</artifactId>
+        </dependency>
+
+        <dependency>
+            <groupId>org.slf4j</groupId>
+            <artifactId>slf4j-api</artifactId>
+        </dependency>
+
+        <dependency>
+            <groupId>org.projectlombok</groupId>
+            <artifactId>lombok</artifactId>
+        </dependency>
+
+        <!-- 测试：与 actor-module-map 同口径（单元测试不加载 Spring 上下文） -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-webmvc-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.mockito</groupId>
+            <artifactId>mockito-core</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+</project>

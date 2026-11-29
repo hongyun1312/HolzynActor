@@ -17,29 +17,29 @@
  */
 
 //
-// 物品与装备（对接物品面板）
+// 物品与装备（M×I 对接 · M6 物品面板）
 //
 // 全部只读；唯一带副作用的是 provision（幂等补发开局供给，运维用）。
-// 后端：domain/item/controller/ItemController。
+// 后端：domain/item/controller/ItemController。R6-A3：换成生成客户端。
 //
-import http from './http'
+import { configuration, unwrap } from './client'
+import { ItemApi } from './generated/api/item-api'
+
+const itemApi = new ItemApi(configuration)
 
 // 有物品的持有者清单（人/货架；左栏选择器）
-export const fetchItemHolders = (projectId) =>
-  http.get(`/api/worlds/${projectId}/items/holders`)
+export const fetchItemHolders = (projectId) => unwrap(itemApi.itemHolders(projectId))
 
 // 某持有者的背包 + 装备（holder=npc:1 / loc:65）
-export const fetchItemHolder = (projectId, holder) =>
-  http.get(`/api/worlds/${projectId}/items`, { params: { holder } })
+export const fetchItemHolder = (projectId, holder) => unwrap(itemApi.itemHolder(projectId, holder))
 
 // 本项目可见的物品定义（本项目 + 全局）
-export const fetchItemDefs = (projectId) =>
-  http.get(`/api/worlds/${projectId}/items/defs`)
+export const fetchItemDefs = (projectId) => unwrap(itemApi.itemDefs(projectId))
 
 // 最近物品流水（holder 可空=全世界；limit≤200）
+// params 原样透传（契约只声明了 holder/limit，其余筛选键由后端解释），保持改造前行为。
 export const fetchItemLedger = (projectId, params) =>
-  http.get(`/api/worlds/${projectId}/items/ledger`, { params })
+  unwrap(itemApi.itemLedger(projectId, undefined, undefined, { params }))
 
 // 幂等补发开局供给（正常由「打开世界」自动触发）
-export const provisionItems = (projectId) =>
-  http.post(`/api/worlds/${projectId}/items/provision`)
+export const provisionItems = (projectId) => unwrap(itemApi.itemProvision(projectId))

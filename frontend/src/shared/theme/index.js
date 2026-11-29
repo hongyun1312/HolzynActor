@@ -63,11 +63,40 @@ export const GENRE_THEMES = {
 }
 export const DEFAULT_ACCENT = '#4176e6'
 
-/** 读取持久化主题 */
+/**
+ * 界面背景三选一（互斥，全站同一时刻只渲染一层）。
+ *
+ * <p>顺序即设置页按钮顺序：纯色 → 云间列车 → 网格方块。
+ * `solid` 不渲染任何背景层；`cloud` 走 WebGL 云间列车；`grid` 走 10px 网格方块。</p>
+ */
+export const BACKGROUND_MODES = ['solid', 'cloud', 'grid']
+
+/** 默认界面背景：保留现状（老用户与升级前观感一致） */
+export const DEFAULT_BACKGROUND = 'cloud'
+
+/**
+ * 读取持久化主题（含旧版「云间列车开关」→「界面背景三选一」迁移）。
+ *
+ * <p>旧数据只有 `cloudTrain.enabled`（布尔），没有 `background`；升级时按它推导：
+ * 曾关闭云间列车的用户 → 纯色（不因升级被强行塞回动画），其余 → 云间列车（观感不变）。
+ * 迁移只在读到旧数据时发生，下一次写回即固化，`enabled` 不再进入状态。</p>
+ */
 function load() {
   try {
     const raw = localStorage.getItem(THEME_KEY)
-    if (raw) return { ...defaults(), ...JSON.parse(raw) }
+    if (raw) {
+      const parsed = JSON.parse(raw) || {}
+      const merged = { ...defaults(), ...parsed }
+      // 判定必须看**持久化数据本身**：defaults() 已经填了合法的 'cloud'，
+      // 若拿 merged.background 判断，旧数据（没有该字段）会被误判成"已经是新格式"而跳过迁移。
+      if (!BACKGROUND_MODES.includes(parsed.background)) {
+        merged.background = parsed.cloudTrain?.enabled === false ? 'solid' : DEFAULT_BACKGROUND
+      }
+      // 分辨率归一：旧数据可能只有 enabled 没有 resolution，或值越界
+      const r = Number(merged.cloudTrain?.resolution)
+      merged.cloudTrain = { resolution: Number.isFinite(r) ? Math.min(1, Math.max(0.25, r)) : 0.25 }
+      return merged
+    }
   } catch (_) { /* 忽略损坏数据 */ }
   return defaults()
 }
@@ -79,9 +108,10 @@ function defaults() {
     accent: DEFAULT_ACCENT,  // 用户默认主色
     genreFollow: true,       // 是否跟随世界题材换肤
     overrides: {},           // { [projectId]: hex } 项目级主色覆盖
-    // 云间列车液态玻璃背景偏好（全站常驻背景）
+    // 界面背景（三选一，互斥）：solid=纯色 / cloud=云间列车 / grid=网格方块
+    background: DEFAULT_BACKGROUND,
+    // 云间列车渲染参数（仅 background='cloud' 时生效；solid/grid 下不渲染该层）
     cloudTrain: {
-      enabled: true,         // 是否渲染云间列车动态背景（关闭后为纯色背景，玻璃材质保留）
       resolution: 0.25       // 渲染分辨率（0.25~1；默认取最低档，对新用户/低端 GPU 更友好，可在设置页调高）
     }
   }
@@ -158,9 +188,14 @@ export function useTheme() {
     theme.value.overrides = next
   }
 
-  /** 开关云间列车动态背景（关闭后玻璃材质保留，背景为纯色） */
-  function setCloudTrainEnabled(v) {
-    theme.value.cloudTrain = { ...(theme.value.cloudTrain || {}), enabled: !!v }
+  /**
+   * 设置界面背景（三选一，互斥）。
+   *
+   * <p>非法值回落到默认背景而不是静默保留旧值——否则 localStorage 被手改坏后，
+   * 界面会停在一个"谁都没选"的状态（既无云间列车也无网格）。</p>
+   */
+  function setBackground(mode) {
+    theme.value.background = BACKGROUND_MODES.includes(mode) ? mode : DEFAULT_BACKGROUND
   }
 
   /** 设置云间列车渲染分辨率（0.25~1；调低更省性能） */
@@ -193,7 +228,7 @@ export function useTheme() {
   return {
     theme, effectiveAccent, setMode, toggleMode, setAccent,
     setGenreFollow, setProjectOverride, removeProjectOverride,
-    setCloudTrainEnabled, setCloudTrainResolution,
+    setBackground, setCloudTrainResolution,
     setProjectContext, clearProjectContext, mount
   }
 }

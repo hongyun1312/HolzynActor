@@ -1,0 +1,1237 @@
+{
+  "tables": [
+    {
+      "oldTable": "actor_ai_call_log",
+      "newTable": "ops.ai_call_log",
+      "columns": [
+        {
+          "from": "attempt",
+          "to": "attempt",
+          "boolean": false
+        },
+        {
+          "from": "cache_hit",
+          "to": "cache_hit",
+          "boolean": true
+        },
+        {
+          "from": "cache_miss",
+          "to": "cache_miss",
+          "boolean": true
+        },
+        {
+          "from": "duration_ms",
+          "to": "duration_ms",
+          "boolean": false
+        },
+        {
+          "from": "retry_count",
+          "to": "retry_count",
+          "boolean": false
+        },
+        {
+          "from": "token_in",
+          "to": "token_in",
+          "boolean": false
+        },
+        {
+          "from": "token_out",
+          "to": "token_out",
+          "boolean": false
+        },
+        {
+          "from": "character_id",
+          "to": "character_id",
+          "boolean": false
+        },
+        {
+          "from": "created_at",
+          "to": "created_at",
+          "boolean": false
+        },
+        {
+          "from": "id",
+          "to": "id",
+          "boolean": false
+        },
+        {
+          "from": "project_id",
+          "to": "project_id",
+          "boolean": false
+        },
+        {
+          "from": "provider_id",
+          "to": "provider_id",
+          "boolean": false
+        },
+        {
+          "from": "status",
+          "to": "status",
+          "boolean": false
+        },
+        {
+          "from": "step_type",
+          "to": "step_type",
+          "boolean": false
+        },
+        {
+          "from": "scene",
+          "to": "scene",
+          "boolean": false
+        },
+        {
+          "from": "trace_id",
+          "to": "trace_id",
+          "boolean": false
+        },
+        {
+          "from": "model",
+          "to": "model",
+          "boolean": false
+        },
+        {
+          "from": "content",
+          "to": "content",
+          "boolean": false
+        },
+        {
+          "from": "detail_json",
+          "to": "detail_json",
+          "boolean": false
+        },
+        {
+          "from": "error_message",
+          "to": "error_message",
+          "boolean": false
+        },
+        {
+          "from": "response",
+          "to": "response",
+          "boolean": false
+        },
+        {
+          "from": "system_prompt",
+          "to": "system_prompt",
+          "boolean": false
+        },
+        {
+          "from": "user_prompt",
+          "to": "user_prompt",
+          "boolean": false
+        },
+        {
+          "from": "game_second",
+          "to": "game_second",
+          "boolean": false
+        }
+      ]
+    },
+    {
+      "oldTable": "actor_dev_audit",
+      "newTable": "ops.dev_audit",
+      "columns": [
+        {
+          "from": "id",
+          "to": "id",
+          "boolean": false
+        },
+        {
+          "from": "action",
+          "to": "action",
+          "boolean": false
+        },
+        {
+          "from": "target",
+          "to": "target",
+          "boolean": false
+        },
+        {
+          "from": "old_value",
+          "to": "old_value",
+          "boolean": false
+        },
+        {
+          "from": "new_value",
+          "to": "new_value",
+          "boolean": false
+        },
+        {
+          "from": "effect",
+          "to": "effect",
+          "boolean": false
+        },
+        {
+          "from": "operator_name",
+          "to": "operator_name",
+          "boolean": false
+        },
+        {
+          "from": "page",
+          "to": "page",
+          "boolean": false
+        },
+        {
+          "from": "note",
+          "to": "note",
+          "boolean": false
+        },
+        {
+          "from": "created_at",
+          "to": "created_at",
+          "boolean": false
+        }
+      ]
+    },
+    {
+      "oldTable": "actor_dev_param",
+      "newTable": "ops.dev_param",
+      "columns": [
+        {
+          "from": "id",
+          "to": "id",
+          "boolean": false
+        },
+        {
+          "from": "param_key",
+          "to": "param_key",
+          "boolean": false
+        },
+        {
+          "from": "param_value",
+          "to": "param_value",
+          "boolean": false
+        },
+        {
+          "from": "effect",
+          "to": "effect",
+          "boolean": false
+        },
+        {
+          "from": "updated_by",
+          "to": "updated_by",
+          "boolean": false
+        },
+        {
+          "from": "updated_at",
+          "to": "updated_at",
+          "boolean": false
+        }
+      ]
+    },
+    {
+      "oldTable": "actor_dialogue_config",
+      "newTable": "soc.dialogue_config",
+      "columns": [
+        {
+          "from": "max_replies",
+          "to": "max_replies",
+          "boolean": false
+        },
+        {
+          "from": "id",
+          "to": "id",
+          "boolean": false
+        },
+        {
+          "from": "updated_at",
+          "to": "updated_at",
+          "boolean": false
+        },
+        {
+          "from": "user_id",
+          "to": "user_id",
+          "boolean": false
+        }
+      ]
+    },
+    {
+      "oldTable": "actor_emotion_anchor",
+      "newTable": "act.emotion_anchor",
+      "columns": [
+        {
+          "from": "arousal",
+          "to": "arousal",
+          "boolean": false
+        },
+        {
+          "from": "deleted",
+          "to": "deleted",
+          "boolean": true
+        },
+        {
+          "from": "dominance",
+          "to": "dominance",
+          "boolean": false
+        },
+        {
+          "from": "pleasure",
+          "to": "pleasure",
+          "boolean": false
+        },
+        {
+          "from": "sort_order",
+          "to": "sort_order",
+          "boolean": false
+        },
+        {
+          "from": "created_at",
+          "to": "created_at",
+          "boolean": false
+        },
+        {
+          "from": "id",
+          "to": "id",
+          "boolean": false
+        },
+        {
+          "from": "updated_at",
+          "to": "updated_at",
+          "boolean": false
+        },
+        {
+          "from": "code",
+          "to": "code",
+          "boolean": false
+        },
+        {
+          "from": "name",
+          "to": "name",
+          "boolean": false
+        },
+        {
+          "from": "description",
+          "to": "description",
+          "boolean": false
+        }
+      ]
+    },
+    {
+      "oldTable": "actor_growth_stage_constraint",
+      "newTable": "per.growth_stage_constraint",
+      "columns": [
+        {
+          "from": "sort_order",
+          "to": "sort_order",
+          "boolean": false
+        },
+        {
+          "from": "created_at",
+          "to": "created_at",
+          "boolean": false
+        },
+        {
+          "from": "id",
+          "to": "id",
+          "boolean": false
+        },
+        {
+          "from": "kind",
+          "to": "kind",
+          "boolean": false
+        },
+        {
+          "from": "updated_at",
+          "to": "updated_at",
+          "boolean": false
+        },
+        {
+          "from": "stage",
+          "to": "stage",
+          "boolean": false
+        },
+        {
+          "from": "content",
+          "to": "content",
+          "boolean": false
+        },
+        {
+          "from": "prompt_text",
+          "to": "prompt_text",
+          "boolean": false
+        }
+      ]
+    },
+    {
+      "oldTable": "actor_growth_stage_gate",
+      "newTable": "per.growth_stage_gate",
+      "columns": [
+        {
+          "from": "allowed",
+          "to": "allowed",
+          "boolean": true
+        },
+        {
+          "from": "sort_order",
+          "to": "sort_order",
+          "boolean": false
+        },
+        {
+          "from": "created_at",
+          "to": "created_at",
+          "boolean": false
+        },
+        {
+          "from": "id",
+          "to": "id",
+          "boolean": false
+        },
+        {
+          "from": "updated_at",
+          "to": "updated_at",
+          "boolean": false
+        },
+        {
+          "from": "stage",
+          "to": "stage",
+          "boolean": false
+        },
+        {
+          "from": "ability",
+          "to": "ability",
+          "boolean": false
+        },
+        {
+          "from": "prompt_text",
+          "to": "prompt_text",
+          "boolean": false
+        }
+      ]
+    },
+    {
+      "oldTable": "actor_local_account",
+      "newTable": "sys.local_account",
+      "columns": [
+        {
+          "from": "onboarded",
+          "to": "onboarded",
+          "boolean": true
+        },
+        {
+          "from": "created_at",
+          "to": "created_at",
+          "boolean": false
+        },
+        {
+          "from": "id",
+          "to": "id",
+          "boolean": false
+        },
+        {
+          "from": "last_project_id",
+          "to": "last_project_id",
+          "boolean": false
+        },
+        {
+          "from": "updated_at",
+          "to": "updated_at",
+          "boolean": false
+        },
+        {
+          "from": "user_id",
+          "to": "user_id",
+          "boolean": false
+        },
+        {
+          "from": "nickname",
+          "to": "nickname",
+          "boolean": false
+        },
+        {
+          "from": "avatar_url",
+          "to": "avatar_url",
+          "boolean": false
+        },
+        {
+          "from": "hobbies",
+          "to": "hobbies",
+          "boolean": false
+        },
+        {
+          "from": "taboos",
+          "to": "taboos",
+          "boolean": false
+        },
+        {
+          "from": "identity",
+          "to": "identity",
+          "boolean": false
+        },
+        {
+          "from": "occupation",
+          "to": "occupation",
+          "boolean": false
+        },
+        {
+          "from": "signature",
+          "to": "signature",
+          "boolean": false
+        },
+        {
+          "from": "profile_text",
+          "to": "profile_text",
+          "boolean": false
+        },
+        {
+          "from": "guide_completed",
+          "to": "guide_completed",
+          "boolean": true
+        },
+        {
+          "from": "guide_completed_at",
+          "to": "guide_completed_at",
+          "boolean": false
+        },
+        {
+          "from": "layout_tour_seen",
+          "to": "layout_tour_seen",
+          "boolean": true
+        }
+      ]
+    },
+    {
+      "oldTable": "actor_model_provider",
+      "newTable": "sys.model_provider",
+      "columns": [
+        {
+          "from": "embedding_enabled",
+          "to": "embedding_enabled",
+          "boolean": true
+        },
+        {
+          "from": "enabled",
+          "to": "enabled",
+          "boolean": true
+        },
+        {
+          "from": "is_default",
+          "to": "is_default",
+          "boolean": true
+        },
+        {
+          "from": "priority",
+          "to": "priority",
+          "boolean": false
+        },
+        {
+          "from": "supports_stream",
+          "to": "supports_stream",
+          "boolean": true
+        },
+        {
+          "from": "created_at",
+          "to": "created_at",
+          "boolean": false
+        },
+        {
+          "from": "id",
+          "to": "id",
+          "boolean": false
+        },
+        {
+          "from": "project_id",
+          "to": "project_id",
+          "boolean": false
+        },
+        {
+          "from": "updated_at",
+          "to": "updated_at",
+          "boolean": false
+        },
+        {
+          "from": "user_id",
+          "to": "user_id",
+          "boolean": false
+        },
+        {
+          "from": "purpose",
+          "to": "purpose",
+          "boolean": false
+        },
+        {
+          "from": "name",
+          "to": "name",
+          "boolean": false
+        },
+        {
+          "from": "embedding_model",
+          "to": "embedding_model",
+          "boolean": false
+        },
+        {
+          "from": "model",
+          "to": "model",
+          "boolean": false
+        },
+        {
+          "from": "api_key_cipher",
+          "to": "api_key_cipher",
+          "boolean": false
+        },
+        {
+          "from": "base_url",
+          "to": "base_url",
+          "boolean": false
+        },
+        {
+          "from": "remark",
+          "to": "remark",
+          "boolean": false
+        },
+        {
+          "from": "models_json",
+          "to": "models_json",
+          "boolean": false
+        }
+      ]
+    },
+    {
+      "oldTable": "actor_project",
+      "newTable": "sys.project",
+      "columns": [
+        {
+          "from": "deleted",
+          "to": "deleted",
+          "boolean": true
+        },
+        {
+          "from": "status",
+          "to": "status",
+          "boolean": false
+        },
+        {
+          "from": "created_at",
+          "to": "created_at",
+          "boolean": false
+        },
+        {
+          "from": "id",
+          "to": "id",
+          "boolean": false
+        },
+        {
+          "from": "updated_at",
+          "to": "updated_at",
+          "boolean": false
+        },
+        {
+          "from": "user_id",
+          "to": "user_id",
+          "boolean": false
+        },
+        {
+          "from": "project_uid",
+          "to": "project_uid",
+          "boolean": false
+        },
+        {
+          "from": "code",
+          "to": "code",
+          "boolean": false
+        },
+        {
+          "from": "name",
+          "to": "name",
+          "boolean": false
+        },
+        {
+          "from": "cover_url",
+          "to": "cover_url",
+          "boolean": false
+        },
+        {
+          "from": "summary",
+          "to": "summary",
+          "boolean": false
+        },
+        {
+          "from": "data_dir_name",
+          "to": "data_dir_name",
+          "boolean": false
+        },
+        {
+          "from": "last_opened_at",
+          "to": "last_opened_at",
+          "boolean": false
+        },
+        {
+          "from": "last_closed_at",
+          "to": "last_closed_at",
+          "boolean": false
+        },
+        {
+          "from": "game_second",
+          "to": "game_second",
+          "boolean": false
+        },
+        {
+          "from": "character_count",
+          "to": "character_count",
+          "boolean": false
+        },
+        {
+          "from": "size_bytes",
+          "to": "size_bytes",
+          "boolean": false
+        },
+        {
+          "from": "world_status",
+          "to": "world_status",
+          "boolean": false
+        },
+        {
+          "from": "manifest_json",
+          "to": "manifest_json",
+          "boolean": false
+        },
+        {
+          "from": "token_in_total",
+          "to": "token_in_total",
+          "boolean": false
+        },
+        {
+          "from": "token_out_total",
+          "to": "token_out_total",
+          "boolean": false
+        },
+        {
+          "from": "ai_call_count",
+          "to": "ai_call_count",
+          "boolean": false
+        },
+        {
+          "from": "schema_version",
+          "to": "schema_version",
+          "boolean": false
+        },
+        {
+          "from": "init_status",
+          "to": "init_status",
+          "boolean": false
+        },
+        {
+          "from": "init_done",
+          "to": "init_done",
+          "boolean": false
+        },
+        {
+          "from": "init_total",
+          "to": "init_total",
+          "boolean": false
+        },
+        {
+          "from": "init_steps",
+          "to": "init_steps",
+          "boolean": false
+        },
+        {
+          "from": "genre",
+          "to": "genre",
+          "boolean": false
+        },
+        {
+          "from": "tone",
+          "to": "tone",
+          "boolean": false
+        }
+      ]
+    },
+    {
+      "oldTable": "actor_prompt_template",
+      "newTable": "sys.prompt_template",
+      "columns": [
+        {
+          "from": "enabled",
+          "to": "enabled",
+          "boolean": true
+        },
+        {
+          "from": "version",
+          "to": "version",
+          "boolean": false
+        },
+        {
+          "from": "created_at",
+          "to": "created_at",
+          "boolean": false
+        },
+        {
+          "from": "id",
+          "to": "id",
+          "boolean": false
+        },
+        {
+          "from": "project_id",
+          "to": "project_id",
+          "boolean": false
+        },
+        {
+          "from": "updated_at",
+          "to": "updated_at",
+          "boolean": false
+        },
+        {
+          "from": "user_id",
+          "to": "user_id",
+          "boolean": false
+        },
+        {
+          "from": "code",
+          "to": "code",
+          "boolean": false
+        },
+        {
+          "from": "name",
+          "to": "name",
+          "boolean": false
+        },
+        {
+          "from": "system_message",
+          "to": "system_message",
+          "boolean": false
+        },
+        {
+          "from": "template",
+          "to": "template",
+          "boolean": false
+        },
+        {
+          "from": "category",
+          "to": "category",
+          "boolean": false
+        }
+      ]
+    },
+    {
+      "oldTable": "actor_schema_meta",
+      "newTable": "sys.schema_meta",
+      "columns": [
+        {
+          "from": "meta_key",
+          "to": "meta_key",
+          "boolean": false
+        },
+        {
+          "from": "meta_value",
+          "to": "meta_value",
+          "boolean": false
+        },
+        {
+          "from": "updated_at",
+          "to": "updated_at",
+          "boolean": false
+        }
+      ]
+    },
+    {
+      "oldTable": "actor_setting",
+      "newTable": "sys.setting",
+      "columns": [
+        {
+          "from": "created_at",
+          "to": "created_at",
+          "boolean": false
+        },
+        {
+          "from": "id",
+          "to": "id",
+          "boolean": false
+        },
+        {
+          "from": "updated_at",
+          "to": "updated_at",
+          "boolean": false
+        },
+        {
+          "from": "setting_key",
+          "to": "setting_key",
+          "boolean": false
+        },
+        {
+          "from": "description",
+          "to": "description",
+          "boolean": false
+        },
+        {
+          "from": "setting_value",
+          "to": "setting_value",
+          "boolean": false
+        }
+      ]
+    },
+    {
+      "oldTable": "actor_talk_player_profile",
+      "newTable": "soc.talk_player_profile",
+      "columns": [
+        {
+          "from": "created_at",
+          "to": "created_at",
+          "boolean": false
+        },
+        {
+          "from": "id",
+          "to": "id",
+          "boolean": false
+        },
+        {
+          "from": "updated_at",
+          "to": "updated_at",
+          "boolean": false
+        },
+        {
+          "from": "user_id",
+          "to": "user_id",
+          "boolean": false
+        },
+        {
+          "from": "name",
+          "to": "name",
+          "boolean": false
+        },
+        {
+          "from": "persona_json",
+          "to": "persona_json",
+          "boolean": false
+        },
+        {
+          "from": "relation_settings_json",
+          "to": "relation_settings_json",
+          "boolean": false
+        }
+      ]
+    },
+    {
+      "oldTable": "actor_test_usage_log",
+      "newTable": "ops.test_usage_log",
+      "columns": [
+        {
+          "from": "attempt",
+          "to": "attempt",
+          "boolean": false
+        },
+        {
+          "from": "cache_hit_tokens",
+          "to": "cache_hit_tokens",
+          "boolean": false
+        },
+        {
+          "from": "cache_miss_tokens",
+          "to": "cache_miss_tokens",
+          "boolean": false
+        },
+        {
+          "from": "duration_ms",
+          "to": "duration_ms",
+          "boolean": false
+        },
+        {
+          "from": "request_chars",
+          "to": "request_chars",
+          "boolean": false
+        },
+        {
+          "from": "response_chars",
+          "to": "response_chars",
+          "boolean": false
+        },
+        {
+          "from": "token_in",
+          "to": "token_in",
+          "boolean": false
+        },
+        {
+          "from": "token_out",
+          "to": "token_out",
+          "boolean": false
+        },
+        {
+          "from": "call_at",
+          "to": "call_at",
+          "boolean": false
+        },
+        {
+          "from": "character_id",
+          "to": "character_id",
+          "boolean": false
+        },
+        {
+          "from": "created_at",
+          "to": "created_at",
+          "boolean": false
+        },
+        {
+          "from": "game_second",
+          "to": "game_second",
+          "boolean": false
+        },
+        {
+          "from": "id",
+          "to": "id",
+          "boolean": false
+        },
+        {
+          "from": "project_id",
+          "to": "project_id",
+          "boolean": false
+        },
+        {
+          "from": "provider_id",
+          "to": "provider_id",
+          "boolean": false
+        },
+        {
+          "from": "status",
+          "to": "status",
+          "boolean": false
+        },
+        {
+          "from": "step_type",
+          "to": "step_type",
+          "boolean": false
+        },
+        {
+          "from": "run_label",
+          "to": "run_label",
+          "boolean": false
+        },
+        {
+          "from": "scene",
+          "to": "scene",
+          "boolean": false
+        },
+        {
+          "from": "trace_id",
+          "to": "trace_id",
+          "boolean": false
+        },
+        {
+          "from": "model",
+          "to": "model",
+          "boolean": false
+        },
+        {
+          "from": "error_message",
+          "to": "error_message",
+          "boolean": false
+        },
+        {
+          "from": "base_url",
+          "to": "base_url",
+          "boolean": false
+        },
+        {
+          "from": "response_text",
+          "to": "response_text",
+          "boolean": false
+        },
+        {
+          "from": "system_prompt",
+          "to": "system_prompt",
+          "boolean": false
+        },
+        {
+          "from": "user_prompt",
+          "to": "user_prompt",
+          "boolean": false
+        }
+      ]
+    },
+    {
+      "oldTable": "actor_usage_log",
+      "newTable": "sys.usage_log",
+      "columns": [
+        {
+          "from": "cost",
+          "to": "cost",
+          "boolean": false
+        },
+        {
+          "from": "duration_ms",
+          "to": "duration_ms",
+          "boolean": false
+        },
+        {
+          "from": "prompt_cache_hit_tokens",
+          "to": "prompt_cache_hit_tokens",
+          "boolean": false
+        },
+        {
+          "from": "prompt_cache_miss_tokens",
+          "to": "prompt_cache_miss_tokens",
+          "boolean": false
+        },
+        {
+          "from": "token_in",
+          "to": "token_in",
+          "boolean": false
+        },
+        {
+          "from": "token_out",
+          "to": "token_out",
+          "boolean": false
+        },
+        {
+          "from": "character_id",
+          "to": "character_id",
+          "boolean": false
+        },
+        {
+          "from": "created_at",
+          "to": "created_at",
+          "boolean": false
+        },
+        {
+          "from": "id",
+          "to": "id",
+          "boolean": false
+        },
+        {
+          "from": "project_id",
+          "to": "project_id",
+          "boolean": false
+        },
+        {
+          "from": "provider_id",
+          "to": "provider_id",
+          "boolean": false
+        },
+        {
+          "from": "user_id",
+          "to": "user_id",
+          "boolean": false
+        },
+        {
+          "from": "scene",
+          "to": "scene",
+          "boolean": false
+        },
+        {
+          "from": "model",
+          "to": "model",
+          "boolean": false
+        }
+      ]
+    },
+    {
+      "oldTable": "actor_worldgen_workflow",
+      "newTable": "sct.worldgen_workflow",
+      "columns": [
+        {
+          "from": "enabled",
+          "to": "enabled",
+          "boolean": true
+        },
+        {
+          "from": "version",
+          "to": "version",
+          "boolean": false
+        },
+        {
+          "from": "created_at",
+          "to": "created_at",
+          "boolean": false
+        },
+        {
+          "from": "id",
+          "to": "id",
+          "boolean": false
+        },
+        {
+          "from": "updated_at",
+          "to": "updated_at",
+          "boolean": false
+        },
+        {
+          "from": "code",
+          "to": "code",
+          "boolean": false
+        },
+        {
+          "from": "name",
+          "to": "name",
+          "boolean": false
+        },
+        {
+          "from": "edges_json",
+          "to": "edges_json",
+          "boolean": false
+        },
+        {
+          "from": "nodes_json",
+          "to": "nodes_json",
+          "boolean": false
+        },
+        {
+          "from": "variables_json",
+          "to": "variables_json",
+          "boolean": false
+        }
+      ]
+    },
+    {
+      "oldTable": "sys_user",
+      "newTable": "sys.sys_user",
+      "columns": [
+        {
+          "from": "is_admin",
+          "to": "is_admin",
+          "boolean": false
+        },
+        {
+          "from": "verified",
+          "to": "verified",
+          "boolean": false
+        },
+        {
+          "from": "create_time",
+          "to": "create_time",
+          "boolean": false
+        },
+        {
+          "from": "id",
+          "to": "id",
+          "boolean": false
+        },
+        {
+          "from": "update_time",
+          "to": "update_time",
+          "boolean": false
+        },
+        {
+          "from": "phone",
+          "to": "phone",
+          "boolean": false
+        },
+        {
+          "from": "nickname",
+          "to": "nickname",
+          "boolean": false
+        },
+        {
+          "from": "casdoor_user_id",
+          "to": "casdoor_user_id",
+          "boolean": false
+        },
+        {
+          "from": "email",
+          "to": "email",
+          "boolean": false
+        },
+        {
+          "from": "avatar",
+          "to": "avatar",
+          "boolean": false
+        },
+        {
+          "from": "bio",
+          "to": "bio",
+          "boolean": false
+        },
+        {
+          "from": "name",
+          "to": "name",
+          "boolean": false
+        }
+      ]
+    }
+  ]
+}

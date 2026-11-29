@@ -47,14 +47,15 @@ jobs:
       - name: Sync dist into backend static
         shell: pwsh
         run: |
-          Remove-Item -Recurse -Force backend/src/main/resources/static/assets -ErrorAction SilentlyContinue
-          Copy-Item -Recurse -Force frontend/dist/* backend/src/main/resources/static/
-          Remove-Item -Recurse -Force backend/src/main/resources/static/debug -ErrorAction SilentlyContinue
-          Copy-Item -Recurse -Force debug-frontend/dist/* backend/src/main/resources/static/debug/
-          Remove-Item -Recurse -Force backend/target/classes/static -ErrorAction SilentlyContinue
+          $static = 'backend/actor-app/src/main/resources/static'
+          Remove-Item -Recurse -Force "$static/assets" -ErrorAction SilentlyContinue
+          Copy-Item -Recurse -Force frontend/dist/* $static/
+          Remove-Item -Recurse -Force "$static/debug" -ErrorAction SilentlyContinue
+          Copy-Item -Recurse -Force debug-frontend/dist/* "$static/debug/"
+          Remove-Item -Recurse -Force 'backend/actor-app/target/classes/static' -ErrorAction SilentlyContinue
 
       - name: Package backend fat jar
-        run: mvn -B -ntp -f backend/pom.xml -Dmaven.test.skip=true clean package
+        run: mvn -B -ntp -f backend/pom.xml "-Dmaven.test.skip=true" clean package
 
       - name: Generate trimmed JRE runtime (jlink)
         shell: cmd

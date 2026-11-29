@@ -1,6 +1,8 @@
 # ---- HolzynActor 模块 ----
 # 构建/运行产物（合�?static 产物保留入库，对�?web �?JAR 部署方式�?
 backend/target/*
+# 2026-11-10（重构 R1）：多构件反应堆后每个构件各有 target（actor-app/actor-legacy/...），一并忽略
+backend/*/target/
 # 2026-09-28 决定：jar 不再入库（克隆后本地 mvn package 即可），其余 target 产物仍忽略
 frontend/node_modules/
 frontend/dist/
@@ -69,6 +71,7 @@ putin_docs/
 测试/
 # 鸿蒙字体/图标素材源包（约 52MB，解压产物已入库 assets，源 zip 不入库）
 docs/public/
+assets/fonts/
 
 backend/logs/
 # O6 G1a�?026-09-21）：G1 之前的旧世界数据库本地归档（数据备份用，体积大不入库�?
@@ -116,3 +119,41 @@ data/ai-final-bodies/
 data-persona-eval/
 # 仓库根 target（评测脚本历史产物）
 /target/
+
+# --- R0 refactor (2026-11-10): runtime products / temp workspaces must never be committed ---
+/data/
+/tmp/
+# archunit freeze store IS committed (backend/archunit_store) - do not ignore it
+
+# --- R6-A3 (2026-11-18): 三端产物里只有 TS 客户端进库 ---
+# C# / ArkTS 由 scripts/dev/arch/gen-sdk.mjs 现场生成；L6-4 只要求「脚本跑通、产物不要求编译」，
+# 入库会让 400+ 个生成文件跟着契约漂移（ArkTS 骨架本来也不保证能编译）。
+/clients/csharp/
+/clients/arkts/
+# 契约的 /api/v1 版本化副本是生成中间件（prefix-v1.mjs 产出），真源仍是 contracts/openapi.yaml
+/backend/architecture/contracts/.generated/
+
+# --- R8-M6（2026-11-20）：openapi-generator 的 TS 客户端噪声文件 ---
+# 为什么不入库：.npmignore / git_push.sh / 生成器自己的 .gitignore 是 npm 发包模板，本仓不发布该客户端；
+# 但生成器每次运行都会重写它们，留在 untracked 会让「SDK 无漂移」闸门时红时绿（2026-11-20 实测）。
+# 必须入库的相反例子：.openapi-generator-ignore —— 它存在与否会改变生成器输出 .openapi-generator/FILES，
+# 不入库就等于每次跑闸门都改一次台账。
+frontend/src/shared/api/generated/.gitignore
+frontend/src/shared/api/generated/.npmignore
+frontend/src/shared/api/generated/git_push.sh
+
+# --- 2026-11-20：R5 基线生成器的「审查副本」不再入库 ---
+# 它与 db/migration 下的 16 份活迁移逐字节相同（实测 16/16），多一份只会多一次
+# 「改了生成物、忘了搬进 resources」的静默漂移。生成器现在只写 Flyway 真正扫描的位置，
+# --check 直接比对活迁移。理由：docs/设计文档/HolzynActor_SQL迁移脚本_目录合并与按域归属_设计文档_V1.0.md
+backend/architecture/r5/generated/
+
+# --- 2026-11-27：验收报告的截图不入库（只入库 README 说明） ---
+# 截图是本地验收证据（改前/改后、深色、窄屏各一套，单轮数十张、合计数 MB），
+# 入库会让仓库以图片为主；证据链仍由报告 README 的判定口径与实测数据承担。
+# 注意：docs/验收报告/images/ 下的 26 张历史图已在库（早于本规则），本规则只拦新增，
+#       不改动既有台账；docs/images/** 是产品图（徽标 / 海报 / 世界跑图），同样勿套用。
+/docs/验收报告/**/*.png
+/docs/验收报告/**/*.jpg
+/docs/验收报告/**/*.jpeg
+

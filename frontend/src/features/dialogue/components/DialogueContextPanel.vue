@@ -32,8 +32,13 @@
       <!-- ============ 冻结时刻（核心语义：世界静止） ============ -->
       <section class="dctx-card" :class="{ 'is-collapsed': !open.frozen }">
         <div
-          class="dctx-head" role="button" tabindex="0" :aria-expanded="open.frozen"
-          @click="toggle('frozen')" @keydown.enter.prevent="toggle('frozen')" @keydown.space.prevent="toggle('frozen')"
+          class="dctx-head"
+          role="button"
+          tabindex="0"
+          :aria-expanded="open.frozen"
+          @click="toggle('frozen')"
+          @keydown.enter.prevent="toggle('frozen')"
+          @keydown.space.prevent="toggle('frozen')"
         >
           <el-icon class="dctx-head-icon" :size="14"><HIcon name="AlarmClock" /></el-icon>
           <span class="dctx-head-title">冻结时刻</span>
@@ -44,12 +49,17 @@
         </div>
         <div v-show="open.frozen" class="dctx-body">
           <div class="dctx-time">{{ session?.frozenTimeText || '（无冻结快照 · 实时读取）' }}</div>
-          <p class="dctx-hint">对谈期间世界零推进；离开后保持暂停，可随时手动恢复。</p>
+          <p class="dctx-hint">聊天模式期间世界零推进；「恢复世界」即切回世界模式，冻结期间的时间不补推。</p>
           <el-button
-            size="small" plain type="primary" class="dctx-resume" :loading="resuming"
-            title="恢复后世界继续推进；本次对谈的冻结快照不变" @click="$emit('resume-world')"
+            size="small"
+            plain
+            type="primary"
+            class="dctx-resume"
+            :loading="resuming"
+            title="切回世界模式并解冻；本次对谈的冻结快照不变"
+            @click="$emit('resume-world')"
           >
-            <el-icon :size="13"><HIcon name="VideoPlay" /></el-icon>&nbsp;恢复世界（手动）
+            <el-icon :size="13"><HIcon name="VideoPlay" /></el-icon>&nbsp;恢复世界（切回世界模式）
           </el-button>
         </div>
         <div v-show="!open.frozen" class="dctx-sub-inline">{{ session?.frozenTimeText || '（实时读取）' }}</div>
@@ -58,21 +68,32 @@
       <!-- ============ 与我的关系（对谈时最常看：默认展开） ============ -->
       <section class="dctx-card" :class="{ 'is-collapsed': !open.relation }">
         <div
-          class="dctx-head" role="button" tabindex="0" :aria-expanded="open.relation"
-          @click="toggle('relation')" @keydown.enter.prevent="toggle('relation')" @keydown.space.prevent="toggle('relation')"
+          class="dctx-head"
+          role="button"
+          tabindex="0"
+          :aria-expanded="open.relation"
+          @click="toggle('relation')"
+          @keydown.enter.prevent="toggle('relation')"
+          @keydown.space.prevent="toggle('relation')"
         >
           <el-icon class="dctx-head-icon" :size="14"><HIcon name="Connection" /></el-icon>
           <span class="dctx-head-title">与我的关系</span>
           <span class="dctx-head-badges">
             <span v-if="relLoading" class="dctx-dim">加载中…</span>
             <template v-else>
-              <span class="dctx-stat"><i>好感</i><b>{{ row.affinity ?? 0 }}</b></span>
-              <span class="dctx-stat"><i>信任</i><b>{{ row.trust ?? 0 }}</b></span>
+              <span class="dctx-stat"
+                ><i>好感</i><b>{{ row.affinity ?? 0 }}</b></span
+              >
+              <span class="dctx-stat"
+                ><i>信任</i><b>{{ row.trust ?? 0 }}</b></span
+              >
               <span class="dctx-chip">{{ row.stage || '陌生' }}</span>
             </template>
           </span>
           <span class="dctx-head-ops" @click.stop>
-            <el-button v-if="session?.characterRef" size="small" text type="primary" @click="openRelEdit">编辑</el-button>
+            <el-button v-if="session?.characterRef" size="small" text type="primary" @click="openRelEdit"
+              >编辑</el-button
+            >
           </span>
           <span class="dctx-chev" aria-hidden="true"></span>
         </div>
@@ -86,10 +107,14 @@
             <div v-if="row.note" class="dctx-dim">备注：{{ row.note }}</div>
             <div v-if="row.stateSummary" class="dctx-dim">近况：{{ row.stateSummary }}</div>
             <div
-              v-if="!settingText && !row.note && !row.stateSummary && (row.affinity ?? 0) === 0 && (row.trust ?? 0) === 0"
+              v-if="
+                !settingText && !row.note && !row.stateSummary && (row.affinity ?? 0) === 0 && (row.trust ?? 0) === 0
+              "
               class="dctx-dim"
             >
-              暂无关系设定（缺省按「陌生 / 0 / 0」注入）。点上方「编辑」配置与{{ session.characterName || '角色' }}的关系。
+              暂无关系设定（缺省按「陌生 / 0 / 0」注入）。点上方「编辑」配置与{{
+                session.characterName || '角色'
+              }}的关系。
             </div>
             <div class="dctx-rel-link" @click="goRelSettings">在设置中编辑完整档案 →</div>
           </template>
@@ -99,8 +124,13 @@
       <!-- ============ 角色卡（摘要 + 宽弹窗看全量 11 维：不再把 340px 栏撑到数千像素） ============ -->
       <section class="dctx-card" :class="{ 'is-collapsed': !open.card }">
         <div
-          class="dctx-head" role="button" tabindex="0" :aria-expanded="open.card"
-          @click="toggle('card')" @keydown.enter.prevent="toggle('card')" @keydown.space.prevent="toggle('card')"
+          class="dctx-head"
+          role="button"
+          tabindex="0"
+          :aria-expanded="open.card"
+          @click="toggle('card')"
+          @keydown.enter.prevent="toggle('card')"
+          @keydown.space.prevent="toggle('card')"
         >
           <el-icon class="dctx-head-icon" :size="14"><HIcon name="User" /></el-icon>
           <span class="dctx-head-title">角色卡</span>
@@ -111,7 +141,9 @@
           <span class="dctx-chev" aria-hidden="true"></span>
         </div>
         <div v-show="open.card" class="dctx-body">
-          <div v-if="!session?.characterRef" class="dctx-dim">群聊会话没有单一角色档案；切到单聊会话即可查看该角色的 11 维档案。</div>
+          <div v-if="!session?.characterRef" class="dctx-dim">
+            群聊会话没有单一角色档案；切到单聊会话即可查看该角色的 11 维档案。
+          </div>
           <div v-else-if="!card" class="dctx-dim">该角色尚未生成角色档案（11 维），可到「角色」页生成。</div>
           <template v-else>
             <p class="dctx-hint">角色的 11 维设定，对谈时作为人格与说话方式来源注入。</p>
@@ -130,8 +162,13 @@
       <!-- ============ 世界书（默认折叠；折叠态用徽标交代条数） ============ -->
       <section class="dctx-card" :class="{ 'is-collapsed': !open.worldbook }">
         <div
-          class="dctx-head" role="button" tabindex="0" :aria-expanded="open.worldbook"
-          @click="toggle('worldbook')" @keydown.enter.prevent="toggle('worldbook')" @keydown.space.prevent="toggle('worldbook')"
+          class="dctx-head"
+          role="button"
+          tabindex="0"
+          :aria-expanded="open.worldbook"
+          @click="toggle('worldbook')"
+          @keydown.enter.prevent="toggle('worldbook')"
+          @keydown.space.prevent="toggle('worldbook')"
         >
           <el-icon class="dctx-head-icon" :size="14"><HIcon name="Collection" /></el-icon>
           <span class="dctx-head-title">世界书</span>
@@ -154,7 +191,7 @@
               <el-tag size="small" :type="w.enabled ? 'primary' : 'info'" effect="plain">{{ w.keyword }}</el-tag>
               <span class="dctx-wb-pri">#{{ w.priority ?? 0 }}</span>
               <span class="dctx-wb-ops">
-                <el-switch size="small" :model-value="!!w.enabled" @change="v => toggleWb(w, v)" />
+                <el-switch size="small" :model-value="!!w.enabled" @change="(v) => toggleWb(w, v)" />
                 <el-button size="small" text type="primary" @click="openWbEdit(w)">编辑</el-button>
                 <el-button size="small" text type="danger" @click="delWb(w)">删除</el-button>
               </span>
@@ -167,8 +204,13 @@
       <!-- ============ 作者注释 / 超窗摘要（默认折叠） ============ -->
       <section class="dctx-card" :class="{ 'is-collapsed': !open.note }">
         <div
-          class="dctx-head" role="button" tabindex="0" :aria-expanded="open.note"
-          @click="toggle('note')" @keydown.enter.prevent="toggle('note')" @keydown.space.prevent="toggle('note')"
+          class="dctx-head"
+          role="button"
+          tabindex="0"
+          :aria-expanded="open.note"
+          @click="toggle('note')"
+          @keydown.enter.prevent="toggle('note')"
+          @keydown.space.prevent="toggle('note')"
         >
           <el-icon class="dctx-head-icon" :size="14"><HIcon name="EditPen" /></el-icon>
           <span class="dctx-head-title">作者注释</span>
@@ -188,7 +230,9 @@
             位置：{{ depthLabel(cfg.authorNoteDepth) }} · 频率：每 {{ cfg.authorNoteFrequency }} 条
           </div>
           <div v-if="cfg?.summary" class="dctx-note-meta">
-            超窗摘要（水位 {{ cfg.summaryMessageCount }} / 窗口 {{ cfg.historyWindow }}）：{{ cfg.summary.length > 60 ? cfg.summary.slice(0, 60) + '…' : cfg.summary }}
+            超窗摘要（水位 {{ cfg.summaryMessageCount }} / 窗口 {{ cfg.historyWindow }}）：{{
+              cfg.summary.length > 60 ? cfg.summary.slice(0, 60) + '…' : cfg.summary
+            }}
           </div>
         </div>
       </section>
@@ -196,8 +240,13 @@
       <!-- ============ 上下文用量（默认折叠；折叠态给出「条数 · token」一行） ============ -->
       <section class="dctx-card" :class="{ 'is-collapsed': !open.usage }">
         <div
-          class="dctx-head" role="button" tabindex="0" :aria-expanded="open.usage"
-          @click="toggle('usage')" @keydown.enter.prevent="toggle('usage')" @keydown.space.prevent="toggle('usage')"
+          class="dctx-head"
+          role="button"
+          tabindex="0"
+          :aria-expanded="open.usage"
+          @click="toggle('usage')"
+          @keydown.enter.prevent="toggle('usage')"
+          @keydown.space.prevent="toggle('usage')"
         >
           <el-icon class="dctx-head-icon" :size="14"><HIcon name="DataAnalysis" /></el-icon>
           <span class="dctx-head-title">上下文用量</span>
@@ -209,14 +258,28 @@
         <div v-show="open.usage" class="dctx-body">
           <p class="dctx-hint">估算本轮发给模型的上下文规模（含摘要、世界书、作者注释）。</p>
           <div class="dctx-usage">
-            <div class="dctx-usage-row"><span>会话消息</span><b>{{ usage?.messageCount ?? props.messagesCount }}</b> 条</div>
-            <div class="dctx-usage-row"><span>正文字符</span><b>{{ usage?.contextChars ?? props.contextChars }}</b> 字</div>
-            <div class="dctx-usage-row"><span>估算 token</span><b>≈ {{ usage?.estimateTokens ?? estimateTokens }}</b></div>
-            <div v-if="(usage?.summaryChars ?? 0) > 0" class="dctx-usage-row"><span>其中摘要</span><b>{{ usage.summaryChars }}</b> 字</div>
-            <div v-if="(usage?.worldbookChars ?? 0) > 0" class="dctx-usage-row"><span>其中世界书</span><b>{{ usage.worldbookChars }}</b> 字</div>
-            <div v-if="(usage?.authorNoteChars ?? 0) > 0" class="dctx-usage-row"><span>其中作者注释</span><b>{{ usage.authorNoteChars }}</b> 字</div>
+            <div class="dctx-usage-row">
+              <span>会话消息</span><b>{{ usage?.messageCount ?? props.messagesCount }}</b> 条
+            </div>
+            <div class="dctx-usage-row">
+              <span>正文字符</span><b>{{ usage?.contextChars ?? props.contextChars }}</b> 字
+            </div>
+            <div class="dctx-usage-row">
+              <span>估算 token</span><b>≈ {{ usage?.estimateTokens ?? estimateTokens }}</b>
+            </div>
+            <div v-if="(usage?.summaryChars ?? 0) > 0" class="dctx-usage-row">
+              <span>其中摘要</span><b>{{ usage.summaryChars }}</b> 字
+            </div>
+            <div v-if="(usage?.worldbookChars ?? 0) > 0" class="dctx-usage-row">
+              <span>其中世界书</span><b>{{ usage.worldbookChars }}</b> 字
+            </div>
+            <div v-if="(usage?.authorNoteChars ?? 0) > 0" class="dctx-usage-row">
+              <span>其中作者注释</span><b>{{ usage.authorNoteChars }}</b> 字
+            </div>
           </div>
-          <div class="dctx-dim">估算口径：CJK≈0.55 token/字 + ASCII≈0.28 + 单词开销；真实用量见用量日志（dialogue_chat）。</div>
+          <div class="dctx-dim">
+            估算口径：CJK≈0.55 token/字 + ASCII≈0.28 + 单词开销；真实用量见用量日志（dialogue_chat）。
+          </div>
         </div>
       </section>
     </template>
@@ -235,23 +298,59 @@
     </el-dialog>
 
     <!-- 关系编辑对话框（M3） -->
-    <el-dialog v-model="relEdit.visible" :title="`与「${session?.characterName || '角色'}」的关系 · 编辑`" width="540px">
+    <el-dialog
+      v-model="relEdit.visible"
+      :title="`与「${session?.characterName || '角色'}」的关系 · 编辑`"
+      width="540px"
+    >
       <el-form label-position="top">
         <el-form-item label="过往（你们之间发生过什么）">
-          <el-input v-model="relEdit.past" type="textarea" :rows="2" maxlength="300" placeholder="例如：幼时在青禾村相识" />
+          <el-input
+            v-model="relEdit.past"
+            type="textarea"
+            :rows="2"
+            maxlength="300"
+            placeholder="例如：幼时在青禾村相识"
+          />
         </el-form-item>
         <el-form-item label="身份关系（你们是什么关系）">
-          <el-input v-model="relEdit.identity" type="textarea" :rows="2" maxlength="200" placeholder="例如：青梅竹马 / 旅伴" />
+          <el-input
+            v-model="relEdit.identity"
+            type="textarea"
+            :rows="2"
+            maxlength="200"
+            placeholder="例如：青梅竹马 / 旅伴"
+          />
         </el-form-item>
         <el-form-item label="他对你的态度（基线）">
-          <el-input v-model="relEdit.attitude" type="textarea" :rows="2" maxlength="200" placeholder="例如：亲近而克制，愿意为你破例" />
+          <el-input
+            v-model="relEdit.attitude"
+            type="textarea"
+            :rows="2"
+            maxlength="200"
+            placeholder="例如：亲近而克制，愿意为你破例"
+          />
         </el-form-item>
         <div class="dctx-rel-edit-row">
           <el-form-item label="好感">
-            <el-slider v-model="relEdit.affinity" :min="0" :max="100" show-input :show-input-controls="false" size="small" />
+            <el-slider
+              v-model="relEdit.affinity"
+              :min="0"
+              :max="100"
+              show-input
+              :show-input-controls="false"
+              size="small"
+            />
           </el-form-item>
           <el-form-item label="信任">
-            <el-slider v-model="relEdit.trust" :min="0" :max="100" show-input :show-input-controls="false" size="small" />
+            <el-slider
+              v-model="relEdit.trust"
+              :min="0"
+              :max="100"
+              show-input
+              :show-input-controls="false"
+              size="small"
+            />
           </el-form-item>
         </div>
         <div class="dctx-rel-edit-row">
@@ -279,7 +378,12 @@
           <el-input v-model="wbEdit.keyword" maxlength="100" placeholder="例如：灵脉 / 云来茶馆 / 掌门" />
         </el-form-item>
         <el-form-item label="知识片段（注入内容，标注〔来源〕）">
-          <el-input v-model="wbEdit.content" type="textarea" :rows="4" placeholder="例如：灵脉是青禾村的灵气源头，靠近它修行事半功倍" />
+          <el-input
+            v-model="wbEdit.content"
+            type="textarea"
+            :rows="4"
+            placeholder="例如：灵脉是青禾村的灵气源头，靠近它修行事半功倍"
+          />
         </el-form-item>
         <div class="dctx-rel-edit-row">
           <el-form-item label="启用">
@@ -292,7 +396,9 @@
       </el-form>
       <template #footer>
         <el-button @click="wbEdit.visible = false">取消</el-button>
-        <el-button type="primary" :loading="wbSaving" :disabled="!wbEdit.keyword.trim()" @click="saveWbEdit">保存</el-button>
+        <el-button type="primary" :loading="wbSaving" :disabled="!wbEdit.keyword.trim()" @click="saveWbEdit"
+          >保存</el-button
+        >
       </template>
     </el-dialog>
 
@@ -300,7 +406,13 @@
     <el-dialog v-model="noteEdit.visible" :title="'作者注释 · 编辑'" width="540px">
       <el-form label-position="top">
         <el-form-item label="常驻提示（留空=清除，不再注入）">
-          <el-input v-model="noteEdit.authorNote" type="textarea" :rows="3" maxlength="1000" placeholder="例如：本次对话氛围偏轻松，多用闲谈口吻" />
+          <el-input
+            v-model="noteEdit.authorNote"
+            type="textarea"
+            :rows="3"
+            maxlength="1000"
+            placeholder="例如：本次对话氛围偏轻松，多用闲谈口吻"
+          />
         </el-form-item>
         <div class="dctx-rel-edit-row">
           <el-form-item label="位置（深度）">
@@ -315,7 +427,9 @@
           </el-form-item>
         </div>
       </el-form>
-      <div class="dctx-rel-edit-tip">位置/频率对齐 SillyTavern Author's Note：深度控制注入在上下文的位置，频率控制每隔 N 条消息注入一次。</div>
+      <div class="dctx-rel-edit-tip">
+        位置/频率对齐 SillyTavern Author's Note：深度控制注入在上下文的位置，频率控制每隔 N 条消息注入一次。
+      </div>
       <template #footer>
         <el-button @click="noteEdit.visible = false">取消</el-button>
         <el-button type="primary" :loading="noteSaving" @click="saveNoteEdit">保存</el-button>
@@ -348,9 +462,17 @@ import { ref, reactive, computed, watch, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
-  fetchPlayerProfile, savePlayerRelationSetting, fetchPlayerRelations, savePlayerRelation,
-  fetchDialogueWorldbook, createDialogueWorldbook, updateDialogueWorldbook, deleteDialogueWorldbook,
-  fetchDialogueContextConfig, saveDialogueAuthorNote, fetchDialogueUsage
+  fetchPlayerProfile,
+  savePlayerRelationSetting,
+  fetchPlayerRelations,
+  savePlayerRelation,
+  fetchDialogueWorldbook,
+  createDialogueWorldbook,
+  updateDialogueWorldbook,
+  deleteDialogueWorldbook,
+  fetchDialogueContextConfig,
+  saveDialogueAuthorNote,
+  fetchDialogueUsage
 } from '@/shared/api'
 import PersonaArchivePanel from '@/features/character/components/PersonaArchivePanel.vue'
 import { buildArchive, splitDimLine } from '@/features/character/personaArchive'
@@ -386,7 +508,9 @@ function loadOpen() {
   try {
     const raw = localStorage.getItem(OPEN_KEY)
     if (raw) return { ...DEFAULT_OPEN, ...JSON.parse(raw) }
-  } catch (_) { /* 损坏数据按默认 */ }
+  } catch (_) {
+    /* 损坏数据按默认 */
+  }
   return { ...DEFAULT_OPEN }
 }
 
@@ -395,7 +519,11 @@ const open = reactive(loadOpen())
 /** 切换某张卡的展开态并持久化 */
 function toggle(key) {
   open[key] = !open[key]
-  try { localStorage.setItem(OPEN_KEY, JSON.stringify(open)) } catch (_) { /* 忽略 */ }
+  try {
+    localStorage.setItem(OPEN_KEY, JSON.stringify(open))
+  } catch (_) {
+    /* 忽略 */
+  }
 }
 
 const cardDialog = reactive({ visible: false })
@@ -405,7 +533,16 @@ const relLoading = ref(false)
 const relSaving = ref(false)
 const settingText = ref('')
 const row = reactive({ affinity: 0, trust: 0, stage: '陌生', note: '', stateSummary: '' })
-const relEdit = reactive({ visible: false, past: '', identity: '', attitude: '', affinity: 0, trust: 0, stage: '陌生', note: '' })
+const relEdit = reactive({
+  visible: false,
+  past: '',
+  identity: '',
+  attitude: '',
+  affinity: 0,
+  trust: 0,
+  stage: '陌生',
+  note: ''
+})
 
 // ==================== M4：世界书 / 作者注释 / 用量 ====================
 const worldbook = ref([])
@@ -442,10 +579,10 @@ const SUMMARY_LABELS = ['姓名', '性别', '出生', '阶层', '谋生', '声�
 const cardSummary = computed(() => {
   const identity = cardArchive.value?.dims?.[0]
   if (!identity || !identity.hasContent) return []
-  const rows = identity.lines.map(splitDimLine).filter(r => r.label && r.value)
+  const rows = identity.lines.map(splitDimLine).filter((r) => r.label && r.value)
   const picked = []
   for (const label of SUMMARY_LABELS) {
-    const hit = rows.find(r => r.label === label)
+    const hit = rows.find((r) => r.label === label)
     if (hit) picked.push(hit)
     if (picked.length >= 4) break
   }
@@ -477,15 +614,23 @@ async function loadRelation() {
     try {
       const p = await fetchPlayerProfile()
       settings = p?.relationSettings?.[ref] || {}
-    } catch (_) { /* 档案读取失败按空处理 */ }
-    settingText.value = [settings.past && `过往：${settings.past}`, settings.identity && `身份关系：${settings.identity}`, settings.attitude && `态度：${settings.attitude}`]
+    } catch (_) {
+      /* 档案读取失败按空处理 */
+    }
+    settingText.value = [
+      settings.past && `过往：${settings.past}`,
+      settings.identity && `身份关系：${settings.identity}`,
+      settings.attitude && `态度：${settings.attitude}`
+    ]
       .filter(Boolean)
       .join('；')
     let r = null
     try {
       const rows = await fetchPlayerRelations(projectId)
-      r = rows.find(x => x.characterRef === ref) || null
-    } catch (_) { /* 关系行读取失败按缺省处理 */ }
+      r = rows.find((x) => x.characterRef === ref) || null
+    } catch (_) {
+      /* 关系行读取失败按缺省处理 */
+    }
     Object.assign(row, {
       affinity: r?.affinity ?? 0,
       trust: r?.trust ?? 0,
@@ -631,7 +776,9 @@ async function delWb(w) {
   if (!sid) return
   try {
     await ElMessageBox.confirm(`删除世界书条目「${w.keyword}」？`, '删除世界书条目', { type: 'warning' })
-  } catch (_) { return }
+  } catch (_) {
+    return
+  }
   try {
     await deleteDialogueWorldbook(projectId, sid, w.id)
     ElMessage.success('已删除')
@@ -711,12 +858,18 @@ function reloadAll() {
   loadUsage()
 }
 
-watch(() => props.session?.id, () => {
-  cardDialog.visible = false
-  reloadAll()
-})
+watch(
+  () => props.session?.id,
+  () => {
+    cardDialog.visible = false
+    reloadAll()
+  }
+)
 // 消息数变化 → 刷新用量（会话切换时 loadUsage 也会跑，重复请求无害）
-watch(() => props.messagesCount, () => loadUsage())
+watch(
+  () => props.messagesCount,
+  () => loadUsage()
+)
 onMounted(() => reloadAll())
 </script>
 
@@ -736,23 +889,48 @@ onMounted(() => reloadAll())
 }
 
 /* ===== 空态引导（P1-1：未选会话只显示这一张） ===== */
-/* V2.0：空态退化为「一行说明」——不再是居中大卡（同屏只允许中栏那一个主体空态） */
+/* V2.0：空态退化为「一行说明」——不再是居中大卡（同屏只允许中栏那一个主体空态）
+   2026-11-27：改为贴面板顶部的浅色提示块。原来 margin:auto 垂直居中 + 左侧 2px 竖线，
+   在 830px 高的空面板里只剩中间一小段字，读起来像残留物而不是提示。 */
 .dctx-guide {
-  margin: auto 0;
-  padding: 16px 14px;
-  display: flex; flex-direction: column; align-items: flex-start; text-align: left; gap: 6px;
-  border-left: 2px solid var(--border-l2);
+  margin: 4px 0 0;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+  gap: 6px;
+  border-radius: var(--radius-md, 8px);
+  background: var(--bg-layer-2);
 }
 /* 图标已不再使用（保留规则以免历史引用报错，同时避免被误认为仍在渲染） */
 .dctx-guide-icon {
-  width: 44px; height: 44px; border-radius: 14px;
-  display: flex; align-items: center; justify-content: center;
-  background: var(--accent-soft); color: var(--accent-text);
+  width: 44px;
+  height: 44px;
+  border-radius: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--accent-soft);
+  color: var(--accent-text);
 }
-.dctx-guide-title { font-weight: 600; font-size: 0.82rem; color: var(--text-tertiary); }
+.dctx-guide-title {
+  font-weight: 600;
+  font-size: 0.82rem;
+  color: var(--text-tertiary);
+}
 /* 长文/说明统一约束阅读宽度（CJK 40 字/行） */
-.dctx-guide-desc { font-size: 0.76rem; line-height: 1.75; color: var(--text-secondary); margin: 0; max-width: var(--prose-measure, 40em); }
-.dctx-guide-desc b { color: var(--text-regular); font-weight: 600; }
+.dctx-guide-desc {
+  font-size: 0.76rem;
+  line-height: 1.75;
+  color: var(--text-secondary);
+  margin: 0;
+  max-width: var(--prose-measure, 40em);
+}
+.dctx-guide-desc b {
+  color: var(--text-regular);
+  font-weight: 600;
+}
 
 /* ===== 折叠卡 ===== */
 .dctx-card {
@@ -761,92 +939,254 @@ onMounted(() => reloadAll())
   background: var(--bg-layer-1);
   overflow: hidden;
   flex-shrink: 0;
-  transition: border-color .18s var(--dsw-ease), background-color .18s var(--dsw-ease);
+  transition:
+    border-color 0.18s var(--dsw-ease),
+    background-color 0.18s var(--dsw-ease);
 }
-.dctx-card:hover { border-color: var(--border-l2); }
-.dctx-card.is-collapsed { background: var(--bg-layer-2); }
+.dctx-card:hover {
+  border-color: var(--border-l2);
+}
+.dctx-card.is-collapsed {
+  background: var(--bg-layer-2);
+}
 
 /* 表头：整行可点（键盘可达）；右侧梳齿箭头指示展开态 */
 .dctx-head {
-  display: flex; align-items: center; gap: 6px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
   padding: 8px 10px;
   cursor: pointer;
   user-select: none;
 }
 /* V2.0 a11y：自定义焦点指示必须是实心主色（--focus-ring-inset）——
    原用 --accent-border（38% 透明度主色）与相邻底色达不到 3:1 对比度。 */
-.dctx-head:focus-visible { box-shadow: var(--focus-ring-inset); }
-.dctx-head-icon { color: var(--text-tertiary); }
-.dctx-card.is-collapsed .dctx-head-icon { color: var(--text-placeholder); }
-.dctx-head-title { font-weight: 600; font-size: 0.8rem; color: var(--text-primary); white-space: nowrap; }
-.dctx-head-badges { margin-left: auto; display: flex; align-items: center; gap: 6px; min-width: 0; }
-.dctx-head-ops { display: flex; align-items: center; gap: 2px; }
+.dctx-head:focus-visible {
+  box-shadow: var(--focus-ring-inset);
+}
+.dctx-head-icon {
+  color: var(--text-tertiary);
+}
+.dctx-card.is-collapsed .dctx-head-icon {
+  color: var(--text-placeholder);
+}
+.dctx-head-title {
+  font-weight: 600;
+  font-size: 0.8rem;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+.dctx-head-badges {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.dctx-head-ops {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
 /* 展开指示：CSS 画的双边角箭头（比图标集里的 ic_public_drawer 更精确——那个是三横线，
    旋转 -90° 后是「|||」；ic_public_arrow_right 是 12×24 视口、按方形容器渲染会缩成一半） */
 .dctx-chev {
-  width: 7px; height: 7px; flex-shrink: 0;
+  width: 7px;
+  height: 7px;
+  flex-shrink: 0;
   margin: 0 4px 0 2px;
   border-right: 1.5px solid var(--text-placeholder);
   border-bottom: 1.5px solid var(--text-placeholder);
   border-radius: 1px;
   transform: rotate(45deg) translate(-1px, -1px);
-  transition: transform .2s var(--dsw-ease);
+  transition: transform 0.2s var(--dsw-ease);
 }
-.dctx-card.is-collapsed .dctx-chev { transform: rotate(-45deg); }
+.dctx-card.is-collapsed .dctx-chev {
+  transform: rotate(-45deg);
+}
 
 /* 折叠态的一行副信息（P1-1：折叠不等于失信息） */
 .dctx-sub-inline {
   padding: 0 10px 8px 30px;
-  font-size: 0.74rem; color: var(--text-secondary);
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  font-size: 0.74rem;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* 关系徽标：好感/信任数值 + 阶段胶囊 */
-.dctx-stat { display: inline-flex; align-items: baseline; gap: 3px; font-size: 0.72rem; }
-.dctx-stat i { font-style: normal; color: var(--text-tertiary); }
-.dctx-stat b { color: var(--text-primary); font-variant-numeric: tabular-nums; }
-.dctx-chip {
-  font-size: 0.7rem; color: var(--accent-text);
-  background: var(--accent-soft); border-radius: 999px; padding: 1px 7px;
+.dctx-stat {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 3px;
+  font-size: 0.72rem;
 }
-.dctx-chip-plain { font-size: 0.7rem; color: var(--text-tertiary); }
+.dctx-stat i {
+  font-style: normal;
+  color: var(--text-tertiary);
+}
+.dctx-stat b {
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+.dctx-chip {
+  font-size: 0.7rem;
+  color: var(--accent-text);
+  background: var(--accent-soft);
+  border-radius: 999px;
+  padding: 1px 7px;
+}
+.dctx-chip-plain {
+  font-size: 0.7rem;
+  color: var(--text-tertiary);
+}
 
-.dctx-body { padding: 0 10px 10px; }
-.dctx-time { font-size: 0.84rem; color: var(--text-primary); line-height: 1.6; word-break: break-word; }
-.dctx-hint { font-size: 0.72rem; color: var(--text-tertiary); line-height: 1.6; margin: 4px 0 6px; }
-.dctx-resume { width: 100%; margin-top: 2px; }
-.dctx-wide-btn { width: 100%; }
-.dctx-dim { font-size: 0.74rem; color: var(--text-secondary); line-height: 1.7; }
+.dctx-body {
+  padding: 0 10px 10px;
+}
+.dctx-time {
+  font-size: 0.84rem;
+  color: var(--text-primary);
+  line-height: 1.6;
+  word-break: break-word;
+}
+.dctx-hint {
+  font-size: 0.72rem;
+  color: var(--text-tertiary);
+  line-height: 1.6;
+  margin: 4px 0 6px;
+}
+.dctx-resume {
+  width: 100%;
+  margin-top: 2px;
+}
+.dctx-wide-btn {
+  width: 100%;
+}
+.dctx-dim {
+  font-size: 0.74rem;
+  color: var(--text-secondary);
+  line-height: 1.7;
+}
 
 /* 引文块（关系设定 / 作者注释） */
 .dctx-quote {
-  font-size: 0.76rem; color: var(--text-regular); line-height: 1.7;
-  background: var(--bg-layer-2); border-radius: 8px; padding: 6px 10px;
-  margin-bottom: 6px; word-break: break-word;
+  font-size: 0.76rem;
+  color: var(--text-regular);
+  line-height: 1.7;
+  background: var(--bg-layer-2);
+  border-radius: 8px;
+  padding: 6px 10px;
+  margin-bottom: 6px;
+  word-break: break-word;
 }
 
 /* 键值行（角色卡摘要） */
-.dctx-kv { display: flex; gap: 8px; font-size: 0.76rem; line-height: 1.7; margin-bottom: 2px; }
-.dctx-kv-k { flex: 0 0 auto; min-width: 34px; color: var(--text-tertiary); }
+.dctx-kv {
+  display: flex;
+  gap: 8px;
+  font-size: 0.76rem;
+  line-height: 1.7;
+  margin-bottom: 2px;
+}
+.dctx-kv-k {
+  flex: 0 0 auto;
+  min-width: 34px;
+  color: var(--text-tertiary);
+}
 .dctx-kv-v {
-  flex: 1; min-width: 0; color: var(--text-regular); word-break: break-word;
-  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  flex: 1;
+  min-width: 0;
+  color: var(--text-regular);
+  word-break: break-word;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
-.dctx-usage { display: flex; flex-direction: column; gap: 4px; font-size: 0.78rem; color: var(--text-secondary); margin-bottom: 6px; }
-.dctx-usage-row { display: flex; justify-content: space-between; align-items: center; }
-.dctx-usage-row b { color: var(--text-primary); font-variant-numeric: tabular-nums; }
-.dctx-rel-link { font-size: 0.72rem; color: var(--accent-text); cursor: pointer; margin-top: 6px; }
-.dctx-rel-link:hover { text-decoration: underline; }
-.dctx-rel-edit-row { display: grid; grid-template-columns: 1fr 1fr; gap: 0 16px; }
-.dctx-rel-edit-tip { font-size: 0.72rem; color: var(--text-tertiary); line-height: 1.6; }
-.dctx-wb-item { border: 1px solid var(--border-l1); border-radius: 8px; padding: 6px 8px; margin-bottom: 6px; background: var(--bg-layer-2); }
-.dctx-wb-head { display: flex; align-items: center; gap: 6px; }
-.dctx-wb-pri { font-size: 0.68rem; color: var(--text-tertiary); }
-.dctx-wb-ops { margin-left: auto; display: flex; align-items: center; gap: 2px; }
-.dctx-wb-content { font-size: 0.74rem; color: var(--text-secondary); line-height: 1.6; margin-top: 4px; word-break: break-word; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.dctx-note-meta { font-size: 0.72rem; color: var(--text-tertiary); line-height: 1.6; margin-top: 4px; word-break: break-word; }
+.dctx-usage {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+  margin-bottom: 6px;
+}
+.dctx-usage-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.dctx-usage-row b {
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+.dctx-rel-link {
+  font-size: 0.72rem;
+  color: var(--accent-text);
+  cursor: pointer;
+  margin-top: 6px;
+}
+.dctx-rel-link:hover {
+  text-decoration: underline;
+}
+.dctx-rel-edit-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0 16px;
+}
+.dctx-rel-edit-tip {
+  font-size: 0.72rem;
+  color: var(--text-tertiary);
+  line-height: 1.6;
+}
+.dctx-wb-item {
+  border: 1px solid var(--border-l1);
+  border-radius: 8px;
+  padding: 6px 8px;
+  margin-bottom: 6px;
+  background: var(--bg-layer-2);
+}
+.dctx-wb-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.dctx-wb-pri {
+  font-size: 0.68rem;
+  color: var(--text-tertiary);
+}
+.dctx-wb-ops {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.dctx-wb-content {
+  font-size: 0.74rem;
+  color: var(--text-secondary);
+  line-height: 1.6;
+  margin-top: 4px;
+  word-break: break-word;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.dctx-note-meta {
+  font-size: 0.72rem;
+  color: var(--text-tertiary);
+  line-height: 1.6;
+  margin-top: 4px;
+  word-break: break-word;
+}
 
 /* 完整档案弹窗：11 维在宽容器里两列铺开，超高内部滚动 */
-.dctx-archive-body { max-height: 70vh; overflow-y: auto; padding-right: 4px; }
+.dctx-archive-body {
+  max-height: 70vh;
+  overflow-y: auto;
+  padding-right: 4px;
+}
 </style>

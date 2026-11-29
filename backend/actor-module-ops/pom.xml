@@ -1,0 +1,123 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.holzyn</groupId>
+        <artifactId>holzyn-actor-parent</artifactId>
+        <version>1.1.4-beta.1</version>
+    </parent>
+
+    <artifactId>actor-module-ops</artifactId>
+    <name>actor-module-ops</name>
+    <description>运维插件（只读消费方）：调试、开发控制台、评估、可观测、冒烟</description>
+
+    <!--
+      依赖铁律（设计文档 §4.3）：插件只允许依赖 actor-shared（+ 技术支撑 actor-support）。
+        · 不依赖 actor-runtime / actor-infra-ai / 任何 actor-module-*：本构件是「只读消费方」，
+          十条读边全部走契约 —— P137 PromptInspectionPort（prompt 规格/指标）、
+          P138 AgentRuntimeAdminPort（引擎配置/预算窗口/行动流订阅数）、P139 AutonomousChatPort、
+          P140 PerceptionSnapshotPort、P141 StimulusLogPort、P142 DecisionLedgerQueryPort、
+          P143 MemoryInspectionPort、P144 SceneRoutingAdminPort、P145 GatewayIntrospectionPort、
+          P146 WorldStoreAccessPort；
+          既有契约：P15 PromptCatalog、P17 ProjectPort、P19 WorldRuntimePort、P20 WorldEventQueryPort、
+          P25 TraceContextPort、P28 AiIntensityPort（加宽 setIntensity）、P27 DecisionActivationPort
+          （加宽四个激活态）、P72 AgentActionTriggerPort、P119 CharacterKnowledgePort（加宽 searchDocs）、
+          P131 AiCallObservationPort、P132 ConfigInspectPort、P14 AiGateway。
+        · 不依赖 actor-legacy（反向禁止：legacy 允许依赖插件，插件看不见 legacy）。
+        · 为什么本构件**拥有** P120 TestGatePort 与 P131 AiCallObservationPort 的实现：
+          门禁的判定断言（test-enabled 403）与 AI 调用日志表本来就在 ops，实现直接落在本构件，
+          不再需要 transition 适配器（与 P43 UnitySessionPort 同一条"提供方直接实现"裁定）。
+
+      **整域闭合**：73 个主源码全部在本构件
+        （domain.debug 23 + domain.evaluation 30 + domain.dev 9 + domain.observability 5
+         + domain.usage.test 3 + domain.smoke 0[空目录，规划时的 1 个类实际住在 actor-app]）。
+       把 domain.usage.test 3 个类改包到 domain.ops.usage，与 platform 的 domain.usage 分离。
+
+      四条出边**在搬文件之前**就已清零：
+        · ops -> agent    → 0（P137/P138/P139/P140/P141/P142 + P72 + P28 + P27 加宽；
+          DebugEventHub 的 WorldEventBus 换成已有的 P20 WorldEventPublishPort#subscribe）
+        · ops -> infra-ai → 0（P144 场景路由 / P145 网关闸门观测；JudgeChatClient 整类
+          改判给 infra-ai 并直接 implements P136 JudgePort —— 它"压根绕开网关"，
+          留在 ops 就得给 ops 引 spring-ai-openai + openai-java 两个供应商 SDK）
+        · ops -> memory   → 0（P143 记忆自省 + P116 加宽 memoriesOf 复用）
+        · ops -> project  → 0（P146 分库存取：库在哪/怎么连归 project，哪些表能看归 ops）
+
+      为什么这里没有 spring-ai-openai / langchain4j / openai-java：AI 调用一律走
+      shared.port.AiGateway 与 shared.dto 的四类类型（AGENTS.md §8.1 第 11 条）；
+      judge 的模型构建随 JudgeChatClient 迁到 infra-ai 构件（本构件只消费 P136）。
+
+      为什么引 web + json + jdbc：
+        · web —— 调试台/评估台/开发者控制台共 17 个控制器（/api/debug/**、/api/dev/**、
+          /api/worlds/{id}/test/**、/api/worlds/{id}/observability/**）+ 三条 SSE 流；
+        · json —— AI 调用日志的请求/响应快照、test_run 回放（tools.jackson）；
+        · jdbc —— 数据页/开发者数据页的表浏览与分页（JdbcTemplate，随 starter-data-jpa 进入）。
+    -->
+
+    <dependencies>
+        <dependency>
+            <groupId>com.holzyn</groupId>
+            <artifactId>actor-shared</artifactId>
+        </dependency>
+
+        <!-- SseLifecycle（调试日志流 / 事件流 / 行动流三条 SSE 的生命周期工具） -->
+        <dependency>
+            <groupId>com.holzyn</groupId>
+            <artifactId>actor-support</artifactId>
+        </dependency>
+
+        <!-- 本构件自己的表：actor_ai_call_log / actor_test_run* / actor_eval_* / actor_temporal_probe -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-data-jpa</artifactId>
+        </dependency>
+
+        <!-- @Service / @Component / @Value / @ConfigurationProperties -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-autoconfigure</artifactId>
+        </dependency>
+
+        <!-- 17 个调试/评估/开发者端点 + SSE -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-webmvc</artifactId>
+        </dependency>
+
+        <!-- AI 调用日志与 test_run 回放的 JSON 读写（tools.jackson） -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-json</artifactId>
+        </dependency>
+
+        <!-- 开发者控制台的「库维护」动作：DevSystemService 直接驱动 Flyway 做迁移/校验/信息 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-flyway</artifactId>
+        </dependency>
+
+        <dependency>
+            <groupId>org.slf4j</groupId>
+            <artifactId>slf4j-api</artifactId>
+        </dependency>
+
+        <dependency>
+            <groupId>org.projectlombok</groupId>
+            <artifactId>lombok</artifactId>
+            <optional>true</optional>
+        </dependency>
+
+        <!-- 测试：本构件的单测留在 legacy（R7 再归位），这里只为将来预留同一套替身能力 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-webmvc-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.mockito</groupId>
+            <artifactId>mockito-core</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+</project>

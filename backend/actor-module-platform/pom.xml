@@ -1,0 +1,123 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.holzyn</groupId>
+        <artifactId>holzyn-actor-parent</artifactId>
+        <version>1.1.4-beta.1</version>
+    </parent>
+
+    <artifactId>actor-module-platform</artifactId>
+    <name>actor-module-platform</name>
+    <description>平台插件：设置、模型 API、Prompt 模板、用量、本地账户、助手</description>
+
+    <!--
+      依赖铁律（设计文档 §4.3）：插件只允许依赖 actor-shared + actor-support。
+        · 不依赖 actor-runtime / actor-infra-ai（AI 只能走 shared.port.AiGateway；
+          设置页的「测试连接 / 模型目录」走 P134 ModelProbePort，向量检索走 P130 DocsRagPort）；
+        · 不依赖 actor-legacy（反向禁止：legacy 允许依赖插件，插件看不见 legacy）；
+        · 不依赖任何 actor-module-*（跨域事实一律走 shared.port）。
+
+      **整域闭合**：52 个主源码全部在本构件
+      （domain.assistant 21 + domain.settings 16 + domain.usage 5 + domain.account 10）。
+      另有 3 个「长跑测试计量」类（原 domain.usage 下的 TestUsageLog 实体/仓库/服务）
+      **留下不搬、改判给 ops**：它们由 ops 的 AiCallTraceService 驱动，属测试设施而非用量域概念。
+      施工顺序同 B7-B11「先清六条边、再搬文件」：
+        · platform -> agent  → 0（P129 PromptScenePort 六个场景组装 + P25/P15；
+          AssistantChatService 的场景参数改 PromptCatalog.temperatureOf/maxOutputTokensOf）
+        · platform -> ops    → 0（P131 AiCallObservationPort；TestUsageLog 三件套改判 ops）
+        · platform -> infra-ai → 0（P130 DocsRagPort 向量检索 + P134 ModelProbePort 设置页探测）
+        · agent -> platform  → 0（P15 PromptCatalog / P16 UsageMeter / P16b IdentityPort / P129）
+        · decision -> platform → 0（同上 + P20 AiProviderPort 的 embeddingProvider/provider）
+        · ops -> platform    → 0（P15 + P132 ConfigInspectPort + P133 UsageQueryPort + P16/P16b）
+
+      prompts/ 为什么也在这个构件：187 个模板正文是 platform 的模板资产（P15 目录的实体），
+      渲染时由 PromptResources 从 classpath 读；R7 之后它随本构件发布，legacy 只是 classpath 消费者。
+    -->
+
+    <dependencies>
+        <dependency>
+            <groupId>com.holzyn</groupId>
+            <artifactId>actor-shared</artifactId>
+        </dependency>
+
+        <!-- SSE 生命周期（助手对话的流式推送） -->
+        <dependency>
+            <groupId>com.holzyn</groupId>
+            <artifactId>actor-support</artifactId>
+        </dependency>
+
+        <!-- 设置/账户/用量/助手实体 + JPA 仓库 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-data-jpa</artifactId>
+        </dependency>
+
+        <!-- @Service / @Component / @ConfigurationProperties / ApplicationRunner -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-autoconfigure</artifactId>
+        </dependency>
+
+        <!-- 设置/账户/用量/助手 REST 端点（含 SseEmitter） -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-webmvc</artifactId>
+        </dependency>
+
+        <!-- 助手与模型配置的 JSON 列（tools.jackson） -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-json</artifactId>
+        </dependency>
+
+        <!-- 入参校验（@Valid 模型配置 / 模板 DTO） -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-validation</artifactId>
+        </dependency>
+
+        <!-- 账户/账户服务的短事务（只包写，不包 AI） -->
+        <dependency>
+            <groupId>org.springframework</groupId>
+            <artifactId>spring-tx</artifactId>
+        </dependency>
+
+        <dependency>
+            <groupId>org.slf4j</groupId>
+            <artifactId>slf4j-api</artifactId>
+        </dependency>
+
+        <dependency>
+            <groupId>org.projectlombok</groupId>
+            <artifactId>lombok</artifactId>
+            <optional>true</optional>
+        </dependency>
+
+        <!-- 测试：本构件的单元测试全部用 Mockito 替身，不加载 Spring 上下文 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-webmvc-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.mockito</groupId>
+            <artifactId>mockito-core</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <!--
+          R3 最终验证（2026-11-17 复核）：UsageServiceRegistryStatsTest 用
+          DriverManagerDataSource 在真 H2 上建目录库 actor_project 表，验证「无世界挂载时只读摘要列」。
+          该用例随 B12 迁入本构件，但 H2 测试依赖没跟着迁——测试以
+          「No suitable driver found for jdbc:h2:mem:...」报错（不是断言失败，是环境缺失）。
+          生产库驱动由 actor-app 提供，这里只进测试类路径。
+        -->
+        <dependency>
+            <groupId>com.h2database</groupId>
+            <artifactId>h2</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+</project>

@@ -17,11 +17,11 @@
  */
 
 // 世界图谱只读查询域 API（六维单域 + 三种聚合视角，共 11 个端点）
-// 说明：全部为纯只读 GET，不触发任何 AI 调用；后端 WorldGraphController 已存在，本文件只是前端接线。
-import http from './http'
+// 说明：全部为纯只读 GET，不触发任何 AI 调用；传输层是生成客户端（R6-A3），本文件只做参数收口。
+import { configuration, unwrap } from './client'
+import { WorldGraphApi } from './generated/api/world-graph-api'
 
-/** 图谱接口前缀 */
-const base = (projectId) => `/api/worlds/${projectId}/world-graph`
+const worldGraphApi = new WorldGraphApi(configuration)
 
 /**
  * 全局概览（时间 + 六维计数 + 宏观物资 + 最近事件 + 最近编年史）。
@@ -29,7 +29,7 @@ const base = (projectId) => `/api/worlds/${projectId}/world-graph`
  * @param {number|string} projectId 项目 ID
  * @returns {Promise<object>} Overview
  */
-export const fetchWorldGraphOverview = (projectId) => http.get(`${base(projectId)}/overview`)
+export const fetchWorldGraphOverview = (projectId) => unwrap(worldGraphApi.worldgraphOverview(projectId))
 
 /**
  * 地点列表。
@@ -37,7 +37,7 @@ export const fetchWorldGraphOverview = (projectId) => http.get(`${base(projectId
  * @param {number|string} projectId 项目 ID
  * @returns {Promise<Array>} LocationNode[]
  */
-export const fetchWorldGraphLocations = (projectId) => http.get(`${base(projectId)}/locations`)
+export const fetchWorldGraphLocations = (projectId) => unwrap(worldGraphApi.worldgraphLocations(projectId))
 
 /**
  * 时间节点（权威引擎位置）。
@@ -45,7 +45,7 @@ export const fetchWorldGraphLocations = (projectId) => http.get(`${base(projectI
  * @param {number|string} projectId 项目 ID
  * @returns {Promise<object>} TimeNode
  */
-export const fetchWorldGraphTime = (projectId) => http.get(`${base(projectId)}/time`)
+export const fetchWorldGraphTime = (projectId) => unwrap(worldGraphApi.worldgraphTime(projectId))
 
 /**
  * 角色列表。
@@ -57,7 +57,7 @@ export const fetchWorldGraphTime = (projectId) => http.get(`${base(projectId)}/t
  * @returns {Promise<Array>} CharacterNode[]
  */
 export const fetchWorldGraphCharacters = (projectId, params) =>
-  http.get(`${base(projectId)}/characters`, { params })
+  unwrap(worldGraphApi.worldgraphCharacters(projectId, params?.type, params?.locationId))
 
 /**
  * 事件列表。
@@ -70,7 +70,7 @@ export const fetchWorldGraphCharacters = (projectId, params) =>
  * @returns {Promise<Array>} EventNode[]
  */
 export const fetchWorldGraphEvents = (projectId, params) =>
-  http.get(`${base(projectId)}/events`, { params })
+  unwrap(worldGraphApi.worldgraphEvents(projectId, params?.kind, params?.characterId, params?.limit))
 
 /**
  * 关系列表。
@@ -81,7 +81,7 @@ export const fetchWorldGraphEvents = (projectId, params) =>
  * @returns {Promise<Array>} RelationEdge[]
  */
 export const fetchWorldGraphRelations = (projectId, params) =>
-  http.get(`${base(projectId)}/relations`, { params })
+  unwrap(worldGraphApi.worldgraphRelations(projectId, params?.characterId))
 
 /**
  * 势力列表。
@@ -89,7 +89,7 @@ export const fetchWorldGraphRelations = (projectId, params) =>
  * @param {number|string} projectId 项目 ID
  * @returns {Promise<Array>} FactionNode[]
  */
-export const fetchWorldGraphFactions = (projectId) => http.get(`${base(projectId)}/factions`)
+export const fetchWorldGraphFactions = (projectId) => unwrap(worldGraphApi.worldgraphFactions(projectId))
 
 /**
  * 宏观物资节点。
@@ -97,7 +97,7 @@ export const fetchWorldGraphFactions = (projectId) => http.get(`${base(projectId
  * @param {number|string} projectId 项目 ID
  * @returns {Promise<object>} MacroNode
  */
-export const fetchWorldGraphMacro = (projectId) => http.get(`${base(projectId)}/macro`)
+export const fetchWorldGraphMacro = (projectId) => unwrap(worldGraphApi.worldgraphMacro(projectId))
 
 /**
  * 角色视角聚合（角色 + 位置 + 关系 + 所属组织 + 参与事件）。
@@ -107,7 +107,7 @@ export const fetchWorldGraphMacro = (projectId) => http.get(`${base(projectId)}/
  * @returns {Promise<object>} CharacterView
  */
 export const fetchWorldGraphCharacterView = (projectId, id) =>
-  http.get(`${base(projectId)}/characters/${id}/view`)
+  unwrap(worldGraphApi.worldgraphCharacterView(projectId, id))
 
 /**
  * 地点视角聚合（地点 + 在场角色 + 近期事件 + 关联实体状态）。
@@ -117,7 +117,7 @@ export const fetchWorldGraphCharacterView = (projectId, id) =>
  * @returns {Promise<object>} LocationView
  */
 export const fetchWorldGraphLocationView = (projectId, id) =>
-  http.get(`${base(projectId)}/locations/${id}/view`)
+  unwrap(worldGraphApi.worldgraphLocationView(projectId, id))
 
 /**
  * 势力视角聚合（势力 + 成员 + 组织间关系分）。
@@ -126,5 +126,4 @@ export const fetchWorldGraphLocationView = (projectId, id) =>
  * @param {number|string} id 势力 ID
  * @returns {Promise<object>} FactionView
  */
-export const fetchWorldGraphFactionView = (projectId, id) =>
-  http.get(`${base(projectId)}/factions/${id}/view`)
+export const fetchWorldGraphFactionView = (projectId, id) => unwrap(worldGraphApi.worldgraphFactionView(projectId, id))

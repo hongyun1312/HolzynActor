@@ -117,3 +117,89 @@ export function drawCharacters(g, items, view) {
     }
   }
 }
+
+/** 「你」的标记半径（屏幕像素）：比角色点略大，但仍在同一量级。 */
+const PLAYER_R = 5.4
+
+/** 「你」的标记色（与活动色板不重叠：那些颜色已被 NPC 全部占用）。 */
+const PLAYER_COLOR = 0x2f6bff
+
+/**
+ * 画「你」的标记。
+ *
+ * <p>为什么与角色点分开画：他是一个<b>不同种类</b>的记号，不是人群里的又一个点。颜色、外圈、
+ * 十字准心都要与 NPC 区分开，否则用户在一堆按活动上色的小点里找不到自己；把这些差异塞进
+ * {@link drawCharacters} 的循环，只会让那段本来就按活动分色的代码多一层判断。</p>
+ *
+ * <p>为什么不随缩放变小：与角色点同理——标记是 UI 记号，不是地图上的物体。</p>
+ *
+ * @param {import('pixi.js').Graphics} g 目标（未缩放的屏幕空间容器）
+ * @param {{x:number, z:number, name?:string}|null} player 玩家位置（null=不在场，不画）
+ * @param {{scale:number, tx:number, ty:number, width:number, height:number, night?:number}} view 相机
+ */
+export function drawPlayer(g, player, view) {
+  if (!player) return
+  const x = Number(player.x)
+  const z = Number(player.z)
+  if (!Number.isFinite(x) || !Number.isFinite(z)) return
+  const { scale, tx, ty, width, height } = view
+  const sx = x * scale + tx
+  const sy = z * scale + ty
+  if (sx < -20 || sy < -20 || sx > width + 20 || sy > height + 20) return
+  const nightAlpha = 1 - Math.max(0, Math.min(1, Number(view.night) || 0)) * 0.15
+  // 外圈先画：一圈白边让它在任何底色上都能被一眼认出（包括夜里的深蓝）
+  g.circle(sx, sy, PLAYER_R + 2.4)
+  g.fill({ color: 0xffffff, alpha: 0.9 * nightAlpha })
+  g.circle(sx, sy, PLAYER_R)
+  g.fill({ color: PLAYER_COLOR, alpha: nightAlpha })
+  // 十字准心：缩到看不清细节时，它仍能让这个点区别于周围的 NPC
+  g.moveTo(sx - PLAYER_R - 3.5, sy)
+  g.lineTo(sx - PLAYER_R - 0.6, sy)
+  g.moveTo(sx + PLAYER_R + 0.6, sy)
+  g.lineTo(sx + PLAYER_R + 3.5, sy)
+  g.moveTo(sx, sy - PLAYER_R - 3.5)
+  g.lineTo(sx, sy - PLAYER_R - 0.6)
+  g.moveTo(sx, sy + PLAYER_R + 0.6)
+  g.lineTo(sx, sy + PLAYER_R + 3.5)
+  g.stroke({ width: 1.4, color: PLAYER_COLOR, alpha: 0.95 * nightAlpha })
+}
+
+/** 陪伴影子的标记半径（比「你」略小：她是跟着你的那个人）。 */
+const COMPANION_R = 4.2
+
+/** 陪伴影子的标记色（暖粉：与 NPC 的活动色板、玩家的蓝都不重叠）。 */
+const COMPANION_COLOR = 0xff7ab8
+
+/**
+ * 画跟着你的陪伴影子。
+ *
+ * <p>为什么画成「空心环 + 实心小点」而不是再一个蓝点：她与你在图上是<b>主从关系</b>，
+ * 两个一样的记号会让人分不清谁是谁；环是小一号的体型，「跟在你旁边」这件事也就一眼看得出来。</p>
+ *
+ * <p>为什么落点要错开一点：她就站在你所在的地点中心，两个记号若完全同心，后画的那个会把
+ * 先画的盖住——图上就永远只剩一个人。</p>
+ *
+ * @param {import('pixi.js').Graphics} g 目标（未缩放的屏幕空间容器）
+ * @param {Array<{x:number, z:number, name?:string}>} companions 影子位置（空数组=没人在跟）
+ * @param {{scale:number, tx:number, ty:number, width:number, height:number, night?:number}} view 相机
+ */
+export function drawCompanions(g, companions, view) {
+  if (!Array.isArray(companions) || !companions.length) return
+  const { scale, tx, ty, width, height } = view
+  const nightAlpha = 1 - Math.max(0, Math.min(1, Number(view.night) || 0)) * 0.15
+  companions.forEach((c, i) => {
+    const x = Number(c?.x)
+    const z = Number(c?.z)
+    if (!Number.isFinite(x) || !Number.isFinite(z)) return
+    // 多个影子在同一地点时横向排开（同一地点的人本来就都站在这里）
+    const sx = x * scale + tx + (i * 11)
+    const sy = z * scale + ty - 9
+    if (sx < -20 || sy < -20 || sx > width + 20 || sy > height + 20) return
+    g.circle(sx, sy, COMPANION_R + 2.0)
+    g.fill({ color: 0xffffff, alpha: 0.85 * nightAlpha })
+    g.circle(sx, sy, COMPANION_R)
+    g.fill({ color: COMPANION_COLOR, alpha: 0.32 * nightAlpha })
+    g.circle(sx, sy, COMPANION_R)
+    g.stroke({ width: 1.3, color: COMPANION_COLOR, alpha: 0.95 * nightAlpha })
+  })
+}

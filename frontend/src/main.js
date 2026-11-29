@@ -19,6 +19,9 @@
 import { createApp } from 'vue'
 import { createPinia } from 'pinia'
 import ElementPlus from 'element-plus'
+// 组件库语言包：不传 locale 时 Element Plus 用英文（分页会显示 "Total 0 / 20/page / Go to"），
+// 与全站中文界面混排（记忆归档/知识库/普通人群的分页实测）。
+import zhCn from 'element-plus/es/locale/lang/zh-cn'
 import 'element-plus/dist/index.css'
 import App from './App.vue'
 import router from '@/shared/router'
@@ -38,7 +41,7 @@ initTheme()
 const app = createApp(App)
 app.use(createPinia())
 app.use(router)
-app.use(ElementPlus)
+app.use(ElementPlus, { locale: zhCn })
 // 全局注册 HarmonyOS 图标组件（name 传 Element 图标名或 ic_public_xxx 文件名）
 app.component('HIcon', HIcon)
 app.mount('#app')
@@ -55,7 +58,7 @@ window.__holzynFontStatus = () => {
     { weight: 700, file: 'harmonyos-sc-700-*.woff2' },
     { weight: 900, file: 'harmonyos-sc-900-*.woff2' }
   ]
-  return weights.map(w => ({
+  return weights.map((w) => ({
     weight: w.weight,
     file: w.file,
     loaded: document.fonts.check(`${w.weight} 16px "HarmonyOS Sans SC"`, '中文字体')

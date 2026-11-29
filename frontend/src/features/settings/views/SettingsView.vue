@@ -18,19 +18,9 @@
     而是与「世界图谱」一致——在页面内用 PageTabs 页内主导航标签切换子页（域侧栏 → 页内标签 → 内容）。
     项目模式外壳由 ProjectLayout 提供（域侧栏常驻）；全局模式（首页 /settings/*）自带 AppShell。
   -->
-  <AppShell
-    v-if="!projectId"
-    mode="global"
-    brand-label="HolzynActor"
-    :show-sidebar="false"
-    :show-back="true"
-  >
+  <AppShell v-if="!projectId" mode="global" brand-label="HolzynActor" :show-sidebar="false" :show-back="true">
     <PageShell width="content" class="settings-page">
-      <PageTabs
-        :model-value="activeKey"
-        position="top"
-        @tab-change="onTabChange"
-      >
+      <PageTabs :model-value="activeKey" position="top" @tab-change="onTabChange">
         <el-tab-pane v-for="item in tabItems" :key="item.key" :label="item.name" :name="item.key" />
       </PageTabs>
       <!-- 各子页自带 PageHeader（一页一头），此处只挂路由出口 -->
@@ -42,11 +32,7 @@
        宽度档位按场景区分：全局设置仍走 content（1200，表单与说明文更好读）；
        项目设置升 wide（1440）——它与其它项目页共用侧栏，1920 屏下留在 1200 会让切页左右跳 120px。 -->
   <PageShell v-else width="wide" class="settings-page">
-    <PageTabs
-      :model-value="activeKey"
-      position="top"
-      @tab-change="onTabChange"
-    >
+    <PageTabs :model-value="activeKey" position="top" @tab-change="onTabChange">
       <el-tab-pane v-for="item in tabItems" :key="item.key" :label="item.name" :name="item.key" />
     </PageTabs>
     <router-view />
@@ -80,30 +66,46 @@ const isDialogueSettings = computed(() => route.path.includes('/dialogue/setting
 /** 设置子页路径前缀（项目/对谈/全局三态） */
 const base = computed(() => {
   if (!projectId.value) return '/settings'
-  return isDialogueSettings.value
-    ? `/world/${projectId.value}/dialogue/settings`
-    : `/world/${projectId.value}/settings`
+  return isDialogueSettings.value ? `/world/${projectId.value}/dialogue/settings` : `/world/${projectId.value}/settings`
 })
 
 /** 设置子页标签清单（与 navModel 同源；对谈子树去掉 player-profile 避免死链） */
-const tabItems = computed(() => SETTINGS_SUB_ITEMS
-  .filter(i => !(isDialogueSettings.value && i.rel === 'player-profile'))
-  .map(i => ({ ...i, path: `${base.value}/${i.rel}` })))
+const tabItems = computed(() =>
+  SETTINGS_SUB_ITEMS.filter((i) => !(isDialogueSettings.value && i.rel === 'player-profile')).map((i) => ({
+    ...i,
+    path: `${base.value}/${i.rel}`
+  }))
+)
 
 /** 当前激活子页 key（按路径匹配；未命中回退首项） */
 const activeKey = computed(() => {
-  const hit = tabItems.value.find(i => route.path === i.path || route.path.startsWith(i.path + '/'))
+  const hit = tabItems.value.find((i) => route.path === i.path || route.path.startsWith(i.path + '/'))
   return hit?.key || tabItems.value[0]?.key || ''
 })
 
 /** 标签点击 → 路由跳转（标签仅作导航，内容由 router-view 渲染） */
 function onTabChange(key) {
-  const item = tabItems.value.find(i => i.key === key)
+  const item = tabItems.value.find((i) => i.key === key)
   if (item && route.path !== item.path) router.push(item.path)
 }
 </script>
 
 <style scoped>
 /* 设置页：纵向节奏由 PageShell 承载；此处仅保留页面级兜底 */
-.settings-page { display: flex; flex-direction: column; gap: var(--content-gap, 16px); }
+.settings-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--content-gap, 16px);
+}
+
+/* 设置页统一落在不透明内容面上。
+   设置以「短说明 + 表单行」为主，页头、页内标签与说明文字此前直接压在背景图上：
+   一是文字对比度随背景花纹起伏，二是卡片较少时整页只剩背景，看着像没加载完。
+   宽度仍由 PageShell 的 .ps-body 限宽并居中，这里只加材质与内边距。 */
+.settings-page :deep(.ps-body) {
+  background: var(--surface-content);
+  border: 1px solid var(--border-l1);
+  border-radius: var(--radius-lg);
+  padding: var(--content-pad-y, 20px) var(--content-pad-x, 24px);
+}
 </style>

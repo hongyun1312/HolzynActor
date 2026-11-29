@@ -11,10 +11,57 @@
     </parent>
 
     <groupId>com.holzyn</groupId>
-    <artifactId>holzyn-actor</artifactId>
-    <version>1.1.3-beta.1</version>
-    <name>holzyn-actor</name>
-    <description>Holzyn 全境 - NPC 角色 AI 驱动模块（Spring Boot）</description>
+    <artifactId>holzyn-actor-parent</artifactId>
+    <version>1.1.4-beta.1</version>
+    <packaging>pom</packaging>
+    <name>holzyn-actor-parent</name>
+    <description>Holzyn 全境 - NPC 角色 AI 驱动模块（Spring Boot）· 重构期多构件聚合父 POM</description>
+
+    <!--
+      重构 R1（B0 骨架，2026-11-10）：单体 → 星型多构件（设计文档 §4.1 / §4.2）。
+      本文件是唯一构建入口：mvn -B -ntp -f backend/pom.xml clean verify
+
+      构件清单（18 构件 + 1 过渡）：
+        actor-shared      纯契约（唯一被所有插件依赖的内部构件，零内部依赖）
+        actor-runtime     轻量运行容器（装配/调度/事件总线/SPI 目录/健康检查）
+        actor-infra-ai    LLM 网关插件（AI 是插件，不是基础层）
+        actor-module-*    ×14 业务插件（彼此零编译期依赖）
+        actor-app         唯一打包点（启动类 + spring-boot repackage）
+        actor-legacy      过渡构件：承接尚未迁出的代码，R7 删除
+
+      R1 事实说明（与设计文档 §4.2 的偏差，见验收报告）：
+        1) actor-legacy 的源码根仍指向 backend/src/{main,test}（<sourceDirectory> 外置），
+           而不是把 1,600+ 文件原地搬进 backend/actor-legacy/src/。
+           原因：14 个「配置守卫」测试用 ClassPathResource("application.yml") 加载主资源，
+           资源必须与测试同构件；而 build.bat/build.sh、AGENTS.md §8.4.6 的静态资源同步路径、
+           desktop/run 脚本全部锚定 backend/src/main/resources。R1 先让「构件边界」成为事实，
+           R7 删 legacy 时再一并把资源搬进 actor-app（届时没有测试再跨构件读资源）。
+        2) 跨模块禁令单点定义在本 POM（而非复制 14 份），子构件只做豁免；理由同 §8.1「单一判定入口不得复制」。
+    -->
+
+    <modules>
+        <module>actor-shared</module>
+        <module>actor-support</module>
+        <module>actor-runtime</module>
+        <module>actor-infra-ai</module>
+        <module>actor-module-world</module>
+        <module>actor-module-map</module>
+        <module>actor-module-npc</module>
+        <module>actor-module-agent</module>
+        <module>actor-module-growth</module>
+        <module>actor-module-memory</module>
+        <module>actor-module-life-memory</module>
+        <module>actor-module-dialogue</module>
+        <module>actor-module-companion</module>
+        <module>actor-module-worldgen</module>
+        <module>actor-module-item</module>
+        <module>actor-module-project</module>
+        <module>actor-module-decision</module>
+        <module>actor-module-platform</module>
+        <module>actor-module-unity</module>
+        <module>actor-module-ops</module>
+        <module>actor-app</module>
+    </modules>
 
     <properties>
         <java.version>21</java.version>
@@ -28,6 +75,16 @@
              [OpenAiEmbeddingModel，自定义 Java 实现经 Spring RestClient 调 /embeddings，.baseUrl() 指向任意
              OpenAI 兼容端点] 与 Spring Boot 4.1 / Java 21 兼容）。 -->
         <langchain4j.version>1.19.0</langchain4j.version>
+        <!-- 重构护栏 R0（2026-11-10）：ArchUnit 1.5.1 = Maven Central 当前 release 版
+             （https://central.sonatype.com/artifact/com.tngtech.archunit/archunit-junit5 ，本地核对
+             maven-metadata.xml 于 2026-11-10），junit5 集成、支持 Java 21；选型依据见
+             docs/架构/adr/ADR-0001-架构守卫技术选型.md。 -->
+        <archunit.version>1.5.1</archunit.version>
+        <!-- 重构护栏 R0（2026-11-10）：Enforcer 3.7.0 = Maven Central 当前 release 版（2026-11-10 核对）。 -->
+        <maven-enforcer-plugin.version>3.7.0</maven-enforcer-plugin.version>
+        <!-- 唯一打包点（设计文档 §4.7）：只有 actor-app 产出可执行 jar，且文件名保持 holzyn-actor-<version>.jar，
+             让 build.bat/build.sh、desktop extraResources、run.bat/run.sh 的约定不用二次变更。 -->
+        <app.jar.finalName>holzyn-actor-${project.version}</app.jar.finalName>
     </properties>
 
     <!-- AI 接入层重构 M1（2026-09-02）：spring-ai-bom 统一管理 Spring AI 2.0.1 全部模块版本 -->
@@ -40,104 +97,191 @@
                 <type>pom</type>
                 <scope>import</scope>
             </dependency>
+
+            <!-- ===== 内部构件（星型拓扑，版本单点）===== -->
+            <dependency>
+                <groupId>com.holzyn</groupId>
+                <artifactId>actor-shared</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.holzyn</groupId>
+                <artifactId>actor-runtime</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <!-- 技术支撑构件，插件可依赖；不承载任何业务语义 -->
+            <dependency>
+                <groupId>com.holzyn</groupId>
+                <artifactId>actor-support</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.holzyn</groupId>
+                <artifactId>actor-infra-ai</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.holzyn</groupId>
+                <artifactId>actor-module-world</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.holzyn</groupId>
+                <artifactId>actor-module-map</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.holzyn</groupId>
+                <artifactId>actor-module-npc</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.holzyn</groupId>
+                <artifactId>actor-module-agent</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.holzyn</groupId>
+                <artifactId>actor-module-growth</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.holzyn</groupId>
+                <artifactId>actor-module-memory</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.holzyn</groupId>
+                <artifactId>actor-module-life-memory</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.holzyn</groupId>
+                <artifactId>actor-module-dialogue</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.holzyn</groupId>
+                <artifactId>actor-module-companion</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.holzyn</groupId>
+                <artifactId>actor-module-worldgen</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.holzyn</groupId>
+                <artifactId>actor-module-item</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.holzyn</groupId>
+                <artifactId>actor-module-project</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.holzyn</groupId>
+                <artifactId>actor-module-decision</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.holzyn</groupId>
+                <artifactId>actor-module-platform</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.holzyn</groupId>
+                <artifactId>actor-module-unity</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.holzyn</groupId>
+                <artifactId>actor-module-ops</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+
+            <!-- ===== 测试期守卫（R2 起版本单点）=====
+                 ArchUnit 由 actor-app 的架构守卫与 actor-shared 的契约守卫共用
+                 （R7 删 legacy 后，冻结规则与全量测试一起收敛到唯一装配点）。
+                 版本只在上面的 archunit.version 写一次——两处各写一份就会重演「同一个库两个版本」。 -->
+            <dependency>
+                <groupId>com.tngtech.archunit</groupId>
+                <artifactId>archunit-junit5</artifactId>
+                <version>${archunit.version}</version>
+                <scope>test</scope>
+            </dependency>
         </dependencies>
     </dependencyManagement>
 
-    <dependencies>
-        <!-- Web MVC（REST API）-->
-        <dependency>
-            <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-webmvc</artifactId>
-        </dependency>
-        <!-- U1 Unity 对接层（2026-09-21）：WebSocket 双向实时通道（原生 WebSocketHandler，不经 STOMP；
-             /ws/unity/{projectId} 主通道——Unity 主导实时世界，HA 纯 AI 大脑服务；版本由 spring-boot-dependencies 管理） -->
-        <dependency>
-            <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-websocket</artifactId>
-        </dependency>
-        <!-- JSON 序列化（Jackson：REST 请求/响应体）-->
-        <dependency>
-            <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-json</artifactId>
-        </dependency>
-        <!-- AI 接入层重构 M1（2026-09-02）：Spring AI OpenAI 兼容协议接入（OpenAiChatModel/ChatClient，
-             经 .baseUrl() 指向 DeepSeek/豆包/通义等任意兼容端点；版本由 spring-ai-bom 2.0.1 统一管理） -->
-        <dependency>
-            <groupId>org.springframework.ai</groupId>
-            <artifactId>spring-ai-openai</artifactId>
-        </dependency>
-        <!-- AI 接入层重构 M1（2026-09-02）：Spring AI ChatClient + CallAdvisor/StreamAdvisor（HolzynTraceAdvisor 记账观测
-             挂载点；2.0 起 ChatClient/advisor 独立于 spring-ai-openai 模块，需显式引入；版本由 spring-ai-bom 统一管理） -->
-        <dependency>
-            <groupId>org.springframework.ai</groupId>
-            <artifactId>spring-ai-client-chat</artifactId>
-        </dependency>
-        <!-- AI 接入层重构 M3（2026-09-05）：LangChain4j 核心（EmbeddingModel/TextSegment/InMemoryEmbeddingStore/
-             Filter 元数据过滤/Response 用量，版本 ${langchain4j.version} 显式锁定） -->
-        <dependency>
-            <groupId>dev.langchain4j</groupId>
-            <artifactId>langchain4j</artifactId>
-            <version>${langchain4j.version}</version>
-        </dependency>
-        <!-- AI 接入层重构 M3（2026-09-05）：LangChain4j OpenAI 兼容 embedding（OpenAiEmbeddingModel，
-             .baseUrl() 指向 DeepSeek/豆包/通义等任意兼容 /embeddings 端点；版本 ${langchain4j.version} 显式锁定） -->
-        <dependency>
-            <groupId>dev.langchain4j</groupId>
-            <artifactId>langchain4j-open-ai</artifactId>
-            <version>${langchain4j.version}</version>
-        </dependency>
-        <!-- 入参校验 -->
-        <dependency>
-            <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-validation</artifactId>
-        </dependency>
-        <!-- JPA（本地 H2 主 / 远程 MySQL 预留）-->
-        <dependency>
-            <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-data-jpa</artifactId>
-        </dependency>
-        <!-- U3 数据库版本化迁移（2026-10-15）：Flyway 12.4.0（Boot 4.1.0 管理，flyway-core 自带 H2 支持）。
-             schema 演进由 db/migration/*.sql 版本化迁移接管，JPA ddl-auto 收敛为 validate（见 application.yml）。 -->
-        <dependency>
-            <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-flyway</artifactId>
-        </dependency>
-        <!-- 本地嵌入式数据库（主）：H2 MySQL 兼容模式，Web/exe 本地运行默认使用；
-             compile 作用域（2026-08-21）：H2TcpServerConfig 编译期引用 org.h2.tools.Server 启动
-             TCP Server（应用运行中 DataGrip 直连同一库实例）；运行时行为与 runtime 作用域一致 -->
-        <dependency>
-            <groupId>com.h2database</groupId>
-            <artifactId>h2</artifactId>
-        </dependency>
-        <!-- 远程数据库（预留）：MySQL 驱动，remote profile 使用 -->
-        <dependency>
-            <groupId>com.mysql</groupId>
-            <artifactId>mysql-connector-j</artifactId>
-            <scope>runtime</scope>
-        </dependency>
-        <!-- 热重载 -->
-        <dependency>
-            <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-devtools</artifactId>
-            <scope>runtime</scope>
-            <optional>true</optional>
-        </dependency>
-        <!-- Lombok -->
-        <dependency>
-            <groupId>org.projectlombok</groupId>
-            <artifactId>lombok</artifactId>
-            <optional>true</optional>
-        </dependency>
-        <!-- 测试 -->
-        <dependency>
-            <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-webmvc-test</artifactId>
-            <scope>test</scope>
-        </dependency>
-    </dependencies>
-
     <build>
+        <pluginManagement>
+            <plugins>
+                <!-- 只有 actor-app 声明并执行 repackage；父级只做准备（主类 + finalName 约定） -->
+                <plugin>
+                    <groupId>org.springframework.boot</groupId>
+                    <artifactId>spring-boot-maven-plugin</artifactId>
+                    <configuration>
+                        <mainClass>com.holzyn.actor.HolzynActorApplication</mainClass>
+                    </configuration>
+                </plugin>
+            </plugins>
+        </pluginManagement>
         <plugins>
+            <!-- 重构护栏 R0（2026-11-10）：L2 物理约束（设计文档 §4.3 / §8.1）。
+                 拆成两个 execution：JDK/Maven 漂移检查对所有构件生效，跨模块禁令只对插件生效
+                 （actor-app 是装配点、actor-legacy 是过渡承接方，两者按设计豁免）。 -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-enforcer-plugin</artifactId>
+                <version>${maven-enforcer-plugin.version}</version>
+                <executions>
+                    <execution>
+                        <id>enforce-build-toolchain</id>
+                        <phase>validate</phase>
+                        <goals>
+                            <goal>enforce</goal>
+                        </goals>
+                        <configuration>
+                            <fail>true</fail>
+                            <rules>
+                                <requireJavaVersion>
+                                    <version>[21,22)</version>
+                                    <message>本仓库固定 JDK 21（设计文档 §14.1、AGENTS.md §8.5）</message>
+                                </requireJavaVersion>
+                                <requireMavenVersion>
+                                    <version>[3.9.0,)</version>
+                                    <message>本仓库固定 Maven 3.9+（AGENTS.md §8.5）</message>
+                                </requireMavenVersion>
+                                <banDuplicatePomDependencyVersions/>
+                            </rules>
+                        </configuration>
+                    </execution>
+                    <execution>
+                        <id>enforce-module-boundaries</id>
+                        <phase>validate</phase>
+                        <goals>
+                            <goal>enforce</goal>
+                        </goals>
+                        <configuration>
+                            <fail>true</fail>
+                            <rules>
+                                <bannedDependencies>
+                                    <searchTransitive>true</searchTransitive>
+                                    <excludes>
+                                        <exclude>com.holzyn:actor-module-*</exclude>
+                                        <exclude>com.holzyn:actor-runtime</exclude>
+                                        <exclude>com.holzyn:actor-infra-ai</exclude>
+                                        <exclude>com.holzyn:actor-app</exclude>
+                                        <exclude>com.holzyn:actor-legacy</exclude>
+                                    </excludes>
+                                    <message>业务插件只允许依赖 com.holzyn:actor-shared（设计文档 §4.3 星型拓扑）</message>
+                                </bannedDependencies>
+                            </rules>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-compiler-plugin</artifactId>
@@ -150,13 +294,34 @@
                     <parameters>true</parameters>
                 </configuration>
             </plugin>
-            <plugin>
-                <groupId>org.springframework.boot</groupId>
-                <artifactId>spring-boot-maven-plugin</artifactId>
-                <configuration>
-                    <mainClass>com.holzyn.actor.HolzynActorApplication</mainClass>
-                </configuration>
-            </plugin>
         </plugins>
     </build>
+    <profiles>
+        <!-- CI 环境专用：CI 检出中不包含源码树内的架构台账（backend/architecture、backend/archunit_store），
+             依赖台账取数的守卫测试在此 profile 下跳过。本地不带 -Pci 运行，行为与默认完全一致。 -->
+        <profile>
+            <id>ci</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-surefire-plugin</artifactId>
+                        <configuration>
+                            <excludes>
+                                <exclude>**/arch/ArchitectureTest.java</exclude>
+                                <exclude>**/arch/EngineBoundaryTest.java</exclude>
+                                <exclude>**/arch/ModuleBoundaryTest.java</exclude>
+                                <exclude>**/arch/ModuleCouplingBudgetTest.java</exclude>
+                                <exclude>**/arch/TableOwnershipTest.java</exclude>
+                                <exclude>**/MappingsSnapshotTest.java</exclude>
+                                <exclude>**/OpenApiSpecExportTest.java</exclude>
+                                <exclude>**/RandomSourceGuardTest.java</exclude>
+                                <exclude>**/BooleanColumnTest.java</exclude>
+                            </excludes>
+                        </configuration>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+    </profiles>
 </project>

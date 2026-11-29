@@ -12,7 +12,7 @@
   SPDX-License-Identifier: Apache-2.0
 -->
 <template>
-  <!-- 顶栏通知铃铛：未读角标 + 下拉最近通知 + 全部已读 + 跳转通知中心；打开时拉取刷新（后端通知域尚未实现数据源，当前返回空） -->
+  <!-- 顶栏通知铃铛：未读角标 + 下拉最近通知 + 全部已读 + 跳转；打开时拉取刷新（数据源是各模块的未读，目前为陪伴消息） -->
   <el-popover placement="bottom-end" :width="340" trigger="click" popper-class="bell-popover" @show="loadData">
     <template #reference>
       <el-badge :value="unreadCount" :max="99" :hidden="unreadCount === 0" class="topbar-bell">
@@ -48,8 +48,8 @@
 <script setup>
 /**
  * 顶栏通知铃铛组件。
- * 职责：展示未读角标，提供最近通知下拉列表、单条点击查看（自动已读）、全部已读、跳转通知中心。
- * 数据源：/api/notifications*（后端通知域尚未实现，占位接口返回空；UI 已接线，打开时刷新拉取）。
+ * 职责：展示未读角标，提供最近通知下拉列表、单条点击查看（自动已读并跳转）、全部已读。
+ * 数据源：`/api/notifications*`——容器层汇总各模块的未读，陪伴插件在场时就是"她发来的消息"。
  */
 import { ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
@@ -71,6 +71,7 @@ function typeTag(type) {
   if (type === 'alert') return 'danger'
   if (type === 'task_notify') return 'warning'
   if (type === 'update') return 'success'
+  if (type === 'companion') return 'success'
   return 'primary'
 }
 
@@ -79,6 +80,7 @@ function typeLabel(type) {
   if (type === 'alert') return '告警'
   if (type === 'task_notify') return '任务'
   if (type === 'update') return '更新'
+  if (type === 'companion') return '陪伴'
   return '公告'
 }
 
@@ -87,6 +89,7 @@ function typeClass(type) {
   if (type === 'alert') return 'red'
   if (type === 'task_notify') return 'orange'
   if (type === 'update') return 'green'
+  if (type === 'companion') return 'green'
   return 'blue'
 }
 
@@ -111,14 +114,21 @@ async function loadData() {
   } catch (_) { /* 通知加载失败静默处理，不影响顶栏 */ } finally { loading.value = false }
 }
 
-/** 点击单条：未读则标记已读，并跳转通知中心 */
+/**
+ * 点击单条：未读则标记已读，并跳转到这条通知自己给出的落地路径。
+ *
+ * <p>为什么跳转地址来自 {@code n.route} 而不是前端按类型猜：陪伴消息要落到
+ * `/companion/{id}`，路径规则属于后端产出这份列表的人；前端再写一遍，改一处就会有一处跳错。</p>
+ *
+ * @param {object} n 通知条目
+ */
 function onOpen(n) {
   if (!n.isRead) {
     markNotificationRead(n.id, USER_ID()).catch(() => {})
     n.isRead = true
     unreadCount.value = Math.max(0, unreadCount.value - 1)
   }
-  router.push('/')
+  router.push(n.route || '/')
 }
 
 /** 全部已读 */

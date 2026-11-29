@@ -14,21 +14,20 @@ echo "[build] npm run build ..."
 echo "[build] debug-frontend npm run build ..."
 ( cd "$ROOT/debug-frontend" && npm run build )
 
-# sync dist -> backend static
-echo "[build] sync dist -> backend/src/main/resources/static ..."
-rm -rf "$ROOT/backend/src/main/resources/static/assets"
-mkdir -p "$ROOT/backend/src/main/resources/static"
-cp -R "$ROOT/frontend/dist/." "$ROOT/backend/src/main/resources/static/"
+# sync dist -> actor-app static
+echo "[build] sync dist -> backend/actor-app/src/main/resources/static ..."
+rm -rf "$ROOT/backend/actor-app/src/main/resources/static/assets"
+mkdir -p "$ROOT/backend/actor-app/src/main/resources/static"
+cp -R "$ROOT/frontend/dist/." "$ROOT/backend/actor-app/src/main/resources/static/"
 
-# sync debug dist -> backend static/debug (clear old)
-echo "[build] sync debug dist -> backend/src/main/resources/static/debug ..."
-rm -rf "$ROOT/backend/src/main/resources/static/debug"
-mkdir -p "$ROOT/backend/src/main/resources/static/debug"
-cp -R "$ROOT/debug-frontend/dist/." "$ROOT/backend/src/main/resources/static/debug/"
-rm -rf "$ROOT/backend/target/classes/static"
+# sync debug dist -> actor-app static/debug (clear old)
+echo "[build] sync debug dist -> backend/actor-app/src/main/resources/static/debug ..."
+rm -rf "$ROOT/backend/actor-app/src/main/resources/static/debug"
+mkdir -p "$ROOT/backend/actor-app/src/main/resources/static/debug"
+cp -R "$ROOT/debug-frontend/dist/." "$ROOT/backend/actor-app/src/main/resources/static/debug/"
 
 # backend package
 echo "[build] mvn clean package ..."
 ( cd "$ROOT/backend" && mvn -q -Dmaven.test.skip=true clean package )
 
-echo "[build] OK: backend/target/holzyn-actor-1.1.3-beta.1.jar"
+echo "[build] OK: backend/actor-app/target/holzyn-actor-1.1.4-beta.1.jar"

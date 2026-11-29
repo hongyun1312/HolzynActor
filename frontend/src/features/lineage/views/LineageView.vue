@@ -13,18 +13,16 @@
 -->
 <template>
   <div class="lineage-view project-col">
-    <!-- 顶部：角色选择 + 刷新 -->
-    <div class="lg-toolbar">
-      <span class="lg-title">家族谱系</span>
-      <el-select v-model="npcRef" filterable placeholder="选择角色（本人视角）" class="lg-select" @change="loadAll">
-        <el-option v-for="ch in characters" :key="ch.id" :label="charLabel(ch)" :value="refOf(ch)" />
-      </el-select>
-      <el-button size="small" type="primary" :disabled="!npcRef" :loading="loading" @click="loadAll">刷新</el-button>
-      <span v-if="tree" class="lg-hint">
-        三代家族树 · 聚焦：{{ focusName }}（{{ tree.nodes.length }} 节点 / {{ tree.relations.length }} 边）
-      </span>
-      <span class="lg-hint">G4 遗传婚育谱系：孟德尔遗传 · 婚姻 · 子嗣 · 遗产（只读观测）</span>
-    </div>
+    <!-- 页头：改前是工具栏里一行小字标题 + 两段技术说明，没有 h1、与其它项目页层级不一致；
+         现在标题/说明走统一 PageHeader，角色选择与刷新收进右侧操作区。 -->
+    <PageHeader title="家族谱系" desc="血缘谱系与遗传档案">
+      <template #actions>
+        <el-select v-model="npcRef" filterable placeholder="选择角色（本人视角）" class="lg-select" @change="loadAll">
+          <el-option v-for="ch in characters" :key="ch.id" :label="charLabel(ch)" :value="refOf(ch)" />
+        </el-select>
+        <el-button type="primary" :disabled="!npcRef" :loading="loading" @click="loadAll">刷新</el-button>
+      </template>
+    </PageHeader>
 
     <!-- 加载失败要说出来：改前只 console.error，页面静默停在空态，用户只会看到「什么都没有」 -->
     <el-alert
@@ -62,10 +60,14 @@
                     >
                       <div class="lg-node-name">{{ node.name }}</div>
                       <div class="lg-node-rel">
-                        <el-tag size="small" :type="relTagType(node.relation)" effect="plain">{{ node.relation }}</el-tag>
+                        <el-tag size="small" :type="relTagType(node.relation)" effect="plain">{{
+                          node.relation
+                        }}</el-tag>
                       </div>
                       <div class="lg-node-meta">
-                        <el-tag size="small" :type="genderType(node.gender)" effect="plain">{{ node.gender || '—' }}</el-tag>
+                        <el-tag size="small" :type="genderType(node.gender)" effect="plain">{{
+                          node.gender || '—'
+                        }}</el-tag>
                         <span class="lg-node-stage">{{ stageLabel(node.stage) }}</span>
                         <span class="lg-node-age">{{ node.age ?? '?' }} 岁</span>
                       </div>
@@ -83,9 +85,11 @@
           <!-- 谱系边明细 -->
           <el-card shadow="never" class="lg-card">
             <template #header>
-              <div class="lg-card-head"><span>谱系边（{{ tree ? tree.relations.length : 0 }}）</span></div>
+              <div class="lg-card-head">
+                <span>谱系边（{{ tree ? tree.relations.length : 0 }}）</span>
+              </div>
             </template>
-            <el-table v-if="tree && tree.relations.length" :data="tree.relations" size="small" height="220">
+            <el-table v-if="tree && tree.relations.length" :data="tree.relations" size="small" max-height="240">
               <el-table-column label="类型" width="90">
                 <template #default="{ row }">
                   <el-tag size="small" :type="isMarriage(row) ? 'danger' : 'success'" effect="plain">
@@ -149,12 +153,21 @@
                   <span class="lg-trait-key">{{ traitLabel(t.key) }}</span>
                   <span class="lg-trait-val">{{ (t.value ?? 0).toFixed(2) }}</span>
                 </div>
-                <el-progress :percentage="Math.round((t.value ?? 0) * 100)" :show-text="false" :stroke-width="6"
-                  :color="t.value >= 0.6 ? '#67c23a' : t.value >= 0.4 ? '#e6a23c' : '#909399'" />
+                <el-progress
+                  :percentage="Math.round((t.value ?? 0) * 100)"
+                  :show-text="false"
+                  :stroke-width="6"
+                  :color="t.value >= 0.6 ? '#67c23a' : t.value >= 0.4 ? '#e6a23c' : '#909399'"
+                />
               </div>
               <!-- 15 位点 -->
               <div class="lg-genome-sec-title">位点（{{ (genome.geneLoci?.loci || []).length }}）</div>
-              <el-table v-if="(genome.geneLoci?.loci || []).length" :data="genome.geneLoci.loci" size="small" height="240">
+              <el-table
+                v-if="(genome.geneLoci?.loci || []).length"
+                :data="genome.geneLoci.loci"
+                size="small"
+                height="240"
+              >
                 <el-table-column prop="locus_id" label="位点" width="130" />
                 <el-table-column label="等位基因" width="110">
                   <template #default="{ row }">{{ (row.alleles || []).join(' / ') }}</template>
@@ -183,7 +196,13 @@
         </el-col>
       </el-row>
     </template>
-    <EmptyState v-else size="page" icon="ic_public_albums" title="请选择一位角色" desc="左侧列出本项目的全部角色；选中后查看三代家族树、谱系边与基因档案。" />
+    <EmptyState
+      v-else
+      size="page"
+      icon="ic_public_albums"
+      title="请选择一位角色"
+      desc="左侧列出本项目的全部角色；选中后查看三代家族树、谱系边与基因档案。"
+    />
   </div>
 </template>
 
@@ -205,6 +224,7 @@ import { ref, computed, watch, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { fetchCharacters, fetchLineageTree, fetchGenome } from '@/shared/api'
 import { npcRef as toNpcRef } from '@/shared/npcRef'
+import PageHeader from '@/shared/layout/PageHeader.vue'
 // V2.0 批次二：空态统一走 EmptyState
 import EmptyState from '@/shared/components/EmptyState.vue'
 
@@ -233,15 +253,31 @@ function charLabel(ch) {
   const parts = []
   if (ch?.stage) parts.push(stageLabel(ch.stage))
   if (ch?.age != null) parts.push(`${ch.age}岁`)
-  return parts.length ? `${ch.name}（${parts.join(' ')}）` : (ch?.name || '未命名角色')
+  return parts.length ? `${ch.name}（${parts.join(' ')}）` : ch?.name || '未命名角色'
 }
 
 /** 代际分列（relation 标签 → 代际） */
 const GEN = {
-  祖辈: -2, 祖父: -2, 祖母: -2, 外祖父: -2, 外祖母: -2, 祖辈配偶: -2,
-  父亲: -1, 母亲: -1, 岳父: -1, 岳母: -1, 公公: -1, 婆婆: -1,
-  本人: 0, 配偶: 0, 兄弟姐妹: 0, 亲属: 0,
-  子女: 1, 女婿: 1, 儿媳: 1, 孙辈: 2
+  祖辈: -2,
+  祖父: -2,
+  祖母: -2,
+  外祖父: -2,
+  外祖母: -2,
+  祖辈配偶: -2,
+  父亲: -1,
+  母亲: -1,
+  岳父: -1,
+  岳母: -1,
+  公公: -1,
+  婆婆: -1,
+  本人: 0,
+  配偶: 0,
+  兄弟姐妹: 0,
+  亲属: 0,
+  子女: 1,
+  女婿: 1,
+  儿媳: 1,
+  孙辈: 2
 }
 
 const generations = computed(() => {
@@ -326,7 +362,22 @@ function refName(ref) {
 }
 
 function stageLabel(s) {
-  return { INFANT: '婴儿', TODDLER: '幼儿', CHILD: '儿童', ADOLESCENT: '少年', YOUTH: '青年', PRIME: '壮年', MIDDLE: '中年', ELDER: '老年', ANCIENT: '耄耋', DECEASED: '已故' }[s] || s || '—'
+  return (
+    {
+      INFANT: '婴儿',
+      TODDLER: '幼儿',
+      CHILD: '儿童',
+      ADOLESCENT: '少年',
+      YOUTH: '青年',
+      PRIME: '壮年',
+      MIDDLE: '中年',
+      ELDER: '老年',
+      ANCIENT: '耄耋',
+      DECEASED: '已故'
+    }[s] ||
+    s ||
+    '—'
+  )
 }
 
 function genderType(g) {
@@ -367,26 +418,32 @@ function relLabel(r, type) {
 }
 
 function sourceLabel(s) {
-  return { inherited: '父母遗传（孟德尔重组）', inferred: '程序化推断（存量角色）', random: '随机初始化' }[s] || s || '—'
+  return (
+    { inherited: '父母遗传（孟德尔重组）', inferred: '程序化推断（存量角色）', random: '随机初始化' }[s] || s || '—'
+  )
 }
 
 function traitLabel(k) {
-  return {
-    OCEAN_OPENNESS: '开放性 Openness',
-    OCEAN_CONSCIENTIOUSNESS: '尽责性 Conscientiousness',
-    OCEAN_EXTRAVERSION: '外向性 Extraversion',
-    OCEAN_AGREEABLENESS: '宜人性 Agreeableness',
-    OCEAN_NEUROTICISM: '神经质 Neuroticism',
-    TEMPO_AROUSAL: '唤醒阈值（气质）',
-    TEMPO_RECOVERY: '恢复速率（气质）',
-    LEARN_SOCIAL: '社交学习倾向',
-    LEARN_HABIT: '习惯形成倾向',
-    APTITUDE_GENERAL: '天赋综合倾向'
-  }[k] || k
+  return (
+    {
+      OCEAN_OPENNESS: '开放性 Openness',
+      OCEAN_CONSCIENTIOUSNESS: '尽责性 Conscientiousness',
+      OCEAN_EXTRAVERSION: '外向性 Extraversion',
+      OCEAN_AGREEABLENESS: '宜人性 Agreeableness',
+      OCEAN_NEUROTICISM: '神经质 Neuroticism',
+      TEMPO_AROUSAL: '唤醒阈值（气质）',
+      TEMPO_RECOVERY: '恢复速率（气质）',
+      LEARN_SOCIAL: '社交学习倾向',
+      LEARN_HABIT: '习惯形成倾向',
+      APTITUDE_GENERAL: '天赋综合倾向'
+    }[k] || k
+  )
 }
 
 function epiTargetLabel(t) {
-  return { NEUROTICISM: '神经质', METABOLISM: '代谢基线', EXTRAVERSION: '外向性', AGREEABLENESS: '宜人性' }[t] || t || '—'
+  return (
+    { NEUROTICISM: '神经质', METABOLISM: '代谢基线', EXTRAVERSION: '外向性', AGREEABLENESS: '宜人性' }[t] || t || '—'
+  )
 }
 
 watch(projectId, () => {
@@ -409,55 +466,189 @@ onMounted(async () => {
 </script>
 
 <style scoped>
-.lineage-view { display: flex; flex-direction: column; gap: 12px; }
+.lineage-view {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
 
-.lg-toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.lg-title { font-weight: 700; font-size: 1.05rem; color: var(--text-primary); }
-.lg-select { width: 280px; }
-.lg-hint { font-size: 0.78rem; color: var(--text-secondary); }
+/* 页头右侧的选择器宽度（原来的 .lg-toolbar/.lg-title 已被 PageHeader 取代） */
+.lg-select {
+  width: 280px;
+}
 /* 加载失败提示条（改前失败只进 console，页面静默空白） */
-.lg-error { margin: 0; }
+.lg-error {
+  margin: 0;
+}
 
-.lg-card { border: 1px solid var(--border-l1); border-radius: 12px; margin-bottom: 12px; }
-.lg-card-head { display: flex; align-items: center; justify-content: space-between; font-weight: 600; }
+.lg-card {
+  border: 1px solid var(--border-l1);
+  border-radius: 12px;
+  margin-bottom: 12px;
+}
+.lg-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-weight: 600;
+}
 
-/* 家族树代际列 */
-.lg-tree { display: grid; grid-template-columns: repeat(4, minmax(150px, 1fr)); gap: 10px; overflow-x: auto; }
-.lg-gen { background: var(--bg-layer-2, #f5f7fb); border: 1px dashed var(--border-l1); border-radius: 10px; padding: 10px; min-width: 150px; }
-.lg-gen-title { font-size: 0.8rem; font-weight: 600; color: var(--text-secondary); margin-bottom: 8px; }
-.lg-gen-cards { display: flex; flex-direction: column; gap: 8px; }
-.lg-gen-empty { font-size: 0.75rem; color: var(--text-placeholder); padding: 6px 0; }
+/* 家族树代际列：列框各自贴合内容（align-items:start），不再四列强行拉齐到最高一列——
+   改前没有子女/祖辈时，三个空列各撑出 300px 的虚框，整块像没画完。 */
+.lg-tree {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(150px, 1fr));
+  gap: 10px;
+  overflow-x: auto;
+  align-items: start;
+}
+.lg-gen {
+  background: var(--bg-layer-2, #f5f7fb);
+  border: 1px dashed var(--border-l1);
+  border-radius: 10px;
+  padding: 10px;
+  min-width: 150px;
+}
+.lg-gen-title {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  margin-bottom: 8px;
+}
+.lg-gen-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.lg-gen-empty {
+  font-size: 0.75rem;
+  color: var(--text-placeholder);
+  padding: 6px 0;
+}
 
 .lg-node {
-  background: var(--bg-page, #fff); border: 1px solid var(--border-l1); border-radius: 10px;
-  padding: 8px 10px; cursor: pointer; transition: all 0.15s; position: relative;
+  background: var(--bg-page, #fff);
+  border: 1px solid var(--border-l1);
+  border-radius: 10px;
+  padding: 8px 10px;
+  cursor: pointer;
+  transition: all 0.15s;
+  position: relative;
 }
-.lg-node:hover { border-color: var(--accent-border, #9db8ff); box-shadow: var(--shadow-lv1); }
-.lg-node.focus { border-color: var(--brand-primary, #1d5cff); box-shadow: 0 0 0 2px var(--accent-soft, #e8efff); }
-.lg-node.deceased { opacity: 0.55; filter: grayscale(0.6); }
-.lg-node-name { font-weight: 600; font-size: 0.88rem; color: var(--text-primary); }
-.lg-node-rel { margin: 4px 0; }
-.lg-node-meta { display: flex; align-items: center; gap: 6px; font-size: 0.74rem; color: var(--text-secondary); }
-.lg-node-stage { }
-.lg-node-age { }
-.lg-node-dead { position: absolute; top: 6px; right: 8px; font-size: 0.7rem; color: var(--state-error, #f56c6c); font-weight: 600; }
-.lg-tree-hint { margin-top: 8px; font-size: 0.75rem; color: var(--text-placeholder); }
+.lg-node:hover {
+  border-color: var(--accent-border, #9db8ff);
+  box-shadow: var(--shadow-lv1);
+}
+.lg-node.focus {
+  border-color: var(--brand-primary, #1d5cff);
+  box-shadow: 0 0 0 2px var(--accent-soft, #e8efff);
+}
+.lg-node.deceased {
+  opacity: 0.55;
+  filter: grayscale(0.6);
+}
+.lg-node-name {
+  font-weight: 600;
+  font-size: 0.88rem;
+  color: var(--text-primary);
+}
+.lg-node-rel {
+  margin: 4px 0;
+}
+.lg-node-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.74rem;
+  color: var(--text-secondary);
+}
+.lg-node-stage {
+}
+.lg-node-age {
+}
+.lg-node-dead {
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  font-size: 0.7rem;
+  color: var(--state-error, #f56c6c);
+  font-weight: 600;
+}
+.lg-tree-hint {
+  margin-top: 8px;
+  font-size: 0.75rem;
+  color: var(--text-placeholder);
+}
 
 /* 谱系边 */
-.lg-rel { font-size: 0.78rem; }
-.lg-ref { font-size: 0.78rem; color: var(--text-primary); }
-.lg-arrow { margin: 0 6px; color: var(--text-placeholder); }
+.lg-rel {
+  font-size: 0.78rem;
+}
+.lg-ref {
+  font-size: 0.78rem;
+  color: var(--text-primary);
+}
+.lg-arrow {
+  margin: 0 6px;
+  color: var(--text-placeholder);
+}
 
 /* 基因档案 */
-.lg-genome-src { font-size: 0.78rem; color: var(--text-secondary); margin-bottom: 8px; }
-.lg-genome-sec-title { font-size: 0.8rem; font-weight: 600; color: var(--text-secondary); margin: 10px 0 6px; border-top: 1px dashed var(--border-l1); padding-top: 8px; }
-.lg-trait { margin-bottom: 6px; }
-.lg-trait-head { display: flex; justify-content: space-between; font-size: 0.76rem; margin-bottom: 2px; }
-.lg-trait-key { color: var(--text-regular); }
-.lg-trait-val { font-family: var(--font-mono, monospace); color: var(--text-secondary); }
-.lg-epi-list { display: flex; flex-direction: column; gap: 6px; }
-.lg-epi-item { display: flex; align-items: center; gap: 8px; font-size: 0.78rem; background: var(--bg-layer-2, #f5f7fb); border-radius: 8px; padding: 6px 8px; }
-.lg-epi-target { font-weight: 600; color: var(--text-primary); }
-.lg-epi-factor { font-family: var(--font-mono, monospace); color: var(--state-warning, #e6a23c); }
-.lg-epi-src { color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lg-genome-src {
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+  margin-bottom: 8px;
+}
+.lg-genome-sec-title {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  margin: 10px 0 6px;
+  border-top: 1px dashed var(--border-l1);
+  padding-top: 8px;
+}
+.lg-trait {
+  margin-bottom: 6px;
+}
+.lg-trait-head {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.76rem;
+  margin-bottom: 2px;
+}
+.lg-trait-key {
+  color: var(--text-regular);
+}
+.lg-trait-val {
+  font-family: var(--font-mono, monospace);
+  color: var(--text-secondary);
+}
+.lg-epi-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.lg-epi-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.78rem;
+  background: var(--bg-layer-2, #f5f7fb);
+  border-radius: 8px;
+  padding: 6px 8px;
+}
+.lg-epi-target {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.lg-epi-factor {
+  font-family: var(--font-mono, monospace);
+  color: var(--state-warning, #e6a23c);
+}
+.lg-epi-src {
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 </style>

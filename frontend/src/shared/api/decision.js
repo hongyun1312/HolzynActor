@@ -17,17 +17,36 @@
  */
 
 // 决策与协调 API：前瞻推演 / 决策 state delta / 冲突检测与资源占用 / ToM 档位
-import http from './http'
+// R6-A3：换成生成客户端。参数仍以 params 原样透传（契约只声明了常用键，其余筛选键由后端解释）。
+import { configuration, unwrap } from './client'
+import { DecisionCoordinationApi } from './generated/api/decision-coordination-api'
+
+const decisionCoordinationApi = new DecisionCoordinationApi(configuration)
 
 // 前瞻推演记录列表（npcRef 可空=全项目；limit 截断）
-export const fetchForesightRecords = (projectId, params) => http.get(`/api/worlds/${projectId}/decision/foresight`, { params })
+export const fetchForesightRecords = (projectId, params) =>
+  unwrap(decisionCoordinationApi.decisioncoordinationForesightList(projectId, undefined, undefined, { params }))
 // 前瞻触发+段落预览（不开会话不落库；{stimulusText?, importance?, urgent?, type?}）
-export const previewForesight = (projectId, params) => http.get(`/api/worlds/${projectId}/decision/foresight/preview`, { params })
+export const previewForesight = (projectId, params) =>
+  unwrap(
+    decisionCoordinationApi.decisioncoordinationForesightPreview(
+      projectId,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      { params }
+    )
+  )
 // 决策 state delta 回看（npcRef 可空=全项目）
-export const fetchStateDeltas = (projectId, params) => http.get(`/api/worlds/${projectId}/decision/state-deltas`, { params })
+export const fetchStateDeltas = (projectId, params) =>
+  unwrap(decisionCoordinationApi.decisioncoordinationStateDeltaList(projectId, undefined, undefined, { params }))
 // 冲突检测记录列表（npcRef 可空=全项目）
-export const fetchConflictRecords = (projectId, params) => http.get(`/api/worlds/${projectId}/decision/conflicts`, { params })
+export const fetchConflictRecords = (projectId, params) =>
+  unwrap(decisionCoordinationApi.decisioncoordinationConflictList(projectId, undefined, undefined, { params }))
 // 资源占用登记列表（全项目）
-export const fetchOccupancy = (projectId, params) => http.get(`/api/worlds/${projectId}/decision/occupancy`, { params })
+export const fetchOccupancy = (projectId, params) =>
+  unwrap(decisionCoordinationApi.decisioncoordinationOccupancyList(projectId, undefined, { params }))
 // ToM 推断深度档位预览（{personaJson?}）
-export const fetchTomPreview = (projectId, params) => http.get(`/api/worlds/${projectId}/decision/tom`, { params })
+export const fetchTomPreview = (projectId, params) =>
+  unwrap(decisionCoordinationApi.decisioncoordinationTomPreview(projectId, undefined, { params }))

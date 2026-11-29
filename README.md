@@ -2,398 +2,254 @@
 
 # HolzynActor
 
-### 全境众生 · 浮生
-
 <a href="assets/brand/emblem.svg" title="HolzynActor · 全境众生 · 浮生">
-  <img src="assets/brand/emblem.svg" width="150" alt="HolzynActor 全境众生 · 浮生 —— 时间一圈圈向前，众生在其中有灯亮着"/>
+  <img src="assets/brand/emblem.svg" width="140" alt="HolzynActor — 全境众生 · 浮生">
 </a>
 
-> 「生活不是我们活过的日子，而是我们记住的日子，我们为了讲述而在记忆中重现的日子。」
-> —— 加西亚·马尔克斯《活着为了讲述》
+> "Life is not what one lived, but what one remembers, and how one remembers it in order to recount it."
 >
-> *La vida no es la que uno vivió, sino la que uno recuerda y cómo la recuerda para contarla.*
->
-> **「浮生若梦，而梦中的每一次相遇，都被世界记住了。」**
->
-> 然后把它交给时间。时间会记住角色说过的话、走过的路、爱过的人。
-> 记忆沉淀为洞察，洞察生长为故事——**你不在的时候，世界没有停笔。**
+> — Gabriel García Márquez, *Living to Tell the Tale*
 
-![世界：无人值守 · 自己会走](https://img.shields.io/badge/%E4%B8%96%E7%95%8C-%E6%97%A0%E4%BA%BA%E5%80%BC%E5%AE%88%20%C2%B7%20%E8%87%AA%E5%B7%B1%E4%BC%9A%E8%B5%B0-4E9B8A?style=flat-square)![角色：像真人一样生活](https://img.shields.io/badge/%E8%A7%92%E8%89%B2-%E5%83%8F%E7%9C%9F%E4%BA%BA%E4%B8%80%E6%A0%B7%E7%94%9F%E6%B4%BB-4C6EF5?style=flat-square)![记忆：会淡化 · 会升层](https://img.shields.io/badge/%E8%AE%B0%E5%BF%86-%E4%BC%9A%E6%B7%A1%E5%8C%96%20%C2%B7%20%E4%BC%9A%E5%8D%87%E5%B1%82-6A8DEB?style=flat-square)![人格：从婴儿到耄耋](https://img.shields.io/badge/%E4%BA%BA%E6%A0%BC-%E4%BB%8E%E5%A9%B4%E5%84%BF%E5%88%B0%E8%80%84%E8%80%8B-8E7CC3?style=flat-square)
+![version](https://img.shields.io/badge/version-v1.1.4--beta.1-2F81F7?style=flat-square)
+![license](https://img.shields.io/badge/license-Apache--2.0-blue?style=flat-square)
+![java](https://img.shields.io/badge/Java-21-ED8B00?style=flat-square)
+![desktop](https://img.shields.io/badge/desktop-Windows-6C7A89?style=flat-square)
 
-![社会：自己长出来](https://img.shields.io/badge/%E7%A4%BE%E4%BC%9A-%E8%87%AA%E5%B7%B1%E9%95%BF%E5%87%BA%E6%9D%A5-C77DFF?style=flat-square)![地图：程序化写实 · 同种子可复现](https://img.shields.io/badge/%E5%9C%B0%E5%9B%BE-%E7%A8%8B%E5%BA%8F%E5%8C%96%E5%86%99%E5%AE%9E%20%C2%B7%20%E5%90%8C%E7%A7%8D%E5%AD%90%E5%8F%AF%E5%A4%8D%E7%8E%B0-E8B457?style=flat-square)![桌面端：Windows 安装版](https://img.shields.io/badge/%E6%A1%8C%E9%9D%A2%E7%AB%AF-Windows%20%E5%AE%89%E8%A3%85%E7%89%88-6C7A89?style=flat-square)![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue?style=flat-square)![版本: v1.1.3-beta.1](https://img.shields.io/badge/%E7%89%88%E6%9C%AC-v1.1.3--beta.1-2F81F7?style=flat-square)
+**English** · [简体中文](README.ch.md)
 
-<p><b>⚠️ 使用须知</b>：<b>必须自行配置 AI 模型</b>——世界的推进、角色的决策与对话全部依赖模型调用；<br/>
-程序化只作兜底，如果全按兜底走的话会非常僵，非常不真实。</p>
-
-<p>本项目仍在开发阶段，可能存在功能缺陷，<b>请不要过度信任 AI——AI 也会出错</b>。<br/>
-世界、角色都是 AI 生成的虚构内容，请勿当真。仅供研究和体验用！</p>
+An open-source AI world simulation engine: give it a lore brief, skip the scripting — it grows a world and its people, then keeps running on its own clock and rules.
 
 </div>
 
----
+> **You bring the model.** World progression, character decisions and dialogue all depend on model calls. The procedural fallback only keeps the world from collapsing — lean on it for long and everything turns stiff.
+>
+> The project is still in development and model output can be wrong. Worlds and characters are fiction; do not treat them as real information.
 
-**一句话**：HolzynActor（全境众生）是一台**让世界自己活着的 AI 世界模拟引擎**——你给它一段世界观，它还你一个会自己过日子（有家当、会买卖、会做活）、自己记事、自己长出故事的世界。
+> Developers: see the [technical README](README.tech.md) (in Chinese) for architecture, module boundaries, build, test and extension.
 
-**定位**：面向「想看到世界真的在运转的人」的世界模拟引擎。没有剧本编写，没有角色操纵。世界自行运行其时间，角色按时起居、交流传达、记录恩怨、视局势调整计划。可旁观，可发言。
+## Key Facts
 
-**形态**：以「浮生」名义出现的世界模拟引擎，运行在你自己的电脑上——本地项目数据，没有云端账号体系，但需要**自行设置 AI 模型**方能运作。可看、可干预，也可退为纯 AI 大脑交给引擎客户端掌控实时世界。它是 Holzyn 全境世界生成体系里「角色与世界驱动」的内核，独立呈现为本仓库「全境众生 · 浮生」。
-
-## 目录
-
-| 分组 | 内容 |
+| Field | Value |
 |---|---|
-| **第一次来** | [浮生之约](#浮生之约) · [核心亮点](#核心亮点) · [快速开始](#快速开始) · [常见问题](#常见问题) |
-| **它会造世界** | [世界构建与生成](#世界构建与生成) · [世界运行与时间演化](#世界运行与时间演化) · [世界的事实与因果](#世界的事实与因果) |
-| **它会过日子** | [角色认知与记忆](#角色认知与记忆) · [角色状态与情绪](#角色状态与情绪) · [角色的家当与生计](#角色的家当与生计) · [角色生命历程与人格](#角色生命历程与人格) |
-| **它会成为社会** | [社会关系与群体涌现](#社会关系与群体涌现) |
-| **看见它 · 接管它** | [世界沙盘与实时干预](#世界沙盘与实时干预) · [外部接入与质量保障](#外部接入与质量保障) |
-| **装上它** | [桌面端](#桌面端) · [快速开始](#快速开始) · [存储与数据](#存储与数据) |
-| **了解它** | [延伸阅读与研究定位](#延伸阅读与研究定位) · [开源许可](#开源许可) |
+| Project | HolzynActor（全境众生 — "all beings in the realm"） |
+| What it is | A self-hosted AI world-simulation engine: it grows a world, its residents and their daily life from a lore brief, then keeps running on its own clock and rules |
+| What it is not | Not a scripted chatbot, not a level-and-score game, not a cloud service |
+| Runs as | A Windows desktop app, or a local service with a browser UI (default `http://localhost:18080`) |
+| Built with | Java 21 · Spring Boot · Vue 3 · Electron |
+| Model | Bring your own: any OpenAI-compatible endpoint, or a locally deployed model |
+| Data | Stays on your machine; no cloud account system |
+| License | Apache License 2.0 (Copyright (c) 2026 HONGYUN) |
+| Status | Beta, under active development |
+| Repository | https://github.com/hongyun1312/HolzynActor |
+| Downloads | https://github.com/hongyun1312/HolzynActor/releases |
 
-## 浮生之约
+## Contents
 
-> 「浮生」二字落在这里：世界不必等你上线，但它记得你来过。六条承诺，每一条都落在已经跑通的机制上。
-
-| 承诺 | 在 HolzynActor 里怎么兑现 |
+| Group | What is inside |
 |---|---|
-| ⏳ **你不在，世界也没停笔** | 单一权威世界时钟 + 无人值守自转：世界按自己的节奏推进——角色按时作息、按计划行动、随局势改主意。桌面端可**最小化到系统托盘后台继续跑**；你也可以随时让它静止：暂停即冻结，恢复从冻结处接续，**不补算离线**。 |
-| 📖 **它会记得** | 四层记忆 + 世界编年史 + 项目记忆 + 知识库：说过的话、走过的路、爱过的人都会留下。记忆随时间模糊、随睡眠清洗、随巩固升层，也会在需要时被**主动想起**。 |
-| 🌱 **它会自己长大** | 全生命周期十阶段 + 人格演化 + 婚育谱系：角色从婴儿走到耄耋，重大事件会真实改变性格，结婚生子让家族树继续生长，衰老与身后事都有交代。 |
-| 🧾 **它会过日子** | 物品 · 交易 · 制作 · 装备：东西真的在谁手上，买卖真的扣货付款，打铁做饭真的占炉子花时间；刀会钝、饭会坏、衣服能挡。缺什么、有什么想出手，角色会自己找上门。 |
-| 🏘 **它会自己长出一个社会** | 关系网络 + 群体闲谈 + 中观组织 + 宏观社会演化：消息在地理上扩散、在口耳间失真，收成影响粮价、粮价影响生计、生计影响势力。 |
-| ✓ **它不会假装成功** | 统一护栏 + 兜底降级 + 独立评审 + 兜底路径验收：模型调用失败会被**降级**而不是被掩盖；世界也不会为了好看而破例。 |
+| Start | [What it does](#what-it-does) · [Screens](#screens) · [Quick start](#quick-start) |
+| Understand | [Why not just prompt a chatbot?](#why-not-just-prompt-a-chatbot) · [Architecture](#architecture) · [Data and privacy](#data-and-privacy) · [FAQ](#faq) |
+| Go deeper | [Research and design stance](#research-and-design-stance) · [Docs and license](#docs-and-license) |
 
-## 核心亮点
+## What it does
 
-- **🗺 程序化写实世界地图**——从一段世界观文字出发，先由 AI 给出「这个世界该长什么样」的地理性格与设施契约，再由确定性算法在真实地形上求地形、算路网、按契约落位、合成写实顶视地图；**同一个种子，同一座岛**，AI 挂掉也能出图（详见[世界构建与生成](#世界构建与生成)）
-- **🧠 真·认知闭环**——感知 → 记忆 → 思考 → 扮演 → 行动 → 学习，由世界运行时统一编排：角色是真的「看见 → 想 → 说 / 做 → 记住 → 成长」，而不是按脚本念台词
-- **🌍 活着的世界**——单一权威时钟推动世界前进，每天自动生成世界日报，季节与天气注入感知 / 对话 / 决策三条链路，消息在地理上扩散并在人群口耳间失真
-- **🧾 真实的生计**——物品 · 交易 · 制作 · 装备四条链路打通：开局按职业带家伙与口粮，店铺按聚落铺货；买卖真的扣货付款、能赊账也会还钱；打铁做饭要占住炉子、扣掉材料、等到时间；刀会钝、饭会坏、护具按成色挡伤害
-- **🧵 世界有事实，也有因果**——谁欠谁钱、谁答应过什么、东西在谁手上，都是有版本、可查询的世界事实；每件事都挂着「因为什么发生」，可以顺着一条事件看到前因与直接后果；私下的话、地方上的事、传开的谣言各按范围传播
-- **🧭 AI 知道自己站在哪**——每次决策与对话都带着位置、所在之处与「附近能去哪、多远、什么方位」；AI 只说「去哪」，落点由世界解析并纠正；站在谁家门口、在不在炉子旁，能做的事与不能做的事都不一样
-- **🎭 千人千面**——每次决策都注入角色的全量个性：同一件事，稳重者组织乡老议事、勇武者上前查看、医者背起药箱、隐者按兵不动
-- **👤 一生一世**——统一角色档案 + 全生命周期十阶段：角色会成长、会成家、会生养、会衰老、会离世，性格也会被经历真实地改写
-- **🏛 自己长出来的社会**——收成 → 粮价 → 生计 → 势力的因果链把气候一路传导到饭桌，中观组织自发成组，二阶涌现可检测、可回放
-- **🕰 会想、会犹豫、会回来**——高重要度事件先推演几种可能再动；被打断的事有记录，处理完按性格决定回去继续、改变安排还是彻底放弃
-- **👁 双界面 · 看得见也说得上话**——「浮生」看世界自己运转，「对谈」让世界冻结下来、坐下来和角色慢慢聊；世界地图上可点击拾取、插话、注入事件、控时、切天气
-- **🔌 可被接管**——世界也可退居为纯 AI 大脑，交给 Unity / 鸿蒙客户端主导，断开即冻结、重连从冻结处接续
-- **🧪 可被检验 · 📦 项目即文件**——独立评审通道打分（一致性 / 合理性 / 情境利用 / 前瞻性 / 自然度）+ 统一护栏降级 + 兜底不崩；整个世界可导出为单个 `.holzyn` 文件，随身携带、随时还原
-- **🤖 项目级 AI 助手**——任意页面 `Ctrl+Shift+A` 唤起元层助手：讲世界 / 角色 / 宏观 / 项目，叙事与事实双模式、逐项来源标注、项目文档向量检索；确认后还能替你干预世界，并解读任意一次 AI 决策链路
-- **💬 对谈系统**——与任意角色真正聊起来：单聊 / 群聊（同地点清醒角色围坐一桌），SSE 流式回复、玩家档案与关系（好感 / 信任 / 阶段）、会话级世界书与长对话摘要；确认后沉淀为关系变化与 NPC 记忆，不写入世界编年史（零 OOC）
-- **🖥 桌面端开箱即用**——Windows 安装版：无边框沉浸窗口、启动闪屏、托盘后台运行、安装/卸载向导，以及**自动更新**（stable / beta 双通道，更新前自动备份数据、启动失败自动恢复）。见[桌面端](#桌面端)
+### It grows a world from a brief
 
-## 世界构建与生成
+- **Three starting points**: paste or upload a long lore document for the AI to parse, fill in sections by hand, or let the ideation mode draft a first version.
+- **A generation workflow**: rules, time and space, society, history and culture, existence, and information are produced by six cooperating dimensions. Nodes run in parallel, retry, and resume from checkpoints, with progress streamed over SSE.
+- **A guided setup**: worldview, places, characters, relationships and the opening situation are completed step by step. The AI can cast a roster from the worldview, then each character's file is filled in.
+- **A map pipeline (S0–S5)**: the AI only decides what geographic character a world should have and which facilities belong in it. Terrain, coastline, rivers, roads, facility placement and the realistic top-down composite are solved by deterministic algorithms on real terrain — so houses do not end up in rivers and roads do not cut through ridges.
+- **Same seed, same island**: one seed plus the same input yields the same layout. With `mapgen.ai-enabled=false` the whole chain is deterministic, which makes comparison and replay possible.
+- **One world, one file**: a world exports to a single `.holzyn` archive (optionally password-protected). Moving machines or sharing a world takes one file.
 
-> 从一段世界观文字，到一个已经诞生、带编年史的世界。
+### The world runs on its own clock
 
-- **三种造世界入口**：上传世界观文字交给 AI 自动分段解析；手动分节填写；或交给创意发散生成
-- **工作流式世界生成**：多维 AI 工作流分工产出世界设定（部分并行、部分链式），预览确认后落库
-- **一键全自动流水线**：世界观设定 → 世界观地点 → **生成角色** → 角色卡 → 世界初始化 → 生成「世界诞生」编年史，全程实时进度
-- **角色阵容与建档**：按世界观自动设计核心角色并逐个建档；档案可完整预设，AI 只补缺、不覆盖你写好的部分
-- **故事规划与风格宪法**：生成「叙事力学」与「世界风格宪法」（语气 / 参照 / 叙事人格 / 戒律 / 题材笔记）——只定义力、不定义事件
-- **项目即文件**：整个世界导出为单个 `.holzyn` 文件，可选密码加密，换机器、送人都只需一个文件
+- **A single world clock**: time advances from real time at a configured rate. Pause freezes it, resume continues from the freeze point, and offline time is never back-filled.
+- **Staggered scheduling**: the world advances in 5-game-minute ticks; perception, decisions and memory maintenance each have their own cadence, and AI calls never block a world tick.
+- **Seasons and weather**: seasonal rotation, temperature curves, weather changes and felt temperature all feed into perception, dialogue and decisions.
+- **A daily world frame**: each game day aggregates regional weather, macro events, information packets and environmental changes for characters and the UI to read.
+- **News spreads, and distorts**: messages propagate by distance and speed and get embellished along the way. Each character hears only the version they can reach, are entitled to hear, and understand from their own angle.
+- **Facts have versions, events have causes**: who owes whom, who promised what, who holds which object — all queryable, all versioned. New events are attached to the reason they happened, so causes can be followed.
+- **Chronicle and foresight**: events are archived before being pruned; world memory, the chronicle and a "shape of tomorrow" all feed into decisions.
 
-### 世界地图生成管线（S0 → S5）
+### Characters live in it
 
-> 不是让 AI 直接画一张图，而是让 AI **只决定「什么该存在」**，把「长在哪」交给确定性算法。
+- **A cognitive loop**: perceive → remember → decide → portray → act → learn. Decisions are dispatched asynchronously; failures go into a retry queue and leave a trace — the system never fabricates an activity to cover a failure.
+- **Four layers of memory**: working memory, episodic memory, core identity and long-term archive. Memories blur over time, get cleaned during sleep, rise through layers as they consolidate, and are actively retrieved when needed.
+- **Body and mood**: hunger, thirst, energy, health and a PAD mood state all move with game time. A hungry character checks their bag first; an injured one takes to bed; moods decay and are written back to memory.
+- **Plans get interrupted**: an interrupted plan leaves a record, and afterwards the character decides — by temperament — whether to resume, rearrange or abandon it.
+- **Ten life stages**: from infancy to old age, with abilities and behaviour gated by stage. Personality shifts through major experiences, and romance, childbirth, inheritance, family lineage, ageing and death all share one set of records.
+- **Cognitive LOD**: characters far from view and unrelated to whoever is being watched take a lightweight path; when approached or involved they are promoted to full decisions. Ordinary residents are scheduled in groups rather than each running a full AI loop.
 
-| 阶段 | 谁来做 | 产出 |
+### Belongings, and a society
+
+- **Items, trade, crafting, equipment**: buying deducts goods and payment; crafting occupies a facility, consumes materials and takes time. Tools wear out, food spoils, and armour absorbs damage according to its condition.
+- **Everyone starts with belongings**: a new world issues tools, rations and clothing by occupation, and shops stock according to the settlement they belong to.
+- **Need becomes a reason to knock**: running out of food, a tool about to fail, goods to sell — each becomes a reason for a character to come looking for you.
+- **Relationships change**: relation type, affinity, trust and state evolve through dialogue, actions and events. One-to-one chats, group chats and characters' own small talk all settle into memory.
+- **Groups organise themselves**: meso-level organisations form around affiliation and events; the macro society evolves with population, economy and factions. Harvests move grain prices, prices move livelihoods, livelihoods move factions.
+- **Families continue**: romance, marriage, childbirth, inheritance and bereavement memories all happen in world time.
+
+### Three ways to be there
+
+| Mode | Time basis | What you can do |
 |---|---|---|
-| **S0 世界档案** | AI | 把世界观文字里的地理性格翻成一组**可解释的地理量**（狭长度、海岸破碎度、平原占比、河流条数…），**不含任何坐标** |
-| **S1 地形** | 确定性算法 | 同一种子同一座岛：噪声地形 + 水力侵蚀 + 生物群系 + 海岸内凹外凸与高程偏置 |
-| **S2 建筑资产** | AI | 「这一带该有什么房子」——只给类型、尺寸倾向与作用，不给坐标 |
-| **S3 路网拓扑** | AI 给拓扑、算法走线 | AI 只说「谁连谁 + 路的性格」，走线由最小代价寻路在真实地形上求 |
-| **S4 落位** | 确定性算法 | 契约设施（灯塔 / 码头 / 渡口 / 广场 / 农田…）按方位硬约束与预算落位，房屋贴街、院落补齐 |
-| **S5 合成** | 确定性算法 | 写实顶视地图：踩踏土、路肩描边、石板铺装、田垄分级、院墙菜畦、树冠与夜间窗火 |
+| **World** | World clock | Watch from the map, cut in, trigger actions, inject events, adjust time and weather |
+| **Conversation** | Frozen moment | Talk one-to-one or in a group with awake characters in the same place; on confirmation, relationships and memories settle — the conversation itself is not written into the world chronicle |
+| **Companion** | Real time | A companion character keeps their own schedule, mood, diary and private time, reaches out to you first, and can walk with you into a world |
 
-<p align="center"><img src="assets/worldmap/island-day.jpg" width="680" alt="世界地图：写实底图（正午）"></p>
+- **World live view**: real-time events, what each character is doing, macro snapshots and the world clock — without opening the map.
+- **World graph and decision traces**: time, places, characters, events, relations, factions and macro state are all queryable; a single decision's perception, thinking, action and learning can be opened segment by segment.
+- **A project-level AI assistant**: summoned with `Ctrl+Shift+A`; it can explain the world, characters, macro state and project docs, and — after confirmation — intervene in the world on your behalf.
 
-<p align="center"><img src="assets/worldmap/town-closeup.jpg" width="520" alt="聚落近景：沿街立面 · 院墙 · 菜畦 · 田垄"></p>
+### Desktop and external clients
 
-- **AI 只写「意图」，算法负责「不穿帮」**：AI 写错数字最坏只是「岛的样子不太像设定」，不会出现房子盖在河里、路穿过山脊
-- **AI 挂掉也能出图**：`mapgen.ai-enabled` 总开关 + 三层兜底（关闭 / 异常 / 输出无法解析）一律回落到**确定性兜底**；本地离线调参与线上兜底用同一套数据与算法，不会「本地好看、线上难看」
-- **AI 输出过三道闸门**：① 大类白名单（写「军事 / 宗教」直接丢）② 禁忌清单（按名字 + 大类 + 描述比对世界观禁忌）③ 必要类型补齐（缺住人的 / 卖东西的 / 种地的就从内置库补）；尺寸 / 层数 / 权重 / 颜色全部夹到真实量纲
-- **路网是「一张网」**：悬空端点吸附、碎片用最小代价补连、生成完再焊一次（田埂也纳入连通性），硬约束回归测试保证「全图只有 1 个连通分量」
-- **道路有等级**：田埂 1.6~2.4 米 / 村庄 2.4~3.2 / 主街 4.0~5.5 / 官道 6.0~8.0，宽度由等级硬钳制，AI 说石板也不听——生产路一律土路
-- **农田按人口给足**：田块数 = 人口 ÷ 3（落在 2:1 ~ 4:1），一出镇就是可耕地，田埂土路从村道接进田区
-- **异步生成 + 实时进度**：建行 → 提交异步任务 → 立刻返回，进度按项目广播（SSE）并落库；同一项目同时只允许一个 run
-- **单阶段重跑**：只重算该阶段之后的部分（S3 之后重跑不会白花 S0/S2 两次 AI 调用）
-- **可复现**：同种子两次生成逐字段一致；`mapgen.ai-enabled=false` 时全确定性，便于比对与调参
+- **A Windows installer**: a borderless 16:9 window, a launch splash, and closing the window minimises to the tray while the world keeps running in the background.
+- **Auto-update**: stable and beta channels, data backed up before updating, automatic recovery if a start-up fails; both the installer and uninstaller are guided.
+- **A Unity channel**: the client owns rendering and physics while this service becomes the AI brain; disconnecting freezes the world and reconnecting resumes from the freeze point.
+- **A native HarmonyOS client**: [HolzynActor_HarmonyOS](https://github.com/hongyun1312/HolzynActor_HarmonyOS), built with ArkTS + ArkUI and a local database.
 
-## 世界运行与时间演化
+### Quality and observability
 
-> 世界不是等你来才转的，它有自己的时钟。
+- **Unified guardrails**: empty output, repetition, malformed output, repeated failures and timeouts are intercepted and degraded to fallback paths. The world does not collapse — but it does turn stiff.
+- **Independent review**: a separate scoring channel rates consistency, plausibility, situational use, foresight and naturalness, so the system does not grade its own homework.
+- **Observability**: dashboards, AI usage, call tracing, prompt metrics, drift measurement, data inspection and spatial checks.
+- **Verifiability**: contract guards, architecture guards, assembly smoke tests and the full test suite run in CI (details in the [technical README](README.tech.md), in Chinese).
 
-- **单一权威世界时钟与三周期调度**：以「现实时间 × 速率」推算游戏时间，秒级推进、暂停冻结、随时调速；感知每 5 游戏分钟、主决策每游戏小时、记忆与总结每游戏日
-- **每日世界帧**：每天 0 点自动生成一份「世界日报」（逐区域天气、宏观事件、信息包、环境变化），AI 主生成 + 规则兜底双通道
-- **时间与季节**：季节轮转、气温曲线、天气切换与体感温度；角色的性格参数（怕冷 / 喜雨 / 夜猫子 / 体弱 / 怕热 / 恋家 / 好动）会按环境加权
-- **信息扩散与三层过滤**：消息按「距离 × 速度」在各地间传播，沿途被添油加醋地**失真**；每个角色只听到「他够得着、够格听、以他的视角」的版本
-- **星期与时间律**：环境里会写「周X」，日程与计划按工作日 / 周末、深夜到傍晚分段；同一句「出门走走」，在不同的时段与日子里分量不同
-- **对话会回写世界**：一轮对话会落成一条世界事件、对齐双方位置、按世界状态补推时间成本；对话里的承诺会变成可查询的事实，而不只是聊天记录
-- **事件先归档再淘汰**：世界事件不再只留最近五千条——淘汰前先归档，归档失败则这一轮不清理，叙事原料与审计证据不会凭空蒸发
-- **世界运行时语义**：启动全静止，进入沙盘（或被客户端接入）才运行该世界；暂停即时间冻结，恢复从冻结处接续、不补离线
-- **编年史、世界记忆与前瞻**：世界事件沉淀为时间线，实体状态按失效规则更新；另有程序化趋势（粮价 / 民怨 / 势力 / 议题的环比方向）与一句「未来一天世界走向」注入决策
-- **世界直播**：把「此刻世界正在发生什么」聚合成一页只读观测——实时事件流、角色当前行动、宏观快照、世界时钟，不进地图也能看
+## Why not just prompt a chatbot?
 
-<p align="center"><img src="assets/screenshots/dashboard.png" width="680" alt="项目仪表盘：世界时间 / 宏观社会 / 角色与知识库 / AI 用量"></p>
+A chatbot answers when you speak to it. A world has to keep going when nobody is speaking — weather moves, harvests ripen, debts come due, gossip travels. The hard part is not the reply; it is the ten thousand decisions nobody asked for.
 
-## 世界的事实与因果
+Four things a prompt cannot give you:
 
-> 一件事发生过，就该查得到；它为什么会发生，也该说得清。
+- **Continuity across time.** A chat session forgets. A world must remember who owes whom, what was promised, where the tools went — and version those facts, so an answer given yesterday still holds today.
+- **Cost and latency at scale.** One conversation is one call. A living town is thousands of calls per game day. Without scheduling, batching, cognitive LOD and a model gateway, either the bill or the queue wins.
+- **Failure you can survive.** A failed chat returns a bad message. A failed world loses a day you already paid for. Hence deterministic fallback, retry queues and replay.
+- **Output that is a state, not a message.** What you end up with is not text but a world you can inspect, query, export and recompute. A prompt gives you a paragraph; this gives you a save file.
 
-- **世界状态是「事实」，不是散落在各处的字段**：谁欠谁钱、谁答应过什么、哪件东西在谁手上、谁和谁翻过脸，都会落成带版本的世界事实——每次变化都留记录，旧版本可查
-- **每条事实都有「谁能知道」**：只发生在两个人之间的事，第三人不会凭空知道；发生在一个地方的事，在场的人才会知道；传出去的话会变成传闻，并在传播中失真
-- **每件事都有一条因果链**：新事件会挂上「因为什么发生」，可以顺着一条事件看到它的前因与直接后果；重要事件实时浮一条提示，点开就是这条链
-- **决策输入可复现**：每条决策都带着当时的世界版本号——事后可以确认模型看到的正是那个版本的世界，而不是「我记得当时是这样」
-- **知道与不知道，是同一件事的两面**：角色做决定时只会看到自己知道的那部分事实；他不知道的事不会出现在选项里，也不会在话里被说漏——这条边界本身也进了护栏
-- **可以给世界做「时间性体检」**：地点认知是否过期、答应的事是否兑现、回忆与时间线是否对得上，都能出一份可核对的报告
+If all you want is good dialogue, a persona prompt over a chat model is cheaper and better. This project is for the case where you want the town to keep living after you close the tab.
 
-## 角色认知与记忆
+## Screens
 
-> 角色不是「每小时例行做点事」，而是像人一样对世界做出即时反应。
+<p align="center"><img src="assets/screenshots/worldmap.png" width="760" alt="World sandbox: realistic top-down map, character activity stream and world evolution panels"></p>
 
-<p align="center"><img src="assets/screenshots/characters.png" width="680" alt="NPC 角色：档案 / 记忆 / 目标 / 状态 / 关系 / 人格与面具"></p>
+<p align="center"><img src="assets/screenshots/characters.png" width="760" alt="Character page: profile, memory, goals, state, relationships and personality"></p>
 
-- **六件套闭环**：感知（看见世界）→ 记忆（记住经历）→ 思考规划（有方向）→ 角色扮演（会说话）→ 行动（会做事）→ 学习（会成长）
-- **视角化感知**：以角色自己的视角组装世界——时间、所在地、在场者、可见事件、关系摘要、自身状态，加上「他当下够得着、听得到的传闻」；八类刺激源可即时唤醒他
-- **四层记忆**：工作记忆 / 经历记忆 / 核心身份 / 长期档案，按情境分层注入、按预算路由
-- **记忆会变**：随时间模糊、随睡眠清洗、随巩固从低层升到高层，谱系可追溯；核心身份随经历自编辑演进
-- **会主动想起，知识也会活**：需要时角色自己检索——角色记忆 + 世界大事记 + 人物知识卡三源检索，带冷却；知识会淡忘、会被标注「可能过时」，而角色的经历会沉淀成新的知识
-- **「我所知道的事」**：决策输入里会带上他已经知道的世界事实——谁欠他、他答应过什么、东西在谁手上——并附一个世界版本号；哪怕他此刻什么都不知道，也会留下版本行，保证每条决策输入都能复现
-- **记忆按「事情发生的时间」计龄**：回想起旧事不会让旧事变年轻；衰减报告同时给出「按事件时间」与「按检索时间」两条曲线做对照
-- **对话会自己沉淀**：每两轮自动把这一轮的关系变化与要点写进记忆，不再只在手动沉淀时才记下来
-- **双通道决策与打断**：周期通道管日常作息，即时通道管突发应对；被打断的事有记录，处理完按性格决定回去继续 / 调整 / 放弃
-- **协商与弦外之音**：盯上同一件事会真去谈一次；还会按自己的性格过度解读或直接理解对方的话
+<p align="center"><img src="assets/screenshots/desktop-window.png" width="760" alt="Windows desktop app: borderless window with a running world"></p>
 
-## 角色状态与情绪
+## Architecture
 
-> 有身体、有情绪；而身体和情绪会反过来影响他做什么。
+The backend is a single Spring Boot monolith split into 21 Maven modules around "shared contract + plugins + container + assembly root":
 
-- **生理四需 + 健康 + 心情**：饥饿 / 口渴 / 精力 / 膀胱与健康值随游戏时间衰减、随行动恢复，长时间运行不吞小数
-- **身体是有底账的**：饿了渴了先看背包——有干粮就地吃、没有才出门；受伤会扣健康、见底就卧床；护具按成色先吸收一部分伤害，衣服真的能挡刀
-- **生理会真的打断他**：危险时实时打断，放下手头事去吃饭 / 喝水 / 如厕 / 休息；进食还有三餐窗口
-- **PAD 情绪模型**：愉悦 / 唤醒 / 支配三维 + 主导情绪标签与强度；情绪会自然衰减、会写回记忆、会反向影响决策
-- **紧急度与能力自评**：派生紧急度文本与 0~3 级，升档即触发即时反应；角色对自己各领域的能力有主观评分（允许自信，也允许谦逊），偏差本身就是性格
-- **社交差异化**：对恩人、旧识、猜忌者的态度有分寸，关系随经历实时变化并反过来影响行为
-- **可观察、可调参**：状态历史曲线、实时调参面板
+- `actor-shared` — the only cross-module contract layer: ports, read-only DTOs, domain events and the simulation kernel, with zero framework dependencies;
+- `actor-runtime` — a lightweight in-process container: plugin registry, port-binding self-check, tick scheduling and the event bus;
+- `actor-infra-ai` plus 16 `actor-module-*` modules — the AI gateway, 15 business plugins and 1 swappable memory implementation; plugins have no compile-time dependencies on each other;
+- `actor-app` — the single assembly point and the single packaging point; the Spring context is assembled only here.
 
-## 角色的家当与生计
+The 16 plugins are grouped into three engines: the world engine (5 — world, map, item, worldgen, unity), the character engine (6 — npc, agent, growth, memory, dialogue, companion) and the shared layer (5 — project, decision, platform, ops, infra-ai).
 
-> 钱、货、工具、口粮——过日子不是一句话，是几本要对得上的账。
+Cross-module calls go only through `shared.port`; every business table has exactly one write path; time is read only from `SimClock`; every AI call goes through `AiGateway`. Memory was the first swappable implementation: `legacy` (persisted), `life` (life memory) and `ephemeral` (in-process rehearsal) are selected by configuration, with no changes in calling code.
 
-- **开局就有家当**：新世界按职业发放家伙、口粮与衣物，店铺按所处聚落铺货，玩家自己也有一套；重复开世界不会重复发
-- **随身物品进入决策**：角色的感知里会写「手上：柴刀（完好 98）；身上：粗布衣；带着：面包×3、水×2」，排序是「能打 → 能吃 → 能喝 → 其余」，成色满时不写数字
-- **吃饭喝水是真的在吃**：身上有干粮就地吃，东西从背包里扣掉；只有确实没有存量，才会为了吃饭专门跑一趟
-- **市场能买卖**：报价随供需浮动、成交扣货付款、钱不够买不了、货不够卖不了；可以赊账，也会按顺序还钱，欠的账挂在双方身上
-- **制作与建造要花时间**：按配方开工——先扣料、占住炉子或工台，到点才出成品；中途离场这活就作废。缺配方、缺材料、设施被别人占着，都会说清楚差在哪
-- **东西会旧**：工具逐件磨损，成色越低越打不动，卷刃还能勉强出手；食物按游戏时间腐坏；手上没刀会被打伤，血见底就卧床
-- **对话里递东西会真的转移**：「这个给你」之后，东西到了对方手上；说「回头给你」只算承诺，不算已交付
-- **缺什么，角色会自己开口**：断粮、家伙快不能用、手里有货想出手，都会成为主动来找你的理由
-- **买卖、制作、受伤、赠予都会留下记忆**：双方各自记住这次交易或这次相遇，而不是转头就忘
+The frontend is Vue 3, organised as `features/<domain>`. The desktop app uses Electron to launch the backend sidecar and owns the window, tray and auto-update.
 
-## 角色生命历程与人格
+Module inventory, port and event conventions, build commands and extension steps are in the [technical README](README.tech.md) (Chinese).
 
-> 角色不是一个固定的设定文本，而是一段被预设、又会被经历改写的人生。
+## Quick start
 
-- **统一角色档案**：身份与社会 / 外貌与体质 / 生理基线 / 气质与人格 / 价值观与动机 / 能力与知识 / 语言与表达（声音指纹）/ 习惯与日常 / 经历与创伤 / 发育·遗传·谱系 / 社会面具
-- **全生命周期十阶段**：婴儿 → 幼儿 → 学龄 → 青少年 → 青年 → 壮年 → 中年 → 老年 → 耄耋 → 已故，每阶段有明确的能力门控与行为约束
-- **此刻可发生空间**：程序化硬门控 + AI 软可能性空间（此刻内心 / 可发生状态 / 可发生行为 / 不可发生）——决策必须落在空间内，护栏校验兜底
-- **人格演化**：重大事件驱动人格受控偏移，偏移速率与幅度受发育阶段约束，全程留证据链可反查
-- **社会面具**：内心与表达分离，对权威 / 伴侣 / 陌生人 / 同伴 / 子女 / 仇怨对象 / 公共 / 私人各有抑制强度；面具会破绽——酒精、创伤触发物会让最不该失态的人失态
-- **遗传、婚育与谱系**：基因位点重组 + 表观修饰 + 噪声与突变；角色可恋爱、结婚、生育，新生儿档案按家族与时代环境自主生成
-- **衰老与死亡**：机能曲线随龄衰减、感官退化、疾病风险上升；自然死亡（调试期可关）与身后事——编年史、丧亲记忆、遗产转移
-- **认知 LOD**：按「观察强度」而不是「角色总数」分配算力——远离视线且无人相关的角色走轻量路径，一旦被靠近、被涉及或与被关注者相关，就自动升档为完整决策
+**Option 1 — installer (to just try it)**
 
-## 社会关系与群体涌现
+1. Download the latest installer from [Releases](https://github.com/hongyun1312/HolzynActor/releases) and follow the wizard.
+2. On first launch, create a local account, configure a model endpoint (an OpenAI-compatible API or a local model), and set up your own avatar.
+3. Create a world in the world gallery (ideation → worldview → cast → initialise), or import a `.holzyn` archive someone shared.
 
-> 个体之上还有一整个世界在跑：收成会一路传导到每个村民的饭桌上。
+**Option 2 — from source (to read or change the code)**
 
-- **关系与好感**：关系类型 / 好感 / 信任 / 关系状态随对话、行动、事件三挂钩实时演化，拓扑可视化
-- **关系不会永远只往一个方向走**：接近饱和会转成信任、冲突会强制转负、互助与重大事件按显著性加权——不会出现「几千次变化、九成恰好加一」这种事
-- **群聊与自主对话**：单聊、群聊，以及角色之间自己找话题闲聊、回应彼此——对话结束后自动抽取记忆并影响双向关系
-- **与角色对谈**：你也能直接和角色聊起来——单聊、群聊（与冻结时刻同地点的清醒角色围坐一桌），角色基于当时的世界状态、记忆与关系真实回应；对话结果经你确认后沉淀为关系变化与 NPC 记忆，对谈本身不写入世界编年史
-- **家族谱系与中观组织**：婚育与继承形成可追溯的家族树；势力、归属、自发成组三类群体自动派生，例行指令与事件指令会注入成员感知
-- **宏观社会演化**：人口 / 经济 / 势力的数值引擎 + 文化舆论与科技推进；**收成 → 粮价 → 生计 → 势力**的因果链把气候变化一路传导到饭桌
-- **双向联动与行为多样性**：宏观影响个体、个体行动回流宏观；状态涟漪 + 日衰减避免所有人都做同一件事
-- **二阶涌现检测与全链路回放**：防自举聚合 + 权重 / 冷却 / 比例控制 + AI 叙事回退；一次宏观推进的输入 / 参数 / 事件 / 回灌四跳可回放
-
-## 世界沙盘与实时干预
-
-> 你可以只是看着，也可以伸手推一把。
-
-<p align="center"><img src="assets/screenshots/worldmap.png" width="680" alt="世界地图：2D 写实地图 + 角色活动流 + 世界演化面板"></p>
-
-- **2D 写实世界地图**：项目默认落地页。AI 生成的真实感地图与「角色活动流 + 世界演化」双主角并置——家园、道路、区域、角色实时位置与动态一览无余
-- **地图交互**：缩放 / 平移、图层开关（道路等级 / 建筑 / 姓名 / 住所 / 角色）、点击拾取——点角色看状态与关系，点建筑看位置与用途
-- **实时通道**：角色的位置、动作、想法实时流动，时钟条实时跳动，世界动态即时广播
-- **干预手段**：插话（角色会真的回应）、触发行动、注入事件、控制时间与倍速、切换天气
-- **世界图谱**：把「世界」当成一张可查的图——时间 / 地点 / 角色 / 事件 / 关系 / 势力 / 宏观七个只读切面，全部可查询
-- **决策链路可回看**：一次决策的「感知 → 思考 → 行动 → 学习」完整链路可逐环节打开，AI 调用详情结构化呈现
-- **可观测性**：用量看板、漂移度量、数据巡检、护栏与路由、Prompt 工程指标——世界为什么这么做，有据可查
-- **空间体检**：逐角色核对「引擎认定的位置 / 图上画的位置 / 两者是否一致 / 落后多少游戏时间 / 附近有哪些可达之处」，地图页与后台不再各说各话
-- **因果抽屉与实时浮层**：从一条事件打开它的前因与直接后果；重要事件实时浮一条提示，几秒后自动收起
-- **事实台账 / 背包与装备面板**：在项目记忆里查世界事实的版本链，在角色面板看背包里有什么、成色如何、装备槽与最近流水
-- **玩家也在世界里**：你有自己的角色、位置与家当，会出现在关系图与家族树里，但不参与 NPC 自主的婚育与自然死亡
-
-<p align="center"><img src="assets/screenshots/world-graph.png" width="680" alt="世界图谱：七个只读切面"></p>
-
-## 外部接入与质量保障
-
-> 它可以是世界本身，也可以是别人世界背后的大脑。
-
-- **引擎接管**：HolzynActor 可退居为纯 AI 大脑，把实时世界交给 Unity 客户端主导——统一消息契约、心跳看门狗、序号幂等对账、断线重连续传
-- **客户端拨钟**：客户端上报游戏时刻驱动世界推进；断开即世界冻结，重连从冻结处接续、**不补离线**
-- **上报即感知**：玩家视野与交互作为新的刺激源，角色会因此被打断、改变计划
-- **环境与坐标**：客户端上报的天气环境就地生效并联动环境刺激；客户端格子坐标与服务端语义位置双向换算（1 格 = 0.2 米）
-- **原生鸿蒙端**：ArkTS + ArkUI + 本地数据库，业务与数据 100% 本地化 → [HolzynActor_HarmonyOS](https://github.com/hongyun1312/HolzynActor_HarmonyOS)
-- **可被检验**：行为质量由**独立评审通道**按五维打分（一致性 / 合理性 / 情境利用 / 前瞻性 / 自然度），样本去标识、位置打散，避免自己评自己
-- **不会假装成功，也不会停摆**：空输出、复读机、连续失败、超时统一拦在护栏里并降级到兜底路径——模型不可用时世界不会崩、不会假装成功，但**会明显变得僵硬**；这条兜底路径有专门验收守住
-- **决策模型有闸门**：并发上限 + 熔断 + 超时不再重试——一次扫描十几个角色时，不会再把判定服务冲垮、也不会陷入越重试越慢的重试风暴
-- **长跑更省**：把每次调用里重复的上下文抽成稳定的公共前缀复用，单游戏日的缓存命中率从约 32% 提升到约 48%，同样的对话等待更短、花费更少
-- **世界时间不丢、决策不造假**：世界时间用 tick 队列推进，超出容量的流逝显式记账、绝不静默丢弃；每次决策都打来源标（AI / 重试 / 程序化兜底 / 预算耗尽）——失败不伪造「在驻地歇息」这类假活动
-- **测试与长跑**：四千余条单元 / 回归测试 + 多轮真实长跑（跨自然日、跨小时边界、断线重连、整世界多日跑测）逐轮抓缺陷并留下可复现证据
-
-## 桌面端
-
-> 不是把网页塞进一个壳，而是按桌面应用的方式活：秒开、常驻、自己升级。
-
-<p align="center"><img src="assets/screenshots/desktop-window.png" width="680" alt="桌面端主界面"></p>
-
-- **无边框沉浸窗口**：每次打开固定 16:9 的 1280 × 720 窗口，自绘最小化 / 最大化 / 关闭三键，侧栏默认展开——小屏幕上也不挤
-- **启动闪屏**：点开就到，不再「点了之后干等」——闪屏随后端启动信号推进，显示「正在校验世界数据库… / 正在装载 AI 意识层… / 世界已就绪」；失败时闪屏内直接给「打开日志目录 / 重试 / 退出」，重试会清掉残留进程
-- **托盘后台运行**：关闭窗口默认最小化到系统托盘，**世界继续在后台推进**；托盘菜单「退出」才真正结束（退出前优雅停后端、数据库干净落盘）。也可在设置里改成「关闭即退出」
-- **自动更新**：内置更新器（GitHub Releases，stable / beta 双通道）——发现新版 → 确认 → 自动备份数据 → 优雅退出 → 静默升级 → 重启；**更新前自动备份、启动失败自动恢复**，世界数据零丢失
-- **安装 / 卸载向导**：中文安装向导（可选创建桌面 / 开始菜单快捷方式）、安装实时日志、Windows「设置 → 应用和功能」里的卸载入口（卸载时可选是否一并删除本地数据，默认保留）
-- **数据落在本机**：数据库、世界、上传资源都在本机用户目录；便携版不受安装目录限制
-- **跨平台说明**：安装包面向 Windows；源码可在 macOS / Linux 以 `bash run.sh` 运行（桌面壳当前只打包 Windows 目标）
-
-## 快速开始
-
-**方式一：装安装包（推荐给想直接体验的人）**
-
-1. 到 [Releases](https://github.com/hongyun1312/HolzynActor/releases) 下载最新安装包，按向导安装
-2. 首次启动会带你完成本地账户 → **配置一个模型接口**（OpenAI 兼容 API 或本地模型）→ 我的形象
-3. 进入世界画廊新建一个世界（创意发散 → 世界观设定 → **生成角色** → 初始化），或导入一个别人给的 `.holzyn` 存档包
-
-**方式二：跑源码（推荐给想看代码 / 改代码的人）**
-
-前置：**JDK 21** 与 **Node.js 20+**（Windows 另需 Maven，或直接使用仓库内 `run.bat` 的引导）
+Prerequisites: JDK 21, Node.js 20+. On Windows you also need Maven 3.9+, or just let `run.bat` bootstrap it.
 
 ```bash
 git clone https://github.com/hongyun1312/HolzynActor.git HolzynActor && cd HolzynActor
-run.bat            # Windows（macOS / Linux：bash run.sh）
-# 然后打开 http://localhost:18080
+run.bat            # Windows (macOS / Linux: bash run.sh)
+# open http://localhost:18080
 ```
 
-- 首次启动会引导你建立本地账户；进入世界画廊即可新建世界，或导入一个 `.holzyn` 存档包（内置示例世界已不随仓库分发）
-- **进入设置配置一个模型接口**（OpenAI 兼容 API 或本地模型）——这是让世界正常运转的前提，不配模型只能看到僵硬的兜底状态，详见[常见问题](#常见问题)
-- 世界默认**启动全静止**：进入世界地图（或由引擎客户端接入）后该世界才开始运行，其余世界保持静止
-- 只想要干净的前后端分离开发：后端 `mvn -o spring-boot:run`（默认 18080）、前端 `npm run dev`（默认 5174，已配 `/api` 代理）
-- 打包：`build.bat` / `build.sh` 产出后端 jar；桌面端打包见 `desktop/README.md`（`npm run pack`）
+- **Configure a model in Settings** (OpenAI-compatible API or a local model). This is a prerequisite for the world to function; without a model you only see the stiff fallback state.
+- Worlds start **fully paused** by default: a world only advances once you open its map (or an engine client connects); other worlds stay still.
+- Front-end/back-end split development: backend `mvn -o -f backend/pom.xml -pl actor-app -am spring-boot:run` (port 18080), frontend `cd frontend && npm install && npm run dev` (port 5174, `/api` proxy already configured).
+- Packaging: `build.bat` / `bash build.sh` at the repository root; the desktop installer is described in `desktop/README.md` (`npm run pack`).
 
-<p align="center"><img src="assets/screenshots/gallery.png" width="680" alt="世界画廊"></p>
+## Data and privacy
 
-## 存储与数据
+There is no cloud account system. World data lives in the local `data/` directory by default, and can be relocated with the `HOLOZYN_ACTOR_DATA_DIR` environment variable. Only the model endpoint you configure receives the prompts needed to generate content.
 
-项目数据默认存在本机 `data/` 目录（可用环境变量 `HOLOZYN_ACTOR_DATA_DIR` 重定向），本地单机部署无需外部存储。
-
-**一个世界一份存档**：目录库只存索引，每个世界自己的角色、记忆、地图、事件、物品与上传资源都装在该世界目录里——拷走一个目录就搬走一个世界，删掉一个世界不影响其它世界。
-
-| 路径 | 内容 |
+| Path | Contents |
 |---|---|
-| `data/holzyn-registry.mv.db` | 目录库：世界索引与全局配置，不含世界内容 |
-| `data/worlds/<uid>/world.mv.db` | 该世界的完整存档（角色 / 记忆 / 对谈 / 事件 / 地图 / 物品 / 用量 …） |
-| `data/worlds/<uid>/manifest.json` | 世界自描述：名称、封面、时钟快照、统计与格式版本 |
-| `data/worlds/<uid>/vector-store/` | 该世界的向量库（记忆与知识检索用） |
-| `data/worlds/<uid>/worldmap/` | 该世界的地图图块（底图 / 地形贴图 / 打包产物） |
-| `data/worlds/<uid>/worldgen/` | 该世界生成过程的产物 |
-| `data/worlds/<uid>/uploads/` | 该世界的上传资源与封面 |
-| `data/archive/pre-worldsplit-<时间>/` | 旧单库迁移前的整份备份（只增不删，可人工回退） |
-| `data/archive/deleted-worlds/<uid>-<时间>/` | 被归档删除的世界（删除不是抹掉，还能找回） |
-| `data/ai-call-logs/` | AI 调用详情 JSON 副本（供人工排查） |
-| `logs/` | 运行日志 |
+| `data/holzyn-registry.mv.db` | Registry database: world index and global settings, no world content |
+| `data/worlds/<uid>/` | A complete world: database, manifest, vector store, map tiles, uploaded assets |
+| `data/ai-call-logs/` | JSON copies of AI call details, for troubleshooting |
+| `logs/` | Runtime logs |
 
-- **旧版本自动搬家**：第一次启动会先把旧的单库整份备份，再逐个世界拆分到 `worlds/`，迁移完逐个核对；中途发现不对就停下来保持原样，不会出现「一半新一半旧」
-- **离开世界自动压实**：每次关闭世界都会把这份存档压实一次，不会越玩越臃肿
-- **导出即一个文件**：已关闭的世界可导出成单个 `.holzyn` 文件（可选密码加密）；导入时版本不兼容会直接拒绝，不会打开成半个坏存档，也不会覆盖已有的世界
-- **删除是归档**：从世界画廊删除的世界会整包移进归档目录，事后仍可人工找回
+- **One world, one save**: copy a directory and you have moved a world; deleting one world does not affect the others.
+- **Export is one file**: a closed world exports to `.holzyn` (optionally password-encrypted); importing refuses incompatible versions and never overwrites an existing world.
+- **Deleting archives**: a world removed from the gallery is moved into the archive directory as a whole, and can still be recovered.
+- **AI call logs roll over**: 7 days by default, adjustable via `HOLOZYN_ACTOR_DEBUG_AI_LOG_RETENTION_DAYS` and related variables. Worlds, characters, memories and conversations are never deleted automatically.
 
-**AI 调用日志滚动保留**：AI 调用日志（库内记录与 `data/ai-call-logs/` 文件副本）默认只保留 **7 天**，由后台定时任务（默认每 6 小时一次，启动后立即执行一次）滚动删除超期数据。可用环境变量调整（`days=0` 表示关闭滚动删除）：
-
-- `HOLOZYN_ACTOR_DEBUG_AI_LOG_RETENTION_DAYS`：保留天数（默认 `7`）
-- `HOLOZYN_ACTOR_DEBUG_AI_LOG_RETENTION_ENABLED`：滚动保留总开关（默认 `true`）
-- `HOLOZYN_ACTOR_DEBUG_AI_LOG_RETENTION_INTERVAL_MS`：定时维护间隔毫秒（默认 `21600000` = 6 小时）
-
-> 说明：对谈消息、世界、角色、记忆等**用户内容永不自动删除**；数据库结构由版本化迁移统一管理（升级不丢数据）。
-
-## 常见问题
+## FAQ
 
 <details>
-<summary><b>需要联网吗？我的数据会被传到哪去？</b></summary>
+<summary><b>Do I need an internet connection? Where does my data go?</b></summary>
 
-**必须配置 AI 模型才能正常使用。** 世界的流转、角色的选择对话、世界的设定生成、记忆/知识检索…**全部依赖模型调用**——这里的模型可以是本地自部署的，也可以是云端 API。调用的模型性能越好、速度越快，世界越真实、越流畅。
+You need a model to get real use out of it: world progression, character decisions and dialogue, lore generation, memory and knowledge retrieval all depend on model calls. The model can be local or a cloud API; the better it is, the smoother the world runs.
 
-**程序化只是最后手段，而不是使用方式。** 不配模型时世界不会崩，但那是一种退化状态：角色会退回机械的作息循环，行动僵硬、对话空洞，**非常不真实**。它的唯一目的是模型抖动或失败时不把世界搞坏。想要「像真人一样生活」的世界，必须要上模型。
+Your data stays on your own machine — the project itself has no cloud account. Only the model endpoint you configure receives the prompts needed for generation.
 
-数据方面：项目数据（世界观 / 角色 / 记忆 / 对话 / 地图）默认都存在你自己的电脑上。项目自身没有云端账号体系；只有你自己配置的模型接口会收到为生成内容而发送的提示词。
 </details>
 
 <details>
-<summary><b>我关掉之后，世界会乱吗？</b></summary>
+<summary><b>Will the world go wrong if I close the app?</b></summary>
 
-不会。你暂停就是时间停止，恢复就是从停止的地方继续，**没有补算下线**。世界停转期间，所有内存蒸馏、批量巩固、档案清理等后台工作统统不执行，不会有「回来一看过了一百年」的情况。
+No. Pausing stops time; resuming continues from that point, with no catch-up for offline hours. While the world is stopped, background work such as memory consolidation and archive cleanup does not run either. On desktop, closing the window only minimises to the tray and the world keeps advancing as configured; only "Quit" in the tray menu really ends it.
 
-桌面端关闭窗口默认只是**最小化到托盘**——世界仍在后台按你的设定继续走；想彻底停就在托盘菜单「退出」，或改用「关闭即退出」。
 </details>
 
 <details>
-<summary><b>角色做得不像人 / AI 出错了怎么办？</b></summary>
+<summary><b>Characters do not feel human, or the AI gets things wrong — what then?</b></summary>
 
-系统有三道保险：统一护栏（空输出、复读、连续失败、超时都会被拦下并降级）、兜底降级（模型失败时角色仍有一个不崩的默认行为，但会显得僵硬）、独立评审（由另一条通道给行为质量打分，自己评自己会失真）。当然，本项目仍在开发中，**请不要过度信任 AI**。
+There are three safety nets: unified guardrails intercept empty output, repetition, malformed output and timeouts; fallback degradation keeps characters behaving plausibly when a model fails; and an independent reviewer scores behaviour quality through a separate channel. Model capability is still the ceiling, and the project is still in development — please do not over-trust the AI.
+
 </details>
 
 <details>
-<summary><b>能只跑一个小村子吗？规模可以多大？</b></summary>
+<summary><b>How large a world can it run?</b></summary>
 
-目前主要在村庄 / 小镇级别打磨：典型的验收世界是 1024 × 1024 米、几十栋建筑、十几条道路，十来位有名有姓的角色加普通居民，世界里有市场、铺子、铁匠炉与田地。规模可以继续放大，但角色越多、决策越密，对算力和时间的要求越高；大规模世界请谨慎运行。
+It is currently tuned at the village and small-town scale: a typical acceptance world is 1024 × 1024 metres with a few dozen buildings, a dozen or so roads and around ten named characters plus ordinary residents — a market, shops, a smithy and fields. Scale can go up, but more characters and denser decisions mean more compute and more time.
+
 </details>
 
 <details>
-<summary><b>这是游戏吗？我能做什么？</b></summary>
+<summary><b>Is this a game?</b></summary>
 
-不是传统意义上的游戏，而是一台**可看、可干预、可接管**的世界模拟引擎：你可以旁观它自己运行，可以走进去说一句话、推一件事件，也可以把实时世界交给引擎客户端去渲染和主导。
+Not a conventional game — it is a world-simulation engine you can watch, intervene in, or hand over. You can observe it running, step in to say one thing or push one event, or let a Unity or HarmonyOS client render and drive the live world.
+
 </details>
 
-<details>
-<summary><b>为什么角色不怎么买卖，也不常做东西？</b></summary>
+## Research and design stance
 
-物品、交易、制作、装备已经在世界里跑通了，但目前仍有三条现实约束：① 模型很少主动选择「买」——多数角色更愿意自己解决，成交需要「柜台有货 + 他正想买 + 说得出要买什么」同时成立；② 制作需要有工坊或相应设施，没有这类地点的世界不会出现打铁、织布；③ 对话里递东西要说得足够明确（「这个给你」）才算交付，「回头给你」只会记为承诺。后续版本会继续放宽这些条件。
-</details>
+Two problems are repeatedly pointed out about LLM social simulation: fluent language does not equal valid behaviour, and believable role-play does not equal credible population-level outcomes. A 2025 survey framed the latter as the "micro-to-macro validity gap"; a 2026 position paper argued further that LLM agents alone are not sufficient for social simulation — interaction protocols, scheduling and the environment jointly determine the result.
 
-<details>
-<summary><b>世界地图是 AI 画的吗？会不会每次都不一样？</b></summary>
+That is why deterministic fallback, reproducibility and auditability are first-class here: the AI does judgement and expression, the program owns boundaries, facts and replay. When the model fails the world degrades but does not collapse, and a world that has been run can be compared and recomputed.
 
-世界地图是**程序化生成**的：AI 只负责「这个世界该有什么地理性格、该有哪些设施」，坐标与几何全部由确定性算法在真实地形上求解。因此**同一个种子能得到同一座岛**；只有新造世界时 AI 给出的契约不同，岛才会不同。想完全离线复现，可关闭 `mapgen.ai-enabled`，走纯确定性兜底。
-</details>
+- [From the Fluency Fallacy to the Micro-to-Macro Validity Gap (arXiv:2507.19364)](https://arxiv.org/abs/2507.19364)
+- [AI Agents Alone Are Not (Yet) Sufficient for Social Simulation (arXiv:2603.00113)](https://arxiv.org/abs/2603.00113)
+- [Validation is the central challenge for generative social simulation (Artificial Intelligence Review, 2026)](https://doi.org/10.1007/s10462-025-11412-6)
 
-## 延伸阅读与研究定位
+## Docs and license
 
-HolzynActor 的设计与实现借鉴了大量已有研究与工程实践——记忆与反思、情绪与需求、人格与发展、社会演化与涌现、可复现的实验方法，都在项目里留下了痕迹。
+| Document | Contents |
+|---|---|
+| [简体中文 README](README.ch.md) | Chinese edition (full feature walkthrough) |
+| [Technical README](README.tech.md) | Architecture, module boundaries, build, test and extension guide (Chinese) |
+| [Changelog](CHANGELOG.md) | User-visible changes in every version |
+| [Theory references](docs/HolzynActor_理论参考与借鉴来源_V1.0.md) | Research and engineering practice the design draws on |
+| [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) | How to take part, and how to report a vulnerability |
 
-完整的「借鉴与参考来源」清单（每条注明出处链接，以及**我们从它借鉴了哪个理念或理论**）见 → [**HolzynActor 理论参考与借鉴来源**](docs/HolzynActor_理论参考与借鉴来源_V1.0.md)
-
-我们也承认当前技术的边界：最新研究直言「语言流畅不等于行为效度」，并把 LLM 社会模拟的困局概括为 **从微观到宏观的有效性缺口**（[From the Fluency Fallacy to the Micro-to-Macro Validity Gap, arXiv:2507.19364](https://arxiv.org/abs/2507.19364)）；也有大量工作提醒「仅靠 LLM 智能体还不足以支撑社会模拟」。这正是本项目把**程序化兜底、可验证性、可复现**当作一等公民的原因——我们更愿意让世界跑得久、跑得住、跑得清，而不是只跑得漂亮。
-
-## 开源许可
-
-本项目采用 **Apache License 2.0** 开源发布。
-
-- 版权：Copyright (c) 2026 HONGYUN
-- 完整许可文本见 [LICENSE](LICENSE)，版权归属与第三方依赖声明见 [NOTICE](NOTICE) 与 [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES.md)
-- 任何使用、修改与分发均须保留版权与许可证声明；修改文件须注明变更
-- 本项目仅供学习与研究用途，按「AS IS」提供，不附带任何明示或默示担保；AI 输出内容由模型生成，不代表作者立场
-
-<div align="center">
-<b>浮生若梦，而梦中的每一次相遇，都被世界记住了。</b><br/>
-然后把它交给时间。
-</div>
+Licensed under the **Apache License 2.0**, Copyright (c) 2026 HONGYUN. The full text is in [LICENSE](LICENSE); third-party notices are in [NOTICE](NOTICE). Any use, modification or distribution must retain the copyright and license notices.

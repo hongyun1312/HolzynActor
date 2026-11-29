@@ -60,7 +60,7 @@ export * from './worldgen'
 export * from './sandbox'
 // 项目记忆
 export * from './worldMemory'
-// 物品与装备（对接：背包装备槽物品流水）
+// 物品与装备（M×I 对接：背包 / 装备槽 / 物品流水）
 export * from './items'
 // 决策与协调
 export * from './decision'
@@ -72,3 +72,7 @@ export * from './observability'
 export * from './worldGraph'
 // 新首页（M4：2D 世界地图双主角并置）数据源统一出口
 export * from './home'
+// 运行模式（世界 / 聊天 / 陪伴）：模式视图、切换、三模式能力矩阵
+export * from './mode'
+// 归档包（.holzyn）通用导入：按包内清单自动识别世界 / 陪伴档案
+export * from './archive'

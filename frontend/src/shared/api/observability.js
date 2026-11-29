@@ -16,8 +16,11 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-// 观测域只读聚合 API（布局重构批次③ 的后端配套，纯只读、零 AI 成本）
-import http from './http'
+// 观测域只读聚合 API（布局重构批次③ 的后端配套，纯只读、零 AI 成本；R6-A3：换成生成客户端）
+import { configuration, unwrap } from './client'
+import { ProjectObservabilityApi } from './generated/api/project-observability-api'
+
+const observabilityApi = new ProjectObservabilityApi(configuration)
 
 /**
  * AI 运行时状态（窗口内聚合）。
@@ -31,10 +34,7 @@ import http from './http'
  * @returns {Promise<object>} 状态视图（trace 未开启时 traceEnabled=false）
  */
 export const fetchAiRuntimeStatus = (projectId, windowMinutes = 30) =>
-  http.get(`/api/worlds/${projectId}/ai-runtime/status`, {
-    params: { windowMinutes },
-    timeout: 8000
-  })
+  unwrap(observabilityApi.projectobservabilityAiRuntimeStatus(projectId, windowMinutes, { timeout: 8000 }))
 
 /**
  * 全局搜索（服务端兜底）。
@@ -50,7 +50,4 @@ export const fetchAiRuntimeStatus = (projectId, windowMinutes = 30) =>
  * @returns {Promise<object>} 分组命中结果
  */
 export const fetchGlobalSearch = (projectId, { q, types, limit } = {}) =>
-  http.get(`/api/worlds/${projectId}/search`, {
-    params: { q, types, limit },
-    timeout: 8000
-  })
+  unwrap(observabilityApi.projectobservabilitySearch(projectId, q, types, limit, { timeout: 8000 }))

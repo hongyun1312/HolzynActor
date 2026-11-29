@@ -28,6 +28,9 @@ export default defineConfig({
   //     提升成静态共享 chunk（未验证到崩，但会改变首屏集合）。
   //   · 分组只决定"同一批模块放进哪个文件"，不决定"是否首屏加载"。
   build: {
+    // 每次构建前清空 outDir：不清的话旧 hash 的 chunk 会留在 dist 里，同步到后端 static 时
+    // 一并入库死文件，且它们永远不会被任何 index.html 引用（实测连跑三次后 assets 从 224 涨到 337）。
+    emptyOutDir: true,
     rolldownOptions: {
       output: {
         codeSplitting: {

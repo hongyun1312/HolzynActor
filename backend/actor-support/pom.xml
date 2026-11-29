@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.holzyn</groupId>
+        <artifactId>holzyn-actor-parent</artifactId>
+        <version>1.1.4-beta.1</version>
+    </parent>
+
+    <artifactId>actor-support</artifactId>
+    <name>actor-support</name>
+    <description>技术支撑构件：SSE 生命周期等无业务、无装配的通用手段（插件可依赖，它不依赖插件）</description>
+
+    <!--
+      定位（/新增）：
+        有些能力既不属于任何业务域，又必须被多个插件共用。典型是 SSE 生命周期——
+        它依赖 Spring 的 SseEmitter（进不了「零非 JDK 依赖」的 actor-shared），
+        又被 10+ 个插件共用（放进任何单个插件都会让其余插件反向依赖它）。
+
+      判定口径（与 shared / runtime 划界）：
+        · actor-shared   纯契约：port 接口 / dto record / 事件 / 错误信封，零第三方运行期依赖；
+        · actor-support  技术手段：传输（SSE）、序列化辅助、心跳/重连等，无业务语义、无业务依赖；
+        · actor-runtime  装配容器：调度、模块生命周期、SPI 注册表、健康检查（插件不得依赖）；
+        · actor-module-* 业务插件：只认 shared 契约 + support 手段。
+
+      依赖铁律：本构件只允许依赖第三方库，不依赖任何 actor-shared / actor-runtime / actor-module-*
+      （父 POM 的 enforce-module-boundaries 会拦；shared 也不允许反向依赖本构件，保持星型）。
+    -->
+
+    <dependencies>
+        <!-- @Component / @Configuration -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-autoconfigure</artifactId>
+        </dependency>
+        <!-- SseEmitter（SSE 传输载体） -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-webmvc</artifactId>
+        </dependency>
+        <!-- SLF4J 门面（实现由 app 的 logback 提供） -->
+        <dependency>
+            <groupId>org.slf4j</groupId>
+            <artifactId>slf4j-api</artifactId>
+        </dependency>
+        <!--
+           收尾：两个技术工具从 legacy 的 `com.holzyn.actor.common` 搬进来——
+            · support.persistence.JsonColumnConverter：JPA JSON 列转换器（实体用，需要 jakarta.persistence）；
+            · support.tx.AfterCommit：事务提交后执行（需要 spring-tx 的 TransactionSynchronization）。
+          为什么放这里而不是 actor-shared：两者都是纯技术实现，shared 是契约层（只许 JDK + record/接口，
+          ContractGuardTest 结构化守卫）；也不是 npc——growth/knowledge 的实体同样在用，
+          放 npc 会凭空造出 `growth -> npc` 与 `agent -> npc` 两条刚清掉的边。
+        -->
+        <dependency>
+            <groupId>jakarta.persistence</groupId>
+            <artifactId>jakarta.persistence-api</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework</groupId>
+            <artifactId>spring-tx</artifactId>
+        </dependency>
+        <!-- JsonColumnConverter 的 readTree/writeValueAsString（与各实体构件同一份 Jackson 3） -->
+        <dependency>
+            <groupId>tools.jackson.core</groupId>
+            <artifactId>jackson-databind</artifactId>
+        </dependency>
+        <!-- Lombok：@Slf4j（编译期） -->
+        <dependency>
+            <groupId>org.projectlombok</groupId>
+            <artifactId>lombok</artifactId>
+            <optional>true</optional>
+        </dependency>
+
+        <!-- 测试：JUnit 5 + Spring 测试工具（SseEmitter 真实对象） -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-webmvc-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+</project>

@@ -24,7 +24,15 @@
             </el-select>
           </el-form-item>
           <el-form-item label="时间范围">
-            <el-date-picker v-model="filter.dateRange" type="daterange" value-format="YYYY-MM-DD" range-separator="至" start-placeholder="开始" end-placeholder="结束" style="width: 100%" />
+            <el-date-picker
+              v-model="filter.dateRange"
+              type="daterange"
+              value-format="YYYY-MM-DD"
+              range-separator="至"
+              start-placeholder="开始"
+              end-placeholder="结束"
+              style="width: 100%"
+            />
           </el-form-item>
           <el-form-item label="状态">
             <el-select v-model="filter.status" clearable placeholder="全部状态" style="width: 100%">
@@ -55,21 +63,25 @@
           <el-tag v-if="live" size="small" type="success">实时订阅中</el-tag>
         </div>
         <div v-if="timeline.length === 0" class="tl-empty">
-          <EmptyState
-            size="inline"
-            icon="ic_public_clock"
-            title="还没有行动记录——世界推进或手动触发一次行动后出现"
-          />
+          <EmptyState size="inline" icon="ic_public_clock" title="还没有行动记录——世界推进或手动触发一次行动后出现" />
         </div>
         <div v-else class="tl-list">
-          <div v-for="n in timeline" :key="`${n.kind}-${n.id}`" class="tl-node" :class="`kind-${n.kind}`" @click="selectNode(n)">
+          <div
+            v-for="n in timeline"
+            :key="`${n.kind}-${n.id}`"
+            class="tl-node"
+            :class="`kind-${n.kind}`"
+            @click="selectNode(n)"
+          >
             <div class="tl-time">{{ fmtTime(n.time) }}</div>
             <div class="tl-dot" />
             <div class="tl-body">
               <div class="tl-head">
                 <el-tag size="small" :type="nodeTagType(n.kind)">{{ nodeKindLabel(n.kind) }}</el-tag>
                 <span class="tl-char">{{ charName(n.characterId) || '世界' }}</span>
-                <el-tag v-if="n.status" size="small" effect="plain" :type="statusTagType(n.status)">{{ statusLabel(n.status) }}</el-tag>
+                <el-tag v-if="n.status" size="small" effect="plain" :type="statusTagType(n.status)">{{
+                  statusLabel(n.status)
+                }}</el-tag>
               </div>
               <div class="tl-text">{{ nodeText(n) }}</div>
             </div>
@@ -82,17 +94,35 @@
     <div v-if="selected" class="tl-detail">
       <div class="detail-header">
         <span class="detail-title">行动详情</span>
-        <el-button size="small" text @click="selected = null"><el-icon><HIcon name="Close" /></el-icon></el-button>
+        <el-button size="small" text @click="selected = null"
+          ><el-icon><HIcon name="Close" /></el-icon
+        ></el-button>
       </div>
       <div class="detail-grid">
-        <div class="detail-item"><span class="k">类型</span><span class="v">{{ selected.type || '—' }}</span></div>
-        <div class="detail-item"><span class="k">目标</span><span class="v">{{ selected.target || '—' }}</span></div>
-        <div class="detail-item"><span class="k">决策理由</span><span class="v">{{ selected.reason || selected.detail || '—' }}</span></div>
-        <div class="detail-item"><span class="k">优先级</span><span class="v">{{ selected.urgency != null ? selected.urgency : '—' }}</span></div>
-        <div class="detail-item"><span class="k">状态</span><span class="v">{{ selected.status ? statusLabel(selected.status) : '—' }}</span></div>
-        <div class="detail-item"><span class="k">耗时</span><span class="v">{{ selected.duration != null ? selected.duration + ' 分钟' : '—' }}</span></div>
+        <div class="detail-item">
+          <span class="k">类型</span><span class="v">{{ selected.type || '—' }}</span>
+        </div>
+        <div class="detail-item">
+          <span class="k">目标</span><span class="v">{{ selected.target || '—' }}</span>
+        </div>
+        <div class="detail-item">
+          <span class="k">决策理由</span><span class="v">{{ selected.reason || selected.detail || '—' }}</span>
+        </div>
+        <div class="detail-item">
+          <span class="k">优先级</span><span class="v">{{ selected.urgency != null ? selected.urgency : '—' }}</span>
+        </div>
+        <div class="detail-item">
+          <span class="k">状态</span><span class="v">{{ selected.status ? statusLabel(selected.status) : '—' }}</span>
+        </div>
+        <div class="detail-item">
+          <span class="k">耗时</span
+          ><span class="v">{{ selected.duration != null ? selected.duration + ' 分钟' : '—' }}</span>
+        </div>
         <div v-if="selected.params && Object.keys(selected.params).length" class="detail-item wide">
-          <span class="k">参数</span><span class="v"><pre class="param-pre">{{ JSON.stringify(selected.params, null, 2) }}</pre></span>
+          <span class="k">参数</span
+          ><span class="v">
+            <pre class="param-pre">{{ JSON.stringify(selected.params, null, 2) }}</pre>
+          </span>
         </div>
       </div>
       <div class="detail-ops">
@@ -118,10 +148,21 @@
           <el-input v-model="triggerDialog.reason" type="textarea" :rows="2" placeholder="可选：为什么触发这次行动" />
         </el-form-item>
         <el-form-item label="计划时间">
-          <el-date-picker v-model="triggerDialog.plannedTime" type="datetime" value-format="YYYY-MM-DD HH:mm" placeholder="留空 = 立即执行（填未来时间 = 定时执行）" style="width: 100%" />
+          <el-date-picker
+            v-model="triggerDialog.plannedTime"
+            type="datetime"
+            value-format="YYYY-MM-DD HH:mm"
+            placeholder="留空 = 立即执行（填未来时间 = 定时执行）"
+            style="width: 100%"
+          />
         </el-form-item>
         <el-form-item label="情境">
-          <el-input v-model="triggerDialog.situation" type="textarea" :rows="2" placeholder="可选：当前情境描述（缺省由系统组装）" />
+          <el-input
+            v-model="triggerDialog.situation"
+            type="textarea"
+            :rows="2"
+            placeholder="可选：当前情境描述（缺省由系统组装）"
+          />
         </el-form-item>
       </el-form>
       <template #footer>
@@ -144,7 +185,11 @@ import { ref, reactive, onMounted, onBeforeUnmount } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
-  fetchCharacters, fetchProjectActionTimeline, triggerAction, updateActionStatus, actionStreamUrl
+  fetchCharacters,
+  fetchProjectActionTimeline,
+  triggerAction,
+  updateActionStatus,
+  actionStreamUrl
 } from '@/shared/api'
 import { createSubscription, SSE_EVENTS } from '@/shared/sse/sseClient'
 // V2.0 批次二：空态统一走 EmptyState
@@ -163,11 +208,18 @@ const loading = ref(false)
 const live = ref(false)
 
 const filter = reactive({ characterId: null, dateRange: null, status: null, triggerType: null })
-const triggerDialog = reactive({ visible: false, characterId: null, reason: '', plannedTime: null, situation: '', loading: false })
+const triggerDialog = reactive({
+  visible: false,
+  characterId: null,
+  reason: '',
+  plannedTime: null,
+  situation: '',
+  loading: false
+})
 
 /** 角色名 */
 function charName(cid) {
-  const ch = characters.value.find(x => x.id === cid)
+  const ch = characters.value.find((x) => x.id === cid)
   return ch ? ch.name : null
 }
 
@@ -179,12 +231,12 @@ function fmtTime(t) {
 
 /** 节点类型文案 */
 function nodeKindLabel(kind) {
-  return kind === 'plan' ? '行动决策' : (kind === 'event' ? '世界事件' : '执行日志')
+  return kind === 'plan' ? '行动' : kind === 'event' ? '世界事件' : '执行'
 }
 
 /** 节点类型标签颜色 */
 function nodeTagType(kind) {
-  return kind === 'plan' ? 'primary' : (kind === 'event' ? 'warning' : 'info')
+  return kind === 'plan' ? 'primary' : kind === 'event' ? 'warning' : 'info'
 }
 
 /** 状态文案 */
@@ -220,10 +272,47 @@ async function load() {
     plans.value = data.plans || []
     logs.value = data.logs || []
     events.value = data.events || []
-    timeline.value = data.timeline || []
+    timeline.value = collapseRepeats(data.timeline || [])
     selected.value = null
-  } catch (e) { ElMessage.error(e.message || '加载失败') }
-  finally { loading.value = false }
+  } catch (e) {
+    ElMessage.error(e.message || '加载失败')
+  } finally {
+    loading.value = false
+  }
+}
+
+/**
+ * 合并「同一件事的重复节点」。
+ *
+ * <p>一次行动在后端会留下两种节点：决策（plan）与执行日志（log）。角色被打断后重新规划，
+ * 同一句话会连着出现三四条，标签分别是执行/刺激/刺激恢复——这些触发源是引擎内部概念，
+ * 用户读起来只像刷屏。这里按「角色 + 动作原文」在 10 分钟窗口内只保留最早一条，
+ * 世界事件不参与合并（不同事件可能内容很短）。</p>
+ *
+ * @param {object[]} nodes 后端按时间倒序返回的节点
+ * @returns {object[]} 合并后的节点
+ */
+function collapseRepeats(nodes) {
+  const last = new Map()
+  const out = []
+  for (const n of nodes) {
+    if (n.kind === 'event') {
+      out.push(n)
+      continue
+    }
+    const text = String(n.kind === 'plan' ? n.action || '' : n.summary || '').trim()
+    if (!text) {
+      out.push(n)
+      continue
+    }
+    const key = `${n.characterId ?? 0}|${text.slice(0, 20)}`
+    const t = Date.parse(n.time || '') || 0
+    const prev = last.get(key)
+    if (prev != null && Math.abs(prev - t) < 10 * 60 * 1000) continue
+    last.set(key, t)
+    out.push(n)
+  }
+  return out
 }
 
 /** 重置筛选 */
@@ -238,7 +327,7 @@ function resetFilter() {
 /** 选中节点（plan 从 plans 取全量详情） */
 function selectNode(n) {
   if (n.kind === 'plan') {
-    const full = plans.value.find(p => p.id === n.id)
+    const full = plans.value.find((p) => p.id === n.id)
     selected.value = { ...n, ...(full || {}) }
   } else {
     selected.value = { ...n }
@@ -265,8 +354,11 @@ async function submitTrigger() {
     ElMessage.success(triggerDialog.plannedTime ? '已创建定时行动计划' : '行动已触发并执行')
     triggerDialog.visible = false
     await load()
-  } catch (e) { ElMessage.error(e.message || '触发失败') }
-  finally { triggerDialog.loading = false }
+  } catch (e) {
+    ElMessage.error(e.message || '触发失败')
+  } finally {
+    triggerDialog.loading = false
+  }
 }
 
 /** 重新生成（基于原决策理由再触发一次） */
@@ -275,7 +367,9 @@ async function regenerate(node) {
     await triggerAction(node.characterId, { reason: node.reason || '重新生成' })
     ElMessage.success('已重新生成行动决策')
     await load()
-  } catch (e) { ElMessage.error(e.message || '重新生成失败') }
+  } catch (e) {
+    ElMessage.error(e.message || '重新生成失败')
+  }
 }
 
 /** 标记状态 */
@@ -285,7 +379,9 @@ async function markStatus(node, status) {
     await updateActionStatus(node.id, status)
     ElMessage.success('状态已更新')
     await load()
-  } catch (_) { /* 用户取消或失败 */ }
+  } catch (_) {
+    /* 用户取消或失败 */
+  }
 }
 
 /** 导出单条（JSON 下载） */
@@ -307,61 +403,226 @@ function subscribeStream() {
       url: actionStreamUrl(),
       events: [SSE_EVENTS.ACTION, SSE_EVENTS.ERROR],
       heartbeatTimeoutMs: 45000, // 15s 心跳 ×3：超时视为死连自动重连
-      onConnected: () => { live.value = true },
-      onPing: () => { live.value = true },
-      onReconnect: () => { live.value = false },
-      onGiveUp: () => { live.value = false },
-      onEvent: (name) => { if (name === SSE_EVENTS.ACTION) load() }
+      onConnected: () => {
+        live.value = true
+      },
+      onPing: () => {
+        live.value = true
+      },
+      onReconnect: () => {
+        live.value = false
+      },
+      onGiveUp: () => {
+        live.value = false
+      },
+      onEvent: (name) => {
+        if (name === SSE_EVENTS.ACTION) load()
+      }
     })
-  } catch (_) { /* 订阅失败不阻塞页面 */ }
+  } catch (_) {
+    /* 订阅失败不阻塞页面 */
+  }
 }
 
 onMounted(async () => {
-  try { characters.value = await fetchCharacters(projectId) } catch (_) { /* 忽略 */ }
+  try {
+    characters.value = await fetchCharacters(projectId)
+  } catch (_) {
+    /* 忽略 */
+  }
   await load()
   subscribeStream()
 })
 
 onBeforeUnmount(() => {
-  if (actionSub) { actionSub.close(); actionSub = null }
+  if (actionSub) {
+    actionSub.close()
+    actionSub = null
+  }
 })
 </script>
 
 <style scoped>
 /* 高度取外壳内容区 100%（替代 calc(100vh - 140px) 魔法值：顶栏/内边距/密度变化自动适应） */
-.timeline-view { display: flex; flex-direction: column; gap: 16px; height: 100%; min-height: 0; }
-.tl-top { display: flex; gap: 16px; flex: 1; min-height: 0; }
+.timeline-view {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  height: 100%;
+  min-height: 0;
+}
+.tl-top {
+  display: flex;
+  gap: 16px;
+  flex: 1;
+  min-height: 0;
+}
 /* 左栏统一取页内双栏令牌（原 230px 硬编码） */
-.tl-side { width: var(--page-aside-w, 260px); background: var(--bg-layer-1); border-radius: var(--radius-lg); border: 1px solid var(--border-light); padding: 14px; overflow-y: auto; flex-shrink: 0; }
-.tl-side-title { font-weight: 600; color: var(--text-primary); margin-bottom: 10px; }
-.tl-main { flex: 1; background: var(--bg-layer-1); border-radius: var(--radius-lg); border: 1px solid var(--border-light); padding: 16px; display: flex; flex-direction: column; overflow: hidden; }
-.tl-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+.tl-side {
+  width: var(--page-aside-w, 260px);
+  background: var(--bg-layer-1);
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border-light);
+  padding: 14px;
+  overflow-y: auto;
+  flex-shrink: 0;
+}
+.tl-side-title {
+  font-weight: 600;
+  color: var(--text-primary);
+  margin-bottom: 10px;
+}
+.tl-main {
+  flex: 1;
+  background: var(--bg-layer-1);
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border-light);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.tl-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
 /* 面板内小标题（不是页头；页头统一走 PageHeader + 全局 .page-title） */
-.tl-title { font-size: 1.15rem; font-weight: 700; color: var(--text-primary); }
-.tl-empty { flex: 1; display: flex; align-items: center; justify-content: center; }
-.tl-list { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; padding-right: 6px; }
-.tl-node { display: flex; gap: 12px; padding: 10px 8px; border-left: 3px solid transparent; border-radius: 8px; cursor: pointer; }
-.tl-node:hover { background: var(--bg-hover, var(--bg-layer-2)); }
-.tl-node.kind-plan { border-left-color: #409eff; }
-.tl-node.kind-event { border-left-color: #e6a23c; }
-.tl-node.kind-log { border-left-color: var(--text-tertiary); }
-.tl-time { width: 120px; flex-shrink: 0; font-size: 0.75rem; color: var(--text-secondary); padding-top: 4px; }
-.tl-dot { width: 10px; height: 10px; border-radius: 50%; margin-top: 7px; flex-shrink: 0; }
-.kind-plan .tl-dot { background: #409eff; }
-.kind-event .tl-dot { background: #e6a23c; }
-.kind-log .tl-dot { background: var(--text-tertiary); }
-.tl-body { flex: 1; min-width: 0; }
-.tl-head { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
-.tl-char { font-size: 0.78rem; font-weight: 600; color: var(--text-primary); }
-.tl-text { font-size: 0.85rem; color: var(--text-secondary); white-space: pre-wrap; word-break: break-word; line-height: 1.5; }
-.tl-detail { background: var(--bg-layer-1); border-radius: var(--radius-lg); border: 1px solid var(--border-light); padding: 14px 16px; }
-.detail-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
-.detail-title { font-weight: 600; color: var(--text-primary); }
-.detail-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px 20px; }
-.detail-item { display: flex; gap: 8px; }
-.detail-item.wide { grid-column: 1 / -1; }
-.detail-item .k { color: var(--text-secondary); font-size: 0.8rem; flex-shrink: 0; }
-.detail-item .v { color: var(--text-primary); font-size: 0.85rem; word-break: break-word; }
-.param-pre { margin: 0; font-size: 0.75rem; background: var(--bg-layer-2); padding: 8px; border-radius: 6px; white-space: pre-wrap; word-break: break-word; }
-.detail-ops { margin-top: 12px; display: flex; gap: 8px; }
+.tl-title {
+  font-size: 1.15rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+.tl-empty {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.tl-list {
+  flex: 1;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-right: 6px;
+}
+.tl-node {
+  display: flex;
+  gap: 12px;
+  padding: 10px 8px;
+  border-left: 3px solid transparent;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.tl-node:hover {
+  background: var(--bg-hover, var(--bg-layer-2));
+}
+.tl-node.kind-plan {
+  border-left-color: #409eff;
+}
+.tl-node.kind-event {
+  border-left-color: #e6a23c;
+}
+.tl-node.kind-log {
+  border-left-color: var(--text-tertiary);
+}
+.tl-time {
+  width: 120px;
+  flex-shrink: 0;
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+  padding-top: 4px;
+}
+.tl-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  margin-top: 7px;
+  flex-shrink: 0;
+}
+.kind-plan .tl-dot {
+  background: #409eff;
+}
+.kind-event .tl-dot {
+  background: #e6a23c;
+}
+.kind-log .tl-dot {
+  background: var(--text-tertiary);
+}
+.tl-body {
+  flex: 1;
+  min-width: 0;
+}
+.tl-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+.tl-char {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.tl-text {
+  font-size: 0.85rem;
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+  word-break: break-word;
+  line-height: 1.5;
+}
+.tl-detail {
+  background: var(--bg-layer-1);
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border-light);
+  padding: 14px 16px;
+}
+.detail-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+.detail-title {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.detail-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 10px 20px;
+}
+.detail-item {
+  display: flex;
+  gap: 8px;
+}
+.detail-item.wide {
+  grid-column: 1 / -1;
+}
+.detail-item .k {
+  color: var(--text-secondary);
+  font-size: 0.8rem;
+  flex-shrink: 0;
+}
+.detail-item .v {
+  color: var(--text-primary);
+  font-size: 0.85rem;
+  word-break: break-word;
+}
+.param-pre {
+  margin: 0;
+  font-size: 0.75rem;
+  background: var(--bg-layer-2);
+  padding: 8px;
+  border-radius: 6px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.detail-ops {
+  margin-top: 12px;
+  display: flex;
+  gap: 8px;
+}
 </style>

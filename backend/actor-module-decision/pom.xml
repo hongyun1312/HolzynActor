@@ -1,0 +1,107 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.holzyn</groupId>
+        <artifactId>holzyn-actor-parent</artifactId>
+        <version>1.1.4-beta.1</version>
+    </parent>
+
+    <artifactId>actor-module-decision</artifactId>
+    <name>actor-module-decision</name>
+    <description>判定插件：gate、judges、A-B 实验、本地模型客户端</description>
+
+    <!--
+      依赖铁律（设计文档 §4.3）：插件只允许依赖 actor-shared。
+        · 不依赖 actor-runtime / actor-infra-ai：chat 调用走 shared.port.AiGateway，
+          追踪埋点走 shared.port.AiTracePort / TraceContextPort（P34/P25）；
+        · 不依赖 actor-legacy（反向禁止：legacy 允许依赖插件，插件看不见 legacy）；
+        · 不依赖 actor-module-*：评分走 P136 JudgePort，取样走 P131 AiCallObservationPort，
+          测试门禁走 P120 TestGatePort，prompt 走 P15，身份走 P16b，用量走 P16。
+
+      **整域闭合**：52 个主源码全部在本构件
+        （ai.decision 12 + ai.decision.gate 9 + ai.decision.ab 8 + ai.decision.adapter 5
+         + ai.decision.local 5 + ai.decision.protocol 3 + ai.decision.social 1
+         + ai.decision.ab.entity 2 + ai.decision.ab.repository 2 + ai.decision.debug 1
+         + ai.guard 4[含 GuardRailController]）。
+
+      三条出边与一条入边**在搬文件之前**就已清零：
+        · decision -> infra-ai → 0（AiGateway：QwenBaselineClient / DecisionEscalationClient
+          不再 import AiSpringChatGateway）
+        · decision -> ops      → 0（AiTracePort + TraceContextPort 取代 AiCallContext/AiCallTraceService；
+          P136 JudgePort 取代 JudgeScorer/JudgeScoreParse；P131 recentCalls 取代直连
+          ActorAiCallLogRepository；P120 TestGatePort 取代 TestRunService）
+        · ops -> decision      → 0（DecisionDebugController / GuardRailController 两个
+          「判定/护栏自省端点」改判给 decision：它们只读本域状态，留在 ops 等于让 ops 反向依赖判定层）
+
+      为什么这里没有 langchain4j / spring-ai-*：判定层只认 shared.port.AiGateway 与 shared.dto
+      的四类类型（AGENTS.md §8.1 第 11 条）。DecisionCallClient 那条**旁路 chat 契约**的
+      HTTP 路径（决策模型不吃 messages、不生成文字）用的是 JDK HttpClient，本构件自己持有，
+      不经过 infra-ai —— 这也是它至今不进 AiGateway 的原因。
+
+      为什么引 web：三个调试端点（/api/debug/decision、/api/debug/decision/gate、
+      /api/debug/decision/ab）与护栏端点（/api/debug/guard-rails）属于判定层自己的脸面，
+      随本构件走；它们只读本域状态，无跨模块写路径。
+    -->
+
+    <dependencies>
+        <dependency>
+            <groupId>com.holzyn</groupId>
+            <artifactId>actor-shared</artifactId>
+        </dependency>
+        <!-- BooleanIntConverter：A/B 样本的 match_flag 在库里是 boolean，实体仍用 0/1 -->
+        <dependency>
+            <groupId>com.holzyn</groupId>
+            <artifactId>actor-support</artifactId>
+        </dependency>
+
+        <!-- 判定 A/B 的实体（ActorDecisionAbRun / ActorDecisionAbSample）+ JPA 仓库 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-data-jpa</artifactId>
+        </dependency>
+
+        <!-- @Component / @Service / @ConfigurationProperties（DecisionProperties 等） -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-autoconfigure</artifactId>
+        </dependency>
+
+        <!-- 四个调试端点（决策模型 / 判定门 / A-B / 护栏） -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-webmvc</artifactId>
+        </dependency>
+
+        <!-- 协议报文与 trace 详情（tools.jackson） -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-json</artifactId>
+        </dependency>
+
+        <dependency>
+            <groupId>org.slf4j</groupId>
+            <artifactId>slf4j-api</artifactId>
+        </dependency>
+
+        <dependency>
+            <groupId>org.projectlombok</groupId>
+            <artifactId>lombok</artifactId>
+            <optional>true</optional>
+        </dependency>
+
+        <!-- 测试：本构件的单元测试全部用 Mockito 替身，不加载 Spring 上下文 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-webmvc-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.mockito</groupId>
+            <artifactId>mockito-core</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+</project>

@@ -77,6 +77,7 @@ import { fetchProject, fetchWorldSetting, setLastProject } from '@/shared/api'
 import { leaveToLibrary } from '@/shared/worldSession'
 import { useTheme } from '@/shared/theme'
 import AppShell from '@/shared/layout/AppShell.vue'
+import { findItemByPath } from '@/shared/layout/navModel'
 import HIcon from '@/shared/components/HIcon.vue'
 
 const route = useRoute()
@@ -108,8 +109,15 @@ async function onLeaveWorld() {
   }
 }
 
-/** 当前面包屑（由路由 meta 标题去掉 · HolzynActor 后缀） */
-const breadcrumb = computed(() => (route.meta?.title || '').replace(' · HolzynActor', ''))
+/**
+ * 当前面包屑：优先取导航模型里的入口名（与侧栏同一份文案），
+ * 没有对应入口时才回退路由 meta 标题。
+ */
+const breadcrumb = computed(() => {
+  const hit = findItemByPath(route.path, projectId.value)
+  if (hit?.name) return hit.name
+  return (route.meta?.title || '').replace(' · HolzynActor', '')
+})
 
 /**
  * 全屏内容区判定。
@@ -121,25 +129,35 @@ const isFullbleed = computed(() => route.meta?.fullbleed === true)
 
 /** 加载项目详情 + 世界题材（用于主题联动换肤） */
 async function loadProject() {
-  try { project.value = await fetchProject(projectId.value) } catch (_) { project.value = null }
+  try {
+    project.value = await fetchProject(projectId.value)
+  } catch (_) {
+    project.value = null
+  }
   let genre = null
   try {
     const world = await fetchWorldSetting(projectId.value)
     genre = world?.genre || null
-  } catch (_) { /* 无世界观时用默认主色 */ }
+  } catch (_) {
+    /* 无世界观时用默认主色 */
+  }
   themeApi.setProjectContext(projectId.value, genre)
 }
 
 // 项目切换：重载详情（导航路径由 computed 自动跟随）+ 记录上次所在项目
 watch(projectId, (id) => {
   loadProject()
-  setLastProject(id).catch(() => { /* 后端未就绪时静默，下次进入再写 */ })
+  setLastProject(id).catch(() => {
+    /* 后端未就绪时静默，下次进入再写 */
+  })
 })
 
 onMounted(() => {
   loadProject()
   // 世界沙盘 S1：进入项目即记录「上次所在项目」（只写不清；供下次启动直达）
-  setLastProject(projectId.value).catch(() => { /* 后端未就绪时静默，下次进入再写 */ })
+  setLastProject(projectId.value).catch(() => {
+    /* 后端未就绪时静默，下次进入再写 */
+  })
 })
 onBeforeUnmount(() => themeApi.clearProjectContext())
 </script>

@@ -74,8 +74,11 @@
 
         <div v-if="egoCenterName" class="filter-sec">
           <div class="filter-label">以「{{ egoCenterName }}」为中心</div>
-          <el-radio-group :model-value="filters.egoRadius" size="small"
-            @update:model-value="(v) => $emit('patch-filters', { egoRadius: v })">
+          <el-radio-group
+            :model-value="filters.egoRadius"
+            size="small"
+            @update:model-value="(v) => $emit('patch-filters', { egoRadius: v })"
+          >
             <el-radio-button :value="0">不限</el-radio-button>
             <el-radio-button :value="1">1 跳</el-radio-button>
             <el-radio-button :value="2">2 跳</el-radio-button>
@@ -84,10 +87,19 @@
         </div>
 
         <div class="filter-sec">
-          <div class="filter-label">关系类型<span v-if="filters.types.length" class="filter-count">{{ filters.types.length }}</span></div>
-          <el-select :model-value="filters.types" multiple collapse-tags collapse-tags-tooltip size="small"
-            placeholder="全部类型" class="filter-wide"
-            @update:model-value="(v) => $emit('patch-filters', { types: v })">
+          <div class="filter-label">
+            关系类型<span v-if="filters.types.length" class="filter-count">{{ filters.types.length }}</span>
+          </div>
+          <el-select
+            :model-value="filters.types"
+            multiple
+            collapse-tags
+            collapse-tags-tooltip
+            size="small"
+            placeholder="全部类型"
+            class="filter-wide"
+            @update:model-value="(v) => $emit('patch-filters', { types: v })"
+          >
             <el-option v-for="t in typeOptions" :key="t.value" :label="`${t.value}（${t.count}）`" :value="t.value">
               <span class="opt-dot" :style="{ background: t.color }"></span>{{ t.value }}（{{ t.count }}）
             </el-option>
@@ -96,24 +108,41 @@
 
         <div class="filter-sec">
           <div class="filter-label">关系状态</div>
-          <el-select :model-value="filters.states" multiple collapse-tags size="small"
-            placeholder="全部状态" class="filter-wide"
-            @update:model-value="(v) => $emit('patch-filters', { states: v })">
+          <el-select
+            :model-value="filters.states"
+            multiple
+            collapse-tags
+            size="small"
+            placeholder="全部状态"
+            class="filter-wide"
+            @update:model-value="(v) => $emit('patch-filters', { states: v })"
+          >
             <el-option v-for="s in stateOptions" :key="s.value" :label="`${s.label}（${s.count}）`" :value="s.value" />
           </el-select>
         </div>
 
         <div class="filter-sec">
-          <div class="filter-label">互动强度下限<span class="filter-value">{{ Math.round(filters.minStrength * 100) }}%</span></div>
-          <el-slider :model-value="filters.minStrength" :min="0" :max="1" :step="0.05" size="small"
-            @update:model-value="(v) => $emit('patch-filters', { minStrength: v })" />
+          <div class="filter-label">
+            互动强度下限<span class="filter-value">{{ Math.round(filters.minStrength * 100) }}%</span>
+          </div>
+          <el-slider
+            :model-value="filters.minStrength"
+            :min="0"
+            :max="1"
+            :step="0.05"
+            size="small"
+            @update:model-value="(v) => $emit('patch-filters', { minStrength: v })"
+          />
           <div class="filter-hint">强度 = |好感| × 0.6 + 信任 × 0.4 —— 深仇与挚友同样「强」</div>
         </div>
 
         <div class="filter-sec">
           <div class="filter-label">角色类型</div>
-          <el-checkbox-group :model-value="filters.kinds" size="small"
-            @update:model-value="(v) => $emit('patch-filters', { kinds: v })">
+          <el-checkbox-group
+            :model-value="filters.kinds"
+            size="small"
+            @update:model-value="(v) => $emit('patch-filters', { kinds: v })"
+          >
             <el-checkbox value="npc">NPC</el-checkbox>
             <el-checkbox value="crowd">普通人群</el-checkbox>
             <el-checkbox value="ghost">待补充</el-checkbox>
@@ -121,7 +150,9 @@
         </div>
 
         <div v-if="clusterOptions.length" class="filter-sec">
-          <div class="filter-label">圈子<span v-if="filters.clusterIds.length" class="filter-count">{{ filters.clusterIds.length }}</span></div>
+          <div class="filter-label">
+            圈子<span v-if="filters.clusterIds.length" class="filter-count">{{ filters.clusterIds.length }}</span>
+          </div>
           <div class="filter-clusters">
             <button
               v-for="c in clusterOptions"
@@ -129,7 +160,15 @@
               type="button"
               class="cluster-chip"
               :class="{ on: filters.clusterIds.includes(c.id) }"
-              :style="filters.clusterIds.includes(c.id) ? { borderColor: c.color, color: c.color, background: `color-mix(in srgb, ${c.color} 10%, transparent)` } : {}"
+              :style="
+                filters.clusterIds.includes(c.id)
+                  ? {
+                      borderColor: c.color,
+                      color: c.color,
+                      background: `color-mix(in srgb, ${c.color} 10%, transparent)`
+                    }
+                  : {}
+              "
               @click="$emit('action', { name: 'toggle-cluster', id: c.id })"
             >
               <span class="dot" :style="{ background: c.color }"></span>{{ c.label }}（{{ c.size }}）
@@ -148,30 +187,47 @@
         <div class="filter-head"><span class="filter-title">显示选项</span></div>
         <div class="switch-row">
           <span>圈子外框</span>
-          <el-switch :model-value="options.showHulls" size="small"
-            @update:model-value="(v) => $emit('patch-options', { showHulls: v })" />
+          <el-switch
+            :model-value="options.showHulls"
+            size="small"
+            @update:model-value="(v) => $emit('patch-options', { showHulls: v })"
+          />
         </div>
         <div class="switch-row">
           <span>小地图</span>
-          <el-switch :model-value="options.showMinimap" size="small"
-            @update:model-value="(v) => $emit('patch-options', { showMinimap: v })" />
+          <el-switch
+            :model-value="options.showMinimap"
+            size="small"
+            @update:model-value="(v) => $emit('patch-options', { showMinimap: v })"
+          />
         </div>
         <div class="switch-row">
           <span>点阵底纹</span>
-          <el-switch :model-value="!sky && options.showGrid" :disabled="sky" size="small"
-            @update:model-value="(v) => $emit('patch-options', { showGrid: v })" />
+          <el-switch
+            :model-value="!sky && options.showGrid"
+            :disabled="sky"
+            size="small"
+            @update:model-value="(v) => $emit('patch-options', { showGrid: v })"
+          />
         </div>
         <div v-if="sky" class="filter-hint">星海用夜空底纹代替点阵（切回其它布局即恢复）</div>
         <div class="switch-row">
           <span>自由拖动节点</span>
-          <el-switch :model-value="sky || options.draggable" :disabled="sky" size="small"
-            @update:model-value="(v) => $emit('patch-options', { draggable: v })" />
+          <el-switch
+            :model-value="sky || options.draggable"
+            :disabled="sky"
+            size="small"
+            @update:model-value="(v) => $emit('patch-options', { draggable: v })"
+          />
         </div>
         <div v-if="sky" class="filter-hint">星海布局下始终可拖动：拖一颗星，两跳内的邻居会跟着摆，松手归位</div>
         <div class="filter-sec">
           <div class="filter-label">关系文字</div>
-          <el-radio-group :model-value="options.showEdgeLabels" size="small"
-            @update:model-value="(v) => $emit('patch-options', { showEdgeLabels: v })">
+          <el-radio-group
+            :model-value="options.showEdgeLabels"
+            size="small"
+            @update:model-value="(v) => $emit('patch-options', { showEdgeLabels: v })"
+          >
             <el-radio-button value="smart">智能</el-radio-button>
             <el-radio-button value="all">全显</el-radio-button>
             <el-radio-button value="selected">选中时</el-radio-button>
@@ -183,8 +239,13 @@
     </el-popover>
 
     <!-- ==================== 图例 ==================== -->
-    <button type="button" class="bar-btn" :class="{ on: legendOpen }" title="图例（点击项可直接筛选）"
-      @click="$emit('action', 'toggle-legend')">
+    <button
+      type="button"
+      class="bar-btn"
+      :class="{ on: legendOpen }"
+      title="图例（点击项可直接筛选）"
+      @click="$emit('action', 'toggle-legend')"
+    >
       <el-icon><HIcon name="Reading" /></el-icon>
       <span class="bar-btn-text">图例</span>
     </button>
@@ -198,10 +259,20 @@
     <button type="button" class="bar-btn icon-only" title="导出 PNG 图片" @click="$emit('action', 'export')">
       <el-icon><HIcon name="Download" /></el-icon>
     </button>
-    <button type="button" class="bar-btn icon-only" :title="fullscreen ? '退出全屏' : '全屏'" @click="$emit('action', 'fullscreen')">
+    <button
+      type="button"
+      class="bar-btn icon-only"
+      :title="fullscreen ? '退出全屏' : '全屏'"
+      @click="$emit('action', 'fullscreen')"
+    >
       <span class="fs-glyph" :class="{ on: fullscreen }">{{ fullscreen ? '⤡' : '⤢' }}</span>
     </button>
-    <button type="button" class="bar-btn icon-only" title="关系管理（手工增删改 / AI 精修）" @click="$emit('action', 'manage')">
+    <button
+      type="button"
+      class="bar-btn icon-only"
+      title="关系管理（手工增删改 / AI 精修）"
+      @click="$emit('action', 'manage')"
+    >
       <el-icon><HIcon name="Setting" /></el-icon>
     </button>
 
@@ -209,20 +280,32 @@
 
     <!-- ==================== 实时 ==================== -->
     <span class="bar-sep"></span>
-    <button type="button" class="bar-btn" :class="{ on: options.realtime }"
+    <button
+      type="button"
+      class="bar-btn"
+      :class="{ on: options.realtime }"
       :title="options.realtime ? '实时开关：已开启（世界引擎的关系变迁会即时画到图上）' : '实时开关：已关闭'"
-      @click="$emit('patch-options', { realtime: !options.realtime })">
+      @click="$emit('patch-options', { realtime: !options.realtime })"
+    >
       <el-icon><HIcon name="Connection" /></el-icon>
       <span class="bar-btn-text">实时</span>
       <span class="bar-live" :class="liveState"></span>
     </button>
 
-    <span class="bar-sep"></span>
+    <template v-if="showGenerate">
+      <span class="bar-sep"></span>
 
-    <!-- ==================== AI 生成 ==================== -->
-    <el-button class="bar-primary" size="small" type="primary" :loading="generating" @click="$emit('action', 'generate')">
-      <el-icon><HIcon name="MagicStick" /></el-icon>&nbsp;{{ generateText }}
-    </el-button>
+      <!-- ==================== AI 生成 ==================== -->
+      <el-button
+        class="bar-primary"
+        size="small"
+        type="primary"
+        :loading="generating"
+        @click="$emit('action', 'generate')"
+      >
+        <el-icon><HIcon name="MagicStick" /></el-icon>&nbsp;{{ generateText }}
+      </el-button>
+    </template>
   </div>
 </template>
 
@@ -268,6 +351,8 @@ const props = defineProps({
   generateText: { type: String, default: 'AI 识别关系' },
   /** 生成中 */
   generating: { type: Boolean, default: false },
+  /** 是否在工具条里画 AI 主按钮（整页变体把它移到页头操作区，工具条才能收成一行） */
+  showGenerate: { type: Boolean, default: true },
   /** 紧凑（内嵌变体下隐藏次要操作） */
   compact: { type: Boolean, default: false }
 })
@@ -322,7 +407,13 @@ const activeFilterCount = computed(() => {
   max-width: 100%;
   flex-wrap: wrap;
 }
-.bar-sep { width: 1px; height: 18px; background: var(--border-light); margin: 0 3px; flex-shrink: 0; }
+.bar-sep {
+  width: 1px;
+  height: 18px;
+  background: var(--border-light);
+  margin: 0 3px;
+  flex-shrink: 0;
+}
 
 .bar-btn {
   display: inline-flex;
@@ -337,13 +428,32 @@ const activeFilterCount = computed(() => {
   font-size: 0.76rem;
   cursor: pointer;
   white-space: nowrap;
-  transition: background 0.15s, color 0.15s, border-color 0.15s;
+  transition:
+    background 0.15s,
+    color 0.15s,
+    border-color 0.15s;
 }
-.bar-btn:hover { background: var(--bg-layer-2); color: var(--text-primary); }
-.bar-btn.on { background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent); border-color: color-mix(in srgb, var(--accent) 30%, transparent); }
-.bar-btn.icon-only { padding: 0 7px; }
-.bar-btn-text { max-width: 92px; overflow: hidden; text-overflow: ellipsis; }
-.bar-caret { font-size: 0.62rem; opacity: 0.6; }
+.bar-btn:hover {
+  background: var(--bg-layer-2);
+  color: var(--text-primary);
+}
+.bar-btn.on {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 30%, transparent);
+}
+.bar-btn.icon-only {
+  padding: 0 7px;
+}
+.bar-btn-text {
+  max-width: 92px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.bar-caret {
+  font-size: 0.62rem;
+  opacity: 0.6;
+}
 .bar-badge {
   min-width: 15px;
   height: 15px;
@@ -355,7 +465,10 @@ const activeFilterCount = computed(() => {
   line-height: 15px;
   text-align: center;
 }
-.fs-glyph { font-size: 0.95rem; line-height: 1; }
+.fs-glyph {
+  font-size: 0.95rem;
+  line-height: 1;
+}
 
 /* 搜索 */
 .bar-search {
@@ -369,8 +482,13 @@ const activeFilterCount = computed(() => {
   background: var(--bg-layer-1);
   min-width: 190px;
 }
-.bar-search.focus { border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 18%, transparent); }
-.bar-search-icon { color: var(--text-placeholder); }
+.bar-search.focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+.bar-search-icon {
+  color: var(--text-placeholder);
+}
 .bar-search-input {
   flex: 1;
   min-width: 0;
@@ -380,24 +498,80 @@ const activeFilterCount = computed(() => {
   color: var(--text-primary);
   font-size: 0.76rem;
 }
-.bar-search-clear { border: none; background: transparent; color: var(--text-placeholder); cursor: pointer; padding: 0; display: inline-flex; }
-.bar-search-clear:hover { color: var(--text-secondary); }
-.bar-search-hit { color: var(--accent); font-size: 0.68rem; white-space: nowrap; }
+.bar-search-clear {
+  border: none;
+  background: transparent;
+  color: var(--text-placeholder);
+  cursor: pointer;
+  padding: 0;
+  display: inline-flex;
+}
+.bar-search-clear:hover {
+  color: var(--text-secondary);
+}
+.bar-search-hit {
+  color: var(--accent);
+  font-size: 0.68rem;
+  white-space: nowrap;
+}
 
 /* 实时指示灯 */
-.bar-live { width: 6px; height: 6px; border-radius: 50%; background: var(--text-placeholder); }
-.bar-live.on { background: #10b981; box-shadow: 0 0 0 3px color-mix(in srgb, #10b981 22%, transparent); }
-.bar-live.connecting { background: #f59e0b; animation: bar-pulse 1.2s infinite; }
-@keyframes bar-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
+.bar-live {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-placeholder);
+}
+.bar-live.on {
+  background: #10b981;
+  box-shadow: 0 0 0 3px color-mix(in srgb, #10b981 22%, transparent);
+}
+.bar-live.connecting {
+  background: #f59e0b;
+  animation: bar-pulse 1.2s infinite;
+}
+@keyframes bar-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.3;
+  }
+}
 
-.bar-primary { flex-shrink: 0; }
+.bar-primary {
+  flex-shrink: 0;
+}
 
 /* 筛选面板 */
-.filter { display: flex; flex-direction: column; gap: 12px; font-size: 0.78rem; }
-.filter-head { display: flex; align-items: center; justify-content: space-between; }
-.filter-title { font-weight: 600; color: var(--text-primary); }
-.filter-sec { display: flex; flex-direction: column; gap: 6px; }
-.filter-label { display: flex; align-items: center; gap: 6px; color: var(--text-secondary); font-size: 0.74rem; }
+.filter {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  font-size: 0.78rem;
+}
+.filter-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.filter-title {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.filter-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.filter-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-secondary);
+  font-size: 0.74rem;
+}
 .filter-count {
   background: var(--accent);
   color: #fff;
@@ -406,10 +580,26 @@ const activeFilterCount = computed(() => {
   padding: 0 5px;
   line-height: 14px;
 }
-.filter-value { margin-left: auto; color: var(--accent); font-variant-numeric: tabular-nums; }
-.filter-hint { font-size: 0.68rem; color: var(--text-placeholder); line-height: 1.6; }
-.filter-wide { width: 100%; }
-.filter-clusters { display: flex; flex-wrap: wrap; gap: 4px; max-height: 132px; overflow-y: auto; }
+.filter-value {
+  margin-left: auto;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+.filter-hint {
+  font-size: 0.68rem;
+  color: var(--text-placeholder);
+  line-height: 1.6;
+}
+.filter-wide {
+  width: 100%;
+}
+.filter-clusters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-height: 132px;
+  overflow-y: auto;
+}
 .cluster-chip {
   display: inline-flex;
   align-items: center;
@@ -422,10 +612,36 @@ const activeFilterCount = computed(() => {
   font-size: 0.7rem;
   cursor: pointer;
 }
-.cluster-chip:hover { border-color: var(--accent); color: var(--accent); }
-.switch-row { display: flex; align-items: center; justify-content: space-between; font-size: 0.78rem; color: var(--text-regular); }
-.opt-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; margin-right: 6px; }
-.dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
-.dd-name { display: inline-block; min-width: 76px; }
-.dd-desc { color: var(--text-tertiary); font-size: 0.7rem; }
+.cluster-chip:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.78rem;
+  color: var(--text-regular);
+}
+.opt-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+  margin-right: 6px;
+}
+.dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+}
+.dd-name {
+  display: inline-block;
+  min-width: 76px;
+}
+.dd-desc {
+  color: var(--text-tertiary);
+  font-size: 0.7rem;
+}
 </style>

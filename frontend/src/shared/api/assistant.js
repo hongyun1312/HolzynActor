@@ -17,54 +17,60 @@
  */
 
 // 项目级 AI 助手 API（会话 CRUD / 消息 / SSE 流式对话 / 工具与 docs 索引调试）
-// SSE 流式走 shared/sse/sseClient.streamFetch（fetch + ReadableStream，事件：meta/tool/token/done/error）。
-import http from './http'
+// 传输层为生成客户端（R6-A3）；SSE 流式列入例外清单，走 shared/sse/sseClient.streamFetch
+// （fetch + ReadableStream，事件：meta/tool/token/done/error），只把 URL 换成 /api/v1。
 import { streamFetch } from '@/shared/sse/sseClient'
+import { configuration, unwrap } from './client'
+import { AssistantApi } from './generated/api/assistant-api'
 
-/** 会话接口前缀 */
-const base = (projectId) => `/api/assistant/worlds/${projectId}`
+const assistantApi = new AssistantApi(configuration)
+
+/** SSE 例外路径前缀（生成客户端不参与流式读取） */
+const streamBase = (projectId) => `/api/v1/assistant/worlds/${projectId}`
 
 /**
  * 项目会话列表（按更新时间倒序）。
  * @param {number|string} projectId 项目 ID
  */
-export const listAssistantSessions = (projectId) => http.get(`${base(projectId)}/sessions`)
+export const listAssistantSessions = (projectId) => unwrap(assistantApi.assistantSessions(projectId))
 
 /**
  * 新建会话。
  * @param {number|string} projectId 项目 ID
  * @param {object} [body] { title?, defaultMode? }
  */
-export const createAssistantSession = (projectId, body = {}) => http.post(`${base(projectId)}/sessions`, body)
+export const createAssistantSession = (projectId, body = {}) => unwrap(assistantApi.assistantCreate(projectId, body))
 
 /** 单会话。 */
-export const getAssistantSession = (projectId, sessionId) => http.get(`${base(projectId)}/sessions/${sessionId}`)
+export const getAssistantSession = (projectId, sessionId) => unwrap(assistantApi.assistantOne(projectId, sessionId))
 
 /** 删除会话（级联消息）。 */
-export const deleteAssistantSession = (projectId, sessionId) => http.delete(`${base(projectId)}/sessions/${sessionId}`)
+export const deleteAssistantSession = (projectId, sessionId) =>
+  unwrap(assistantApi.assistantDelete(projectId, sessionId))
 
 /** 更新会话默认回答模式（narrative/fact）。 */
 export const updateAssistantSessionMode = (projectId, sessionId, mode) =>
-  http.post(`${base(projectId)}/sessions/${sessionId}/mode`, { mode })
+  unwrap(assistantApi.assistantUpdateMode(projectId, sessionId, { mode }))
 
 /** 更新会话干预确认粒度（strict 严格 / standard 标准 / trust 信任）。 */
 export const updateAssistantSessionConfirmMode = (projectId, sessionId, mode) =>
-  http.post(`${base(projectId)}/sessions/${sessionId}/confirm-mode`, { mode })
+  unwrap(assistantApi.assistantUpdateConfirmMode(projectId, sessionId, { mode }))
 
 /** 确认并执行待确认干预计划。 */
 export const confirmAssistantIntervention = (projectId, sessionId, planId) =>
-  http.post(`${base(projectId)}/sessions/${sessionId}/interventions/${planId}/confirm`, {})
+  unwrap(assistantApi.assistantConfirmIntervention(projectId, sessionId, planId))
 
 /** 取消待确认干预计划。 */
 export const cancelAssistantIntervention = (projectId, sessionId, planId) =>
-  http.post(`${base(projectId)}/sessions/${sessionId}/interventions/${planId}/cancel`, {})
+  unwrap(assistantApi.assistantCancelIntervention(projectId, sessionId, planId))
 
 /** 修改后执行（M5）：修改待确认计划参数后直接执行。 */
 export const reviseAssistantIntervention = (projectId, sessionId, planId, params) =>
-  http.post(`${base(projectId)}/sessions/${sessionId}/interventions/${planId}/revise`, { params })
+  unwrap(assistantApi.assistantReviseIntervention(projectId, sessionId, planId, { params }))
 
 /** 会话消息列表（时间正序）。 */
-export const listAssistantMessages = (projectId, sessionId) => http.get(`${base(projectId)}/sessions/${sessionId}/messages`)
+export const listAssistantMessages = (projectId, sessionId) =>
+  unwrap(assistantApi.assistantMessages(projectId, sessionId))
 
 /**
  * 一轮对话（SSE 流式）。
@@ -78,7 +84,7 @@ export const listAssistantMessages = (projectId, sessionId) => http.get(`${base(
 export function chatAssistant(projectId, sessionId, question, mode, handlers = {}) {
   const { onMeta, onTool, onToken, onDone, onError } = handlers
   return streamFetch({
-    url: `${base(projectId)}/sessions/${sessionId}/chat`,
+    url: `${streamBase(projectId)}/sessions/${sessionId}/chat`,
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ question, mode: mode || undefined }),
@@ -95,10 +101,10 @@ export function chatAssistant(projectId, sessionId, question, mode, handlers = {
 }
 
 /** 工具清单（调试）。 */
-export const listAssistantTools = () => http.get('/api/assistant/tools')
+export const listAssistantTools = () => unwrap(assistantApi.assistantTools())
 
 /** docs 索引状态。 */
-export const getAssistantDocsIndexStatus = () => http.get('/api/assistant/docs-index/status')
+export const getAssistantDocsIndexStatus = () => unwrap(assistantApi.assistantDocsIndexStatus())
 
 /** docs 索引手动重建。 */
-export const rebuildAssistantDocsIndex = (projectId) => http.post('/api/assistant/docs-index/rebuild', { projectId })
+export const rebuildAssistantDocsIndex = (projectId) => unwrap(assistantApi.assistantDocsIndexRebuild({ projectId }))

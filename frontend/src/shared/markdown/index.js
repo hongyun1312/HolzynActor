@@ -57,17 +57,21 @@ hljs.registerLanguage('markdown', markdown)
 hljs.registerLanguage('md', markdown)
 
 const md = new MarkdownIt({
-  html: false,          // 禁止原始 HTML，防止 XSS
-  linkify: true,        // 自动识别链接
-  breaks: true,         // 换行即 <br>（贴合对话流阅读）
+  html: false, // 禁止原始 HTML，防止 XSS
+  linkify: true, // 自动识别链接
+  breaks: true, // 换行即 <br>（贴合对话流阅读）
   typographer: false,
   highlight(str, lang) {
     if (lang && hljs.getLanguage(lang)) {
       try {
-        return `<pre><code class="hljs language-${md.utils.escapeHtml(lang)}">` +
+        return (
+          `<pre><code class="hljs language-${md.utils.escapeHtml(lang)}">` +
           hljs.highlight(str, { language: lang, ignoreIllegals: true }).value +
           `</code></pre>`
-      } catch (_) { /* 高亮失败走默认转义 */ }
+        )
+      } catch (_) {
+        /* 高亮失败走默认转义 */
+      }
     }
     return `<pre><code class="hljs">` + md.utils.escapeHtml(str) + `</code></pre>`
   }
@@ -82,6 +86,26 @@ const md = new MarkdownIt({
  */
 export function renderMarkdown(src) {
   return md.render(src || '')
+}
+
+/**
+ * 把 Markdown 的标题层级整体下沉指定级数。
+ *
+ * <p>用途：一段 Markdown 片段要被嵌入页面上已有的标题之下时（例如把某个分节的正文
+ * 挂在它自己的章节标题里），片段自带的 {@code #} 会与宿主标题同级、破坏文档大纲。
+ * 下沉后大纲保持「宿主标题 → 片段一级标题 → 片段二级标题」的正确顺序。</p>
+ *
+ * @param {string} src 原始 Markdown
+ * @param {number} levels 下沉级数（正整数，默认 1；最多下沉到六级标题）
+ *
+ * @returns {string} 下沉后的 Markdown
+ */
+export function demoteHeadings(src, levels = 1) {
+  const step = Math.max(1, Math.min(5, Number(levels) || 1))
+  return String(src || '').replace(/^(#{1,6})([ \t]+)/gm, (whole, hashes, space) => {
+    const depth = Math.min(6, hashes.length + step)
+    return '#'.repeat(depth) + space
+  })
 }
 
 export default md

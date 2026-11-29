@@ -1,0 +1,114 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.holzyn</groupId>
+        <artifactId>holzyn-actor-parent</artifactId>
+        <version>1.1.4-beta.1</version>
+    </parent>
+
+    <artifactId>actor-module-companion</artifactId>
+    <name>actor-module-companion</name>
+    <description>陪伴插件：陪伴角色主档、个人层调度（作息/心情/主动/日记）、陪伴对话、入场跟随</description>
+
+    <!--
+      依赖铁律（设计文档 §4.3）：插件只允许依赖 actor-shared 与 actor-support。
+        · 不依赖任何 actor-module-*（跨模块调用一律走 shared.port）；
+        · 不依赖 actor-runtime / actor-infra-ai（AI 也只能走 shared.port.AiGateway）；
+        · 不看见 legacy / app。
+
+      数据面：陪伴角色不属于任何世界，主档/线程/消息/状态/作息/长期记忆全部落在目录库 cmp schema，
+      实体与仓储随本构件持有——「一张表只有一个模块能写」这条纪律不允许出现第二个 save。
+      迁移号段归 project 模块（db/migration/registry/cmp），本构件不碰 schema 演进。
+
+      时间口径：本构件禁止读 SimClock（世界秒），只认 shared.port.PresenceClockPort
+      （真实时间）。这条禁令由 ArchitectureTest 的 C01/C02 两条规则逐类拦。
+    -->
+
+    <dependencies>
+        <dependency>
+            <groupId>com.holzyn</groupId>
+            <artifactId>actor-shared</artifactId>
+        </dependency>
+
+        <!-- 技术支撑：SseLifecycle（陪伴对话 SSE 的生命周期/心跳/终止清理） -->
+        <dependency>
+            <groupId>com.holzyn</groupId>
+            <artifactId>actor-support</artifactId>
+        </dependency>
+
+        <!-- 陪伴域自带 JPA 实体（主档/线程/消息/状态/作息/记忆），表所有权要求自己持有映射 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-data-jpa</artifactId>
+        </dependency>
+
+        <!-- @Configuration / @Service / @ConditionalOnProperty / @Value -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-autoconfigure</artifactId>
+        </dependency>
+
+        <!-- @RestController + SseEmitter（陪伴空间与对话端点） -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-webmvc</artifactId>
+        </dependency>
+
+        <!-- JSON 列（人设/分段/情绪快照）与请求体解析 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-json</artifactId>
+        </dependency>
+
+        <!-- 领域服务的短事务（只包写，不包 AI） -->
+        <dependency>
+            <groupId>org.springframework</groupId>
+            <artifactId>spring-tx</artifactId>
+        </dependency>
+
+        <dependency>
+            <groupId>org.slf4j</groupId>
+            <artifactId>slf4j-api</artifactId>
+        </dependency>
+
+        <dependency>
+            <groupId>org.projectlombok</groupId>
+            <artifactId>lombok</artifactId>
+        </dependency>
+
+        <!-- 测试：与其他插件同口径（单测不加载 Spring 上下文） -->
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.mockito</groupId>
+            <artifactId>mockito-core</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <testResources>
+            <testResource>
+                <directory>src/test/resources</directory>
+            </testResource>
+            <!--
+              陪伴提示词与模板库同源：正本在 actor-module-platform 的 prompts/ 目录
+              （prompts/companion_*/{system,user}.md），运行期整个应用共用同一个 classpath。
+              本构件按插件铁律不依赖 actor-module-platform（父 POM 的 enforcer bannedDependencies
+              连 test 作用域都禁），所以单测时只把该目录挂到测试 classpath——仓库里始终只有一份提示词。
+            -->
+            <testResource>
+                <directory>${project.basedir}/../actor-module-platform/src/main/resources</directory>
+                <includes>
+                    <include>prompts/companion_*/**</include>
+                </includes>
+            </testResource>
+        </testResources>
+    </build>
+</project>

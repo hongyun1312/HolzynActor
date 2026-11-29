@@ -1,0 +1,103 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.holzyn</groupId>
+        <artifactId>holzyn-actor-parent</artifactId>
+        <version>1.1.4-beta.1</version>
+    </parent>
+
+    <artifactId>actor-infra-ai</artifactId>
+    <name>actor-infra-ai</name>
+    <description>LLM 网关插件：供应商路由、Spring AI / LangChain4j 适配、计量与重试</description>
+
+    <!--
+      依赖铁律（设计文档 §4.3 / §4.7）：
+        · 只允许依赖 actor-shared + 第三方库；
+        · 不依赖任何 actor-module-*（供应商配置/用量/护栏/追踪一律走 shared.port）；
+        · 不依赖 actor-runtime / actor-legacy（反向：legacy 允许依赖本构件，R7 消失）。
+
+      B1 本体起本构件装真代码：15 个 AI 文件（网关/工厂/缓存/向量/RAG/场景路由）。
+      它们与 legacy 之间的全部接缝就是 com.holzyn.actor.transition.ai 下的 6 个适配器，
+      R7 删除 legacy 时那 6 个适配器由各领域自己的端口实现替代。
+    -->
+
+    <dependencies>
+        <dependency>
+            <groupId>com.holzyn</groupId>
+            <artifactId>actor-shared</artifactId>
+        </dependency>
+
+        <!-- 插件装配面：@Component / @Configuration / @Value / @ConditionalOnProperty -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-autoconfigure</artifactId>
+        </dependency>
+        <!-- @PostConstruct（jakarta.annotation）：autoconfigure 只带 API 不带实现，必须显式声明 -->
+        <dependency>
+            <groupId>jakarta.annotation</groupId>
+            <artifactId>jakarta.annotation-api</artifactId>
+        </dependency>
+
+        <!-- Spring AI：ChatModel / ChatClient / OpenAiChatModel / OpenAiApi（网关核心） -->
+        <dependency>
+            <groupId>org.springframework.ai</groupId>
+            <artifactId>spring-ai-openai</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.ai</groupId>
+            <artifactId>spring-ai-client-chat</artifactId>
+        </dependency>
+
+        <!-- LangChain4j：OpenAiEmbeddingModel（向量化）与 TextSegment/Embedding（RAG） -->
+        <dependency>
+            <groupId>dev.langchain4j</groupId>
+            <artifactId>langchain4j</artifactId>
+            <version>${langchain4j.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>dev.langchain4j</groupId>
+            <artifactId>langchain4j-open-ai</artifactId>
+            <version>${langchain4j.version}</version>
+        </dependency>
+
+        <!-- Jackson 3（tools.jackson）：raw 请求/响应体重建、模型目录解析 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-json</artifactId>
+        </dependency>
+
+        <!-- 日志：与全仓一致用 SLF4J 门面（实现由 app 的 logback 提供） -->
+        <dependency>
+            <groupId>org.slf4j</groupId>
+            <artifactId>slf4j-api</artifactId>
+        </dependency>
+
+        <!-- Lombok：@Slf4j / @Data（与 legacy 一致，只在编译期生效） -->
+        <dependency>
+            <groupId>org.projectlombok</groupId>
+            <artifactId>lombok</artifactId>
+            <optional>true</optional>
+        </dependency>
+
+        <!--
+          测试（R8-M4 B11）：11 个 AI 基础设施单测从 actor-app 回迁本构件。
+          此前本构件 0 测试，所以没有 test 作用域依赖；回迁的用例需要 JUnit 5 + Spring 测试设施
+          （RoutingYamlMaxTokensTest / GatewayConcurrencyYamlTest 读 yml 绑定）与 Mockito
+          （ChatModelProbeTest / HolzynTraceAdvisorTest 打桩 ChatModel）。
+          口径与 world/worldgen 等构件一致：用 starter-webmvc-test 带 JUnit + AssertJ + Spring Test。
+        -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-webmvc-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.mockito</groupId>
+            <artifactId>mockito-core</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+</project>

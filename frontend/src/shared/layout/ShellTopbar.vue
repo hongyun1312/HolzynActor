@@ -69,19 +69,10 @@
         <span class="tb-brand-label">{{ brandLabel }}</span>
       </div>
 
-      <!-- 界面切换（浮生 ⇄ 对谈）：两个完全独立的界面，各自拥有独立的侧边栏。
-           按钮内显示当前界面功能名（浮生 / 对谈），点击即切换到另一界面。 -->
-      <button
-        v-if="mode === 'project'"
-        class="tb-interface"
-        data-tour="interface-switch"
-        :title="`当前界面：${currentInterface.name}（${currentInterface.desc}）· 点击切换到「${otherInterface.name}」`"
-        @click="$emit('switch-interface')"
-      >
-        <el-icon :size="15"><HIcon :name="currentInterface.icon" /></el-icon>
-        <span class="tb-iface-name">{{ currentInterface.name }}</span>
-        <el-icon :size="12" class="tb-iface-swap"><HIcon name="Refresh" /></el-icon>
-      </button>
+      <!-- 运行模式切换器（世界 / 聊天 / 陪伴）：模式是运行契约，界面只是它的呈现。
+           浮生 ⇄ 对谈 的旧按钮由它取代——一次点击同时决定「模式」与「进哪个壳」，
+           不再出现「界面切了、模式没切」的中间态。 -->
+      <ModeSwitcher v-if="mode === 'project'" :project-id="projectId" @switch-mode="$emit('switch-mode', $event)" />
 
       <!-- 当前副标题：落地页显示界面说明，其余显示当前页名 -->
       <span v-if="interfaceSubtitle" class="tb-crumb">
@@ -154,7 +145,12 @@
            占 3 个槽位（顶栏常驻图标 7 个，超出 §10-9 的 ≤6 预算）。三者同属「显示偏好」，
            合并为 1 个弹层入口后降到 6，能力一个不少（形态与位置不变）。 -->
       <div class="tb-icons" data-tour="display-prefs">
-        <el-dropdown trigger="click" placement="bottom-end" @command="onDisplayCommand" @visible-change="(v) => (displayOpen = v)">
+        <el-dropdown
+          trigger="click"
+          placement="bottom-end"
+          @command="onDisplayCommand"
+          @visible-change="(v) => (displayOpen = v)"
+        >
           <button
             class="tb-icon-btn"
             :class="{ 'is-open': displayOpen }"
@@ -244,6 +240,7 @@ import { useRouter } from 'vue-router'
 import { useTheme } from '@/shared/theme'
 import { useLayoutStore, DENSITY_MODES, CONTENT_MODES } from '@/shared/store/layout'
 import { TOPBAR_ENTRIES, DRAWER_PANELS, interfaceInfo } from './navModel'
+import ModeSwitcher from './ModeSwitcher.vue'
 import { fetchProjects } from '@/shared/api'
 import { leaveToLibrary } from '@/shared/worldSession'
 import NotificationBell from '@/shared/components/console/NotificationBell.vue'
@@ -279,7 +276,15 @@ const props = defineProps({
   /** 侧栏是否处于折叠/窄栏形态（决定图标方向） */
   sidebarCollapsed: { type: Boolean, default: false }
 })
-const emit = defineEmits(['back', 'toggle-sidebar', 'open-command', 'open-drawer', 'open-help', 'switch-project', 'switch-interface'])
+const emit = defineEmits([
+  'back',
+  'toggle-sidebar',
+  'open-command',
+  'open-drawer',
+  'open-help',
+  'switch-project',
+  'switch-mode'
+])
 
 const router = useRouter()
 const themeApi = useTheme()
@@ -289,17 +294,18 @@ const densityMeta = computed(() => layout.densityMeta)
 /** 当前深浅模式 key（system | light | dark），用于「显示偏好」弹层里的选中态 */
 const currentThemeMode = computed(() => themeApi.theme.value.mode || 'system')
 /** 当前主题模式中文名（写进 tooltip，用户不必展开弹层就知道当前档位） */
-const themeModeName = computed(() => (THEME_MODES.find(t => t.key === currentThemeMode.value) || THEME_MODES[0]).name)
+const themeModeName = computed(() => (THEME_MODES.find((t) => t.key === currentThemeMode.value) || THEME_MODES[0]).name)
 /** 当前内容宽度模式中文名 */
-const contentModeName = computed(() => (CONTENT_MODES.find(c => c.key === layout.contentMode) || CONTENT_MODES[0]).name)
+const contentModeName = computed(
+  () => (CONTENT_MODES.find((c) => c.key === layout.contentMode) || CONTENT_MODES[0]).name
+)
 /** 「显示偏好」弹层是否展开（仅用于图标点亮反馈） */
 const displayOpen = ref(false)
 /** AI 是否有进行中的推理（驱动图标上的活动点；快照由 AiRuntimePill 轮询写入） */
 const aiBusy = computed(() => Number(layout.aiRuntime?.inFlight || 0) > 0)
 
-/** 当前界面元信息（浮生 / 对谈）与「另一个界面」（切换目标） */
+/** 当前界面元信息（浮生 / 对谈）：驱动副标题的兜底文案 */
 const currentInterface = computed(() => interfaceInfo(props.interfaceKey))
-const otherInterface = computed(() => interfaceInfo(props.interfaceKey === 'dialogue' ? 'fusheng' : 'dialogue'))
 
 /**
  * 当前副标题：落地页（面包屑 = 界面名）时显示界面说明，其余页面显示当前页名。
@@ -316,16 +322,21 @@ onMounted(async () => {
   if (props.mode !== 'project') return
   try {
     const list = await fetchProjects()
-    const arr = Array.isArray(list) ? list : (list?.records || list?.list || [])
-    projects.value = arr.filter(p => p && p.deleted !== 1 && p.id !== props.projectId).slice(0, 10)
-  } catch (_) { projects.value = [] }
+    const arr = Array.isArray(list) ? list : list?.records || list?.list || []
+    projects.value = arr.filter((p) => p && p.deleted !== 1 && p.id !== props.projectId).slice(0, 10)
+  } catch (_) {
+    projects.value = []
+  }
 })
 
 /** 切换世界 / 前往世界画廊 */
 function switchProject(id) {
   // 「返回世界画廊」= 关闭当前世界（压盘）再跳转：纯 router.push('/') 会把世界留成挂载态，
   // 世界画廊里它一直显示"运行中"，下次打开别处还会 409（见 shared/worldSession.js）。
-  if (id === '__gallery__') { leaveToLibrary(router); return }
+  if (id === '__gallery__') {
+    leaveToLibrary(router)
+    return
+  }
   if (!id || id === props.projectId) return
   emit('switch-project', id)
   router.push(`/world/${id}/sandbox`)
@@ -344,7 +355,7 @@ function onDisplayCommand(cmd) {
 }
 
 /** 顶栏条目按 key 取用（V2.0：入口清单已收敛为 3 条 + 显示偏好弹层内的 3 个开关） */
-const entryOf = (key) => TOPBAR_ENTRIES.find(e => e.key === key) || null
+const entryOf = (key) => TOPBAR_ENTRIES.find((e) => e.key === key) || null
 const panelsEntry = entryOf('panels')
 const aiEntry = entryOf('ai-runtime')
 const helpEntry = entryOf('help')
@@ -353,10 +364,12 @@ const helpEntry = entryOf('help')
 const drawerPanels = DRAWER_PANELS
 
 /** 「面板」图标是否需要点亮：任一面板抽屉处于可见态 */
-const panelsOpen = computed(() => DRAWER_PANELS.some(p => layout.isDrawerVisible(p.id)))
+const panelsOpen = computed(() => DRAWER_PANELS.some((p) => layout.isDrawerVisible(p.id)))
 
 /** 面板下拉选择 → 开合对应抽屉（点已开的面板即关闭，符合开关直觉） */
-function onPanelCommand(id) { layout.toggleDrawer(id) }
+function onPanelCommand(id) {
+  layout.toggleDrawer(id)
+}
 
 /** 图标抽屉是否处于打开态（用于高亮） */
 function isEntryOpen(e) {
@@ -368,7 +381,10 @@ function isEntryOpen(e) {
 /** 图标点击：命令面板为独立浮层；其余（导航型 + 帮助 + AI 状态）都是可固定的抽屉 */
 function onEntryClick(e) {
   if (!e) return
-  if (e.kind === 'panel' && e.target === 'command') { layout.toggleCommand(); return }
+  if (e.kind === 'panel' && e.target === 'command') {
+    layout.toggleCommand()
+    return
+  }
   layout.toggleDrawer(e.target)
 }
 </script>
@@ -398,40 +414,78 @@ function onEntryClick(e) {
   -webkit-app-region: no-drag;
   app-region: no-drag;
 }
-.tb-search { -webkit-app-region: no-drag; app-region: no-drag; }
+.tb-search {
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
 
-.tb-left { display: flex; align-items: center; gap: var(--space-2, 8px); min-width: 0; }
-.tb-right { display: flex; align-items: center; gap: 2px; margin-left: auto; }
-.tb-icons { display: flex; align-items: center; gap: 2px; }
-.tb-center { flex: 1; display: flex; justify-content: center; min-width: 0; }
+.tb-left {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2, 8px);
+  min-width: 0;
+}
+.tb-right {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+}
+.tb-icons {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.tb-center {
+  flex: 1;
+  display: flex;
+  justify-content: center;
+  min-width: 0;
+}
 
 /* 图标按钮（顶栏统一控件） */
 .tb-icon-btn {
   position: relative;
-  width: 32px; height: 32px;
-  display: inline-flex; align-items: center; justify-content: center;
+  width: 32px;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   color: var(--text-secondary);
   background: transparent;
   border: 1px solid transparent;
   border-radius: var(--radius-sm, 8px);
   cursor: pointer;
-  transition: all .15s var(--dsw-ease);
+  transition: all 0.15s var(--dsw-ease);
   flex-shrink: 0;
 }
-.tb-icon-btn:hover { background: var(--bg-hover); color: var(--text-primary); }
+.tb-icon-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
 /* 打开态：主色浅底 + 主色图标（对齐酒馆「图标点亮」的反馈） */
-.tb-icon-btn.is-open { background: var(--accent-soft); color: var(--accent-text); border-color: var(--accent-border); }
+.tb-icon-btn.is-open {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  border-color: var(--accent-border);
+}
 /* AI 活动点 */
 .tb-dot {
-  position: absolute; top: 4px; right: 4px;
-  width: 6px; height: 6px; border-radius: 50%;
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
   background: var(--state-success);
   box-shadow: 0 0 0 2px var(--bg-nav);
 }
 
 /* 项目切换器 */
 .tb-project {
-  display: inline-flex; align-items: center; gap: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   max-width: 260px;
   padding: 5px 10px;
   background: var(--bg-layer-2);
@@ -441,43 +495,53 @@ function onEntryClick(e) {
   font-size: var(--density-font, 0.9rem);
   font-weight: 600;
   cursor: pointer;
-  transition: all .15s var(--dsw-ease);
+  transition: all 0.15s var(--dsw-ease);
 }
-.tb-project:hover { border-color: var(--accent-border); background: var(--bg-layer-1); }
-.tb-project-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-
-/* 界面切换按钮（浮生 ⇄ 对谈）：胶囊形态，突出「两个独立界面」的顶层心智 */
-.tb-interface {
-  display: inline-flex; align-items: center; gap: 6px;
-  flex-shrink: 0;
-  padding: 5px 10px;
-  background: var(--accent-soft);
-  border: 1px solid var(--accent-border);
-  border-radius: 999px;
-  color: var(--accent-text);
-  font-size: var(--density-font, 0.9rem);
-  font-weight: 600;
-  cursor: pointer;
-  transition: all .15s var(--dsw-ease);
+.tb-project:hover {
+  border-color: var(--accent-border);
+  background: var(--bg-layer-1);
 }
-.tb-interface:hover { background: var(--accent); color: var(--accent-soft-contrast, #fff); box-shadow: var(--shadow-lv1); }
-.tb-iface-name { white-space: nowrap; }
-.tb-iface-swap { opacity: .6; transition: transform .25s var(--dsw-ease); }
-.tb-interface:hover .tb-iface-swap { opacity: 1; transform: rotate(180deg); }
+.tb-project-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 
 /* 品牌（全局模式） */
-.tb-brand { display: flex; align-items: center; gap: 6px; padding-left: 4px; }
-.tb-brand-name { font-weight: 700; color: var(--text-primary); }
-.tb-brand-sep { color: var(--border-l3); }
-.tb-brand-label { font-size: var(--density-font-sm, 0.82rem); color: var(--text-secondary); }
+.tb-brand {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-left: 4px;
+}
+.tb-brand-name {
+  font-weight: 700;
+  color: var(--text-primary);
+}
+.tb-brand-sep {
+  color: var(--border-l3);
+}
+.tb-brand-label {
+  font-size: var(--density-font-sm, 0.82rem);
+  color: var(--text-secondary);
+}
 
 /* 面包屑 */
-.tb-crumb { font-size: var(--density-font-sm, 0.82rem); color: var(--text-secondary); white-space: nowrap; }
-.tb-crumb-sep { color: var(--border-l3); margin: 0 4px; }
+.tb-crumb {
+  font-size: var(--density-font-sm, 0.82rem);
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+.tb-crumb-sep {
+  color: var(--border-l3);
+  margin: 0 4px;
+}
 
 /* 中部搜索（点击开命令面板：外观像输入框，实际是按钮，避免双输入源） */
 .tb-search {
-  display: flex; align-items: center; gap: var(--space-2, 8px);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2, 8px);
   width: min(520px, 100%);
   padding: 6px 12px;
   background: var(--bg-layer-2);
@@ -485,10 +549,21 @@ function onEntryClick(e) {
   border-radius: 999px;
   color: var(--text-placeholder);
   cursor: pointer;
-  transition: all .15s var(--dsw-ease);
+  transition: all 0.15s var(--dsw-ease);
 }
-.tb-search:hover { border-color: var(--accent-border); background: var(--bg-layer-1); color: var(--text-secondary); }
-.tb-search-ph { flex: 1; text-align: left; font-size: var(--density-font-sm, 0.82rem); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tb-search:hover {
+  border-color: var(--accent-border);
+  background: var(--bg-layer-1);
+  color: var(--text-secondary);
+}
+.tb-search-ph {
+  flex: 1;
+  text-align: left;
+  font-size: var(--density-font-sm, 0.82rem);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .tb-kbd {
   font-family: var(--dsw-font-family-code);
   font-size: 0.7rem;
@@ -499,21 +574,55 @@ function onEntryClick(e) {
   color: var(--text-tertiary);
 }
 
-.tb-divider { width: 1px; height: 20px; background: var(--border-l1); margin: 0 6px; }
-.tb-bell { cursor: pointer; color: var(--text-regular); }
-.tb-dd-title { font-size: 0.75rem; color: var(--text-tertiary); }
-:deep(.el-dropdown-menu__item.is-current) { color: var(--accent-text); font-weight: 600; }
+.tb-divider {
+  width: 1px;
+  height: 20px;
+  background: var(--border-l1);
+  margin: 0 6px;
+}
+.tb-bell {
+  cursor: pointer;
+  color: var(--text-regular);
+}
+.tb-dd-title {
+  font-size: 0.75rem;
+  color: var(--text-tertiary);
+}
+:deep(.el-dropdown-menu__item.is-current) {
+  color: var(--accent-text);
+  font-weight: 600;
+}
 
 /* V2.0 面板下拉：名称 + 弱化提示（让用户知道每个面板里有什么，而不是只看到 4 个抽象名词） */
-.tb-panel-name { margin-left: 6px; }
-.tb-panel-hint { margin-left: 10px; font-size: 0.72rem; color: var(--text-tertiary); }
+.tb-panel-name {
+  margin-left: 6px;
+}
+.tb-panel-hint {
+  margin-left: 10px;
+  font-size: 0.72rem;
+  color: var(--text-tertiary);
+}
 
 /* V2.0 显示偏好弹层：同族开关合并后，弹层内用「名称 + 说明」区分档位，当前档位高亮。
    弹层被 teleport 到 body，但元素仍带 scoped 属性，故类选择器规则照常生效；
    说明文字较长，必须允许换行（Element Plus 默认 nowrap 会把弹层撑得很宽）。 */
-.tb-dm-item { display: flex; align-items: baseline; white-space: normal; line-height: 1.5; padding-top: 6px; padding-bottom: 6px; }
-.tb-dm-name { margin-left: 6px; flex-shrink: 0; }
-.tb-dm-hint { margin-left: 10px; font-size: 0.72rem; color: var(--text-tertiary); }
+.tb-dm-item {
+  display: flex;
+  align-items: baseline;
+  white-space: normal;
+  line-height: 1.5;
+  padding-top: 6px;
+  padding-bottom: 6px;
+}
+.tb-dm-name {
+  margin-left: 6px;
+  flex-shrink: 0;
+}
+.tb-dm-hint {
+  margin-left: 10px;
+  font-size: 0.72rem;
+  color: var(--text-tertiary);
+}
 
 /* ============================================================
    P1-3 顶栏响应式：此前无任何断点 —— 900px 视口下中部的 520px 搜索框
@@ -525,14 +634,52 @@ function onEntryClick(e) {
 @media (max-width: 1440px) {
   /* 只收窄，不隐藏提示文字：搜索框的占位文案是「搜索能搜到什么」的唯一说明，
      隐藏后用户只看到一个放大镜，实测 1440 档观感明显变差（批次二截图核对发现）。 */
-  .tb-search { width: min(300px, 100%); }
+  .tb-search {
+    width: min(300px, 100%);
+  }
 }
 @media (max-width: 1024px) {
-  .tb-center { flex: 0 0 auto; }
-  .tb-search { width: 32px; height: 32px; justify-content: center; padding: 0; border-radius: var(--radius-sm, 8px); overflow: hidden; }
-  .tb-search-ph { display: none; }
-  .tb-kbd { display: none; }
-  .tb-crumb { display: none; }
-  .tb-project { max-width: 132px; }
+  .tb-center {
+    flex: 0 0 auto;
+  }
+  .tb-search {
+    width: 32px;
+    height: 32px;
+    justify-content: center;
+    padding: 0;
+    border-radius: var(--radius-sm, 8px);
+    overflow: hidden;
+  }
+  .tb-search-ph {
+    display: none;
+  }
+  .tb-kbd {
+    display: none;
+  }
+  .tb-crumb {
+    display: none;
+  }
+  .tb-project {
+    max-width: 132px;
+  }
+}
+/* 手机竖屏：左侧只剩「返回 + 品牌缩写」。
+   实测 390px 下左侧容器被压到 0 宽、内容却按 visible 溢出，品牌文字直接压在搜索图标上；
+   这里把品牌副标题让掉并允许省略，保证左右两个集群不重叠。 */
+@media (max-width: 560px) {
+  .tb-brand {
+    min-width: 0;
+    overflow: hidden;
+    padding-left: 0;
+  }
+  .tb-brand-name {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .tb-brand-sep,
+  .tb-brand-label {
+    display: none;
+  }
 }
 </style>

@@ -1,0 +1,135 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.holzyn</groupId>
+        <artifactId>holzyn-actor-parent</artifactId>
+        <version>1.1.4-beta.1</version>
+    </parent>
+
+    <artifactId>actor-module-project</artifactId>
+    <name>actor-module-project</name>
+    <description>项目插件：项目、世界注册、存档、导入导出</description>
+
+    <!--
+      依赖铁律（设计文档 §4.3）：插件只允许依赖 actor-shared + actor-support。
+        · 不依赖 actor-runtime / actor-infra-ai（AI 只能走 shared.port.AiGateway）；
+        · 不依赖 actor-legacy（反向禁止：legacy 允许依赖插件，插件看不见 legacy）；
+        · 不依赖任何 actor-module-*（跨域事实一律走 shared.port）。
+
+      **整域闭合**：62 个主源码全部在本构件
+      （domain.project 20 + domain.worldstore 42）。
+      施工顺序同 B8/B9/B10「先清六条边、再搬文件」：
+        · agent -> project 12 文件 → 0（P17 ProjectPort 加宽：summaryOf/activeProjectIds/
+          projectIdsOf/worldSessionOpen/detailOf/detailsOf/searchByKeyword；P26 加宽
+          tryMaintenanceWithResult；AutonomousChatService 改吃 ProjectView）
+        · platform -> project 2 文件 → 0（P17；usage 的世界挂载判定与项目名/归属）
+        · ops -> project 8 文件 → 0（P17 + P26；调试总览/引擎快照改吃 ProjectDetailView）
+        · project -> agent 1 文件 → 0（P128 KnowledgeIngestPort：世界资料同步四件事）
+        · project -> ops 1 文件 → 0（P128；原始资料入库从直接调 knowledge 改走契约）
+        · project -> platform 1 文件 → 0（PromptCatalog/UsageMeter/TraceContextPort）
+      未闭合：ops -> project 仍留 1 个文件（DevDbBrowseService 直连原始 JDBC 浏览 worldstore
+      的 RegistryTables/WorldDataSourceFactory），B15 随 dev 域收口；见 module-dependencies.yaml。
+
+      worldstore 为什么也在这个构件：目录库/世界库分档、挂载闸门、存档生命周期都是「世界这个
+      项目的存储形态」，与 actor_project 同属一个聚合；拆分会让 ProjectPort 与 WorldGatePort
+      的实现分居两个构件，闸门与路由互相等待。
+    -->
+
+    <dependencies>
+        <dependency>
+            <groupId>com.holzyn</groupId>
+            <artifactId>actor-shared</artifactId>
+        </dependency>
+
+        <!-- SSE 生命周期（三个世界初始化控制器的进度流） -->
+        <dependency>
+            <groupId>com.holzyn</groupId>
+            <artifactId>actor-support</artifactId>
+        </dependency>
+
+        <!-- 项目实体 + 目录库/世界库 JPA 仓库 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-data-jpa</artifactId>
+        </dependency>
+
+        <!-- 数据源路由 / JdbcTemplate / Hikari（WorldDataSourceFactory 自建连接池） -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-jdbc</artifactId>
+        </dependency>
+
+        <!-- HibernatePropertiesCustomizer（GlobalMirrorWriteGuard 注册 StatementInspector） -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-hibernate</artifactId>
+        </dependency>
+
+        <!-- @Service / @Configuration / @ConfigurationProperties / ApplicationRunner -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-autoconfigure</artifactId>
+        </dependency>
+
+        <!-- 项目/世界生命周期 REST 端点（含 MultipartFile 导入、SseEmitter） -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-webmvc</artifactId>
+        </dependency>
+
+        <!-- 目录库与世界库的 Flyway 迁移（RegistrySchema / WorldDataSourceFactory） -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-flyway</artifactId>
+        </dependency>
+
+        <!-- 导入/导出与初始化进度的 JSON 列（tools.jackson） -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-json</artifactId>
+        </dependency>
+
+        <!-- 入参校验（@Valid ProjectDTO / WorldInitRequestDTO） -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-validation</artifactId>
+        </dependency>
+
+        <!-- 领域服务的短事务（只包写，不包 AI） -->
+        <dependency>
+            <groupId>org.springframework</groupId>
+            <artifactId>spring-tx</artifactId>
+        </dependency>
+
+        <dependency>
+            <groupId>org.slf4j</groupId>
+            <artifactId>slf4j-api</artifactId>
+        </dependency>
+
+        <dependency>
+            <groupId>org.projectlombok</groupId>
+            <artifactId>lombok</artifactId>
+            <optional>true</optional>
+        </dependency>
+
+        <!-- 测试：世界分档的 Flyway / JdbcTemplate 用例跑真实 H2（生产驱动由 actor-app 提供） -->
+        <dependency>
+            <groupId>com.h2database</groupId>
+            <artifactId>h2</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-webmvc-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.mockito</groupId>
+            <artifactId>mockito-core</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+</project>
