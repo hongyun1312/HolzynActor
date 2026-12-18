@@ -11,7 +11,7 @@ import com.holzyn.actor.domain.world.repository.ActorMesoDirectiveRepository;
 import com.holzyn.actor.domain.world.repository.ActorMesoGroupRepository;
 import com.holzyn.actor.domain.world.repository.ActorMesoMembershipRepository;
 import com.holzyn.actor.domain.world.repository.ActorMesoResponseRepository;
-import com.holzyn.actor.shared.port.AiIntensityPort;
+import com.holzyn.actor.shared.port.ai.AiIntensityPort;
 import com.holzyn.actor.shared.port.TraceContextPort;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -37,7 +37,7 @@ import com.holzyn.actor.domain.world.service.MacroStateService;
 import com.holzyn.actor.domain.world.service.WorldClockService;
 
 /**
- * 中观协调服务单元测试（宏观社会演化系统 M6.5a，domain/world/service，同包）。
+ * 中观协调服务单元测试（宏观社会演化系统.5a，domain/world/service，同包）。
  * <p>职责：验证规则指令载荷（事件码×组织类型/标签 → 三通道）、响应分类（comply/partial/
  * defy/ignore）、宏观事件指令下发（severity 阈值）、例行指令、响应回收、手动建组/解散。</p>
  */

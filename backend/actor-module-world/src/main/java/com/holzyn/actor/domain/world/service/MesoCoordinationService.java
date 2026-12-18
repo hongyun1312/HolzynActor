@@ -19,7 +19,7 @@
 package com.holzyn.actor.domain.world.service;
 
 import com.holzyn.actor.shared.port.TraceContextPort;
-import com.holzyn.actor.shared.port.AiIntensityPort;
+import com.holzyn.actor.shared.port.ai.AiIntensityPort;
 import com.holzyn.actor.domain.world.config.MacroTemplate;
 import com.holzyn.actor.domain.world.config.MesoProperties;
 import com.holzyn.actor.domain.world.entity.ActorMesoDirective;

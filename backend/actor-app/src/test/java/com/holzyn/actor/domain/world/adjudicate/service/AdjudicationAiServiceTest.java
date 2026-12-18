@@ -18,10 +18,10 @@
 
 package com.holzyn.actor.domain.world.adjudicate.service;
 
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiChatResult;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
 import com.holzyn.actor.ai.spring.AiSpringChatGateway;
-import com.holzyn.actor.shared.dto.CharacterProfileView;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
 import com.holzyn.actor.shared.port.TraceContextPort;
 import com.holzyn.actor.domain.world.adjudicate.model.ActionVerdict;
 import com.holzyn.actor.domain.world.adjudicate.model.AdjudicationContext;
@@ -44,14 +44,15 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
- * AI 裁决服务：未配置/异常/空输出降级 PARTIAL，合法 JSON 原样解析。
+ * The AI adjudication service: an unconfigured call, an exception and empty output all degrade to PARTIAL, while valid
+ * JSON is parsed as is.
  */
 class AdjudicationAiServiceTest {
 
     private AdjudicationAiService service;
     private AiSpringChatGateway gateway;
     private WorldLoopProperties props;
-    private com.holzyn.actor.shared.port.ProjectPort projects;
+    private com.holzyn.actor.shared.port.project.ProjectPort projects;
     private TraceContextPort tracePort;
 
     @BeforeEach
@@ -60,12 +61,12 @@ class AdjudicationAiServiceTest {
         service = new AdjudicationAiService(tracePort);
         gateway = mock(AiSpringChatGateway.class);
         props = new WorldLoopProperties();
-        projects = mock(com.holzyn.actor.shared.port.ProjectPort.class);
+        projects = mock(com.holzyn.actor.shared.port.project.ProjectPort.class);
         when(projects.projectOf(1L)).thenReturn(
-                new com.holzyn.actor.shared.dto.ProjectView(1L, 1L, "测试世界", null));
-        // trace 端口默认返回 null（未打桩），会把 AI 结论吞成 PARTIAL——按既有范式透传执行 Supplier
+                new com.holzyn.actor.shared.dto.project.ProjectView(1L, 1L, "测试世界", null));
+        // The trace port returns null when unstubbed, which would swallow the AI verdict into PARTIAL, so the supplier is executed straight through the established way
         when(tracePort.traceAiCall(anyString(), any(),
-                org.mockito.ArgumentMatchers.<java.util.function.Supplier<com.holzyn.actor.shared.dto.AiChatResult>>any()))
+                org.mockito.ArgumentMatchers.<java.util.function.Supplier<com.holzyn.actor.shared.dto.ai.AiChatResult>>any()))
                 .thenAnswer(inv -> ((java.util.function.Supplier<?>) inv.getArgument(2)).get());
         ReflectionTestUtils.setField(service, "aiChatGateway", gateway);
         ReflectionTestUtils.setField(service, "properties", props);

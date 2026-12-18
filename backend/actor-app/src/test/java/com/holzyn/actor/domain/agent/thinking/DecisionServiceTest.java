@@ -5,10 +5,10 @@ import com.holzyn.actor.domain.agent.brain.service.BrainProfileService;
 import com.holzyn.actor.domain.agent.perception.PerceptionService;
 import com.holzyn.actor.domain.growth.persona.service.PersonaService;
 import com.holzyn.actor.domain.npc.profile.entity.ActorCharacter;
-import com.holzyn.actor.shared.port.PromptScenePort;
+import com.holzyn.actor.shared.port.platform.PromptScenePort;
 import com.holzyn.actor.shared.port.UsageMeter;
 import com.holzyn.actor.domain.world.service.WorldClockService;
-import com.holzyn.actor.shared.dto.AiChatResult;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
 import com.holzyn.actor.ai.spring.AiSpringChatGateway;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -38,13 +38,18 @@ import com.holzyn.actor.domain.agent.context.AgentCallContext;
 import com.holzyn.actor.shared.port.TraceContextPort;
 
 /**
- * 思考组件（C2 收编 ActionEngine.generateDecision）单元测试（domain/agent/thinking，同包）。
- * <p>O4 Prompt 工程（2026-09-21）重写：决策输出契约改为 ReAct 新契约（&lt;decision&gt; 标签内
- * action_type 枚举 continue/start_action/move_to/speak_to/wait + reasoning/action_detail/priority/
- * expected_duration_minutes），程序化兜底语义=「继续当前行为」（用户决策：continue 作为兜底）。</p>
- * <p>职责：验证——决策 Schema 校验（静态，新契约）、程序化兜底（静态，continue 语义）、
- * brainProfile 门控（programmatic 档 0 AI 成本直接程序化）、full 档 AI 决策链（成功走 Schema 校验）、
- * AI 失败程序化兜底（continue）。</p>
+ * Unit tests for the thinking component, which took over ActionEngine.generateDecision (domain/agent/thinking, same
+ * package).
+ *
+ * The O4 prompt engineering rewrite moved the decision output contract to the new ReAct contract: inside the
+ * decision tag the action_type enum is continue, start_action, move_to, speak_to or wait, accompanied by reasoning,
+ * action_detail, priority and expected_duration_minutes, and the programmatic fallback means keeping the current
+ * behaviour, following the user decision to use continue as the fallback.
+ *
+ * They verify decision schema validation (static, new contract), the programmatic fallback (static, continue
+ * semantics), the brainProfile gate (the programmatic tier decides programmatically at zero AI cost), the full-tier
+ * AI decision chain (a success goes through schema validation) and the programmatic fallback after an AI failure
+ * (continue).
  */
 class DecisionServiceTest {
 
@@ -61,31 +66,34 @@ class DecisionServiceTest {
         PerceptionService perceptionService = Mockito.mock(PerceptionService.class);
         WorldClockService worldClockService = Mockito.mock(WorldClockService.class);
         brainProfileService = Mockito.mock(BrainProfileService.class);
-        // G1a：角色 facet 文本唯一来源是档案服务（@Autowired(required=false) 字段注入，单测手动回填）
-        com.holzyn.actor.shared.port.PersonaPort personaService =
-                Mockito.mock(com.holzyn.actor.shared.port.PersonaPort.class);
-        // O6 G1a：角色卡仓库已删（单主表），构造器去掉 cardRepository
+        // G1a: the profile service is the single source of the character facet text; it is field-injected with
+        // @Autowired(required=false) and the tests backfill it by hand
+        com.holzyn.actor.shared.port.growth.PersonaPort personaService =
+                Mockito.mock(com.holzyn.actor.shared.port.growth.PersonaPort.class);
+        // O6 G1a: the character card repository is gone because one main table remains, so the constructor takes no
+        // cardRepository
         service = new DecisionService(aiChatGateway, promptService, usageLogService,
                 perceptionService, worldClockService, brainProfileService, new ObjectMapper());
         ReflectionTestUtils.setField(service, "personaService", personaService);
+        com.holzyn.actor.testsupport.PortStubs.fill(service);
     }
 
-    private com.holzyn.actor.shared.dto.AgentProfileView profile(String brainLevel) {
+    private com.holzyn.actor.shared.dto.character.AgentProfileView profile(String brainLevel) {
         return com.holzyn.actor.testsupport.ViewFixtures.agent()
                 .profileId(10L).agentType("special").agentRefId(3L).brainLevel(brainLevel).build();
     }
 
-    private com.holzyn.actor.shared.dto.CharacterProfileView character() {
+    private com.holzyn.actor.shared.dto.character.CharacterProfileView character() {
         return character(null);
     }
 
-    private com.holzyn.actor.shared.dto.CharacterProfileView character(String stage) {
+    private com.holzyn.actor.shared.dto.character.CharacterProfileView character(String stage) {
         return com.holzyn.actor.testsupport.ViewFixtures.profile()
                 .id(3L).projectId(100L).name("林安").importance(4)
                 .currentActivity("在茶馆喝茶").stage(stage).build();
     }
 
-    /** 构造新契约 JSON 节点（可自定义字段）。 */
+    /** Builds a JSON node of the new contract, whose fields may be customized. */
     private ObjectNode decisionNode(String actionType, String actionDetail, String reasoning) {
         ObjectNode node = new ObjectMapper().createObjectNode();
         node.put("action_type", actionType);
@@ -97,7 +105,8 @@ class DecisionServiceTest {
     }
 
     /**
-     * 决策 Schema 校验（静态，新契约）：合法决策通过（action_type 枚举 + action_detail + reasoning）。
+     * Decision schema validation (static, new contract): a valid decision passes, carrying the action_type enum,
+     * action_detail and reasoning.
      */
     @Test
     void validateDecisionAcceptsValid() {
@@ -113,7 +122,7 @@ class DecisionServiceTest {
     }
 
     /**
-     * 决策 Schema 校验（静态）：非法 action_type 枚举拒绝。
+     * Decision schema validation (static): an illegal action_type enum is rejected.
      */
     @Test
     void validateDecisionRejectsInvalidType() {
@@ -122,7 +131,8 @@ class DecisionServiceTest {
     }
 
     /**
-     * 决策 Schema 校验（静态，O4 continue 语义）：continue 也要求 action_detail 描述在继续什么。
+     * Decision schema validation (static, the O4 continue semantics): even continue must describe in action_detail
+     * what is being continued.
      */
     @Test
     void validateDecisionRejectsBlankActionDetail() {
@@ -131,8 +141,9 @@ class DecisionServiceTest {
     }
 
     /**
-     * 决策 Schema 校验（静态，M4 时间感行动适配）：wait action_type / wait_minutes 正整数 →
-     * 决策带 waitMinutes；非正整数/缺失 → 不携带（立即执行语义）。
+ * Decision schema validation (static, the timing-aware action adaptation): a wait action_type with a positive
+     * wait_minutes yields a decision carrying waitMinutes, while a non-positive or missing value carries none, which
+     * means immediate execution.
      */
     @Test
     void validateDecisionParsesWaitMinutes() {
@@ -149,7 +160,7 @@ class DecisionServiceTest {
     void validateDecisionIgnoresInvalidWaitMinutes() {
         ObjectNode node = decisionNode("start_action", "去河边打水", "取水");
         node.put("target", "河畔");
-        node.put("wait_minutes", 0); // 非正整数 → 忽略（立即执行）
+        node.put("wait_minutes", 0); // not a positive integer, so it is ignored and the action runs at once
         Map<String, Object> d = DecisionService.validateDecision(node, new ObjectMapper());
         assertNotNull(d);
         assertFalse(d.containsKey("waitMinutes"), "wait_minutes=0 不携带 waitMinutes");
@@ -161,8 +172,9 @@ class DecisionServiceTest {
     }
 
     /**
-     * O2 P1-1 前瞻候选捕获（静态，新契约适配）：candidates 数组 → 决策 Map 携带 foresightCandidates；
-     * 缺失/空数组 → 不携带（ForesightService 记录 success=false 依据）。
+     * O2 P1-1 foresight candidate capture (static, new contract adaptation): a candidates array makes the decision
+     * map carry foresightCandidates, while a missing or empty array carries none, which is what lets ForesightService
+     * record success=false.
      */
     @Test
     void validateDecisionCapturesForesightCandidates() {
@@ -176,7 +188,7 @@ class DecisionServiceTest {
         assertTrue(d.containsKey("foresightCandidates"));
         assertEquals(2, ((java.util.List<?>) d.get("foresightCandidates")).size());
 
-        // 无候选 → 不携带
+        // No candidates, so nothing is carried
         ObjectNode node2 = decisionNode("start_action", "去集市摊位买药", "备药");
         node2.put("target", "集市摊位");
         Map<String, Object> d2 = DecisionService.validateDecision(node2, new ObjectMapper());
@@ -185,7 +197,8 @@ class DecisionServiceTest {
     }
 
     /**
-     * 程序化兜底（静态，O4 continue 语义）：返回 actionType=continue 的「继续当前行为」决策。
+     * Programmatic fallback (static, the O4 continue semantics): returns a keep-the-current-behaviour decision with
+     * actionType=continue.
      */
     @Test
     void programmaticFallbackProducesReasonableDecision() {
@@ -197,7 +210,8 @@ class DecisionServiceTest {
     }
 
     /**
-     * brainProfile 门控：programmatic 档（0 AI 成本）直接程序化决策（continue 语义），不调用 AI 路由。
+     * The brainProfile gate: the programmatic tier, at zero AI cost, decides programmatically with continue semantics
+     * and never calls the AI router.
      */
     @Test
     void programmaticBrainLevelSkipsAi() {
@@ -210,7 +224,8 @@ class DecisionServiceTest {
     }
 
     /**
-     * full 档 AI 决策链：AI 返回 <decision> 标签合法 JSON → Schema 校验通过返回决策。
+     * The full-tier AI decision chain: the AI returns legal JSON inside a decision tag, schema validation passes and
+     * the decision comes back.
      */
     @Test
     void fullBrainLevelUsesAiAndValidates() {
@@ -232,7 +247,8 @@ class DecisionServiceTest {
     }
 
     /**
-     * full 档 AI 失败（返回非 JSON）→ 重试后用程序化兜底（continue 当前行为，功能永不中断）。
+     * The full-tier AI returns non-JSON and fails, so the programmatic fallback applies after the retries and keeps
+     * the current behaviour, which never interrupts the feature.
      */
     @Test
     void fullBrainLevelFallsBackToProgrammaticOnAiFailure() {
@@ -248,28 +264,30 @@ class DecisionServiceTest {
         assertTrue(String.valueOf(d.get("action")).contains("继续"), "兜底动作=继续当前行为（在茶馆喝茶）");
     }
 
-    // ==================== 生理需求危险区前置检查（2026-10-02 生理需求耦合轮） ====================
+    // ==================== Pre-check of the physiological danger zone ====================
 
     /**
-     * 构造危险区候选（npc 只给候选，决策 Map 由 {@code PhysioDangerDecisions} 统一翻译）。
+ * Builds a danger-zone candidate; leaves npc with the candidate alone and PhysioDangerDecisions translates
+     * it into the decision map.
      */
-    private java.util.List<com.holzyn.actor.shared.dto.SpaceCandidateView> dangerCandidates() {
-        return java.util.List.of(new com.holzyn.actor.shared.dto.SpaceCandidateView(
+    private java.util.List<com.holzyn.actor.shared.dto.agent.SpaceCandidateView> dangerCandidates() {
+        return java.util.List.of(new com.holzyn.actor.shared.dto.agent.SpaceCandidateView(
                 "physio_danger", "前往云来茶馆用餐", "前往云来茶馆用餐（倾向 100%）",
                 "云来茶馆", null, 1.0, false));
     }
 
     /**
-     * 生理需求危险区前置检查：危险区命中 → 程序化强制（0 AI），
-     * 先于脑力门控与 AI 决策链（快饿死的人不会因决策系统失效而继续发呆）。
+     * The physiological danger-zone pre-check: a hit forces a programmatic decision at zero AI cost and runs ahead of
+     * the logic gate and the AI decision chain, because a character about to starve must not keep idling while the
+     * decision system is failing.
      */
     @Test
     void physioDangerForcesDecisionBeforeBrainLevel() {
-        com.holzyn.actor.shared.port.PhysioPort physio =
-                Mockito.mock(com.holzyn.actor.shared.port.PhysioPort.class);
+        com.holzyn.actor.shared.port.character.PhysioPort physio =
+                Mockito.mock(com.holzyn.actor.shared.port.character.PhysioPort.class);
         when(physio.dangerCandidates(anyLong(), anyLong())).thenReturn(dangerCandidates());
         ReflectionTestUtils.setField(service, "physioNeedService", physio);
-        // 即使 full 档（会走 AI），危险区命中也必须先返回程序化强制
+        // Even on the full tier, where AI would run, a danger-zone hit must return the forced programmatic decision first
         when(brainProfileService.resolveByRef("npc:3")).thenReturn(profile("full"));
 
         Map<String, Object> d = service.generateDecision(character(), 1L, "当前情境");
@@ -281,12 +299,13 @@ class DecisionServiceTest {
     }
 
     /**
-     * 生理需求危险区：无危险 → 原决策链照常（AI 正常调用）。
+     * No danger in the physiological danger zone, so the original decision chain proceeds and the AI is called
+     * normally.
      */
     @Test
     void physioDangerAbsentFallsThroughToAi() {
-        com.holzyn.actor.shared.port.PhysioPort physio =
-                Mockito.mock(com.holzyn.actor.shared.port.PhysioPort.class);
+        com.holzyn.actor.shared.port.character.PhysioPort physio =
+                Mockito.mock(com.holzyn.actor.shared.port.character.PhysioPort.class);
         when(physio.dangerCandidates(anyLong(), anyLong())).thenReturn(java.util.List.of());
         ReflectionTestUtils.setField(service, "physioNeedService", physio);
         when(brainProfileService.resolveByRef("npc:3")).thenReturn(profile("full"));
@@ -304,9 +323,9 @@ class DecisionServiceTest {
         assertEquals("move_to", d.get("actionType"), "无危险 → AI 决策链照常");
     }
 
-    // ==================== BrainStrategy 可插拔决策策略链（P2-3） ====================
+    // ==================== Pluggable BrainStrategy decision strategy chain (P2-3) ====================
 
-    /** 构造链产物（命中策略/优先级/是否后处理可配）。 */
+    /** Builds a chain result, whose matched strategy, priority and post-processing flag are configurable. */
     private com.holzyn.actor.domain.agent.brain.strategy.DecisionOutcome outcome(
             String action, String hitStrategy, int priority, boolean postProcess) {
         Map<String, Object> d = new java.util.LinkedHashMap<>();
@@ -317,7 +336,10 @@ class DecisionServiceTest {
                 d, hitStrategy, priority, postProcess, java.util.List.of(hitStrategy + "✓命中"));
     }
 
-    /** router 装配 → 走策略链（legacy 内联管线不执行，AI 不被调用），命中后处理后返回。 */
+    /**
+     * With a router wired the strategy chain runs instead of the legacy inline pipeline, the AI is never called, and
+     * the hit is returned after post-processing.
+     */
     @Test
     void routerWiredRunsChainAndSkipsLegacy() {
         com.holzyn.actor.domain.agent.brain.strategy.BrainStrategyRouter router =
@@ -333,7 +355,10 @@ class DecisionServiceTest {
         verify(aiChatGateway, never()).chatCompletion(anyLong(), anyLong(), any(), any());
     }
 
-    /** 链命中程序化兜底（postProcess=false）→ 直接返回，不走后处理。 */
+    /**
+     * When the chain hits the programmatic fallback with postProcess=false, the result is returned directly and skips
+     * post-processing.
+     */
     @Test
     void routerWiredProgrammaticOutcomeSkipsPostProcess() {
         com.holzyn.actor.domain.agent.brain.strategy.BrainStrategyRouter router =
@@ -349,7 +374,7 @@ class DecisionServiceTest {
         assertEquals("start_action", d.get("actionType"), "兜底产物原样返回（无后处理改写）");
     }
 
-    /** 链空 → 回退 legacy 内联管线（AI 正常调用）。 */
+    /** An empty chain falls back to the legacy inline pipeline, so the AI is called normally. */
     @Test
     void routerChainEmptyFallsBackToLegacy() {
         com.holzyn.actor.domain.agent.brain.strategy.BrainStrategyRouter router =
@@ -372,14 +397,14 @@ class DecisionServiceTest {
     }
 
     /**
-     * 真实链集成（programmatic 档）：真实 Router + 真实 PhysioDangerStrategy +
-     * ProgrammaticFallbackStrategy——无危险 → 兜底 continue（0 AI）；有危险 →
-     * 链首危险强制（postProcess 后返回）。
+     * Real chain integration on the programmatic tier: the real router with the real PhysioDangerStrategy and
+     * ProgrammaticFallbackStrategy. Without danger the tail fallback keeps the current behaviour at zero AI cost; with
+     * danger the head forces the danger decision and returns it after post-processing.
      */
     @Test
     void realRouterProgrammaticChainDangerAndFallback() {
-        com.holzyn.actor.shared.port.PhysioPort physio =
-                Mockito.mock(com.holzyn.actor.shared.port.PhysioPort.class);
+        com.holzyn.actor.shared.port.character.PhysioPort physio =
+                Mockito.mock(com.holzyn.actor.shared.port.character.PhysioPort.class);
         when(physio.dangerCandidates(anyLong(), anyLong())).thenReturn(java.util.List.of());
         com.holzyn.actor.domain.agent.brain.strategy.PhysioDangerStrategy danger =
                 new com.holzyn.actor.domain.agent.brain.strategy.PhysioDangerStrategy();
@@ -392,12 +417,12 @@ class DecisionServiceTest {
         ReflectionTestUtils.setField(service, "brainStrategyRouter", router);
         when(brainProfileService.resolveByRef("npc:3")).thenReturn(profile("programmatic"));
 
-        // 无危险 → 链尾程序化兜底（continue，0 AI）
+        // No danger, so the chain-tail programmatic fallback applies: continue at zero AI cost
         Map<String, Object> d = service.generateDecision(character(), 1L, "当前情境");
         assertEquals("continue", d.get("actionType"), "programmatic 档链尾兜底=continue 当前行为");
         verify(aiChatGateway, never()).chatCompletion(anyLong(), anyLong(), any(), any());
 
-        // 有危险 → 链首危险强制（postProcess 后返回，priority=5）
+        // With danger the chain-head forces the danger decision, which comes back after post-processing at priority 5
         when(physio.dangerCandidates(anyLong(), anyLong())).thenReturn(dangerCandidates());
         d = service.generateDecision(character(), 1L, "当前情境");
         assertEquals("move_to", d.get("actionType"), "危险区命中链首强制");
@@ -406,13 +431,14 @@ class DecisionServiceTest {
     }
 
     /**
-     * 真实链集成（full 档）：真实 Router + 全策略（危险未命中→空间未装配未命中→
-     * AI 深思命中）——链式责任按优先级依次尝试，AI 深思产出决策。
+     * Real chain integration on the full tier: the real router with every strategy. The danger strategy misses, the
+     * spatial strategy misses because nothing is wired, and the AI deep-thinking strategy hits, so responsibility
+     * walks the chain by priority until the AI produces the decision.
      */
     @Test
     void realRouterFullChainDeliberateWins() {
-        com.holzyn.actor.shared.port.PhysioPort physio =
-                Mockito.mock(com.holzyn.actor.shared.port.PhysioPort.class);
+        com.holzyn.actor.shared.port.character.PhysioPort physio =
+                Mockito.mock(com.holzyn.actor.shared.port.character.PhysioPort.class);
         when(physio.dangerCandidates(anyLong(), anyLong())).thenReturn(java.util.List.of());
         com.holzyn.actor.domain.agent.brain.strategy.PhysioDangerStrategy danger =
                 new com.holzyn.actor.domain.agent.brain.strategy.PhysioDangerStrategy();
@@ -446,20 +472,25 @@ class DecisionServiceTest {
     }
 
     /**
-     * 真实链集成（O6 发育演化）：受限阶段（CHILD）+ 真实 stage_gating 策略 →
-     * 空闲决策命中阶段行为接管（0 AI 程序化骨架——策略未装配润色依赖与 growthProperties，
-     * 润色概率 0；产出仍走调用方后处理）。
+     * Real chain integration of the developmental evolution: a restricted stage (CHILD) with the real stage_gating
+     * strategy lets idle decisions be taken over by the stage behaviour, a programmatic skeleton at zero AI cost, since
+     * the polish dependencies and growthProperties are not wired and the polish probability is 0; the output still goes
+     * through the caller's post-processing.
      */
     @Test
     void realRouterChainStageGatingWinsForRestrictedStage() {
-        com.holzyn.actor.shared.port.PhysioPort physio =
-                Mockito.mock(com.holzyn.actor.shared.port.PhysioPort.class);
+        com.holzyn.actor.shared.port.character.PhysioPort physio =
+                Mockito.mock(com.holzyn.actor.shared.port.character.PhysioPort.class);
         when(physio.dangerCandidates(anyLong(), anyLong())).thenReturn(java.util.List.of());
         com.holzyn.actor.domain.agent.brain.strategy.PhysioDangerStrategy danger =
                 new com.holzyn.actor.domain.agent.brain.strategy.PhysioDangerStrategy();
         ReflectionTestUtils.setField(danger, "physioPort", physio);
         com.holzyn.actor.domain.agent.brain.strategy.DevelopmentalGatingStrategy gating =
-                new com.holzyn.actor.domain.agent.brain.strategy.DevelopmentalGatingStrategy();
+                com.holzyn.actor.testsupport.PortStubs.fill(new com.holzyn.actor.domain.agent.brain.strategy.DevelopmentalGatingStrategy());
+        com.holzyn.actor.shared.port.growth.GrowthRuntimePort growthGate =
+                org.mockito.Mockito.mock(com.holzyn.actor.shared.port.growth.GrowthRuntimePort.class);
+        org.mockito.Mockito.when(growthGate.growthEnabled()).thenReturn(true);
+        org.springframework.test.util.ReflectionTestUtils.setField(gating, "growthProperties", growthGate);
         com.holzyn.actor.domain.agent.brain.strategy.ProgrammaticFallbackStrategy fallback =
                 new com.holzyn.actor.domain.agent.brain.strategy.ProgrammaticFallbackStrategy();
         com.holzyn.actor.domain.agent.brain.strategy.BrainStrategyRouter router =
@@ -478,19 +509,23 @@ class DecisionServiceTest {
     }
 
     /**
-     * 真实链集成（O6 发育演化）：成年阶段（YOUTH）不受阶段门控影响——
-     * stage_gating 不适用，链继续到 AI 深思（行为与 P2-3 前一致）。
+     * Real chain integration of the developmental evolution: the adult stage (YOUTH) is unaffected by the stage gate,
+     * since stage_gating does not apply, and the chain continues to AI deep thinking as it did before P2-3.
      */
     @Test
     void realRouterChainStageGatingSkipsAdult() {
-        com.holzyn.actor.shared.port.PhysioPort physio =
-                Mockito.mock(com.holzyn.actor.shared.port.PhysioPort.class);
+        com.holzyn.actor.shared.port.character.PhysioPort physio =
+                Mockito.mock(com.holzyn.actor.shared.port.character.PhysioPort.class);
         when(physio.dangerCandidates(anyLong(), anyLong())).thenReturn(java.util.List.of());
         com.holzyn.actor.domain.agent.brain.strategy.PhysioDangerStrategy danger =
                 new com.holzyn.actor.domain.agent.brain.strategy.PhysioDangerStrategy();
         ReflectionTestUtils.setField(danger, "physioPort", physio);
         com.holzyn.actor.domain.agent.brain.strategy.DevelopmentalGatingStrategy gating =
-                new com.holzyn.actor.domain.agent.brain.strategy.DevelopmentalGatingStrategy();
+                com.holzyn.actor.testsupport.PortStubs.fill(new com.holzyn.actor.domain.agent.brain.strategy.DevelopmentalGatingStrategy());
+        com.holzyn.actor.shared.port.growth.GrowthRuntimePort growthGate =
+                org.mockito.Mockito.mock(com.holzyn.actor.shared.port.growth.GrowthRuntimePort.class);
+        org.mockito.Mockito.when(growthGate.growthEnabled()).thenReturn(true);
+        org.springframework.test.util.ReflectionTestUtils.setField(gating, "growthProperties", growthGate);
         com.holzyn.actor.domain.agent.brain.strategy.DeliberateStrategy deliberate =
                 new com.holzyn.actor.domain.agent.brain.strategy.DeliberateStrategy();
         ReflectionTestUtils.setField(deliberate, "decisionService", service);
@@ -517,11 +552,12 @@ class DecisionServiceTest {
         verify(aiChatGateway).chatCompletion(anyLong(), anyLong(), any(), any());
     }
 
-    // ==================== 主动记忆检索（P1 ②-1，2026-10-03） ====================
+    // ==================== Proactive memory retrieval (P1 item 2.1) ====================
 
     /**
-     * 决策全局自问：proactiveRetrievalService 命中 → 【主动想起】段经 AiCallContext 持有 →
-     * AI 深思走 buildActionGenPrompt 6 参重载注入 {{proactive_memory}} → 决策结束清理。
+     * The decision asks itself globally: a hit from proactiveRetrievalService holds a proactively-recalled section in
+     * the AiCallContext, the AI deep thinking injects it into {{proactive_memory}} through the six-argument overload of
+     * buildActionGenPrompt, and the decision clears the section when it ends.
      */
     @Test
     void deliberateInjectsProactiveSegmentIntoPrompt() throws Exception {
@@ -548,18 +584,20 @@ class DecisionServiceTest {
         verify(promptService).actionGen(anyLong(), anyLong(), anyString(), anyString(), anyString(),
                 captor.capture(), any(), any());
         assertEquals("【主动想起】此刻你主动想起…", captor.getValue(), "主动段注入 {{proactive_memory}}");
-        // 决策结束：AiCallContext 主动段已清理（防虚拟线程复用泄漏）
+        // Decision finished: the proactive section has been cleared from the AiCallContext, which prevents a leak
+        // through reused virtual threads
         assertNull(com.holzyn.actor.domain.agent.context.AgentCallContext.readProactiveSegment(),
                 "generateDecision finally 清理主动段");
     }
 
     /**
-     * 决策结束兜底清理：即使自问未命中（无段持有），generateDecision finally 也清除
-     * 可能残留的主动段（防线程复用泄漏）。
+     * Fallback cleanup at the end of a decision: even when the self-query misses and no section is held,
+     * generateDecision still clears any leftover proactive section in its finally block, preventing a leak through
+     * reused threads.
      */
     @Test
     void generateDecisionClearsProactiveSegmentInFinally() {
-        // 预置残留主动段（模拟上一轮决策异常残留）
+        // Preset a leftover proactive section, standing for an abnormal remnant of the previous decision
         com.holzyn.actor.domain.agent.context.AgentCallContext.holdProactiveSegment("【主动想起】残留");
         when(brainProfileService.resolveByRef("npc:3")).thenReturn(profile("programmatic"));
 
@@ -570,11 +608,12 @@ class DecisionServiceTest {
                 "finally 清理残留主动段");
     }
 
-    // ==================== MUSE 策略切换（P1 ①-3，2026-10-02） ====================
+    // ==================== MUSE strategy switching (P1 item 1.3) ====================
 
     /**
-     * 策略链内 FamiliarityStrategy 命中 → 【策略偏好】段经 AiCallContext 持有 →
-     * AI 深思走 buildActionGenPrompt 7 参重载注入 {{strategy_preference}} → 决策结束清理。
+     * A hit from FamiliarityStrategy inside the strategy chain holds a strategy-preference section in the
+     * AiCallContext, the AI deep thinking injects it into {{strategy_preference}} through the seven-argument overload of
+     * buildActionGenPrompt, and the decision clears the section when it ends.
      */
     @Test
     void deliberateInjectsStrategyPreferenceIntoPrompt() throws Exception {
@@ -597,18 +636,19 @@ class DecisionServiceTest {
                 anyString(), captor.capture(), any());
         assertEquals("【策略偏好】面对「农事耕作」这类事你自认把握不大，更倾向谨慎行事",
                 captor.getValue(), "策略偏好段注入 {{strategy_preference}}");
-        // 决策结束：AiCallContext 策略偏好段已清理（防虚拟线程复用泄漏）
+        // Decision finished: the strategy preference section has been cleared from the AiCallContext, which prevents a
+        // leak through reused virtual threads
         assertNull(com.holzyn.actor.domain.agent.context.AgentCallContext.readStrategyPreference(),
                 "generateDecision finally 清理策略偏好段");
     }
 
     /**
-     * 决策结束兜底清理：即使无 MUSE 段持有，generateDecision finally 也清除可能残留的
-     * 策略偏好段（防线程复用泄漏）。
+     * Fallback cleanup at the end of a decision: even when no MUSE section is held, generateDecision still clears any
+     * leftover strategy preference section in its finally block, preventing a leak through reused threads.
      */
     @Test
     void generateDecisionClearsStrategyPreferenceInFinally() {
-        // 预置残留策略偏好段（模拟上一轮决策异常残留）
+        // Preset a leftover strategy preference section, standing for an abnormal remnant of the previous decision
         com.holzyn.actor.domain.agent.context.AgentCallContext.holdStrategyPreference("【策略偏好】残留");
         when(brainProfileService.resolveByRef("npc:3")).thenReturn(profile("programmatic"));
 
@@ -620,7 +660,7 @@ class DecisionServiceTest {
     }
 
     /**
-     * programmatic 档 0 AI 语义：自问环节不执行（maybeRetrieve 不被调用）。
+     * Zero-AI semantics of the programmatic tier: the self-query step does not run, so maybeRetrieve is never called.
      */
     @Test
     void programmaticSkipsProactiveRetrieval() {
@@ -635,17 +675,17 @@ class DecisionServiceTest {
         Mockito.verify(aiChatGateway, never()).chatCompletion(anyLong(), anyLong(), any(), any());
     }
 
-    // ==================== 潜在世界预测注入（P1 ③-2，2026-10-03） ====================
+    // ==================== Potential world outlook injection (P1 item 3.2) ====================
 
     /**
-     * WorldOutlookService 命中 → 【未来一天世界走向】段经 action_gen 8 参重载
-     * {{world_outlook}} 注入 AI 深思。
+     * A hit from WorldOutlookService injects a section on the outlook for the coming day into the AI deep thinking
+     * through the eight-argument overload of action_gen and the {{world_outlook}} placeholder.
      */
     @Test
     void deliberateInjectsWorldOutlookIntoPrompt() throws Exception {
-        com.holzyn.actor.shared.port.WorldPerceptionPort outlook =
-                Mockito.mock(com.holzyn.actor.shared.port.WorldPerceptionPort.class);
-        when(outlook.outlookSegment(100L)).thenReturn("【未来一天世界走向】明日粮价恐再涨，集市或有人抢购");
+        com.holzyn.actor.shared.port.world.WorldPerceptionPort outlook =
+                Mockito.mock(com.holzyn.actor.shared.port.world.WorldPerceptionPort.class);
+        when(outlook.outlookSegment(100L)).thenReturn("【World outlook】明日粮价恐再涨，集市或有人抢购");
         ReflectionTestUtils.setField(service, "worldOutlookService", outlook);
         when(brainProfileService.resolveByRef("npc:3")).thenReturn(profile("full"));
         when(promptService.actionGen(anyLong(), anyLong(), anyString(), anyString(), anyString(),
@@ -662,12 +702,13 @@ class DecisionServiceTest {
         org.mockito.ArgumentCaptor<String> captor = org.mockito.ArgumentCaptor.forClass(String.class);
         verify(promptService).actionGen(anyLong(), anyLong(), anyString(), anyString(), anyString(),
                 anyString(), anyString(), captor.capture());
-        assertEquals("【未来一天世界走向】明日粮价恐再涨，集市或有人抢购", captor.getValue(),
+        assertEquals("【World outlook】明日粮价恐再涨，集市或有人抢购", captor.getValue(),
                 "世界走向段注入 {{world_outlook}}");
     }
 
     /**
-     * 世界走向服务未装配（null）→ 走既有旧签名（行为零变化，不抛异常）。
+     * The world outlook service is not wired and the field is null, so the existing old signature is used, nothing
+     * changes and nothing throws.
      */
     @Test
     void deliberateWithoutWorldOutlookFallsBackToOldSignature() throws Exception {
@@ -687,12 +728,13 @@ class DecisionServiceTest {
     }
 
     /**
-     * WorldOutlookService 异常 → fail-open 零阻断（决策照常走旧签名）。
+     * WorldOutlookService throws, so the failure stays open and blocks nothing: the decision proceeds through the old
+     * signature as usual.
      */
     @Test
     void deliberateWorldOutlookFailureIsFailOpen() throws Exception {
-        com.holzyn.actor.shared.port.WorldPerceptionPort outlook =
-                Mockito.mock(com.holzyn.actor.shared.port.WorldPerceptionPort.class);
+        com.holzyn.actor.shared.port.world.WorldPerceptionPort outlook =
+                Mockito.mock(com.holzyn.actor.shared.port.world.WorldPerceptionPort.class);
         when(outlook.outlookSegment(100L)).thenThrow(new RuntimeException("世界走向服务故障"));
         ReflectionTestUtils.setField(service, "worldOutlookService", outlook);
         when(brainProfileService.resolveByRef("npc:3")).thenReturn(profile("full"));
@@ -710,19 +752,20 @@ class DecisionServiceTest {
         verify(promptService).actionGen(anyLong(), anyLong(), anyString(), anyString(), anyString(), any(), any(), any());
     }
 
-    // ==================== 批3 决策与感知：段2D/2E 前置（2026-10-08） ====================
+    // ==================== Batch 3 of decision and perception: sections 2D and 2E prepended ====================
 
     /**
-     * AI 深思情境缺【当前状态】段（STIMULUS 个性刺激情境）→ 前置 段2D 当前世界动态 +
-     * 段2E 当前状态（注入器 decisionStatePrefix），action_gen 情境含两段。
+     * When the AI deep-thinking situation lacks the current-state section, as happens with a STIMULUS personality
+     * stimulus, the decision prepends section 2D, the current world dynamics, and section 2E, the current state, through
+     * the injector's decisionStatePrefix, so the action_gen situation carries both.
      */
     @Test
     void deliberateEnrichesStimulusSituationWithSegment2DAnd2E() throws Exception {
         com.holzyn.actor.domain.agent.context.AiContextInjector inj =
                 Mockito.mock(com.holzyn.actor.domain.agent.context.AiContextInjector.class);
         when(inj.decisionStatePrefix(eq(100L), eq("npc:3"), any()))
-                .thenReturn("【当前世界动态】青禾村历 0420年05月15日 06时00分 · 夏季\n"
-                        + "【当前状态】\n- 需求：饥饿 68/100（略饿）");
+                .thenReturn("【World now】青禾村历 0420年05月15日 06时00分 · 夏季\n"
+                        + "【Current state】\n- 需求：饥饿 68/100（略饿）");
         ReflectionTestUtils.setField(service, "aiContextInjector", inj);
         when(brainProfileService.resolveByRef("npc:3")).thenReturn(profile("full"));
         when(promptService.actionGen(anyLong(), anyLong(), anyString(), anyString(), anyString(), any(), any(), any()))
@@ -733,29 +776,30 @@ class DecisionServiceTest {
         when(aiChatGateway.chatCompletion(anyLong(), anyLong(), any(), any()))
                 .thenReturn(new AiChatResult(okJson, "test-model", 10, 5, 15, 1L));
 
-        Map<String, Object> d = service.generateDecision(character(), 1L, "【角色个性】沉稳守礼\n【本次刺激】村口传来骚动", true);
+        Map<String, Object> d = service.generateDecision(character(), 1L, "【Character profile】沉稳守礼\n【Stimulus】村口传来骚动", true);
 
         assertNotNull(d);
         org.mockito.ArgumentCaptor<String> captor = org.mockito.ArgumentCaptor.forClass(String.class);
         verify(promptService).actionGen(anyLong(), anyLong(), anyString(),
                 captor.capture(), anyString(), any(), any(), any());
         String situation = captor.getValue();
-        assertTrue(situation.contains("【当前世界动态】"), "应前置段2D: " + situation);
-        assertTrue(situation.contains("【当前状态】"), "应前置段2E: " + situation);
-        assertTrue(situation.contains("【本次刺激】"), "原刺激情境保留: " + situation);
-        assertTrue(situation.indexOf("【当前世界动态】") < situation.indexOf("【本次刺激】"),
+        assertTrue(situation.contains("【World now】"), "应前置段2D: " + situation);
+        assertTrue(situation.contains("【Current state】"), "应前置段2E: " + situation);
+        assertTrue(situation.contains("【Stimulus】"), "原刺激情境保留: " + situation);
+        assertTrue(situation.indexOf("【World now】") < situation.indexOf("【Stimulus】"),
                 "段2D 应在刺激之前");
     }
 
     /**
-     * 周期感知情境已含【当前状态】段 → 不重复注入（段2D/2E 防双份，token 保护）。
+     * A periodic perception situation already carries the current-state section, so nothing is prepended twice, which
+     * protects the token budget.
      */
     @Test
     void deliberateSkipsEnrichmentWhenSituationAlreadyHasState() throws Exception {
         com.holzyn.actor.domain.agent.context.AiContextInjector inj =
                 Mockito.mock(com.holzyn.actor.domain.agent.context.AiContextInjector.class);
         when(inj.decisionStatePrefix(anyLong(), anyString(), any()))
-                .thenReturn("【当前世界动态】青禾村历 0420年05月15日 06时00分 · 夏季\n【当前状态】\n- 需求");
+                .thenReturn("【World now】青禾村历 0420年05月15日 06时00分 · 夏季\n【Current state】\n- 需求");
         ReflectionTestUtils.setField(service, "aiContextInjector", inj);
         when(brainProfileService.resolveByRef("npc:3")).thenReturn(profile("full"));
         when(promptService.actionGen(anyLong(), anyLong(), anyString(), anyString(), anyString(), any(), any(), any()))
@@ -767,28 +811,31 @@ class DecisionServiceTest {
                 .thenReturn(new AiChatResult(okJson, "test-model", 10, 5, 15, 1L));
 
         Map<String, Object> d = service.generateDecision(character(), 1L,
-                "【当前所见】现在是青禾村历 0420年05月15日 06时00分，你在茶馆，正在喝茶。\n【当前状态】\n- 需求：饥饿 68/100");
+                "【当前所见】现在是青禾村历 0420年05月15日 06时00分，你在茶馆，正在喝茶。\n【Current state】\n- 需求：饥饿 68/100");
 
         assertNotNull(d);
         org.mockito.ArgumentCaptor<String> captor = org.mockito.ArgumentCaptor.forClass(String.class);
         verify(promptService).actionGen(anyLong(), anyLong(), anyString(),
                 captor.capture(), anyString(), any(), any(), any());
         String situation = captor.getValue();
-        // 情境已含【当前状态】→ 不前置（原样透传，仅含原一段【当前状态】）
-        int stateCount = situation.split("【当前状态】", -1).length - 1;
+        // The situation already carries the current-state section, so nothing is prepended and the single original
+        // section passes through unchanged
+        int stateCount = situation.split("【Current state】", -1).length - 1;
         assertEquals(1, stateCount, "已含状态段的情境不应重复注入: " + situation);
     }
 
     /**
-     * P0-1：情境已含【当前状态】时，段2D/2E 不重复注入，但段2F【所处之地】必须追加——
-     * 引擎周期的感知情境走的就是这条路，世界状态不能因为「状态段已存在」而整段丢掉。
+     * P0-1: when the situation already carries the current-state section, sections 2D and 2E are not injected again,
+     * but section 2F, the current whereabouts, must still be appended, because the engine's periodic perception
+     * situation takes exactly this path and the world state must not be dropped merely because a state section already
+     * exists.
      */
     @Test
     void deliberateAppendsLocalitySegmentEvenWhenStatePresent() throws Exception {
         com.holzyn.actor.domain.agent.context.AiContextInjector inj =
                 Mockito.mock(com.holzyn.actor.domain.agent.context.AiContextInjector.class);
         when(inj.localitySegment(eq(100L), eq("npc:3"), any()))
-                .thenReturn("【所处之地】河埠头\n- 刚刚的变化：有人把一只竹篮落在碾盘边");
+                .thenReturn("【Where you are】河埠头\n- 刚刚的变化：有人把一只竹篮落在碾盘边");
         ReflectionTestUtils.setField(service, "aiContextInjector", inj);
         when(brainProfileService.resolveByRef("npc:3")).thenReturn(profile("full"));
         when(promptService.actionGen(anyLong(), anyLong(), anyString(), anyString(), anyString(), any(), any(), any()))
@@ -800,20 +847,20 @@ class DecisionServiceTest {
                 .thenReturn(new AiChatResult(okJson, "test-model", 10, 5, 15, 1L));
 
         Map<String, Object> d = service.generateDecision(character(), 1L,
-                "【当前所见】现在是青禾村历 0420年05月15日 06时00分，你在河埠头。\n【当前状态】\n- 需求：饥饿 68/100");
+                "【当前所见】现在是青禾村历 0420年05月15日 06时00分，你在河埠头。\n【Current state】\n- 需求：饥饿 68/100");
 
         assertNotNull(d);
         org.mockito.ArgumentCaptor<String> captor = org.mockito.ArgumentCaptor.forClass(String.class);
         verify(promptService).actionGen(anyLong(), anyLong(), anyString(),
                 captor.capture(), anyString(), any(), any(), any());
         String situation = captor.getValue();
-        assertTrue(situation.contains("【所处之地】"), "应追加段2F: " + situation);
-        assertEquals(1, situation.split("【当前状态】", -1).length - 1,
+        assertTrue(situation.contains("【Where you are】"), "应追加段2F: " + situation);
+        assertEquals(1, situation.split("【Current state】", -1).length - 1,
                 "段2E 不应重复注入: " + situation);
     }
 
     /**
-     * P0-1 去重：情境已含【所处之地】→ 不再追加第二份（防 prompt 双份）。
+     * P0-1 deduplication: the situation already carries the whereabouts section, so a second copy is not appended.
      */
     @Test
     void deliberateDoesNotDuplicateLocalitySegment() throws Exception {
@@ -830,26 +877,26 @@ class DecisionServiceTest {
                 .thenReturn(new AiChatResult(okJson, "test-model", 10, 5, 15, 1L));
 
         Map<String, Object> d = service.generateDecision(character(), 1L,
-                "【当前状态】\n- 需求：饥饿 68/100\n【所处之地】河埠头\n- 这里眼下：石阶露水");
+                "【Current state】\n- 需求：饥饿 68/100\n【Where you are】河埠头\n- 这里眼下：石阶露水");
 
         assertNotNull(d);
         org.mockito.ArgumentCaptor<String> captor = org.mockito.ArgumentCaptor.forClass(String.class);
         verify(promptService).actionGen(anyLong(), anyLong(), anyString(),
                 captor.capture(), anyString(), any(), any(), any());
-        assertEquals(1, captor.getValue().split("【所处之地】", -1).length - 1,
+        assertEquals(1, captor.getValue().split("【Where you are】", -1).length - 1,
                 "段2F 不应重复: " + captor.getValue());
         verify(inj, org.mockito.Mockito.never()).localitySegment(anyLong(), anyString(), any());
     }
 
     /**
-     * P0-3：卡住的目标必须进入决策情境（【卡住的目标】段），
-     * 否则 blocked 只是从 active 名单里消失，角色会像什么都没发生一样继续过日子。
+     * P0-3: a stuck goal must reach the decision situation as a stuck-goals section, otherwise the goal merely
+     * disappears from the active list and the character carries on as if nothing had happened.
      */
     @Test
     void deliberateAppendsStalledGoalSegment() throws Exception {
         PlanningService planning = Mockito.mock(PlanningService.class);
         when(planning.stalledGoalsSegment(eq(100L), eq("npc:3"), any()))
-                .thenReturn("【卡住的目标】\n- 「攒钱修屋顶」已经 3 天没动过了。要么换个法子，要么就此认了。");
+                .thenReturn("【Stalled goals】\n- 「攒钱修屋顶」已经 3 天没动过了。要么换个法子，要么就此认了。");
         ReflectionTestUtils.setField(service, "planningService", planning);
         when(brainProfileService.resolveByRef("npc:3")).thenReturn(profile("full"));
         when(promptService.actionGen(anyLong(), anyLong(), anyString(), anyString(), anyString(), any(), any(), any()))
@@ -860,17 +907,18 @@ class DecisionServiceTest {
         when(aiChatGateway.chatCompletion(anyLong(), anyLong(), any(), any()))
                 .thenReturn(new AiChatResult(okJson, "test-model", 10, 5, 15, 1L));
 
-        Map<String, Object> d = service.generateDecision(character(), 1L, "【当前状态】\n- 需求：饥饿 68/100");
+        Map<String, Object> d = service.generateDecision(character(), 1L, "【Current state】\n- 需求：饥饿 68/100");
 
         assertNotNull(d);
         org.mockito.ArgumentCaptor<String> captor = org.mockito.ArgumentCaptor.forClass(String.class);
         verify(promptService).actionGen(anyLong(), anyLong(), anyString(),
                 captor.capture(), anyString(), any(), any(), any());
-        assertTrue(captor.getValue().contains("【卡住的目标】"), "应注入卡住目标段: " + captor.getValue());
+        assertTrue(captor.getValue().contains("【Stalled goals】"), "应注入卡住目标段: " + captor.getValue());
     }
 
     /**
-     * 注入器未装配（null）→ 情境原样透传（行为与批3 前一致，零阻断）。
+     * The injector is not wired and the field is null, so the situation passes through unchanged as it did before batch
+     * 3, blocking nothing.
      */
     @Test
     void deliberateWithoutInjectorPassesSituationThrough() throws Exception {
@@ -883,31 +931,33 @@ class DecisionServiceTest {
         when(aiChatGateway.chatCompletion(anyLong(), anyLong(), any(), any()))
                 .thenReturn(new AiChatResult(okJson, "test-model", 10, 5, 15, 1L));
 
-        Map<String, Object> d = service.generateDecision(character(), 1L, "【本次刺激】普通刺激", true);
+        Map<String, Object> d = service.generateDecision(character(), 1L, "【Stimulus】普通刺激", true);
 
         assertNotNull(d);
         org.mockito.ArgumentCaptor<String> captor = org.mockito.ArgumentCaptor.forClass(String.class);
         verify(promptService).actionGen(anyLong(), anyLong(), anyString(),
                 captor.capture(), anyString(), any(), any(), any());
-        assertEquals("【本次刺激】普通刺激", captor.getValue(), "无注入器 → 情境原样");
+        assertEquals("【Stimulus】普通刺激", captor.getValue(), "无注入器 → 情境原样");
     }
 
-    // ==================== D1③ 近期行动段（防复读） ====================
+    // ==================== D1 item 3: recent-action section (repetition guard) ====================
 
     /**
-     * D1③：本角色最近几条行动必须真的进入 action_gen 情境（【你刚做过的事】段）。
+     * D1 item 3: the character's last few actions must really reach the action_gen situation as a section on what it
+     * has just done.
      *
-     * <p><b>为什么在这一层断言</b>：行动决策的 prompt 既不进 {@code ops.ai_call_log}
-     * （{@code scene='action'} 只有空壳 step 行，{@code user_prompt} 恒为 NULL），也不进
-     * {@code data/ai-call-logs/*.json} 的 {@code input.raw}——上一轮复验时「全库搜不到该段」
-     * 完全无法区分「没注入」和「没记录」。{@code promptService.actionGen} 的 situation 实参
-     * 是这条链路唯一可离线复核的接缝：段进了这个实参，就必然进了模板的 {@code {{situation}}}。</p>
+     * Asserting at this layer matters because the action-decision prompt reaches neither ops.ai_call_log, where
+     * scene='action' only holds an empty step row and user_prompt is always NULL, nor the input.raw of the files under
+     * data/ai-call-logs. A whole-database search, as the previous verification did, therefore cannot tell a missing
+     * injection from a missing record. The situation argument of promptService.actionGen is the only seam of this chain
+     * that can be rechecked offline: once a section is inside that argument it is necessarily inside the {{situation}}
+     * placeholder of the template.
      */
     @Test
     void deliberateAppendsRecentActionsSegment() throws Exception {
         PlanningService planning = Mockito.mock(PlanningService.class);
         when(planning.recentActionsSegment(eq(100L), eq("npc:3"), anyInt()))
-                .thenReturn("【你刚做过的事】这一小时别再来一遍：\n- 在河埠头补网\n- 去米行问价");
+                .thenReturn("【What you just did】这一小时别再来一遍：\n- 在河埠头补网\n- 去米行问价");
         ReflectionTestUtils.setField(service, "planningService", planning);
         when(brainProfileService.resolveByRef("npc:3")).thenReturn(profile("full"));
         when(promptService.actionGen(anyLong(), anyLong(), anyString(), anyString(), anyString(), any(), any(), any()))
@@ -918,30 +968,31 @@ class DecisionServiceTest {
         when(aiChatGateway.chatCompletion(anyLong(), anyLong(), any(), any()))
                 .thenReturn(new AiChatResult(okJson, "test-model", 10, 5, 15, 1L));
 
-        Map<String, Object> d = service.generateDecision(character(), 1L, "【当前状态】\n- 需求：饥饿 68/100");
+        Map<String, Object> d = service.generateDecision(character(), 1L, "【Current state】\n- 需求：饥饿 68/100");
 
         assertNotNull(d);
         org.mockito.ArgumentCaptor<String> captor = org.mockito.ArgumentCaptor.forClass(String.class);
         verify(promptService).actionGen(anyLong(), anyLong(), anyString(),
                 captor.capture(), anyString(), any(), any(), any());
         String situation = captor.getValue();
-        assertTrue(situation.contains("【你刚做过的事】"),
+        assertTrue(situation.contains("【What you just did】"),
                 "近期行动段必须进入 action_gen 情境: " + situation);
         assertTrue(situation.contains("在河埠头补网"), "段内要带具体行动: " + situation);
-        assertEquals(1, situation.split("【你刚做过的事】", -1).length - 1,
+        assertEquals(1, situation.split("【What you just did】", -1).length - 1,
                 "同一段不得重复注入: " + situation);
-        assertTrue(situation.indexOf("【当前状态】") < situation.indexOf("【你刚做过的事】"),
+        assertTrue(situation.indexOf("【Current state】") < situation.indexOf("【What you just did】"),
                 "近期行动段追加在情境之后，不抢占原有段位: " + situation);
     }
 
     /**
-     * 情境里已带【你刚做过的事】（比如上游感知拼好）→ 不重复追加。
+     * The situation already carries the recent-action section, for instance because upstream perception assembled it,
+     * so nothing is appended a second time.
      */
     @Test
     void deliberateDoesNotAppendRecentActionsTwice() throws Exception {
         PlanningService planning = Mockito.mock(PlanningService.class);
         when(planning.recentActionsSegment(anyLong(), anyString(), anyInt()))
-                .thenReturn("【你刚做过的事】这一小时别再来一遍：\n- 在河埠头补网");
+                .thenReturn("【What you just did】这一小时别再来一遍：\n- 在河埠头补网");
         ReflectionTestUtils.setField(service, "planningService", planning);
         when(brainProfileService.resolveByRef("npc:3")).thenReturn(profile("full"));
         when(promptService.actionGen(anyLong(), anyLong(), anyString(), anyString(), anyString(), any(), any(), any()))
@@ -953,33 +1004,37 @@ class DecisionServiceTest {
                 .thenReturn(new AiChatResult(okJson, "test-model", 10, 5, 15, 1L));
 
         Map<String, Object> d = service.generateDecision(character(), 1L,
-                "【当前状态】\n- 需求：饥饿 68/100\n\n【你刚做过的事】这一小时别再来一遍：\n- 补网");
+                "【Current state】\n- 需求：饥饿 68/100\n\n【What you just did】这一小时别再来一遍：\n- 补网");
 
         assertNotNull(d);
         org.mockito.ArgumentCaptor<String> captor = org.mockito.ArgumentCaptor.forClass(String.class);
         verify(promptService).actionGen(anyLong(), anyLong(), anyString(),
                 captor.capture(), anyString(), any(), any(), any());
-        assertEquals(1, captor.getValue().split("【你刚做过的事】", -1).length - 1,
+        assertEquals(1, captor.getValue().split("【What you just did】", -1).length - 1,
                 "已有则不再追加: " + captor.getValue());
     }
 
-    // ==================== D12 决策情境快照（取证面） ====================
+    // ==================== D12 decision situation snapshot (evidence surface) ====================
 
-    /** 段位标签只认「真的出现在情境里的段头」，不看有没有机会注入。 */
+    /**
+     * A section label only counts when its header really appears in the situation, not merely because it had a chance
+     * to be injected.
+     */
     @Test
     void segmentTagsReflectActualSegments() {
         assertEquals("2E,recent", DecisionService.segmentTags(
-                        "【当前状态】\n- 需求：饥饿 68/100\n\n【你刚做过的事】这一小时别再来一遍：\n- 补网"),
+                        "【Current state】\n- 需求：饥饿 68/100\n\n【What you just did】这一小时别再来一遍：\n- 补网"),
                 "两段都要标出来，且按声明顺序");
-        assertEquals("2F,stalled", DecisionService.segmentTags("【所处之地】河埠头\n【卡住的目标】…"));
+        assertEquals("2F,stalled", DecisionService.segmentTags("【Where you are】河埠头\n【Stalled goals】…"));
         assertEquals("无", DecisionService.segmentTags("普通情境，没有任何段头"), "无段头时不能瞎标");
         assertEquals("无", DecisionService.segmentTags(null));
         assertEquals("无", DecisionService.segmentTags("   "));
     }
 
     /**
-     * 快照必须落到 {@code agent_decision/prompt_snapshot}，且内容同时带「段标签」与情境原文——
-     * 这是行动决策唯一可供线上复核「段有没有注入」的落点（原 prompt 不落库、不落文件）。
+     * The snapshot must land in agent_decision/prompt_snapshot and carry both the section labels and the raw situation
+     * text, since this is the only place where production can recheck whether a section was injected; the original
+     * prompt is stored neither in the database nor in a file.
      */
     @Test
     void snapshotWritesPromptSnapshotTrace() {
@@ -989,7 +1044,7 @@ class DecisionServiceTest {
             ReflectionTestUtils.setField(service, "decisionPromptSnapshotEnabled", true);
             ReflectionTestUtils.setField(service, "decisionPromptSnapshotMaxChars", 4000);
             service.snapshotDecisionPrompt(character(),
-                    "【当前状态】\n- 需求：饥饿 68/100\n\n【你刚做过的事】这一小时别再来一遍：\n- 在河埠头补网", 12345);
+                    "【Current state】\n- 需求：饥饿 68/100\n\n【What you just did】这一小时别再来一遍：\n- 在河埠头补网", 12345);
 
             org.mockito.ArgumentCaptor<String> content = org.mockito.ArgumentCaptor.forClass(String.class);
             org.mockito.ArgumentCaptor<String> snap = org.mockito.ArgumentCaptor.forClass(String.class);
@@ -997,28 +1052,34 @@ class DecisionServiceTest {
                     content.capture(), eq(0L), snap.capture());
             assertTrue(content.getValue().contains("段=2E,recent"), content.getValue());
             assertTrue(content.getValue().contains("prompt=12345"), content.getValue());
-            assertTrue(snap.getValue().contains("【你刚做过的事】"), "快照必须带情境原文: " + snap.getValue());
+            assertTrue(snap.getValue().contains("【What you just did】"), "快照必须带情境原文: " + snap.getValue());
         } finally {
             AgentCallContext.bind(null);
         }
     }
 
-    /** 开关关掉（或没有角色）→ 一行都不写；取证可关，决策零影响。 */
+    /**
+     * With the switch off, or with no character, not a single row is written: the evidence can be switched off without
+     * affecting decisions.
+     */
     @Test
     void snapshotCanBeDisabled() {
         TraceContextPort port = Mockito.mock(TraceContextPort.class);
         AgentCallContext.bind(port);
         try {
             ReflectionTestUtils.setField(service, "decisionPromptSnapshotEnabled", false);
-            service.snapshotDecisionPrompt(character(), "【当前状态】…", 100);
-            service.snapshotDecisionPrompt(null, "【当前状态】…", 100);
+            service.snapshotDecisionPrompt(character(), "【Current state】…", 100);
+            service.snapshotDecisionPrompt(null, "【Current state】…", 100);
             verify(port, never()).recordStep(anyLong(), any(), anyString(), anyString(), anyString(), anyLong(), any());
         } finally {
             AgentCallContext.bind(null);
         }
     }
 
-    /** 超长情境按上限截断，并在尾部标出原文长度（避免单行撑爆日志表）。 */
+    /**
+     * An over-long situation is truncated at the limit and its original length is noted at the tail, so that a single
+     * row cannot blow up the log table.
+     */
     @Test
     void snapshotTruncatesLongSituation() {
         TraceContextPort port = Mockito.mock(TraceContextPort.class);
@@ -1026,12 +1087,12 @@ class DecisionServiceTest {
         try {
             ReflectionTestUtils.setField(service, "decisionPromptSnapshotEnabled", true);
             ReflectionTestUtils.setField(service, "decisionPromptSnapshotMaxChars", 1000);
-            String longSituation = "【当前状态】" + "甲".repeat(3000);
+            String longSituation = "【Current state】" + "甲".repeat(3000);
             service.snapshotDecisionPrompt(character(), longSituation, 5000);
 
             org.mockito.ArgumentCaptor<String> snap = org.mockito.ArgumentCaptor.forClass(String.class);
             verify(port).recordStep(anyLong(), any(), anyString(), anyString(), anyString(), anyLong(), snap.capture());
-            assertTrue(snap.getValue().startsWith("【当前状态】"), "截断要保留段头: " + snap.getValue().length());
+            assertTrue(snap.getValue().startsWith("【Current state】"), "截断要保留段头: " + snap.getValue().length());
             assertTrue(snap.getValue().contains("截断"), "截断要有标记: " + snap.getValue().substring(990));
             assertTrue(snap.getValue().length() < longSituation.length(), "必须真的短于原文");
         } finally {

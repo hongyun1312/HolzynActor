@@ -18,9 +18,10 @@
 
 package com.holzyn.actor.shared.port;
 
-import com.holzyn.actor.shared.dto.AiCallStamp;
-import com.holzyn.actor.shared.dto.AiChatResult;
+import com.holzyn.actor.shared.dto.ai.AiCallStamp;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
 
+import com.holzyn.actor.shared.port.ai.AiTracePort;
 import java.util.function.Supplier;
 import com.holzyn.actor.shared.contract.FrozenApi;
 
@@ -45,7 +46,7 @@ import com.holzyn.actor.shared.contract.FrozenApi;
  * 本契约不吞异常、不转异常——吞掉会让「AI 调用失败」在调用方看起来像成功。</p>
  *
  * <p><b>为什么又有了 {@code currentTraceId()} / {@code beginTraceIfAbsent} / {@code endTrace}</b>：
- * 写这个端口的留了一句「等业务侧真有第二个读者，再决定是移过来还是复用」。B5 时那次等待
+ * 写这个端口的留了一句「等业务侧真有第二个读者，再决定是移过来还是复用」。 时那次等待
  * 到期了：world 侧有三处要把「当前 trace_id」写进自己的业务行（{@code BehaviorDiversityService}
  * 的多样性注入记录、{@code MesoCoordinationService} 的指令行、{@code WorldFrameService} 的世界帧
  * 生成段），它们要的是<b>溯源</b>（这行数据是哪条决策链产出的），而 {@link AiTracePort} 那个

@@ -19,12 +19,12 @@
 package com.holzyn.actor.domain.settings.service;
 
 import com.holzyn.actor.shared.error.BizException;
-import com.holzyn.actor.shared.port.PromptPrefixPort;
+import com.holzyn.actor.shared.port.platform.PromptPrefixPort;
 import com.holzyn.actor.shared.util.PromptResources;
 import com.holzyn.actor.domain.settings.entity.ActorPromptTemplate;
 import com.holzyn.actor.domain.settings.repository.ActorPromptTemplateRepository;
-import com.holzyn.actor.shared.dto.WorldSettingView;
-import com.holzyn.actor.shared.port.WorldSeedPort;
+import com.holzyn.actor.shared.dto.world.WorldSettingView;
+import com.holzyn.actor.shared.port.worldgen.WorldSeedPort;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -65,7 +65,7 @@ public class PromptTemplateService implements ApplicationRunner {
      * <p>persona_dim_generate 的正文已含 11 维契约 + 附A~附K 约 3.5 万字符，
      * 再拼一份通用契约既重复又会把前缀撑到 1.6 万 token 以上（冷启动逼近网关 300s 上限）。</p>
      */
-    private static final Set<String> CONTRACT_SKIP_CODES = Set.of("persona_dim_generate");
+    private static final Set<String> CONTRACT_SKIP_CODES = Set.of("persona_dim_generate", "narrative_day_render");
 
     /** 全局共享契约段缓存（读盘一次，文本恒定）。 */
     private volatile String contractCache;
@@ -73,29 +73,17 @@ public class PromptTemplateService implements ApplicationRunner {
     /** 全局输出要求段缓存。 */
     private volatile String requirementsCache;
 
-    /** 项目上下文段缓存：projectId → [写入毫秒, 文本]；TTL 见 PROJECT_CONTEXT_TTL_MS。 */
-    private Map<Long, String[]> projectContextCache = new ConcurrentHashMap<>();
-
-    /** 上下文段缓存有效期（毫秒）：世界观改动后最迟 2 分钟生效。 */
-    private static final long PROJECT_CONTEXT_TTL_MS = 120_000L;
-
     /**
-     * 世界观仓库（可选依赖）。
-     * <p>用字段注入而不是构造器参数：既有测试大量直接 new 本类，改构造器签名会连带改测试；
-     * 未注入时退化为不注入项目上下文段，功能仍可用。</p>
-     */
-    @Autowired(required = false)
-    private WorldSeedPort worldSeedPort;
-
-    /**
-     * 常驻前缀提供者（可选依赖）：把「人物名册 + 地点 + 民情常识」这类世界级恒定内容
-     * 前移到 user 正文之前，把跨场景共享的连续稳定前缀从 1 个缓存块拉到 2-3 个块。
+     * 常驻前缀提供者（可选依赖）：世界语言声明 + 世界设定 + 人物名册 + 地点 + 民情常识。
+     *
+     * <p>这一类内容都属于「世界级恒定」，统一由 {@code AiContextInjector.stablePrefix} 产出，
+     * 模板链与网关共用同一份，保证同一条请求里不会出现两遍世界设定。</p>
      *
      * <p>⚠️ {@code @Lazy}：{@link PromptPrefixPort} 的实现依赖 PersonaService，与本服务存在潜在环；
      * 懒注入断环（同 AGENTS.md 8.1.5 既有结论）。未注入（测试直接 new）时退化为不加常驻前缀。</p>
      */
     @Lazy
-    @Autowired(required = false)
+    @Autowired
     private PromptPrefixPort promptPrefixPort;
 
     /** 模板编码常量：角色卡生成 */
@@ -152,8 +140,12 @@ public class PromptTemplateService implements ApplicationRunner {
     public static final String CODE_WORLD_SEGMENT_CHARACTERS = "world_segment_characters";
     /** 模板编码常量：世界时间 AI 推断（世界初始化第 5 步：依据世界观[历史脉络/时代背景]推断当前世界历时间点[不要从头开始计算]，json 输出 year/month/day/hour/minute/second） */
     public static final String CODE_WORLD_TIME_INFER = "world_time_infer";
-    /** 模板编码常量：跨日世界事件 AI 润色（B3 世界推进引擎 T-4 双通道第二通道：把「机制生成的程序化草稿」润色为成文世界事件，json 输出 title/content；scene=world_event_polish） */
+    /** 模板编码常量：跨日世界事件 AI 润色（世界推进引擎 T-4 双通道第二通道：把「机制生成的程序化草稿」润色为成文世界事件，json 输出 title/content；scene=world_event_polish） */
     public static final String CODE_WORLD_EVENT_POLISH = "world_event_polish";
+    /** 模板编码常量：叙事导演-当日节拍计划（选线后把线推进一步：意图/阻碍/转折/收束关键词，json 输出；scene=narrative_beat_plan） */
+    public static final String CODE_NARRATIVE_BEAT_PLAN = "narrative_beat_plan";
+    /** 模板编码常量：叙事导演-今日故事（把当日节拍与真实证据写成 3~5 句，json 输出 story；scene=narrative_day_render） */
+    public static final String CODE_NARRATIVE_DAY_RENDER = "narrative_day_render";
     /** 模板编码常量：角色目标 AI 生成（：依据角色档案+世界观+当前状态生成 1~3 个 active 目标；scene=goal_gen） */
     public static final String CODE_GOAL_GEN = "goal_gen";
     /** 模板编码常量：日计划 AI 生成（：对齐 Smallville 层级规划，生成 5~8 个时段条目；scene=plan_day） */
@@ -162,18 +154,26 @@ public class PromptTemplateService implements ApplicationRunner {
     public static final String CODE_PLAN_REPLAN = "plan_replan";
     /** 模板编码常量：时间性探针（V1.1.4：以角色身份回答否定状态/时间回溯/因果账本问题，严格 JSON；scene=temporal_probe） */
     public static final String CODE_TEMPORAL_PROBE = "temporal_probe";
-    /** 模板编码常量：反思洞察生成（/R4：从近期记忆生成洞察+目标状态更新；scene=reflection） */
+    /** 模板编码常量：反思洞察生成（：从近期记忆生成洞察+目标状态更新；scene=reflection） */
     public static final String CODE_REFLECTION = "reflection";
     /** 模板编码常量：无玩家群聊退场/收尾编排（：判断哪个 NPC 自愿退场/是否收尾，json 输出；scene=autonomous_chat） */
     public static final String CODE_AUTONOMOUS_CHAT_BEAT = "autonomous_chat_beat";
     /** 模板编码常量：世界观生成-维度一 核心法则 */
     public static final String CODE_WORLDGEN_CORELAWS = "worldgen_corelaws";
+    /** 模板编码常量：世界观生成-维度一 核心法则（日常版） */
+    public static final String CODE_WORLDGEN_CORELAWS_DAILY = "worldgen_corelaws_daily";
     /** 模板编码常量：世界观生成-维度二 时空地理 */
     public static final String CODE_WORLDGEN_SPACETIME = "worldgen_spacetime";
-    /** 模板编码常量：世界观生成-维度三 社会权力 */
+    /** 模板编码常量：世界观生成-维度三 社会权力（正常版） */
     public static final String CODE_WORLDGEN_SOCIETY = "worldgen_society";
+    /** 模板编码常量：世界观生成-维度三 人际与营生（日常版） */
+    public static final String CODE_WORLDGEN_DAILYLIFE = "worldgen_dailylife";
+    /** 模板编码常量：世界观生成-维度四 历史文化（日常版） */
+    public static final String CODE_WORLDGEN_HISTORYCULTURE_DAILY = "worldgen_historyculture_daily";
     /** 模板编码常量：世界观生成-维度四 历史文化 */
     public static final String CODE_WORLDGEN_HISTORYCULTURE = "worldgen_historyculture";
+    /** 模板编码常量：世界观生成-维度五 存在基础（日常版） */
+    public static final String CODE_WORLDGEN_EXISTENCE_DAILY = "worldgen_existence_daily";
     /** 模板编码常量：世界观生成-维度五 存在基础 */
     public static final String CODE_WORLDGEN_EXISTENCE = "worldgen_existence";
     /** 模板编码常量：世界观生成-维度六 信息传播 */
@@ -184,6 +184,9 @@ public class PromptTemplateService implements ApplicationRunner {
 
     /** character 工作流-逐角色深度档案 */
     public static final String CODE_WORLDGEN_CHARACTER_DEPTH = "worldgen_character_depth";
+
+    /** character 工作流-核心角色关系网 */
+    public static final String CODE_WORLDGEN_RELATION_WEB = "worldgen_relation_web";
 
     /** story-plan 工作流-故事宏观规划 */
     public static final String CODE_WORLDGEN_STORY_PLAN = "worldgen_story_plan";
@@ -463,7 +466,7 @@ public class PromptTemplateService implements ApplicationRunner {
     /**
      * 途中轻量交互（move_encounter）：移动者途中迎面遇到他角色时，AI 决定是否停下搭话
      * （SCHEMA_JSON：{greet:"一句话", stop:bool}；scene=move_encounter；温度 0.5 / 上限 200；
-     * 位置移动与地图生成系统 M3 §4.6）
+ * 位置移动与地图生成系统 §4.6）
      */
     public static final String CODE_MOVE_ENCOUNTER = "move_encounter";
 
@@ -509,6 +512,9 @@ public class PromptTemplateService implements ApplicationRunner {
      */
     public static final String CODE_DECISION_AB_JUDGE = "decision_ab_judge";
 
+    /** Text-model decision judge prompt for the optional third decision route. */
+    public static final String CODE_DECISION_TEXT_JUDGE = "decision_text_judge";
+
     /**
      * 项目级 AI 助手·工具决策（assistant_tool，jsonMode 结构化输出）——
      * 助手工具循环的「模型选工具」一步：输出 {"tool_calls":[...]} 或 {"no_tool":true}。
@@ -537,7 +543,7 @@ public class PromptTemplateService implements ApplicationRunner {
 
     /**
      * 对谈·超窗自动摘要（dialogue_summary，PLAIN_TEXT 正文）——
-     * M4 长对话滚动窗口：超窗前段折叠为 AI 摘要（与既有摘要合并，≤300 字），
+ * 长对话滚动窗口：超窗前段折叠为 AI 摘要（与既有摘要合并，≤300 字），
      * 缓存到会话 summary 字段，装配时以【对话摘要】注入。运行时由
      * DialogueSummaryService 组装（既有摘要 + 新增超窗批），本模板为版本留痕模板。
      */
@@ -545,8 +551,8 @@ public class PromptTemplateService implements ApplicationRunner {
 
     /**
      * 对谈·群聊逐角色回复（dialogue_group_reply，PLAIN_TEXT 流式正文）——
-     * M5 群聊：每回应独立 AI 调用、复用单聊流式正文形态（设计 §6.4 串行流式；
-     * 实施抓修：设计稿 §8.3 拟 DIALOG_JSON 整轮契约，M5 编排决策为确定性全员依次 +
+ * 群聊：每回应独立 AI 调用、复用单聊流式正文形态（设计 §6.4 串行流式；
+ * 实施抓修：设计稿 §8.3 拟 DIALOG_JSON 整轮契约， 编排决策为确定性全员依次 +
      * 逐角色独立调用 → PLAIN_TEXT 流式正文，DIALOG_JSON 留待 AI 编排模式扩展）。
      * 上下文装配见 DialogueContextAssembler.composeGroup（本人卡 + 场景段 + 【对家】+ 群聊历史），
      * 本模板为版本留痕模板。
@@ -555,7 +561,7 @@ public class PromptTemplateService implements ApplicationRunner {
 
     /**
      * 对谈·沉淀（dialogue_consolidation，SCHEMA_JSON）——
-     * M6 沉淀收尾：从会话最近对话中抽取每位对谈角色的关系 delta（好感/信任/阶段/备注/状态摘要）
+ * 沉淀收尾：从会话最近对话中抽取每位对谈角色的关系 delta（好感/信任/阶段/备注/状态摘要）
      * 与 NPC 记忆要点（与玩家的活动/共识/承诺）。运行时由 DialogueConsolidationService 组装
      * （会话角色清单 + 当前关系 + 最近对话窗），jsonMode=true 只输出 relations 数组；
      * 本模板为版本留痕与「设置-提示词模板」可见。
@@ -564,7 +570,7 @@ public class PromptTemplateService implements ApplicationRunner {
 
     /**
      * 对谈·世界回写批量抽取（dialog_digest，SCHEMA_JSON）——
-     * V1.2 M1：一次 AI 调用同时输出关系/记忆与强声明（PROMISE/STATEMENT）。
+ * V1.2：一次 AI 调用同时输出关系/记忆与强声明（PROMISE/STATEMENT）。
      * 运行时由 {@code DialogDigestService} 组装（参与者 + 已知事实清单 + 最近对话），
      * 每 6 轮或会话关闭触发；本模板为版本留痕与「设置-提示词模板」可见。
      */
@@ -572,7 +578,7 @@ public class PromptTemplateService implements ApplicationRunner {
 
     /**
      * 行为裁决（action_adjudicate，SCHEMA_JSON）——
-     * V1.2 M2：规则 UNSURE 且行动重要度达到阈值时的一次闭集裁决（三态 + ≤4 条效果草稿）。
+ * V1.2：规则 UNSURE 且行动重要度达到阈值时的一次闭集裁决（三态 + ≤4 条效果草稿）。
      * 运行时由 {@code AdjudicationAiService} 组装；本模板为版本留痕与「设置-提示词模板」可见。
      */
     public static final String CODE_ACTION_ADJUDICATE = "action_adjudicate";
@@ -640,13 +646,18 @@ public class PromptTemplateService implements ApplicationRunner {
             Map.entry(CODE_FAMILY_PROFILE_INFER, "relation"),
             // 世界观生成
             Map.entry(CODE_WORLDGEN_CORELAWS, "worldgen"),
+            Map.entry(CODE_WORLDGEN_CORELAWS_DAILY, "worldgen"),
             Map.entry(CODE_WORLDGEN_SPACETIME, "worldgen"),
             Map.entry(CODE_WORLDGEN_SOCIETY, "worldgen"),
+            Map.entry(CODE_WORLDGEN_DAILYLIFE, "worldgen"),
             Map.entry(CODE_WORLDGEN_HISTORYCULTURE, "worldgen"),
+            Map.entry(CODE_WORLDGEN_HISTORYCULTURE_DAILY, "worldgen"),
             Map.entry(CODE_WORLDGEN_EXISTENCE, "worldgen"),
+            Map.entry(CODE_WORLDGEN_EXISTENCE_DAILY, "worldgen"),
             Map.entry(CODE_WORLDGEN_INFORMATION, "worldgen"),
             Map.entry(CODE_WORLDGEN_CHARACTER_ROSTER, "worldgen"),
             Map.entry(CODE_WORLDGEN_CHARACTER_DEPTH, "worldgen"),
+            Map.entry(CODE_WORLDGEN_RELATION_WEB, "worldgen"),
             Map.entry(CODE_WORLDGEN_STORY_PLAN, "worldgen"),
             Map.entry(CODE_WORLDGEN_STYLE_PROFILE, "worldgen"),
             Map.entry(CODE_WORLD_MAP_GENERATE, "worldgen"),
@@ -658,6 +669,8 @@ public class PromptTemplateService implements ApplicationRunner {
             // 世界事件与演化
             Map.entry(CODE_WORLD_EVENT, "world"),
             Map.entry(CODE_WORLD_EVENT_POLISH, "world"),
+            Map.entry(CODE_NARRATIVE_BEAT_PLAN, "world"),
+            Map.entry(CODE_NARRATIVE_DAY_RENDER, "world"),
             Map.entry(CODE_EVOLUTION, "world"),
             Map.entry(CODE_EVOLUTION_SCHEDULE, "world"),
             Map.entry(CODE_WORLD_FRAME_DAILY, "world"),
@@ -707,6 +720,7 @@ public class PromptTemplateService implements ApplicationRunner {
             Map.entry(CODE_MUSE_STRATEGY_CHECK, "judge"),
             Map.entry(CODE_BEHAVIOR_JUDGE, "judge"),
             Map.entry(CODE_DECISION_AB_JUDGE, "judge"),
+            Map.entry(CODE_DECISION_TEXT_JUDGE, "judge"),
             Map.entry(CODE_ACTION_ADJUDICATE, "judge"),
             // 对话交流
             Map.entry(CODE_DIALOG, "dialogue"),
@@ -884,12 +898,15 @@ public class PromptTemplateService implements ApplicationRunner {
     }
 
     /**
-     * 在 user 正文前拼接「共享契约段 + 项目上下文段」，并在正文后拼接「输出要求段」。
+     * 在 user 正文前拼接「共享契约段 + 世界常驻前缀」，并在正文后拼接「输出要求段」。
      *
      * <p><b>为什么这么排</b>：llama.cpp 的前缀缓存只复用"从第一个 token 起完全一致"的部分，
      * 因此顺序必须是「全局逐字一致 → 本项目逐字一致 → 本场景固定 → 本次任务易变数据 → 输出要求」。
-     * 共享契约段（{@code prompts/_shared/contract.md}）跨场景、跨项目完全相同，是最大的一块可复用前缀；
-     * 项目世界观次之；模板自带的场景说明再之后；易变占位符排最后。</p>
+     * 共享契约段（{@code prompts/_shared/contract.md}）跨场景、跨项目完全相同，是最大的一块可复用前缀。</p>
+     *
+     * <p><b>世界设定不在这里拼</b>：它已经由 {@code AiContextInjector.stablePrefix} 统一提供
+     * （世界设定 → 名册 → 亲属 → 地点 → 民情），网关再把同一段前置到每条调用的第一条 user 消息。
+     * 模板链若再拼一份，同一条请求里就会出现两遍世界设定——既多付 token，又让两段各自参与前缀比对。</p>
      *
      * @param projectId 项目 ID（可为 null：世界创建早期尚无项目）
      *
@@ -905,18 +922,11 @@ public class PromptTemplateService implements ApplicationRunner {
         if (!CONTRACT_SKIP_CODES.contains(code)) {
             sb.append(contractBlock()).append("\n\n");
         }
-        // ② 项目世界观（全项目逐字一致）
+        // ② 常驻前缀（世界级恒定：语言声明 + 世界设定 + 人物名册 + 地点 + 民情常识）
+        // 两游戏日实测：头只有契约+世界观 ≈ 780-1940 token，跨不过服务端 2048 token
+        // 的缓存块，命中率被压在 32%。这里把本来就恒定、却散落在各场景正文里的内容前移，
+        // 让「契约 + 语言 + 世界设定 + 名册 + 地点」连成一段更长的逐字一致前缀，一次喂给所有场景。
         if (projectId != null && !CONTEXT_SKIP_CODES.contains(code)) {
-            String context = projectContext(projectId);
-            if (!context.isEmpty()) {
-                sb.append(context).append("\n\n");
-            }
-        }
-        // ②' 常驻前缀（世界级恒定：人物名册 + 地点 + 民情常识）
-        // 2026-11-04 两游戏日实测：头只有契约+世界观 ≈ 780-1940 token，跨不过服务端 2048 token
-        // 的缓存块，命中率被压在 32%。这里把本来就恒定、却散落在各场景正文里的名册/地点前移，
-        // 让「契约 + 世界观 + 名册 + 地点」连成一段更长的逐字一致前缀，一次喂给所有场景。
-        if (projectId != null && promptPrefixPort != null && !CONTEXT_SKIP_CODES.contains(code)) {
             String stable = promptPrefixPort.stablePrefix(projectId);
             if (stable != null && !stable.isEmpty()) {
                 sb.append(stable).append("\n\n");
@@ -953,71 +963,6 @@ public class PromptTemplateService implements ApplicationRunner {
             requirementsCache = PromptResources.shared("requirements");
         }
         return requirementsCache;
-    }
-
-    /**
-     * 取项目上下文段（带 TTL 缓存）。
-     *
-     * @param projectId 项目 ID
-     *
-     * @return 上下文段文本（无世界观时为空串）
-     */
-    private String projectContext(Long projectId) {
-        long now = System.currentTimeMillis();
-        String[] cached = projectContextCache.get(projectId);
-        if (cached != null && now - Long.parseLong(cached[0]) < PROJECT_CONTEXT_TTL_MS) {
-            return cached[1];
-        }
-        String text = buildProjectContext(projectId);
-        projectContextCache.put(projectId, new String[] {String.valueOf(now), text});
-        return text;
-    }
-
-    /**
-     * 构建项目上下文段：只放"全项目固定、逐字相同"的内容，且字段顺序与空值处理固定，
-     * 保证同一项目的每次渲染产出完全相同的字节（否则前缀缓存整段失效）。
-     *
-     * @param projectId 项目 ID
-     *
-     * @return 上下文段文本
-     */
-    private String buildProjectContext(Long projectId) {
-        if (worldSeedPort == null) {
-            return "";
-        }
-        Optional<WorldSettingView> found = java.util.Optional.ofNullable(worldSeedPort.latestSetting(projectId));
-        if (found.isEmpty()) {
-            return "";
-        }
-        WorldSettingView s = found.get();
-        StringBuilder sb = new StringBuilder(2048);
-        sb.append("—— 世界设定（全项目共用，逐字一致；任何任务都不得违背） ——\n");
-        appendLine(sb, "【世界】", s.getName());
-        appendLine(sb, "【题材】", s.getGenre());
-        appendLine(sb, "【年代】", s.getEra());
-        appendLine(sb, "【地理】", s.getGeography());
-        appendLine(sb, "【势力】", s.getFactions());
-        appendLine(sb, "【规则】", s.getMagicSystem());
-        appendLine(sb, "【文化】", s.getCulture());
-        appendLine(sb, "【历史】", s.getHistory());
-        appendLine(sb, "【设定】", s.getFreeText());
-        return sb.toString().trim();
-    }
-
-    /**
-     * 追加一行「标签 + 值」；空白值整行省略（保证空值不会造成字节差异）。
-     *
-     * @param sb 目标缓冲
-     *
-     * @param label 标签
-     *
-     * @param value 值
-     */
-    private void appendLine(StringBuilder sb, String label, String value) {
-        if (value == null || value.isBlank()) {
-            return;
-        }
-        sb.append(label).append(value.trim()).append('\n');
     }
 
     /**
@@ -1208,6 +1153,8 @@ public class PromptTemplateService implements ApplicationRunner {
         map.put(CODE_WORLD_SEGMENT_CHARACTERS, BuiltinDef.ofResource("世界观文件-角色完整分离", CODE_WORLD_SEGMENT_CHARACTERS));
         map.put(CODE_WORLD_TIME_INFER, BuiltinDef.ofResource("世界初始化-世界时间推断", CODE_WORLD_TIME_INFER));
         map.put(CODE_WORLD_EVENT_POLISH, BuiltinDef.ofResource("世界引擎-跨日事件润色", CODE_WORLD_EVENT_POLISH));
+        map.put(CODE_NARRATIVE_BEAT_PLAN, BuiltinDef.ofResource("叙事导演-当日节拍计划", CODE_NARRATIVE_BEAT_PLAN));
+        map.put(CODE_NARRATIVE_DAY_RENDER, BuiltinDef.ofResource("叙事导演-今日故事", CODE_NARRATIVE_DAY_RENDER));
         map.put(CODE_GOAL_GEN, BuiltinDef.ofResource("角色目标 AI 生成", CODE_GOAL_GEN));
         map.put(CODE_PLAN_DAY, BuiltinDef.ofResource("日计划 AI 生成", CODE_PLAN_DAY));
         map.put(CODE_PLAN_REPLAN, BuiltinDef.ofResource("日计划中断重排", CODE_PLAN_REPLAN));
@@ -1215,13 +1162,18 @@ public class PromptTemplateService implements ApplicationRunner {
         map.put(CODE_REFLECTION, BuiltinDef.ofResource("反思洞察生成", CODE_REFLECTION));
         map.put(CODE_AUTONOMOUS_CHAT_BEAT, BuiltinDef.ofResource("无玩家群聊退场/收尾编排", CODE_AUTONOMOUS_CHAT_BEAT));
         map.put(CODE_WORLDGEN_CORELAWS, BuiltinDef.ofResource("世界观生成-维度一 核心法则", CODE_WORLDGEN_CORELAWS));
+        map.put(CODE_WORLDGEN_CORELAWS_DAILY, BuiltinDef.ofResource("世界观生成-维度一 核心法则（日常）", CODE_WORLDGEN_CORELAWS_DAILY));
         map.put(CODE_WORLDGEN_SPACETIME, BuiltinDef.ofResource("世界观生成-维度二 时空地理", CODE_WORLDGEN_SPACETIME));
         map.put(CODE_WORLDGEN_SOCIETY, BuiltinDef.ofResource("世界观生成-维度三 社会权力", CODE_WORLDGEN_SOCIETY));
+        map.put(CODE_WORLDGEN_DAILYLIFE, BuiltinDef.ofResource("世界观生成-维度三 人际与营生（日常）", CODE_WORLDGEN_DAILYLIFE));
         map.put(CODE_WORLDGEN_HISTORYCULTURE, BuiltinDef.ofResource("世界观生成-维度四 历史文化", CODE_WORLDGEN_HISTORYCULTURE));
+        map.put(CODE_WORLDGEN_HISTORYCULTURE_DAILY, BuiltinDef.ofResource("世界观生成-维度四 历史文化（日常）", CODE_WORLDGEN_HISTORYCULTURE_DAILY));
         map.put(CODE_WORLDGEN_EXISTENCE, BuiltinDef.ofResource("世界观生成-维度五 存在基础", CODE_WORLDGEN_EXISTENCE));
+        map.put(CODE_WORLDGEN_EXISTENCE_DAILY, BuiltinDef.ofResource("世界观生成-维度五 存在基础（日常）", CODE_WORLDGEN_EXISTENCE_DAILY));
         map.put(CODE_WORLDGEN_INFORMATION, BuiltinDef.ofResource("世界观生成-维度六 信息传播", CODE_WORLDGEN_INFORMATION));
         map.put(CODE_WORLDGEN_CHARACTER_ROSTER, BuiltinDef.ofResource("角色工作流-阵容设计", CODE_WORLDGEN_CHARACTER_ROSTER));
         map.put(CODE_WORLDGEN_CHARACTER_DEPTH, BuiltinDef.ofResource("角色工作流-逐角色深度档案", CODE_WORLDGEN_CHARACTER_DEPTH));
+        map.put(CODE_WORLDGEN_RELATION_WEB, BuiltinDef.ofResource("角色工作流-核心角色关系网", CODE_WORLDGEN_RELATION_WEB));
         map.put(CODE_WORLDGEN_STORY_PLAN, BuiltinDef.ofResource("故事工作流-故事宏观规划（三层力学引擎·世界版）", CODE_WORLDGEN_STORY_PLAN));
         map.put(CODE_WORLDGEN_STYLE_PROFILE, BuiltinDef.ofResource("故事工作流-风格档案（世界风格宪法）", CODE_WORLDGEN_STYLE_PROFILE));
         map.put(CODE_NPC_EMOTION_EVAL, BuiltinDef.ofResource("NPC 情绪 AI 评估写回", CODE_NPC_EMOTION_EVAL));
@@ -1242,6 +1194,7 @@ public class PromptTemplateService implements ApplicationRunner {
         map.put(CODE_NEGOTIATE, BuiltinDef.ofResource("冲突二次协商", CODE_NEGOTIATE));
         map.put(CODE_BEHAVIOR_JUDGE, BuiltinDef.ofResource("行为质量评估·决策样本评分", CODE_BEHAVIOR_JUDGE));
         map.put(CODE_DECISION_AB_JUDGE, BuiltinDef.ofResource("决策模型 判定合理性评分", CODE_DECISION_AB_JUDGE));
+        map.put(CODE_DECISION_TEXT_JUDGE, BuiltinDef.ofResource("文本模型决策判定", CODE_DECISION_TEXT_JUDGE));
         map.put(CODE_SPACE_GENERATE, BuiltinDef.ofResource("此刻可发生空间生成", CODE_SPACE_GENERATE));
         map.put(CODE_STAGE_TRANSITION_NARRATIVE, BuiltinDef.ofResource("阶段跨越叙事", CODE_STAGE_TRANSITION_NARRATIVE));
         map.put(CODE_DEATH_CHRONICLE, BuiltinDef.ofResource("死亡叙事", CODE_DEATH_CHRONICLE));

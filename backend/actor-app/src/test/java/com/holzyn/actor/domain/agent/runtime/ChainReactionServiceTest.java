@@ -24,10 +24,14 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * 链式反应服务单元测试（实时行为决策系统 M4，domain/agent/runtime，同包）。
- * <p>职责：验证——① 触发对象解析静态逻辑（同地点特殊 NPC / 关系密切异地相关人物[阈值+上限+降序] /
- * 链式刺激文本）；② onActionExecuted 全流程（开关关跳过 / 一跳防环[标记] / 同地点+关系网触发
- * CHAIN_REACTION / 重大行动人群围观零 AI）。</p>
+ * Unit tests for the chain reaction service, of the real-time behavioural decision system, in the same package
+ * domain/agent/runtime.
+ *
+ * It verifies the static resolution of trigger targets, covering special NPCs at the same location and closely related
+ * characters elsewhere with their threshold, cap and descending order, together with the chain stimulus text; and the
+ * full onActionExecuted flow, where the switch being off skips the work, one hop prevents loops through the marker, the
+ * location and the relationship network trigger CHAIN_REACTION, and a major action makes the crowd at the location watch
+ * at zero AI cost.
  */
 class ChainReactionServiceTest {
 
@@ -35,8 +39,8 @@ class ChainReactionServiceTest {
     private ActorCharacterRepository characterRepository;
     private ActorCharacterRelationRepository relationRepository;
     private RealTimeDecisionService realtimeDecisionService;
-    private com.holzyn.actor.shared.port.SandboxStatePort sandboxStateService;
-    private com.holzyn.actor.shared.port.NpcActivityPort npcActivityStateService;
+    private com.holzyn.actor.shared.port.map.SandboxStatePort sandboxStateService;
+    private com.holzyn.actor.shared.port.character.NpcActivityPort npcActivityStateService;
     private ChainReactionService service;
 
     private final ObjectMapper mapper = new ObjectMapper();
@@ -47,8 +51,9 @@ class ChainReactionServiceTest {
         characterRepository = Mockito.mock(ActorCharacterRepository.class);
         relationRepository = Mockito.mock(ActorCharacterRelationRepository.class);
         realtimeDecisionService = Mockito.mock(RealTimeDecisionService.class);
-        sandboxStateService = Mockito.mock(com.holzyn.actor.shared.port.SandboxStatePort.class);
-        //：角色/关系只经契约读——真适配器包住 mock 仓储
+        sandboxStateService = Mockito.mock(com.holzyn.actor.shared.port.map.SandboxStatePort.class);
+        // characters and relationships are read only through contracts, with the real adapter wrapping the mock
+        // repository.
         service = new ChainReactionService(props,
                 com.holzyn.actor.testsupport.ViewFixtures.queryPort(characterRepository, relationRepository),
                 null);
@@ -58,19 +63,20 @@ class ChainReactionServiceTest {
         java.lang.reflect.Field f2 = ChainReactionService.class.getDeclaredField("sandboxStateService");
         f2.setAccessible(true);
         f2.set(service, sandboxStateService);
-        // G1a：围观只刷新 last_action —— 运行态写回 actor_state（原 ordinaryNpcRepository.saveAll 已失效）
-        npcActivityStateService = Mockito.mock(com.holzyn.actor.shared.port.NpcActivityPort.class);
+        // G1a: the crowd reaction only refreshes last_action and writes the runtime state back to actor_state, so the
+        // former ordinaryNpcRepository.saveAll no longer applies.
+        npcActivityStateService = Mockito.mock(com.holzyn.actor.shared.port.character.NpcActivityPort.class);
         java.lang.reflect.Field f3 = ChainReactionService.class.getDeclaredField("npcActivityStateService");
         f3.setAccessible(true);
         f3.set(service, npcActivityStateService);
         when(characterRepository.findByProjectIdAndDeletedOrderByIdAsc(any(), any())).thenReturn(List.of());
-        // G1a：单表后「普通型 NPC」按 type=common 过滤查询
+        // G1a: after the single-table change the ordinary NPCs are queried with a filter on type=common.
         when(characterRepository.findByProjectIdAndTypeAndDeletedOrderByIdAsc(any(), any(), any()))
                 .thenReturn(List.of());
         when(relationRepository.findByProjectId(any())).thenReturn(List.of());
     }
 
-    /** 仓储行（端口适配器从实体映射视图，所以打桩仍要实体）。 */
+    /** A repository row; the port adapter maps the entity to a view, so the stub still needs an entity. */
     private ActorCharacter charOf(Long id, String name, String location) {
         ActorCharacter ch = new ActorCharacter();
         ch.setId(id);
@@ -81,13 +87,13 @@ class ChainReactionServiceTest {
         return ch;
     }
 
-    /** 契约视图（服务入口收视图）。 */
-    private com.holzyn.actor.shared.dto.CharacterProfileView charView(Long id, String name, String location) {
+    /** A contract view; the service entry point takes views. */
+    private com.holzyn.actor.shared.dto.character.CharacterProfileView charView(Long id, String name, String location) {
         return com.holzyn.actor.testsupport.ViewFixtures.profile()
                 .id(id).projectId(1L).name(name).location(location).build();
     }
 
-    /** 关系行（仓储端要实体）。 */
+    /** A relationship row; the repository side needs an entity. */
     private ActorCharacterRelation relationRow(Long projectId, Long fromId, String fromRef, String fromName,
                                                 Long toId, String toRef, String toName, int affinity, int trust) {
         ActorCharacterRelation r = new ActorCharacterRelation();
@@ -103,7 +109,7 @@ class ChainReactionServiceTest {
         return r;
     }
 
-    private com.holzyn.actor.shared.dto.CharacterRelationView relation(Long projectId, Long fromId, String fromRef,
+    private com.holzyn.actor.shared.dto.character.CharacterRelationView relation(Long projectId, Long fromId, String fromRef,
                                                                        String fromName, Long toId, String toRef,
                                                                        String toName, int affinity, int trust) {
         return com.holzyn.actor.testsupport.ViewFixtures.relation()
@@ -113,14 +119,14 @@ class ChainReactionServiceTest {
                 .build();
     }
 
-    // ==================== 静态解析 ====================
+    // ==================== Static resolution ====================
 
     /**
-     * 触发对象解析静态逻辑（G1a：统一引用 {@code npc:{id}}）。
+     * The static resolution of trigger targets, using the unified npc:{id} reference since G1a.
      */
     @Test
     void resolveLocationRefs_sameLocationOnlyExcludesSelf() {
-        List<com.holzyn.actor.shared.dto.CharacterProfileView> chars = List.of(
+        List<com.holzyn.actor.shared.dto.character.CharacterProfileView> chars = List.of(
                 charView(1L, "甲", "村口"), charView(2L, "乙", "村口"), charView(3L, "丙", "茶馆"));
         List<String> refs = ChainReactionService.resolveLocationRefs(chars, "村口", 1L);
         assertEquals(List.of("npc:2"), refs, "同地点其他特殊 NPC，排除自身与异地点");
@@ -128,18 +134,19 @@ class ChainReactionServiceTest {
 
     @Test
     void resolveRelatedRefs_thresholdMaxAndOrdering() {
-        // G1a：类型不再由引用前缀编码——12 号 NPC 显式 type=common（查 actor_profile.type 判定排除）
+        // G1a: the type is no longer encoded in the reference prefix, so NPC 12 sets type=common explicitly, which
+        // actor_profile.type reports and the exclusion uses.
         ActorCharacter crowdRow = new ActorCharacter();
         crowdRow.setId(12L);
         crowdRow.setProjectId(1L);
         crowdRow.setType("common");
         when(characterRepository.findById(12L)).thenReturn(java.util.Optional.of(crowdRow));
-        List<com.holzyn.actor.shared.dto.CharacterRelationView> relations = List.of(
-                relation(1L, 1L, "npc:1", "甲", 2L, "npc:2", "乙", 80, 70),   // 亲密度 80
-                relation(1L, 1L, "npc:1", "甲", 3L, "npc:3", "丙", 50, 55),   // 亲密度 55 < 60 排除
-                relation(1L, 4L, "npc:4", "丁", 1L, "npc:1", "甲", 90, 20),   // 亲密度 90（反方向）
-                relation(1L, 1L, "npc:1", "甲", 12L, "npc:12", "伙计", 90, 90), // 普通型（common）排除
-                relation(1L, 1L, "npc:1", "甲", 5L, "npc:5", "戊", 70, 60));  // 亲密度 70
+        List<com.holzyn.actor.shared.dto.character.CharacterRelationView> relations = List.of(
+                relation(1L, 1L, "npc:1", "甲", 2L, "npc:2", "乙", 80, 70),   // Affinity 80.
+                relation(1L, 1L, "npc:1", "甲", 3L, "npc:3", "丙", 50, 55),   // Affinity 55 is below 60, so it is excluded.
+                relation(1L, 4L, "npc:4", "丁", 1L, "npc:1", "甲", 90, 20),   // Affinity 90 from the other direction.
+                relation(1L, 1L, "npc:1", "甲", 12L, "npc:12", "伙计", 90, 90), // An ordinary character, so it is excluded.
+                relation(1L, 1L, "npc:1", "甲", 5L, "npc:5", "戊", 70, 60));  // Affinity 70.
         List<String> refs = service.resolveRelatedRefs(relations, 1L, 1L, 60, 3);
         assertEquals(List.of("npc:4", "npc:2", "npc:5"), refs,
                 "按亲密度降序（90>80>70）取前 3，阈值 60 过滤，普通型/自身排除");
@@ -147,7 +154,7 @@ class ChainReactionServiceTest {
 
     @Test
     void resolveRelatedRefs_maxLimitCaps() {
-        List<com.holzyn.actor.shared.dto.CharacterRelationView> relations = List.of(
+        List<com.holzyn.actor.shared.dto.character.CharacterRelationView> relations = List.of(
                 relation(1L, 1L, "npc:1", "甲", 2L, "npc:2", "乙", 90, 90),
                 relation(1L, 1L, "npc:1", "甲", 3L, "npc:3", "丙", 80, 80),
                 relation(1L, 1L, "npc:1", "甲", 4L, "npc:4", "丁", 70, 70),
@@ -164,7 +171,7 @@ class ChainReactionServiceTest {
                 ChainReactionService.chainStimulusText(null, null, null), "缺失字段回退");
     }
 
-    // ==================== onActionExecuted 全流程 ====================
+    // ==================== The full onActionExecuted flow ====================
 
     @Test
     void onActionExecuted_disabledSkips() {
@@ -176,7 +183,8 @@ class ChainReactionServiceTest {
 
     @Test
     void onActionExecuted_chainMarkerSkipsOneHop() {
-        // 一跳防环：链式产出的响应行动（_chainReaction 标记）不再传播
+        // One hop prevents loops: a response action produced by the chain, marked with _chainReaction, is not propagated
+        // again.
         service.onActionExecuted(charView(1L, "甲", "村口"), plan(),
                 decisionJson("{\"type\":\"custom\",\"action\":\"去查看\",\"urgency\":2,\"_chainReaction\":true}"));
         verify(realtimeDecisionService, never()).onChainReaction(any(), any(), any(), any(), any());
@@ -190,7 +198,8 @@ class ChainReactionServiceTest {
                 .thenReturn(List.of(relationRow(1L, 1L, "npc:1", "甲", 3L, "npc:3", "丙", 80, 80)));
         service.onActionExecuted(charView(1L, "甲", "村口"), plan(),
                 decisionJson("{\"type\":\"custom\",\"action\":\"召集村民清点粮仓\",\"urgency\":3}"));
-        // 同地点乙 + 关系密切异地丙（好感 80 ≥ 60）
+        // The character at the same location, Yi, plus the closely related character elsewhere, Bing, with an affinity of
+        // 80 at or above 60.
         verify(realtimeDecisionService).onChainReaction(eq(1L), eq("npc:2"),
                 org.mockito.ArgumentMatchers.contains("你看到甲在村口"), any(), eq(List.of("甲")));
         verify(realtimeDecisionService).onChainReaction(eq(1L), eq("npc:3"),
@@ -208,7 +217,8 @@ class ChainReactionServiceTest {
 
     @Test
     void onActionExecuted_majorActionCrowdOnlook() {
-        // 重大行动（urgency=5 ≥ 阈值 4）→ 同地点人群围观（零 AI，thought_text + SSE）
+        // A major action with urgency=5 at or above the threshold of 4 makes the crowd at the location watch at zero AI
+        // cost, writing thought_text and pushing it over SSE.
         when(characterRepository.findByProjectIdAndDeletedOrderByIdAsc(eq(1L), eq(0)))
                 .thenReturn(List.of(charOf(1L, "甲", "村口")));
         ActorCharacter crowdRow = new ActorCharacter();
@@ -222,32 +232,33 @@ class ChainReactionServiceTest {
                 decisionJson("{\"type\":\"custom\",\"action\":\"救火\",\"urgency\":5}"));
         verify(sandboxStateService).publishThought(eq(1L), eq("npc:12"),
                 org.mockito.ArgumentMatchers.contains("救火"), eq("m4_crowd"), any());
-        // G1a：围观文本落到 actor_state.last_action（批量一次写回，state 传 null 表示不改作息状态）
+        // G1a: the crowd text lands in actor_state.last_action, written back in one batch, with a null state meaning the
+        // routine state is left unchanged.
         verify(npcActivityStateService).setActivities(eq(1L), any());
     }
 
-    /** 观察者作息过滤：按日程在睡觉的角色不接收「你看到…」链式刺激，醒着的照常触发。 */
+    /** Filtering observers by routine: a character asleep according to its schedule does not receive the chain stimulus saying what it saw, while an awake one is triggered as usual. */
     @Test
     void onActionExecuted_skipsSleepingObservers() throws Exception {
         when(characterRepository.findByProjectIdAndDeletedOrderByIdAsc(eq(1L), eq(0)))
                 .thenReturn(List.of(charOf(1L, "甲", "村口"), charOf(2L, "乙", "村口"), charOf(3L, "丙", "村口")));
         when(relationRepository.findByProjectId(eq(1L))).thenReturn(List.of());
-        com.holzyn.actor.shared.port.WorldClockReadPort clock =
-                Mockito.mock(com.holzyn.actor.shared.port.WorldClockReadPort.class);
+        com.holzyn.actor.shared.port.world.WorldClockReadPort clock =
+                Mockito.mock(com.holzyn.actor.shared.port.world.WorldClockReadPort.class);
         when(clock.currentEngineGameSecond(1L)).thenReturn(82800L);
         setField("worldClockService", clock);
-        com.holzyn.actor.shared.port.NpcMovementPort movement =
-                Mockito.mock(com.holzyn.actor.shared.port.NpcMovementPort.class);
+        com.holzyn.actor.shared.port.map.NpcMovementPort movement =
+                Mockito.mock(com.holzyn.actor.shared.port.map.NpcMovementPort.class);
         when(movement.scheduledActivityAt(1L, "npc:2", 82800L)).thenReturn(java.util.Optional.of("sleep"));
         when(movement.scheduledActivityAt(1L, "npc:3", 82800L)).thenReturn(java.util.Optional.of("work"));
-        setField("npcMovementPort", new org.springframework.beans.factory.ObjectProvider<com.holzyn.actor.shared.port.NpcMovementPort>() {
+        setField("npcMovementPort", new org.springframework.beans.factory.ObjectProvider<com.holzyn.actor.shared.port.map.NpcMovementPort>() {
             @Override
-            public com.holzyn.actor.shared.port.NpcMovementPort getObject() {
+            public com.holzyn.actor.shared.port.map.NpcMovementPort getObject() {
                 return movement;
             }
 
             @Override
-            public com.holzyn.actor.shared.port.NpcMovementPort getIfAvailable() {
+            public com.holzyn.actor.shared.port.map.NpcMovementPort getIfAvailable() {
                 return movement;
             }
         });
@@ -259,7 +270,7 @@ class ChainReactionServiceTest {
 
     @Test
     void onActionExecuted_lowImportanceNoCrowdOnlook() {
-        // 低重要度行动（urgency=2 < 阈值 4）→ 人群不围观
+        // A low-importance action with urgency=2 below the threshold of 4 makes no crowd watch.
         when(characterRepository.findByProjectIdAndDeletedOrderByIdAsc(eq(1L), eq(0)))
                 .thenReturn(List.of(charOf(1L, "甲", "村口")));
         ActorCharacter crowdRow = new ActorCharacter();
@@ -274,9 +285,9 @@ class ChainReactionServiceTest {
         verify(sandboxStateService, never()).publishThought(anyLong(), any(), any(), any(), any());
     }
 
-    // ==================== 围观文案主语归一（D9） ====================
+    // ==================== Normalising the subject of crowd text (D9) ====================
 
-    /** 行动文本自带行动者名 → 剥掉，避免「沈砚秋沈砚秋在…」。 */
+    /** When the action text already starts with the actor name it is stripped, which avoids the name appearing twice in a row. */
     @Test
     void onlookBodyStripsLeadingActorName() {
         assertEquals("在米行门口等着掌柜",
@@ -284,7 +295,7 @@ class ChainReactionServiceTest {
                         java.util.Set.of("沈砚秋")));
     }
 
-    /** 旧数据里的二次拼接（「小满小满在…」）→ 一次剥净。 */
+    /** A doubled name in the old data is stripped completely in one pass. */
     @Test
     void onlookBodyStripsRepeatedActorName() {
         String body = ChainReactionService.onlookBody("小满", "小满小满在阿蘅附近稍候片刻",
@@ -293,19 +304,20 @@ class ChainReactionServiceTest {
         assertTrue(body.startsWith("在阿蘅附近"), body);
     }
 
-    /** 第一人称开头（「我在…」）→ 剥掉「我」，避免「沈砚秋我在…」。 */
+    /** A first-person opening drops the pronoun, so the text does not read as the name followed by "I". */
     @Test
     void onlookBodyStripsFirstPersonPronoun() {
         assertEquals("在米行附近稍候片刻，稍后再去",
                 ChainReactionService.onlookBody("沈砚秋", "我在米行附近稍候片刻，稍后再去",
                         java.util.Set.of("沈砚秋")));
-        // 只剥人称代词，不猜副词：「我们都把…」→「都把…」（旧实现会写成「沈砚秋我们都把…」）
+        // Only the pronoun is stripped and no adverb is guessed, so the phrase keeps its adverb, which the old
+        // implementation turned into the name followed by "we".
         assertEquals("都把袖口紧了紧",
                 ChainReactionService.onlookBody("沈砚秋", "我们都把袖口紧了紧",
                         java.util.Set.of("沈砚秋")));
     }
 
-    /** 以别人的名字开头 → 补「看见」，避免「沈砚秋阿蘅拦在门口」。 */
+    /** When the text starts with somebody else's name the verb seeing is inserted, so one name is not followed directly by another. */
     @Test
     void onlookBodyInsertsVerbBeforeOtherName() {
         assertEquals("看见阿蘅拦在门口",
@@ -313,7 +325,7 @@ class ChainReactionServiceTest {
                         java.util.Set.of("沈砚秋", "阿蘅")));
     }
 
-    /** 开头标点与空文本兜底。 */
+    /** Handling for leading punctuation and for an empty text. */
     @Test
     void onlookBodyHandlesPunctuationAndBlank() {
         assertEquals("把袖口紧了紧",
@@ -322,16 +334,16 @@ class ChainReactionServiceTest {
                 ChainReactionService.onlookBody("沈砚秋", "  ", java.util.Set.of()));
     }
 
-    // ==================== 私有辅助 ====================
+    // ==================== Private helpers ====================
 
-    /** 反射注入可选依赖（构造器只收必需依赖，可选端口按需补位）。 */
+    /** Injects optional dependencies through reflection, since the constructor takes only the required ones and optional ports are filled in when needed. */
     private void setField(String name, Object value) throws Exception {
         java.lang.reflect.Field f = ChainReactionService.class.getDeclaredField(name);
         f.setAccessible(true);
         f.set(service, value);
     }
 
-    private com.holzyn.actor.shared.dto.ActionPlanView plan() {
+    private com.holzyn.actor.shared.dto.agent.ActionPlanView plan() {
         return com.holzyn.actor.testsupport.ViewFixtures.plan().planId(1L).characterId(1L).build();
     }
 

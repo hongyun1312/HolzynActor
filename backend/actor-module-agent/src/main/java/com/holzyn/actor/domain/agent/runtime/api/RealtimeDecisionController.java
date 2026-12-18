@@ -75,7 +75,7 @@ public class RealtimeDecisionController {
      */
     @PutMapping
     @RequiresModeCapability(value = ModeCapabilities.WORLD_ADVANCE,
-            reason = "聊天/陪伴模式下不激活实时决策（世界不推进），请先切回世界模式")
+            reason = "聊天模式下不激活实时决策（世界不推进），请先切回世界模式")
     public R<Map<String, Object>> update(@PathVariable("projectId") Long projectId,
                                          @RequestBody(required = false) Map<String, Object> body) {
         String action = body == null ? null : str(body.get("action"));

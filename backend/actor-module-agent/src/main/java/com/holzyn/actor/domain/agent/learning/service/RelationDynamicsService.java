@@ -22,11 +22,11 @@ import com.holzyn.actor.shared.port.IdentityPort;
 import com.holzyn.actor.domain.agent.event.EventSpec;
 import com.holzyn.actor.domain.agent.event.WorldEventBus;
 import com.holzyn.actor.domain.agent.context.AgentCallContext;
-import com.holzyn.actor.shared.dto.CharacterEdgeDraft;
-import com.holzyn.actor.shared.dto.CharacterProfileView;
-import com.holzyn.actor.shared.dto.CharacterRefView;
-import com.holzyn.actor.shared.dto.CharacterRelationView;
-import com.holzyn.actor.shared.port.CharacterEdgePort;
+import com.holzyn.actor.shared.dto.character.CharacterEdgeDraft;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
+import com.holzyn.actor.shared.dto.character.CharacterRefView;
+import com.holzyn.actor.shared.dto.character.CharacterRelationView;
+import com.holzyn.actor.shared.port.character.CharacterEdgePort;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
 import com.holzyn.actor.shared.util.NpcRefs;
 import lombok.RequiredArgsConstructor;
@@ -46,44 +46,36 @@ import com.holzyn.actor.domain.agent.learning.LearningRelationEventSubscriber;
 import com.holzyn.actor.domain.agent.learning.LearningService;
 
 /**
- * 动态关系/好感演化服务（阶段 D，domain/agent/learning）——学习组件「关系演化」真实实现。
- * <p>职责：互动（对话/行动/事件）经本服务增减
- * 状态机（{@link #stateOf}）重算 relation_state，并发布 kind=relation 世界事件；同时为角色关系
- * 手动 CRUD 提供端点解析复用（{@link #resolveEndpoint}，修）。</p>
- * <p>事件发布按「叙述价值」收口：跨档、冲突/重大、或累计变化够大才落一条，
- * 日常小往来只更新数值不进时间线（见 {@link #recordRelationShift}）。</p>
- * <p>启发式规则：</p>
- * <ul>
- * <li><b>对话</b>（群聊轮内 NPC 两两互动）：每轮每对 +{@code dialog-delta}（默认 1）双向；
- * 单聊一方为玩家（非角色）不建模，不增减；</li>
- * <li><b>行动</b>（特殊角色决策 target 命中项目内角色）：按行动 type 增减
- * （help/interact/trade 正向、fight/flee 负向、move/schedule/custom 中性 0）；</li>
- * <li><b>事件</b>（世界事件带 ≥2 参与角色，排除 action/evolution/relation 防双算/自触发）：
- * 每对 +{@code event-delta}（默认 1）双向；</li>
- * <li><b>AI 精修</b>：手动端点触发（code=relation_refine 模板，见 CharacterRelationService.aiRefine），
- * 把「当前状态+数值+角色档案」交 AI 综合判断后落库。</li>
- * </ul>
- * <p>开关：{@code holzyn.actor.learning.relations.enabled}（默认 true）。</p>
- * <p>；依赖 character 域仓库与 agent/event 总线，R1 单向）</p>
+ * Relationship and affinity evolution - the learning component's real implementation.
+ *
+ * <p>Interactions arrive from dialog, action and world events; each shift is shaped, clamped and
+ * re-labelled by {@link #stateOf}, and a narrative event may follow. This service is the only
+ * writer of the relation table, so the shaping rules apply to every source at once.</p>
+ *
+ * <p>What reaches the timeline is chosen by narrative value: tiers, conflicts and accumulated
+ * magnitude. Small talk updates numbers and stays out of the event stream - see
+ * {@link #recordRelationShift}, which allows one line per pair per day.</p>
+ *
+ * <p>Switch: {@code holzyn.actor.learning.relations.enabled} (default true).</p>
  */
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class RelationDynamicsService {
 
-    /** 关系状态机阈值常量（集中可调）：好感 ≤ 该值=敌对 */
+    /** State machine threshold: affinity at or below this is hostile. */
     static final int HOSTILE_MAX = -60;
-    /** 好感 ≤ 该值=对手（-60 ~ -30） */
+    /** Affinity at or below this is a rival (-60 to -30). */
     static final int RIVAL_MAX = -30;
-    /** 好感 ≥ 该值=相识（15 起） */
+    /** From this affinity up, a pair is at least an acquaintance. */
     static final int STRANGER_MIN = 15;
-    /** 好感 > 该值且信任达标=朋友 */
+    /** Above this affinity, with enough trust, a pair counts as friends. */
     static final int FRIEND_MIN = 45;
-    /** 朋友所需最低信任 */
+    /** Trust a friendship needs. */
     static final int FRIEND_TRUST = 40;
-    /** 好感 > 该值且信任达标=亲密 */
+    /** Above this affinity, with enough trust, a pair counts as intimate. */
     static final int INTIMATE_MIN = 70;
-    /** 亲密所需最低信任 */
+    /** Trust intimacy needs. */
     static final int INTIMATE_TRUST = 60;
 
     private final CharacterQueryPort characterQueryPort;
@@ -92,130 +84,129 @@ public class RelationDynamicsService {
     private final IdentityPort currentUserProvider;
 
     /**
-     * 空间重算触发判定（关系跨档检测点——状态机重算后状态码变化 →
-     * 决策模型 boolean 确认触发空间重算 RELATION_JUMP；异步提交零阻断；字段注入保持构造器不变）
+     * World output language: the starting relation type is stored as display text, so an English
+     * world must not get the Chinese default written into its relation rows.
+     */
+    private final com.holzyn.actor.shared.port.world.WorldSettingPort worldSettingPort;
+
+    /**
+     * Space re-evaluation hook, fired when the state machine relabels a relation.
      *
-     * <p>：类型改为契约 {@code SpaceDecisionPort}（实现仍在 growth）。</p>
+     * <p>Submitted asynchronously so a relation write never waits on a decision. Optional and
+ * setter-injected to keep the constructor stable; contract type.</p>
      */
     @org.springframework.context.annotation.Lazy
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.holzyn.actor.shared.port.SpaceDecisionPort spaceDecisionPort;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.holzyn.actor.shared.port.agent.SpaceDecisionPort spaceDecisionPort;
 
-    /** 动态关系总开关（默认 true；false=互动不增减好感/信任，手动 CRUD 仍可用） */
+    /** Master switch: when false, interactions update no numbers, manual CRUD still works. */
     @Value("${holzyn.actor.learning.relations.enabled:true}")
     private boolean relationsEnabled;
 
     /**
-     * 关系事件合并阈值（默认 8）：同一对关系的小幅往来先累计，累计好感或信任变化达到该值
-     * 才落一条「交情渐变」事件。
+     * Accumulated change a pair needs before its creep is narrated (default 10).
      *
-     * <p><b>为什么需要合并</b>：关系行是「每次互动 ±1」的一阶计数器，而事件流是给人读的时间线。
-     * 二日实跑里 {@code kind=relation} 占到全部事件的 {@code 83.4%}（418 对平均各 10 条、最多 31 条），
-     * 时间线于是变成一张记账表——用户看不到「谁做了什么」，只看到同一对名字反复出现。
-     * 关系数值照旧逐次精确更新（那是角色内部状态），但「对外叙述」按累计幅度成篇：
-     * 一次寒暄不必上报，交情深了一截才值得说一句。</p>
+     * <p>Relation rows are a first-order counter (+1 per exchange) while the timeline is read by
+     * people: at 8 a twelve-character world still emitted over a hundred rows a day and the feed
+     * became a ledger. Numbers keep updating per exchange, only the narration waits.</p>
      */
-    @Value("${holzyn.actor.learning.relations.event-min-delta:8}")
-    private int eventMinDelta = 8;
+    @Value("${holzyn.actor.learning.relations.event-min-delta:10}")
+    private int eventMinDelta = 10;
 
     /**
-     * 关系变化的「要事」重要度门槛（默认 4）：达到即绕过合并立即发布。
+     * Last game hour each pair was narrated in, keyed by the pair and not by the relation row.
      *
-     * <p>冲突/失信（重要度 4）与重大冲击（5）是关系里真正的转折点，把它们和小幅日常往来
-     * 混在一个合并窗口里会让「翻脸」被几条寒暄淹没；跨档（相识→朋友）同理。</p>
+     * <p>Relations are stored per direction, so both rows of one pair reach this service with the
+     * same numbers; a gate on the row would tell every line twice, once with the names swapped.</p>
+     */
+    private final Map<String, Long> lastNarratedHour = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /**
+     * Last game day each pair was narrated in, keyed like {@link #lastNarratedHour}.
+     *
+     * <p>Ordinary creep is worth one line a day: a pair that meets twenty times is still one
+     * relationship changing, and every extra line is the same two names on the same day.</p>
+     */
+    private final Map<String, Long> lastNarratedDay = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /**
+     * World clock, used only to bucket narration per game hour and per game day.
+     *
+     * <p>Optional and setter-injected: the service has other construction sites and must keep
+     * working without a clock, and without one nothing is gated.</p>
+     */
+    private com.holzyn.actor.shared.kernel.SimClock simClock;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setSimClock(com.holzyn.actor.shared.kernel.SimClock simClock) {
+        this.simClock = simClock;
+    }
+
+    /**
+     * Importance that makes a shift a turning point and bypasses the merge window.
+     *
+     * <p>A falling-out (4) or a major blow (5) must not be drowned by a few pleasantries, and a
+     * tier change is the same kind of moment for the character living through it.</p>
      */
     private static final int MILESTONE_IMPORTANCE = 4;
 
     /**
-     * 好感软顶的底座（信任为 0 时好感能到的最高点）。
+     * Affinity ceiling when trust is zero.
      *
-     * <p>信任每涨 1%，天花板抬 0.4（见 {@link #affinityCeiling(int)}）：把「喜欢」与
-     * 「信不信得过」绑在一根轴上——第一眼的喜欢可以先到 60，想再往上就得靠日子攒出来的信任。</p>
+     * <p>Every point of trust lifts the ceiling (see {@link #affinityCeiling(int)}): liking alone
+     * reaches 60, anything above it has to be earned by being trusted over time.</p>
      */
     private static final int AFFINITY_CAP_BASE = 60;
 
-    /** 好感软顶随信任抬升的幅度（百分点）：信任满 → 天花板 100。 */
+    /** How far full trust lifts the ceiling: trust 100 allows affinity 100. */
     private static final int AFFINITY_CAP_PER_TRUST_PCT = 40;
 
     /**
-     * 受好感软顶约束的增量上限（3）：与此前「大增量原样放行」的门槛同口径。
+     * Largest delta the ceiling may absorb (3).
      *
-     * <p>日常往来（±1~±3）是无数次的累积，必须受天花板约束；而 -8 的翻脸、+8 的救命、
-     * 效果层给出的显式量级是一次真事件，被软顶吃掉就等于「大事发生了但关系没动」。</p>
+     * <p>Everyday exchanges accumulate and must respect the ceiling; a -8 fallout or +8 rescue is
+     * one real event, and eating it would mean the big thing happened but nothing moved.</p>
      */
     private static final int SOFT_CAP_DELTA_MAX = 3;
 
     /**
-     * 关系事件合并缓冲（键=世界 ID + 关系行 ID）。
+     * Pending narration buffer, keyed by world plus relation row.
      *
-     * <p>有界：条目数上限就是「关系行数」（每对两个方向各一条），世界跑多久都不会涨；
-     * 每个世界各占自己的键，互不干扰。条目被冲掉即从表里移除，不会长期驻留。</p>
+     * <p>Bounded by the relation table (two rows per pair), so it cannot grow while a world keeps
+     * running; a bucket disappears as soon as it is flushed or dropped.</p>
      */
     private final Map<String, PendingRelationShift> pendingRelationShifts = new java.util.concurrent.ConcurrentHashMap<>();
 
-    /** 冲突/失信类触发词（负向通道：命中即把增量改为负向，见 {@link #shapeShift}） */
+    /** Conflict and broken-trust words: a hit flips the delta negative, see {@link #shapeShift}. */
     private static final List<String> CONFLICT_WORDS = List.of(
             "冲突", "争吵", "争执", "斥责", "责骂", "翻脸", "闹翻", "断交", "绝交", "失信", "背信",
             "赖账", "欺骗", "撒谎", "偷", "抢", "殴打", "打架", "动手", "羞辱", "冷落", "记恨",
             "结怨", "闹到", "不欢而散", "撕破脸", "挨骂", "被拒");
 
-    /** 互助/照拂类触发词（显著加权：±1 的小增量升级为 ±2） */
+    /** Help and care words: a one-point delta is upgraded to two. */
     private static final List<String> CARE_WORDS = List.of(
             "帮助", "帮衬", "搭把手", "照看", "照顾", "探望", "安慰", "劝", "送", "赠", "借给",
             "分给", "教", "护", "救", "接济", "替", "陪同", "守", "让路", "相让");
 
-    /** 重大冲击类触发词（一次性大位移，允许 -8） */
+    /** Life-changing words: one hit may move a pair by -8. */
     private static final List<String> MAJOR_WORDS = List.of(
             "绝交", "断交", "丧", "死", "病危", "救命", "成婚", "拜堂", "认亲", "弃", "卖身", "逐出");
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     /**
-     * 关系增量整形结果（P0-2）。
-     *
-     * @param affinity 整形后的好感增量
-     *
-     * @param trust 整形后的信任增量
-     *
-     * @param importance 本次关系事件重要度（1-5；写入 kind=relation 事件，供记忆沉淀与熵统计）
-     *
-     * @param salience 整形依据（中文短语，写进事件 payload 便于复核）
+     * Result of shaping one shift: the deltas to apply, the importance to record, and a short
+     * phrase naming the rule that fired (kept in the event payload for review).
      */
     public record RelationShift(int affinity, int trust, int importance, String salience) {
     }
 
     /**
-     * 关系增量整形（P0-2，纯静态可单测）：把「一阶计数器」式的小增量改成有显著性差异的演化。
+     * Shapes a raw shift so a first-order counter reads as a relationship: saturation routes the
+     * change to trust, a conflict word forces it negative (3/5/8 by importance), help turns ±1 into
+     * ±2 and a life-changing word into ±6. Explicit magnitudes pass through untouched.
      *
-     * <p><b>为什么必须整形</b>：澄江镇二日实跑的关系审计是三维一致地失败——
-     * 3134 次变化里 <b>91.1% 正好 +1</b>、<b>95.3% 正向</b>、118 对中 <b>32 对打满好感 100 后仍在继续 +1</b>，
-     * 且 {@code kind=relation} 事件的 importance 恒为 3（方差为零）。这意味着「关系」不是关系，
-     * 是一个只会上升的计数器：既无法表达冲突（负向通道缺失），也无法表达「已经很熟了」
-     * （饱和后继续加），更谈不上显著性（Δ 全都一样大）。</p>
-     *
-     * <p><b>三条规则</b>（只作用于小增量区间，大增量视为调用方已给出量级，原样放行）：</p>
-     * <ol>
-     * <li><b>饱和转维</b>：好感已到 ±100 时，正向/负向增量不再堆在好感上，转成信任的增减
-     * （{@code 好感 100 之后还能更熟，但那是"信不信得过"，不是"喜不喜欢"}）；</li>
-     * <li><b>负向通道</b>：触发源命中冲突/失信词 → 增量<b>强制取负</b>，幅度按重要度取
-     * 3/5/8（重大词 → 一次性 -8），让一次翻脸真的抵得上几十次寒暄；</li>
-     * <li><b>显著加权</b>：±1 的小增量若来自互助/照拂 → 升为 ±2；来自重大冲击 → 升为 ±6。
-     * 其余原样保留（避免把所有日常互动都放大成戏剧）。</li>
-     * </ol>
-     *
-     * <p><b>为什么不改调用方</b>：{@code RelationDynamicsService.updateRelation} 是关系表的
-     * 单一写入口（设计纪律：每张表只有一个领域服务写入）。整形放在这里一次收口，
-     * 对话/行动/事件/效果层四条来源自动同口径，不需要四处改 delta 常量。</p>
-     *
-     * @param oldAffinity 当前好感（-100~100）
-     *
-     * @param affinity 调用方给的好感增量
-     *
-     * @param trust 调用方给的信任增量
-     *
-     * @param reason 变更原因（对话/行动/事件摘要）
-     *
-     * @return 整形结果（永不返回 null）
+     * <p>All sources share this one write entry point, so the constants live nowhere else.</p>
      */
     public static RelationShift shapeShift(int oldAffinity, int affinity, int trust, String reason) {
         String text = reason == null ? "" : reason;
@@ -223,7 +214,7 @@ public class RelationDynamicsService {
         boolean conflict = major || containsAny(text, CONFLICT_WORDS);
         boolean care = !conflict && containsAny(text, CARE_WORDS);
         int importance = major ? 5 : conflict ? 4 : care ? 3 : 2;
-        // ① 饱和转维：好感打满后，增量转成信任（真的还有东西可以变，而不是空转）
+        // Saturation: at the top of the scale the change moves trust instead of repeating itself.
         if (oldAffinity >= 100 && affinity > 0) {
             int spill = Math.min(2, Math.max(1, affinity));
             return new RelationShift(0, trust + spill, 2, "好感打满→转信任");
@@ -232,7 +223,7 @@ public class RelationDynamicsService {
             int spill = Math.min(2, Math.max(1, -affinity));
             return new RelationShift(0, trust - spill, 4, "好感见底→转信任");
         }
-        // ② 大增量：调用方已按情境给出量级（效果层/显式惩罚），原样放行
+        // Explicit magnitude: the caller already knows how big this is, pass it through.
         if (Math.abs(affinity) > 3) {
             return new RelationShift(affinity, trust, importance, "显式量级");
         }
@@ -240,13 +231,13 @@ public class RelationDynamicsService {
         if (sign == 0) {
             return new RelationShift(0, trust, importance, "中性互动");
         }
-        // ③ 负向通道：冲突/失信一律取负（哪怕调用方给的是正向小增量）
+        // Negative channel: conflict always takes the delta down, even a positive one.
         if (conflict) {
             int mag = major ? 8 : importance >= 4 ? 5 : 3;
             return new RelationShift(-Math.max(Math.abs(affinity), mag), trust, importance,
                     major ? "重大冲突（-8）" : "冲突/失信（取负）");
         }
-        // ④ 显著加权：只放大 ±1 的小增量（±2/±3 多来自有明确动作的调用方，保持原样）
+        // Salience: only ±1 is weighted; larger steps already came from a deliberate action.
         if (Math.abs(affinity) == 1) {
             if (care) {
                 return new RelationShift(sign * 2, trust, importance, "互助/照拂（+1→±2）");
@@ -258,7 +249,7 @@ public class RelationDynamicsService {
         return new RelationShift(affinity, trust, importance, "常规");
     }
 
-    /** 文本是否命中任一触发词（空文本/空词表返回 false）。 */
+    /** Whether the text contains any trigger word; blank text or an empty list is never a hit. */
     private static boolean containsAny(String text, List<String> words) {
         if (text == null || text.isBlank() || words == null || words.isEmpty()) {
             return false;
@@ -272,55 +263,28 @@ public class RelationDynamicsService {
     }
 
     /**
-     * 好感软顶：当前信任允许的好感上限（信任 0 → 60，信任 100 → 100，线性抬升）。
+     * Affinity ceiling for the current trust: 60 at trust 0, 100 at trust 100.
      *
-     * <p><b>为什么需要软顶</b>：二日实跑的 572 对关系里 208 对打满好感 100、253 对停在
-     * 90~99，均值 92.2，而平均信任只有 35.6——全村两天就成了知己。问题不在上限太高，
-     * 而在「喜欢可以脱离信任无限上涨」：一次寒暄 +1、一次照拂 +2，同一对人多见几面就顶到 100，
-     * 于是谁都看不出亲疏，关系网也就失去了信息量。</p>
-     *
-     * <p><b>为什么耦合信任而不是直接压低上限</b>：压到 70 会让「过命的交情」再也表达不出来。
-     * 耦合之后「极亲」仍然可达，但必须先用长期往来把信任攒起来——与「日久见人心」同向；
-     * 而且到顶之后的喜欢不会凭空消失，而是转成信任的积累（见 {@link #updateRelation}）。</p>
-     *
-     * @param trust 当前信任（越界按边界算）
-     *
-     * @return 好感上限（60~100）
+     * <p>Without a ceiling the whole village became best friends within two days (208 of 572 pairs
+     * sat at 100 while average trust was 35). Tying the cap to trust keeps "very close" reachable
+     * but only once it has been earned.</p>
      */
     public static int affinityCeiling(int trust) {
         return AFFINITY_CAP_BASE + clamp(trust, 0, 100) * AFFINITY_CAP_PER_TRUST_PCT / 100;
     }
 
     /**
-     * 好感/信任更新（LearningService.updateRelation 真实实现）：
-     * 解析端点 → 查找或创建关系行 → 增减（越界钳制）→ 状态机重算 → 发布 relation 事件。
-     *
-     * @param projectId 项目 ID
-     *
-     * @param fromRef 发起方统一角色引用（special:{id}/crowd:{id}/名称）
-     *
-     * @param toRef 目标方统一角色引用
-     *
-     * @param delta 好感增量（-100~100；0=仅刷新互动时间，不新建行）
-     *
-     * @param reason 变更原因（对话/行动/事件摘要）
+     * Applies one shift end to end: resolve endpoints, create or find the row, clamp, relabel and
+     * publish. A zero delta only refreshes the last-interaction time.
      */
     @Transactional
     public void updateRelation(Long projectId, String fromRef, String toRef, int delta, String reason) {
-        // 既有语义：信任随好感同向变化，幅度为好感一半（防信任过快饱和/崩塌）。
+        // Trust follows affinity at half speed, which keeps it from saturating or collapsing early.
         updateRelation(projectId, fromRef, toRef, delta, delta / 2, reason);
     }
 
     /**
-     * 好感/信任精确更新（V1.2 M3 效果层）：两个增量分别钳制，仍走同一套
-     * 建行/镜像基线/状态机/事件逻辑，保持单一写入口。
-     *
-     * @param projectId     项目 ID
-     * @param fromRef       发起方统一角色引用
-     * @param toRef         目标方统一角色引用
-     * @param affinityDelta 好感增量（-100~100）
-     * @param trustDelta    信任增量（-100~100；与好感分开钳制）
-     * @param reason        变更原因
+     * Applies separate affinity and trust deltas, still through the one write path.
      */
     @Transactional
     public void updateRelation(Long projectId, String fromRef, String toRef,
@@ -341,7 +305,7 @@ public class RelationDynamicsService {
         LocalDateTime now = LocalDateTime.now();
         CharacterRelationView rel = findRelation(projectId, fromEp, toEp);
         if (affinityDelta == 0 && trustDelta == 0) {
-            // 中性互动：仅刷新最近互动时间（不新建行、不发布事件，避免噪声）
+            // Neutral exchange: refresh the interaction time only, no new row and no event.
             if (rel != null) {
                 characterEdgePort.applyCurrentState(new CharacterEdgeDraft(projectId,
                         fromEp.id(), toEp.id(), null, null, null, null, null, now));
@@ -353,9 +317,9 @@ public class RelationDynamicsService {
         String oldState = rel == null ? null : rel.relationState();
         String baseType = null;
         if (rel == null) {
-            // V1.1 修 P0-3（单向塌陷）：该方向的行首次建立时，若反向行已存在，则以反向行的
-            // 好感/信任/关系类型为基线。否则同一对关系会从 0 起算——既造成「一边 55、一边 0」
-            // 的单边塌陷（v1.0 实测李小婉→钱串子 55→4），也让「新建行涨幅巨大」污染关系惯性口径。
+            // First write in this direction: start from the mirror row instead of zero. Otherwise
+            // the pair begins at 0 on one side (v1.0 measured 55 against 4) and the jump of a
+            // freshly created row pollutes the inertia of the relationship.
             CharacterRelationView mirror = findRelation(projectId, toEp, fromEp);
             if (mirror != null) {
                 oldAffinity = nz(mirror.affinity());
@@ -366,13 +330,13 @@ public class RelationDynamicsService {
                 }
             }
         }
-        // P0-2 关系显著性整形（单一写入口收口）：饱和转信任 / 负向通道 / 小增量显著加权。
-        // 调用方（对话/行动/事件/效果层）仍按原口径给 delta，整形口径只在这里生效。
+        // Significance shaping, applied once here for every source: saturation, negative channel,
+        // salience. Callers keep passing their own deltas.
         RelationShift shift = shapeShift(oldAffinity, affinityDelta, trustDelta, reason);
         affinityDelta = shift.affinity();
         trustDelta = shift.trust();
-        // 好感软顶（见 affinityCeiling）：好感涨到「当前信任撑得起的高度」就不再堆，
-        // 多出来的喜欢转成信任。显式大增量（翻脸/救命/效果层）是真事件，不受软顶吸收。
+        // Ceiling: positive change stops at what the current trust can support and the rest turns
+        // into trust. Explicit large deltas are real events and skip this.
         if (affinityDelta > 0 && affinityDelta <= SOFT_CAP_DELTA_MAX) {
             int headroom = affinityCeiling(oldTrust) - oldAffinity;
             if (headroom <= 0) {
@@ -383,30 +347,30 @@ public class RelationDynamicsService {
             }
         }
         int newAffinity = clamp(oldAffinity + affinityDelta, -100, 100);
-        // 信任独立钳制（既有 5 参入口传 delta/2，保持旧语义）
+        // Trust is clamped on its own range; the 5-arg entry point still passes delta / 2.
         int newTrust = clamp(oldTrust + trustDelta, 0, 100);
         String newState = stateOf(newAffinity, newTrust);
         if (baseType == null || baseType.isBlank()) {
-            // 新关系没有既有类型可继承时，给一个可读的起点——「未知关系」既不像人话，
-            // 也让关系网/记忆摘要读不出「他们到底算认识还是不认识」。具体身份（邻里/师徒/
-            // 雇佣）由后续 AI 精修覆盖，这里只保证起点不是空标签。
-            baseType = defaultTypeFor(reason);
+            // New relation with nothing to inherit: give it a readable starting type. A blank one
+            // would surface as "unknown relation" in the graph and in NPC context; AI refinement
+            // overwrites it with the real kinship or employment later.
+            baseType = defaultTypeFor(reason, contentLanguageOf(projectId));
         }
         Long relationId = characterEdgePort.applyCurrentState(new CharacterEdgeDraft(projectId,
                 fromEp.id(), toEp.id(), baseType, newState, null, newAffinity, newTrust, now));
-        // D11：数值贴顶时「有 delta 但结果没变」（好感已 100 再加 2 → 100→100）过去照样发关系事件，
-        // 动态流于是刷满「好感 100→100（Δ0）」——用户读到的是一次没有任何变化的变化。
-        // 判据只看「最终结果是否与原来完全一致」，不看入参 delta：钳制、整形、双向基线都可能把 delta 吃掉。
+        // D11: at the cap a delta can exist while the result changes nothing (100 plus 2 is still
+        // 100), and the feed filled up with "affinity 100→100". The check is on the final values,
+        // not the requested delta: clamping, shaping and the mirror baseline can all swallow it.
         boolean noActualChange = rel != null && newAffinity == oldAffinity && newTrust == oldTrust
                 && java.util.Objects.equals(oldState, newState);
         if (noActualChange) {
             log.debug("[Learning] 关系无实际变化（不发布事件）: project={} {}→{} 停在 affinity={} trust={} state={}",
                     projectId, from, to, newAffinity, newTrust, newState);
         }
-        // 事件驱动重算触发：关系跨档检测点——状态机重算后状态码变化 →
-        // 异步提交判定（本方法在事务内，AI 判定在虚拟线程执行，不占本事务连接；
-        // 决策模型 boolean 确认 + 程序化兜底 → 空间重算 RELATION_JUMP；零阻断）
-        if (spaceDecisionPort != null && oldState != null && !oldState.equals(newState)) {
+        // A tier change is the moment space re-evaluates: state code moved, so the decision layer
+        // is asked whether to resubmit RELATION_JUMP. Submitted asynchronously, because this method
+        // runs in a transaction and the decision must not hold its connection.
+        if (oldState != null && !oldState.equals(newState)) {
             try {
                 spaceDecisionPort.onRelationJump(projectId, from, oldState, newState,
                         from + " 与 " + to + " 的关系从「" + oldState + "」变为「" + newState
@@ -430,25 +394,14 @@ public class RelationDynamicsService {
     }
 
     /**
-     * 群聊轮互动：一对角色双向增减好感。
-     *
-     * @param projectId 项目 ID
-     *
-     * @param refA 参与方 A ref
-     *
-     * @param refB 参与方 B ref
-     *
-     * @param delta 好感增量
-     *
-     * @param reason 变更原因
+     * One dialog round between two characters: both directions move by the same delta.
      */
     public void applyDialogPairDelta(Long projectId, String refA, String refB, int delta, String reason) {
         if (refA == null || refB == null || refA.equals(refB)) {
             return;
         }
-        // 先按镜像基线把两个方向的行都建好（0 增量），再统一叠加 delta。
-        // 否则第二次 updateRelation 会把「同一次互动」既算进镜像基线、又再加一次 delta
-        // （正向 1 → 反向先继承 1 再 +1 = 2），一次群聊轮被记成两次互动。
+        // Seed both directions before applying the delta; otherwise the second call inherits the
+        // first change as its baseline and one round is counted twice (1, then 1+1).
         seedDirection(projectId, refA, refB, reason);
         seedDirection(projectId, refB, refA, reason);
         updateRelation(projectId, refA, refB, delta, reason);
@@ -456,17 +409,9 @@ public class RelationDynamicsService {
     }
 
     /**
-     * 确保某方向的关系行存在（不加减好感）：缺行时以反向行为基线建行。
-     * <p>群聊双向互动的「先建两边、再加 delta」步骤；与 {@link #updateRelation} 的镜像基线
-     * 语义一致，但不会把本次 delta 重复计入基线。</p>
+     * Creates the row for one direction without changing numbers, inheriting from the mirror row.
      *
-     * @param projectId 项目 ID
-     *
-     * @param fromRef   来源 ref
-     *
-     * @param toRef     目标 ref
-     *
-     * @param reason    本次互动的起因（新行据此给出可读的初始关系类型）
+     * <p>Same baseline rule as {@link #updateRelation}, minus the delta of the current exchange.</p>
      */
     private void seedDirection(Long projectId, String fromRef, String toRef, String reason) {
         if (!relationsEnabled || projectId == null) {
@@ -487,11 +432,11 @@ public class RelationDynamicsService {
         }
         CharacterRelationView mirror = findRelation(projectId, toEp, fromEp);
         if (mirror == null) {
-            // 反向行也不存在：建一行空的基线（与原口径一致——不刷新互动时间，它此刻还没互动过）。
-            // 类型不能留空：留空会被端口回退成「未知关系」，而这条行正是「刚认识」的那一刻，
-            // 关系网与 NPC 上下文读到的应是可读起点（后续 AI 精修会覆盖成具体身份）。
+            // Neither direction exists yet: create an empty baseline. The type must not be blank -
+            // this is the "just met" moment, and the graph and NPC context read it as a real label.
             characterEdgePort.applyCurrentState(new CharacterEdgeDraft(projectId,
-                    fromEp.id(), toEp.id(), defaultTypeFor(reason), null, null, null, null, null));
+                    fromEp.id(), toEp.id(), defaultTypeFor(reason, contentLanguageOf(projectId)),
+                    null, null, null, null, null));
             return;
         }
         int baseAffinity = nz(mirror.affinity());
@@ -504,18 +449,8 @@ public class RelationDynamicsService {
     }
 
     /**
-     * 行动挂钩：把「行动目标名称」解析为项目内角色 ref（特殊/普通 NPC；幽灵不建模返回 null），
-     * 命中且非自身时应用单向好感增量（行动方 → 目标方）。
-     *
-     * @param projectId 项目 ID
-     *
-     * @param actorRef 行动方 ref
-     *
-     * @param targetName 决策 target 字段（角色名/地点名，仅角色名命中才建模）
-     *
-     * @param delta 按行动 type 映射的好感增量
-     *
-     * @param reason 变更原因
+     * Action hook: resolves the action target to a character and applies a one-way delta from the
+     * actor. A ghost target (a name that is nobody) is not modelled.
      */
     public void applyActionDelta(Long projectId, String actorRef, String targetName, int delta, String reason) {
         String targetRef = resolveTargetRef(projectId, targetName);
@@ -526,7 +461,7 @@ public class RelationDynamicsService {
     }
 
     /**
-     * 把行动目标名称解析为项目内角色 ref（特殊/普通 NPC 名称匹配；不命中返回 null）。
+     * Resolves an action target name to a project character ref, null when nothing matches.
      */
     public String resolveTargetRef(Long projectId, String targetName) {
         Endpoint ep = resolveEndpoint(projectId, targetName);
@@ -534,21 +469,10 @@ public class RelationDynamicsService {
     }
 
     /**
-     * 关系状态机（静态纯逻辑，可单测）：affinity+trust 双维度定状态。
-     * <p>映射：</p>
-     * <ul>
-     * <li>hostile 敌对（affinity ≤ -60）；</li>
-     * <li>stranger 陌生（affinity &lt; 15）；</li>
-     * <li>acquaintance 相识（15 ≤ affinity ≤ 45，或高好感但信任不足）；</li>
-     * <li>friend 朋友（affinity &gt; 45 且 trust ≥ 40）；</li>
-     * <li>intimate 亲密（affinity &gt; 70 且 trust ≥ 60）。</li>
-     * </ul>
+     * Relation state machine: affinity and trust together decide the label.
      *
-     * @param affinity 好感（-100~100）
-     *
-     * @param trust 信任（0~100）
-     *
-     * @return 关系状态键
+     * <p>hostile at or below -60, rival to -30, stranger below 15, acquaintance up to 45 (or high
+     * affinity without the trust), friend above 45 with trust 40, intimate above 70 with trust 60.</p>
      */
     public static String stateOf(int affinity, int trust) {
         if (affinity <= HOSTILE_MAX) {
@@ -570,55 +494,61 @@ public class RelationDynamicsService {
     }
 
     /**
-     * 新关系的起点类型（AI 精修前的可读占位）。
+     * Starting type of a new relation, before AI refinement names the real relationship.
      *
-     * <p><b>为什么不能留空</b>：{@code 未知关系} 会让关系网、记忆摘要与 NPC 上下文里出现
-     * 「他和某人是未知关系」——读的人分不清是数据缺失还是关系本身如此。相遇/闲谈产生的关系，
-     * 起点是「相识」，途中擦肩是「点头之交」；真正的亲属/师徒/雇佣身份由后续 AI 精修改写。</p>
-     *
-     * @param reason 本次变化的原因（对话/行动/事件摘要，可空）
-     *
-     * @return 关系类型（恒非空）
+     * <p>Never blank: "unknown relation" reads like missing data rather than a relationship, and
+     * this row is exactly the moment two people just met.</p>
      */
     static String defaultTypeFor(String reason) {
-        String r = reason == null ? "" : reason;
-        if (r.contains("途中") || r.contains("偶遇") || r.contains("擦肩") || r.contains("相遇")) {
-            return "点头之交";
-        }
-        return "相识";
+        return defaultTypeFor(reason, com.holzyn.actor.shared.view.ContentLanguage.ZH_CN);
     }
 
     /**
-     * 关系状态中文标签（展示用；未知回退「未知」）。
-     * <p><b>：映射表已搬进 {@code shared.util.RelationStates}</b>——npc 的关系拓扑也要这份文案，
-     * 而一份七行 switch 不该撑起一条模块边。这里保留方法签名（调用点零改动），实现委托给共有词汇。</p>
+     * Same starting type in the world's own language.
+     *
+     * <p>The column holds display text (see {@code RelationLabels}), so a Chinese default in an
+     * English world shows up in the relation panel and in every prompt that quotes the tie.</p>
+     */
+    static String defaultTypeFor(String reason, com.holzyn.actor.shared.view.ContentLanguage language) {
+        String r = reason == null ? "" : reason;
+        if (r.contains("途中") || r.contains("偶遇") || r.contains("擦肩") || r.contains("相遇")) {
+            return com.holzyn.actor.shared.i18n.LocalizedText.of(
+                    language, "点头之交", "a nodding acquaintance");
+        }
+        return com.holzyn.actor.shared.i18n.LocalizedText.of(language, "相识", "acquaintance");
+    }
+
+    /**
+     * Chinese label of a relation state, delegated to {@code shared.util.RelationStates} so the
+     * graph, the memory summary and the NPC context read the same vocabulary.
      */
     public static String stateLabel(String state) {
         return com.holzyn.actor.shared.util.RelationStates.label(state);
     }
 
-    // ==================== 私有辅助 ====================
+    // ==================== Helpers ====================
 
-    /** 端点解析（名称优先正式 ref，修）；：npc:{id} 不再编码类型，此处按意图 A 处理（单表仓库） */
+    /** Resolves a name or ref to an endpoint; a name that matches nobody is a ghost and returns null. */
     private Endpoint resolveEndpoint(Long projectId, String refOrName) {
         String raw = trimRef(refOrName);
         if (raw == null) {
             return null;
         }
-        // ：npc:{id} 不再编码类型，此处按意图 A 处理（能否解析成 actor_profile 行）
+        // npc:{id} no longer encodes a type: an id resolves when actor_profile has the row.
         Long id = NpcRefs.idOf(raw);
         if (id != null) {
             CharacterProfileView profile = characterQueryPort.profileOf(id);
-            // 已软删除角色不再参与动态关系：否则关系行/关系事件会把"不存在的人"继续带回世界。
+            // Soft-deleted characters leave dynamic relations, or rows and events keep a person who
+            // no longer exists in the world.
             if (profile != null && profile.deleted()) {
                 return null;
             }
-            // 与原口径一致：引用合法但库里查不到时仍返回端点（名称为空）——历史数据里存在
-            // 「关系行指向一个已被彻底删除的角色」的老行，这里保持宽容，不在入口处替它判死。
+            // Lenient like the old code: a valid ref whose profile row is gone still yields an
+            // endpoint, because legacy data has relation rows pointing at characters deleted outright.
             return new Endpoint(NpcRefs.of(id), id, profile == null ? null : profile.name());
         }
-        // 纯名称：按项目内角色名匹配（去空格 + 忽略大小写，与原 RelationRefs 口径一致）。
-        // 未命中即「幽灵端点」——名字不是任何真实角色，不参与动态关系建模，直接返回 null。
+        // Plain name: match against project characters (trimmed, case-insensitive). A miss is a
+        // ghost endpoint - not a real person, so it takes part in no relations.
         if (projectId == null) {
             return null;
         }
@@ -631,27 +561,17 @@ public class RelationDynamicsService {
         return null;
     }
 
-    /** 查找项目内匹配 from→to 方向的当前关系行（由 npc 侧的 {@code CharacterQueryPort} 统一匹配口径） */
+    /** Current row in the from-to direction, matched through the character query port. */
     private CharacterRelationView findRelation(Long projectId, Endpoint from, Endpoint to) {
         return characterQueryPort.relationBetween(projectId, from.id(), from.ref(), to.id(), to.ref());
     }
 
     /**
-     * 发布「关系被人工改动」事件（kind=relation，源=manual）。
+     * Publishes a manual relation change so the topology workbench can refresh live.
      *
-     * <p><b>为什么补这一条</b>：关系拓扑工作台的实时刷新订阅的是世界事件流
-     * （{@code /api/worlds/{id}/world-events/stream}，按 {@code kind=relation} 过滤），
-     * 而此前只有 AI 互动引起的动态变化会发事件——手动新增/编辑/删除关系时，
-     * 另一个标签页（或另一位协作者）的画布不会更新，"实时"看起来是坏的。
-     * 这里把手动路径也接上同一条总线：<b>纯新增</b>，不改任何既有字段语义，
-     * 且下游 {@code LearningRelationEventSubscriber}／{@code CognitiveAttentionService} 本就
-     * 显式跳过 kind=relation，不会产生自触发回路。</p>
-     *
-     * @param projectId 项目 ID
-     *
-     * @param rel 关系行快照（删除路径要传「删之前」的那一份——删完再按 id 查已经没有了）
-     *
-     * @param action 动作：create / update / delete
+     * <p>The canvas subscribes to the world event stream and previously only saw AI-driven
+     * changes, so an edit in one tab left another tab stale. Downstream subscribers already skip
+     * kind=relation, so this cannot trigger the learning loop back on itself.</p>
      */
     public void publishManualRelationEvent(Long projectId, CharacterRelationView rel, String action) {
         if (rel == null) {
@@ -702,44 +622,62 @@ public class RelationDynamicsService {
     }
 
     /**
-     * 关系变化的「对外叙述」入口：决定这一笔是立刻讲出来，还是并入同一对的合并窗口。
+     * Decides whether one shift is told now, merged, or dropped.
      *
-     * <p><b>三条放行条件</b>（任一命中即落一条事件）：</p>
-     * <ol>
-     * <li><b>跨档</b>：关系状态码变了（陌生→相识→朋友→亲密，或反向）——这是角色自己会记住的转折；</li>
-     * <li><b>要事</b>：重要度 ≥ {@link #MILESTONE_IMPORTANCE}（冲突/失信/重大冲击），不能被日常淹没；</li>
-     * <li><b>攒够了</b>：同一对累计好感或信任变化达到 {@code event-min-delta}。</li>
-     * </ol>
+     * <p>A shift speaks when it crosses a tier, is important (conflict, broken trust), or the
+     * pending window reached {@code event-min-delta}. A turning point may speak outside the daily
+     * allowance but only once per game hour; ordinary creep gets one line per pair per day, keyed
+     * by the pair because both directions describe the same change.</p>
      *
-     * <p>其余小幅往来只更新数值、不进时间线；合并在下一次跨档/要事/攒够时一并冲掉，
-     * 所以「冲掉」时叙述的是「从哪儿到哪儿」，而不是最后一次的 ±1。</p>
-     *
-     * <p><b>为什么缓冲放在本服务而不是事件总线</b>：合并键是「关系行」，只有关系写入口知道
-     * 这一笔属于哪一对；放在总线侧就得让总线反推业务键，那等于把领域语义塞进基础设施。</p>
+     * <p>The buffer lives here rather than in the event bus: the merge key is the relationship, and
+     * only this write entry point knows which pair a shift belongs to.</p>
      */
     private void recordRelationShift(Long projectId, Long relationId, Endpoint from, Endpoint to,
                                      String oldState, int oldAffinity, int oldTrust,
                                      int newAffinity, int newTrust, String newState,
                                      int affinityDelta, int trustDelta, String reason, int importance) {
         if (projectId == null || relationId == null) {
-            return; // 无关系行=没有可合并的键（幽灵端点/建行失败），不发事件
+            return; // no row means no merge key (ghost endpoint, or the row was never created)
         }
         PendingRelationShift fresh = new PendingRelationShift(relationId, from, to, oldState,
                 oldAffinity, oldTrust, newAffinity, newTrust, newState,
                 affinityDelta, trustDelta, importance, 1, reason);
         boolean milestone = oldState == null || !oldState.equals(newState)
                 || importance >= MILESTONE_IMPORTANCE;
+        long gameSecond = currentGameSecond(projectId);
+        long hour = gameSecond < 0 ? -1L : gameSecond / 3600L;
+        long day = gameSecond < 0 ? -1L : gameSecond / 86400L;
+        String pairKey = projectId + ":" + Math.min(from.id(), to.id()) + "-" + Math.max(from.id(), to.id());
+        String bufferKey = projectId + ":" + relationId;
         java.util.concurrent.atomic.AtomicReference<PendingRelationShift> flushed =
                 new java.util.concurrent.atomic.AtomicReference<>();
-        // compute 保证「同一键」的读改写原子性；published 在锁外发布，避免事件总线 IO 占住桶锁
-        pendingRelationShifts.compute(projectId + ":" + relationId, (key, prev) -> {
+        // compute keeps the read-modify-write atomic per key; publishing happens outside the lock
+        // so event bus IO never holds the bucket lock
+        pendingRelationShifts.compute(bufferKey, (key, prev) -> {
             PendingRelationShift merged = prev == null ? fresh : prev.mergedWith(fresh);
-            if (milestone || Math.abs(merged.affinityDelta()) >= eventMinDelta
-                    || Math.abs(merged.trustDelta()) >= eventMinDelta) {
-                flushed.set(merged);
+            boolean worthTelling = milestone || Math.abs(merged.affinityDelta()) >= eventMinDelta
+                    || Math.abs(merged.trustDelta()) >= eventMinDelta;
+            if (!worthTelling) {
+                return merged;
+            }
+            // A turning point may speak outside the daily allowance but only once per game hour;
+            // ordinary creep gets one line per pair per day.
+            boolean mayTell = milestone
+                    ? mayNarrate(lastNarratedHour, pairKey, hour)
+                    : mayNarrate(lastNarratedDay, pairKey, day);
+            if (!mayTell) {
+                // Drop the fragment rather than carry it over: the pair already spoke in this
+                // window, so the next line would report a span that was told once already.
                 return null;
             }
-            return merged;
+            if (hour >= 0) {
+                lastNarratedHour.put(pairKey, hour);
+            }
+            if (day >= 0) {
+                lastNarratedDay.put(pairKey, day);
+            }
+            flushed.set(merged);
+            return null;
         });
         PendingRelationShift out = flushed.get();
         if (out != null) {
@@ -748,17 +686,55 @@ public class RelationDynamicsService {
     }
 
     /**
-     * 合并中的关系变化：首次之前与最近之后的数值 + 期间累计增量 + 往来次数 + 最近起因。
+     * Whether this pair may speak at {@code tick}; the caller records the tick once it does.
      *
-     * <p>{@code affinityDelta} 是<b>累计</b>增量（不是最后一次那一笔），所以叙述读起来是
-     * 「从 60 到 74（累计 +14，6 次往来）」——这正是时间线该有的一句话。</p>
+     * <p>A negative tick means no clock, and then nothing is gated - that is the behaviour single
+     * tests and clock-less worlds rely on.</p>
+     */
+    private boolean mayNarrate(Map<String, Long> gate, String key, long tick) {
+        if (tick < 0L) {
+            return true;
+        }
+        Long last = gate.get(key);
+        return last == null || last.longValue() != tick;
+    }
+
+    /**
+     * World output language, defaulting to Chinese when the port is absent or the read fails.
+     */
+    private com.holzyn.actor.shared.view.ContentLanguage contentLanguageOf(Long projectId) {
+        if (worldSettingPort == null || projectId == null) {
+            return com.holzyn.actor.shared.view.ContentLanguage.DEFAULT;
+        }
+        try {
+            return worldSettingPort.contentLanguage(projectId);
+        } catch (RuntimeException e) {
+            return com.holzyn.actor.shared.view.ContentLanguage.DEFAULT;
+        }
+    }
+
+    /** Current game second, -1 when no clock is wired or the clock cannot answer. */
+    private long currentGameSecond(Long projectId) {
+        if (simClock == null || projectId == null) {
+            return -1L;
+        }
+        try {
+            return simClock.gameSecond(projectId);
+        } catch (Exception e) {
+            return -1L;
+        }
+    }
+
+    /**
+     * Pending change: values before the window and after the latest shift, the accumulated delta,
+     * how many exchanges it covers, and the latest reason.
      */
     private record PendingRelationShift(long relationId, Endpoint from, Endpoint to, String oldState,
                                         int oldAffinity, int oldTrust, int newAffinity, int newTrust,
                                         String newState, int affinityDelta, int trustDelta,
                                         int importance, int count, String reason) {
 
-        /** 并入后一笔：起点保持最早、终点取最新、增量相乘累加、次数加一。 */
+        /** Merges the next shift: earliest start, latest end, summed deltas, one more exchange. */
         PendingRelationShift mergedWith(PendingRelationShift next) {
             return new PendingRelationShift(relationId, from, to, oldState,
                     oldAffinity, oldTrust, next.newAffinity, next.newTrust, next.newState,
@@ -766,7 +742,7 @@ public class RelationDynamicsService {
                     Math.max(importance, next.importance), count + 1, next.reason);
         }
 
-        /** 事件标题：按「这一笔是什么性质的转折」写成一句人话。 */
+        /** Title: one sentence about the kind of turn this shift is. */
         String title() {
             String a = displayName(from);
             String b = displayName(to);
@@ -785,7 +761,7 @@ public class RelationDynamicsService {
             return affinityDelta > 0 ? a + " 与 " + b + " 往来渐密" : a + " 与 " + b + " 越发信得过彼此";
         }
 
-        /** 事件正文：数值从哪儿到哪儿 + 累计幅度 + 往来次数 + 最近起因。 */
+        /** Body: numbers from where to where, accumulated magnitude, exchanges, latest reason. */
         String content() {
             StringBuilder sb = new StringBuilder();
             if (oldState != null && !oldState.equals(newState)) {
@@ -807,12 +783,9 @@ public class RelationDynamicsService {
     }
 
     /**
-     * 发布关系变迁事件（kind=relation，源=learning；source_key 唯一防幂等折叠）。
-     *
-     * <p><b>为什么把写入后的数值当参数传进来</b>：关系行现在由 npc 侧端口写入，返回的是主键；
-     * 本方法要写事件正文（好感/信任/状态的「变后值」），这些值正是调用方刚算出来的。
-     * 再按 id 回读一次既是多余的往返，也会把「事件正文」与「库里的当前值」绑成两件事
-     * （并发下可能读到别人刚写的值）。</p>
+     * Publishes the shift as a world event. The new values are passed in because the caller just
+     * computed them; reading the row back would be a second round trip and could pick up someone
+     * else's concurrent write.
      */
     private void publishRelationEvent(Long projectId, PendingRelationShift shift) {
         try {
@@ -824,7 +797,7 @@ public class RelationDynamicsService {
                 refs.add(shift.to().ref());
             }
             if (refs.isEmpty()) {
-                return; // 两端均为幽灵（无正式角色），不发布参与事件
+                return; // both ends are ghosts (no real character), so there is nobody to tell about
             }
             Map<String, Object> payload = new LinkedHashMap<>();
             payload.put("relationId", shift.relationId());
@@ -839,8 +812,8 @@ public class RelationDynamicsService {
             payload.put("fromState", shift.oldState());
             payload.put("count", shift.count());
             payload.put("reason", shift.reason() == null ? "" : shift.reason());
-            // 重要度随触发源分化（P0-2）：此前恒为 3 → kind=relation 事件 importance 方差为零，
-            // 记忆沉淀与叙事熵统计都拿不到「哪次关系变化才要紧」的信号。
+            // Importance varies by source; a constant 3 gave memory and entropy statistics no
+            // signal about which change actually mattered.
             payload.put("importance", shift.importance());
             worldEventBus.publish(currentUserProvider.currentUserId(), projectId, EventSpec.builder()
                     .kind("relation")
@@ -858,12 +831,12 @@ public class RelationDynamicsService {
         }
     }
 
-    /** 端点显示名（名称快照优先，null 回退「未知」） */
+    /** Display name of an endpoint, falling back to the "unknown" label. */
     private static String displayName(Endpoint e) {
         return e.name() == null || e.name().isBlank() ? "未知" : e.name();
     }
 
-    /** 引用去空白（null/空白返回 null） */
+    /** Trimmed ref, null for blank input. */
     private static String trimRef(String s) {
         if (s == null || s.isBlank()) {
             return null;
@@ -871,17 +844,17 @@ public class RelationDynamicsService {
         return s.trim();
     }
 
-    /** 数值钳制到 [min, max] */
+    /** Clamps to [min, max]. */
     private static int clamp(int v, int min, int max) {
         return Math.max(min, Math.min(max, v));
     }
 
-    /** 可空数值取非空（{@code null} → 0；关系行的两列在存量数据里确实可能是空） */
+    /** Nullable number as int; legacy rows really do carry null in both columns. */
     private static int nz(Integer v) {
         return v == null ? 0 : v;
     }
 
-    /** payload → JSON（失败返回空对象串，不阻断） */
+    /** Payload as JSON; an empty object on failure, so publishing never breaks on serialisation. */
     private static String toJson(Map<String, Object> payload) {
         try {
             return MAPPER.writeValueAsString(payload);
@@ -891,10 +864,10 @@ public class RelationDynamicsService {
     }
 
     /**
-     * 端点轻量封装（本服务内部用）。
+     * Endpoint of one side of a relation.
      *
-     * <p><b>为什么 id 是原始类型</b>：解析阶段就已经把「幽灵端点」（名称不是任何真实角色）
-     * 判掉并返回 {@code null}，所以能走到这里的端点一定有 id——用原始类型把这条不变量写进类型里。</p>
+     * <p>The id is primitive on purpose: ghosts are rejected during resolution and return null, so
+     * everything that reaches this record does have one.</p>
      */
     private record Endpoint(String ref, long id, String name) {
     }

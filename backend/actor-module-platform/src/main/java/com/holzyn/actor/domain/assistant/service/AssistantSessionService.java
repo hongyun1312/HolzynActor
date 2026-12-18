@@ -133,7 +133,7 @@ public class AssistantSessionService {
         sessionRepository.save(s);
     }
 
-    // ==================== M4：干预确认粒度 / 放行记录 ====================
+    // ====================：干预确认粒度 / 放行记录 ====================
 
     /**
      * 会话干预确认粒度（归一化：strict/standard/trust，非法回退 standard）。

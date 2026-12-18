@@ -27,6 +27,7 @@
  */
 
 import { nodeSizeOf } from './relationPalette.js'
+import { CANVAS_FONT } from '../../../../shared/canvasFont.js'
 
 /**
  * 世界坐标 → 舞台内像素坐标。
@@ -136,7 +137,7 @@ export function createTopologyLayout({ props, stageRef, getGraph }) {
       if (e.source === id) ego.add(e.target)
       else if (e.target === id) ego.add(e.source)
     }
-    return extentOf(props.nodes.filter(n => ego.has(n.id))) || extentOf(props.nodes.filter(n => n.id === id))
+    return extentOf(props.nodes.filter((n) => ego.has(n.id))) || extentOf(props.nodes.filter((n) => n.id === id))
   }
 
   /**
@@ -341,7 +342,7 @@ export function createTopologyLayout({ props, stageRef, getGraph }) {
    * @returns {Array} 插件配置数组
    */
   function hullPlugins(hulls) {
-    return hulls.map(h => ({
+    return hulls.map((h) => ({
       type: 'hull',
       key: `hull-${h.id}`,
       members: h.members,
@@ -361,7 +362,7 @@ export function createTopologyLayout({ props, stageRef, getGraph }) {
       labelCloseToPath: false,
       labelAutoRotate: false,
       labelFill: props.theme.hullLabelFill,
-      labelFontSize: 11,
+      labelFontSize: CANVAS_FONT.caption,
       labelFontWeight: 600,
       labelBackground: true,
       labelBackgroundFill: props.theme.hullLabelBg,
@@ -373,8 +374,20 @@ export function createTopologyLayout({ props, stageRef, getGraph }) {
   }
 
   return {
-    safeArea, contentExtent, egoExtent, fitExtent, fitView, fitAll,
-    recenterExtent, recenterToSafeArea, fitViewIfOverflow,
-    zoomTo, zoomBy, getZoom, focusNode, syncSize, hullPlugins
+    safeArea,
+    contentExtent,
+    egoExtent,
+    fitExtent,
+    fitView,
+    fitAll,
+    recenterExtent,
+    recenterToSafeArea,
+    fitViewIfOverflow,
+    zoomTo,
+    zoomBy,
+    getZoom,
+    focusNode,
+    syncSize,
+    hullPlugins
   }
 }

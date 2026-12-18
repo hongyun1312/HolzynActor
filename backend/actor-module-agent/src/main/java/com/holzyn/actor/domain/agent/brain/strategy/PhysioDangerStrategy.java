@@ -20,8 +20,8 @@ package com.holzyn.actor.domain.agent.brain.strategy;
 
 import com.holzyn.actor.domain.agent.thinking.PhysioDangerDecisions;
 import com.holzyn.actor.domain.agent.context.AgentCallContext;
-import com.holzyn.actor.shared.port.CrowdDrivePort;
-import com.holzyn.actor.shared.port.PhysioPort;
+import com.holzyn.actor.shared.port.character.CrowdDrivePort;
+import com.holzyn.actor.shared.port.character.PhysioPort;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Lazy;
@@ -44,15 +44,14 @@ import java.util.Optional;
 public class PhysioDangerStrategy implements BrainStrategy {
 
     /**
-     * 生理危险判定端口（特殊链危险强制；@Lazy 破环：端口实现→状态服务→Router→本策略
-     * 构成 Bean 环，启动实测抓修；运行时经代理取真实 Bean，null=未装配跳过）
+     * 生理危险判定端口（特殊链危险强制；@Lazy 破环：端口实现→状态服务→Router→本策略 构成 Bean 环，启动实测抓修；运行时经代理取真实 Bean）。
      */
-    @Autowired(required = false)
+    @Autowired
     @org.springframework.context.annotation.Lazy
     private PhysioPort physioPort;
 
     /** 人群驱动端口（普通链危险强制；@Lazy 破 端口实现→agent→本策略 环） */
-    @Autowired(required = false)
+    @Autowired
     @Lazy
     private CrowdDrivePort crowdDrivePort;
 
@@ -75,9 +74,6 @@ public class PhysioDangerStrategy implements BrainStrategy {
     public Optional<Map<String, Object>> decide(DecisionContext ctx) {
         try {
             if (NpcKind.COMMON == ctx.kind()) {
-                if (crowdDrivePort == null) {
-                    return Optional.empty();
-                }
                 var drive = crowdDrivePort.dangerDrive(ctx.projectId(), ctx.character().characterId(),
                         ctx.gameSecond());
                 if (drive == null) {
@@ -85,10 +81,7 @@ public class PhysioDangerStrategy implements BrainStrategy {
                 }
                 return Optional.of(CrowdActionCodec.toMap(drive));
             }
-            if (physioPort == null) {
-                return Optional.empty();
-            }
-            //：npc 给危险候选（SpaceCandidateView），决策 Map 由决策层统一翻译
+            // npc 给危险候选（SpaceCandidateView），决策 Map 由决策层统一翻译
             Map<String, Object> decision = PhysioDangerDecisions.of(
                     physioPort.dangerCandidates(ctx.projectId(), ctx.character().characterId()),
                     ctx.character().currentActivity());

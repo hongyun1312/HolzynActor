@@ -19,8 +19,8 @@
 package com.holzyn.actor.domain.world.engine;
 
 import com.holzyn.actor.domain.world.engine.entity.ActorWorldEngineTickStat;
-import com.holzyn.actor.shared.dto.WorldEngineTickStatView;
-import com.holzyn.actor.shared.port.WorldEngineTickStatPort;
+import com.holzyn.actor.shared.dto.world.WorldEngineTickStatView;
+import com.holzyn.actor.shared.port.world.WorldEngineTickStatPort;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
@@ -28,7 +28,12 @@ import org.springframework.stereotype.Service;
 import java.util.List;
 
 /**
- * 世界引擎 tick 统计服务（P2b；{@code actor_world_engine_tick_stat} 在 world 内的唯一写入口）。
+ * Tick statistics service: the only writer of {@code ops.world_engine_tick_stat} inside world.
+ *
+ * <p>A tick is recorded twice for the same window by design. The close of the window writes the
+ * budget it spent (known only then), and the following ticks rewrite its decision counters because
+ * those decisions can reach the ledger minutes later. The budget columns are never rewritten - they
+ * are a property of the tick that closed the window, not of the decisions that landed afterwards.</p>
  */
 @Service
 @RequiredArgsConstructor
@@ -36,14 +41,21 @@ public class WorldEngineTickStatService implements WorldEngineTickStatPort {
 
     private final ActorWorldEngineTickStatRepository tickStatRepository;
 
+    /**
+     * Records one window, updating the decision counters when the window already exists.
+     */
     @Override
     public void record(long projectId, long gameSecond, int budgetTotal, int budgetUsed,
                        int exhaustedDecisions, int aiDecisions, int fallbackDecisions, int missingDecisions) {
-        ActorWorldEngineTickStat stat = new ActorWorldEngineTickStat();
-        stat.setProjectId(projectId);
-        stat.setGameSecond(gameSecond);
-        stat.setBudgetTotal(budgetTotal);
-        stat.setBudgetUsed(budgetUsed);
+        ActorWorldEngineTickStat stat = tickStatRepository
+                .findTopByProjectIdAndGameSecondOrderByIdDesc(projectId, gameSecond).orElse(null);
+        if (stat == null) {
+            stat = new ActorWorldEngineTickStat();
+            stat.setProjectId(projectId);
+            stat.setGameSecond(gameSecond);
+            stat.setBudgetTotal(budgetTotal);
+            stat.setBudgetUsed(budgetUsed);
+        }
         stat.setExhaustedDecisions(exhaustedDecisions);
         stat.setAiDecisions(aiDecisions);
         stat.setFallbackDecisions(fallbackDecisions);

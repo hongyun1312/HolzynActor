@@ -20,7 +20,7 @@ package com.holzyn.actor.domain.agent.runtime;
 
 import com.holzyn.actor.domain.agent.runtime.entity.ActorForesightRecord;
 import com.holzyn.actor.domain.agent.runtime.repository.ActorForesightRecordRepository;
-import com.holzyn.actor.shared.port.WorldClockReadPort;
+import com.holzyn.actor.shared.port.world.WorldClockReadPort;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -32,20 +32,12 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 决策与协调 轻量前瞻推演服务（，domain/agent/runtime）。
- * <p>职责：<ul>
- * <li><b>触发判定（确定性）</b>：{@link #shouldTrigger}——刺激事件重要度 ≥ 阈值 ∪ 角色
- * 紧急度 ≥ 阈值 ∪ 刺激文本命中场景关键词（资源获取/人际关系变动/位置变更，
- * <li><b>前瞻段组装</b>：{@link #buildSection}——【前瞻推演】段（先输出 2~3 个候选行动及
- * 短期后果 candidates[]，再在 action 选最终行动）+ 宏观快照摘要注入（：注入
- * 粮价/库存/民怨/议题/势力，宏观 ~ 已交付）；</li>
- * <li><b>会话记录</b>：{@link #open}/{@link #recordIfOpen}/{@link #close}——ThreadLocal
- * 前瞻会话（同一次 STIMULUS 即时决策线程内开→记→关），决策产出后由 DecisionService
- * 调 {@link #recordIfOpen} 落 {@code actor_foresight_record}（AI 未输出候选 → success=false）；</li>
- * <li><b>调试预览</b>：{@link #preview}——不开启会话的触发+段落预览（调试前端/冒烟用）。</li>
- * </ul></p>
- * <p>设计约束：同调用插段 ——前瞻段直接拼入决策情境，零新增 AI 调用；
- * AI 失败/未输出候选 → 原决策照常执行（失败回退无前瞻原文），仅记录 success=false 可观测。</p>
+ * Lightweight foresight pass inside the decision flow.
+ *
+ * Trigger check, section assembly, ThreadLocal session bookkeeping and a
+ * session-free preview. The section is spliced into the decision context on the
+ * same AI call, so foresight adds no extra request; when the model fails or emits
+ * no candidates the decision proceeds unchanged and only success=false is recorded.
  */
 @Slf4j
 @Service
@@ -57,18 +49,22 @@ public class ForesightService {
     /** 刺激文本摘录上限（记录用） */
     private static final int EXCERPT_MAX = 500;
 
-    /** 前瞻段提示文本前缀（DecisionService 据此识别「本轮是否开启前瞻」——当前由会话承载，保留用于日志） */
-    public static final String SECTION_HEADER = "—— 前瞻推演（本轮要求） ——";
+    /** Section prefix; kept for logs only, the session flag carries the real "foresight on" signal. */
+    public static final String SECTION_HEADER = "— Foresight (this turn) —";
 
     private final ActorForesightRecordRepository repository;
     private final ObjectMapper objectMapper;
 
-    /** 世界感知端口（宏观快照摘要 + 世界走向段；null=未装配跳过这两段，前瞻主体不受影响） */
-    @Autowired(required = false)
-    private com.holzyn.actor.shared.port.WorldPerceptionPort worldPerceptionPort;
+    /**
+     * 世界感知端口（宏观快照摘要 + 世界走向段）。
+     */
+    @Autowired
+    private com.holzyn.actor.shared.port.world.WorldPerceptionPort worldPerceptionPort;
 
-    /** 世界时钟（当前游戏秒回退；null=纯数据单测/未装配） */
-    @Autowired(required = false)
+    /**
+     * 世界时钟（当前游戏秒回退）。
+     */
+    @Autowired
     private WorldClockReadPort worldClockService;
 
     /** 实时决策配置（读取 foresight.* 段；构造器注入，测试可传 mock/直接构造） */
@@ -178,32 +174,26 @@ public class ForesightService {
     // ==================== 前瞻段组装（含宏观输入注入） ====================
 
     /**
-     * 组装【前瞻推演】段（拼入决策情境文本，同调用插段——零新增 AI 调用）：
-     * 要求 AI 先设想 ≤max-candidates 个候选行动及短期后果（candidates[]），再在 action
-     * 字段输出最终选择；宏观快照摘要（粮价/库存/民怨/议题/势力）注入供后果推演参照；
-     * 潜在世界预测注入（P1 ③-2）追加【未来一天世界走向】（程序化趋势+AI 预测段）。
-     *
-     * @param projectId 项目 ID
-     *
-     * @param npcRef 触发角色引用（special:{id}；宏观段/日志用）
-     *
-     * @param gameSecond 当前游戏秒（可空）
-     *
-     * @return 前瞻段文本（恒非空；宏观注入失败自动省略宏观段）
+     * Build the foresight section spliced into the decision context: first imagine
+     * up to max-candidates actions with their near-term consequences (candidates[]),
+     * then commit to one in action. The macro snapshot (prices, stock, unrest,
+     * issues, factions) is injected as reference for weighing consequences, and the
+     * world outlook section follows it when available.
      */
     public String buildSection(Long projectId, String npcRef, Long gameSecond) {
         RealtimeDecisionProperties.Foresight props = props();
         StringBuilder sb = new StringBuilder();
         sb.append(SECTION_HEADER).append("\n");
-        sb.append("请先设想 ").append(Math.max(1, props.getMaxCandidates()))
-                .append(" 个候选行动及其短期后果（输出到 candidates 数组，每项 {action, consequence}），")
-                .append("再从中选择最符合你性格与处境的行动输出到 action 字段。");
-        // 宏观输入注入
+        sb.append("First imagine ").append(Math.max(1, props.getMaxCandidates()))
+                .append(" candidate actions and their near-term consequences - output them to the ")
+                .append("candidates array as {action, consequence} - then pick the one that best fits ")
+                .append("your character and situation and output it to the action field.");
+        // Macro snapshot injection
         String macro = macroSummary(projectId);
         if (props.isMacroInjectEnabled() && macro != null && !macro.isBlank()) {
-            sb.append("\n【当下时局】").append(macro);
+            sb.append("\n【World now】").append(macro);
         }
-        // 潜在世界预测注入（P1 ③-2）：【未来一天世界走向】段（趋势+预测；未装配/无数据跳过）
+        // World outlook section (trend plus forecast); skipped when unavailable
         String outlook = worldOutlook(projectId);
         if (outlook != null && !outlook.isBlank()) {
             sb.append("\n").append(outlook);
@@ -215,7 +205,7 @@ public class ForesightService {
 
     /** 宏观快照摘要（失败/未初始化返回 null——省略宏观段零阻断）。 */
     private String macroSummary(Long projectId) {
-        if (worldPerceptionPort == null || projectId == null) {
+        if (projectId == null) {
             return null;
         }
         try {
@@ -227,9 +217,9 @@ public class ForesightService {
         }
     }
 
-    /** 潜在世界预测【未来一天世界走向】段（P1 ③-2；未装配/失败返回 null——省略零阻断）。 */
+    /** World outlook section; null means skip it entirely (missing port or failure). */
     private String worldOutlook(Long projectId) {
-        if (worldPerceptionPort == null || projectId == null) {
+        if (projectId == null) {
             return null;
         }
         try {
@@ -335,13 +325,13 @@ public class ForesightService {
         return out;
     }
 
-    /** 从前瞻段文本提取宏观摘要（【当下时局】之后的段落；未注入返回空）。 */
+    /** Extract the macro summary that follows the 【World now】 header; empty when absent. */
     private static String macroOf(String section) {
         if (section == null || section.isBlank()) {
             return "";
         }
-        int idx = section.indexOf("【当下时局】");
-        return idx < 0 ? "" : section.substring(idx + "【当下时局】".length());
+        int idx = section.indexOf("【World now】");
+        return idx < 0 ? "" : section.substring(idx + "【World now】".length());
     }
 
     // ==================== 调试预览（不开会话） ====================

@@ -126,7 +126,7 @@ public class DecisionGate {
     private DecisionCallClient decisionClient;
 
     /** 当前用户提供者（单用户 id=1；trace/用量归属） */
-    @Autowired(required = false)
+    @Autowired
     private IdentityPort currentUserProvider;
 
     /** 判定统计（调试页数据源；可空=不记） */
@@ -134,27 +134,13 @@ public class DecisionGate {
     private DecisionGateStats stats;
 
     /**
-     * 统一 AI 上下文注入端口（角色视角判定注入世界观简报 + 角色核心卡；null=未装配跳过注入）。
-     *
-     * <p><b> 改走契约</b>：原字段类型是 agent 构件的 {@code AiContextInjector}——
-     * 判定层持有一个 agent 的实现类，本身就是一条 {@code decision -> agent} 边（且搬完文件后
-     * 编译不过）。装配（段序、裁剪口径、紧凑开关）留在 agent 侧，判定层只交「项目 + 角色 + 题干」。</p>
-     *
-     * <p>2026-10-07 上下文注入根治：此前 决策模型 判定（space_trigger/relation_delta 等）的
-     * state 只含「npc:7 与 npc:6 的关系从 stranger 变为 acquaintance（好感 14→15）」这类
-     * 光秃秃的变化文本，无角色名/身份/世界观——AI 无法准确判断。现经本端口在判定入口
-     * 统一注入【世界观】+【我的身份与处境】（涉及该角色必注入），一处覆盖全部角色视角判定。</p>
-     *
-     * <p>2026-10-08 V2.0 规范化重构批 1：判定输入对齐《AI调用规范化结构_V2.0》段 1+2+3
-     * 骨架——{@code decisionInput} 把段 1（1A 稳定世界观/1B 系统指令/1C 角色核心卡）+
-     * 段 2（2D 当前世界动态/2H 本轮输入）+ 段 3（3I 行为护栏/3J 输出契约）全量拼接
-     * 为一个判定输入串（V2.0 §3.4）。</p>
+     * 统一 AI 上下文注入端口（角色视角判定注入世界观简报 + 角色核心卡）。
      */
-    @Autowired(required = false)
-    private com.holzyn.actor.shared.port.AgentContextPort aiContextInjector;
+    @Autowired
+    private com.holzyn.actor.shared.port.agent.AgentContextPort aiContextInjector;
 
     /**
-     * 确定性随机源（R4b-B2；P150）：采样模式的随机流唯一来源。
+ * 确定性随机源（P150）：采样模式的随机流唯一来源。
      *
      * <p><b>为什么用 setter 注入而不是 {@code @Autowired} 字段</b>：ArchUnit R03 禁止
      * {@code @Autowired} 字段注入，冻结库只减不增——本类已有 5 个字段注入，再加一个会记一条
@@ -166,7 +152,7 @@ public class DecisionGate {
     private com.holzyn.actor.shared.kernel.DeterministicRandom deterministicRandom;
 
     /**
-     * 世界时间（R4b-B2：判定种子的时间维度；可空=未装配时按 0 秒退化）。
+ * 世界时间（判定种子的时间维度；可空=未装配时按 0 秒退化）。
      *
      * <p>同一角色同一问题在同一游戏秒内重复判定会得到同一抽样——这正是「可回放」的口径：
      * 世界状态没变，判定结果就不该变。跨游戏秒（下一个 tick）种子自然变化。</p>
@@ -174,7 +160,7 @@ public class DecisionGate {
     private com.holzyn.actor.shared.kernel.SimClock simClock;
 
     /**
-     * 注入确定性随机源（R4b-B2）。
+ * 注入确定性随机源。
      *
      * @param deterministicRandom 容器随机源（可空=未装配）
      */
@@ -184,7 +170,7 @@ public class DecisionGate {
     }
 
     /**
-     * 注入世界时钟（R4b-B2：判定种子取当前游戏秒）。
+ * 注入世界时钟（判定种子取当前游戏秒）。
      *
      * @param simClock 世界时间契约（可空=未装配）
      */
@@ -194,7 +180,7 @@ public class DecisionGate {
     }
 
     /**
-     * 判定随机流（R4b-B2）：按 {@code (projectId, characterId, gameSecond, qid)} 派生——
+ * 判定随机流：按 {@code (projectId, characterId, gameSecond, qid)} 派生——
      * 同一次世界状态下的重复判定可复现，不同角色/问题/时刻互相独立。
      *
      * @param projectId 项目 ID（可空）
@@ -235,7 +221,14 @@ public class DecisionGate {
 
     // ==================== 开关 ====================
 
-    /** 三重门控：判定层总开关 && 场景开关 && 决策模型 client 可用。 */
+    /**
+     * 三重门控：判定层总开关（{@code gate.enabled}，默认 true 的总闸）&& 场景开关 &&
+     * 决策模型 client 可用（{@code isEnabled()} 内部已含「手工开关 或 模型配置里有决策模型」）。
+     *
+     * @param scene 场景码
+     *
+     * @return true=该场景可以发起判定
+     */
     public boolean isEnabled(String scene) {
         if (properties == null || !properties.isEnabled()) {
             return false;
@@ -427,7 +420,7 @@ public class DecisionGate {
         long t0 = System.currentTimeMillis();
         java.util.List<DecisionResponse> respList;
         try {
-            Long uid = currentUserProvider == null ? null : currentUserProvider.currentUserId();
+            Long uid = currentUserProvider.currentUserId();
             respList = decisionClient.evaluate(uid, projectId, null, scene,
                     new java.util.ArrayList<>(enrichBatch(projectId, states).values()));
         } catch (Exception e) {
@@ -561,7 +554,7 @@ public class DecisionGate {
         long t0 = System.currentTimeMillis();
         java.util.List<DecisionResponse> respList;
         try {
-            Long uid = currentUserProvider == null ? null : currentUserProvider.currentUserId();
+            Long uid = currentUserProvider.currentUserId();
             respList = decisionClient.evaluate(uid, projectId, null, scene,
                     new java.util.ArrayList<>(enrichBatch(projectId, states).values()));
         } catch (Exception e) {
@@ -601,7 +594,7 @@ public class DecisionGate {
 
     /**
      * 批量判定上下文注入：逐 state 按「键=角色引用（{@code npc:{id}}）」注入
-     * 【世界观】+【我的身份与处境】。
+     * 【World setting】+【Who you are】。
      * <p>批量场景的调用方约定键为角色引用（CognitiveAttentionService/AccidentJudge/
      * SocialWillingnessGate 等均以 npcRef 为键）；键无法解析为 npcRef 时原样返回
      * （防误注入无关上下文）。未装配/异常 → 原样（零阻断）。</p>
@@ -613,7 +606,7 @@ public class DecisionGate {
      * @return 富化后的 state 表（逐项，保持插入序）
      */
     private Map<String, DecisionState> enrichBatch(Long projectId, Map<String, DecisionState> states) {
-        if (aiContextInjector == null || states == null || states.isEmpty()) {
+        if (states == null || states.isEmpty()) {
             return states;
         }
         Map<String, DecisionState> out = new java.util.LinkedHashMap<>();
@@ -666,7 +659,7 @@ public class DecisionGate {
      *
      * @param latency 调用耗时
      *
-     * @param rng 随机流（R4b-B2；{@code null}=未装配随机源，采样退化 argmax）
+ * @param rng 随机流（{@code null}=未装配随机源，采样退化 argmax）
      *
      * @return 对应题型的结果 record
      */
@@ -718,12 +711,12 @@ public class DecisionGate {
      * <p>不在此集合的适配器（如用户接入的普通文本模型）一律走既有全量 Prompt 风格。</p>
      */
     private static final java.util.Set<String> SCORER_ADAPTER_IDS =
-            java.util.Set.of("nanojev", "strands-decider-2b", "laya");
+            java.util.Set.of("local-eval", "strands-decider-2b", "laya");
 
     /** 调用门面（fail-closed：任何失败返回 null）。 */
     private DecisionResponse call(Long projectId, Long characterId, String scene, DecisionState state) {
         try {
-            Long uid = currentUserProvider == null ? null : currentUserProvider.currentUserId();
+            Long uid = currentUserProvider.currentUserId();
             DecisionState enriched = enrichState(projectId, characterId, state);
             return decisionClient.evaluateOnce(uid, projectId, characterId, scene, List.of(enriched));
         } catch (Exception e) {
@@ -747,13 +740,13 @@ public class DecisionGate {
      * @return 富化后的 state（未装配/非文本/失败时原样返回）
      */
     private DecisionState enrichState(Long projectId, Long characterId, DecisionState state) {
-        if (aiContextInjector == null || state == null
+        if (state == null
                 || !(state.state() instanceof String text) || text.isBlank()) {
             return state;
         }
         try {
             String ref = characterId == null || characterId <= 0 ? null : "npc:" + characterId;
-            // 2026-11-04 实跑事故：本地打分模型走精简装配（世界一行+角色 3 行+情境+约束）；
+            // 实跑事故：本地打分模型走精简装配（世界一行+角色 3 行+情境+约束）；
             // 用户把决策模型换成普通文本模型时保持既有全量 Prompt 风格（形态跟随实际适配器）
             String enriched = compactPromptForActiveAdapter()
                     ? aiContextInjector.decisionInputCompact(projectId, ref, text)
@@ -772,22 +765,25 @@ public class DecisionGate {
      * 判定上下文是否按「精简」形态装配。
      *
      * <p><b>为什么按适配器而不是只看配置</b>：决策模型可被用户换成普通文本模型。本地打分模型
-     * （{@code nanojev-batch} 线协议，一次前向出概率）吃的是「情境 + 判据」的短输入；普通文本
+     * （{@code local-eval-batch} 线协议，一次前向出概率）吃的是「情境 + 判据」的短输入；普通文本
      * 模型需要完整的世界观/角色卡风格 Prompt。形态必须跟随<b>当前实际适配器</b>，否则把短输入
      * 丢给文本模型会直接掉判定质量。</p>
      *
-     * <p>判据：全局开关打开 ∧（线协议为 {@code nanojev-batch} 或适配器 ID 属本地打分模型）。
+     * <p>判据：全局开关打开 ∧（线协议为 {@code local-eval-batch} 或适配器 ID 属本地打分模型）。
      * 任何取不到状态的异常都回退 false（=既有全量风格，保守）。</p>
      *
      * @return true=精简装配
      */
     private boolean compactPromptForActiveAdapter() {
-        if (aiContextInjector == null || !aiContextInjector.decisionCompactEnabled() || decisionClient == null) {
+        if (!aiContextInjector.decisionCompactEnabled() || decisionClient == null) {
+            return false;
+        }
+        if (decisionClient.usesTextModel()) {
             return false;
         }
         try {
             String protocol = decisionClient.protocolId();
-            if (protocol != null && "nanojev-batch".equalsIgnoreCase(protocol.trim())) {
+            if (protocol != null && "local-eval-batch".equalsIgnoreCase(protocol.trim())) {
                 return true;
             }
             String adapter = decisionClient.adapterId();
@@ -800,6 +796,9 @@ public class DecisionGate {
 
     /** 升级判定（未启用升级/未标定阈值 → null=采纳）。返回升级原因文本。 */
     private String escalationReason(String scene, double top1Prob, double entropy) {
+        if (decisionClient != null && decisionClient.usesTextModel()) {
+            return null;
+        }
         DecisionGateProperties.Escalation esc = sceneConfig(scene).getEscalation();
         if (esc == null || !esc.isEnabled()) {
             return null;

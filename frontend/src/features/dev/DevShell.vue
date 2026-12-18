@@ -141,7 +141,7 @@ onMounted(() => { markStandaloneDev(window.history.length <= 1) })
   padding: 10px 16px;
   border: 1px solid color-mix(in srgb, var(--state-warn) 58%, var(--border-l2));
   border-left: 3px solid var(--state-warn);
-  border-radius: var(--radius-md, 10px);
+  border-radius: var(--radius-md);
   background:
     linear-gradient(var(--state-danger-bg), var(--state-danger-bg)),
     linear-gradient(var(--glass-overlay-bg, var(--bg-layer-1)), var(--glass-overlay-bg, var(--bg-layer-1))),
@@ -152,7 +152,7 @@ onMounted(() => { markStandaloneDev(window.history.length <= 1) })
   min-width: 0;
 }
 .dev-banner-icon {
-  font-size: 18px;
+  font-size: var(--fs-title);
   color: var(--state-warn);
   margin-top: 2px;
   flex-shrink: 0;
@@ -163,7 +163,7 @@ onMounted(() => { markStandaloneDev(window.history.length <= 1) })
   gap: 2px;
   min-width: 0;
   flex: 1;
-  font-size: var(--density-font-sm, 0.82rem);
+  font-size: var(--fs-body);
   line-height: 1.6;
   /* 正文用主文字色：次要色在半透明底上仍然偏灰，长句读着累 */
   color: var(--text-primary);
@@ -186,7 +186,7 @@ onMounted(() => { markStandaloneDev(window.history.length <= 1) })
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 0.78rem;
+  font-size: var(--fs-body-sm);
   color: var(--text-tertiary);
   cursor: pointer;
   user-select: none;

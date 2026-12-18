@@ -24,7 +24,7 @@ import com.holzyn.actor.shared.event.DomainEvent;
 import com.holzyn.actor.shared.kernel.DomainEventListener;
 import com.holzyn.actor.shared.kernel.EventJournal;
 import com.holzyn.actor.shared.kernel.JournalEntry;
-import com.holzyn.actor.shared.port.WorldGatePort;
+import com.holzyn.actor.shared.port.project.WorldGatePort;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;

@@ -21,27 +21,21 @@
     这正是「两套界面」的起点。
   -->
   <aside class="domain-sidebar dev-sidebar">
-    <SideNav
-      :pinned="items"
-      :active-key="activeKey"
-      @navigate="navigate"
-    >
+    <SideNav :pinned="items" :active-key="activeKey" @navigate="navigate">
       <template #foot>
         <div class="dev-side-foot">
           <div class="dev-side-world" :title="devContext.error || devContext.worldName || '当前未挂载世界'">
             <el-icon class="dev-side-world-icon"><HIcon name="Earth" /></el-icon>
             <span class="dev-side-world-name">
-              {{ devContext.loading ? '读取中…' : (devContext.worldName || '未挂载世界') }}
+              {{ devContext.loading ? '读取中…' : devContext.worldName || '未挂载世界' }}
             </span>
           </div>
           <div class="dev-side-meta">
-            <span>v{{ version }}</span>
+            <span>{{ updater.displayVersion }}</span>
             <span class="dev-side-dot">·</span>
             <span>{{ isDesktopShell() ? '独立窗口' : '浏览器' }}</span>
           </div>
-          <el-button link size="small" class="dev-side-lock" @click="onLock">
-            隐藏开发者入口
-          </el-button>
+          <el-button link size="small" class="dev-side-lock" @click="onLock"> 隐藏开发者入口 </el-button>
         </div>
       </template>
     </SideNav>
@@ -74,21 +68,20 @@ const { lock } = useDevMode()
 const updater = useUpdaterStore()
 
 /** 9 个域（一域一行，不折叠：全部可见才能形成「这是 9 个域」的空间记忆） */
-const items = computed(() => DEV_DOMAINS.map((d) => ({
-  key: d.key,
-  name: d.name,
-  icon: d.icon,
-  desc: d.desc
-})))
+const items = computed(() =>
+  DEV_DOMAINS.map((d) => ({
+    key: d.key,
+    name: d.name,
+    icon: d.icon,
+    desc: d.desc
+  }))
+)
 
 /** 当前域 key（按路径前缀匹配，NPC 详情等子路由也会落在「角色与状态」上） */
 const activeKey = computed(() => {
   const hit = DEV_DOMAINS.find((d) => route.path === d.path || route.path.startsWith(d.path + '/'))
   return hit?.key || ''
 })
-
-/** 版本号（与设置页「当前版本」同源：桌面壳 updater 状态；浏览器下退回固定值） */
-const version = computed(() => updater.currentVersion || '1.0.0')
 
 /** 点击域 → 跳该域入口页 */
 function navigate(item) {
@@ -137,7 +130,7 @@ onMounted(() => {
   margin: var(--shell-side-margin, 12px);
   background: var(--bg-nav);
   border: 1px solid var(--border-l1);
-  border-radius: var(--radius-lg, 16px);
+  border-radius: var(--radius-lg);
   box-shadow: var(--shadow-lv1);
   display: flex;
   flex-direction: column;
@@ -154,14 +147,35 @@ onMounted(() => {
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: var(--density-font-sm, 0.82rem);
+  font-size: var(--fs-body);
   color: var(--text-secondary);
   min-width: 0;
 }
-.dev-side-world-icon { font-size: 14px; flex-shrink: 0; color: var(--text-tertiary); }
-.dev-side-world-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.dev-side-meta { font-size: 0.72rem; color: var(--text-tertiary); }
-.dev-side-dot { margin: 0 4px; }
-.dev-side-lock { padding: 0; height: auto; font-size: 0.72rem; color: var(--text-tertiary); justify-content: flex-start; }
-.dev-side-lock:hover { color: var(--accent-text); }
+.dev-side-world-icon {
+  font-size: var(--fs-body);
+  flex-shrink: 0;
+  color: var(--text-tertiary);
+}
+.dev-side-world-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dev-side-meta {
+  font-size: var(--fs-meta);
+  color: var(--text-tertiary);
+}
+.dev-side-dot {
+  margin: 0 4px;
+}
+.dev-side-lock {
+  padding: 0;
+  height: auto;
+  font-size: var(--fs-meta);
+  color: var(--text-tertiary);
+  justify-content: flex-start;
+}
+.dev-side-lock:hover {
+  color: var(--accent-text);
+}
 </style>

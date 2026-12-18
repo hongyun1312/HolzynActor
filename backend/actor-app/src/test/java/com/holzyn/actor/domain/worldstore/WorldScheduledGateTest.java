@@ -65,7 +65,7 @@ import static org.mockito.Mockito.when;
  *
  * <p>{@code UnityWsHub} 进白名单：它只跑 WebSocket 心跳，不碰任何 DB，也没有世界语义。</p>
  *
- * <p><b>R4a-A2 起「行为」腿拆成两处</b>：世界推进/到期计划这两个定时入口已搬进
+ * <p><b> 起「行为」腿拆成两处</b>：世界推进/到期计划这两个定时入口已搬进
  * {@code actor-runtime} 的 {@code WorldTickScheduler}，而 legacy 不在 runtime 的类路径上
  * （星型拓扑：插件与过渡构件都不依赖容器）。所以本类保留<b>源码扫描</b>腿（它按仓内文件系统走，
  * 跨构件照样生效）与两个与调度器无关的行为用例；调度器那两个行为用例随实现迁到
@@ -83,7 +83,7 @@ class WorldScheduledGateTest {
     private static final int EXPECTED_GATED_CLASSES = 8;
 
     /**
-     * 启动 Runner 里必须挂闸门的那些（2026-10-25 真实启动实测：不挂就会刷
+ * 启动 Runner 里必须挂闸门的那些（真实启动实测：不挂就会刷
      * {@code Table "actor_profile" not found} 并白扫一遍目录库）。
      */
     private static final List<String> GATED_RUNNERS = List.of(
@@ -96,8 +96,8 @@ class WorldScheduledGateTest {
     /**
      * 反应堆内所有构件的主源码文件（legacy 的 {@code src/main/java} + 各插件的同路径）。
      *
-     * <p><b>为什么口径要跟着反应堆走</b>：R3 的每个批次都会把类<b>搬进插件</b>，只扫 legacy 等于
-     * 「搬走一个受闸门保护的定时任务，这条断言就静默少查一个」。B2b 切片 3 把
+ * <p><b>为什么口径要跟着反应堆走</b>： 的每个批次都会把类<b>搬进插件</b>，只扫 legacy 等于
+ * 「搬走一个受闸门保护的定时任务，这条断言就静默少查一个」。 切片 3 把
      * {@code MemoryTierMigrationRunner} 搬进 memory 构件时正好踩中（期望 5、找到 4）。
      * 判据是「全仓所有定时任务都挂闸门」，扫描范围就必须是全仓——与 {@code WorldSplitRulesTest}
      * 规则 1 踩过的是同一条教训（报错指向业务，实际错在扫描口径）。</p>
@@ -107,7 +107,7 @@ class WorldScheduledGateTest {
      */
     private static List<Path> mainJavaFiles() throws IOException {
         List<Path> roots = new ArrayList<>();
-        // R7 起 legacy 已删除：主源码只在各 actor-*/src/main/java 构件下。
+        // 起 legacy 已删除：主源码只在各 actor-*/src/main/java 构件下。
         try (Stream<Path> modules = Files.list(Path.of("").toAbsolutePath())) {
             for (Path module : modules.filter(Files::isDirectory).toList()) {
                 Path src = module.resolve("src").resolve("main").resolve("java");
@@ -239,9 +239,9 @@ class WorldScheduledGateTest {
      * 构造闸门端口（起引擎/日志/常识服务的 `worldGate` 字段都是 P26 契约，
      * 真实 `WorldGate` 由 `WorldGatePortAdapter` 包一层；行为断言直接用端口桩）。
      */
-    private static com.holzyn.actor.shared.port.WorldGatePort gatePort(boolean mounted) {
-        com.holzyn.actor.shared.port.WorldGatePort port =
-                mock(com.holzyn.actor.shared.port.WorldGatePort.class);
+    private static com.holzyn.actor.shared.port.project.WorldGatePort gatePort(boolean mounted) {
+        com.holzyn.actor.shared.port.project.WorldGatePort port =
+                mock(com.holzyn.actor.shared.port.project.WorldGatePort.class);
         when(port.tryMaintenance(anyString(), any())).thenAnswer(inv -> {
             if (!mounted) {
                 return false;

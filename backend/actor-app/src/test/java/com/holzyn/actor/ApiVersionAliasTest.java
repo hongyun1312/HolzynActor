@@ -38,16 +38,18 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * {@code /api/v1} 别名验收（R6-A2，L6-2；施工图 §4.2.4）。
+ * Acceptance of the /api/v1 alias, which the design document covers in section 4.2.4.
  *
- * <p><b>为什么走 {@code @SpringBootTest} + 真实端口</b>：别名是一个 servlet 过滤器，
- * MockMvc 不经过过滤器链时的行为与真实容器不同（尤其 {@code getRequestURI()} 与
- * 异步派发语义）。这里用随机端口 + JDK {@link HttpClient}，与线上请求路径完全一致，
- * 且不占用 18080、不碰 {@code data/} 真库（隔离参数见 {@code properties}）。</p>
+ * A real port with @SpringBootTest is used because the alias is a servlet filter, and MockMvc behaves
+ * differently from a real container when the filter chain is bypassed, particularly for getRequestURI() and
+ * asynchronous dispatch semantics. A random port with the JDK HttpClient matches the production request path
+ * exactly, avoids occupying port 18080, and never touches the real data/ database; the isolation properties
+ * are listed in the annotation.
  *
- * <p><b>为什么选这三个端点</b>：都不依赖「已挂载世界」，只读、且返回体在一次运行内确定；
- * 同时覆盖三种形态——纯计算（health 类）、DB 查询（system/schema）、列表查询（model-apis）。
- * 响应体逐字节相等是「同一请求」的最强判据。</p>
+ * The three endpoints are chosen because none of them needs a mounted world, all are read-only, and their
+ * response bodies are fixed within one run. They also cover three shapes at once: pure computation as in the
+ * health endpoints, a database query as in system/schema, and a list query as in model-apis. Equality of the
+ * response body byte for byte is the strongest evidence that it is the same request.
  */
 @SpringBootTest(
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,

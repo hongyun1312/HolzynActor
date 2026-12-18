@@ -15,25 +15,26 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * PersonaRenderer 单元测试（O6 轨道 G1a：档案分片渲染器）。
- * <p>职责：以基准夹具（沈砚秋 11 维全量视图）为输入，验证三件事——</p>
- * <ol>
- *   <li><b>11 维完整性</b>：全量渲染产出 11 个段、含预期标题；</li>
- *   <li><b>篇幅对齐 O6 实测基线</b>：全量渲染 ≈3120 字符 / ≈1930 token（实测标定 0.62）；
- *       决策场景分片 ≈650 token（相对现状角色卡 3263 token 降约 80%）；</li>
- *   <li><b>确定性</b>：同一输入逐字节一致（保障 Prompt 稳定前缀与缓存命中）。</li>
- * </ol>
- * <p>所属模块：domain/growth/persona（测试）。</p>
+ * Unit tests of PersonaRenderer, the sharded profile renderer of O6 track G1a.
+ *
+ * Taking the baseline fixture, the full 11-dimension view of Shen Yanqiu, as input, they verify three things. First, the
+ * completeness of the 11 dimensions: a full render produces 11 sections carrying the expected titles. Second, the length
+ * matching the measured O6 baseline: a full render is about 3120 characters or 1930 tokens, calibrated at 0.62 by
+ * measurement, while the shard used for decisions is about 650 tokens, roughly 80 percent below the current character
+ * card of 3263 tokens. Third, determinism: the same input renders byte for byte identically, which keeps the prompt
+ * prefix stable and the cache hits coming.
+ *
+ * Owning module: domain/growth/persona, on the test side.
  */
 class PersonaRendererTest {
 
-    /** 基准夹具类路径 */
+    /** Class-path location of the baseline fixture. */
     private static final String FIXTURE = "growth/persona_sample_shenyanqiu.json";
 
-    /** 渲染器（无状态，可直接 new） */
+    /** The renderer, which is stateless and can be constructed directly. */
     private final PersonaRenderer renderer = new PersonaRenderer();
 
-    /** 读取基准夹具。 */
+    /** Reads the baseline fixture. */
     private PersonaProfile fixture() throws IOException {
         try (InputStream in = getClass().getClassLoader().getResourceAsStream(FIXTURE)) {
             assertNotNull(in, "基准夹具缺失：" + FIXTURE);
@@ -41,7 +42,7 @@ class PersonaRendererTest {
         }
     }
 
-    /** 基准夹具对应的模块投影上下文（结构列/阶段/谱系/知识/目标由既有模块提供）。 */
+    /** The module projection context matching the baseline fixture, whose structural columns, stage, lineage, knowledge and goals come from the existing modules. */
     private PersonaRenderContext fixtureContext() {
         PersonaRenderContext c = new PersonaRenderContext();
         c.setName("沈砚秋");
@@ -64,7 +65,7 @@ class PersonaRendererTest {
     }
 
     /**
-     * 全量渲染：11 个段、首尾标题正确。
+     * A full render produces 11 sections with the correct first and last titles.
      */
     @Test
     void renderFullHasElevenBlocks() throws IOException {
@@ -81,7 +82,8 @@ class PersonaRendererTest {
     }
 
     /**
-     * 全量渲染篇幅对齐 O6 实测基线（3120 字符 ≈ 1930 token；允许 ±25% 工程冗余）。
+     * The length of a full render matches the measured O6 baseline of 3120 characters or 1930 tokens, with a 25 percent
+     * engineering margin either way.
      */
     @Test
     void renderFullMatchesOctBaseline() throws IOException {
@@ -95,7 +97,8 @@ class PersonaRendererTest {
     }
 
     /**
-     * 渲染确定性：同输入两次渲染逐字节一致（Prompt 稳定前缀与缓存命中的前提）。
+     * Render determinism: the same input renders byte for byte identically twice, which is the premise of a stable prompt
+     * prefix and of cache hits.
      */
     @Test
     void renderIsDeterministic() throws IOException {
@@ -107,25 +110,27 @@ class PersonaRendererTest {
     }
 
     /**
-     * 决策场景分片：全量注入（2026-10-10 决策：不设分片字符预算硬边界，信息完整进 AI 请求）。
+ * The decision-scene shard injects everything, following the decision of not to set a hard character budget
+     * per shard so that the information reaches the AI request complete.
      */
     @Test
     void renderDecisionShardsFullInjection() throws IOException {
         String text = renderer.renderShardsForScene(fixture(), fixtureContext(), "action_gen");
-        // 分片组合：S1 S2 S4 S6 S8——恰好 5 段
+        // The shard combination S1 S2 S4 S6 S8 makes exactly five sections
         assertEquals(5, PersonaRenderer.measure(text).blocks(), "决策场景应注入 5 个分片");
-        assertTrue(text.contains("【身份锚定】") && text.contains("【人格与价值观】")
-                        && text.contains("【身体与生理】") && text.contains("【习惯与日常】")
-                        && text.contains("【社会面具】"),
+        assertTrue(text.contains("【Identity anchor】") && text.contains("【Traits and values】")
+                        && text.contains("【Body & physiology】") && text.contains("【Habits & routine】")
+                        && text.contains("【Social mask】"),
                 "决策场景分片组合应为 S1 S2 S4 S6 S8");
-        assertFalse(text.contains("【语言指纹】"), "决策场景不应注入 S3（语言指纹）");
-        // 不设预算：S4 体质核心行完整（力量/耐力/敏捷/平衡），不再被分片预算截断成「力量 6、…」
+        assertFalse(text.contains("【Voice print】"), "决策场景不应注入 S3（语言指纹）");
+        // No budget applies, so the core constitution row of S4 stays complete with strength, stamina, agility and
+        // balance instead of being cut by a shard budget into a fragment such as a lone strength value
         assertTrue(text.contains("力量") && text.contains("耐力") && text.contains("敏捷") && text.contains("平衡"),
                 "S4 体质核心行应完整（此前被分片字符预算截断）");
     }
 
     /**
-     * SALL 全量开关展开为 S1~S11；未知分片码被忽略且不报错。
+     * The SALL switch expands to S1 to S11, while an unknown shard code is ignored without raising an error.
      */
     @Test
     void renderShardsSallExpands() throws IOException {
@@ -138,7 +143,8 @@ class PersonaRendererTest {
     }
 
     /**
-     * 按维渲染子集（主前端只读区块 / 调试页逐维对照）。
+     * A subset of dimensions renders per-dimension, as the main front end needs for its read-only blocks and the debug
+     * page for a dimension-by-dimension comparison.
      */
     @Test
     void renderDimsSubset() throws IOException {
@@ -150,7 +156,8 @@ class PersonaRendererTest {
     }
 
     /**
-     * 面具分片只注入"此刻相关"的情境（上下文给定时不再罗列全部 8 个情境）。
+     * The mask shard injects only the situations relevant to the moment, so a given context no longer lists all eight
+     * situations.
      */
     @Test
     void maskShardUsesCurrentContexts() throws IOException {
@@ -165,7 +172,7 @@ class PersonaRendererTest {
     }
 
     /**
-     * 空档案与空上下文：不抛异常，产出空串（零阻断）。
+     * An empty profile with an empty context throws nothing and yields an empty string, blocking nothing.
      */
     @Test
     void renderNullProfileIsBlank() {
@@ -176,8 +183,27 @@ class PersonaRendererTest {
     }
 
     /**
-     * 输出渲染态样本到 {@code target/growth/}，供阶段②-1 人工审阅
-     * （正式基线样本由本测试产物复制到 src/test/resources 归档）。
+     * Resident dialog scene (crowd_dialog_system) must carry the voice fingerprint: the scene registration is the switch
+     * for whether a resident has an accent at all. Before it, residents rendered structure columns only and none of the
+     * twelve voice fields reached a prompt. The shard set has to keep S3, and the rendered text has to show the voice
+     * header with its sentence-length and catchphrase lines.
+     */
+    @Test
+    void crowdDialogSceneIncludesVoiceFingerprint() throws IOException {
+        List<String> shards = PersonaSchema.shardsForScene("crowd_dialog_system");
+        assertTrue(shards.contains(PersonaSchema.Shards.S3), "居民对话场景必须含 S3 语言指纹: " + shards);
+        assertTrue(shards.contains(PersonaSchema.Shards.S1), "居民也要身份锚定");
+        assertFalse(shards.contains(PersonaSchema.Shards.S10), "居民没有外貌维，不必多注入 S10");
+
+        String text = renderer.renderShardsForScene(fixture(), fixtureContext(), "crowd_dialog_system");
+        assertTrue(text.contains("【Voice print】"), "渲染产物应含【Voice print】段头");
+        assertTrue(text.contains("句长"), "应含句长行");
+        assertTrue(text.contains("口头禅"), "应含口头禅行");
+    }
+
+    /**
+     * Writes a sample of the rendered output to target/growth/ for manual review, since the official baseline sample is
+     * copied from this test output into src/test/resources for archival.
      */
     @Test
     void dumpRenderSample() throws IOException {
@@ -201,8 +227,9 @@ class PersonaRendererTest {
     }
 
     /**
-     * 能力自评卡（P1 ①-2）：S5 能力与知识分片——有自评输出「自评」行（领域=分数 + 整体一句）；
-     * 无自评不输出该行（旧数据兼容）。
+     * The ability self-assessment card of P1 item 1.2 in the S5 ability and knowledge shard: with an assessment the self
+     * line appears, giving the score per domain plus one overall sentence, and without one the line is omitted for
+     * compatibility with older data.
      */
     @Test
     void abilityShardRendersSelfEfficacy() throws IOException {
@@ -221,7 +248,8 @@ class PersonaRendererTest {
     }
 
     /**
-     * 能力自评卡兼容：无自评（旧档案）→ 不输出「自评」行（零噪音）。
+     * Compatibility of the ability self-assessment card: an older profile without an assessment emits no self line, so
+     * there is no noise.
      */
     @Test
     void abilityShardSkipsEmptySelfEfficacy() throws IOException {

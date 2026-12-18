@@ -18,15 +18,16 @@
 
 package com.holzyn.actor.domain.combat.service;
 
-import com.holzyn.actor.shared.port.EquipmentPort;
+import com.holzyn.actor.shared.port.item.EquipmentPort;
 import com.holzyn.actor.domain.combat.model.CombatRequest;
 import com.holzyn.actor.domain.combat.model.CombatResult;
 import com.holzyn.actor.shared.util.EquipmentSlot;
-import com.holzyn.actor.shared.dto.EquipmentView;
-import com.holzyn.actor.shared.dto.DurabilityChange;
+import com.holzyn.actor.shared.dto.item.EquipmentView;
+import com.holzyn.actor.shared.dto.item.DurabilityChange;
 import com.holzyn.actor.shared.util.ItemRefs;
-import com.holzyn.actor.shared.dto.ItemView;
-import com.holzyn.actor.shared.port.InventoryPort;
+import com.holzyn.actor.shared.dto.item.ItemView;
+import com.holzyn.actor.shared.port.item.InventoryPort;
+import com.holzyn.actor.shared.util.ItemAvailability;
 import com.holzyn.actor.shared.util.WearRules;
 import com.holzyn.actor.domain.npc.profile.entity.ActorCharacter;
 import com.holzyn.actor.domain.npc.profile.repository.ActorCharacterRepository;
@@ -77,30 +78,30 @@ public class CombatService {
     public static final String REASON_REPLAYED = "REPLAYED";
 
     /**
-     * 物品域策略契约（由 {@code WearProperties} + {@code ItemProperties} 两个配置类
+ * 物品域策略契约（由 {@code WearProperties} + {@code ItemProperties} 两个配置类
      * 收成一条端口）。
      *
      * <p><b>为什么不直接持有两个 {@code @ConfigurationProperties}</b>：它们是 item 构件的配置类，
      * 战斗只用到「开没开 / 基础伤害 / 护具减伤 / 每次攻击磨损量」四个数——为这四个数 import 两个
      * item 配置类，就是一条 {@code npc -> item} 边。端口只暴露这四个数，配置改名/挪包不再牵连战斗。</p>
      */
-    private final com.holzyn.actor.shared.port.ItemPolicyPort itemPolicy;
+    private final com.holzyn.actor.shared.port.item.ItemPolicyPort itemPolicy;
 
     /** 物品端口（磨损/读背包；未装配时整条战斗链路降级） */
     @Autowired(required = false)
     private InventoryPort inventoryPort;
 
     /** 装备（手上那件/顺手抽刀；：类型换成 {@code EquipmentPort}，字段名沿用 legacy） */
-    @Autowired(required = false)
-    private com.holzyn.actor.shared.port.EquipmentPort equipmentService;
+    @Autowired
+    private com.holzyn.actor.shared.port.item.EquipmentPort equipmentService;
 
     /** 角色状态（健康唯一写者） */
     @Autowired(required = false)
     private NpcStateService npcStateService;
 
     /** 记忆（让被打的人记住这一下；：类型换成 {@code MemoryPort}，字段名沿用 legacy） */
-    @Autowired(required = false)
-    private com.holzyn.actor.shared.port.MemoryPort agentMemoryService;
+    @Autowired
+    private com.holzyn.actor.shared.port.memory.MemoryPort agentMemoryService;
 
     /** 角色仓储（只读：判在不在跟前） */
     @Autowired(required = false)
@@ -111,7 +112,7 @@ public class CombatService {
      *
      * @param itemPolicy 物品域策略契约（磨损/物品开关 + 战斗数值）
      */
-    public CombatService(com.holzyn.actor.shared.port.ItemPolicyPort itemPolicy) {
+    public CombatService(com.holzyn.actor.shared.port.item.ItemPolicyPort itemPolicy) {
         this.itemPolicy = itemPolicy;
     }
 
@@ -121,8 +122,7 @@ public class CombatService {
      * @return true=可以结算攻击
      */
     public boolean enabled() {
-        return itemPolicy != null && itemPolicy.wearEnabled() && itemPolicy.itemEnabled()
-                && inventoryPort != null;
+        return ItemAvailability.wearAvailable(inventoryPort, itemPolicy);
     }
 
     /**
@@ -194,7 +194,7 @@ public class CombatService {
 
         // ④ 顺手抽刀：原本手上没拿，打完就顺势握在手里（旁人从此看得见）
         boolean autoDrawn = false;
-        if (equipmentService != null && equipmentService.enabled()) {
+        if (equipmentService.enabled()) {
             try {
                 Optional<EquipmentView> hand = equipmentService.handOf(projectId, attacker);
                 if (hand.isEmpty()) {
@@ -220,16 +220,14 @@ public class CombatService {
         }
 
         // ⑥ 让被打的人记住（既有记忆系统，不新增表）
-        if (agentMemoryService != null) {
-            try {
-                agentMemoryService.recordObservation(new com.holzyn.actor.shared.dto.MemoryWrite(
-                        projectId, target,
-                        "被「" + displayName(attackerChar, attacker) + "」用" + weapon.name() + "砍伤（伤 " + damage + "）"
-                                + (absorbed > 0 ? "，" + armor.name() + "挡了一下" : ""),
-                        4, null));
-            } catch (RuntimeException e) {
-                log.warn("[战斗] 写入记忆失败（不影响伤害）：target={} : {}", target, e.getMessage());
-            }
+        try {
+            agentMemoryService.recordObservation(new com.holzyn.actor.shared.dto.memory.MemoryWrite(
+                    projectId, target,
+                    "被「" + displayName(attackerChar, attacker) + "」用" + weapon.name() + "砍伤（伤 " + damage + "）"
+                            + (absorbed > 0 ? "，" + armor.name() + "挡了一下" : ""),
+                    4, null));
+        } catch (RuntimeException e) {
+            log.warn("[战斗] 写入记忆失败（不影响伤害）：target={} : {}", target, e.getMessage());
         }
 
         log.info("[战斗] {} 用{}（成色 {}）打 {}：伤害 {} 血 {}→{} 耐久 {}→{}{}{}",
@@ -259,7 +257,7 @@ public class CombatService {
      * 「空着手」更抗打，那是反直觉的。</p>
      */
     private Armor resolveArmor(Long projectId, String target) {
-        if (equipmentService == null || !equipmentService.enabled()) {
+        if (!equipmentService.enabled()) {
             return null;
         }
         try {
@@ -285,7 +283,7 @@ public class CombatService {
             Optional<ItemView> layer = inventoryPort.bestLayerOf(projectId, attacker, wantedKey);
             return layer.map(this::of).orElse(null);
         }
-        if (equipmentService != null && equipmentService.enabled()) {
+        if (equipmentService.enabled()) {
             Optional<EquipmentView> hand = equipmentService.handOf(projectId, attacker);
             if (hand.isPresent()) {
                 EquipmentView view = hand.get();

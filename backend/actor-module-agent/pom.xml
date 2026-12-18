@@ -6,7 +6,7 @@
     <parent>
         <groupId>com.holzyn</groupId>
         <artifactId>holzyn-actor-parent</artifactId>
-        <version>1.1.4-beta.1</version>
+        <version>1.1.5-beta.1</version>
     </parent>
 
     <artifactId>actor-module-agent</artifactId>
@@ -26,18 +26,18 @@
          + domain.conversation.controller 2 + domain.conversation.event 1）。
        把后三个 conversation 子包并入 domain.agent.conversation（domain.agent 117 → 120）。
 
-      与 B7-B12 不同，本批次的六条出边在**搬文件之前**就已清零，故不再有「搬完才知道」的返工：
+ 与 - 不同，本批次的六条出边在**搬文件之前**就已清零，故不再有「搬完才知道」的返工：
         · agent -> decision  → 0（P22 DecisionGatePort：SocialWillingnessGate 本体改判给 decision 域，
           agent 侧只保留 evaluateSocialWillingness / socialDenialText 的端口调用）
         · agent -> memory    → 0（P19 MemoryPort / MemoryQueryPort：AgentMemoryService 本体改判给 memory 域，
           它才是 actor_memory 的唯一写入口；agent 侧只留端口）
         · agent -> infra-ai  → 0（P135 KnowledgeVectorPort：知识向量化与检索不再 import langchain4j）
         · agent -> ops       → 0（P131 AiCallObservationPort / P21 TraceContextPort）
-        · agent -> platform  → 0（B12 已收口：P15/P16/P16b/P129）
-        · agent -> project   → 0（B11 已收口：P128/P125/P126）
+ · agent -> platform → 0（已收口：P15/P16/P16b/P129）
+ · agent -> project → 0（已收口：P128/P125/P126）
       反向入边：decision -> agent、memory -> agent 已随上面两个类的改判同时清零；
-      剩下的 ops -> agent（10 个文件）与 transition -> agent 按 B11「ops -> project」先例
-      留到 B15 / R7，故 legacy 仍保持 compile 作用域（见 actor-legacy/pom.xml 注释）。
+ 剩下的 ops -> agent（10 个文件）与 transition -> agent 按 「ops -> project」先例
+ 留到 /，故 legacy 仍保持 compile 作用域（见 actor-legacy/pom.xml 注释）。
 
       为什么这里没有 langchain4j / spring-ai-*：智体层不该知道任何具体模型 SDK，
       它只认 shared.port.AiGateway + shared.dto 的四类类型（AGENTS.md §8.1 第 11 条）。

@@ -64,7 +64,7 @@ public final class MemoryRecency {
     }
 
     /**
-     * R3 staleness 纯逻辑：是否超 {@code afterDays} 个游戏日未复核。
+ * staleness 纯逻辑：是否超 {@code afterDays} 个游戏日未复核。
      *
      * @param baseGameDay 上次复核所在游戏日编号（floorDiv(gameHour, 24)）
      *

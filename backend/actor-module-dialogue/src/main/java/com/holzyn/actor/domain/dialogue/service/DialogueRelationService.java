@@ -33,12 +33,13 @@ import com.holzyn.actor.domain.dialogue.service.DialogueConsolidationService;
 import com.holzyn.actor.domain.dialogue.service.PlayerProfileService;
 
 /**
- * 玩家-角色关系服务（M1 只读；M3 增补玩家 persona 段）。
- * <p>职责：① 玩家名解析（玩家档案 → 账户昵称 → 「你」兜底）；② 渲染「与{玩家}的关系」段
- * （`actor_talk_player_relation` 好感/信任/阶段/备注/状态摘要 + 玩家档案 relation_settings
- * 的关系设定）；③ 渲染「关于{玩家}」段（玩家档案 persona 六维，M3）。均注入对谈上下文。</p>
- * <p><b>边界</b>：本服务只读渲染；玩家档案/关系设定/关系行的<b>写入口</b>=M3
- * {@link PlayerProfileService}（唯一），沉淀写回=M6 `DialogueConsolidationService`。</p>
+ * Player-character relation service: renders the "how you stand with the player" segment
+ * (affinity, trust, stage, notes from {@code actor_talk_player_relation} plus the relation
+ * setting stored on the player profile) and the "about the player" segment (the six profile
+ * dimensions). Both are injected into the dialogue context.
+ *
+ * <p>Read-only: the write entry point is {@link PlayerProfileService}, and consolidation is
+ * handled by {@link DialogueConsolidationService}.</p>
  */
 @Slf4j
 @Service
@@ -56,7 +57,7 @@ public class DialogueRelationService {
     private ActorPlayerRelationRepository relationRepository;
 
     /** 身份契约（玩家名兜底：账户昵称；：P16，替代直连账户仓储） */
-    @Autowired(required = false)
+    @Autowired
     private com.holzyn.actor.shared.port.IdentityPort identityPort;
 
     /** 玩家档案服务（世界内显示名 = 在场化身的名字；@Lazy 防装配环） */
@@ -74,14 +75,12 @@ public class DialogueRelationService {
     }
 
     /**
-     * 玩家名解析：世界内化身名 → 玩家档案 name → 账户昵称 → 「你」兜底。
+     * Resolve the player name: world avatar name, then profile name, then account nickname,
+     * then the generic "you".
      *
-     * <p>化身名排在最前：NPC 在与玩家对话时使用的称呼必须和世界里的那个人一致。
-     * 档案行是全局镜像，早于化身创建时可能存的是账户昵称，所以不能只依赖表里的值。</p>
-     *
-     * @param userId 用户 ID
-     *
-     * @return 玩家名（恒非空）
+     * <p>The avatar name wins because the name a character uses in dialogue must match the
+     * person standing in the world. The profile row is a global mirror and may still hold the
+     * account nickname from before the avatar existed.</p>
      */
     public String playerNameOf(Long userId) {
         if (playerProfileService != null && userId != null) {
@@ -104,7 +103,7 @@ public class DialogueRelationService {
                 log.debug("[对谈关系] 玩家档案读取失败（兜底账户昵称）: {}", e.getMessage());
             }
         }
-        if (identityPort != null && userId != null) {
+        if (userId != null) {
             try {
                 String nickname = identityPort.nicknameOf(userId);
                 if (nickname != null && !nickname.isBlank()) {
@@ -114,19 +113,14 @@ public class DialogueRelationService {
                 log.debug("[对谈关系] 账户昵称读取失败（兜底「你」）: {}", e.getMessage());
             }
         }
-        return "你";
+        return "you";
     }
 
     /**
-     * 渲染「与{玩家}的关系」段（对谈上下文 L0 关系位）。
-     * <p>内容：关系设定（relation_settings 中该角色的过往/身份关系/态度）+ 当前
-     * 好感/信任/阶段 + 备注 + AI 维护的状态摘要。缺数据整段跳过（fail-open）。</p>
-     *
-     * @param projectId    项目 ID
-     * @param characterRef 对谈角色（npc:{id}）
-     * @param playerName   玩家名
-     *
-     * @return 关系段文本（无数据返回空串）
+     * Render the "how you stand with the player" segment: the relation setting stored on the
+     * profile (past, existing tie, attitude), the current affinity, trust and stage, the latest
+     * state summary and a behavioural hint tied to the relation tier. Returns an empty string
+     * when nothing is known.
      */
     public String relationSegmentOf(Long projectId, String characterRef, String playerName) {
         if (projectId == null || characterRef == null) {
@@ -135,62 +129,56 @@ public class DialogueRelationService {
         StringBuilder sb = new StringBuilder();
         String relationSetting = relationSettingOf(projectId, characterRef);
         if (relationSetting != null && !relationSetting.isBlank()) {
-            sb.append("关系设定：").append(relationSetting.trim());
+            sb.append("Relation so far: ").append(relationSetting.trim());
         }
         ActorPlayerRelation r = relationOf(projectId, characterRef);
         if (r != null) {
             List<String> bits = new java.util.ArrayList<>();
             if (r.getStage() != null && !r.getStage().isBlank()) {
-                bits.add("关系阶段：" + r.getStage().trim());
+                bits.add("stage: " + r.getStage().trim());
             }
             if (r.getAffinity() != null) {
-                bits.add("好感" + r.getAffinity());
+                bits.add("affinity " + r.getAffinity());
             }
             if (r.getTrust() != null) {
-                bits.add("信任" + r.getTrust());
+                bits.add("trust " + r.getTrust());
             }
             if (r.getStateSummary() != null && !r.getStateSummary().isBlank()) {
-                bits.add("近况：" + r.getStateSummary().trim());
+                bits.add("lately: " + r.getStateSummary().trim());
             }
             if (!bits.isEmpty()) {
                 if (sb.length() > 0) {
-                    sb.append("；");
+                    sb.append("; ");
                 }
-                sb.append(String.join("，", bits));
+                sb.append(String.join(", ", bits));
             }
         }
         if (sb.length() == 0) {
             return "";
         }
-        String who = playerName == null || playerName.isBlank() ? "你" : playerName;
-        // V1.2 修 M2 社交摩擦：好感/信任此前只进提示词、不进行为，实测熟人(0.25)与陌生人(0.24)
-        // 的试探率几乎一样（熟人反而更客气）。这里按关系亲疏给一条可执行的分层指令——
-        // 陌生=试探与客套、话短、不打听私事；熟稔=免寒暄、可沉默、直说事。这段随关系档位稳定，
-        // 只在跨档时变化，不破坏同一角色的前缀缓存。
+        String who = playerName == null || playerName.isBlank() ? "you" : playerName;
+        // Affinity and trust drive the register: strangers stay polite and probing, familiar
+        // characters skip the small talk. Tiers change rarely, so the prompt prefix stays cached.
         int affinity = r == null || r.getAffinity() == null ? 0 : r.getAffinity();
         int trust = r == null || r.getTrust() == null ? 0 : r.getTrust();
         if (affinity < 15) {
-            sb.append("；与").append(who).append("还不熟：保持客套与试探，话不必长，"
-                    + "不主动打听私事，对方问什么先掂量再答。");
+            sb.append("; you are not close to ").append(who).append(" yet: stay polite and probing, keep"
+                    + " your lines short, do not pry into private matters, and weigh a question before"
+                    + " answering it.");
         } else if (affinity > 45 && trust >= 40) {
-            sb.append("；与").append(who).append("熟稔：不必寒暄客套，可以沉默片刻再开口、"
-                    + "可以打断，直接说事、有什么说什么。");
+            sb.append("; you are close to ").append(who).append(": drop the pleasantries, you may stay"
+                    + " silent for a moment before speaking, cut in, and say things plainly.");
         } else {
-            sb.append("；与").append(who).append("算相识：仍留几分客气，但可以说些实在话。");
+            sb.append("; you know ").append(who).append(" by sight: still a little formal, but you can"
+                    + " speak your mind.");
         }
-        return "【与" + who + "的关系】" + sb;
+        return "【Bond: " + who + "】" + sb;
     }
 
     /**
-     * 渲染「关于{玩家}」段（对谈上下文 L0 玩家 persona 位，M3）。
-     * <p>内容：玩家档案 persona 六维（身份/背景/性格/说话风格/目标/能力——与特殊 NPC 档案
-     * 同构裁剪、无记忆/无状态/无自主行动），让角色知道「自己在跟谁说话」。缺数据整段跳过
-     * （fail-open），键结构对齐 {@code PlayerProfileService} 六维约定。</p>
-     *
-     * @param userId     用户 ID
-     * @param playerName 玩家名
-     *
-     * @return 玩家 persona 段文本（无数据返回空串）
+     * Render the "about the player" segment: the six profile dimensions (identity, background,
+     * personality, voice, goals, ability) so a character knows who they are talking to. Returns
+     * an empty string when the profile is missing.
      */
     public String playerPersonaSegmentOf(Long userId, String playerName) {
         if (profileRepository == null || userId == null) {
@@ -206,17 +194,17 @@ public class DialogueRelationService {
                 return "";
             }
             StringBuilder sb = new StringBuilder();
-            appendField(sb, "身份", root.path("identity"));
-            appendField(sb, "背景", root.path("background"));
-            appendField(sb, "性格", root.path("personality"));
-            appendField(sb, "说话风格", root.path("voice"));
-            appendField(sb, "目标", root.path("goals"));
-            appendField(sb, "能力", root.path("ability"));
+            appendField(sb, "identity", root.path("identity"));
+            appendField(sb, "background", root.path("background"));
+            appendField(sb, "personality", root.path("personality"));
+            appendField(sb, "voice", root.path("voice"));
+            appendField(sb, "goals", root.path("goals"));
+            appendField(sb, "ability", root.path("ability"));
             if (sb.length() == 0) {
                 return "";
             }
-            String who = playerName == null || playerName.isBlank() ? "你" : playerName;
-            return "【关于" + who + "】" + sb;
+            String who = playerName == null || playerName.isBlank() ? "you" : playerName;
+            return "【About: " + who + "】" + sb;
         } catch (Exception e) {
             log.debug("[对谈关系] 玩家 persona 解析失败（跳过）: {}", e.getMessage());
             return "";
@@ -248,9 +236,9 @@ public class DialogueRelationService {
             }
             if (entry.isObject()) {
                 StringBuilder sb = new StringBuilder();
-                appendField(sb, "过往", entry.path("past"));
-                appendField(sb, "身份关系", entry.path("identity"));
-                appendField(sb, "态度", entry.path("attitude"));
+                appendField(sb, "past", entry.path("past"));
+                appendField(sb, "existing tie", entry.path("identity"));
+                appendField(sb, "attitude", entry.path("attitude"));
                 return sb.toString();
             }
             return "";
@@ -273,7 +261,7 @@ public class DialogueRelationService {
         }
     }
 
-    /** 追加字段（非空才加）。 */
+    /** Append one labelled field (blank values are skipped). */
     private static void appendField(StringBuilder sb, String label, JsonNode node) {
         if (node == null || node.isMissingNode() || node.isNull()) {
             return;
@@ -283,8 +271,8 @@ public class DialogueRelationService {
             return;
         }
         if (sb.length() > 0) {
-            sb.append("，");
+            sb.append("; ");
         }
-        sb.append(label).append("：").append(v.trim());
+        sb.append(label).append(": ").append(v.trim());
     }
 }

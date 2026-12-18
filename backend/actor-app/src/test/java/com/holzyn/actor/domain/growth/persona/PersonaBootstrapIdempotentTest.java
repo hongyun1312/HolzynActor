@@ -1,13 +1,13 @@
 package com.holzyn.actor.domain.growth.persona;
 
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiChatResult;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
 import com.holzyn.actor.ai.spring.AiSpringChatGateway;
 import com.holzyn.actor.shared.port.IdentityPort;
 import com.holzyn.actor.domain.agent.prompt.PromptSpecRegistry;
 import com.holzyn.actor.domain.growth.config.GrowthPersonaProperties;
 import com.holzyn.actor.domain.npc.profile.entity.ActorCharacter;
-import com.holzyn.actor.shared.dto.NpcDiagnosticView;
+import com.holzyn.actor.shared.dto.character.NpcDiagnosticView;
 import com.holzyn.actor.shared.port.PromptCatalog;
 import com.holzyn.actor.shared.port.UsageMeter;
 import com.holzyn.actor.domain.world.repository.ActorWorldClockRepository;
@@ -28,6 +28,7 @@ import java.util.Optional;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -39,30 +40,33 @@ import static org.mockito.Mockito.when;
 import com.holzyn.actor.domain.growth.persona.service.PersonaService;
 
 /**
- * PersonaBootstrapService G1b 幂等行为测试（O6 轨道 G1b：恢复基线不再重跑 43 次人格引导）。
- * <p>职责：验证三件事——</p>
- * <ol>
- *   <li><b>幂等跳过</b>：非 force + 开关打开 + 段维度已全覆盖 → 零 AI 调用、复用既有档案；</li>
- *   <li><b>force 重跑</b>：force=true 无视幂等，两段都调 AI；</li>
- *   <li><b>AI 补全缺失维</b>：无缺失 → 零 AI；有缺失 → 只跑对应段，且已覆盖维被保留
- *       （AI 只许填缺、不许改已有）。</li>
- * </ol>
- * <p>AI 路径用 Mockito 桩掉网关（返回段 A / 段 B 合法 JSON），断言落库入参与保留口径。</p>
- * <p>所属模块：domain/growth/persona（测试）。</p>
+ * Idempotency tests of PersonaBootstrapService G1b under O6, so that restoring a baseline no longer reruns persona
+ * bootstrapping 43 times.
+ *
+ * Three behaviours are verified. Idempotent skipping: without force, with the switch on and with every dimension of the
+ * segment already covered, there is no AI call and the existing profile is reused. Force rerun: force=true ignores
+ * idempotency and both segments call the AI. AI completion of missing dimensions: no missing dimension means no AI
+ * call, while a missing one runs only the segment that owns it and the covered dimensions survive, since the AI may fill
+ * gaps but never overwrite what exists.
+ *
+ * The AI path stubs the gateway with Mockito to return legal JSON for segment A and segment B, and the assertions cover
+ * the arguments being persisted and the rule about preserving existing content.
+ *
+ * Owning module: domain/growth/persona, on the test side.
  */
 @ExtendWith(MockitoExtension.class)
 class PersonaBootstrapIdempotentTest {
 
     @Mock
-    private com.holzyn.actor.shared.port.NpcDiagnosticsPort npcDiagnosticsPort;
+    private com.holzyn.actor.shared.port.character.NpcDiagnosticsPort npcDiagnosticsPort;
     @Mock
-    private com.holzyn.actor.shared.port.WorldSeedPort worldSettingRepository;
+    private com.holzyn.actor.shared.port.worldgen.WorldSeedPort worldSettingRepository;
     @Mock
-    private com.holzyn.actor.shared.port.LocationQueryPort worldLocationRepository;
+    private com.holzyn.actor.shared.port.world.LocationQueryPort worldLocationRepository;
     @Mock
     private com.holzyn.actor.shared.port.CharacterQueryPort characterQueryPort;
     @Mock
-    private com.holzyn.actor.shared.port.WorldRuntimePort worldClockRepository;
+    private com.holzyn.actor.shared.port.world.WorldRuntimePort worldClockRepository;
     @Mock
     private PersonaService personaService;
     @Mock
@@ -79,7 +83,7 @@ class PersonaBootstrapIdempotentTest {
 
     private static final long PROFILE_ID = 42L;
 
-    /** 段 A 输出（5 维有内容） */
+    /** Segment A output, with five dimensions filled in. */
     private static final String SEG_A_JSON = "{"
             + "\"dims\":{\"identity\":{\"aliases\":[\"阿青\"]},"
             + "\"appearance\":{\"build\":\"中等偏瘦\"},"
@@ -87,7 +91,7 @@ class PersonaBootstrapIdempotentTest {
             + "\"values\":{\"life_goals\":[\"守住村子\"]},"
             + "\"experience\":{\"origin\":\"青禾村生人\"}}}";
 
-    /** 段 B 输出（6 维有内容；voice/mask 由 AI 填） */
+    /** Segment B output, with six dimensions filled in, the voice and mask supplied by the AI. */
     private static final String SEG_B_JSON = "{"
             + "\"dims\":{\"physio\":{\"chronotype\":\"night_owl\"},"
             + "\"ability\":{\"knowledge_domains\":[\"武艺\"]},"
@@ -103,10 +107,11 @@ class PersonaBootstrapIdempotentTest {
         bootstrap = new PersonaBootstrapService(npcDiagnosticsPort, worldSettingRepository, worldLocationRepository,
                 characterQueryPort, worldClockRepository, personaService, new PersonaSchemaValidator(),
                 promptTemplateService, aiChatGateway, currentUserProvider, usageLogService, properties);
+        com.holzyn.actor.testsupport.PortStubs.fill(bootstrap);
     }
 
     // ==================================================================================
-    // 幂等跳过
+    // Idempotent skipping
     // ==================================================================================
 
     @Test
@@ -130,7 +135,8 @@ class PersonaBootstrapIdempotentTest {
     void bootstrapSkipsOnlyCoveredSegment() {
         NpcDiagnosticView ch = character("沈砚秋", 2);
         when(npcDiagnosticsPort.characterOf(PROFILE_ID)).thenReturn(ch);
-        // 段 A 的 experience 空（无内容）→ 段 A 不满足"全覆盖"，会跑；其余维有内容
+        // The experience of segment A is empty, so segment A does not count as fully covered and runs, while the other
+        // dimensions have content
         PersonaProfile partial = fullProfile();
         partial.getDims().getExperience().setOrigin(null);
         when(personaService.profileOrEmpty(PROFILE_ID)).thenReturn(partial);
@@ -145,7 +151,7 @@ class PersonaBootstrapIdempotentTest {
 
         bootstrap.bootstrap(1L, PROFILE_ID, null);
 
-        // 段 A 调了一次 AI；段 B 幂等跳过（不调）
+        // Segment A calls the AI once, while segment B is skipped by idempotency and makes no call
         verify(aiChatGateway, times(1)).chatCompletion(anyLong(), anyLong(), any(), any(AiChatRequest.class));
     }
 
@@ -158,7 +164,7 @@ class PersonaBootstrapIdempotentTest {
         when(promptTemplateService.render(anyLong(), anyLong(), anyString(), any())).thenReturn("prompt");
         when(promptTemplateService.systemMessage(anyLong(), anyLong(), anyString(), any())).thenReturn("sys");
         when(currentUserProvider.currentUserId()).thenReturn(1L);
-        // 段 A 与段 B 各返回一次合法输出
+        // Segments A and B each return one legal output
         when(aiChatGateway.chatCompletion(anyLong(), anyLong(), any(), any(AiChatRequest.class)))
                 .thenReturn(new AiChatResult(SEG_A_JSON, "qwen", 10, 10, 20, 67L))
                 .thenReturn(new AiChatResult(SEG_B_JSON, "qwen", 10, 10, 20, 67L));
@@ -170,6 +176,37 @@ class PersonaBootstrapIdempotentTest {
 
         assertNotNull(result);
         verify(aiChatGateway, times(2)).chatCompletion(anyLong(), anyLong(), any(), any(AiChatRequest.class));
+    }
+
+    @Test
+    @DisplayName("建档提示词带人生基线段（家境 / 健康 / 创伤规则）")
+    void bootstrapPromptCarriesLifeCondition() {
+        NpcDiagnosticView ch = character("沈砚秋", 2);
+        when(npcDiagnosticsPort.characterOf(PROFILE_ID)).thenReturn(ch);
+        when(personaService.profileOrEmpty(PROFILE_ID)).thenReturn(fullProfile());
+        when(promptTemplateService.render(anyLong(), anyLong(), anyString(), any())).thenReturn("prompt");
+        when(promptTemplateService.systemMessage(anyLong(), anyLong(), anyString(), any())).thenReturn("sys");
+        when(currentUserProvider.currentUserId()).thenReturn(1L);
+        when(aiChatGateway.chatCompletion(anyLong(), anyLong(), any(), any(AiChatRequest.class)))
+                .thenReturn(new AiChatResult(SEG_A_JSON, "qwen", 10, 10, 20, 67L))
+                .thenReturn(new AiChatResult(SEG_B_JSON, "qwen", 10, 10, 20, 67L));
+        when(personaService.savePersona(eq(PROFILE_ID), any(), anyString())).thenReturn(3, 4);
+        when(personaService.profileOf(PROFILE_ID)).thenReturn(chProfile(4));
+        when(personaService.validate(PROFILE_ID)).thenReturn(okValidation());
+
+        bootstrap.bootstrap(1L, PROFILE_ID, null, true);
+
+        ArgumentCaptor<AiChatRequest> captor = ArgumentCaptor.forClass(AiChatRequest.class);
+        verify(aiChatGateway, times(2)).chatCompletion(anyLong(), anyLong(), any(), captor.capture());
+        StringBuilder sent = new StringBuilder();
+        for (AiChatRequest request : captor.getAllValues()) {
+            for (AiChatRequest.ChatMessage message : request.messages()) {
+                sent.append(message.content() == null ? "" : message.content()).append('\n');
+            }
+        }
+        assertTrue(sent.toString().contains("[Life condition]"), "建档提示词应带人生基线段");
+        assertTrue(sent.toString().contains("Household:"), "应写家境档");
+        assertTrue(sent.toString().contains("Health:"), "应写健康档");
     }
 
     @Test
@@ -194,7 +231,7 @@ class PersonaBootstrapIdempotentTest {
     }
 
     // ==================================================================================
-    // AI 补全缺失维
+    // AI completion of missing dimensions
     // ==================================================================================
 
     @Test
@@ -213,15 +250,16 @@ class PersonaBootstrapIdempotentTest {
     void completeMissingDimsFillsOnlyMissingAndPreservesExisting() {
         NpcDiagnosticView ch = character("沈砚秋", 2);
         when(npcDiagnosticsPort.characterOf(PROFILE_ID)).thenReturn(ch);
-        // 当前档案：A 段 5 维 + B 段的 physio/ability 已存；voice 是空壳对象 {}（无内容）、mask 缺失
+        // Current profile: segment A has five dimensions and segment B has physio and ability stored, while voice is an
+        // empty shell object with no fields and mask is missing
         PersonaProfile current = fullProfile();
-        current.getDims().setVoice(new PersonaDims.Voice()); // 空壳：无任何字段
-        current.getDims().setMask(null);                     // 缺失
+        current.getDims().setVoice(new PersonaDims.Voice()); // an empty shell with no fields set
+        current.getDims().setMask(null);                     // missing
         when(personaService.profileOrEmpty(PROFILE_ID)).thenReturn(current);
         when(promptTemplateService.render(anyLong(), anyLong(), anyString(), any())).thenReturn("prompt");
         when(promptTemplateService.systemMessage(anyLong(), anyLong(), anyString(), any())).thenReturn("sys");
         when(currentUserProvider.currentUserId()).thenReturn(1L);
-        // 段 B 输出：physio/ability 给新值、voice/mask 填缺
+        // The segment B output supplies new values for physio and ability while filling voice and mask
         when(aiChatGateway.chatCompletion(anyLong(), anyLong(), any(), any(AiChatRequest.class)))
                 .thenReturn(new AiChatResult(SEG_B_JSON, "qwen", 10, 10, 20, 67L));
         when(personaService.savePersona(eq(PROFILE_ID), any(), anyString())).thenReturn(3);
@@ -230,42 +268,44 @@ class PersonaBootstrapIdempotentTest {
 
         bootstrap.completeMissingDims(1L, PROFILE_ID);
 
-        // 断言落库入参：voice/mask 来自 AI（填缺），physio/ability 保留原值（AI 新值被换回）
+        // Assert the persisted arguments: voice and mask come from the AI as the missing dimensions, while physio and
+        // ability keep their old values and the new AI values are swapped back out
         ArgumentCaptor<PersonaProfile> captor = ArgumentCaptor.forClass(PersonaProfile.class);
         verify(personaService).savePersona(eq(PROFILE_ID), captor.capture(), anyString());
         PersonaProfile saved = captor.getValue();
-        // 已覆盖维被保留：physio 仍是 early_bird（AI 输出的是 night_owl）、ability 仍是"武艺"
+        // The covered dimensions survive: physio is still early_bird where the AI emitted night_owl, and ability is
+        // still the martial skill
         assertEquals("early_bird", saved.getDims().getPhysio().getChronotype());
         assertEquals(List.of("武艺"), saved.getDims().getAbility().getKnowledgeDomains());
-        // 缺失维由 AI 填入：voice / mask
+        // The AI supplies the missing dimensions: voice and mask
         assertEquals("青山腔", saved.getDims().getVoice().getDialect());
         assertEquals(0.3d, saved.getDims().getMask().getContextSuppression().get("before_authority"), 1e-9);
     }
 
     // ==================================================================================
-    // 工具
+    // Helpers
     // ==================================================================================
 
-    /** 构造角色档案投影（指定 persona_version； 起建档只读投影，不碰实体）。 */
+    /** Builds a character profile projection at a given persona_version; since the code under test reads only the projection and never the entity. */
     private NpcDiagnosticView character(String name, int version) {
         return new NpcDiagnosticView(PROFILE_ID, 1L, name, "special", null, null, null, null,
                 null, null, null, null, null, null, null, null, null, null, null, version,
                 null, null, null, null, null, null, null);
     }
 
-    /** 构造指定版本的档案对象（profileOf 返回值）。 */
+    /** Builds a profile object at the given version, which is what profileOf returns. */
     private PersonaProfile chProfile(int version) {
         PersonaProfile p = PersonaProfile.empty(1L, PROFILE_ID);
         p.setPersonaVersion(version);
         return p;
     }
 
-    /** 空的合法校验结果（仅供完成日志的覆盖率统计调用，避免 mock 返回 null）。 */
+    /** An empty passing validation result, used only by the coverage counting of the completion log so that the mock never returns null. */
     private PersonaValidationResult okValidation() {
         return new PersonaValidationResult(List.of(), List.of(), Map.of());
     }
 
-    /** 构造 11 维全有内容的档案（幂等跳过/无缺失判定的基准；每个维度都有实际内容）。 */
+    /** Builds a profile with all 11 dimensions filled in, the baseline for the idempotent skip and the no-missing-dimension check, where every dimension carries real content. */
     private PersonaProfile fullProfile() {
         PersonaProfile p = PersonaProfile.empty(1L, PROFILE_ID);
         PersonaProfile.Dims d = new PersonaProfile.Dims();

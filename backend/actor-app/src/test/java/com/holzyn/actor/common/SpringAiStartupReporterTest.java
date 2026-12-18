@@ -13,15 +13,15 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * SpringAiStartupReporter 单元测试（2026-09-03 追加轮 / 2026-09-05 M3 适配 LangChain4j 段 /
- * M5 适配：两 A/B 开关字段已随旧 Provider 删除，run() 在 mock 依赖下正常输出）。
- * <p>职责：验证启动报告——依赖注入态下 run() 不抛异常（banner + Spring AI / LangChain4j 摘要输出安全）；
- * Spring AI / LangChain4j 版本解析返回非空（包实现版本或回退常量）。</p>
+ * Unit test of the Spring AI startup reporter, which prints the model cache and version banner at startup.
+ * It covers the report in an injected state, where the run method must not throw while printing the banner and
+ * the Spring AI and LangChain4j summaries, and version resolution, which must return a non-empty value taken
+ * either from the implementation package or from the fallback constant.
  */
 class SpringAiStartupReporterTest {
 
     /**
-     * run() 在 mock 依赖下均正常输出（不抛异常；M5 起无 A/B 开关字段）。
+     * The run method completes normally with mocked dependencies and throws nothing.
      */
     @Test
     void runDoesNotThrowWithMockDependencies() {
@@ -34,7 +34,7 @@ class SpringAiStartupReporterTest {
     }
 
     /**
-     * 版本解析：Spring AI 回退常量非空且形如 2.0.1。
+     * Version resolution: the Spring AI fallback constant is non-empty and shaped like a release number.
      */
     @Test
     void springAiVersionResolutionReturnsNonEmpty() {
@@ -44,7 +44,7 @@ class SpringAiStartupReporterTest {
     }
 
     /**
-     * 版本解析：LangChain4j 回退常量非空且形如 1.x。
+     * Version resolution: the LangChain4j fallback constant is non-empty and shaped like a 1.x release.
      */
     @Test
     void langchain4jVersionResolutionReturnsNonEmpty() {
@@ -53,7 +53,7 @@ class SpringAiStartupReporterTest {
                 "LangChain4j 版本应形如 1.19.0");
     }
 
-    /** 反射调用私有静态版本解析（测试专属小助手，避免扩大生产可见面） */
+    /** Calls the private static version resolver by reflection, a test-only helper that keeps the production surface unchanged. */
     private static final class SpringAiVersionReflect {
         static String version() {
             try {
@@ -66,7 +66,7 @@ class SpringAiStartupReporterTest {
         }
     }
 
-    /** 反射调用私有静态版本解析（测试专属小助手，避免扩大生产可见面） */
+    /** Calls the private static version resolver by reflection, a test-only helper that keeps the production surface unchanged. */
     private static final class LangChain4jVersionReflect {
         static String version() {
             try {

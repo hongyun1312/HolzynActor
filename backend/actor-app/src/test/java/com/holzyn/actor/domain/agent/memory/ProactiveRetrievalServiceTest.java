@@ -1,8 +1,8 @@
 package com.holzyn.actor.domain.agent.memory;
 
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiChatResult;
-import com.holzyn.actor.shared.dto.KnowledgeHit;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
+import com.holzyn.actor.shared.dto.memory.KnowledgeHit;
 import com.holzyn.actor.ai.spring.AiSpringChatGateway;
 import com.holzyn.actor.domain.agent.context.AgentCallContext;
 import com.holzyn.actor.domain.debug.service.AiCallContext;
@@ -41,10 +41,13 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * ProactiveRetrievalService 主动记忆检索（ProactAgent「Ask Only When Needed」）单元测试。
- * <p>验证：门控（开关/情境空白）、AI 判定（need true/false/解析失败/fail-open）、
- * 三源检索（角色记忆/世界大事记/知识卡 + 跨源去重）、【主动想起】段组装（预算截断）、
- * 冷却（need=true 后冷却期内不再自问）、trace 落点（stepType=proactive_retrieval + ref 前缀）。</p>
+ * Unit tests for the proactive memory retrieval of ProactiveRetrievalService, following the Ask Only When Needed
+ * approach of ProactAgent.
+ *
+ * It verifies the gate (switch and blank situation), the AI verdict (need true or false, parse failure and fail-open),
+ * the three-source retrieval (character memories, world chronicle and knowledge cards, with cross-source
+ * deduplication), the assembly of the proactively recalled section with budget truncation, the cooldown that prevents
+ * asking again right after need=true, and the trace target of stepType=proactive_retrieval with a ref prefix.
  */
 class ProactiveRetrievalServiceTest {
 
@@ -57,14 +60,14 @@ class ProactiveRetrievalServiceTest {
     private KnowledgeRetrievalService knowledgeRetrievalService;
     private WorldClockService worldClockService;
     private PromptCatalog promptTemplateService;
-    /** /B7：AI 调用与用量记录走契约，mock 类型必须是端口而不是实现。 */
+    /** and: AI calls and usage records go through contracts, so the mock types must be ports, not implementations. */
     private com.holzyn.actor.shared.port.AiGateway aiChatGateway;
     private com.holzyn.actor.shared.port.UsageMeter usageLogService;
 
     @BeforeEach
     void setUp() {
         service = new ProactiveRetrievalService();
-        //：trace 改经 AgentCallContext → TraceContextPort 发出；端口未绑定=空操作。
+        // the trace now goes out through AgentCallContext and TraceContextPort, and an unbound port is a no-op.
         AgentCallContext.bind(new com.holzyn.actor.domain.ops.plugin.TraceContextPortAdapter());
         memoryRepository = mock(ActorMemoryRepository.class);
         agentMemoryService = mock(AgentMemoryService.class);
@@ -82,7 +85,7 @@ class ProactiveRetrievalServiceTest {
         ReflectionTestUtils.setField(service, "promptTemplateService", promptTemplateService);
         ReflectionTestUtils.setField(service, "aiChatGateway", aiChatGateway);
         ReflectionTestUtils.setField(service, "usageLogService", usageLogService);
-        // 测试确定性：top-k=3、冷却 2 游戏小时
+        // Determinism for the test: top-k=3 and a cooldown of two game hours.
         ReflectionTestUtils.setField(service, "topK", 3);
         ReflectionTestUtils.setField(service, "cooldownGameHours", 2L);
     }
@@ -99,7 +102,7 @@ class ProactiveRetrievalServiceTest {
         AiCallContext.setSink(capturedSink[0]);
     }
 
-    /** 过滤出主动检索环节 trace（stepType=proactive_retrieval；AI 调用行 scene 同名但 stepType=ai_call）。 */
+    /** Filters out the proactive retrieval step traces, which use stepType=proactive_retrieval; AI call rows share the scene name but use stepType=ai_call. */
     private List<AiCallTrace> proactiveTraces() {
         return traces.stream().filter(t -> ProactiveRetrievalService.STEP_TYPE_PROACTIVE_RETRIEVAL.equals(t.getStepType())).toList();
     }
@@ -142,9 +145,9 @@ class ProactiveRetrievalServiceTest {
         return m;
     }
 
-    // ==================== 门控 ====================
+    // ==================== Gate ====================
 
-    /** 总开关关闭 → 跳过（无 AI、无 trace）。 */
+    /** With the master switch off the work is skipped, with no AI call and no trace. */
     @Test
     void skipsWhenDisabled() throws Exception {
         captureTraces();
@@ -154,7 +157,7 @@ class ProactiveRetrievalServiceTest {
         verify(aiChatGateway, never()).chatCompletion(anyLong(), anyLong(), any(), any());
     }
 
-    /** 情境空白 → 跳过（无判定输入）。 */
+    /** A blank situation is skipped, because there is no input for the verdict. */
     @Test
     void skipsWhenBlankSituation() throws Exception {
         captureTraces();
@@ -164,9 +167,9 @@ class ProactiveRetrievalServiceTest {
         verify(aiChatGateway, never()).chatCompletion(anyLong(), anyLong(), any(), any());
     }
 
-    // ==================== AI 判定 ====================
+    // ==================== AI verdict ====================
 
-    /** need=false：不检索、不进入冷却、写 need=false trace 留痕审计。 */
+    /** need=false retrieves nothing and starts no cooldown, while a need=false trace is written for audit. */
     @Test
     void needFalseNoRetrievalAndNoCooldown() throws Exception {
         captureTraces();
@@ -177,7 +180,7 @@ class ProactiveRetrievalServiceTest {
         assertEquals(1, tr.size(), "need=false 留痕一条");
         assertTrue(tr.get(0).getContent().startsWith("ref=npc:3 "), "content 带 ref 前缀");
         assertTrue(tr.get(0).getContent().contains("need=false"), "need=false 标记");
-        // 冷却不落（need=false 不是「想起过」）：第二次仍会判定
+        // No cooldown is set, because need=false is not a recall, so the second call still runs the verdict.
         stubGateway("{\"need\": true, \"query\": \"上次与张屠户的交易\", \"reason\": \"想起\"}");
         stubMemoryOnly();
         ProactiveRetrievalService.ProactiveResult r = service.maybeRetrieve(100L, "npc:3", 1L, "茶馆里坐着几个人");
@@ -185,7 +188,7 @@ class ProactiveRetrievalServiceTest {
         verify(aiChatGateway, times(2)).chatCompletion(anyLong(), eq(100L), any(), any());
     }
 
-    /** need=true：三源检索命中 → 组装【主动想起】段 + need=true trace。 */
+    /** need=true with a hit in all three sources assembles the proactively recalled section and writes a need=true trace. */
     @Test
     void needTrueRetrievesThreeSources() throws Exception {
         captureTraces();
@@ -203,7 +206,7 @@ class ProactiveRetrievalServiceTest {
                 service.maybeRetrieve(100L, "npc:3", 1L, "茶馆里坐着几个人，准备与张屠户谈米价");
         assertNotNull(result);
         assertNotNull(result.segment());
-        assertTrue(result.segment().startsWith("【主动想起】"), "段以【主动想起】开头");
+        assertTrue(result.segment().startsWith("[Recalled]"), "段以【主动想起】开头");
         assertTrue(result.segment().contains("[经历]"), "含角色记忆");
         assertTrue(result.segment().contains("[世界]"), "含世界大事记");
         assertTrue(result.segment().contains("[所知]"), "含知识卡");
@@ -217,7 +220,7 @@ class ProactiveRetrievalServiceTest {
                 && tr.get(0).getContent().contains("doc#33"), "trace 含三源命中 id");
     }
 
-    /** need=true 但某源为空：其余源照常注入。 */
+    /** need=true with one empty source still injects the other sources as usual. */
     @Test
     void needTruePartialSources() throws Exception {
         captureTraces();
@@ -237,7 +240,7 @@ class ProactiveRetrievalServiceTest {
         assertEquals(1, result.hits().size());
     }
 
-    /** need=true 全部源无命中：写 trace 不注入（fail-open 零注入）。 */
+    /** need=true with no hit in any source writes a trace and injects nothing, which is the fail-open zero-injection path. */
     @Test
     void needTrueNoHits() throws Exception {
         captureTraces();
@@ -254,7 +257,7 @@ class ProactiveRetrievalServiceTest {
         assertTrue(tr.get(0).getContent().contains("检索无命中"));
     }
 
-    /** need=true 但 query 缺失：降级用情境文本检索（fail-open 兜底）。 */
+    /** need=true without a query degrades to retrieving with the situational text, which is the fail-open fallback. */
     @Test
     void needTrueEmptyQueryFallsBackToSituation() throws Exception {
         captureTraces();
@@ -271,7 +274,7 @@ class ProactiveRetrievalServiceTest {
         verify(agentMemoryService).retrieve(eq(100L), eq("npc:3"), org.mockito.ArgumentMatchers.contains("茶馆"), anyInt());
     }
 
-    /** AI 判定失败（网关抛异常）→ fail-open 跳过（不写 proactive trace、不冷却）。 */
+    /** A failed AI verdict caused by a gateway exception is skipped fail-open, writing no proactive trace and starting no cooldown. */
     @Test
     void failOpenOnAiFailure() throws Exception {
         captureTraces();
@@ -283,7 +286,7 @@ class ProactiveRetrievalServiceTest {
                 .thenThrow(new RuntimeException("gateway down"));
         assertNull(service.maybeRetrieve(100L, "npc:3", 1L, "情境"));
         assertTrue(proactiveTraces().isEmpty(), "AI 失败不写 proactive trace");
-        // 未冷却：下一次可重试
+        // No cooldown is set, so the next call can retry.
         stubGateway("{\"need\": true, \"query\": \"某事\", \"reason\": \"r\"}");
         stubClock();
         when(agentMemoryService.retrieve(eq(100L), eq("npc:3"), anyString(), anyInt()))
@@ -294,7 +297,7 @@ class ProactiveRetrievalServiceTest {
         assertNotNull(service.maybeRetrieve(100L, "npc:3", 1L, "情境"), "AI 失败不冷却，下次可重试");
     }
 
-    /** 判定 JSON 非法 → fail-open 跳过。 */
+    /** An illegal verdict JSON is skipped fail-open. */
     @Test
     void invalidVerdictFailsOpen() throws Exception {
         captureTraces();
@@ -303,34 +306,35 @@ class ProactiveRetrievalServiceTest {
         assertTrue(proactiveTraces().isEmpty());
     }
 
-    /** 批 4 记忆与反思链·段 2F 对齐：主动检索判定前置 memoryChainContext（段1A+1C+2D+2E）。 */
+    /** Batch 4 alignment of the memory and reflection chain with segment 2F: the proactive retrieval verdict is prefixed with memoryChainContext made of segments 1A, 1C, 2D and 2E. */
     @Test
     void judgePrependsMemoryChainContextToPrompt() throws Exception {
         captureTraces();
         com.holzyn.actor.domain.agent.context.AiContextInjector injector =
                 mock(com.holzyn.actor.domain.agent.context.AiContextInjector.class);
         when(injector.memoryChainContext(eq(100L), eq("npc:3"), any()))
-                .thenReturn("【世界观】\n青禾村四面环山。\n\n【我的身份与处境】\n姓名：林安\n\n"
-                        + "【当前世界动态】\n世界历 0420-05-15 06时00分 · 夏季\n\n【当前状态】\n- 需求：饥饿 68/100（略饿）");
+                .thenReturn("【World setting】\n青禾村四面环山。\n\n【Who you are】\n姓名：林安\n\n"
+                        + "【World now】\n世界历 0420-05-15 06时00分 · 夏季\n\n【Current state】\n- 需求：饥饿 68/100（略饿）");
         ReflectionTestUtils.setField(service, "aiContextInjector", injector);
         stubGateway("{\"need\": false, \"query\": \"\", \"reason\": \"日常熟悉场景，无需额外想起\"}");
         stubClock();
         stubMemoryOnly();
         assertNull(service.maybeRetrieve(100L, "npc:3", 1L, "日常情境"));
-        // 捕获实际请求：user 消息应前置记忆链段位（段1A 世界观 + 段1C 角色卡 + 段2D 世界动态 + 段2E 状态）
+        // Capture the real request: the user message must be prefixed with the memory chain segments, that is segment
+        // 1A worldview, segment 1C character card, segment 2D world dynamics and segment 2E state.
         org.mockito.ArgumentCaptor<AiChatRequest> reqCaptor = org.mockito.ArgumentCaptor.forClass(AiChatRequest.class);
         verify(aiChatGateway).chatCompletion(anyLong(), eq(100L), any(), reqCaptor.capture());
         String user = reqCaptor.getValue().messages().get(1).content();
-        assertTrue(user.contains("【世界观】"), "应含段1A世界观: " + user);
-        assertTrue(user.contains("【我的身份与处境】"), "应含段1C角色卡: " + user);
-        assertTrue(user.contains("【当前世界动态】"), "应含段2D世界动态: " + user);
-        assertTrue(user.contains("【当前状态】"), "应含段2E当前状态: " + user);
+        assertTrue(user.contains("【World setting】"), "应含段1A世界观: " + user);
+        assertTrue(user.contains("【Who you are】"), "应含段1C角色卡: " + user);
+        assertTrue(user.contains("【World now】"), "应含段2D世界动态: " + user);
+        assertTrue(user.contains("【Current state】"), "应含段2E当前状态: " + user);
         assertTrue(user.contains("日常熟悉场景") || user.contains("prompt"), "模板仍在注入段之后: " + user);
     }
 
-    // ==================== 冷却 ====================
+    // ==================== Cooldown ====================
 
-    /** need=true 后进入冷却：冷却期内再次自问直接跳过（不再调 AI）。 */
+    /** need=true starts a cooldown, during which a new self-query is skipped without calling the AI again. */
     @Test
     void cooldownAfterNeedTrueBlocksSecondAttempt() throws Exception {
         captureTraces();
@@ -339,18 +343,20 @@ class ProactiveRetrievalServiceTest {
         stubMemoryOnly();
         assertNotNull(service.maybeRetrieve(100L, "npc:3", 1L, "情境一"));
         verify(aiChatGateway, times(1)).chatCompletion(anyLong(), eq(100L), any(), any());
-        // 第二次（同游戏小时，diff=0 < 2）：冷却直接跳过，不再调 AI
+        // The second call in the same game hour has a difference of 0, below 2, so the cooldown skips it without
+        // calling the AI again.
         assertNull(service.maybeRetrieve(100L, "npc:3", 1L, "情境二"));
         verify(aiChatGateway, times(1)).chatCompletion(anyLong(), eq(100L), any(), any());
         assertTrue(proactiveTraces().stream().noneMatch(t -> t.getContent() != null && t.getContent().contains("need=false")),
                 "冷却跳过不写 need=false trace");
     }
 
-    /** 冷却窗口判定（包可见）：游戏小时差 < 冷却 → 在冷却内。 */
+    /** Cooldown window check, package visible: a game hour difference below the cooldown means still cooling down. */
     @Test
     void withinCooldownWindowGameHours() {
         LocalDateTime last = LocalDateTime.now().minusMinutes(10);
-        // last → 100h，now → 101h，差 1 < 2 → 冷却内
+        // The last call was at 100 hours and now is 101 hours, a difference of 1 below 2, so the window is still
+        // cooling down.
         when(worldClockService.gameHourAt(eq(100L), any(LocalDateTime.class))).thenAnswer(inv -> {
             LocalDateTime at = inv.getArgument(1);
             return Math.abs(java.time.Duration.between(last, at).getSeconds()) < 5 ? 100L : 101L;
@@ -358,7 +364,7 @@ class ProactiveRetrievalServiceTest {
         assertTrue(service.withinCooldownWindow(100L, last), "1 游戏小时差 < 2 → 冷却内");
     }
 
-    /** 冷却窗口判定：差 ≥ 冷却 → 已过期（放行）。 */
+    /** Cooldown window check: a difference at or above the cooldown means the window expired and the work passes. */
     @Test
     void withinCooldownWindowExpired() {
         LocalDateTime last = LocalDateTime.now().minusMinutes(10);
@@ -369,14 +375,14 @@ class ProactiveRetrievalServiceTest {
         assertFalse(service.withinCooldownWindow(100L, last), "3 游戏小时差 ≥ 2 → 已过期");
     }
 
-    /** 冷却=0（关闭冷却）：恒放行。 */
+    /** A cooldown of 0 disables cooling and always passes. */
     @Test
     void cooldownZeroAlwaysAllows() {
         ReflectionTestUtils.setField(service, "cooldownGameHours", 0L);
         assertFalse(service.withinCooldownWindow(100L, LocalDateTime.now().minusMinutes(1)), "冷却 0 恒放行");
     }
 
-    /** 世界时钟不可用：回退真实小时判定（同刻差 < 2 小时 → 冷却内）。 */
+    /** When the world clock is unavailable the check falls back to real hours, so a difference below two hours still counts as cooling down. */
     @Test
     void withinCooldownWindowRealTimeFallback() {
         ReflectionTestUtils.setField(service, "worldClockService", null);
@@ -384,9 +390,9 @@ class ProactiveRetrievalServiceTest {
         assertFalse(service.withinCooldownWindow(100L, LocalDateTime.now().minusHours(5)), "超真实 2 小时已过期");
     }
 
-    // ==================== 静态纯逻辑 ====================
+    // ==================== Static pure logic ====================
 
-    /** parseVerdict：need=true 完整解析。 */
+    /** parseVerdict fully parses need=true. */
     @Test
     void parseVerdictNeedTrue() {
         var v = ProactiveRetrievalService.parseVerdict(
@@ -397,7 +403,7 @@ class ProactiveRetrievalServiceTest {
         assertEquals("关系到本次交易", v.reason());
     }
 
-    /** parseVerdict：need=false。 */
+    /** parseVerdict parses need=false. */
     @Test
     void parseVerdictNeedFalse() {
         var v = ProactiveRetrievalService.parseVerdict("{\"need\": false, \"reason\": \"熟悉\"}");
@@ -406,7 +412,7 @@ class ProactiveRetrievalServiceTest {
         assertNull(v.query());
     }
 
-    /** parseVerdict：非法/空白 → null。 */
+    /** parseVerdict returns null for illegal or blank input. */
     @Test
     void parseVerdictInvalid() {
         assertNull(ProactiveRetrievalService.parseVerdict(null));
@@ -415,14 +421,14 @@ class ProactiveRetrievalServiceTest {
         assertNull(ProactiveRetrievalService.parseVerdict("{\"query\": \"x\"}"));
     }
 
-    /** buildSegment：渲染各源标签；无命中 → 空串。 */
+    /** buildSegment renders the label of each source, and no hit yields an empty string. */
     @Test
     void buildSegmentRenders() {
         String seg = ProactiveRetrievalService.buildSegment("q", "r", List.of(
                 new ProactiveRetrievalService.Hit("mem", 1L, "经历A"),
                 new ProactiveRetrievalService.Hit("proj", 2L, "世界B"),
                 new ProactiveRetrievalService.Hit("doc", 3L, "所知C")), 300);
-        assertTrue(seg.startsWith("【主动想起】"));
+        assertTrue(seg.startsWith("[Recalled]"));
         assertTrue(seg.contains("[经历] 经历A"));
         assertTrue(seg.contains("[世界] 世界B"));
         assertTrue(seg.contains("[所知] 所知C"));
@@ -430,7 +436,7 @@ class ProactiveRetrievalServiceTest {
         assertEquals("", ProactiveRetrievalService.buildSegment("q", "r", null, 300));
     }
 
-    /** buildSegment：2026-10-10 决策不设 token 预算——命中全量注入（不再按预算丢弃后续）。 */
+    /** buildSegment follows the decision that there is no token budget, so every hit is injected in full and nothing is dropped for budget reasons. */
     @Test
     void buildSegmentKeepsAllHitsWithoutBudget() {
         String longText = "长".repeat(500);
@@ -441,7 +447,7 @@ class ProactiveRetrievalServiceTest {
         assertTrue(seg.contains("[世界]"), "不设预算：后续命中全量保留（此前按 token 预算丢弃）");
     }
 
-    /** maxTokensOf：默认 300，0/负回退。 */
+    /** maxTokensOf defaults to 300 and falls back for 0 or a negative value. */
     @Test
     void maxTokensOfDefault() {
         assertEquals(300, ProactiveRetrievalService.maxTokensOf(0));
@@ -449,7 +455,7 @@ class ProactiveRetrievalServiceTest {
         assertEquals(200, ProactiveRetrievalService.maxTokensOf(200));
     }
 
-    /** kindLabel：mem/proj/doc 标签。 */
+    /** kindLabel maps mem, proj and doc to their labels. */
     @Test
     void kindLabel() {
         assertEquals("经历", ProactiveRetrievalService.kindLabel("mem"));
@@ -458,7 +464,7 @@ class ProactiveRetrievalServiceTest {
         assertEquals("记忆", ProactiveRetrievalService.kindLabel("other"));
     }
 
-    /** abbreviate：截断加省略号。 */
+    /** abbreviate truncates and appends an ellipsis. */
     @Test
     void abbreviateTrims() {
         assertNull(ProactiveRetrievalService.abbreviate(null, 5));
@@ -467,7 +473,7 @@ class ProactiveRetrievalServiceTest {
         assertEquals("abc", ProactiveRetrievalService.abbreviate("abc", 5));
     }
 
-    // ==================== 私有辅助 ====================
+    // ==================== Private helpers ====================
 
     private void stubMemoryOnly() {
         when(agentMemoryService.retrieve(eq(100L), eq("npc:3"), anyString(), anyInt()))

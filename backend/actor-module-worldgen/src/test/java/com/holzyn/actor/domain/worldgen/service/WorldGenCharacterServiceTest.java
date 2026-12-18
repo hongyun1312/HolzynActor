@@ -1,11 +1,11 @@
 package com.holzyn.actor.domain.worldgen.service;
 
-import com.holzyn.actor.shared.dto.CharacterRefView;
-import com.holzyn.actor.shared.dto.CharacterSeedCommand;
-import com.holzyn.actor.shared.dto.WorldSettingView;
+import com.holzyn.actor.shared.dto.character.CharacterRefView;
+import com.holzyn.actor.shared.dto.character.CharacterSeedCommand;
+import com.holzyn.actor.shared.dto.world.WorldSettingView;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
-import com.holzyn.actor.shared.port.CharacterSeedPort;
-import com.holzyn.actor.shared.port.WorldSeedPort;
+import com.holzyn.actor.shared.port.character.CharacterSeedPort;
+import com.holzyn.actor.shared.port.worldgen.WorldSeedPort;
 import com.holzyn.actor.domain.worldgen.entity.ActorWorldgenNodeAttempt;
 import com.holzyn.actor.domain.worldgen.entity.ActorWorldgenTask;
 import com.holzyn.actor.domain.worldgen.entity.ActorWorldgenWorkflow;
@@ -37,7 +37,7 @@ import static org.mockito.Mockito.when;
 import com.holzyn.actor.domain.worldgen.service.WorldGenCharacterService;
 
 /**
- * WorldGenCharacterService（M4 character 工作流，2026-09-29_05 适配轮）单元测试。
+ * WorldGenCharacterService（character 工作流，_05 适配轮）单元测试。
  * <p>职责：验证——世界设定注入（分节拼装/空项目降级）、阵容检查点、角色落库
  * （depth+roster 合并建行、幂等跳过、结构列/重要度/建档锚定文本组装）。</p>
  */
@@ -153,18 +153,58 @@ class WorldGenCharacterServiceTest {
             ]}
             """;
 
+    /** English-world fixtures: same schema, English values, so any CJK left in the archive is a label. */
+    private static final String ROSTER_EN_JSON = """
+            {"characters":[
+              {"name":"Maren Gristle","role":"Oil-renderer's apprentice","importance":"主角","gender":"female",
+               "race":"Saltborn","age":"23","affiliation":"The Guild","occupation":"oil renderer",
+               "tagline":"steady hands, short temper"}
+            ]}
+            """;
+
+    private static final String DEPTH_EN_JSON = """
+            {"characters":[
+              {"name":"Maren Gristle","depth":{"character_depth":{
+                "skeleton":{"name":"Maren Gristle","title":"Oil-renderer's apprentice","gender":"female",
+                  "race":"Saltborn","age":"23","origin":"The rendering quarter","background":"Six years scraping blubber",
+                  "appearance":"Tallow-stained hands"},
+                "beliefs":{"core_values":["keep the oil clean"],"desires":["her own stall"],"fears":["the Guild ledger"],
+                  "beliefs":["a fair measure buys a quiet night"]},
+                "deep":{"secret":"she skims a cup per vat","trauma":"her mother sold the kettle","moral_boundary":"never short a customer",
+                  "growth_arc":"learns to keep two ledgers"},
+                "voice":{"speech_style":"blunt","catchphrases":["watch the flame"],"tone":"dry","language_habits":"drops her g's"}
+              }}}
+            ]}
+            """;
+
     @Test
-    @DisplayName("世界设定注入：9 分节拼装摘要")
+    @DisplayName("世界设定注入：统一渲染器输出身份行与分节")
     void buildCharacterInputsAssemblesWorldSetting() {
         when(worldSeedPort.latestSetting(5L)).thenReturn(new WorldSettingView(
                 null, 5L, 1, "青禾村", "仙侠", null, null, "群山环抱的村落", "沈氏宗族、云来茶馆",
                 null, null, null, null, null, null, null, null, null, null));
 
         Map<String, String> inputs = service.buildCharacterInputs(5L);
-        assertTrue(inputs.get("worldSetting").contains("【世界名称】") && inputs.get("worldSetting").contains("青禾村"));
-        assertTrue(inputs.get("worldSetting").contains("【地理设定】") && inputs.get("worldSetting").contains("群山环抱的村落"));
+        assertTrue(inputs.get("worldSetting").startsWith("[World setting]\nname: 青禾村"),
+                "身份行与段标记必须就位：" + inputs.get("worldSetting"));
+        assertTrue(inputs.get("worldSetting").contains("【Geography】") && inputs.get("worldSetting").contains("群山环抱的村落"));
         assertEquals("仙侠", inputs.get("genre"));
-        assertEquals("中文", inputs.get("language"));
+        // Language is derived from the world setting, so a setting without an explicit language
+        // yields the default label rather than a hard-coded "中文".
+        assertEquals(com.holzyn.actor.shared.view.ContentLanguage.DEFAULT.promptLabel(),
+                inputs.get("language"));
+    }
+
+    @Test
+    @DisplayName("世界设定注入：英文世界的 genre 输入是英文标签，不是契约里的编码")
+    void buildCharacterInputsLocalizesGenre() {
+        when(worldSeedPort.latestSetting(5L)).thenReturn(new WorldSettingView(
+                null, 5L, 1, "Saltmere", "qihuan", null, "en-US", null, null, null, null, null,
+                null, null, null, null, null, null, null, null));
+
+        Map<String, String> inputs = service.buildCharacterInputs(5L);
+        assertEquals("Fantasy", inputs.get("genre"), "英文世界的题材不得把编码或中文标签送进提示词");
+        assertEquals("English", inputs.get("language"));
     }
 
     @Test
@@ -173,7 +213,8 @@ class WorldGenCharacterServiceTest {
         when(worldSeedPort.latestSetting(5L)).thenReturn(null);
         Map<String, String> inputs = service.buildCharacterInputs(5L);
         assertEquals("", inputs.getOrDefault("worldSetting", ""));
-        assertEquals("中文", inputs.get("language"));
+        assertEquals(com.holzyn.actor.shared.view.ContentLanguage.DEFAULT.promptLabel(),
+                inputs.get("language"));
     }
 
     @Test
@@ -219,6 +260,56 @@ class WorldGenCharacterServiceTest {
     }
 
     @Test
+    @DisplayName("角色落库：英文世界档案按语言渲染，标签不再残留中文")
+    void persistCharactersRendersArchiveInWorldLanguage() {
+        ActorWorldgenTask english = new ActorWorldgenTask();
+        english.setId(10L);
+        english.setWorkflowId(1L);
+        english.setProjectId(5L);
+        english.setStatus(WorldGenStatus.SUCCEEDED);
+        english.setInputJson("{\"language\":\"en-US\"}");
+        when(taskRepository.findById(10L)).thenReturn(Optional.of(english));
+
+        succeed("agent_roster", ROSTER_EN_JSON);
+        succeed("agent_character_depth", DEPTH_EN_JSON);
+
+        service.persistCharacters(10L);
+
+        ArgumentCaptor<CharacterSeedCommand> captor = ArgumentCaptor.forClass(CharacterSeedCommand.class);
+        Mockito.verify(characterSeedPort).create(captor.capture());
+        String detail = captor.getValue().detail();
+        assertTrue(detail.startsWith("[Character archive] Maren Gristle"), "英文档案标题：" + detail);
+        assertTrue(detail.contains("Secret: "), "标签随语言切换：" + detail);
+        assertFalse(detail.chars().anyMatch(ch -> ch >= 0x2E80), "英文档案不得含 CJK：" + detail);
+    }
+
+    /**
+     * The gender column holds the stored vocabulary (男/女), never the English enum the prompt asks for:
+     * marriage, pregnancy and the family graph compare against those literals, so a stored "female"
+     * makes every one of those branches silently skip an English world.
+     */
+    @Test
+    @DisplayName("角色落库：英文世界 roster 的 gender 归一为存储词表")
+    void persistCharactersNormalizesRosterGender() {
+        ActorWorldgenTask english = new ActorWorldgenTask();
+        english.setId(10L);
+        english.setWorkflowId(1L);
+        english.setProjectId(5L);
+        english.setStatus(WorldGenStatus.SUCCEEDED);
+        english.setInputJson("{\"language\":\"en-US\"}");
+        when(taskRepository.findById(10L)).thenReturn(Optional.of(english));
+
+        succeed("agent_roster", ROSTER_EN_JSON);
+        succeed("agent_character_depth", DEPTH_EN_JSON);
+
+        service.persistCharacters(10L);
+
+        ArgumentCaptor<CharacterSeedCommand> captor = ArgumentCaptor.forClass(CharacterSeedCommand.class);
+        Mockito.verify(characterSeedPort).create(captor.capture());
+        assertEquals("女", captor.getValue().gender(), "roster 里的 female 不得原样落库");
+    }
+
+    @Test
     @DisplayName("角色落库幂等：同项目同名已存在 → 跳过不建行")
     void persistCharactersSkipsExistingNames() {
         existingNames.add("沈砚秋");
@@ -246,15 +337,15 @@ class WorldGenCharacterServiceTest {
     }
 
     @Test
-    @DisplayName("worldSettingText：分节拼接与超长截断")
+    @DisplayName("worldSettingText：统一渲染器输出、分节存在与超长截断")
     void worldSettingTextTruncatesLongSections() {
         WorldSettingView ws = new WorldSettingView(
                 null, 0L, null, "青禾村", null, null, null, "山".repeat(3000), null, null, null,
                 null, null, null, null, null, null, null, null);
         String text = WorldGenCharacterService.worldSettingText(ws);
-        assertTrue(text.contains("【世界名称】") && text.contains("青禾村"));
-        assertTrue(text.contains("【地理设定】"));
-        assertTrue(text.length() < 2200, "地理设定应被截断（2000 上限），实际长度=" + text.length());
+        assertTrue(text.startsWith("[World setting]\nname: 青禾村"), "身份行与段标记必须就位：" + text);
+        assertTrue(text.contains("【Geography】"));
+        assertTrue(text.length() < 2200, "地理设定应被截断（NARRATIVE 档单节上限 2000），实际长度=" + text.length());
         assertEquals("", WorldGenCharacterService.worldSettingText(null), "null 世界设定返回空串（非 null）");
         assertNotNull(WorldGenCharacterService.worldSettingText(
                 new WorldSettingView(null, 0L, null, null, null, null, null, null, null, null, null,

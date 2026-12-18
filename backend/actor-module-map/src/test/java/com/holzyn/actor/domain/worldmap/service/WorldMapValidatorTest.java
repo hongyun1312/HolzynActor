@@ -7,7 +7,7 @@ import com.holzyn.actor.domain.worldmap.model.WorldMapHomeMember;
 import com.holzyn.actor.domain.worldmap.model.WorldMapLayout;
 import com.holzyn.actor.domain.worldmap.model.WorldMapRegion;
 import com.holzyn.actor.domain.worldmap.model.WorldMapRoad;
-import com.holzyn.actor.shared.dto.WorldLocationView;
+import com.holzyn.actor.shared.dto.world.WorldLocationView;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -17,7 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * WorldMapValidator 单元测试（位置移动与地图生成系统 M1，V1.3 第六层：纯静态构造断言）。
+ * WorldMapValidator 单元测试（位置移动与地图生成系统，V1.3 第六层：纯静态构造断言）。
  * <p>职责：空间合法性（坐标界内/区域不重叠/住所不落路/住所间距）与引用完整性
  * （每角色恰一间住所/locationId 与 characterRef 存在）——任一失败整批回退机制兜底。</p>
  */
@@ -30,7 +30,7 @@ class WorldMapValidatorTest {
     /**
      * 地点视图（P11 契约）：校验器只用到 id/name，形状对齐 {@code locationsOf} 的返回值。
      *
-     * <p>B6 之前造的是 {@code ActorWorldLocation} 实体（本模块现在看不到 world 的实体）。</p>
+ * <p> 之前造的是 {@code ActorWorldLocation} 实体（本模块现在看不到 world 的实体）。</p>
      */
     private WorldLocationView loc(long id, String name) {
         return new WorldLocationView(id, name, null, null, null, null, null, null, null, null);

@@ -135,7 +135,7 @@ public class ModelProvider {
     /**
      * 入库前初始化默认值（与表结构默认值保持一致，避免空字段）。
      */
-    /** 乐观锁版本号（R5 标准列）：JPA {@code @Version} 维护，每次更新 +1。 */
+    /** 乐观锁版本号（标准列）：JPA {@code @Version} 维护，每次更新 +1。 */
     @Version
     @Column(name = "row_version", nullable = false)
     private long rowVersion;

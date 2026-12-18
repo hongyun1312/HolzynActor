@@ -10,7 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * DebugLogBuffer 环形缓冲单元测试（2026-08-20 调试前端实时日志）。
+ * DebugLogBuffer 环形缓冲单元测试（调试前端实时日志）。
  * <p>职责：验证——环形覆盖（满则丢最旧）、recent(N)/all() 顺序、容量下限保护。</p>
  * <p>说明：直接构造 {@code new DebugLogBuffer(capacity, enabled)}（包内测试），不依赖 Spring。</p>
  */

@@ -78,7 +78,7 @@ public interface WorldFactService {
     FactChange fulfill(FactCommand cmd, String reason);
 
     /**
-     * 扫描并过期到期事实（M4 的小时钩子会调用；M0 只提供能力）。
+ * 扫描并过期到期事实（的小时钩子会调用； 只提供能力）。
      *
      * @param projectId 项目/世界 ID
      *

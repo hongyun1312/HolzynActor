@@ -24,7 +24,7 @@ import org.springframework.stereotype.Component;
 
 /**
  * 坐标换算器（U 轨道 U1 服务端对接层，§6 插件化预留切换点 3 兑现，）。
- * <p>HA 网格（actor_sandbox_state/摆放 posX·posZ，青禾村场景中心 (0,0)）↔ Unity 世界坐标
+ * <p>HA 网格（actor_sandbox_state/摆放 posX·posZ，场景中心 (0,0)）↔ Unity 世界坐标
  * 双向换算：{@code unity = ha × meterPerCell + originOffset}；y 直通（前期无高度）。
  * 默认映射 1 格 = 0.2 米（500 网格 ↔ 100m 场景，原点对齐场景中心 (0,0)），
  * 映射规则可配（holzyn.actor.unity.coordinate.*）。</p>

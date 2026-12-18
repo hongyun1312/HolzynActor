@@ -19,7 +19,7 @@
 package com.holzyn.actor.domain.dialogue.vo;
 
 /**
- * 对谈上下文配置视图（M4：作者注释 + 滚动窗口摘要 + 世界书统计）。
+ * 对谈上下文配置视图（作者注释 + 滚动窗口摘要 + 世界书统计）。
  *
  * @param authorNote           作者注释内容（空串=未启用）
  * @param authorNoteDepth      作者注释位置：0=system 最前 / 1=system 末尾 / 2=user 段首

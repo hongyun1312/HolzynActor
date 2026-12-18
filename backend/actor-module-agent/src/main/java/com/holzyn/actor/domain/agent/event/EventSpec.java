@@ -26,13 +26,13 @@ import lombok.NoArgsConstructor;
 import java.util.List;
 
 /**
- * 世界事件发布规格（B1 世界事件总线，domain/agent/event）。
+ * 世界事件发布规格（世界事件总线，domain/agent/event）。
  * <p>发布方通过 {@link WorldEventBus#publish(Long, Long, EventSpec)} 描述「世界发生了什么」：
  * 事件类别（kind）/ 来源（source）/ 参与角色（characterRefs，统一 characterRef：special:{id}/crowd:{id}）/
  * 地点（locationId + locationName 快照）/ 可见性（visibility）/ 标题内容 / 结构化载荷（payloadJson）/
- * 事件重要度（importance，B4 / 记忆沉淀依据）/ 游戏时刻（gameHour，缺省由总线从世界时钟解析）/
+ * 事件重要度（importance， / 记忆沉淀依据）/ 游戏时刻（gameHour，缺省由总线从世界时钟解析）/
  * 幂等键（sourceKey）。</p>
- * <p>对齐系统框架 §3.1（R2）：复用 kind/source/game_hour，不另设 event_type/game_time 同义列；
+ * <p>对齐系统框架 §3.1：复用 kind/source/game_hour，不另设 event_type/game_time 同义列；
  * kind 枚举扩展 action/crowd/world；visibility=global/location（缺省）/private。</p>
  */
 @Data
@@ -81,7 +81,7 @@ public class EventSpec {
     private String payloadJson;
 
     /**
-     * 事件重要度（1-5，B4 / 记忆沉淀依据：参与者经历记忆/项目级大事记的写入阈值来源；
+ * 事件重要度（1-5， / 记忆沉淀依据：参与者经历记忆/项目级大事记的写入阈值来源；
      * 缺省 3；重大世界事件（world/evolution）由发布方显式给 4+ 以进【世界大事记】）
      */
     private Integer importance;

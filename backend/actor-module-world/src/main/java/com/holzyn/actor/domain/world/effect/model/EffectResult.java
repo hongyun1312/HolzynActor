@@ -19,7 +19,7 @@
 package com.holzyn.actor.domain.world.effect.model;
 
 /**
- * 单个效果 op 的落地结果（M3）。
+ * 单个效果 op 的落地结果。
  *
  * <p>{@code factId}/{@code planId} 供调用方回写 knowledge 或日志；
  * {@code status=SKIPPED_NO_INVENTORY} 表示物品域未装配，按 R24 降级不抛异常。</p>

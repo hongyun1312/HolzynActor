@@ -22,8 +22,8 @@ import com.holzyn.actor.domain.mapgen.repository.ActorWorldMapRepository;
 import com.holzyn.actor.domain.mapgen.service.MapGenOrchestrator;
 import com.holzyn.actor.domain.worldmap.service.WorldMapGenerationService;
 import com.holzyn.actor.domain.worldmap.vo.WorldMapGenerateVO;
-import com.holzyn.actor.shared.dto.MapGenerateBrief;
-import com.holzyn.actor.shared.port.MapGenerationPort;
+import com.holzyn.actor.shared.dto.map.MapGenerateBrief;
+import com.holzyn.actor.shared.port.map.MapGenerationPort;
 
 /**
  * {@link MapGenerationPort} 的实现（P71）。

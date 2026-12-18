@@ -1,22 +1,22 @@
 package com.holzyn.actor.domain.memory.service;
 
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiChatResult;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
 import com.holzyn.actor.shared.port.AiGateway;
 import com.holzyn.actor.shared.error.BizException;
-import com.holzyn.actor.shared.dto.CharacterBrainView;
-import com.holzyn.actor.shared.dto.CharacterGoalView;
-import com.holzyn.actor.shared.dto.CharacterRelationView;
-import com.holzyn.actor.shared.dto.CharacterView;
+import com.holzyn.actor.shared.dto.character.CharacterBrainView;
+import com.holzyn.actor.shared.dto.character.CharacterGoalView;
+import com.holzyn.actor.shared.dto.character.CharacterRelationView;
+import com.holzyn.actor.shared.dto.character.CharacterView;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
-import com.holzyn.actor.shared.port.ContextSegmentPort;
-import com.holzyn.actor.shared.port.PersonaPort;
+import com.holzyn.actor.shared.port.agent.ContextSegmentPort;
+import com.holzyn.actor.shared.port.growth.PersonaPort;
 import com.holzyn.actor.shared.port.PromptCatalog;
 import com.holzyn.actor.domain.memory.entity.ActorCoreMemory;
 import com.holzyn.actor.domain.memory.repository.ActorCoreMemoryRepository;
 import com.holzyn.actor.domain.memory.vo.CoreBlockVO;
 import com.holzyn.actor.domain.memory.vo.CoreMemoryVO;
-import com.holzyn.actor.shared.port.ProjectPort;
+import com.holzyn.actor.shared.port.project.ProjectPort;
 import com.holzyn.actor.shared.port.UsageMeter;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -45,7 +45,7 @@ import com.holzyn.actor.domain.memory.service.CoreMemoryService;
 import com.holzyn.actor.domain.memory.service.MemoryArchiveService;
 
 /**
- * L3 核心记忆服务单元测试（M3，domain/memory/service，同包）。
+ * L3 核心记忆服务单元测试（domain/memory/service，同包）。
  * <p>职责：验证——静态基线组合渲染（特殊型模块源 / 普通型轻量 / 空态）、【核心记忆】段渲染
  * （基线 + 核心块 + 顺序 + 有界）、核心块 CRUD（新建/块键校验/内容有界/块数上限/同键升级版本链/软删）、
  * agent 自编辑应用（update/create/delete、只读块拒绝、块数上限、普通型拒绝）。</p>
@@ -291,17 +291,17 @@ class CoreMemoryServiceTest {
 
         String seg = service.renderCoreSegment(100L, "npc:3");
 
-        assertTrue(seg.startsWith("【核心记忆】"), "应以【核心记忆】标题开头");
-        assertTrue(seg.contains("身份基线"), "应含静态基线段");
-        assertTrue(seg.contains("核心块"), "应含核心块段");
+        assertTrue(seg.startsWith("【Core memory】"), "should start with the core memory header");
+        assertTrue(seg.contains("Identity baseline"), "should carry the identity baseline");
+        assertTrue(seg.contains("Core blocks"), "should carry the core blocks");
         assertTrue(seg.contains("[核心信念] 守护家园高于一切"), "应含重要度 5 的块（在前）");
         assertTrue(seg.contains("[custom:座右铭] 行胜于言"), "应含自定义块（块名空时显示名=块键）");
     }
 
     /**
-     * 2026-10-10 身份重复注入根治：AI 注入口径的【核心记忆】基线只保留不重复的恒定事实
+ * 身份重复注入根治：AI 注入口径的【核心记忆】基线只保留不重复的恒定事实
      * （脑力档位 + active 目标），<b>不</b>含 persona 档案分片与关键关系——二者由段 1C
-     * 【我的身份与处境】/对话 system prompt 渲染（用户报障：请求输入中身份内容重复两次）。
+     * 【Who you are】/对话 system prompt 渲染（用户报障：请求输入中身份内容重复两次）。
      */
     @Test
     void renderCoreSegmentPromptBaselineSkipsPersonaAndRelations() {
@@ -316,16 +316,17 @@ class CoreMemoryServiceTest {
 
         String seg = service.renderCoreSegment(100L, "npc:3");
 
-        assertTrue(seg.contains("身份基线"), "基线仍含段标题");
+        assertTrue(seg.contains("Identity baseline"), "基线仍含段标题");
         assertTrue(seg.contains("脑力：档位 full / 模型 auto"), "基线保留 brainProfile 恒定事实");
         assertTrue(seg.contains("长期目标：还清旧债"), "基线保留 active 目标恒定事实");
         assertFalse(seg.contains("【身份锚定】"), "AI 注入口径基线不得重复 persona 分片（段 1C 已渲染）");
         assertFalse(seg.contains("【人格与价值观】"), "AI 注入口径基线不得重复 persona 分片");
-        assertFalse(seg.contains("关键关系"), "AI 注入口径基线不得重复关键关系（段 1C【关键关系】已渲染）");
+        assertFalse(seg.contains("关键关系") || seg.contains("Key relations"),
+                "AI 注入口径基线不得重复关键关系（段 1C【Key relations】已渲染）");
     }
 
     /**
-     * 2026-10-10 身份重复注入根治：前端「核心记忆」详情展示口径（renderBaselineText）保持全量——
+ * 身份重复注入根治：前端「核心记忆」详情展示口径（renderBaselineText）保持全量——
      * persona 档案分片与关键关系仍在（展示非 Prompt，不受注入去重约束）。
      */
     @Test
@@ -584,7 +585,7 @@ class CoreMemoryServiceTest {
         assertNull(coreStore.get(0).getSupersedesId());
     }
 
-    // ==================== M4 归档挂钩（旧块写归档：升级 superseded / 删除 manual / 手动归档块） ====================
+    // ==================== 归档挂钩（旧块写归档：升级 superseded / 删除 manual / 手动归档块） ====================
 
     /**
      * 更新核心块（版本链）→ 旧块写归档 reason=superseded。
@@ -688,14 +689,14 @@ class CoreMemoryServiceTest {
         when(gateway.chatCompletion(any(), eq(100L), any(), any(AiChatRequest.class)))
                 .thenReturn(new AiChatResult("[]", "qwen", 10, 5, 15, 1L));
         when(injector.memoryChainContext(eq(100L), eq("npc:3"), any()))
-                .thenReturn("【世界观】青禾村【我的身份与处境】走镖人【当前世界动态】春日【当前状态】赶路");
+                .thenReturn("【World setting】青禾村【Who you are】走镖人【World now】春日【Current state】赶路");
 
         service.maybeSelfEditFromDialog(1L, 100L, "npc:3", "今天和阿福在集市聊了很久");
 
         ArgumentCaptor<AiChatRequest> cap = ArgumentCaptor.forClass(AiChatRequest.class);
         verify(gateway).chatCompletion(any(), eq(100L), any(), cap.capture());
         String user = cap.getValue().messages().get(1).content();
-        assertTrue(user.startsWith("【世界观】青禾村"), "前置记忆链段位 1A：" + user);
+        assertTrue(user.startsWith("【World setting】青禾村"), "前置记忆链段位 1A：" + user);
         assertTrue(user.endsWith("\n\nprompt"), "原始提示保留在后：" + user);
     }
 }

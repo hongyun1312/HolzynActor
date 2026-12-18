@@ -19,17 +19,16 @@
 package com.holzyn.actor.domain.sandbox.service;
 
 import com.holzyn.actor.support.sse.SseLifecycle;
-import com.holzyn.actor.shared.dto.CharacterProfileView;
-import com.holzyn.actor.shared.dto.ClockView;
-import com.holzyn.actor.shared.dto.NpcInnerStateView;
-import com.holzyn.actor.shared.dto.WorldEventView;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
+import com.holzyn.actor.shared.dto.world.ClockView;
+import com.holzyn.actor.shared.dto.character.NpcInnerStateView;
+import com.holzyn.actor.shared.dto.world.WorldEventView;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
-import com.holzyn.actor.shared.port.ConversationLiveListener;
-import com.holzyn.actor.shared.port.ConversationLivePort;
-import com.holzyn.actor.shared.port.DialoguePort;
-import com.holzyn.actor.shared.port.WorldEventListener;
-import com.holzyn.actor.shared.port.WorldEventPublishPort;
-import com.holzyn.actor.shared.port.WorldRuntimePort;
+import com.holzyn.actor.shared.port.dialogue.ConversationLivePort;
+import com.holzyn.actor.shared.port.dialogue.DialoguePort;
+import com.holzyn.actor.shared.port.world.WorldEventListener;
+import com.holzyn.actor.shared.port.world.WorldEventPublishPort;
+import com.holzyn.actor.shared.port.world.WorldRuntimePort;
 import com.holzyn.actor.domain.sandbox.vo.SandboxOverviewVO;
 import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
@@ -72,7 +71,7 @@ public class WorldSandboxSseHub implements WorldEventListener {
     /** NPC 开始移动 {npcRef, from, to, path[], durationGameSec} */
     public static final String EVENT_NPC_MOVED = "npc:moved";
     /**
-     * NPC 真实移动开始/途中（M2 连续移动状态机）{npcRef, from, to, progress, arriveGameSecond, reason}
+ * NPC 真实移动开始/途中（连续移动状态机）{npcRef,, to, progress, arriveGameSecond, reason}
      * ——与 npc:moved 并存：moved=坐标跳变/落位（旧语义），walking=真实移动开始（插值推进）
      */
     public static final String EVENT_NPC_WALKING = "npc:walking";
@@ -141,16 +140,27 @@ public class WorldSandboxSseHub implements WorldEventListener {
     private final CharacterQueryPort characterQueryPort;
 
     /**
-     * 世界运行时端口（init/clock 载荷组装；字段注入——{@code WorldRuntimePort} 实现 →
-     * {@code WorldSandboxStateService.sandboxHub} → 本 Hub 的构造引用会成环；null=clock 载荷跳过）。
-     *
-     * <p><b>：{@code @Lazy} 必须保留</b>——B6 之后这条环还多绕了一段
-     * （{@code WorldRuntimePort → WorldEngine → npc 状态服务 → 移动/沙盘端口}），
-     * 不破环时真实启动报「Requested bean is currently in creation」。</p>
+     * 世界运行时端口（init/clock 载荷组装）。
      */
     @org.springframework.context.annotation.Lazy
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @org.springframework.beans.factory.annotation.Autowired
     private WorldRuntimePort worldRuntimePort;
+
+    /**
+     * 实时决策激活闸门（最后一个订阅者断开时回收沙盘页激活源）。
+     *
+     * <p>为什么用 setter 注入：ArchUnit 禁 {@code @Autowired} 字段注入且冻结库只增不减，
+     * setter 不在判定面内也不增加构造点；{@code @Lazy} 让装配期不急着解析激活服务，断开潜在装配环。
+     * 依赖必选：接线漏了要在启动期失败，而不是把「世界一直在跑」变成运行期静默。</p>
+     */
+    private com.holzyn.actor.shared.port.decision.DecisionActivationPort decisionActivationPort;
+
+    @org.springframework.context.annotation.Lazy
+    @org.springframework.beans.factory.annotation.Autowired
+    public void setDecisionActivationPort(
+            com.holzyn.actor.shared.port.decision.DecisionActivationPort decisionActivationPort) {
+        this.decisionActivationPort = decisionActivationPort;
+    }
 
     /** 沙盘 SSE 总开关（默认 true；@Value 仅生产注入，默认值保证单测/缺配置下广播可用） */
     @Value("${holzyn.actor.sandbox.sse-enabled:true}")
@@ -252,8 +262,8 @@ public class WorldSandboxSseHub implements WorldEventListener {
         if (emitters != null && !emitters.isEmpty()) {
             for (SseEmitter emitter : emitters) {
                 if (!sseLifecycle.send(emitter, eventName, data)) {
-                    // 连接断开：移除订阅者
-                    emitters.remove(emitter);
+                    // 连接断开：走统一移除入口（最后一个订阅者消失时顺带回收页面激活源）
+                    remove(projectId, emitter);
                 }
             }
         }
@@ -294,7 +304,7 @@ public class WorldSandboxSseHub implements WorldEventListener {
     }
 
     /**
-     * NPC 真实移动开始/途中（M2 连续移动状态机，MovementService 挂钩调用）。
+ * NPC 真实移动开始/途中（连续移动状态机，MovementService 挂钩调用）。
      *
      * @param projectId 项目 ID
      *
@@ -528,7 +538,7 @@ public class WorldSandboxSseHub implements WorldEventListener {
      * <p><b>为什么在 map 侧重建这份映射</b>：{@code WorldEventViews} 是 agent 模块的类，
      * 沙盘 Hub 迁到 map 后不能再引用它。字段口径必须与事件查询端点一致（同一个事件在两个入口
      * 不能长得不一样），因此这里逐键对齐；缺字段的补偿已经做在 {@code WorldEventView} 上
-     * （补进 7 列），这里只负责「视图 → 载荷」。</p>
+ * （补进 7 列），这里只负责「视图 → 载荷」。</p>
      *
      * @param e 事件快照
      *
@@ -553,14 +563,12 @@ public class WorldSandboxSseHub implements WorldEventListener {
         m.put("payloadJson", e.payloadJson());
         m.put("sourceKey", e.sourceKey());
         m.put("importance", e.importance());
-        // V1.2 M6 因果抽屉/实时浮层：前端按 causeEventId 懒加载父链，按 depth 控制缩进
+        // V1.2 因果抽屉/实时浮层：前端按 causeEventId 懒加载父链，按 depth 控制缩进
         m.put("causeEventId", e.causeEventId());
         m.put("correlationId", e.correlationId());
         m.put("depth", e.depth());
         m.put("gameHour", e.gameHour());
-        if (worldRuntimePort != null) {
-            m.put("gameTimeText", worldRuntimePort.gameTimeTextOf(e.projectId(), e.gameHour()));
-        }
+        m.put("gameTimeText", worldRuntimePort.gameTimeTextOf(e.projectId(), e.gameHour()));
         m.put("createdAt", e.createdAt());
         return m;
     }
@@ -626,9 +634,6 @@ public class WorldSandboxSseHub implements WorldEventListener {
      */
     private Map<String, Object> clockPayload(Long projectId, Integer pausedOverride) {
         try {
-            if (worldRuntimePort == null) {
-                return null;
-            }
             ClockView vo = worldRuntimePort.clockView(projectId);
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("projectId", projectId);
@@ -678,8 +683,27 @@ public class WorldSandboxSseHub implements WorldEventListener {
     /** 移除订阅者（终止回调与发送失败统一入口）。 */
     private void remove(Long projectId, SseEmitter emitter) {
         Set<SseEmitter> set = emittersByProject.get(projectId);
+        int before = set == null ? 0 : set.size();
         if (set != null) {
             set.remove(emitter);
+        }
+        // 最后一个订阅者消失 = 打开沙盘的那个页面也没了：标签页被杀、浏览器崩溃、合盖休眠都
+        // 不会发 close 请求，这条连接是唯一还活着的信号。手动常开不受影响（只清 sandbox 源）。
+        if (before > 0 && size(projectId) == 0) {
+            releasePageActivation(projectId);
+        }
+    }
+
+    /** 回收沙盘页激活源（端口缺失/异常均不影响流本身）。 */
+    private void releasePageActivation(Long projectId) {
+        if (projectId == null || decisionActivationPort == null) {
+            return;
+        }
+        try {
+            decisionActivationPort.markPageClosed(projectId, "sandbox");
+            log.info("[沙盘SSE] 最后订阅者断开，回收沙盘页激活：project={}", projectId);
+        } catch (RuntimeException e) {
+            log.warn("[沙盘SSE] 回收沙盘页激活失败（不影响流）: project={} : {}", projectId, e.getMessage());
         }
     }
 

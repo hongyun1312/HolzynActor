@@ -36,7 +36,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 世界事实台账只读 API（V1.2 M6 事实台账 Tab）。
+ * 世界事实台账只读 API（V1.2 事实台账 Tab）。
  *
  * <p>只读，不新增写入口：事实写仍只走 {@code WorldFactService}。字段含 authority（brain/engine）、
  * 版本、有效期与来源事件，供前端做列表 + 版本 diff + 权威标记。</p>
@@ -47,7 +47,7 @@ import java.util.Map;
 public class WorldFactController {
 
     private final WorldFactLedgerService ledgerService;
-    private final com.holzyn.actor.shared.port.ProjectPort projectRepository;
+    private final com.holzyn.actor.shared.port.project.ProjectPort projectRepository;
     private final IdentityPort currentUserProvider;
 
     /**

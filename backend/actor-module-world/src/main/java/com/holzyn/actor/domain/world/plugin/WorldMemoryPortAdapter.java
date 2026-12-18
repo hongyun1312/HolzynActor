@@ -19,8 +19,8 @@
 package com.holzyn.actor.domain.world.plugin;
 
 import com.holzyn.actor.domain.world.service.WorldMemoryService;
-import com.holzyn.actor.shared.dto.WorldMemoryRouteCandidate;
-import com.holzyn.actor.shared.port.WorldMemoryPort;
+import com.holzyn.actor.shared.dto.world.WorldMemoryRouteCandidate;
+import com.holzyn.actor.shared.port.world.WorldMemoryPort;
 
 import java.util.ArrayList;
 import java.util.List;

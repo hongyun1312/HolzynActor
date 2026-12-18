@@ -18,7 +18,7 @@
 
 package com.holzyn.actor.domain.world.entity;
 
-import com.holzyn.actor.shared.dto.WorldEventView;
+import com.holzyn.actor.shared.dto.world.WorldEventView;
 import jakarta.persistence.*;
 import lombok.Data;
 import java.time.LocalDateTime;
@@ -31,12 +31,12 @@ import java.util.List;
  * 世界演化归档 / 世界模拟系统事件 / 特殊 NPC 行动（action）/ 居民活动聚合（crowd）/ 引擎世界事件（world）；
  * kind 区分事件性质、source 区分来源；关联场景（scene_id）与演化会话（evolution_id）支持
  * 「仅场景当事人记忆」的归档追溯。</p>
- * <p>B1 扩展（世界事件总线，）：新增 location_id/location_name/character_ids/visibility/
+ * <p> 扩展（世界事件总线）：新增 location_id/location_name/character_ids/visibility/
  * payload_json 五列；
  * visibility 可见性语义：global=全项目知晓 / location=同地点知晓（缺省）/ private=仅当事人；
  * character_ids 参与角色 ref 列表（逗号分隔：special:3,crowd:12；兼容单值）；source_key 幂等键
- * （A5 已预埋，B1 起 publish 前按 project_id+source_key 去重，防重复发布，修）；
- * importance 事件重要度（B4 / 记忆沉淀依据，缺省 3）。</p>
+ * （A5 已预埋， 起 publish 前按 project_id+source_key 去重，防重复发布，修）；
+ * importance 事件重要度（记忆沉淀依据，缺省 3）。</p>
  */
 @Data
 @Entity
@@ -54,7 +54,7 @@ public class ActorEvent {
 
     /**
      * 事件类型：event 世界事件 / manual 手动 / evolution 演化归档 / system 系统
-     * + B1 扩展：action 特殊NPC行动 / crowd 居民活动聚合 / world 引擎生成世界事件
+ * + 扩展：action 特殊NPC行动 / crowd 居民活动聚合 / world 引擎生成世界事件
      * <p><b>阶段④ 加宽</b>：20 → 30。本列在<b>导入链路</b>上是无界写入——
      * {@code HolzynImportService} 把导入包 {@code actor/events.jsonl} 里的 {@code kind} 原样落库
      * （无白名单归一、无截断），以及 {@code TimelineService} 在 {@code events-enabled=false} 兜底路径上
@@ -87,7 +87,7 @@ public class ActorEvent {
 
     /**
      * 来源：manual 手动 / ai AI识别 / simulation 世界模拟 / evolution 演化归档 / dialog 对话抽取
-     * + B1 扩展：action 行动 / crowd 居民活动
+ * + 扩展：action 行动 / crowd 居民活动
      * <p><b>阶段④ 加宽</b>：20 → 30。理由同 {@link #kind}——
      * {@code HolzynImportService} 导入链路把 {@code source} 原样落库、无归一无截断。</p>
      */
@@ -107,23 +107,23 @@ public class ActorEvent {
     @Column(name = "game_hour")
     private Long gameHour;
 
-    /** 发生地点 ID（引用 actor_world_location.id；无则 null，B1 新增） */
+    /** 发生地点 ID（引用 actor_world_location.id；无则 null， 新增） */
     @Column(name = "location_id")
     private Long locationId;
 
-    /** 地点名快照（兜底显示与路由，B1 新增） */
+    /** 地点名快照（兜底显示与路由， 新增） */
     @Column(name = "location_name", length = 100)
     private String locationName;
 
-    /** 参与角色 ref 列表（逗号分隔：special:3,crowd:12；兼容单值，B1 新增） */
+    /** 参与角色 ref 列表（逗号分隔：special:3,crowd:12；兼容单值， 新增） */
     @Column(name = "character_ids", columnDefinition = "TEXT")
     private String characterIds;
 
-    /** 可见性：global 全项目知晓 / location 同地点知晓（缺省）/ private 仅当事人（B1 新增） */
+    /** 可见性：global 全项目知晓 / location 同地点知晓（缺省）/ private 仅当事人（新增） */
     @Column(length = 20)
     private String visibility = "location";
 
-    /** 结构化载荷（行动决策 JSON / 居民状态快照 / 事件正文结构化版，B1 新增） */
+    /** 结构化载荷（行动决策 JSON / 居民状态快照 / 事件正文结构化版， 新增） */
     @Column(name = "payload_json", columnDefinition = "TEXT")
     private String payloadJson;
 
@@ -134,11 +134,11 @@ public class ActorEvent {
     @Column(name = "source_key", length = 100)
     private String sourceKey;
 
-    /** 事件重要度（1-5，B4 / 记忆沉淀依据：参与者经历记忆/项目级大事记写入阈值来源；缺省 3） */
+    /** 事件重要度（1-5， / 记忆沉淀依据：参与者经历记忆/项目级大事记写入阈值来源；缺省 3） */
     private Integer importance = 3;
 
     /**
-     * 直接原因事件 ID（V1.2 因果链，M0 新增列）。
+ * 直接原因事件 ID（V1.2 因果链， 新增列）。
      * <p>根事件为 null；子事件指向「因为发生了那件事，所以有了这件事」的父事件。
      * 链式反应必须带该列，否则前端无法展开「因为…所以…」。</p>
      */
@@ -170,11 +170,11 @@ public class ActorEvent {
     /**
      * 插入前回调：填充时间与默认值。
      */
-    /** 世界时间轴（游戏秒）：R5 起由 {@code WorldTimeListener} 统一填充，读不到时钟写 0 并告警。 */
+    /** 世界时间轴（游戏秒）： 起由 {@code WorldTimeListener} 统一填充，读不到时钟写 0 并告警。 */
     @Column(name = "game_second")
     private Long gameSecond;
 
-    /** 乐观锁版本号（R5 标准列）：JPA {@code @Version} 维护，每次更新 +1。 */
+    /** 乐观锁版本号（标准列）：JPA {@code @Version} 维护，每次更新 +1。 */
     @Version
     @Column(name = "row_version", nullable = false)
     private long rowVersion;

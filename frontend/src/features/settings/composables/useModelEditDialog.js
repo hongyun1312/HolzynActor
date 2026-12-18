@@ -17,24 +17,27 @@
  */
 
 /**
- * 模型新增 / 编辑弹窗的状态与动作（features/settings/composables）。
+ * State and actions for the model create and edit dialog.
  *
- * <p><b>为什么抽出来</b>：弹窗的表单状态、下拉候选与保存请求原本和页面列表逻辑挤在一个文件里，
- * 拆分后由本模块持有；ModelEditDialog 只负责渲染 + 表单校验（`el-form` 的规则留在组件内），
- * 保存与「获取列表」两个请求仍走这里——子组件自身不发请求。</p>
+ * Extracted because the dialog form state, the candidate list and the save request used to
+ * share one file with the page list logic. ModelEditDialog now only renders and validates,
+ * keeping the el-form rules, while saving and fetching stay here so the child issues no
+ * requests.
  *
- * <p><b>纯提取</b>：默认值、提示文案、保存顺序（先解析上下文容量再提交）与拆分前一致。</p>
+ * Defaults, messages and the save order, which parses the context window before sending,
+ * are unchanged by the extraction.
  */
 import { ref, reactive, computed } from 'vue'
 import { ElMessage } from 'element-plus'
+import { t } from '@/i18n'
 import { addProviderModel, updateProviderModel, fetchRemoteProviderModels } from '@/shared/api'
 import { formatCtx, parseCtx, modelList } from '../modelApiMeta'
 
 /**
- * @param {object} deps 依赖（由页面注入，避免两个 composable 互相 import）
- * @param {(row: object) => (string|number|null)} deps.rowProjectId 行归属解析（项目级=项目 id，用户级/全局=null）
- * @param {() => Promise<void>} deps.onSaved 保存成功后重载列表
- * @returns {object} 弹窗状态与动作
+ * @param {object} deps injected by the page so the two composables never import each other
+ * @param {(row: object) => (string|number|null)} deps.rowProjectId resolves a row scope
+ * @param {() => Promise<void>} deps.onSaved reloads the list after a successful save
+ * @returns {object} dialog state and actions
  */
 export function useModelEditDialog({ rowProjectId, onSaved }) {
   const modelDialog = reactive({
@@ -43,7 +46,7 @@ export function useModelEditDialog({ rowProjectId, onSaved }) {
     provider: null,
     form: { id: null, name: '', role: 'text', contextWindow: '', isDefault: false, enabled: true, remark: '' }
   })
-  /** 弹窗内「获取列表」拉到的模型名（只做下拉候选，不自动下单） */
+  /** Names fetched inside the dialog; candidates only, never created automatically */
   const dialogRemote = ref([])
   const dialogFetching = ref(false)
 
@@ -53,9 +56,10 @@ export function useModelEditDialog({ rowProjectId, onSaved }) {
   })
 
   /**
-   * 打开新增（row=null）或编辑（传模型行）弹窗。
-   * @param {object|null} row 模型行
-   * @param {object} provider 所属供应商（必须显式传：不再有"当前选中供应商"）
+   * Open the dialog for a new model when row is null, or for the row passed in.
+   *
+   * The provider must be passed explicitly because there is no "currently selected
+   * provider" state to fall back on.
    */
   function openModelDialog(row, provider) {
     modelDialog.provider = provider || null
@@ -84,7 +88,7 @@ export function useModelEditDialog({ rowProjectId, onSaved }) {
     modelDialog.visible = true
   }
 
-  /** 弹窗内「获取列表」：只刷新下拉，不重开弹窗、不自动建模型 */
+  /** Refresh the candidates only: no reopen, no automatic model creation */
   async function handleFetchInDialog() {
     const provider = modelDialog.provider
     if (!provider) return
@@ -92,23 +96,23 @@ export function useModelEditDialog({ rowProjectId, onSaved }) {
     try {
       const ids = (await fetchRemoteProviderModels(provider.id, rowProjectId(provider))) || []
       dialogRemote.value = ids
-      if (!ids.length) ElMessage.warning('该接口没有返回模型列表，可手动输入模型名')
+      if (!ids.length) ElMessage.warning(t('settings.modelApi.message.fetchEmptyManual'))
       else if (!modelDialog.form.name) modelDialog.form.name = ids[0]
-      else ElMessage.success(`已获取 ${ids.length} 个模型`)
+      else ElMessage.success(t('settings.modelApi.message.fetchedCount', { count: ids.length }))
     } catch (e) {
-      ElMessage.error(e.message || '获取模型列表失败')
+      ElMessage.error(e.message || t('settings.modelApi.message.fetchFailed'))
     } finally {
       dialogFetching.value = false
     }
   }
 
-  /** 保存模型（新增/编辑）：表单校验已由 ModelEditDialog 在 emit 前完成 */
+  /** Save the model; ModelEditDialog already validated the form before emitting */
   async function handleSaveModel() {
     const provider = modelDialog.provider
     if (!provider) return
     const ctx = parseCtx(modelDialog.form.contextWindow)
     if (ctx === null) {
-      ElMessage.warning('上下文容量填数字即可，可用 128K / 1M 写法')
+      ElMessage.warning(t('settings.modelApi.message.ctxInvalid'))
       return
     }
     modelDialog.saving = true
@@ -123,15 +127,15 @@ export function useModelEditDialog({ rowProjectId, onSaved }) {
       }
       if (modelDialog.form.id) {
         await updateProviderModel(provider.id, modelDialog.form.id, payload, rowProjectId(provider))
-        ElMessage.success('保存成功')
+        ElMessage.success(t('settings.modelApi.message.saved'))
       } else {
         await addProviderModel(provider.id, payload, rowProjectId(provider))
-        ElMessage.success('模型已添加')
+        ElMessage.success(t('settings.modelApi.message.modelAdded'))
       }
       modelDialog.visible = false
       await onSaved()
     } catch (e) {
-      ElMessage.error(e.message || '保存失败')
+      ElMessage.error(e.message || t('settings.modelApi.message.saveFailed'))
     } finally {
       modelDialog.saving = false
     }

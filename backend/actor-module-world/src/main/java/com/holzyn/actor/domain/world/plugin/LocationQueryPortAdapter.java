@@ -21,8 +21,8 @@ package com.holzyn.actor.domain.world.plugin;
 import com.holzyn.actor.domain.world.entity.ActorWorldLocation;
 import com.holzyn.actor.domain.world.repository.WorldLocationRepository;
 import com.holzyn.actor.domain.world.service.LocationNormalizationService;
-import com.holzyn.actor.shared.dto.WorldLocationView;
-import com.holzyn.actor.shared.port.LocationQueryPort;
+import com.holzyn.actor.shared.dto.world.WorldLocationView;
+import com.holzyn.actor.shared.port.world.LocationQueryPort;
 import org.springframework.data.domain.PageRequest;
 
 import java.util.List;
@@ -30,9 +30,9 @@ import java.util.List;
 /**
  * {@link LocationQueryPort} 的过渡实现（首批后第一张 world 读契约）。
  *
- * <p><b>为什么住在 legacy</b>：{@code WorldLocationRepository} 已随 B5 首批迁入
+ * <p><b>为什么住在 legacy</b>：{@code WorldLocationRepository} 已随 首批迁入
  * {@code actor-module-world}，但读侧的 37 个调用点仍分散在 legacy 的各域里；插件不允许依赖 legacy，
- * 所以「端口 → 仓储」这段胶水只能暂时放这边，R7 随 legacy 一起清零（与
+ * 所以「端口 → 仓储」这段胶水只能暂时放这边， 随 legacy 一起清零（与
  * {@code transition.clock} / {@code transition.memory} / {@code transition.project} 同形态）。</p>
  *
  * <p><b>行为等价性（逐方法）</b>：四个方法都是 1:1 直调既有查询，唯一加工是「实体 → 视图」的字段搬运，

@@ -1,11 +1,11 @@
 package com.holzyn.actor.domain.worldgen.service;
 
-import com.holzyn.actor.shared.dto.WorldInitResult;
-import com.holzyn.actor.shared.dto.WorldSettingView;
+import com.holzyn.actor.shared.dto.project.WorldInitResult;
+import com.holzyn.actor.shared.dto.world.WorldSettingView;
 import com.holzyn.actor.shared.port.IdentityPort;
-import com.holzyn.actor.shared.port.WorldLifecyclePort;
-import com.holzyn.actor.shared.port.WorldMemoryPort;
-import com.holzyn.actor.shared.port.WorldSeedPort;
+import com.holzyn.actor.shared.port.project.WorldLifecyclePort;
+import com.holzyn.actor.shared.port.world.WorldMemoryPort;
+import com.holzyn.actor.shared.port.worldgen.WorldSeedPort;
 import com.holzyn.actor.support.sse.SseLifecycle;
 import com.holzyn.actor.domain.worldgen.dto.CreateWorldGenTaskRequest;
 import com.holzyn.actor.domain.worldgen.entity.ActorWorldgenTask;
@@ -33,7 +33,7 @@ import com.holzyn.actor.domain.worldgen.service.WorldGenCharacterService;
 import com.holzyn.actor.domain.worldgen.service.WorldGenStoryPlanService;
 
 /**
- * WorldGenPipelineService（M4 适配轮完整项目串接编排）单元测试。
+ * WorldGenPipelineService（适配轮完整项目串接编排）单元测试。
  * <p>职责：验证——startFullPipeline 创建 character 任务并返回 ID、character 成功后
  * 依次落库角色/跑初始化/写编年史/complete、character 失败中断（不落库不初始化）、
  * awaitTask 轮询终态。</p>

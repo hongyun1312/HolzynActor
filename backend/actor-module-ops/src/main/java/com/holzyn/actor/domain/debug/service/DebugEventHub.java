@@ -18,11 +18,11 @@
 
 package com.holzyn.actor.domain.debug.service;
 
-import com.holzyn.actor.shared.dto.WorldEventView;
-import com.holzyn.actor.shared.port.WorldClockReadPort;
-import com.holzyn.actor.shared.port.WorldEventListener;
-import com.holzyn.actor.shared.port.WorldEventPublishPort;
-import com.holzyn.actor.shared.port.WorldEventQueryPort;
+import com.holzyn.actor.shared.dto.world.WorldEventView;
+import com.holzyn.actor.shared.port.world.WorldClockReadPort;
+import com.holzyn.actor.shared.port.world.WorldEventListener;
+import com.holzyn.actor.shared.port.world.WorldEventPublishPort;
+import com.holzyn.actor.shared.port.world.WorldEventQueryPort;
 import com.holzyn.actor.shared.util.WorldEventMaps;
 import com.holzyn.actor.support.sse.SseLifecycle;
 import jakarta.annotation.PostConstruct;
@@ -36,7 +36,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * 调试事件流 SSE 中心（调试前端事件流，B1 起改为世界事件总线订阅者）。
+ * 调试事件流 SSE 中心（调试前端事件流， 起改为世界事件总线订阅者）。
  *
  * <p>职责：向「事件流」页实时推送世界事件——注册为 {@link WorldEventPublishPort} 订阅者
  * （{@link #onEvent}），一切经总线发布的事件（行动 action / 居民活动 crowd / 世界事件 world /

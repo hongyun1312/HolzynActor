@@ -24,7 +24,7 @@ import org.springframework.stereotype.Component;
 
 /**
  * 位置移动与地图生成系统配置（前缀 holzyn.actor.world-map；env 松弛绑定：点→下划线、连字符删除）。
- * <p>M1 地图生成 + 住所；M2 连续移动；M3 途中交互共用本配置类。</p>
+ * <p> 地图生成 + 住所； 连续移动； 途中交互共用本配置类。</p>
  */
 @Data
 @Component
@@ -34,22 +34,22 @@ public class WorldMapProperties {
     /** 地图生成/查询总开关（false=生成走机制兜底、查询照常；零 AI） */
     private boolean enabled = true;
 
-    /** 步行速度（米/游戏秒，M2 移动换算；默认 0.05 ≈ 现实 1.4m/s 换算到 rate=24 基准） */
+    /** 步行速度（米/游戏秒， 移动换算；默认 0.05 ≈ 现实 1.4m/s 换算到 rate=24 基准） */
     private double walkSpeedGameMetersPerSecond = 0.05;
 
-    /** 有路走路、无路直线（M2；预留配置，M1 不消费） */
+    /** 有路走路、无路直线（预留配置， 不消费） */
     private boolean roadFollowEnabled = true;
 
-    /** 途中可遇可交互（M3；预留配置，M1/M2 不消费） */
+    /** 途中可遇可交互（预留配置，/ 不消费） */
     private boolean encounterEnabled = true;
 
-    /** 途中交互冷却（游戏小时，M3；预留配置，M1/M2 不消费） */
+    /** 途中交互冷却（游戏小时，预留配置，/ 不消费） */
     private int encounterCooldownGameHours = 1;
 
-    /** 引擎 tick 插值推进总开关（M2；false=移动行照写但不插值推进——调试/回退用） */
+    /** 引擎 tick 插值推进总开关（false=移动行照写但不插值推进——调试/回退用） */
     private boolean tickUpdateEnabled = true;
 
-    // ==================== M1 地图生成参数 ====================
+    // ==================== 地图生成参数 ====================
 
     /** AI 生成最大重试次数（含首次尝试之外的重试） */
     private int generateAiRetries = 2;

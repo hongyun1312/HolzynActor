@@ -15,7 +15,7 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /**
- * Http11OpenAiHttpClient 单元测试（M5 已知问题修复·最终版，2026-09-07）。
+ * Http11OpenAiHttpClient 单元测试（已知问题修复·最终版）。
  * <p>核心承诺：HTTP/1.1 + readTimeout 对「服务端半死」悬挂 100% 打断（HTTP/2 waitForIo 死角
  * 不存在）。测试用本地只 accept 不响应的 ServerSocket 模拟悬挂服务端，断言 readTimeout 内
  * 必然失败且根因是 SocketTimeoutException。</p>

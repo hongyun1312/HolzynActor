@@ -20,8 +20,8 @@ package com.holzyn.actor.domain.npc.plugin;
 
 import com.holzyn.actor.domain.npc.profile.entity.ActorAgentProfile;
 import com.holzyn.actor.domain.npc.profile.repository.ActorAgentProfileRepository;
-import com.holzyn.actor.shared.dto.AgentProfileView;
-import com.holzyn.actor.shared.port.AgentProfilePort;
+import com.holzyn.actor.shared.dto.character.AgentProfileView;
+import com.holzyn.actor.shared.port.character.AgentProfilePort;
 
 /**
  * {@link AgentProfilePort} 的过渡实现（agent 侧脑力配置收口）。

@@ -35,29 +35,25 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * 世界库连接池的创建 / 迁移 / 销毁（V1.1.2-beta.1）。
+ * Opens, migrates and releases the pool of one world database.
  *
- * <p>职责边界刻意收得很窄：只管"把某个世界的 {@code world.mv.db} 打开成可用 DataSource"，
- * 不判断该不该开（那是 {@link WorldSessionService} 的事），也不做镜像同步。</p>
+ * The responsibility is deliberately narrow: turn {@code <world>/world.mv.db} into a usable
+ * {@code DataSource}. Whether a world should be opened at all belongs to {@link WorldSessionService}, and
+ * mirror refresh belongs to the sync service.
  *
- * <p>三个必须在这里做的决定：</p>
- * <ol>
- *   <li><b>建池即迁移</b>：新世界目录第一次打开时库是空的，就地跑
- *       {@code classpath:db/migration/world}（V200 → V201…）。若把迁移交给别的时机，
- *       就会出现"世界已挂载但表还没建"的窗口，引擎第一拍直接 500。</li>
- *   <li><b>关闭时必须 {@code SHUTDOWN COMPACT}</b>：H2 关闭时默认只压缩 200ms，
- *       超时后直接保留未压缩页。世界存档动辄几十 MB，不压缩会导致"删了数据文件不变小"，
- *       搬存档时白白多传几十 MB（官方文档已写明该默认值）。</li>
- *   <li><b>池名带 uid</b>：排查泄漏时日志里直接能看出是哪个世界的池没关。</li>
- * </ol>
+ * Three decisions have to live here. Migration happens while the pool is created, because a new world
+ * directory starts empty and migrating later leaves a window where the world is mounted but the tables do
+ * not exist. Release runs {@code SHUTDOWN COMPACT}, since H2 compacts for only about 200 ms on close and
+ * keeps uncompressed pages afterwards. Pool names carry the uid, so a leaked pool is identifiable from the
+ * log alone.
  *
- * <p>所属模块：domain/worldstore（世界存档存储）</p>
+ * Module: domain/worldstore (world archive storage).
  */
 @Slf4j
 @Component
 public class WorldDataSourceFactory {
 
-    /** 世界库迁移脚本根位置（每个 schema 一个子目录，见 {@link WorldSchemas}） */
+    /** Root of the world migration scripts, one sub-directory per schema (see {@link WorldSchemas}). */
     public static final String WORLD_MIGRATION_ROOT = "classpath:db/migration/world";
 
     private final WorldPaths paths;
@@ -68,7 +64,7 @@ public class WorldDataSourceFactory {
 
     private final String password;
 
-    /** uid → 已打开的池 */
+    /** uid to open pool. */
     private final Map<String, HikariDataSource> pools = new ConcurrentHashMap<>();
 
     public WorldDataSourceFactory(WorldPaths paths,
@@ -82,13 +78,9 @@ public class WorldDataSourceFactory {
     }
 
     /**
-     * 打开（必要时先创建并迁移）某世界的库。
+     * Opens the world database, creating and migrating it when needed.
      *
-     * <p>幂等：已打开则直接返回同一个池。并发安全：同一 uid 只建一次。</p>
-     *
-     * @param worldUid 世界 uid
-     *
-     * @return 该世界的连接池
+     * Idempotent (an open world returns the same pool) and concurrency safe (one pool per uid).
      */
     public DataSource worldDataSource(String worldUid) {
         WorldPaths.requireSafeUid(worldUid);
@@ -96,30 +88,24 @@ public class WorldDataSourceFactory {
     }
 
     /**
-     * 已打开的世界库（不触发创建）。
-     *
-     * @param worldUid 世界 uid
-     *
-     * @return 连接池；未打开时 {@code null}
+     * Returns an already open world pool without creating one, or {@code null} when the world is not open.
      */
     public DataSource peek(String worldUid) {
         return pools.get(worldUid);
     }
 
-    /** 当前已打开的世界数（诊断/自检用） */
+    /** Number of currently open world databases. */
     public int openCount() {
         return pools.size();
     }
 
-    /** 已打开的世界 uid 集合（只读快照） */
+    /** Read-only snapshot of the open world uids. */
     public Set<String> openWorlds() {
         return Set.copyOf(pools.keySet());
     }
 
     /**
-     * 关闭某世界的库：先压缩落盘，再关池。
-     *
-     * @param worldUid 世界 uid
+     * Closes one world: compact to disk first when configured, then close the pool. Unknown uids are ignored.
      */
     public void release(String worldUid) {
         HikariDataSource ds = pools.remove(worldUid);
@@ -133,14 +119,14 @@ public class WorldDataSourceFactory {
         log.info("[world-store] 已关闭世界库 uid={}", worldUid);
     }
 
-    /** 关闭全部世界库（应用退出时调用） */
+    /** Closes every world pool, called on shutdown. */
     public void releaseAll() {
         for (String uid : Set.copyOf(pools.keySet())) {
             release(uid);
         }
     }
 
-    /** 建池 + 跑世界库迁移 */
+    /** Creates the pool and runs the world migrations. */
     private HikariDataSource createAndMigrate(String worldUid) {
         Path dbFile = paths.worldDbFile(worldUid);
         try {
@@ -157,7 +143,8 @@ public class WorldDataSourceFactory {
         cfg.setMaximumPoolSize(Math.max(1, properties.getPoolSize()));
         cfg.setMinimumIdle(0);
         cfg.setAutoCommit(true);
-        // 库文件是独占打开的：连接超时给足，避免引擎长事务把挂载流程卡死
+        // The database file is opened exclusively, so allow a generous connect timeout: a long engine
+        // transaction must not turn into a mount failure.
         cfg.setConnectionTimeout(10_000L);
         HikariDataSource ds = new HikariDataSource(cfg);
 
@@ -174,15 +161,19 @@ public class WorldDataSourceFactory {
     }
 
     /**
-     * 程序化 Flyway：<b>每 schema 一个实例</b>（R5 施工图 §5.1）。
+     * Runs programmatic Flyway with one instance per schema.
      *
-     * <p>为什么不是"一个实例扫整个目录"：R5 的 10 份基线各自只建本 schema 的表，
-     * ADR-0003 要求每 schema 独立历史表（{@code flyway_history_<schema>}）——这样某模块
-     * 迁移失败只影响它自己，重跑也不会把别的 schema 判成 out-of-order。</p>
+     * Not one instance scanning the whole tree: each schema owns its tables and its
+     * {@code flyway_history_<schema>} table, so a failure in one module stays local and a rerun cannot mark
+     * another schema as out of order. Schemas have no cross-schema foreign keys, so the order only exists to
+     * keep logs and failure diagnosis comparable.
      *
-     * <p>顺序按 {@link WorldSchemas#ALL}；schema 之间没有跨 schema 外键，顺序不影响结果。</p>
+     * {@code LegacyBaselineGuard} runs first, between pool creation and Flyway: detecting an old database
+     * needs a connection, and running it before Flyway keeps a legacy file from being recorded as migrated.
      */
     private void migrate(String worldUid, DataSource ds) {
+        LegacyBaselineGuard.verify(ds, WorldSchemas.ALL, paths.worldDbFile(worldUid).toString(),
+                "删除该世界目录（" + paths.worldDbFile(worldUid).getParent() + "）");
         for (String schema : WorldSchemas.ALL) {
             try {
                 var result = org.flywaydb.core.Flyway.configure()
@@ -191,9 +182,11 @@ public class WorldDataSourceFactory {
                         .schemas(schema)
                         .defaultSchema(schema)
                         .table(WorldSchemas.historyTable(schema))
-                        // 世界库永远由本版本首次创建；若出现"已有表却无迁移历史"，说明库被外部改过，
-                        // 宁可直接失败也不要自动打基线把问题盖住。
+                        // A world is always created by this version. A non-empty schema without history means
+                        // the file was changed outside the app, and failing loudly beats baselining silently.
                         .baselineOnMigrate(false)
+                        // A missing location would otherwise migrate zero scripts and look successful.
+                        .failOnMissingLocations(true)
                         .load()
                         .migrate();
                 if (result.migrationsExecuted > 0) {
@@ -207,12 +200,12 @@ public class WorldDataSourceFactory {
         }
     }
 
-    /** 落盘压缩（失败只告警：压缩失败不该阻止关世界，否则用户永远退不出） */
+    /** Compacts the file on close; a failure only warns, since it must not block closing a world. */
     private void compact(String worldUid, DataSource ds) {
         try (Connection c = ds.getConnection(); Statement st = c.createStatement()) {
             st.execute("SHUTDOWN COMPACT");
         } catch (SQLException e) {
-            // SHUTDOWN 会主动断开连接，驱动常以异常形式返回"连接已关闭"，不算失败
+            // SHUTDOWN closes the connection actively, so the driver often reports it as a closed connection.
             log.debug("[world-store] 关闭压缩返回异常（通常为连接被主动断开）uid={}：{}", worldUid, e.getMessage());
         } catch (RuntimeException e) {
             log.warn("[world-store] 关闭压缩失败 uid={}（不阻止关闭）：{}", worldUid, e.toString());

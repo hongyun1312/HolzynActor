@@ -8,10 +8,10 @@ import com.holzyn.actor.domain.world.repository.ActorInfoDiffusionRepository;
 import com.holzyn.actor.domain.world.repository.ActorInfoPacketRepository;
 import com.holzyn.actor.domain.world.repository.ActorWorldFrameRepository;
 import com.holzyn.actor.domain.world.repository.WorldLocationRepository;
-import com.holzyn.actor.shared.dto.WorldEventCommand;
+import com.holzyn.actor.shared.dto.world.WorldEventCommand;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
-import com.holzyn.actor.shared.port.SandboxQueryPort;
-import com.holzyn.actor.shared.port.WorldEventPublishPort;
+import com.holzyn.actor.shared.port.map.SandboxQueryPort;
+import com.holzyn.actor.shared.port.world.WorldEventPublishPort;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
@@ -39,7 +39,7 @@ import static org.mockito.Mockito.when;
 import com.holzyn.actor.domain.world.service.InfoDiffusionService;
 
 /**
- * 信息扩散「到达事件异步发布」回归测试（2026-09-27 P0 修复，domain/world/service）。
+ * 信息扩散「到达事件异步发布」回归测试（P0 修复，domain/world/service）。
  *
  * <p><b>被修的缺陷（真跑实证）</b>：世界引擎唯一推进线程 {@code scheduling-1} 卡在
  * {@code EngineScheduler.worldScan → WorldEngine.simulate → InfoDiffusionService.diffuseProject
@@ -85,7 +85,13 @@ class InfoDiffusionServiceArrivalAsyncTest {
         props = new WorldInfoProperties();
         service = new InfoDiffusionService(packetRepository, diffusionRepository, frameRepository,
                 locationRepository, sandboxQueryPort, characterQueryPort, worldEventPublishPort,
-                distortionService, props, new ObjectMapper());
+                distortionService, props, new ObjectMapper(),
+                Mockito.mock(com.holzyn.actor.shared.port.world.WorldSettingPort.class));
+        // Bound by the assembly in every Spring context; the hand-built instance needs the same stub.
+        com.holzyn.actor.shared.port.IdentityPort identity = Mockito.mock(
+                com.holzyn.actor.shared.port.IdentityPort.class);
+        when(identity.currentUserId()).thenReturn(1L);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "currentUserProvider", identity);
 
         // 一个可达信息包（origin 即区域，距离 0 ⇒ 帧生成时刻即到达），无地点/NPC ⇒ 区域全集仅 {集市}
         ActorInfoPacket packet = new ActorInfoPacket();

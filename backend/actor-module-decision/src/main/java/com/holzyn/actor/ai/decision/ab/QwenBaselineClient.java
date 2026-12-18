@@ -18,8 +18,8 @@
 
 package com.holzyn.actor.ai.decision.ab;
 
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiChatResult;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
 import com.holzyn.actor.ai.decision.DecisionQuestion;
 import com.holzyn.actor.shared.port.AiGateway;
 import com.holzyn.actor.shared.port.IdentityPort;
@@ -73,7 +73,7 @@ public class QwenBaselineClient {
     private final TraceContextPort traceContextPort;
 
     /** 当前用户提供者（单用户 id=1；userId=null 时兜底取当前用户，与 DecisionCallClient 同口径） */
-    @Autowired(required = false)
+    @Autowired
     private IdentityPort currentUserProvider;
 
     /**
@@ -103,7 +103,7 @@ public class QwenBaselineClient {
         // userId=null → 兜底取当前用户（单用户 id=1）：resolveProviderConfig 需要非空 userId 才能
         // 解析项目级/用户级 API 配置
         Long uid = userId;
-        if (uid == null && currentUserProvider != null) {
+        if (uid == null ) {
             uid = currentUserProvider.currentUserId();
         }
         Long effUserId = uid;
@@ -149,11 +149,11 @@ public class QwenBaselineClient {
         return (T) out[0];
     }
 
-    /** 构造 Qwen 判定提示词（同题型同判据；jsonMode 输出选中项）。 */
+    /** Build the baseline prompt: same question and criteria, JSON mode with the chosen answer. */
     private AiChatRequest buildRequest(String npcRef, String npcName, String stateText,
                                        DecisionQuestion question) {
-        String sys = "你是判定评估对照模型。给定一段角色情境与一道判定题，"
-                + "按题目要求选出你的答案，只输出 JSON 对象，禁止输出其他任何文字。";
+        String sys = "You are the comparison judge model. A character situation and one judging question follow:"
+                + " pick your answer as the question asks, and output one JSON object only, with no other text.";
         String user = buildUserPrompt(npcRef, npcName, stateText, question);
         return new AiChatRequest(null,
                 List.of(new AiChatRequest.ChatMessage("system", sys),
@@ -163,44 +163,44 @@ public class QwenBaselineClient {
                 true);
     }
 
-    /** 组装 user 提示词（情境 + 判据 + 候选 + 输出契约）。 */
+    /** Assemble the user prompt: situation, criteria, candidates and output contract. */
     static String buildUserPrompt(String npcRef, String npcName, String stateText, DecisionQuestion question) {
         StringBuilder sb = new StringBuilder();
-        sb.append("—— 角色情境 ——\n");
-        sb.append(npcName == null || npcName.isBlank() ? "（无名角色）" : npcName);
+        sb.append("-- situation --\n");
+        sb.append(npcName == null || npcName.isBlank() ? "(unnamed character)" : npcName);
         if (npcRef != null && !npcRef.isBlank()) {
-            sb.append("（").append(npcRef).append("）");
+            sb.append(" (").append(npcRef).append(")");
         }
-        sb.append("\n").append(stateText == null ? "（无情境）" : stateText).append("\n\n");
+        sb.append("\n").append(stateText == null ? "(no situation)" : stateText).append("\n\n");
 
-        sb.append("—— 判定题 ——\n");
-        sb.append("题目：").append(question.instructions()).append("\n");
+        sb.append("-- question --\n");
+        sb.append("Question: ").append(question.instructions()).append("\n");
         switch (question.type()) {
             case DecisionQuestion.TYPE_CHOICE -> {
-                sb.append("候选（选一个）：\n");
+                sb.append("Candidates (pick one):\n");
                 sb.append(question.criteria().entrySet().stream()
                         .map(e -> "[" + e.getKey() + "] " + e.getValue())
                         .collect(Collectors.joining("\n")));
-                sb.append("\n\n—— 输出契约 ——\n");
-                sb.append("只输出：{\"answer\": \"<候选键>\"}\n");
+                sb.append("\n\n-- output --\n");
+                sb.append("Output only: {\"answer\": \"<candidate key>\"}\n");
             }
             case DecisionQuestion.TYPE_BOOLEAN -> {
                 if (question.criteria() != null) {
-                    sb.append("判据：false=").append(question.criteria().get("false"))
-                            .append("；true=").append(question.criteria().get("true")).append("\n");
+                    sb.append("Criteria: false=").append(question.criteria().get("false"))
+                            .append("; true=").append(question.criteria().get("true")).append("\n");
                 }
-                sb.append("\n—— 输出契约 ——\n");
-                sb.append("只输出：{\"answer\": true} 或 {\"answer\": false}\n");
+                sb.append("\n-- output --\n");
+                sb.append("Output only: {\"answer\": true} or {\"answer\": false}\n");
             }
             case DecisionQuestion.TYPE_SCORE -> {
-                sb.append("档位（选一个，档位索引从 0 起）：\n");
+                sb.append("Levels (pick one, index starting at 0):\n");
                 for (int i = 0; i < question.scoreCriteria().size(); i++) {
                     sb.append("[").append(i).append("] ").append(question.scoreCriteria().get(i)).append("\n");
                 }
-                sb.append("\n—— 输出契约 ——\n");
-                sb.append("只输出：{\"answer\": <档位索引>}\n");
+                sb.append("\n-- output --\n");
+                sb.append("Output only: {\"answer\": <level index>}\n");
             }
-            default -> sb.append("（未知题型）");
+            default -> sb.append("(unknown question type)");
         }
         return sb.toString();
     }

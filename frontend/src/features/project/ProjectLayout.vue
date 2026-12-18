@@ -13,11 +13,11 @@
 -->
 <template>
   <!--
-    项目空间外壳：只负责「项目数据 + 主题联动」，视觉与交互全部交给 AppShell。
-    重构前本文件 362 行（顶栏+侧栏+导航+样式全内联，与 ConsoleTopbar / NewProjectView / SettingsView 三套并存）；
-    现在只保留项目语义：加载项目详情、题材联动换肤、记录上次所在项目、全屏页判定。
-    V1.1.2-beta.1 M5：顶栏加「返回画廊」——单活动世界模型下退出世界 = 关闭（压盘）世界再回世界画廊，
-    不能只是 router.back()（那会留下一个仍挂载的世界，占着世界库文件锁）。
+    Project-space shell. It owns project data and theme linkage only; the visual
+    shell and interaction belong to AppShell.
+    Leaving a world is a close operation rather than a plain back navigation: with a
+    single mounted world, a plain push would leave the world attached and holding
+    the database file lock.
   -->
   <AppShell
     mode="project"
@@ -28,21 +28,21 @@
     :show-back="false"
   >
     <template #topbar-actions>
-      <el-button size="small" plain :disabled="leaving" @click="onLeaveWorld">
-        <el-icon><HIcon name="Back" /></el-icon>&nbsp;返回画廊
+      <el-button class="tb-gallery-action" size="small" plain :disabled="leaving" @click="onLeaveWorld">
+        <el-icon><HIcon name="Back" /></el-icon>&nbsp;{{ t('shell.projectLayout.backToGallery') }}
       </el-button>
     </template>
-    <!-- 设置区不再替换域侧栏（V2.0 P1 曾用「设置轨道」顶替侧栏，观感上像进了另一套界面）：
-         设置子页与其它项目页一致，仍显示域侧栏；子页间切换由设置页内部的页内导航标签（PageTabs）承担。 -->
+    <!-- Settings no longer replaces the domain sidebar: it renders like any other
+         project page, and sub-page switching is handled by PageTabs inside it. -->
     <router-view />
 
-    <!-- 关闭世界时的遮罩：压盘（SHUTDOWN COMPACT）+ 镜像同步 + 摘要回写可能秒级，
-         没有提示用户会以为"点了没反应"而重复点击。 -->
+    <!-- Closing mask: compaction, mirror sync and summary write-back can take
+         seconds, and without feedback users click again. -->
     <div v-if="leaving" class="world-leave-mask">
       <div class="world-leave-box">
         <el-icon class="is-loading" :size="20"><HIcon name="Loading" /></el-icon>
-        <div class="world-leave-text">正在保存世界…</div>
-        <div class="world-leave-sub">世界库压盘、镜像同步、摘要回写，完成后回到世界画廊</div>
+        <div class="world-leave-text">{{ t('shell.projectLayout.saving') }}</div>
+        <div class="world-leave-sub">{{ t('shell.projectLayout.savingHint') }}</div>
       </div>
     </div>
   </AppShell>
@@ -50,84 +50,78 @@
 
 <script setup>
 /**
- * 项目空间布局（AppShell 的项目模式包装）。
+ * Project-space layout, the project-mode wrapper around AppShell.
  *
- * <p>职责边界（刻意收窄）：</p>
- * <ul>
- *   <li>加载项目详情 `GET /api/worlds/{id}`（供顶栏项目切换器与侧栏状态卡使用）；</li>
- *   <li>题材联动换肤：取 `genre` 调 `useTheme().setProjectContext`，离开项目时清理；</li>
- *   <li>进入项目即写「上次所在项目」（`setLastProject`，只写不清，供应用启动直达）；</li>
- *   <li>全屏页判定：世界沙盘需要全屏 3D 画布（`is-fullbleed`）。</li>
- * </ul>
+ * Responsibilities are deliberately narrow: load the project detail for the world
+ * switcher and the sidebar status card, link the theme to the world genre, record
+ * the last visited project, and decide whether the content area is full bleed.
+ * Chrome, width and collapse state live in AppShell and the layout store.
  *
- * <p>不再负责：顶栏/侧栏/导航渲染、宽度与折叠状态、主题切换按钮——这些已下沉到
- * {@link AppShell} 与 layout store，由所有页面共享同一份实现。</p>
- *
- * <p>数据来源：`/api/worlds/{id}`、`/api/worlds/{id}/world-setting`。</p>
- *
- * <p><b>退出世界（M5）</b>：顶栏「返回画廊」不是普通返回，而是 {@code POST /api/worlds/{id}/close} +
- * 跳世界画廊。理由：单活动世界模型下，世界库文件被挂载进程独占；只做前端跳转会让世界一直挂着，
- * 世界画廊里那个世界会一直显示"运行中"，用户下次打开别处还会 409。关闭失败（如后端已自行关闭）时
- * 仍然回世界画廊——目的是"离开世界"，不是"必须关闭成功"。</p>
+ * Leaving a world closes it first and then navigates. The order matters: navigating
+ * first would leave the world attached, the gallery would keep listing it as
+ * running, and the next open elsewhere would fail with a conflict. A failed close
+ * still returns to the gallery, because the goal is to leave, not to succeed.
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import { fetchProject, fetchWorldSetting, setLastProject } from '@/shared/api'
 import { leaveToLibrary } from '@/shared/worldSession'
 import { useTheme } from '@/shared/theme'
 import AppShell from '@/shared/layout/AppShell.vue'
 import { findItemByPath } from '@/shared/layout/navModel'
+import { navItemName } from '@/shared/layout/navLabels'
+import { routeTitle } from '@/shared/router/titles'
 import HIcon from '@/shared/components/HIcon.vue'
 
 const route = useRoute()
 const router = useRouter()
 const themeApi = useTheme()
+const { t } = useI18n()
 
 const projectId = computed(() => Number(route.params.id))
 const project = ref(null)
-/** 正在离开世界（关闭+压盘）：顶栏按钮禁用 + 全屏遮罩 */
+
+/** Whether the world is being closed; disables the topbar button and shows the mask. */
 const leaving = ref(false)
 
-/**
- * 返回世界画廊：先关闭（卸载+压盘）当前世界，再跳转。
- *
- * <p>顺序不能反：先跳转的话世界还挂着，`/worlds` 列表会显示它"运行中"，
- * 下次打开别处还会 409。关闭失败也照常跳（见 {@link leaveToLibrary}）。</p>
- */
+/** Return to the gallery after closing the current world. */
 async function onLeaveWorld() {
   if (leaving.value) return
   leaving.value = true
   try {
     const r = await leaveToLibrary(router)
     if (r?.error) {
-      ElMessage.warning('关闭世界时出错，已返回世界画廊：' + (r.error?.message || '未知错误'))
+      ElMessage.warning(
+        t('shell.projectLayout.closeError', { error: r.error?.message || t('common.text.unknownError') })
+      )
     }
   } finally {
-    // 组件即将卸载，leaving 不再复位；只保证异常路径不卡在遮罩上
+    // The component unmounts right after this; only the error path needs the reset.
     leaving.value = false
   }
 }
 
 /**
- * 当前面包屑：优先取导航模型里的入口名（与侧栏同一份文案），
- * 没有对应入口时才回退路由 meta 标题。
+ * Breadcrumb: the navigation entry name when the route matches an entry, otherwise
+ * the localized route title.
  */
 const breadcrumb = computed(() => {
   const hit = findItemByPath(route.path, projectId.value)
-  if (hit?.name) return hit.name
-  return (route.meta?.title || '').replace(' · HolzynActor', '')
+  if (hit) return navItemName(hit)
+  return routeTitle(route)
 })
 
 /**
- * 全屏内容区判定。
- * <p>原先硬编码 `route.name === 'project-sandbox'`（旧 3D 沙盘全屏画布，已于 P0-4 删除）；
- * M4 新首页改为三层壳内布局（非全屏），故此处只读路由 meta.fullbleed，
- * 使新增全屏页（如图谱全屏）无需改外壳代码。</p>
+ * Full bleed decision.
+ *
+ * Read from route meta so a new full-screen page does not require touching the
+ * shell; the old hard-coded sandbox route check no longer applies.
  */
 const isFullbleed = computed(() => route.meta?.fullbleed === true)
 
-/** 加载项目详情 + 世界题材（用于主题联动换肤） */
+/** Load the project detail and its genre, which drives the accent colour. */
 async function loadProject() {
   try {
     project.value = await fetchProject(projectId.value)
@@ -139,33 +133,40 @@ async function loadProject() {
     const world = await fetchWorldSetting(projectId.value)
     genre = world?.genre || null
   } catch (_) {
-    /* 无世界观时用默认主色 */
+    /* No worldview yet: keep the default accent. */
   }
   themeApi.setProjectContext(projectId.value, genre)
 }
 
-// 项目切换：重载详情（导航路径由 computed 自动跟随）+ 记录上次所在项目
+// Project switch: reload the detail and remember the last visited project.
 watch(projectId, (id) => {
   loadProject()
   setLastProject(id).catch(() => {
-    /* 后端未就绪时静默，下次进入再写 */
+    /* Backend not ready: the next visit writes it again. */
   })
 })
 
 onMounted(() => {
   loadProject()
-  // 世界沙盘 S1：进入项目即记录「上次所在项目」（只写不清；供下次启动直达）
   setLastProject(projectId.value).catch(() => {
-    /* 后端未就绪时静默，下次进入再写 */
+    /* Backend not ready: the next visit writes it again. */
   })
 })
 onBeforeUnmount(() => themeApi.clearProjectContext())
 </script>
 
 <style scoped>
-/* 项目外壳不再承载设置区导航：域侧栏常驻，设置子页导航由设置页内部 PageTabs 承担。 */
+/* The shell no longer carries settings navigation: the domain sidebar stays and
+   settings sub-pages navigate through PageTabs inside the page. */
 
-/* 返回画廊（关闭世界）遮罩：盖住整个应用，用 --z-mask 令牌（AGENTS §8.3 禁自定 z-index） */
+/* Phone portrait: the gallery button is a labelled button that costs ~110px of a 390px strip,
+   which squeezed the world switcher to a few characters. The same destination stays one tap away
+   in the world switcher menu ("回到画廊"). */
+html[data-viewport='phone'] .tb-gallery-action {
+  display: none;
+}
+
+/* Leaving overlay: covers the whole app and uses the --z-mask token. */
 .world-leave-mask {
   position: fixed;
   inset: 0;
@@ -182,17 +183,17 @@ onBeforeUnmount(() => themeApi.clearProjectContext())
   align-items: center;
   gap: 8px;
   padding: 22px 28px;
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   background: var(--el-bg-color-overlay);
   border: 1px solid var(--el-border-color-lighter);
   box-shadow: var(--el-box-shadow);
 }
 .world-leave-text {
-  font-size: 14px;
+  font-size: var(--fs-body);
   font-weight: 600;
 }
 .world-leave-sub {
-  font-size: 12px;
+  font-size: var(--fs-meta);
   color: var(--el-text-color-secondary);
 }
 </style>

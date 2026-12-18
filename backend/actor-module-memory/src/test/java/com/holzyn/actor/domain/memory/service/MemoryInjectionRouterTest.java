@@ -1,22 +1,22 @@
 package com.holzyn.actor.domain.memory.service;
 
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiChatResult;
-import com.holzyn.actor.shared.dto.AiUsageRecord;
-import com.holzyn.actor.shared.dto.CharacterView;
-import com.holzyn.actor.shared.dto.EventBriefView;
-import com.holzyn.actor.shared.port.ActionPlanPort;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
+import com.holzyn.actor.shared.dto.ai.AiUsageRecord;
+import com.holzyn.actor.shared.dto.character.CharacterView;
+import com.holzyn.actor.shared.dto.world.EventBriefView;
+import com.holzyn.actor.shared.port.agent.ActionPlanPort;
 import com.holzyn.actor.shared.port.AiGateway;
-import com.holzyn.actor.shared.port.AiIntensityPort;
+import com.holzyn.actor.shared.port.ai.AiIntensityPort;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
-import com.holzyn.actor.shared.port.ContextSegmentPort;
-import com.holzyn.actor.shared.port.EventLogPort;
+import com.holzyn.actor.shared.port.agent.ContextSegmentPort;
+import com.holzyn.actor.shared.port.world.EventLogPort;
 import com.holzyn.actor.shared.port.IdentityPort;
 import com.holzyn.actor.domain.memory.entity.ActorMemoryFuzzState;
 import com.holzyn.actor.domain.memory.entity.ActorMemoryWorking;
 import com.holzyn.actor.domain.memory.repository.ActorMemoryFuzzStateRepository;
 import com.holzyn.actor.domain.memory.repository.ActorMemoryWorkingRepository;
-import com.holzyn.actor.shared.port.PhysioPort;
+import com.holzyn.actor.shared.port.character.PhysioPort;
 import com.holzyn.actor.shared.port.PromptCatalog;
 import com.holzyn.actor.shared.port.UsageMeter;
 import org.junit.jupiter.api.BeforeEach;
@@ -230,7 +230,7 @@ class MemoryInjectionRouterTest {
         verify(aiChatGateway, never()).chatCompletion(anyLong(), anyLong(), any(), any());
     }
 
-    // ==================== 批6 收口：memory_tier 记忆链段位前缀（2026-10-10） ====================
+    // ==================== 批6 收口：memory_tier 记忆链段位前缀 ====================
 
     /** 带角色引用调用 → AI 判定请求前置 段1A+1C+2D+2E（memoryChainContext）。 */
     @Test
@@ -240,7 +240,7 @@ class MemoryInjectionRouterTest {
         when(promptCatalog.render(anyLong(), eq(100L), anyString(), any())).thenReturn("prompt");
         when(promptCatalog.systemMessage(anyLong(), eq(100L), anyString(), any())).thenReturn("sys");
         when(contextSegmentPort.memoryChainContext(eq(100L), eq("npc:1"), any()))
-                .thenReturn("【世界观】青禾村…\n\n【我的身份与处境】沈砚秋…\n\n【当前世界动态】…\n\n【当前状态】…");
+                .thenReturn("【World setting】青禾村…\n\n【Who you are】沈砚秋…\n\n【World now】…\n\n【Current state】…");
         when(aiChatGateway.chatCompletion(anyLong(), eq(100L), any(), any()))
                 .thenReturn(new AiChatResult("{\"tier\":\"MID\",\"reason\":\"中等\"}", "m", 10, 5, 15, 1L));
 
@@ -249,7 +249,7 @@ class MemoryInjectionRouterTest {
         ArgumentCaptor<AiChatRequest> cap = ArgumentCaptor.forClass(AiChatRequest.class);
         verify(aiChatGateway).chatCompletion(anyLong(), eq(100L), org.mockito.ArgumentMatchers.isNull(), cap.capture());
         String userMsg = cap.getValue().messages().get(1).content();
-        assertTrue(userMsg.startsWith("【世界观】"), "memory_tier 请求必须前置 记忆链段位: " + userMsg);
+        assertTrue(userMsg.startsWith("【World setting】"), "memory_tier 请求必须前置 记忆链段位: " + userMsg);
         assertTrue(userMsg.contains("prompt"), "模板正文须保留在段位之后");
     }
 

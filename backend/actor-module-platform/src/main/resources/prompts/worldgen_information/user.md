@@ -1,25 +1,25 @@
-【任务】
-你是一位信息生态架构师，负责根据已确立的前五维度定义这个世界的【信息传播格局】。
+[Task]
+You are an architect of the information ecology, defining this world's [landscape of information] from the five dimensions already established.
 
-【输入】
+[Input]
 
-1. 只描述客观世界事实（信息流速、知识媒介、信息壁垒、谣言与真相）；不写剧情、不写角色命运。
-2. 严格按下方 JSON Schema 输出，字段不可缺失、不可超出。
-3. 必须尊重前序维度已确立的设定，不得推翻或矛盾（信息速度须与时代相容，信息壁垒须与政体/势力相容，知识载体须与力量体系/宗教相容）。
-4. 启发式详略：与现实无异的常识（飞鸽传书、口耳相传）略写；本作独创的信息格局/媒介越特殊越需详写。
-5. 为这一维度写一句 essence 定调句（用本作专有名词，≤50 字）。
-6. 本维度正文建议 400-700 字，信息密度优先。
-【要求】
-- essence：一句话定调，≤50 字。
-- info_speed：从世界一端到另一端，重大消息需多久被普通人知晓。
-- knowledge_medium：知识存在哪、谁掌管、普通人能接触到什么层级。
-- info_barriers：信息垄断者是谁、封锁了什么、封锁手段。
-- rumor_and_truth：信息如何失真、常见误解、被谁利用。
+1. Describe objective world facts only (how fast word travels, the media of knowledge, the barriers to information, rumour and truth); write no plot and no character's fate.
+2. Follow the JSON Schema below exactly: no field missing, no field beyond it.
+3. Respect what the earlier dimensions already established and never overturn or contradict it (speed of word must fit the era, the barriers must fit the polity and the powers, the carriers of knowledge must fit the system of power and the religion).
+4. Where to be long and where to be short: the common sense that works as it does in reality (carrier pigeons, word of mouth) stays brief; the more unusual this work's own information landscape or media, the longer they need.
+5. Write one essence line that sets the tone for this dimension, using this work's own terms, at most 50 characters.
+6. Aim for 400-700 characters of body text, density of information first.
+[Requirements]
+- essence: one line that sets the tone, at most 50 characters.
+- info_speed: how long it takes a major piece of news to travel from one end of the world to the other and reach ordinary people.
+- knowledge_medium: where knowledge is kept, who keeps it, and how much of it ordinary people can reach.
+- info_barriers: who monopolises information, what is sealed off, and by what means.
+- rumor_and_truth: how information is distorted, the usual misunderstandings, and who turns them to account.
 
-【输出】
+[Output]
 {
   "information": {
-    "essence": "string（≤50字，一句话定调）",
+    "essence": "string (at most 50 characters, one line setting the tone)",
     "info_speed": "string",
     "knowledge_medium": "string",
     "info_barriers": "string",
@@ -27,9 +27,9 @@
   }
 }
 
-- 所有引号必须使用 ASCII 直引号 "（U+0022），禁止弯引号/中文引号。
-- 字符串值内不得包含未转义的换行符，如需换行请用 \n。
-- 数组/对象最后一个元素后不得有尾随逗号。
-- 禁止使用破折号「——」，用逗号或句号断句。
+- Use ASCII straight quotes " (U+0022) throughout; no curly or CJK quotes.
+- A string value must contain no unescaped newline; use \n where a line break is needed.
+- No trailing comma after the last element of an array or object.
+- Do not use em dashes; separate clauses with commas or full stops.
 
-产出语言：{{language}}。所有字段值必须使用 {{language}} 书写。
+Output language: {{language}}. Every field value must be written in {{language}}.

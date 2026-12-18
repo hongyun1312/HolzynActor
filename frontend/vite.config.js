@@ -5,7 +5,7 @@ import { fileURLToPath, URL } from 'node:url'
 // Vite 配置：开发服务器 + 后端代理（/api、/uploads 转发至 Spring Boot；登录/鉴权已移除，无 /oauth2、/logout 代理）
 // @ 别名 -> src：功能域（features/）+ 共享层（shared/）统一引用方式，目录重组不受相对路径深度影响
 // 后端地址：默认 18080（与 backend/src/main/resources/application.yml 的 server.port 同源，
-// 2026-10-14 由 8080 迁移——8080 易被其他项目占用）；需要临时改端口时设 HOLZYN_ACTOR_BACKEND_URL。
+// 由 8080 迁移——8080 易被其他项目占用）；需要临时改端口时设 HOLZYN_ACTOR_BACKEND_URL。
 const backend = process.env.HOLZYN_ACTOR_BACKEND_URL || 'http://localhost:18080'
 
 export default defineConfig({
@@ -37,7 +37,7 @@ export default defineConfig({
           groups: [
             { name: 'vendor-vue', test: /[\\/]node_modules[\\/](vue|vue-router|pinia|@vue)[\\/]/, priority: 30 },
             // 组件库：体积最大且升级频繁 → 单独一组，升级它不会让 vue 核心缓存失效。
-            // ⚠ 不要再给这里加 maxSize：实测（2026-10-15）按 maxSize 把 element-plus 内部模块切成多片
+            // ⚠ 不要再给这里加 maxSize：实测按 maxSize 把 element-plus 内部模块切成多片
             // 会让应用**根本挂不起来**（页面 `$e is not a function`，挂载点空）——同一库内部模块被拆到
             // 不同 chunk 后初始化顺序不再成立。同理全局 maxSize 也会踩这个坑。
             { name: 'vendor-element', test: /[\\/]node_modules[\\/](element-plus|@element-plus)[\\/]/, priority: 30 },

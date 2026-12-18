@@ -1,14 +1,14 @@
 package com.holzyn.actor.domain.world.service;
 
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiChatResult;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
 import com.holzyn.actor.domain.agent.runtime.AiIntensityGate;
 import com.holzyn.actor.domain.world.config.EnvironmentProperties;
 import com.holzyn.actor.domain.world.entity.ActorWorldFrame;
 import com.holzyn.actor.domain.world.repository.ActorWorldFrameRepository;
 import com.holzyn.actor.shared.view.EnvironmentContextVO;
 import com.holzyn.actor.shared.port.AiGateway;
-import com.holzyn.actor.shared.port.AiIntensityPort;
+import com.holzyn.actor.shared.port.ai.AiIntensityPort;
 import com.holzyn.actor.shared.port.IdentityPort;
 import com.holzyn.actor.shared.port.PromptCatalog;
 import com.holzyn.actor.shared.port.TraceContextPort;
@@ -37,12 +37,18 @@ import static org.mockito.Mockito.when;
 import com.holzyn.actor.domain.world.service.WorldClockService;
 
 /**
- * 统一环境上下文服务单元测试（时间季节系统 M2/M3，domain/world/service，同包）。
- * <p>职责：验证——① 昼夜模型（冬 18:00=夜 vs 夏 18:00=昼，用户示例场景）、时刻阶段静态判定
- * （夜/晨/昼/昏边界）；② 体感气温（气温+时段修正；帧温优先、无帧温按季基准+天气修正）；
- * ③ 环境状态文本（确定性模板：冬夜全黑/夏日炎热/雨雪补句）与感官标签；④ 注入段文本形态；
- * ⑤ AI 润色（异步预生成缓存命中 source=ai-cached / 未命中回退模板 / 每日预算耗尽零调用）。</p>
- * <p>设计依据：《HolzynActor_记忆系统重构与世界时间季节系统_设计方案_V1.0》§5.2/§5.3。</p>
+ * Unit tests for the unified environment context service (time and season system and, domain/world/service, same
+ * package).
+ *
+ * Verifies the day and night model, where 18:00 is already dark in winter but still light in summer, which is the
+ * example the user gave, together with the static phase boundaries of night, morning, day and dusk; the felt
+ * temperature, which combines air temperature with a phase correction and prefers a frame temperature while falling
+ * back to the seasonal baseline plus a weather correction; the environment status text from deterministic templates,
+ * such as a pitch black winter night, a hot summer day and a snow or rain clause, plus the sensory tags; the shape of
+ * the injected segment text; and the AI polish, where an asynchronous pre-generation hits the cache with source
+ * ai-cached, a miss falls back to the template, and a daily budget that runs out makes no calls at all.
+ *
+ * Design reference: the memory system refactor and world time and season system design V1.0, sections 5.2 and 5.3.
  */
 class EnvironmentContextServiceTest {
 
@@ -73,14 +79,15 @@ class EnvironmentContextServiceTest {
         }).when(traceContextPort).traceScope(anyString(), any(), any());
         when(promptTemplateService.render(any(), any(), anyString(), any())).thenReturn("prompt");
         when(promptTemplateService.systemMessage(any(), any(), anyString(), any())).thenReturn("system");
+        com.holzyn.actor.testsupport.PortStubs.fill(service);
     }
 
-    /** 无 active 帧（天气/温度保持空 → 季基准+修正）。 */
+    /** No active frame, so weather and temperature stay empty and the seasonal baseline plus corrections apply. */
     private void noFrame() {
         when(frameRepository.findByProjectIdAndStatus(any(), any())).thenReturn(List.of());
     }
 
-    /** 构造 active 帧（主区域天气）。 */
+    /** Builds an active frame that carries the weather of the main region. */
     private void frameWeather(String weatherJson) {
         ActorWorldFrame f = new ActorWorldFrame();
         f.setId(10L);
@@ -91,11 +98,11 @@ class EnvironmentContextServiceTest {
         when(frameRepository.findByProjectIdAndStatus(1L, "active")).thenReturn(List.of(f));
     }
 
-    // ==================== 昼夜模型（用户示例：冬 18:00 全黑 vs 夏 18:00 天还亮） ====================
+    // ==================== Day and night model, following the user example of a pitch black winter 18:00 against a still bright summer 18:00 ====================
 
     @Test
     void computeContext_winter18hNight() {
-        // 冬（11 月）18:00：gameSecond = 10*30*86400 + 18*3600
+        // Winter, November, 18:00, so gameSecond is 10*30*86400 + 18*3600
         Long second = 10L * 30L * 86400L + 18L * 3600L;
         frameWeather("{\"主区域\":{\"condition\":\"小雪\",\"temperature\":-5,\"wind\":\"北风\"}}");
 
@@ -118,7 +125,7 @@ class EnvironmentContextServiceTest {
 
     @Test
     void computeContext_summer18hDay() {
-        // 夏（6 月）18:00：gameSecond = 5*30*86400 + 18*3600
+        // Summer, June, 18:00, so gameSecond is 5*30*86400 + 18*3600
         Long second = 5L * 30L * 86400L + 18L * 3600L;
         frameWeather("{\"主区域\":{\"condition\":\"晴\",\"temperature\":31,\"wind\":\"南风\"}}");
 
@@ -143,11 +150,11 @@ class EnvironmentContextServiceTest {
         assertEquals("night", EnvironmentContextService.phaseOf(1110, 360, 1110), "日落起=夜");
     }
 
-    // ==================== 体感气温 ====================
+    // ==================== Felt temperature ====================
 
     @Test
     void computeContext_noFrameTempFallsBackToSeasonBase() {
-        // 无帧温度：夏 mid=30 + 晴+2 = 32（昼 0 修正）
+        // No frame temperature: the summer midpoint of 30 plus 2 for clear skies gives 32, with no daytime correction
         Long second = 5L * 30L * 86400L + 12L * 3600L;
         frameWeather("{\"主区域\":{\"condition\":\"晴\"}}");
 
@@ -159,7 +166,8 @@ class EnvironmentContextServiceTest {
 
     @Test
     void computeContext_winterNightFeelsLikeCorrection() {
-        // 冬夜无帧温：mid=0.5 + 雪 −8 = −7.5 → 体感 −7.5 −3 = −10.5
+        // A winter night without a frame temperature: the midpoint of 0.5 minus 8 for snow gives -7.5, and the night
+        // correction of -3 makes the felt temperature -10.5
         Long second = 10L * 30L * 86400L + 23L * 3600L;
         frameWeather("{\"主区域\":{\"condition\":\"雪\"}}");
 
@@ -170,7 +178,7 @@ class EnvironmentContextServiceTest {
         assertTrue(vo.getSensory().contains("有些冷") || vo.getSensory().contains("寒冷刺骨"), "冷感官");
     }
 
-    // ==================== 环境文本模板 ====================
+    // ==================== Environment text templates ====================
 
     @Test
     void templateDesc_winterDuskSnow() {
@@ -195,7 +203,7 @@ class EnvironmentContextServiceTest {
         assertTrue(EnvironmentContextService.sensoryOf("day", "晴", null, 22.0).contains("暖和"));
     }
 
-    // ==================== 注入段 ====================
+    // ==================== Injected segment ====================
 
     @Test
     void injectionSegment_formats() {
@@ -204,20 +212,20 @@ class EnvironmentContextServiceTest {
 
         String seg = service.injectionSegment(1L, second, 200);
 
-        assertTrue(seg.startsWith("【当前环境】"), seg);
+        assertTrue(seg.startsWith("【Current environment】"), seg);
         assertTrue(seg.contains("冬日"), "含季节日时段: " + seg);
-        assertTrue(seg.contains("体感"), "含体感: " + seg);
-        assertTrue(seg.contains("日落"), "含日落: " + seg);
+        assertTrue(seg.contains("feels like"), "含体感: " + seg);
+        assertTrue(seg.contains("sunset"), "含日落: " + seg);
     }
 
     @Test
     void injectionSegment_noFrameStillReturns() {
         noFrame();
         String seg = service.injectionSegment(1L, 0L, 200);
-        assertTrue(seg.startsWith("【当前环境】"), "无帧也应返回（季基准兜底）: " + seg);
+        assertTrue(seg.startsWith("【Current environment】"), "无帧也应返回（季基准兜底）: " + seg);
     }
 
-    // ==================== AI 润色（异步预生成 + 缓存 + 预算） ====================
+    // ==================== AI polish: asynchronous pre-generation, cache and budget ====================
 
     @Test
     void warmupPolish_cacheHitThenSourceAiCached() {
@@ -226,11 +234,11 @@ class EnvironmentContextServiceTest {
         when(result.content()).thenReturn("春日暖阳照在青石板路上，柳枝轻摇，十分惬意。");
         when(aiChatGateway.chatCompletion(any(), any(), any(), any())).thenReturn(result);
 
-        // 预生成（4 时段逐个尝试，同步调用 warmupPolish 便于断言）
+        // Pre-generation tries each of the four phases in turn, and warmupPolish is called synchronously so the assertions can run right after
         service.warmupPolish(1L, 86400L);
 
         verify(aiChatGateway, times(4)).chatCompletion(any(), any(), any(), any());
-        // 缓存命中 → 注入读接口 source=ai-cached
+        // A cache hit makes the read endpoint report source ai-cached
         EnvironmentContextVO vo = service.computeContext(1L, 86400L);
         assertEquals("ai-cached", vo.getSource());
         assertNotNull(vo.getDesc());
@@ -259,9 +267,9 @@ class EnvironmentContextServiceTest {
         when(aiChatGateway.chatCompletion(any(), any(), any(), any())).thenReturn(result);
 
         service.warmupPolish(1L, 86400L);
-        // 预算 2 → 只调用 2 次（晨/昼），余下时段跳过
+        // A budget of 2 permits only two calls, for morning and day, and the remaining phases are skipped
         verify(aiChatGateway, times(2)).chatCompletion(any(), any(), any(), any());
-        // 换一天再润色 → 预算重置
+        // Polishing another day resets the budget
         service.warmupPolish(1L, 2L * 86400L);
         verify(aiChatGateway, times(4)).chatCompletion(any(), any(), any(), any());
     }
@@ -274,28 +282,28 @@ class EnvironmentContextServiceTest {
         verify(aiChatGateway, never()).chatCompletion(any(), any(), any(), any());
     }
 
-    /** 批6 收口：environment_desc 属「世界视角」——AI 润色请求前置 段2D【当前世界动态】。 */
+    /** Batch 6 closeout: environment_desc belongs to the world perspective, so the AI polish request prepends segment 2D for the current world dynamics. */
     @Test
     void warmupPolish_aiRequestPrependsWorldDynamics() {
         frameWeather("{\"主区域\":{\"condition\":\"晴\",\"temperature\":20,\"wind\":\"东风\"}}");
         AiChatResult result = mock(AiChatResult.class);
         when(result.content()).thenReturn("春日暖阳照在青石板路上。");
         when(aiChatGateway.chatCompletion(any(), any(), any(), any())).thenReturn(result);
-        com.holzyn.actor.shared.port.AgentContextPort injector =
-                mock(com.holzyn.actor.shared.port.AgentContextPort.class);
+        com.holzyn.actor.shared.port.agent.AgentContextPort injector =
+                mock(com.holzyn.actor.shared.port.agent.AgentContextPort.class);
         when(injector.worldContextPrefix(1L, null))
-                .thenReturn("【世界观】青禾村\n\n【当前世界动态】\n世界历 0420年04月01日 · 春 · 天气晴");
+                .thenReturn("【World setting】青禾村\n\n【World now】\n世界历 0420年04月01日 · 春 · 天气晴");
         ReflectionTestUtils.setField(service, "agentContextPort", injector);
 
         service.warmupPolish(1L, 86400L);
 
         ArgumentCaptor<AiChatRequest> cap = ArgumentCaptor.forClass(AiChatRequest.class);
         verify(aiChatGateway, atLeastOnce()).chatCompletion(any(), any(), any(), cap.capture());
-        // 晨/昼/昏/夜 四时段各一次润色 → 每段请求都必须前置 段1A+段2D
+        // One polish per phase, morning, day, dusk and night, so every request must prepend segments 1A and 2D
         for (AiChatRequest req : cap.getAllValues()) {
             String userMsg = req.messages().get(1).content();
-            assertTrue(userMsg.startsWith("【世界观】"), "environment_desc 必须前置 段1A【世界观】: " + userMsg);
-            assertTrue(userMsg.contains("【当前世界动态】"), "应含段2D 当前世界动态: " + userMsg);
+            assertTrue(userMsg.startsWith("【World setting】"), "environment_desc 必须前置 段1A【World setting】: " + userMsg);
+            assertTrue(userMsg.contains("【World now】"), "应含段2D 当前世界动态: " + userMsg);
         }
     }
 
@@ -322,12 +330,12 @@ class EnvironmentContextServiceTest {
         assertEquals(6, vo.getMonth());
     }
 
-    // ==================== M5.5 微层接线：AI 强度档位（环境润色） ====================
+    // ====================.5 thin layer wiring: AI intensity tier for environment polish ====================
 
-    /** 构造 AI 强度闸门（mock 引擎行，档位可配）并注入服务。 */
+    /** Builds the AI intensity gate from a mocked engine row with a configurable tier and injects it into the service. */
     private void intensityGate(String level) {
-        com.holzyn.actor.shared.port.WorldEngineConfigPort engineConfigPort =
-                mock(com.holzyn.actor.shared.port.WorldEngineConfigPort.class);
+        com.holzyn.actor.shared.port.world.WorldEngineConfigPort engineConfigPort =
+                mock(com.holzyn.actor.shared.port.world.WorldEngineConfigPort.class);
         when(engineConfigPort.intensityOf(1L)).thenReturn(level);
         AiIntensityPort gate = new com.holzyn.actor.domain.agent.plugin.AiIntensityPortAdapter(
                 new AiIntensityGate(engineConfigPort));
@@ -350,7 +358,7 @@ class EnvironmentContextServiceTest {
     @Test
     void warmupPolish_lightHalvesDailyCap() {
         frameWeather("{\"主区域\":{\"condition\":\"晴\",\"temperature\":20,\"wind\":\"东风\"}}");
-        props.setPolishDailyCap(4); // light → ceil(4×0.5)=2
+        props.setPolishDailyCap(4); // light halves the cap to ceil(4 x 0.5) = 2
         intensityGate("light");
         AiChatResult result = mock(AiChatResult.class);
         when(result.content()).thenReturn("轻 AI 档润色文本");
@@ -364,7 +372,7 @@ class EnvironmentContextServiceTest {
     @Test
     void warmupPolish_maxNoBudgetLimit() {
         frameWeather("{\"主区域\":{\"condition\":\"晴\",\"temperature\":20,\"wind\":\"东风\"}}");
-        props.setPolishDailyCap(2); // max 无预算限制 → 4 时段全润色
+        props.setPolishDailyCap(2); // max ignores the budget, so all four phases are polished
         intensityGate("max");
         AiChatResult result = mock(AiChatResult.class);
         when(result.content()).thenReturn("Max 档润色文本");

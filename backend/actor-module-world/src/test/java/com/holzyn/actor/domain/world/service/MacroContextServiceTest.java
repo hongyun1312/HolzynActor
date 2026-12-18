@@ -14,7 +14,7 @@ import static org.mockito.Mockito.when;
 import com.holzyn.actor.domain.world.service.MacroStateService;
 
 /**
- * 宏观感知上下文服务单元测试（宏观社会演化系统 M2，domain/world/service，同包，回灌路④）。
+ * 宏观感知上下文服务单元测试（宏观社会演化系统，domain/world/service，同包，回灌路④）。
  * <p>职责：验证【宏观环境】段组装（粮价/势力局势/舆论议题、预算内）、未启用/无状态返回空串
  * （零阻断）。</p>
  */
@@ -28,6 +28,9 @@ class MacroContextServiceTest {
     void setUp() {
         props = new MacroProperties();
         macroStateService = Mockito.mock(MacroStateService.class);
+        // 这些用例验的是「正常世界」的段组装：mock 的 boolean 默认 false 会被当成日常世界，
+        // 段直接返回空串（Mockito 陷阱：未打桩的 boolean 默认 false，不是 null）
+        when(macroStateService.macroVisible(anyLong())).thenReturn(true);
         service = new MacroContextService(props, macroStateService,
                 Mockito.mock(CharacterQueryPort.class));
     }
@@ -51,7 +54,7 @@ class MacroContextServiceTest {
         when(macroStateService.stateOf(anyLong())).thenReturn(st);
 
         String seg = service.macroDynamicsSegment(100L);
-        assertTrue(seg.startsWith("【宏观环境】"));
+        assertTrue(seg.startsWith("【Macro climate】"));
         assertTrue(seg.contains("粮价 100"));
         assertTrue(seg.contains("王氏宗族"));
         assertTrue(seg.contains("时局"));
@@ -80,11 +83,11 @@ class MacroContextServiceTest {
         st.getIssues().add(issue);
         when(macroStateService.stateOf(anyLong())).thenReturn(st);
         String seg = service.macroDynamicsSegment(100L);
-        assertTrue(seg.contains("贵了不少"));
+        assertTrue(seg.contains("dearer than usual"));
         assertFalse(seg.contains("民生"), "低强度议题不注入");
     }
 
-    // ==================== M3 生计压力段（行为参数联动 v2） ====================
+    // ==================== 生计压力段（行为参数联动 v2） ====================
 
     /**
      * 【生计压力】段：粮价贵（1.5 倍）→ 「算计着吃」；民怨高 → 怨气描述；收成差 → 发愁。
@@ -100,10 +103,9 @@ class MacroContextServiceTest {
         st.setGrievance(75.0);
         when(macroStateService.stateOf(anyLong())).thenReturn(st);
         String seg = service.livelihoodSegment(100L);
-        assertTrue(seg.startsWith("【生计压力】"));
-        assertTrue(seg.contains("算计着吃"), "粮价贵应有生计压力描述");
-        assertTrue(seg.contains("怨气"), "高民怨应有怨气描述");
-        assertTrue(seg.contains("收成差"), "低收成应有收成描述");
+        assertTrue(seg.startsWith("【Cost of living】"));
+        assertTrue(seg.contains("ration every meal"), "粮价贵应有生计压力描述");        assertTrue(seg.contains("resentment"), "高民怨应有怨气描述");
+        assertTrue(seg.contains("harvest was poor"), "低收成应有收成描述");
         assertTrue(seg.length() <= 200, "预算内");
     }
 
@@ -115,13 +117,13 @@ class MacroContextServiceTest {
         MacroState st = new MacroState();
         st.getEconomy().setGrainPrice(70.0); // 0.7 倍基准
         when(macroStateService.stateOf(anyLong())).thenReturn(st);
-        assertTrue(service.livelihoodSegment(100L).contains("松快"), "粮价便宜应描述日子松快");
+        assertTrue(service.livelihoodSegment(100L).contains("days feel easier"), "粮价便宜应描述日子松快");
         props.setEnabled(false);
         assertFalse(service.livelihoodSegment(100L).length() > 0, "未启用零阻断");
     }
 
     /**
-     * M3 模板语义：未来模板（科幻）下【宏观环境】段用「能源价/信用点」而非「粮价/文」。
+ * 模板语义：未来模板（科幻）下【宏观环境】段用「能源价/信用点」而非「粮价/文」。
      */
     @Test
     void macroSegmentUsesTemplateSemantics() {

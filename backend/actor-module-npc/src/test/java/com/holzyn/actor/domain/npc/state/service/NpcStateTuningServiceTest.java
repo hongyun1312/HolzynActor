@@ -1,8 +1,8 @@
 package com.holzyn.actor.domain.npc.state.service;
 
-import com.holzyn.actor.shared.dto.SettingEntryView;
+import com.holzyn.actor.shared.dto.platform.SettingEntryView;
 import com.holzyn.actor.shared.error.BizException;
-import com.holzyn.actor.shared.port.SettingsStorePort;
+import com.holzyn.actor.shared.port.platform.SettingsStorePort;
 import com.holzyn.actor.domain.npc.state.config.NpcStateProperties;
 import com.holzyn.actor.domain.npc.state.service.NpcStateTuningService.TuningRow;
 import org.junit.jupiter.api.BeforeEach;
@@ -19,11 +19,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.holzyn.actor.domain.npc.state.service.NpcStateTuningService;
 
 /**
- * NPC 状态模块调参服务单元测试（状态模块 M4，domain/npc/state/service，同包）。
+ * NPC 状态模块调参服务单元测试（状态模块，domain/npc/state/service，同包）。
  * <p>职责：验证——注册表全量可调参数（生效值/默认值/覆盖标记）、保存覆盖（写库 + 实时应用
  * bean 生效）、值类型解析（double/int/boolean/非法 400）、单键重置（恢复默认 + 删覆盖）、
  * 一键全部恢复默认、未知键 400、启动加载（覆盖应用到 bean）。</p>
- * <p>设计依据：《NPC状态模块_主开发方案_V1.0》§11（配置）/ §12 M4（调参）。</p>
+ * <p>设计依据：《NPC状态模块_主开发方案_V1.0》§11（配置）/ §12 （调参）。</p>
  */
 class NpcStateTuningServiceTest {
 

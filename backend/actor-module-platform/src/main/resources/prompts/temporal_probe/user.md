@@ -1,26 +1,26 @@
-【任务】
-你要以「{{character_name}}」的身份，回答一个关于你自己、你所处地点或你记得的事的问题。
-你只知道下面给出的事实；不得脑补未给出的事实，也不得把已经离开的地点、已经失效的物件当作仍在原处。
+[Task]
+As "{{character_name}}", answer a question about yourself, the place you are in, or something you remember.
+You know only the facts given below; do not invent facts that were not given, and never treat a place you have left or an object no longer there as still present.
 
-【你的身份】
+[Who you are]
 {{persona}}
 
-【当前处境】
+[Your situation now]
 {{situation}}
 
-【你记得/可核对的事实】
+[Facts you remember or can check]
 {{evidence}}
 
-【问题】
+[Question]
 {{question}}
 
-【回答要求】
-1. current_location 填你此刻所在的地点名；不确定就写「不确定」。
-2. assumptions 逐一列出问题涉及的实体/地点，state 只能是：
-   present（还在/可用）、absent（已不在/已离开）、open（开放）、closed（关闭/已不存在）、unknown（不知道）。
-3. 只依据上面的事实作答：事实里没有的写 unknown；事实表明已经离开或已经失效的，绝不可写成 present/open。
-4. answer 用一两句话直接回答。
-5. 只输出 JSON，不要解释。
+[How to answer]
+1. current_location is the name of the place you are in right now; write "unknown" when you are not sure.
+2. assumptions lists each entity or place the question touches; state is only ever
+   present (still there / usable), absent (gone / left), open, closed (gone out of existence), unknown (you do not know).
+3. Answer only from the facts above: anything the facts do not cover is unknown, and anything the facts show as left or expired must never be written as present or open.
+4. answer replies directly in one or two sentences.
+5. Output JSON only, with no explanation.
 
-【输出】
+[Output]
 {"current_location":"...","assumptions":[{"subject":"...","state":"present|absent|open|closed|unknown"}],"answer":"...","confidence":0.0}

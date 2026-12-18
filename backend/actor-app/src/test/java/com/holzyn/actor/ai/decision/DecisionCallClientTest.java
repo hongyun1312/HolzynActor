@@ -1,21 +1,21 @@
 package com.holzyn.actor.ai.decision;
 
-import com.holzyn.actor.shared.dto.AiProviderConfig;
+import com.holzyn.actor.shared.dto.ai.AiProviderConfig;
 import com.holzyn.actor.ai.decision.adapter.DecisionAdapters;
 import com.holzyn.actor.ai.decision.adapter.LayaAdapter;
-import com.holzyn.actor.ai.decision.adapter.NanojevAdapter;
+import com.holzyn.actor.ai.decision.adapter.LocalEvalAdapter;
 import com.holzyn.actor.ai.decision.adapter.StrandsDeciderAdapter;
 import com.holzyn.actor.ai.decision.local.DecisionLocalRuntime;
 import com.holzyn.actor.ai.decision.local.DecisionLocalStore;
 import com.holzyn.actor.ai.decision.protocol.JevSystemOneProtocol;
-import com.holzyn.actor.ai.decision.protocol.NanojevBatchProtocol;
+import com.holzyn.actor.ai.decision.protocol.LocalEvalBatchProtocol;
 import com.holzyn.actor.shared.port.IdentityPort;
 import com.holzyn.actor.domain.debug.service.AiCallContext;
-import com.holzyn.actor.shared.port.AiProviderPort;
-import com.holzyn.actor.shared.port.AiTraceHandle;
-import com.holzyn.actor.shared.port.AiTracePort;
+import com.holzyn.actor.shared.port.platform.AiProviderPort;
+import com.holzyn.actor.shared.port.ai.AiTraceHandle;
+import com.holzyn.actor.shared.port.ai.AiTracePort;
 import com.holzyn.actor.shared.port.TraceContextPort;
-import com.holzyn.actor.shared.dto.AiUsageRecord;
+import com.holzyn.actor.shared.dto.ai.AiUsageRecord;
 import com.holzyn.actor.shared.port.UsageMeter;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -75,10 +75,14 @@ class DecisionCallClientTest {
         final List<String> calls = new ArrayList<>();
         final List<HttpResult> results = new ArrayList<>();
         int failFirstN = 0; // 前 N 次抛异常（重试验证）
+        int timeoutFirstN = 0; // 前 N 次抛超时（熔断不得计入）
 
         @Override
         public HttpResult postJson(String url, String apiKey, String bodyJson, int connectSec, int readSec) {
             calls.add("POST " + url + " key=" + apiKey);
+            if (calls.size() <= timeoutFirstN) {
+                throw new RuntimeException("决策模型 HTTP 调用失败：request timed out");
+            }
             if (calls.size() <= failFirstN) {
                 throw new RuntimeException("模拟网络故障");
             }
@@ -89,6 +93,27 @@ class DecisionCallClientTest {
         public HttpResult getJson(String url, String apiKey, int connectSec, int readSec) {
             calls.add("GET " + url);
             return results.isEmpty() ? new HttpResult(200, SAMPLE_RESPONSE, 10) : results.remove(0);
+        }
+    }
+
+    /** 半开探测用 fake：首请求进入后挂起，直到测试放行，用来观察「探测在途时其他调用必须降级」。 */
+    private static class GatedExecutor extends FakeExecutor {
+        final java.util.concurrent.CountDownLatch entered = new java.util.concurrent.CountDownLatch(1);
+        final java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        private final java.util.concurrent.atomic.AtomicInteger posts =
+                new java.util.concurrent.atomic.AtomicInteger();
+
+        @Override
+        public HttpResult postJson(String url, String apiKey, String bodyJson, int connectSec, int readSec) {
+            if (posts.incrementAndGet() == 1) {
+                entered.countDown();
+                try {
+                    release.await(5, java.util.concurrent.TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+            return super.postJson(url, apiKey, bodyJson, connectSec, readSec);
         }
     }
 
@@ -126,7 +151,7 @@ class DecisionCallClientTest {
         properties.setTimeoutReadSeconds(30);
         properties.setSampling(new DecisionProperties.Sampling());
         adapters = new DecisionAdapters(List.of(
-                new NanojevAdapter(new NanojevBatchProtocol()),
+                new LocalEvalAdapter(new LocalEvalBatchProtocol()),
                 new StrandsDeciderAdapter(new JevSystemOneProtocol()),
                 new LayaAdapter(new JevSystemOneProtocol())));
         localRuntime = mock(DecisionLocalRuntime.class);
@@ -196,11 +221,11 @@ class DecisionCallClientTest {
 
         // 请求 URL 与 Key 复用（N1 用户决策 A：Key 来自 chat provider）
         assertEquals(1, executor.calls.size());
-        assertTrue(executor.calls.get(0).startsWith("POST https://llm.example.com/v1/nanojev/evaluate key=test-key"),
+        assertTrue(executor.calls.get(0).startsWith("POST https://llm.example.com/v1/local-eval/evaluate key=test-key"),
                 "实际请求：" + executor.calls.get(0));
 
         // trace 记账：model/baseUrl/paramsSnapshot/raw/0 token
-        verify(trace).setModel("nanojev");
+        verify(trace).setModel("local-eval");
         verify(trace).setBaseUrl("https://llm.example.com/v1");
         verify(trace).setStream(false);
         verify(trace).setProviderId(67L);
@@ -209,7 +234,7 @@ class DecisionCallClientTest {
         verify(trace).setUserPrompt(anyString());
         verify(trace).setInputRaw(anyString());
         verify(trace).setOutputRaw(anyString());
-        verify(trace).markSuccess(anyString(), eq("nanojev"), eq(0), eq(0), eq(0), eq(0), eq(67L));
+        verify(trace).markSuccess(anyString(), eq("local-eval"), eq(0), eq(0), eq(0), eq(0), eq(67L));
 
         // usage_log：0 token（completion_tokens=0 语义），请求数/耗时维度可见
         AiUsageRecord usage = captureUsage();
@@ -217,7 +242,7 @@ class DecisionCallClientTest {
         assertEquals(1L, usage.projectId().longValue());
         assertEquals(1L, usage.characterId().longValue());
         assertEquals(67L, usage.providerId().longValue());
-        assertEquals("nanojev", usage.model());
+        assertEquals("local-eval", usage.model());
         assertEquals("decision_sample", usage.scene());
         assertEquals(0, usage.tokenIn().intValue());
         assertEquals(0, usage.tokenOut().intValue());
@@ -268,7 +293,7 @@ class DecisionCallClientTest {
                 "请求应携带专用 Key，实际：" + executor.calls.get(0));
         // 未解析主供应商 → 供应商主键为 null（不误记为主模型供应商）
         verify(trace).setProviderId(isNull());
-        verify(trace).markSuccess(anyString(), eq("nanojev"), eq(0), eq(0), eq(0), eq(0), isNull());
+        verify(trace).markSuccess(anyString(), eq("local-eval"), eq(0), eq(0), eq(0), eq(0), isNull());
         AiUsageRecord dedicatedUsage = captureUsage();
         assertNull(dedicatedUsage.providerId(), "未解析主供应商 → 供应商主键为 null");
         assertEquals("decision_social", dedicatedUsage.scene());
@@ -292,7 +317,7 @@ class DecisionCallClientTest {
         when(modelApiService.provider(1L, 1L, null))
                 .thenThrow(new RuntimeException("主供应商不可用"));
         executor.results.add(new DecisionHttpExecutor.HttpResult(200,
-                "{\"object\":\"list\",\"data\":[{\"id\":\"nanojev\",\"owned_by\":\"local-nanojev\"}]}", 12));
+                "{\"object\":\"list\",\"data\":[{\"id\":\"local-eval\",\"owned_by\":\"local-eval\"}]}", 12));
 
         Map<String, Object> out = client.healthCheck(1L, 1L);
 
@@ -309,6 +334,34 @@ class DecisionCallClientTest {
         assertNull(client.evaluate(1L, 1L, 1L, "decision_sample", sampleStates()));
         verify(trace).markFailure(any(Exception.class));
         verify(usageLogService, never()).record(any(AiUsageRecord.class));
+    }
+
+    @Test
+    @DisplayName("HTTP 5xx 属网关自身抖动：同一尝试预算内重试一次，成功即返回")
+    void serverErrorIsRetriedOnceBeforeGivingUp() {
+        executor.results.add(new DecisionHttpExecutor.HttpResult(503, "{\"message\":\"loading\"}", 10));
+        List<DecisionResponse> result = client.evaluate(1L, 1L, 1L, "decision_sample", sampleStates());
+        assertNotNull(result, "5xx 后重试成功");
+        assertEquals(2, executor.calls.size(), "5xx 一次 + 重试一次");
+        org.mockito.Mockito.verify(trace).setAttempt(2);
+    }
+
+    @Test
+    @DisplayName("超时收缩自适应并发上限，连续成功后缓慢放回（D-02：把尾部超时换成快速降级）")
+    void saturationShrinksAdaptiveCeilingAndSuccessGrowsItBack() {
+        properties.setMaxConcurrent(8);
+        properties.setQueueWaitMs(0L);
+        java.util.concurrent.atomic.AtomicInteger permits = (java.util.concurrent.atomic.AtomicInteger)
+                ReflectionTestUtils.getField(client, "adaptivePermits");
+
+        executor.timeoutFirstN = 1;
+        assertNull(client.evaluate(1L, 1L, 1L, "decision_sample", sampleStates()), "超时 fail-closed");
+        assertEquals(6, permits.get(), "8 → 8 - max(1, 8/4) = 6（乘法收缩）");
+
+        for (int i = 0; i < 12; i++) {
+            assertNotNull(client.evaluate(1L, 1L, 1L, "decision_sample", sampleStates()), "恢复期调用成功");
+        }
+        assertEquals(7, permits.get(), "12 次连续成功放回 1 格（加法恢复）");
     }
 
     @Test
@@ -338,7 +391,9 @@ class DecisionCallClientTest {
         List<DecisionResponse> result = client.evaluate(1L, 1L, 1L, "decision_sample", sampleStates());
         assertNotNull(result, "重试后成功");
         assertEquals(2, executor.calls.size(), "失败 1 次 + 成功 1 次");
-        verify(trace).markSuccess(anyString(), eq("nanojev"), eq(0), eq(0), eq(0), eq(0), eq(67L));
+        org.mockito.Mockito.verify(trace).setAttempt(1);
+        org.mockito.Mockito.verify(trace).setAttempt(2);
+        verify(trace).markSuccess(anyString(), eq("local-eval"), eq(0), eq(0), eq(0), eq(0), eq(67L));
     }
 
     @Test
@@ -347,6 +402,8 @@ class DecisionCallClientTest {
         executor.failFirstN = 5; // maxRetries=1 → 最多 2 次尝试
         assertNull(client.evaluate(1L, 1L, 1L, "decision_sample", sampleStates()));
         assertEquals(2, executor.calls.size(), "恰好尝试 2 次后放弃");
+        org.mockito.Mockito.verify(trace).setAttempt(1);
+        org.mockito.Mockito.verify(trace).setAttempt(2);
         verify(trace).markFailure(any(Exception.class));
     }
 
@@ -369,12 +426,12 @@ class DecisionCallClientTest {
     @DisplayName("健康检查：协议健康端点 200 → ready；非 200 → ready=false；未配置/未启用 → ready=false")
     void healthCheck() {
         executor.results.add(new DecisionHttpExecutor.HttpResult(200,
-                "{\"object\":\"list\",\"data\":[{\"id\":\"nanojev\",\"owned_by\":\"local-nanojev\"}]}", 15));
+                "{\"object\":\"list\",\"data\":[{\"id\":\"local-eval\",\"owned_by\":\"local-eval\"}]}", 15));
         Map<String, Object> ok = client.healthCheck(1L, 1L);
         assertEquals(Boolean.TRUE, ok.get("ready"), "健康端点 200 → ready：" + ok);
         assertEquals("ok", ok.get("reason"));
-        assertEquals("nanojev", ok.get("adapter"));
-        assertEquals("nanojev-batch", ok.get("protocol"));
+        assertEquals("local-eval", ok.get("adapter"));
+        assertEquals("local-eval-batch", ok.get("protocol"));
 
         executor.results.add(new DecisionHttpExecutor.HttpResult(503, "{\"message\":\"loading\"}", 15));
         Map<String, Object> bad = client.healthCheck(1L, 1L);
@@ -479,7 +536,7 @@ class DecisionCallClientTest {
     void localModeUsesRuntimeEndpointWithoutKey() {
         properties.setMode("local");
         when(localRuntime.activeEndpoint()).thenReturn(java.util.Optional.of(
-                new DecisionEndpoint("nanojev", "http://127.0.0.1:8765", "/api/evaluate", "nanojev", true)));
+                new DecisionEndpoint("local-eval", "http://127.0.0.1:8765", "/api/evaluate", "local-eval", true)));
         when(modelApiService.provider(1L, 1L, null))
                 .thenThrow(new RuntimeException("本地形态不得解析主供应商"));
 
@@ -499,5 +556,200 @@ class DecisionCallClientTest {
         when(localRuntime.activeEndpoint()).thenReturn(java.util.Optional.empty());
         assertNull(client.evaluate(1L, 1L, 1L, "decision_sample", sampleStates()));
         assertEquals(0, executor.calls.size());
+    }
+
+    @Test
+    @DisplayName("模型配置自动开启：手工开关关、base-url 空，但配了决策模型 → 照常调用，端点/模型/Key 都取该供应商")
+    void autoEnabledByModelConfigUsesConfiguredEndpoint() {
+        properties.setEnabled(false);
+        properties.setBaseUrl("");
+        DecisionAvailability availability = mock(DecisionAvailability.class);
+        when(availability.enabled()).thenReturn(true);
+        when(availability.configuredModel()).thenReturn(
+                new AiProviderConfig(88L, "https://gw.example.com:14443/v1", "auto-key", "local-eval", false));
+        client.setAvailability(availability);
+
+        assertTrue(client.isEnabled(), "配了决策模型就该自动可用，不需要再设环境变量");
+        DecisionResponse resp = client.evaluateOnce(1L, 1L, null, "action", sampleStates());
+
+        assertNotNull(resp);
+        assertTrue(executor.calls.get(0).startsWith(
+                        "POST https://gw.example.com:14443/v1/local-eval/evaluate key=auto-key"),
+                "实际请求：" + executor.calls.get(0));
+        verify(trace).setProviderId(88L);
+    }
+
+    @Test
+    @DisplayName("判定层关闭：手工开关关且模型配置里没有决策模型 → isEnabled=false，调用 fail-closed 且零 HTTP")
+    void disabledWhenNeitherSwitchNorModelConfig() {
+        properties.setEnabled(false);
+        properties.setBaseUrl("");
+        DecisionAvailability availability = mock(DecisionAvailability.class);
+        when(availability.enabled()).thenReturn(false);
+        when(availability.configuredModel()).thenReturn(null);
+        client.setAvailability(availability);
+
+        assertFalse(client.isEnabled());
+        assertNull(client.evaluateOnce(1L, 1L, null, "action", sampleStates()));
+        assertEquals(0, executor.calls.size());
+    }
+
+    @Test
+    @DisplayName("熔断：连续传输失败达到阈值后开路，开路期间一个字节都不发（直接降级）")
+    void openBreakerStopsHttp() {
+        properties.setBreakerFailureThreshold(2);
+        properties.setBreakerOpenMs(60_000L);
+        properties.setMaxRetries(0);
+        executor.failFirstN = 2;
+
+        assertNull(client.evaluate(1L, 1L, 1L, "decision_sample", sampleStates()), "第 1 次失败");
+        assertEquals(1, executor.calls.size());
+        assertNull(client.evaluate(1L, 1L, 1L, "decision_sample", sampleStates()), "第 2 次失败 → 开路");
+        assertEquals(2, executor.calls.size());
+
+        assertNull(client.evaluate(1L, 1L, 1L, "decision_sample", sampleStates()), "开路期内 fail-closed");
+        assertEquals(2, executor.calls.size(), "开路期内不得发 HTTP");
+    }
+
+    @Test
+    @DisplayName("熔断半开：开窗结束后只放行一次探测，探测在途时其他调用继续降级，探测成功即恢复")
+    void expiredBreakerAdmitsSingleHalfOpenProbe() throws Exception {
+        properties.setBreakerFailureThreshold(2);
+        properties.setBreakerOpenMs(1L);
+        properties.setMaxRetries(0);
+        executor.failFirstN = 2;
+        assertNull(client.evaluate(1L, 1L, 1L, "decision_sample", sampleStates()));
+        assertNull(client.evaluate(1L, 1L, 1L, "decision_sample", sampleStates()));
+
+        Thread.sleep(10L); // 让开窗到期
+        GatedExecutor gated = new GatedExecutor();
+        ReflectionTestUtils.setField(client, "executor", gated);
+        java.util.concurrent.CompletableFuture<List<DecisionResponse>> probe =
+                java.util.concurrent.CompletableFuture.supplyAsync(
+                        () -> client.evaluate(1L, 1L, 1L, "decision_sample", sampleStates()));
+        assertTrue(gated.entered.await(2, java.util.concurrent.TimeUnit.SECONDS), "半开探测必须发出 HTTP");
+
+        assertNull(client.evaluate(1L, 1L, 1L, "decision_sample", sampleStates()),
+                "探测在途时其他调用继续降级");
+        assertEquals(1, gated.posts.get(), "探测在途时不得再发 HTTP");
+
+        gated.release.countDown();
+        assertNotNull(probe.get(5, java.util.concurrent.TimeUnit.SECONDS), "探测成功后必须返回响应");
+        assertNotNull(client.evaluate(1L, 1L, 1L, "decision_sample", sampleStates()),
+                "探测结束后恢复全量放行");
+        assertEquals(2, gated.posts.get());
+    }
+
+    @Test
+    @DisplayName("熔断半开：探测失败后按新计数重新累计，单次失败不得立刻再次开路（旧实现的开路放大）")
+    void failedProbeDoesNotReopenBreakerImmediately() throws Exception {
+        properties.setBreakerFailureThreshold(2);
+        properties.setBreakerOpenMs(1L);
+        properties.setMaxRetries(0);
+        executor.failFirstN = 3; // 前两次开路，第三次是探测（也失败），第四次成功
+        assertNull(client.evaluate(1L, 1L, 1L, "decision_sample", sampleStates()));
+        assertNull(client.evaluate(1L, 1L, 1L, "decision_sample", sampleStates()));
+
+        Thread.sleep(10L);
+        assertNull(client.evaluate(1L, 1L, 1L, "decision_sample", sampleStates()), "探测失败");
+
+        assertNotNull(client.evaluate(1L, 1L, 1L, "decision_sample", sampleStates()),
+                "探测失败只累计 1 次，不到阈值不得开路");
+        assertEquals(4, executor.calls.size());
+    }
+
+    @Test
+    @DisplayName("熔断开窗只由跨过阈值的那一次失败决定：在途请求接连失败不得反复延长开窗")
+    void inFlightFailuresDoNotExtendOpenWindow() throws Exception {
+        properties.setBreakerFailureThreshold(1);
+        properties.setBreakerOpenMs(60_000L);
+
+        ReflectionTestUtils.invokeMethod(client, "recordTransportFailure", "attention");
+        long firstDeadline = (long) ReflectionTestUtils.getField(client, "breakerOpenUntilMs");
+        assertTrue(firstDeadline > System.currentTimeMillis(), "跨过阈值必须开路");
+
+        Thread.sleep(5L);
+        ReflectionTestUtils.invokeMethod(client, "recordTransportFailure", "attention");
+        ReflectionTestUtils.invokeMethod(client, "recordTransportFailure", "attention");
+        assertEquals(firstDeadline, (long) ReflectionTestUtils.getField(client, "breakerOpenUntilMs"),
+                "已在开窗中，后续失败不得把截止时刻往后推");
+    }
+
+    @Test
+    @DisplayName("超时不计入传输熔断：一次超时只降级本次调用，全局熔断器不开路（场景层另有超时熔断）")
+    void timeoutDoesNotTripBreaker() {
+        properties.setBreakerFailureThreshold(1);
+        properties.setBreakerOpenMs(60_000L);
+        properties.setMaxRetries(0);
+        executor.timeoutFirstN = 1;
+
+        assertNull(client.evaluate(1L, 1L, 1L, "decision_sample", sampleStates()), "超时 → 本次 fail-closed");
+        assertEquals(1, executor.calls.size());
+        assertEquals(0L, (long) ReflectionTestUtils.getField(client, "breakerOpenUntilMs"),
+                "传输熔断器不得因一次超时开路");
+        assertEquals(1, client.sceneHealthSnapshot().get("decision_sample").get("consecutiveTimeouts"),
+                "超时只记在场景层，且阈值未到之前不熔断");
+    }
+
+    // ==================== 按场景熔断（D-02：把整场景的超时换成快速降级） ====================
+
+    @Test
+    @DisplayName("场景熔断：同一场景连续超时达标后该场景不再发请求，其他场景照常调用")
+    void sceneTimeoutsShedOnlyThatScene() {
+        executor.timeoutFirstN = 5;
+        for (int i = 0; i < 5; i++) {
+            assertNull(client.evaluateOnce(1L, 1L, 1L, "attention", sampleStates()),
+                    "超时 → 本次 fail-closed");
+        }
+        assertEquals(5, executor.calls.size(), "超时不重试，一次调用一条请求");
+
+        assertNull(client.evaluateOnce(1L, 1L, 1L, "attention", sampleStates()),
+                "熔断期间 → 降级（fail-closed），不发请求");
+        assertEquals(5, executor.calls.size(), "熔断场景一个字节都不许发");
+
+        assertNotNull(client.evaluateOnce(1L, 1L, 1L, "micro_decision", sampleStates()),
+                "未熔断的场景不受影响");
+        assertEquals(6, executor.calls.size());
+    }
+
+    @Test
+    @DisplayName("场景熔断：连续超时达标但不是全部超时 → 成功一次即清零，不得把整场景关掉")
+    void sceneShedRequiresConsecutiveTimeouts() {
+        executor.timeoutFirstN = 4;
+        for (int i = 0; i < 4; i++) {
+            assertNull(client.evaluateOnce(1L, 1L, 1L, "attention", sampleStates()));
+        }
+        assertNotNull(client.evaluateOnce(1L, 1L, 1L, "attention", sampleStates()), "第 5 次成功");
+
+        executor.timeoutFirstN = 9;
+        for (int i = 0; i < 4; i++) {
+            assertNull(client.evaluateOnce(1L, 1L, 1L, "attention", sampleStates()));
+        }
+        assertNotNull(client.evaluateOnce(1L, 1L, 1L, "attention", sampleStates()),
+                "计数已被中间那次成功清零 → 不许熔断");
+        assertEquals(10, executor.calls.size());
+    }
+
+    @Test
+    @DisplayName("场景熔断：开窗结束只放行一次探测，探测成功即关窗并清零计数")
+    @SuppressWarnings("unchecked")
+    void sceneShedAdmitsProbeAndClosesOnSuccess() {
+        executor.timeoutFirstN = 5;
+        for (int i = 0; i < 5; i++) {
+            assertNull(client.evaluateOnce(1L, 1L, 1L, "attention", sampleStates()));
+        }
+        Map<String, Object> shed = client.sceneHealthSnapshot().get("attention");
+        assertNotNull(shed, "熔断状态必须可观测");
+        assertTrue((long) shed.get("shedRemainingMs") > 0L, "应处于熔断开窗中");
+
+        // Pull the deadline into the past instead of sleeping out a one-minute floor.
+        Map<String, Object> healthMap = (Map<String, Object>) ReflectionTestUtils.getField(client, "sceneHealth");
+        ReflectionTestUtils.setField(healthMap.get("attention"), "openUntilMs", System.currentTimeMillis() - 1L);
+
+        assertNotNull(client.evaluateOnce(1L, 1L, 1L, "attention", sampleStates()), "半开探测必须放行一次");
+        assertEquals(6, executor.calls.size());
+        Map<String, Object> closed = client.sceneHealthSnapshot().get("attention");
+        assertEquals(0L, closed.get("shedRemainingMs"), "成功后关窗");
+        assertEquals(0, closed.get("consecutiveTimeouts"), "成功后清零");
     }
 }

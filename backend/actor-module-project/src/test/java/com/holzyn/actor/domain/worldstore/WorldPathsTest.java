@@ -15,7 +15,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 世界存档路径唯一权威的契约（V1.1.2-beta.1 M1）。
+ * 世界存档路径唯一权威的契约（V1.1.2-beta.1）。
  *
  * <p>锁定的都是"错了会在真实搬存档时才暴露"的点：</p>
  * <ol>

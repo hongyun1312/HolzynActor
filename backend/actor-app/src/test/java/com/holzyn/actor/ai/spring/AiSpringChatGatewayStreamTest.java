@@ -1,10 +1,10 @@
 package com.holzyn.actor.ai.spring;
 
 import com.holzyn.actor.shared.error.AiCallException;
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiChatRequest.ChatMessage;
-import com.holzyn.actor.shared.dto.AiUsage;
-import com.holzyn.actor.shared.dto.AiProviderConfig;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest.ChatMessage;
+import com.holzyn.actor.shared.dto.ai.AiUsage;
+import com.holzyn.actor.shared.dto.ai.AiProviderConfig;
 import com.holzyn.actor.domain.debug.entity.ActorAiCallLog;
 import com.holzyn.actor.domain.debug.repository.ActorAiCallLogRepository;
 import com.holzyn.actor.domain.debug.service.AiCallContext;
@@ -25,6 +25,7 @@ import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.openai.OpenAiChatModel;
 import org.springframework.ai.openai.OpenAiChatOptions;
+import org.springframework.test.util.ReflectionTestUtils;
 import reactor.core.publisher.Flux;
 
 import java.util.ArrayList;
@@ -39,7 +40,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * AiSpringChatGateway 流式单测（AI 接入层重构 M2，2026-09-03，方案 §9 M2）。
+ * AiSpringChatGateway 流式单测（AI 接入层重构，方案 §9）。
  * <p>职责：验证流式桥接——①成功：Flux 逐块增量回调 onToken、末块 usage 回传 onUsage、trace 以
  * stream=true 同口径落库；②用量缺失：TokenEstimator 本地估算兜底（onUsage 仍被回调）；③断开语义：
  * onToken 回调抛出的业务异常（"SSE 连接已断开"）原样上抛 + trace failed（消费方零改动）；
@@ -63,9 +64,12 @@ class AiSpringChatGatewayStreamTest {
     void setUp() {
         repository = Mockito.mock(ActorAiCallLogRepository.class);
         traceService = new AiCallTraceService(repository);
+        // A directly constructed service keeps the off default of the full-payload switch (@Value-injected only),
+        // but this test asserts detail_json, so turn it on explicitly.
+        ReflectionTestUtils.setField(traceService, "fullPayloadEnabled", true);
         factory = Mockito.mock(DynamicChatModelFactory.class);
         chatModel = Mockito.mock(OpenAiChatModel.class);
-        // M5：网关构造新增 ModelApiService + SemanticCacheService（流式不经过语义缓存，mock 即可）
+        // 网关构造新增 ModelApiService + SemanticCacheService（流式不经过语义缓存，mock 即可）
         ModelApiService modelApiService = Mockito.mock(ModelApiService.class);
         SemanticCacheService semanticCacheService = Mockito.mock(SemanticCacheService.class);
         gateway = new AiSpringChatGateway(factory, new AiTracePortAdapter(traceService),
@@ -164,7 +168,7 @@ class AiSpringChatGatewayStreamTest {
 
     /**
      * 真实 usage 但 cache 字段缺失（doubao 等仅返回 prompt_cache_hit_tokens）：onUsage 的 cacheHit/cacheMiss
-     * 归一化为 0（对齐旧 Provider 流式恒非 null 默认 0）——2026-09-03 冒烟抓修（消费方 int[] 拆箱 NPE）。
+ * 归一化为 0（对齐旧 Provider 流式恒非 null 默认 0）—— 冒烟抓修（消费方 int[] 拆箱 NPE）。
      */
     @Test
     void streamNullCacheFieldsNormalizedToZero() {

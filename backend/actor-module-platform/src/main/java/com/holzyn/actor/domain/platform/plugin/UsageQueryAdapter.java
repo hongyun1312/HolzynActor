@@ -20,8 +20,8 @@ package com.holzyn.actor.domain.platform.plugin;
 
 import com.holzyn.actor.domain.usage.entity.ActorUsageLog;
 import com.holzyn.actor.domain.usage.repository.ActorUsageLogRepository;
-import com.holzyn.actor.shared.dto.UsageLogBrief;
-import com.holzyn.actor.shared.port.UsageQueryPort;
+import com.holzyn.actor.shared.dto.platform.UsageLogBrief;
+import com.holzyn.actor.shared.port.platform.UsageQueryPort;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;

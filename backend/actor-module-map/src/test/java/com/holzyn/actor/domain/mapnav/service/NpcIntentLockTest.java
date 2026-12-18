@@ -7,7 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
 /**
- * AI 意图驻留锁（2026-11-05）。
+ * AI 意图驻留锁。
  *
  * <p>这组断言保护的是「AI 让人去哪、人到了能待一会儿」这件事：窗口内日程不得抢人，
  * 窗口一过必须立刻放手（否则角色会永远钉在目的地，作息全废）。</p>

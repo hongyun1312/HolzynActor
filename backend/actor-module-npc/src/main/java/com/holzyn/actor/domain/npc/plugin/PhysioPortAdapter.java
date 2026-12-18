@@ -21,7 +21,7 @@ package com.holzyn.actor.domain.npc.plugin;
 import com.holzyn.actor.domain.npc.physio.PhysioNeedService;
 import com.holzyn.actor.domain.npc.profile.entity.ActorCharacter;
 import com.holzyn.actor.domain.npc.profile.repository.ActorCharacterRepository;
-import com.holzyn.actor.shared.port.PhysioPort;
+import com.holzyn.actor.shared.port.character.PhysioPort;
 
 /**
  * {@link PhysioPort} 的过渡实现。
@@ -60,25 +60,25 @@ public class PhysioPortAdapter implements PhysioPort {
     }
 
     @Override
-    public java.util.List<com.holzyn.actor.shared.dto.SpaceCandidateView> dangerCandidates(long projectId,
+    public java.util.List<com.holzyn.actor.shared.dto.agent.SpaceCandidateView> dangerCandidates(long projectId,
                                                                                           long characterId) {
         ActorCharacter ch = characterOf(projectId, characterId);
         if (physioNeedService == null || ch == null) {
             return java.util.List.of();
         }
-        java.util.List<com.holzyn.actor.shared.dto.SpaceCandidateView> out =
+        java.util.List<com.holzyn.actor.shared.dto.agent.SpaceCandidateView> out =
                 physioNeedService.dangerCandidates(projectId, ch);
         return out == null ? java.util.List.of() : out;
     }
 
     @Override
-    public java.util.List<com.holzyn.actor.shared.dto.SpaceCandidateView> injectableCandidates(long projectId,
+    public java.util.List<com.holzyn.actor.shared.dto.agent.SpaceCandidateView> injectableCandidates(long projectId,
                                                                                               long characterId) {
         ActorCharacter ch = characterOf(projectId, characterId);
         if (physioNeedService == null || ch == null) {
             return java.util.List.of();
         }
-        java.util.List<com.holzyn.actor.shared.dto.SpaceCandidateView> out =
+        java.util.List<com.holzyn.actor.shared.dto.agent.SpaceCandidateView> out =
                 physioNeedService.injectableCandidates(projectId, ch);
         return out == null ? java.util.List.of() : out;
     }

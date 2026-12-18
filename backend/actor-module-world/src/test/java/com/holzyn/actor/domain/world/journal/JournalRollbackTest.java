@@ -43,7 +43,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
- * 账本的<b>同事务</b>语义（R4a-A3；施工图 L4-7 的第二条腿）。
+ * 账本的<b>同事务</b>语义（施工图 L4-7 的第二条腿）。
  *
  * <p><b>为什么必须用真库</b>：「账本行与业务行要么一起提交、要么一起回滚」是这条契约存在的
  * 全部理由（施工图 §4.4）。用 mock 仓储永远证明不了它——mock 的 {@code save} 不会回滚，

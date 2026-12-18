@@ -19,11 +19,12 @@
 import { ref, shallowRef } from 'vue'
 
 /**
- * 模块级单例：右侧「上下文抽屉」的状态。
+ * Module-level singleton holding the right-side context drawer state.
  *
- * <p>为什么用模块级而不是 Pinia store：抽屉内容是一个**组件实例 + props**（不可序列化、
- * 也不该持久化），放进 Pinia 会污染持久化与 devtools 序列化；而它又必须全局唯一
- * （同一时刻只展示一个对象的详情），所以用模块级 shallowRef 最合适。</p>
+ * A module-level ref rather than a Pinia store because the drawer content is a component instance
+ * plus props: not serialisable and never worth persisting, so putting it in Pinia would pollute
+ * persistence and devtools. It still has to be globally unique, since only one object's detail is
+ * shown at a time, which is exactly what a module-level shallowRef gives.
  */
 const contextOpen = ref(false)
 const contextMeta = ref({ title: '', subtitle: '', icon: 'ic_public_file' })
@@ -31,25 +32,23 @@ const contextView = shallowRef(null)
 const contextProps = ref({})
 
 /**
- * 上下文抽屉（右侧详情面板）。
+ * Context drawer, the right-hand detail panel.
  *
- * <p>用途：页面在「列表 + 详情」场景下，不必再各自实现右侧面板——统一调用
- * `openWith(组件, props, { title, subtitle, icon })` 即可把详情推到右侧抽屉，
- * 关闭时自动清理（避免持有已销毁组件）。</p>
+ * A page in a list plus detail situation no longer builds its own side panel: call
+ * openWith(component, props, { title, subtitle, icon }) and the detail appears on the right, with
+ * the reference cleared on close so no destroyed component is retained.
  *
- * <p>与「域侧栏」的区别：侧栏是**去哪一页**（导航），上下文抽屉是**看这一条的详情**
- * （当前选中对象），两者互不干扰、可同时存在。</p>
+ * Different from the domain sidebar, which answers which page to go to: the context drawer shows the
+ * detail of the selected object. The two coexist without interfering.
  *
- * <p>用法（批次② 各页接入）：</p>
- * <pre>
+ * Usage:
  * const ctx = useContextDrawer()
  * function showDetail(row) {
  *   ctx.openWith(CharacterDetailPanel, { characterId: row.id }, { title: row.name, icon: 'ic_public_contacts' })
  * }
- * </pre>
  */
 export function useContextDrawer() {
-  /** 打开抽屉并挂载指定组件 */
+  /** Open the drawer with the given component mounted */
   function openWith(component, props = {}, meta = {}) {
     contextView.value = component || null
     contextProps.value = props || {}
@@ -61,12 +60,12 @@ export function useContextDrawer() {
     contextOpen.value = true
   }
 
-  /** 更新标题等元信息（内容不变，例如选中项改名后同步标题） */
+  /** Update metadata such as the title while the content stays mounted */
   function updateMeta(meta = {}) {
     contextMeta.value = { ...contextMeta.value, ...meta }
   }
 
-  /** 关闭并释放组件引用（关键：否则会持有已卸载组件的响应式依赖） */
+  /** Close and release the component reference, otherwise reactive deps of an unmounted component are retained */
   function close() {
     contextOpen.value = false
     contextView.value = null

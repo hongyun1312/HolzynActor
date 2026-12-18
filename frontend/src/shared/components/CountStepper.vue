@@ -22,7 +22,7 @@
         type="button"
         class="cs-btn"
         :disabled="modelValue <= min"
-        :aria-label="`减少${label}`"
+        :aria-label="t('common.stepper.decrease', { label })"
         @click="stepBy(-1)"
       >
         −
@@ -35,7 +35,7 @@
         type="button"
         class="cs-btn"
         :disabled="modelValue >= max"
-        :aria-label="`增加${label}`"
+        :aria-label="t('common.stepper.increase', { label })"
         @click="stepBy(1)"
       >
         +
@@ -59,39 +59,43 @@
 
 <script setup>
 /**
- * 数量步进器（世界规模设置用）。
+ * Count stepper, used for world scale settings.
  *
- * <p><b>为什么不用 el-input-number</b>：这里要表达的是「这个世界要有多少人」这种世界观设定，
- * 而不是表单里的一个数字字段——大字号数值 + 左右圆形按钮 + 常用档位，比带上下箭头的小输入框
- * 更像一个可感知的滑块；同时保留键盘可达性（按钮可 Tab 聚焦，`aria-label` 说明增减对象）。</p>
+ * Not el-input-number because this expresses a world-building decision such as how many people live
+ * here, not a numeric form field. A large value, round side buttons and common presets read as a
+ * slider you can feel, while keyboard access stays intact: the buttons are tabbable and the aria
+ * label names what is being changed.
  */
+import { watch } from 'vue'
+import { t } from '@/i18n'
+
 const props = defineProps({
-  /** 当前值（v-model） */
+  /** Current value, used with v-model */
   modelValue: { type: Number, default: 0 },
-  /** 下限 */
+  /** Lower bound */
   min: { type: Number, default: 1 },
-  /** 上限 */
+  /** Upper bound */
   max: { type: Number, default: 20 },
-  /** 单位文案（如「位」） */
-  unit: { type: String, default: '位' },
-  /** 名称 */
-  label: { type: String, default: '数量' },
-  /** 副标题（说明这个数字影响什么） */
+  /** Unit label, for example residents */
+  unit: { type: String, default: '' },
+  /** Name */
+  label: { type: String, default: '' },
+  /** Subtitle explaining what this number affects */
   hint: { type: String, default: '' },
-  /** 底部提示（成本/耗时提醒） */
+  /** Footer note about cost or duration */
   tip: { type: String, default: '' },
-  /** 常用档位（点击直接设定） */
+  /** Common presets, set on click */
   presets: { type: Array, default: () => [] }
 })
 
 const emit = defineEmits(['update:modelValue', 'change'])
 
-/** 加减一档（夹在区间内） */
+/** Step by one, clamped to the range */
 function stepBy(delta) {
   setValue(Number(props.modelValue || 0) + delta)
 }
 
-/** 设定值（越界时夹紧，非法值回到下限） */
+/** Set the value, clamping out-of-range input and returning illegal values to the lower bound */
 function setValue(next) {
   const raw = Number(next)
   if (!Number.isFinite(raw)) return
@@ -100,6 +104,23 @@ function setValue(next) {
   emit('update:modelValue', clamped)
   emit('change', clamped)
 }
+
+/**
+ * Clamp an out-of-range value back into the range.
+ *
+ * Upstream values from defaults, draft restore or a changed bound can fall outside the range, and
+ * clamping only on click would show an illegal number such as zero residents until the user presses
+ * a button.
+ */
+watch(
+  () => [props.modelValue, props.min, props.max],
+  () => {
+    const v = Number(props.modelValue)
+    if (!Number.isFinite(v)) return
+    if (v < props.min || v > props.max) setValue(v)
+  },
+  { immediate: true }
+)
 </script>
 
 <style scoped>
@@ -109,7 +130,7 @@ function setValue(next) {
   gap: 10px;
   padding: 14px 16px;
   border: 1px solid var(--border-l1);
-  border-radius: var(--radius-md, 12px);
+  border-radius: var(--radius-md);
   background: var(--bg-layer-1);
 }
 .cs-head {
@@ -119,12 +140,12 @@ function setValue(next) {
   flex-wrap: wrap;
 }
 .cs-label {
-  font-size: 0.88rem;
+  font-size: var(--fs-body);
   font-weight: 600;
   color: var(--text-primary);
 }
 .cs-hint {
-  font-size: 0.76rem;
+  font-size: var(--fs-body-sm);
   color: var(--text-tertiary);
 }
 
@@ -139,17 +160,17 @@ function setValue(next) {
   flex: 0 0 auto;
   display: inline-grid;
   place-items: center;
-  border-radius: 50%;
+  border-radius: var(--radius-circle);
   border: 1px solid var(--border-l2);
   background: var(--bg-layer-1);
   color: var(--text-primary);
-  font-size: 1.1rem;
+  font-size: var(--fs-title);
   line-height: 1;
   cursor: pointer;
   transition:
-    background 0.16s ease,
-    border-color 0.16s ease,
-    transform 0.16s ease;
+    background var(--duration-control) var(--ease-standard),
+    border-color var(--duration-control) var(--ease-standard),
+    transform var(--duration-control) var(--ease-standard);
 }
 .cs-btn:hover:not(:disabled) {
   border-color: var(--accent-border);
@@ -174,14 +195,14 @@ function setValue(next) {
   min-width: 64px;
 }
 .cs-num {
-  font-size: 1.7rem;
+  font-size: var(--fs-display);
   font-weight: 700;
   line-height: 1;
   color: var(--text-primary);
   font-variant-numeric: tabular-nums;
 }
 .cs-unit {
-  font-size: 0.78rem;
+  font-size: var(--fs-body-sm);
   color: var(--text-tertiary);
 }
 
@@ -195,15 +216,15 @@ function setValue(next) {
   border: 1px solid var(--border-l1);
   background: transparent;
   color: var(--text-secondary);
-  font-size: 0.76rem;
+  font-size: var(--fs-body-sm);
   padding: 3px 10px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   cursor: pointer;
   font-variant-numeric: tabular-nums;
   transition:
-    color 0.16s ease,
-    border-color 0.16s ease,
-    background 0.16s ease;
+    color var(--duration-control) var(--ease-standard),
+    border-color var(--duration-control) var(--ease-standard),
+    background var(--duration-control) var(--ease-standard);
 }
 .cs-preset:hover {
   color: var(--text-primary);
@@ -221,7 +242,7 @@ function setValue(next) {
 
 .cs-tip {
   margin: 0;
-  font-size: 0.75rem;
+  font-size: var(--fs-body-sm);
   line-height: 1.6;
   color: var(--text-tertiary);
 }

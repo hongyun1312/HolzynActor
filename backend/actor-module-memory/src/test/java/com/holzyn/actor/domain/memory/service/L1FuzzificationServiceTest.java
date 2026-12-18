@@ -1,14 +1,14 @@
 package com.holzyn.actor.domain.memory.service;
 
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiChatResult;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
 import com.holzyn.actor.domain.memory.entity.ActorMemoryFuzzState;
 import com.holzyn.actor.domain.memory.entity.ActorMemoryWorking;
 import com.holzyn.actor.domain.memory.repository.ActorMemoryFuzzStateRepository;
 import com.holzyn.actor.domain.memory.repository.ActorMemoryWorkingRepository;
-import com.holzyn.actor.shared.port.AfterCommitPort;
-import com.holzyn.actor.shared.port.ContextSegmentPort;
-import com.holzyn.actor.shared.port.AiIntensityPort;
+import com.holzyn.actor.shared.port.kernel.AfterCommitPort;
+import com.holzyn.actor.shared.port.agent.ContextSegmentPort;
+import com.holzyn.actor.shared.port.ai.AiIntensityPort;
 import com.holzyn.actor.shared.port.PromptCatalog;
 import com.holzyn.actor.shared.port.UsageMeter;
 import com.holzyn.actor.shared.kernel.SimClock;
@@ -83,6 +83,9 @@ class L1FuzzificationServiceTest {
         service = new L1FuzzificationService(workingRepository, fuzzRepository, simClock,
                 memoryVectorService, aiChatGateway, promptCatalog, aiIntensityPort, afterCommitPort, usageMeter,
                 MemoryTestTraceContext.direct(), contextSegmentPort, new ObjectMapper());
+        // The maintenance entry reads the world gate without a null check; the hand-built instance declares
+        // a mounted world so the cleanup body runs.
+        ReflectionTestUtils.setField(service, "worldGate", MemoryTestPorts.worldMounted());
         // @Value 字段回填生产默认值
         ReflectionTestUtils.setField(service, "enabled", true);
         ReflectionTestUtils.setField(service, "writeShortTermFirst", true);
@@ -308,7 +311,7 @@ class L1FuzzificationServiceTest {
                 .thenReturn(new AiChatResult("{\"content\":\"新的模糊内容\",\"keptTypes\":[],\"dropped\":[]}",
                         "qwen", 10, 5, 15, 1L));
         when(contextSegmentPort.memoryChainContext(eq(100L), eq("special:3"), any()))
-                .thenReturn("【世界观】青禾村【我的身份与处境】走镖人【当前世界动态】春日【当前状态】赶路");
+                .thenReturn("【World setting】青禾村【Who you are】走镖人【World now】春日【Current state】赶路");
 
         ActorMemoryFuzzState fs = state(1L, 1L, 0.0, 0.4, 0, "昨天在集市遇到阿福", "active", 500L);
         boolean ok = service.fuzzOne(100L, fs, 1000L);
@@ -317,7 +320,7 @@ class L1FuzzificationServiceTest {
         ArgumentCaptor<AiChatRequest> cap = ArgumentCaptor.forClass(AiChatRequest.class);
         verify(aiChatGateway).chatCompletion(anyLong(), eq(100L), any(), cap.capture());
         String user = cap.getValue().messages().get(1).content();
-        assertTrue(user.startsWith("【世界观】青禾村"), "前置记忆链段位 1A：" + user);
+        assertTrue(user.startsWith("【World setting】青禾村"), "前置记忆链段位 1A：" + user);
         assertTrue(user.endsWith("\n\nprompt"), "原始提示保留在后：" + user);
     }
 
@@ -464,7 +467,7 @@ class L1FuzzificationServiceTest {
         assertEquals("近日有些琐碎日常", L1FuzzificationService.rulesMergeTrivia(List.of()));
     }
 
-    // ==================== O2 世界运行时门控（2026-09-16 用户需求：启动全静止，进入沙盘才运行） ====================
+    // ==================== O2 世界运行时门控（用户需求：启动全静止，进入沙盘才运行） ====================
 
     /**
      * O2 门控：定时维护（超清醒兜底 + 孤儿清理）只处理运行中的世界——
@@ -472,10 +475,10 @@ class L1FuzzificationServiceTest {
      */
     @Test
     void maintenanceSkipsStoppedWorlds() {
-        var projectPort = Mockito.mock(com.holzyn.actor.shared.port.ProjectPort.class);
+        var projectPort = Mockito.mock(com.holzyn.actor.shared.port.project.ProjectPort.class);
         when(projectPort.allProjectIds()).thenReturn(List.of(100L, 101L));
         ReflectionTestUtils.setField(service, "projectPort", projectPort);
-        var gate = Mockito.mock(com.holzyn.actor.shared.port.DecisionActivationPort.class);
+        var gate = Mockito.mock(com.holzyn.actor.shared.port.decision.DecisionActivationPort.class);
         when(gate.isActive(100L)).thenReturn(true);
         when(gate.isActive(101L)).thenReturn(false);
         ReflectionTestUtils.setField(service, "runtimeGate", gate);

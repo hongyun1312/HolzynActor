@@ -1,10 +1,10 @@
 package com.holzyn.actor.domain.growth.evolution;
 
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiChatResult;
-import com.holzyn.actor.shared.dto.NpcDiagnosticView;
-import com.holzyn.actor.shared.port.CharacterCommandPort;
-import com.holzyn.actor.shared.port.NpcDiagnosticsPort;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
+import com.holzyn.actor.shared.dto.character.NpcDiagnosticView;
+import com.holzyn.actor.shared.port.character.CharacterCommandPort;
+import com.holzyn.actor.shared.port.character.NpcDiagnosticsPort;
 import com.holzyn.actor.ai.decision.gate.DecisionGate;
 import com.holzyn.actor.ai.decision.gate.DecisionScenes;
 import com.holzyn.actor.ai.spring.AiSpringChatGateway;
@@ -18,10 +18,10 @@ import com.holzyn.actor.domain.growth.persona.PersonaJson;
 import com.holzyn.actor.domain.growth.persona.PersonaProfile;
 import com.holzyn.actor.domain.growth.persona.service.PersonaRevisionService;
 import com.holzyn.actor.domain.growth.stage.GrowthStage;
-import com.holzyn.actor.shared.dto.ChoiceVerdictView;
-import com.holzyn.actor.shared.dto.PersonaShiftVerdictView;
-import com.holzyn.actor.shared.dto.ScoreVerdictView;
-import com.holzyn.actor.shared.port.DecisionGatePort;
+import com.holzyn.actor.shared.dto.decision.ChoiceVerdictView;
+import com.holzyn.actor.shared.dto.decision.PersonaShiftVerdictView;
+import com.holzyn.actor.shared.dto.decision.ScoreVerdictView;
+import com.holzyn.actor.shared.port.decision.DecisionGatePort;
 import com.holzyn.actor.shared.port.PromptCatalog;
 import com.holzyn.actor.shared.port.UsageMeter;
 import com.holzyn.actor.domain.world.service.WorldClockService;
@@ -48,22 +48,20 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * 人格演化引擎单元测试（O6 轨道 G3 验收①/②/⑥）。
+ * Unit tests of the personality evolution engine, acceptance points 1, 2 and 6 of O6 track G3.
  *
- * <p>验收口径：</p>
- * <ul>
- *   <li><b>① 截断</b>：单次偏移按阶段上限硬截断（INFANT=0 → 青少年 0.20 → 成年 0.10），
- *       valueWeights ±0.05，生命周期累计 |ΣΔ| ≤ 0.30（按阶段递减）；</li>
- *   <li><b>② 证据链</b>：每次偏移落 actor_growth_shift_log，evidence_json 含触发本次评估的
- *       证据摘要（totalScore + 条目），ai_reason 为 AI 判定理由，可反查；</li>
- *   <li><b>⑥ 下行</b>：单条 |Δ| &gt; minorShiftAlert（默认 0.08）→ SSE npc:personality_shift
- *       下行；小幅偏移不广播。</li>
- * </ul>
+ * The acceptance rules are as follows. Point 1, truncation: a single shift is hard-clamped to the stage limit, which is
+ * 0 for INFANT, then 0.20 for adolescents and 0.10 for adults, valueWeights to a magnitude of 0.05, and the lifetime
+ * cumulative absolute delta stays within 0.30, shrinking by stage. Point 2, the evidence chain: every shift is written
+ * to actor_growth_shift_log, its evidence_json holds the evidence summary that triggered the evaluation, namely
+ * totalScore and the entry ids, and ai_reason holds the AI rationale, so the shift can be traced back. Point 6, the
+ * downstream broadcast: a single absolute delta above minorShiftAlert, 0.08 by default, is pushed as the
+ * npc:personality_shift SSE event, while a minor shift is not broadcast.
  *
- * <p><b>（growth 段）改法</b>：角色夹具换成 {@code NpcDiagnosticView}，
- * 「写回档案」的断言从「检查被就地修改的实体」改成「捕获
- * {@link CharacterCommandPort#applyPersona} 的入参再解析 JSON」。视图不可变这一事实让
- * 「读改写」必须在一次写调用里闭环——这也正是生产路径（每次从端口重读行）。</p>
+ * The growth round of change 148 replaced the character fixture with NpcDiagnosticView and rewrote the write-back
+ * assertion from inspecting a mutated entity to capturing the arguments of CharacterCommandPort.applyPersona and parsing
+ * the JSON they carry. The view being immutable forces read-modify-write to close inside a single write call, which is
+ * exactly the production path, as each round rereads the row from the port.
  */
 @ExtendWith(MockitoExtension.class)
 class PersonalityShiftServiceTest {
@@ -93,7 +91,7 @@ class PersonalityShiftServiceTest {
     @Mock
     private PersonaRevisionService personaRevisionService;
     @Mock
-    private com.holzyn.actor.shared.port.SandboxSsePort sandboxSseHub;
+    private com.holzyn.actor.shared.port.map.SandboxSsePort sandboxSseHub;
 
     private GrowthProperties properties;
     private PersonalityShiftService service;
@@ -104,13 +102,14 @@ class PersonalityShiftServiceTest {
         service = new PersonalityShiftService(npcDiagnosticsPort, characterCommandPort, shiftLogRepository,
                 evidenceCollector, properties, growthMetrics, maskService, promptTemplateService, aiChatGateway,
                 currentUserProvider, usageLogService, worldClockService, personaRevisionService, sandboxSseHub);
+        com.holzyn.actor.testsupport.PortStubs.fill(service);
     }
 
     private NpcDiagnosticView ch(Long id, String stage) {
         return view(id, stage, null, null);
     }
 
-    /** 带 ④ OCEAN + ⑤ valueWeights 的档案（openness 0.50 / 宗族 0.60），版本号 1。 */
+    /** A profile carrying dimensions 4 OCEAN and 5 valueWeights, with openness at 0.50 and the clan value at 0.60, at version 1. */
     private NpcDiagnosticView chWithPersona(Long id, String stage) {
         PersonaProfile p = PersonaProfile.empty(1L, id);
         PersonaDims.Ocean ocean = new PersonaDims.Ocean();
@@ -137,7 +136,7 @@ class PersonalityShiftServiceTest {
                 List.of(new ShiftEvidenceCollector.Evidence("l2:9", "event", "当众受辱后强作镇定", 4, 8.0)));
     }
 
-    // ==================== 验收①：程序化截断 ====================
+    // ==================== Acceptance 1: programmatic truncation ====================
 
     @Test
     @DisplayName("验收①：INFANT 单次偏移上限 0（婴儿人格不变）")
@@ -177,9 +176,9 @@ class PersonalityShiftServiceTest {
         l2.setDelta(0.10);
         when(shiftLogRepository.findTop200ByProjectIdAndNpcRefOrderByIdDesc(1L, "npc:4"))
                 .thenReturn(List.of(l2, l1));
-        // 已累计 0.25，剩余 0.05
+        // 0.25 has already accumulated, leaving 0.05
         assertEquals(0.05, service.truncate(1L, adult, "ocean", "openness", 0.5), 0.0001);
-        // 已达上限（累计 0.30）→ 0
+        // The cap of 0.30 accumulated is already reached, so the allowance is 0
         GrowthShiftLog l3 = new GrowthShiftLog();
         l3.setDim("ocean");
         l3.setField("openness");
@@ -202,7 +201,7 @@ class PersonalityShiftServiceTest {
         assertEquals(0.10, service.truncate(1L, adult, "ocean", "extraversion", 0.5), 0.0001);
     }
 
-    // ==================== 验收② + ⑥：全流程（证据 → AI → 截断 → 落账 → 下行） ====================
+    // ==================== Acceptance 2 and 6: the whole flow, from evidence through AI and truncation to the ledger and the broadcast ====================
 
     @Test
     @DisplayName("验收②⑥：AI 判定偏移 0.20 → 截断 0.10 → 写回档案（版本+1）+ shift_log 证据链 + |Δ|>0.08 下行")
@@ -230,16 +229,17 @@ class PersonalityShiftServiceTest {
         assertEquals(1, shifts.size());
         Map<?, ?> first = (Map<?, ?>) shifts.get(0);
         assertEquals("openness", first.get("field"));
-        assertEquals(0.10, ((Number) first.get("delta")).doubleValue(), 0.0001); // 截断后
-        // 写回档案：openness 0.50 → 0.60，版本 1 → 2
+        assertEquals(0.10, ((Number) first.get("delta")).doubleValue(), 0.0001); // after truncation
+        // Write-back: openness rises from 0.50 to 0.60 and the version from 1 to 2
         ArgumentCaptor<String> personaJson = ArgumentCaptor.forClass(String.class);
         verify(characterCommandPort).applyPersona(eq(6L), personaJson.capture(), eq(2));
         PersonaProfile after = PersonaJson.readQuietly(personaJson.getValue());
         assertEquals(0.60, after.getDims().getPersonality().getOcean().getOpenness(), 0.0001);
-        // 修订快照留痕
+        // The revision snapshot leaves a trail
         verify(personaRevisionService).snapshot(eq(1L), eq(6L), eq(2), eq(personaJson.getValue()), eq("evolution"),
                 any(), eq(PersonalityShiftService.SCENE_SHIFT_EVAL), anyString());
-        // 验收②：shift_log 证据链（evidence_json 含 totalScore 与证据 id，ai_reason=AI 理由）
+        // Acceptance 2, the evidence chain in shift_log: evidence_json holds totalScore and the evidence ids, and
+        // ai_reason holds the AI rationale
         ArgumentCaptor<GrowthShiftLog> captor = ArgumentCaptor.forClass(GrowthShiftLog.class);
         verify(shiftLogRepository).save(captor.capture());
         GrowthShiftLog log = captor.getValue();
@@ -253,8 +253,8 @@ class PersonalityShiftServiceTest {
         assertNotNull(log.getEvidenceJson());
         assertTrue(log.getEvidenceJson().contains("totalScore"));
         assertTrue(log.getEvidenceJson().contains("l2:9"));
-        // 验收⑥：|Δ|=0.10 > 0.08 → 下行
-        verify(sandboxSseHub).publish(eq(1L), eq(com.holzyn.actor.shared.port.SandboxSsePort.EVENT_NPC_PERSONALITY_SHIFT),
+        // Acceptance 6, a delta of 0.10 above 0.08, so the shift is broadcast
+        verify(sandboxSseHub).publish(eq(1L), eq(com.holzyn.actor.shared.port.map.SandboxSsePort.EVENT_NPC_PERSONALITY_SHIFT),
                 anyString());
         verify(growthMetrics).recordShiftAssessOk();
     }
@@ -284,7 +284,7 @@ class PersonalityShiftServiceTest {
         Map<?, ?> first = (Map<?, ?>) ((List<?>) result.get("shifts")).get(0);
         assertEquals(0.05, ((Number) first.get("delta")).doubleValue(), 0.0001);
         verify(sandboxSseHub, never()).publish(eq(1L),
-                eq(com.holzyn.actor.shared.port.SandboxSsePort.EVENT_NPC_PERSONALITY_SHIFT), anyString());
+                eq(com.holzyn.actor.shared.port.map.SandboxSsePort.EVENT_NPC_PERSONALITY_SHIFT), anyString());
     }
 
     @Test
@@ -304,9 +304,9 @@ class PersonalityShiftServiceTest {
         verify(shiftLogRepository, never()).save(any());
     }
 
-    // ==================== N5 persona_shift 门控（2026-09-26：尖锐采纳否则升 Qwen） ====================
+    // ==================== N5 persona_shift gate: sharp adoption, otherwise the call escalates to Qwen ====================
 
-    /** 注入判定层端口 mock（字段注入，构造器不变）。 */
+    /** Injects a mock of the judge port through field injection, leaving the constructor unchanged. */
     private DecisionGatePort injectGate() {
         DecisionGatePort gate = org.mockito.Mockito.mock(DecisionGatePort.class);
         org.springframework.test.util.ReflectionTestUtils.setField(service, "decisionGate", gate);
@@ -333,7 +333,8 @@ class PersonalityShiftServiceTest {
         List<?> shifts = (List<?>) result.get("shifts");
         assertEquals(3, shifts.size(), "强度 3 + 正向 → 外向/宜人 ↑、神经质 ↓ 三维偏移");
         verify(aiChatGateway, never()).chatCompletion(any(), any(), any(), any());
-        // 三维写回：外向/宜人 0.50 → 0.55，神经质 0.50 → 0.45（幅度 0.05=SHIFT_MAG_LEVEL3）
+        // Three dimensions written back: extraversion and agreeableness rise from 0.50 to 0.55 while neuroticism falls
+        // from 0.50 to 0.45, a magnitude of 0.05 that equals SHIFT_MAG_LEVEL3
         ArgumentCaptor<String> personaJson = ArgumentCaptor.forClass(String.class);
         verify(characterCommandPort).applyPersona(eq(9L), personaJson.capture(), eq(2));
         PersonaProfile after = PersonaJson.readQuietly(personaJson.getValue());
@@ -364,7 +365,7 @@ class PersonalityShiftServiceTest {
         assertEquals(List.of(), result.get("shifts"));
         verify(aiChatGateway, never()).chatCompletion(any(), any(), any(), any());
         verify(growthMetrics, never()).recordShiftAssessFail();
-        // 零偏移留痕（_noop 行）
+        // A zero shift still leaves a trail, in the _noop row
         org.mockito.ArgumentCaptor<GrowthShiftLog> captor =
                 org.mockito.ArgumentCaptor.forClass(GrowthShiftLog.class);
         verify(shiftLogRepository).save(captor.capture());
@@ -401,13 +402,13 @@ class PersonalityShiftServiceTest {
         verify(aiChatGateway).chatCompletion(eq(1L), eq(1L), any(), any(AiChatRequest.class));
     }
 
-    // ==================== 批6 收口：AI 偏移评估请求前置记忆链段位（段1A+1C+2D+2E） ====================
+    // ==================== Batch 6 wrap-up: sections 1A, 1C, 2D and 2E prepended to the AI shift evaluation request ====================
 
-    /** growth_persona_shift_eval AI 评估：请求前置 memoryChainContext（角色引用+游戏时刻）；原始提示保留在后。 */
+    /** The growth_persona_shift_eval AI evaluation is prefixed with the memoryChainContext, the character reference and the game moment, while the original prompt stays behind it. */
     @Test
     void aiAssessRequestPrependsMemoryChainContext() {
         AiContextInjector injector = org.mockito.Mockito.mock(AiContextInjector.class);
-        when(injector.memoryChainContext(eq(1L), eq("npc:6"), any())).thenReturn("【世界观】青禾村【我的身份与处境】族长");
+        when(injector.memoryChainContext(eq(1L), eq("npc:6"), any())).thenReturn("【World setting】青禾村【Who you are】族长");
         org.springframework.test.util.ReflectionTestUtils.setField(service, "agentContext",
                 com.holzyn.actor.testsupport.ViewFixtures.contextPort(injector));
         NpcDiagnosticView adult = chWithPersona(6L, GrowthStage.PRIME.name());
@@ -428,7 +429,7 @@ class PersonalityShiftServiceTest {
         ArgumentCaptor<AiChatRequest> cap = ArgumentCaptor.forClass(AiChatRequest.class);
         verify(aiChatGateway).chatCompletion(eq(1L), eq(1L), any(), cap.capture());
         String user = cap.getValue().messages().get(1).content();
-        assertTrue(user.startsWith("【世界观】青禾村"), "前置记忆链段位 1A：" + user);
+        assertTrue(user.startsWith("【World setting】青禾村"), "前置记忆链段位 1A：" + user);
         assertTrue(user.endsWith("\n\n评估提示"), "原始提示保留在后：" + user);
     }
 }

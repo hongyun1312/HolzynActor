@@ -1,8 +1,8 @@
 package com.holzyn.actor.domain.world.service;
 
-import com.holzyn.actor.shared.dto.WorldEventCommand;
+import com.holzyn.actor.shared.dto.world.WorldEventCommand;
 import com.holzyn.actor.shared.port.IdentityPort;
-import com.holzyn.actor.shared.port.WorldEventPublishPort;
+import com.holzyn.actor.shared.port.world.WorldEventPublishPort;
 import com.holzyn.actor.domain.world.config.MacroProperties;
 import com.holzyn.actor.domain.world.entity.ActorWorldMacroEvent;
 import com.holzyn.actor.domain.world.repository.ActorWorldMacroEventRepository;
@@ -27,7 +27,7 @@ import com.holzyn.actor.domain.world.service.MacroEventService;
 import com.holzyn.actor.domain.world.service.MacroStateService;
 
 /**
- * 宏观事件服务单元测试（宏观社会演化系统 M1/M2，domain/world/service，同包，mock 总线）。
+ * 宏观事件服务单元测试（宏观社会演化系统 /，domain/world/service，同包，mock 总线）。
  * <p>职责：验证严重度分级、阈值 AI 叙事判定（粮价&gt;20%/势力&gt;30%）、规则模板文本、
  * 幂等（同 sourceKey 跳过）、产出后发布 kind=macro + 回灌委托（信息包/帧板块）。</p>
  */

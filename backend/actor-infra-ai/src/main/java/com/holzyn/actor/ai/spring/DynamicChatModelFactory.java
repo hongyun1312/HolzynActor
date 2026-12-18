@@ -19,7 +19,7 @@
 package com.holzyn.actor.ai.spring;
 
 import com.holzyn.actor.shared.error.AiCallException;
-import com.holzyn.actor.shared.dto.AiProviderConfig;
+import com.holzyn.actor.shared.dto.ai.AiProviderConfig;
 import com.openai.client.OpenAIClientImpl;
 import com.openai.core.ClientOptions;
 import com.openai.core.Timeout;

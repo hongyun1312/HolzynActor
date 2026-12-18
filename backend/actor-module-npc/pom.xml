@@ -6,7 +6,7 @@
     <parent>
         <groupId>com.holzyn</groupId>
         <artifactId>holzyn-actor-parent</artifactId>
-        <version>1.1.4-beta.1</version>
+        <version>1.1.5-beta.1</version>
     </parent>
 
     <artifactId>actor-module-npc</artifactId>
@@ -25,7 +25,7 @@
       为什么能一次搬走：入边 8 条已在第 146–150 次全部归零（`grep` 对四个包在 legacy 主源码里
       零命中，唯一残留是 MarketService 的一行 Javadoc 注释——不进字节码）。
       出边只剩 `npc -> dialogue` 一条（读 ActorConversationMember 判「是否在对话中」），
-      该处的契约化随 B9 dialogue 批一起做，故本批 POM 不引任何 actor-module-*。
+ 该处的契约化随 dialogue 批一起做，故本批 POM 不引任何 actor-module-*。
 
       21 个单测随源迁入（physio 1 / player 1 / state 8 / character 5 / crowd 3 / combat 1），
       迁入而非复制：legacy 侧一个字都不留，否则「同一套件跑两遍」会把失败数翻倍。

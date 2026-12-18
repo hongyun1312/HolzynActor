@@ -13,7 +13,7 @@
 -->
 <template>
   <!--
-    新首页顶栏控制条（M4 建；精简；V2.0 按「工具条预算」重排）。
+ 新首页顶栏控制条（建；精简；V2.0 按「工具条预算」重排）。
 
     V2.0 改造要点（依据界面审计 UI-07 与本轮实测）：
     ① 改造前一行有 9 个可点控件、视觉权重几乎相同（速率 / 继续暂停 / 推进一轮 / 运行态开关 /
@@ -26,13 +26,15 @@
     ④ 保留沙盘的 `--hm-*` 世界主题令牌——沙盘是世界页，遵循「外壳工具化、世界页沉浸化」原则，
        不套用通用外壳组件，只落地同一条规则。
   -->
-  <div class="hm-topbar">
+  <div class="hm-topbar" :class="{ 'is-flat': flat }">
     <!-- 组 1：世界时钟（状态区）——历法文本 + 实时连接 + 世界运行状态徽标 + 世界运行开关 + 速率 -->
     <div class="hm-group hm-clock-group">
       <div class="hm-clock">
         <div class="hm-clock-title">
-          世界时钟
-          <span class="hm-live" :class="{ on: liveConnected }">{{ liveConnected ? '实时' : '重连中' }}</span>
+          {{ t('world.clock.title') }}
+          <span class="hm-live" :class="{ on: liveConnected }">{{
+            liveConnected ? t('world.clock.liveOn') : t('world.clock.reconnecting')
+          }}</span>
           <span class="hm-state" :class="hmState.cls" :title="worldStateHint">
             <i class="hm-state-dot" aria-hidden="true" />
             {{ hmState.text }}
@@ -42,7 +44,7 @@
       </div>
       <!-- 世界运行开关：直接控制常驻运行（关闭=引擎完全不推进本项目；开启=常驻自转），与状态徽标同组同义 -->
       <label class="hm-run" :title="worldRunningHint">
-        <span class="hm-run-label">世界运行</span>
+        <span class="hm-run-label">{{ t('world.clock.worldRunningLabel') }}</span>
         <el-switch v-model="worldRunningValue" size="small" :loading="clockBusy" :disabled="clockBusy" />
       </label>
       <el-select
@@ -50,7 +52,7 @@
         size="small"
         class="hm-rate"
         :disabled="clockBusy"
-        title="世界时间流速：每真实小时推进多少游戏小时"
+        :title="t('world.clock.rateHint')"
         @change="onRateChange"
       >
         <el-option v-for="r in [1, 2, 4, 8, 12, 24, 48, 96]" :key="r" :label="`×${r}`" :value="r" />
@@ -71,42 +73,48 @@
       >
         {{ mainBtn.text }}
       </el-button>
-      <el-button
-        size="small"
-        :loading="advancing"
-        title="只推进一个游戏小时（单步）；与「开始推进」的持续运行不同"
-        @click="emit('advance')"
-        >推进一轮</el-button
-      >
+      <el-button size="small" :loading="advancing" :title="t('world.clock.advanceHint')" @click="emit('advance')">{{
+        t('world.clock.advance')
+      }}</el-button>
       <el-button
         size="small"
         class="hm-intervene-btn"
-        title="插话 / 触发行动 / 注入事件 / 调时钟"
+        :title="t('world.clock.interveneHint')"
         @click="emit('open-intervene')"
-        >⚡ 干预</el-button
+        >⚡ {{ t('world.clock.intervene') }}</el-button
       >
     </div>
 
     <!-- 组 3：右侧——「⋯ 更多」（天气 / 对戏·演绎 / 实时决策手动常开）+ 布局收放（视图控制） -->
     <div class="hm-group hm-tail">
       <el-dropdown trigger="click" placement="bottom-end" @command="onMore">
-        <button type="button" class="hm-more-btn" title="更多：天气 · 对戏 / 演绎 · 实时决策手动常开">
+        <button type="button" class="hm-more-btn" :title="t('world.clock.moreHint')">
           <span aria-hidden="true">⋯</span>
         </button>
         <template #dropdown>
           <el-dropdown-menu>
-            <el-dropdown-item command="roleplay"> 🎭 对戏 / 演绎 </el-dropdown-item>
+            <el-dropdown-item command="roleplay"> 🎭 {{ t('world.clock.roleplay') }} </el-dropdown-item>
             <el-dropdown-item command="rt-switch">
-              {{ rtDecision.manualEnabled ? '✓ ' : '' }}实时决策·手动常开
+              {{ rtDecision.manualEnabled ? '✓ ' : '' }}{{ t('world.clock.realtimeManual') }}
             </el-dropdown-item>
             <el-dropdown-item divided disabled>
-              <span class="hm-dd-title">天气（当前 {{ weather.condition || '—' }}）</span>
+              <span class="hm-dd-title">{{
+                t('world.clock.weatherWith', {
+                  condition: weatherConditionLabel(weather.condition, t) || '—'
+                })
+              }}</span>
             </el-dropdown-item>
             <el-dropdown-item v-if="!weather.condition" disabled>
               <span class="hm-dd-title hm-dd-note">{{ weatherHint }}</span>
             </el-dropdown-item>
-            <el-dropdown-item v-for="c in WEATHERS" :key="c" :command="'weather-' + c" :disabled="weatherBusy">
-              {{ WEATHER_ICONS[c] }} {{ c }}{{ weather.condition === c ? '（当前）' : '' }}
+            <el-dropdown-item
+              v-for="c in WEATHERS"
+              :key="c.value"
+              :command="'weather-' + c.value"
+              :disabled="weatherBusy"
+            >
+              {{ c.icon }} {{ t(`home.weather.condition.${c.key}`)
+              }}{{ weather.condition === c.value ? t('world.clock.current') : '' }}
             </el-dropdown-item>
           </el-dropdown-menu>
         </template>
@@ -119,11 +127,15 @@
 
 <script setup>
 /**
- * 新首页顶栏控制条（M4）。
+ * 新首页顶栏控制条。
  * <p>职责：世界时钟（历法/速率/暂停/推进一轮）+ 实时决策开关 + 世界运行态 + 天气切换 +
  * 干预入口 + 对戏/演绎抽屉入口 + 左右面板收放。纯展示组件：数据由父组件传入，交互事件上抛。</p>
  */
 import { computed, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { weatherConditionLabel } from '../homeLabels'
+
+const { t } = useI18n()
 
 const props = defineProps({
   /** 世界时钟 */
@@ -139,7 +151,9 @@ const props = defineProps({
   clockBusy: { type: Boolean, default: false },
   advancing: { type: Boolean, default: false },
   rtBusy: { type: Boolean, default: false },
-  weatherBusy: { type: Boolean, default: false }
+  weatherBusy: { type: Boolean, default: false },
+  /** Drop the card chrome: the bar then lives inside the page's single top container */
+  flat: { type: Boolean, default: false }
 })
 const emit = defineEmits([
   'rate-change',
@@ -153,8 +167,12 @@ const emit = defineEmits([
   'enable-run'
 ])
 
-const WEATHERS = ['晴', '雨', '雪', '阴']
-const WEATHER_ICONS = { 晴: '☀️', 雨: '🌧️', 雪: '❄️', 阴: '☁️' }
+const WEATHERS = [
+  { value: '晴', icon: '☀️', key: 'sunny' },
+  { value: '雨', icon: '🌧️', key: 'rainy' },
+  { value: '雪', icon: '❄️', key: 'snowy' },
+  { value: '阴', icon: '☁️', key: 'overcast' }
+]
 
 /** 速率（本地态：父组件回填 clock.rate 后同步，避免下拉显示滞后） */
 const rateValue = ref(props.clock?.rate || 4)
@@ -181,9 +199,7 @@ const worldRunningValue = computed({
 
 /** 世界运行开关的说明 */
 const worldRunningHint = computed(() =>
-  props.clock?.worldRunning === 1
-    ? '世界运行已开启：即使不打开页面，世界也会按流速自动推进（关闭页面也在运行）'
-    : '世界运行已关闭：引擎完全不推进本项目（开启后自动恢复推进）'
+  props.clock?.worldRunning === 1 ? t('world.clock.runningOnHint') : t('world.clock.runningOffHint')
 )
 
 /**
@@ -192,9 +208,9 @@ const worldRunningHint = computed(() =>
  */
 const hmState = computed(() => {
   const clock = props.clock || {}
-  if (clock.worldRunning !== 1) return { cls: 'is-stopped', text: '已停止' }
-  if (clock.paused) return { cls: 'is-paused', text: '已暂停' }
-  return { cls: 'is-running', text: '运行中' }
+  if (clock.worldRunning !== 1) return { cls: 'is-stopped', text: t('world.clock.stateStopped') }
+  if (clock.paused) return { cls: 'is-paused', text: t('world.clock.statePaused') }
+  return { cls: 'is-running', text: t('world.clock.stateRunning') }
 })
 
 /**
@@ -204,15 +220,15 @@ const mainBtn = computed(() => {
   const clock = props.clock || {}
   if (clock.worldRunning !== 1) {
     return {
-      text: '▶ 开启世界运行',
-      title: '世界运行已关闭。点击开启：引擎恢复推进本项目（同时恢复暂停）',
+      text: t('world.clock.startRun'),
+      title: t('world.clock.startRunHint'),
       type: 'success'
     }
   }
   if (clock.paused) {
-    return { text: '▶ 开始推进', title: '恢复推进：世界时间从冻结处继续（常驻运行已开启）', type: 'success' }
+    return { text: t('world.clock.resume'), title: t('world.clock.resumeHint'), type: 'success' }
   }
-  return { text: '⏸ 暂停', title: '暂停世界：世界时间临时冻结，角色停止行动（可随时恢复）', type: 'warning' }
+  return { text: t('world.clock.pause'), title: t('world.clock.pauseHint'), type: 'warning' }
 })
 
 function onMainBtn() {
@@ -253,22 +269,20 @@ function onMore(cmd) {
 const worldStateHint = computed(() => {
   const clock = props.clock || {}
   if (clock.worldRunning !== 1) {
-    return '世界运行已关闭：引擎完全不推进本项目（点「开启世界运行」恢复常驻自转）'
+    return t('world.clock.stateHintStopped')
   }
-  const base = clock.paused
-    ? '世界时间已暂停：角色不会自主推进（点「开始推进」恢复）'
-    : '世界正在推进：角色会按自己的日程行动'
-  const rt = props.rtDecision?.active ? '实时决策已激活' : '实时决策未激活'
-  return `${base}；${rt}`
+  const base = clock.paused ? t('world.clock.stateHintPaused') : t('world.clock.stateHintRunning')
+  const rt = props.rtDecision?.active ? t('world.clock.realtimeOn') : t('world.clock.realtimeOff')
+  return t('world.clock.stateHintJoin', { base, realtime: rt })
 })
 
 const rtHint = computed(() => {
-  if (!props.rtDecision.active) return '实时决策未激活：世界暂停'
+  if (!props.rtDecision.active) return t('home.topbar.realtimeInactive')
   const parts = []
-  if (props.rtDecision.manualEnabled) parts.push('手动常开')
-  if (props.rtDecision.sandboxActive) parts.push('世界运行中')
-  if (props.rtDecision.evolutionActive) parts.push('演化进行中')
-  return `实时决策已激活（${parts.join(' + ')}）：世界持续推进`
+  if (props.rtDecision.manualEnabled) parts.push(t('home.topbar.realtimeManual'))
+  if (props.rtDecision.sandboxActive) parts.push(t('home.topbar.realtimeSandbox'))
+  if (props.rtDecision.evolutionActive) parts.push(t('home.topbar.realtimeEvolution'))
+  return t('home.topbar.realtimeActive', { parts: parts.join(' + ') })
 })
 
 const weatherHint = computed(() => {
@@ -276,10 +290,11 @@ const weatherHint = computed(() => {
   if (!w.condition) {
     // UI V2.0 §8.4 契约：GET /world-frame 恒 200，未生成时 generated=false + hint。
     // 「世界还没过完第一个游戏日」是有原因的正常状态，不该只显示「天气数据未加载」这种开发者口吻。
-    if (w.framePending) return w.frameHint || '世界还没过完第一个游戏日，天气会在第一份世界帧生成后出现'
-    return '天气数据未加载'
+    if (w.framePending) return w.frameHint || t('world.clock.weatherPending')
+    return t('world.clock.weatherNotLoaded')
   }
-  return `当前天气：${w.condition}${w.temperature != null ? ` · ${w.temperature}℃` : ''}${w.wind ? ` · ${w.wind}` : ''}（区域：${w.region || '主区域'}）· 点击切换`
+  const detail = `${weatherConditionLabel(w.condition, t)}${w.temperature != null ? ` · ${w.temperature}℃` : ''}${w.wind ? ` · ${w.wind}` : ''}`
+  return t('world.clock.weatherNow', { detail, region: w.region || t('world.clock.mainRegion') })
 })
 </script>
 
@@ -295,9 +310,18 @@ const weatherHint = computed(() => {
   background: var(--hm-panel);
   backdrop-filter: blur(8px);
   border: 1px solid var(--hm-border);
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   color: var(--hm-text);
   overflow: hidden;
+}
+/* Flat variant: the host card already draws the panel, so this row keeps only its layout */
+.hm-topbar.is-flat {
+  padding: 0;
+  background: transparent;
+  backdrop-filter: none;
+  border: 0;
+  border-radius: 0;
+  overflow: visible;
 }
 /* 分组：组内紧、组间用分隔线（从「一排按钮」变成「几组信息」） */
 .hm-group {
@@ -344,7 +368,7 @@ const weatherHint = computed(() => {
   min-width: 0;
 }
 .hm-clock-title {
-  font-size: 12.5px;
+  font-size: var(--fs-body-sm);
   font-weight: 700;
   color: var(--hm-text-dim);
   display: flex;
@@ -352,7 +376,7 @@ const weatherHint = computed(() => {
   gap: 6px;
 }
 .hm-live {
-  font-size: 12px;
+  font-size: var(--fs-meta);
   font-weight: 600;
   color: var(--hm-amber);
   display: inline-flex;
@@ -363,7 +387,7 @@ const weatherHint = computed(() => {
   content: '';
   width: 7px;
   height: 7px;
-  border-radius: 50%;
+  border-radius: var(--radius-circle);
   background: var(--hm-amber);
 }
 .hm-live.on {
@@ -372,10 +396,10 @@ const weatherHint = computed(() => {
 .hm-live.on::before {
   background: var(--hm-green);
   box-shadow: 0 0 6px var(--hm-green);
-  animation: pulse 1.2s infinite;
+  animation: pulse var(--anim-pulse) infinite;
 }
 .hm-clock-text {
-  font-size: 15px;
+  font-size: var(--fs-subtitle);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -393,14 +417,14 @@ const weatherHint = computed(() => {
   align-items: center;
   gap: 5px;
   padding: 2px 8px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   border: 1px solid var(--hm-border);
   background: var(--hm-panel);
   flex-shrink: 0;
   cursor: pointer;
 }
 .hm-run-label {
-  font-size: 12px;
+  font-size: var(--fs-meta);
   font-weight: 700;
   color: var(--hm-text-dim);
   white-space: nowrap;
@@ -419,8 +443,8 @@ const weatherHint = computed(() => {
   align-items: center;
   gap: 4px;
   padding: 1px 7px;
-  border-radius: 999px;
-  font-size: 12px;
+  border-radius: var(--radius-pill);
+  font-size: var(--fs-meta);
   font-weight: 700;
   border: 1px solid var(--hm-border);
   color: var(--hm-text-dim);
@@ -430,7 +454,7 @@ const weatherHint = computed(() => {
 .hm-state-dot {
   width: 6px;
   height: 6px;
-  border-radius: 50%;
+  border-radius: var(--radius-circle);
   background: var(--hm-dot);
 }
 .hm-state.is-running {
@@ -440,7 +464,7 @@ const weatherHint = computed(() => {
 .hm-state.is-running .hm-state-dot {
   background: var(--hm-green);
   box-shadow: 0 0 6px var(--hm-green);
-  animation: pulse 1.2s infinite;
+  animation: pulse var(--anim-pulse) infinite;
 }
 .hm-state.is-paused {
   color: var(--hm-amber);
@@ -466,12 +490,14 @@ const weatherHint = computed(() => {
   justify-content: center;
   border: 1px solid var(--hm-border);
   background: transparent;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   cursor: pointer;
   color: var(--hm-text-dim);
+  font-size: var(--fs-meta);
+  font-family: inherit;
   font-weight: 700;
   letter-spacing: 1px;
-  transition: all 0.15s var(--dsw-ease);
+  transition: all var(--duration-hover) var(--ease-standard);
 }
 .hm-more-btn:hover {
   color: var(--hm-text);
@@ -479,7 +505,7 @@ const weatherHint = computed(() => {
   border-color: var(--hm-border-strong);
 }
 .hm-dd-title {
-  font-size: 0.72rem;
+  font-size: var(--fs-meta);
   color: var(--text-tertiary);
 }
 /* 天气不可用时的原因说明（正常换行、给足行长——这是给用户看的解释，不是装饰） */
@@ -503,5 +529,42 @@ const weatherHint = computed(() => {
   50% {
     opacity: 0.4;
   }
+}
+
+/* Phone portrait: the no-wrap budget above assumes a desktop width. At 390px the clock text, the
+   run switch, the rate select and three buttons summed to more than twice the available width, the
+   toolbar clipped them all and the clock label was squeezed to one character per line. Each group
+   now takes its own row instead. */
+html[data-viewport='phone'] .hm-topbar {
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 10px;
+  overflow: visible;
+}
+html[data-viewport='phone'] .hm-clock-group {
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+}
+html[data-viewport='phone'] .hm-clock {
+  flex: 1 1 100%;
+}
+html[data-viewport='phone'] .hm-clock-text {
+  font-size: var(--fs-body);
+}
+/* The action row must not grow: when it did, it filled the line and pushed the overflow menu onto a
+   row of its own, which cost about 46px of the little height the map has left on a phone. Tighter
+   button padding is what makes three actions plus the menu fit one 390px row. */
+html[data-viewport='phone'] .hm-group-actions {
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+html[data-viewport='phone'] .hm-group-actions .el-button {
+  padding: 0 8px;
+  font-size: var(--fs-body-sm);
+}
+html[data-viewport='phone'] .hm-tail {
+  margin-left: auto;
+  gap: 6px;
 }
 </style>

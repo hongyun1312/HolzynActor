@@ -21,7 +21,7 @@ package com.holzyn.actor.domain.world.event;
 import com.holzyn.actor.domain.world.entity.ActorEvent;
 import com.holzyn.actor.domain.world.repository.ActorEventRepository;
 import com.holzyn.actor.shared.error.BizException;
-import com.holzyn.actor.shared.port.WorldClockReadPort;
+import com.holzyn.actor.shared.port.world.WorldClockReadPort;
 import com.holzyn.actor.shared.util.WorldEventMaps;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -35,7 +35,7 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * 事件因果树只读查询（V1.2 M6 因果抽屉； 剩余次批迁入世界域）。
+ * 事件因果树只读查询（V1.2 因果抽屉； 剩余次批迁入世界域）。
  *
  * <p>口径：以选中事件为根，向上回溯 {@code cause_event_id} 父链（root-first 返回），
  * 向下返回直接子事件；子事件由前端点击后再懒加载，避免一次展开整棵大树。

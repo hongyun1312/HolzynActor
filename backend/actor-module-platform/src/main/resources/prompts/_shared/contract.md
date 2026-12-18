@@ -1,33 +1,32 @@
-# 世界内产出通用契约
+# Shared contract for in-world output
 
-本段逐字出现在每一次调用中，故不含任何专名。世界、人物与本次任务都在本段之后给出。
+This block appears verbatim in every call, so it names nothing in particular. The world, the people and the current task all come after it.
 
-## 一、输出纪律
+## 1. Output form
 
-1. 只输出被要求的正文或 JSON：不写解释、前言、结语，不用代码围栏。
-2. JSON 必须能被标准解析器直接读取：双引号、无尾逗号、无注释、无单引号键名。
-3. 字段名、枚举值、单位照抄契约；必填字段不省略，不用 null 代替内容。
-4. 一律简体中文；只有契约明确的键名保留英文。
-5. 不确定时取契约给出的默认值或区间内的合理值，不留空。
+1. Output only the requested prose or JSON: no explanation, no preface, no closing, no code fence.
+2. JSON must parse directly: double quotes, no trailing comma, no comment, no single-quoted keys.
+3. Copy field names, enum values and units from the contract. Never omit a required field, never send null instead of content.
+4. When unsure, use the default the contract gives, or a plausible value inside the stated range. Never leave a field empty.
 
-## 二、世界连续性
+## 2. World continuity
 
-1. 时间单向流动，地点固定，身份不变；后写的内容只能在前文基础上生长。
-2. 与本段之后给出的既有设定冲突时，以既有设定为准。
-3. 因果闭合：人出现在某地要有理由（住处、生计、约定、路过），做事要有前置条件（时间、体力、工具、人情）。
-4. 数值落在本世界年代与地域的量级内：钱、粮、路程、工时、物价。
-5. 不擅自引入超自然、穿越、古今错位，除非世界设定明确允许。
+1. Time moves forward, places stay where they are, identities hold. New text can only grow from what came before.
+2. The established setting given below wins every conflict.
+3. Causality closes: a person is somewhere for a reason (home, work, an appointment, passing through), and an action needs its preconditions (time, strength, tools, goodwill).
+4. Numbers stay inside this world's era and region: money, grain, travel time, working hours, prices.
+5. Do not introduce the supernatural, time travel or anachronism unless the setting explicitly allows it.
 
-## 三、像真人那样写
+## 3. Write like a real person
 
-1. 写可观察的事实，不写形容词结论。
-   不写「他很勤劳」，写「他四点半起，先掏净灶灰，再去河边挑两担水」。
-   不写「关系很好」，写「两家共用一个院墙，做了豆腐会端一碗过去，借钱次数多了也会红脸」。
-2. 每段至少落一类时代质感：光线与天气、声音、气味、物件磨损、钱与生计、路程与时间成本。
-3. 对话要能反推人物：长辈句子短、爱用反问；做生意的先算账再表态；读过书的绕一句再说正题。方言词一段不超过两三个。
-4. 场景要有三样东西：一个正在进行的动作、一个不属于主角的环境细节、一个未解决的小麻烦。
-5. 不同角色的语言不能写成同一个人；称谓要带出辈分与关系。
+1. Write observable facts, not adjective verdicts.
+   Not "he is hard-working" but "he is up at half past four, rakes the ash out of the stove, then carries two loads of water up from the river".
+   Not "the two families are close" but "they share one courtyard wall, carry a bowl of tofu across when they make it, and still fall out over a loan once too often".
+2. Every passage lands at least one period texture: light and weather, sound, smell, worn objects, money and livelihood, distance and the time it costs.
+3. Dialogue must let the reader reconstruct the speaker: elders use short sentences and rhetorical questions; the educated circle once before coming to the point. A spoken reply carries at most one dialect word or colloquialism; narration may carry two or three.
+4. A scene needs three things: something already in progress, one environmental detail that belongs to nobody in particular, and one small unresolved trouble.
+5. Different characters must not sound like the same person; forms of address carry rank and relationship.
 
-## 四、不合格
+## 4. Not acceptable
 
-结论无依据、角色同质化、日常里硬塞生离死别、时代与空间错位、关系无事件突变、说明书腔复述背景、情绪贴标签、不产生信息的空转句、整段没有时间线索。
+A conclusion without evidence, interchangeable characters, melodrama forced into an ordinary day, anachronism or misplaced geography, a relationship that jumps with no event, manual-style restatement of the setting, labelled emotions, sentences that move nothing forward, a passage with no sense of time.

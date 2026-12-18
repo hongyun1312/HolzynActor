@@ -18,8 +18,8 @@
 
 package com.holzyn.actor.domain.agent.runtime;
 
-import com.holzyn.actor.shared.port.AiIntensityPort;
-import com.holzyn.actor.shared.port.WorldEngineConfigPort;
+import com.holzyn.actor.shared.port.ai.AiIntensityPort;
+import com.holzyn.actor.shared.port.world.WorldEngineConfigPort;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;

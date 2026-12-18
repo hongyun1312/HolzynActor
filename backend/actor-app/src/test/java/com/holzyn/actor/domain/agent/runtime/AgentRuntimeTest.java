@@ -28,6 +28,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -47,12 +48,17 @@ import static org.mockito.Mockito.when;
 import com.holzyn.actor.domain.agent.runtime.service.DecisionLedgerService;
 
 /**
- * AgentRuntime（阶段 C C3 决策循环管线 + 行动复合触发接线）单元测试（与实现同包，domain/agent/runtime）。
- * <p>职责：验证——触发源分派（对话→仅决策链路记录不执行行动 / 引擎 tick→行动组件执行）、
- * 管线顺序（感知→记忆→思考[DecisionService]→行动[AgentActionService]→学习[LearningService]）、
- * 防重入（running 时二次触发直接返回）、预算联动（自开/复用窗口、预算用尽程序化兜底不冻结）、
- * 普通/程序化智能体不委托 AI 思考、复合行动触发 triggerAction（归属/计划持久化/定时/执行）与
- * after_dialog/event 自动评估。</p>
+ * Unit tests for AgentRuntime, the C3 decision loop pipeline of stage C with the composite action trigger wiring, in the
+ * same package domain/agent/runtime.
+ *
+ * It verifies the dispatch of trigger sources, where a dialogue trigger only records the decision chain while an engine
+ * tick executes the action component; the pipeline order of perception, memory, thinking through DecisionService, action
+ * through the action adjudication gate and learning through LearningService; re-entrancy, where a second trigger while
+ * running
+ * returns at once; budget linkage, where the runtime opens or reuses a window and falls back to procedural decisions
+ * instead of freezing when the budget runs out; ordinary and programmatic agents not delegating thinking to the AI; and
+ * the composite action trigger with its ownership check, plan persistence, scheduling and execution plus the automatic
+ * evaluation after a dialogue or an event.
  */
 class AgentRuntimeTest {
 
@@ -66,7 +72,8 @@ class AgentRuntimeTest {
     private ActorCharacterRepository characterRepository;
     private CharacterService characterService;
     private ActorActionPlanRepository planRepository;
-    private com.holzyn.actor.shared.port.ConversationPort conversationPort;
+    private com.holzyn.actor.shared.port.dialogue.ConversationPort conversationPort;
+    private com.holzyn.actor.shared.port.agent.ActionAdjudicationPort actionAdjudicationPort;
     private AgentRuntime runtime;
 
     @BeforeEach
@@ -81,11 +88,19 @@ class AgentRuntimeTest {
         characterRepository = Mockito.mock(ActorCharacterRepository.class);
         characterService = Mockito.mock(CharacterService.class);
         planRepository = Mockito.mock(ActorActionPlanRepository.class);
-        // 起行动预案走 ActionPlanCommandPort（适配器把仓储返回值映射成视图）——
-        // mock 的 save 默认返回 null 会让适配器 NPE，这里回填入参（等价 JPA save 语义）
+        // Since action plans go through ActionPlanCommandPort, whose adapter maps the repository value to a view, a
+        // mocked save returning null would make the adapter throw. Returning the argument matches JPA save semantics, and
+        // so does assigning the generated id: execution is keyed by plan id, so an unsaved row could not be executed.
+        AtomicLong planIds = new AtomicLong(1);
         when(planRepository.save(any(com.holzyn.actor.domain.npc.goal.entity.ActorActionPlan.class)))
-                .thenAnswer(inv -> inv.getArgument(0));
-        conversationPort = Mockito.mock(com.holzyn.actor.shared.port.ConversationPort.class);
+                .thenAnswer(inv -> {
+                    com.holzyn.actor.domain.npc.goal.entity.ActorActionPlan plan = inv.getArgument(0);
+                    if (plan.getId() == null) {
+                        plan.setId(planIds.getAndIncrement());
+                    }
+                    return plan;
+                });
+        conversationPort = Mockito.mock(com.holzyn.actor.shared.port.dialogue.ConversationPort.class);
         runtime = new AgentRuntime(perceptionService,
                 com.holzyn.actor.testsupport.ViewFixtures.memoryQueryPort(agentMemoryService),
                 decisionService,
@@ -95,49 +110,57 @@ class AgentRuntimeTest {
                 com.holzyn.actor.testsupport.ViewFixtures.planPort(planRepository),
                 com.holzyn.actor.testsupport.ViewFixtures.planCommandPort(planRepository),
                 conversationPort, new ObjectMapper(), null);
-        // @Value 字段在单元测试中不注入，统一回填生产默认值
+        // @Value fields are not injected in unit tests, so the production defaults are filled in explicitly.
         ReflectionTestUtils.setField(runtime, "agentEnabled", true);
         ReflectionTestUtils.setField(runtime, "defaultBudgetPerTick", 5);
         ReflectionTestUtils.setField(runtime, "autoEvaluate", true);
-        // 脑力配置解析：npc:1 → full（走 AI 思考）；npc:5 → light（普通型）
+        // Brain profile resolution: npc:1 is full and goes through AI thinking, while npc:5 is light because it is
+        // ordinary.
         when(brainProfileService.resolveByRef("npc:1"))
                 .thenReturn(profile("full"));
         when(brainProfileService.resolveByRef("npc:5"))
                 .thenReturn(profile("light"));
-        // 特殊角色实体（thinking 步骤加载）
+        // The special character entity loaded by the thinking step.
         ActorCharacter ch = new ActorCharacter();
         ch.setId(1L);
         ch.setProjectId(100L);
         ch.setName("测试角色");
         ch.setImportance(4);
         when(characterRepository.findById(1L)).thenReturn(Optional.of(ch));
-        // G1a：普通型 NPC 夹具（单主表下必须显式 type=common）——npc:5 走「不委托思考/行动组件」分支
+        // The ordinary NPC fixture, which must set type=common explicitly under the single main table, so npc:5 takes the
+        // branch that delegates neither thinking nor action.
         ActorCharacter commonNpc = new ActorCharacter();
         commonNpc.setId(5L);
         commonNpc.setProjectId(100L);
         commonNpc.setName("普通居民");
         commonNpc.setType("common");
         when(characterRepository.findById(5L)).thenReturn(Optional.of(commonNpc));
-        // 复合行动触发：归属校验返回角色实体
+        // The composite action trigger gets the character entity back from the ownership check.
         when(characterService.requireOwned(1L, 1L)).thenReturn(ch);
+        // Action execution leaves through the adjudication gate, the single execution entry point, so that is the
+        // collaborator to observe rather than the action component one level below it.
+        actionAdjudicationPort = Mockito.mock(com.holzyn.actor.shared.port.agent.ActionAdjudicationPort.class);
+        ReflectionTestUtils.setField(runtime, "actionAdjudicationService", actionAdjudicationPort);
+        com.holzyn.actor.testsupport.PortStubs.fill(runtime);
     }
 
-    /** 构造已执行的决策（思考组件返回）。 */
+    /** Builds an executed decision, as returned by the thinking component. */
     private Map<String, Object> decision() {
         return Map.of("type", "schedule", "action", "按日常习惯活动", "target", "驻地附近",
                 "reason", "测试", "urgency", 3);
     }
 
-    private com.holzyn.actor.shared.dto.AgentProfileView profile(String brainLevel) {
+    private com.holzyn.actor.shared.dto.character.AgentProfileView profile(String brainLevel) {
         return com.holzyn.actor.testsupport.ViewFixtures.agent()
                 .profileId(10L).agentType("special").agentRefId(1L).brainLevel(brainLevel).build();
     }
 
-    // ==================== 触发源分派（各枚举路由正确，C3 委托新组件） ====================
+    // ==================== Dispatch of trigger sources, where each enum routes correctly and C3 delegates to the new components ====================
 
     /**
-     * ENGINE_TICK 触发：思考委托 DecisionService.generateDecision；非对话 → 计划持久化 +
-     * 行动委托 AgentActionService.execute（行动组件执行决策计划）。
+     * An ENGINE_TICK trigger delegates thinking to DecisionService.generateDecision and, since it is not a dialogue,
+     * persists the plan and hands it to the action adjudication gate, so the action component executes the decision
+     * plan.
      */
     @Test
     void engineTickTriggerDelegatesThinkingAndAction() {
@@ -148,15 +171,15 @@ class AgentRuntimeTest {
 
         assertTrue(result.success());
         verify(decisionService, times(1)).generateDecision(any(), any(), any(), anyBoolean());
-        // 行动计划持久化 + 行动组件执行（C3 接线）
+        // The action plan is persisted and the action component executes it, which is the C3 wiring.
         verify(planRepository, times(1)).save(any(ActorActionPlan.class));
-        verify(agentActionService, times(1)).execute(any(com.holzyn.actor.shared.dto.ActionPlanView.class));
+        verify(actionAdjudicationPort, times(1)).executeGated(anyLong());
         assertTrue(result.steps().contains("roleplay_action"));
     }
 
     /**
-     * DIALOG 触发：对话流式回复由 RoleplayService 组件承载（C3 接线），门面仅做决策链路记录，
-     * 不执行行动（避免 SSE IO 进门面）。
+     * A DIALOG trigger leaves the streaming reply to RoleplayService, which is the C3 wiring, so the facade only records the
+     * decision chain and executes no action, which keeps the SSE input and output out of the facade.
      */
     @Test
     void dialogTriggerRecordsDecisionLinkWithoutExecutingAction() {
@@ -168,15 +191,15 @@ class AgentRuntimeTest {
 
         assertTrue(result.success());
         assertEquals(AgentTrigger.DIALOG, result.trigger());
-        // 思考仍在决策链路中发生
+        // Thinking still happens inside the decision chain.
         verify(decisionService, times(1)).generateDecision(any(), any(), any(), anyBoolean());
-        // 对话类触发不执行行动（RoleplayService 承载流式回复）
-        verify(agentActionService, never()).execute(any());
+        // A dialogue trigger executes no action, because RoleplayService carries the streaming reply.
+        verify(actionAdjudicationPort, never()).executeGated(anyLong());
         assertTrue(result.steps().containsAll(List.of("perception", "memory", "thinking", "roleplay_action", "learning")));
     }
 
     /**
-     * MANUAL 触发：手动触发壳路由正确（无会话 → 行动组件 execute）。
+     * A MANUAL trigger routes correctly through the shell and, with no conversation, executes the action component.
      */
     @Test
     void manualTriggerRoutesCorrectly() {
@@ -187,12 +210,13 @@ class AgentRuntimeTest {
 
         assertEquals(AgentTrigger.MANUAL, result.trigger());
         verify(decisionService).generateDecision(any(), any(), any(), anyBoolean());
-        verify(agentActionService).execute(any(com.holzyn.actor.shared.dto.ActionPlanView.class));
+        verify(actionAdjudicationPort).executeGated(anyLong());
     }
 
     /**
-     * 普通型 NPC（npc:5，type=common）触发：不委托思考/行动组件（无特殊角色决策链），仅占位；
-     * 感知/记忆仍真实调用；学习骨架仍调用。
+     * An ordinary NPC, npc:5 with type=common, has no special decision chain, so neither thinking nor the action component is
+     * delegated and only a placeholder runs, while perception and memory are still really called and the learning skeleton
+     * still runs.
      */
     @Test
     void commonNpcRefSkipsComponentDelegation() {
@@ -206,12 +230,12 @@ class AgentRuntimeTest {
         verify(perceptionService).buildPerception(100L, "npc:5", null);
         verify(agentMemoryService).retrieve(100L, "npc:5", "在吗", 8);
         verify(decisionService, never()).generateDecision(any(), any(), any(), anyBoolean());
-        verify(agentActionService, never()).execute(any());
+        verify(actionAdjudicationPort, never()).executeGated(anyLong());
         assertTrue(result.steps().containsAll(List.of("perception", "memory", "thinking", "roleplay_action", "learning")));
     }
 
     /**
-     * 总开关关闭（agentEnabled=false）：触发直接跳过，不执行任何管线。
+     * With the master switch off, agentEnabled=false, the trigger is skipped outright and no pipeline step runs.
      */
     @Test
     void disabledAgentSkipsPipeline() {
@@ -225,10 +249,11 @@ class AgentRuntimeTest {
         verify(decisionService, never()).generateDecision(any(), any(), any(), anyBoolean());
     }
 
-    // ==================== 管线顺序（感知→记忆→思考→行动→学习） ====================
+    // ==================== Pipeline order: perception, memory, thinking, action and learning ====================
 
     /**
-     * 管线顺序断言：感知 → 记忆 → 思考（DecisionService）→ 行动（AgentActionService）。
+     * The pipeline order assertion: perception, then memory, then thinking through DecisionService, then the action
+     * adjudication gate.
      */
     @Test
     void pipelineRunsInOrder() {
@@ -238,19 +263,20 @@ class AgentRuntimeTest {
 
         runtime.trigger(AgentTrigger.ENGINE_TICK, "npc:1", ctx);
 
-        InOrder inOrder = Mockito.inOrder(perceptionService, agentMemoryService, decisionService, agentActionService);
+        InOrder inOrder = Mockito.inOrder(perceptionService, agentMemoryService, decisionService, actionAdjudicationPort);
         inOrder.verify(perceptionService).buildPerception(100L, "npc:1", null);
         inOrder.verify(agentMemoryService).retrieve(100L, "npc:1", "聊聊", 8);
         inOrder.verify(decisionService).generateDecision(any(), any(), any(), anyBoolean());
-        inOrder.verify(agentActionService).execute(any(com.holzyn.actor.shared.dto.ActionPlanView.class));
+        inOrder.verify(actionAdjudicationPort).executeGated(anyLong());
     }
 
-    // ==================== 防重入（O6 G1a：按角色粒度；可用配置回退项目级单锁） ====================
+    // ==================== Re-entrancy: per character since O6 G1a, with a configuration fallback to a project-wide single lock ====================
 
     /**
-     * 防重入（O6 G1a 默认粒度 = 按角色）：<b>同一角色</b>正在决策时二次触发直接返回 reentrant，
-     * 不执行任何管线；<b>另一个角色不受影响</b>——这正是"刺激驱动的实时决策不再被其他 NPC 的
-     * tick 决策挤掉"的回归锁定（改造前是全局单锁，任何角色在跑就一律拦截）。
+     * Re-entrancy, whose default granularity since O6 G1a is per character: a second trigger while the same character is
+     * deciding returns reentrant at once without running any pipeline step, while another character is unaffected. This
+     * locks the regression where stimulus-driven real-time decisions were crowded out by the tick decisions of other NPCs,
+     * since before the change a single global lock blocked everything while any character was running.
      */
     @Test
     @SuppressWarnings("unchecked")
@@ -271,8 +297,9 @@ class AgentRuntimeTest {
     }
 
     /**
-     * 回退开关：{@code holzyn.actor.agent.reentrancy-per-character=false} → 沿用项目级单锁
-     * （running=true 时任何角色一律 reentrant）。用于并发模型出问题时快速回退，不重新编译。
+     * The fallback switch: holzyn.actor.agent.reentrancy-per-character=false restores the project-wide single lock, so any
+     * character is reentrant while running is true. It lets the concurrent model be rolled back quickly without a rebuild if
+     * problems appear.
      */
     @Test
     void reentrantLegacyProjectLockStillWorks() {
@@ -288,10 +315,11 @@ class AgentRuntimeTest {
         verify(decisionService, never()).generateDecision(any(), any(), any(), anyBoolean());
     }
 
-    // ==================== 预算（beginTick/tryConsume/endTick 联动） ====================
+    // ==================== Budget linkage across beginTick, tryConsume and endTick ====================
 
     /**
-     * 预算窗口：无外层窗口时 trigger 自开 beginTick 并在结束后 endTick 清理（budgetTotal 回到 -1）。
+     * The budget window: without an outer window the trigger opens its own beginTick and clears it through endTick
+     * afterwards, which returns budgetTotal to -1.
      */
     @Test
     void budgetWindowOpenedAndClosed() {
@@ -306,8 +334,9 @@ class AgentRuntimeTest {
     }
 
     /**
-     * 预算用尽（外层窗口 budget=0）：思考步骤走程序化决策（不委托 AI 思考，不冻结，修 C-6），
-     * 程序化决策仍执行行动；外层窗口不被 endTick 误清理。
+     * With the budget exhausted, and an outer window of budget 0, the thinking step takes a procedural decision instead of
+     * delegating to AI thinking and never freezes, which fixes C-6, and the procedural decision still executes the action
+     * while the outer window is not mistakenly cleared by endTick.
      */
     @Test
     void budgetExhaustedFallsBackProgrammaticAndPreservesOuterWindow() {
@@ -319,14 +348,15 @@ class AgentRuntimeTest {
 
         verify(decisionService, never()).generateDecision(any(), any(), any(), anyBoolean());
         verify(decisionService, times(1)).generateProgrammaticDecision(any());
-        verify(agentActionService, times(1)).execute(any(com.holzyn.actor.shared.dto.ActionPlanView.class));
+        verify(actionAdjudicationPort, times(1)).executeGated(anyLong());
         assertTrue(result.success(), "预算用尽不中断管线（程序化兜底）");
         assertTrue(result.steps().contains("thinking"));
         assertEquals(0, budgetGuard.budgetTotal(100L), "外层窗口未被 endTick 清理");
     }
 
     /**
-     * 外层窗口预算充足：复用外窗预算（不重开），思考组件正常委托 DecisionService。
+     * With an outer window holding enough budget the runtime reuses that budget instead of opening a new one, and the
+     * thinking component delegates to DecisionService normally.
      */
     @Test
     void reusesOuterBudgetWindow() {
@@ -341,10 +371,11 @@ class AgentRuntimeTest {
         verify(decisionService, times(1)).generateDecision(any(), any(), any(), anyBoolean());
     }
 
-    // ==================== 复合行动触发（triggerAction，C3 接线 ActionController） ====================
+    // ==================== Composite action trigger (triggerAction, the C3 wiring of ActionController) ====================
 
     /**
-     * triggerAction：归属校验 + 计划持久化 + 立即执行（无 plannedTime 时 execute）。
+     * triggerAction performs the ownership check, persists the plan and executes at once, by calling execute when there is
+     * no planned time.
      */
     @Test
     void triggerActionPersistsPlanAndExecutesImmediately() {
@@ -352,7 +383,7 @@ class AgentRuntimeTest {
         when(characterService.requireOwned(1L, 1L))
                 .thenReturn(character(1L, 100L, "测试角色"));
 
-        com.holzyn.actor.shared.dto.ActionPlanView plan = runtime.triggerAction(1L, 1L, "manual", null,
+        com.holzyn.actor.shared.dto.agent.ActionPlanView plan = runtime.triggerAction(1L, 1L, "manual", null,
                 "手动触发", null, null);
 
         assertNotNull(plan);
@@ -360,30 +391,32 @@ class AgentRuntimeTest {
         assertEquals("manual", plan.triggerType());
         verify(characterService).requireOwned(1L, 1L);
         verify(planRepository).save(any(ActorActionPlan.class));
-        verify(agentActionService).execute(plan);
-        // C3 修复后锁定：无外层预算窗口时 triggerAction 自开窗口 → 思考委托 AI 决策链（非程序化兜底）
+        verify(actionAdjudicationPort).executeGated(plan.planId());
+        // Locked after the C3 fix: without an outer budget window triggerAction opens its own, so thinking goes to the AI
+        // decision chain instead of the procedural fallback.
         verify(decisionService).generateDecision(any(), any(), any(), anyBoolean());
     }
 
     /**
-     * triggerAction：plannedTime 为未来 → 保留 planned 状态留待定时（ActionScheduledJob 到期执行），不立即 execute。
+     * triggerAction with a planned time in the future keeps the plan in the planned state for the scheduler, executed when
+     * due by ActionScheduledJob, and does not execute it now.
      */
     @Test
     void triggerActionWithFuturePlannedTimeSchedules() {
         when(decisionService.generateDecision(any(), any(), any(), anyBoolean())).thenReturn(decision());
         when(characterService.requireOwned(1L, 1L)).thenReturn(character(1L, 100L, "测试角色"));
 
-        com.holzyn.actor.shared.dto.ActionPlanView plan = runtime.triggerAction(1L, 1L, "manual", null,
+        com.holzyn.actor.shared.dto.agent.ActionPlanView plan = runtime.triggerAction(1L, 1L, "manual", null,
                 null, LocalDateTime.now().plusMinutes(30), null);
 
         assertEquals("planned", plan.status());
-        verify(agentActionService, never()).execute(any());
-        // 定时排期同样先走 AI 决策链（自开预算窗口）
+        verify(actionAdjudicationPort, never()).executeGated(anyLong());
+        // The scheduled path also goes through the AI decision chain first, opening its own budget window.
         verify(decisionService).generateDecision(any(), any(), any(), anyBoolean());
     }
 
     /**
-     * triggerAction：归属校验失败（角色不存在）→ 抛异常不执行。
+     * triggerAction with a failed ownership check, because the character does not exist, throws and executes nothing.
      */
     @Test
     void triggerActionRequiresOwned() {
@@ -393,20 +426,21 @@ class AgentRuntimeTest {
         } catch (RuntimeException e) {
             assertEquals("角色不存在", e.getMessage());
         }
-        verify(agentActionService, never()).execute(any());
+        verify(actionAdjudicationPort, never()).executeGated(anyLong());
     }
 
-    // ==================== 对话/事件后自动评估（C3 接线 RoleplayService/WorldEventService） ====================
+    // ==================== Automatic evaluation after a dialogue or event (the C3 wiring of RoleplayService and WorldEventService) ====================
 
     /**
-     * evaluateAfterDialogAsync：遍历会话成员，仅高重要度（≥3）未删除角色触发自动行动（after_dialog）。
+     * evaluateAfterDialogAsync walks the conversation members and triggers an automatic action after the dialogue only for
+     * characters that are not deleted and have an importance of at least 3.
      */
     @Test
     void evaluateAfterDialogTriggersHighImportanceMembers() {
-        com.holzyn.actor.shared.dto.ConversationMemberView m1 = member(1L, 1L); // importance 4（高，触发）
-        com.holzyn.actor.shared.dto.ConversationMemberView m2 = member(1L, 9L); // importance 2（低，跳过）
+        com.holzyn.actor.shared.dto.dialogue.ConversationMemberView m1 = member(1L, 1L); // Importance 4, high enough to trigger.
+        com.holzyn.actor.shared.dto.dialogue.ConversationMemberView m2 = member(1L, 9L); // Importance 2, low enough to skip.
         when(conversationPort.activeMembersOf(100L)).thenReturn(List.of(m1, m2));
-        // 低重要度角色（importance=2）：自动评估应跳过
+        // A low-importance character with importance 2 is skipped by the automatic evaluation.
         ActorCharacter low = new ActorCharacter();
         low.setId(9L);
         low.setProjectId(100L);
@@ -415,15 +449,17 @@ class AgentRuntimeTest {
         when(characterService.requireOwned(1L, 1L)).thenReturn(character(1L, 100L, "高重要度"));
         when(decisionService.generateDecision(any(), any(), any(), anyBoolean())).thenReturn(decision());
 
-        // 同步调用评估核心（包内方法，确定性验证；异步包装由 evaluateAfterDialogAsync 覆盖）
+        // The evaluation core is called synchronously, which is the package-visible method and makes the check
+        // deterministic, while the asynchronous wrapper is covered by evaluateAfterDialogAsync.
         runtime.evaluateMembers(100L, 1L, "after_dialog");
 
         verify(conversationPort).activeMembersOf(100L);
         verify(characterRepository).findById(1L);
         verify(characterService).requireOwned(1L, 1L);
         verify(characterService, never()).requireOwned(9L, 1L);
-        verify(agentActionService, times(1)).execute(any(com.holzyn.actor.shared.dto.ActionPlanView.class));
-        // after_dialog 自动评估同样走 AI 决策链（自开预算窗口，非程序化兜底）
+        verify(actionAdjudicationPort, times(1)).executeGated(anyLong());
+        // The automatic evaluation after a dialogue also goes through the AI decision chain, opening its own budget window
+        // rather than falling back to procedural decisions.
         verify(decisionService, times(1)).generateDecision(any(), any(), any(), anyBoolean());
     }
 
@@ -436,17 +472,18 @@ class AgentRuntimeTest {
     }
 
     /**
-     * 成员行夹具（契约投影，P125）。
+ * The member row fixture, which since is the P125 contract view.
      */
-    private com.holzyn.actor.shared.dto.ConversationMemberView member(Long conversationId, Long characterId) {
-        return new com.holzyn.actor.shared.dto.ConversationMemberView(characterId, conversationId, characterId,
+    private com.holzyn.actor.shared.dto.dialogue.ConversationMemberView member(Long conversationId, Long characterId) {
+        return new com.holzyn.actor.shared.dto.dialogue.ConversationMemberView(characterId, conversationId, characterId,
                 "special", null, null);
     }
 
-    // ==================== tick 壳（engine_tick 触发壳，C3 由 WorldEngine 调用） ====================
+    // ==================== The tick shell (the engine_tick trigger shell, called by WorldEngine since C3) ====================
 
     /**
-     * tick 壳：遍历项目未删除特殊角色各触发一次 ENGINE_TICK（C3 由 WorldEngine 逐时驱动调用）。
+     * The tick shell walks the undeleted special characters of the project and triggers ENGINE_TICK once for each, which
+     * WorldEngine drives hour by hour since C3.
      */
     @Test
     void tickShellTriggersPerCharacter() {
@@ -468,11 +505,12 @@ class AgentRuntimeTest {
         verify(decisionService, times(2)).generateDecision(any(), any(), any(), anyBoolean());
     }
 
-    // ==================== 实时行为决策系统 M2：STIMULUS 触发后打断恢复钩子 ====================
+    // ==================== of the real-time behavioural decision system: the interrupt recovery hook after a STIMULUS trigger ====================
 
     /**
-     * STIMULUS 即时决策：响应行动执行完后同流执行 maybeResume（恢复决策三态，ctx 携带
-     * gameSecond/stimulusText 传入）；管线步骤含 resume。
+     * A STIMULUS real-time decision runs maybeResume in the same flow after the response action completes, with the three
+     * states of the recovery decision, and the context carries the game second and the stimulus text; the pipeline steps
+     * include resume.
      */
     @Test
     void stimulusTriggerRunsResumeAfterAction() {
@@ -490,8 +528,9 @@ class AgentRuntimeTest {
     }
 
     /**
-     * 非 STIMULUS 触发（周期/手动/对话）：不执行打断恢复（maybeResume 不调用，行为连续性——
-     * 只有即时通道的响应行动结束后才判断恢复）。
+     * A trigger that is not STIMULUS, whether periodic, manual or dialogue, runs no interrupt recovery, so maybeResume is
+     * never called, which keeps behaviour continuous: recovery is judged only after the response action of the real-time
+     * channel ends.
      */
     @Test
     void nonStimulusTriggerSkipsResume() {
@@ -506,7 +545,8 @@ class AgentRuntimeTest {
     }
 
     /**
-     * 未装配打断恢复服务（字段 null）：STIMULUS 决策照常执行，恢复步骤跳过（行为回 M1）。
+     * Without the interrupt recovery service wired, its field being null, the STIMULUS decision runs as usual and the
+ * recovery step is skipped, which restores the behaviour of.
      */
     @Test
     void stimulusTriggerWithoutResumeServiceSkips() {
@@ -520,12 +560,12 @@ class AgentRuntimeTest {
         assertFalse(result.steps().contains("resume"), "未装配恢复服务 → 无恢复步骤");
     }
 
-    // ==================== M5.5 微层接线：AI 强度档位（决策生成） ====================
+    // ====================.5 micro-layer wiring: the AI intensity tier of decision generation ====================
 
-    /** 构造档位闸门（mock 引擎行）并注入 runtime。 */
+    /** Builds the tier gate from a mocked engine row and injects it into the runtime. */
     private AiIntensityGate gateOf(String level) {
-        com.holzyn.actor.shared.port.WorldEngineConfigPort config =
-                Mockito.mock(com.holzyn.actor.shared.port.WorldEngineConfigPort.class);
+        com.holzyn.actor.shared.port.world.WorldEngineConfigPort config =
+                Mockito.mock(com.holzyn.actor.shared.port.world.WorldEngineConfigPort.class);
         when(config.intensityOf(100L)).thenReturn(level);
         AiIntensityGate gate = new AiIntensityGate(config);
         ReflectionTestUtils.setField(runtime, "aiIntensityGate", gate);
@@ -533,8 +573,8 @@ class AgentRuntimeTest {
     }
 
     /**
-     * programmatic 档：即使 brainProfile=full（AI 档）也强制程序化决策——AI 思考零调用，
-     * 程序化决策仍产出计划并执行（世界不冻结）。
+     * The programmatic tier forces a procedural decision even with brainProfile=full, which is the AI tier, so AI thinking
+     * is never called, while the procedural decision still produces a plan and executes it, so the world never freezes.
      */
     @Test
     void intensityProgrammaticForcesProgrammaticDecision() {
@@ -548,11 +588,12 @@ class AgentRuntimeTest {
         verify(decisionService, never()).generateDecision(any(), any(), any(), anyBoolean());
         verify(decisionService, Mockito.times(1)).generateProgrammaticDecision(any());
         verify(planRepository, Mockito.times(1)).save(any(ActorActionPlan.class));
-        verify(agentActionService, Mockito.times(1)).execute(any(com.holzyn.actor.shared.dto.ActionPlanView.class));
+        verify(actionAdjudicationPort, Mockito.times(1)).executeGated(anyLong());
     }
 
     /**
-     * max 档：预算窗口耗尽也放行 AI（全 AI 必调无预算）——耗尽后仍委托 AI 思考。
+     * The max tier lets the AI through even when the budget window is exhausted, since a full AI tier always calls without
+     * a budget, so thinking is still delegated to the AI afterwards.
      */
     @Test
     void intensityMaxGrantsAiDespiteBudgetExhausted() {
@@ -570,7 +611,8 @@ class AgentRuntimeTest {
     }
 
     /**
-     * full 档（标准）：预算耗尽后程序化兜底（M5.5 回归——max 之外档位保持既有预算语义）。
+     * The full tier, which is the standard one, falls back to a procedural decision once the budget is exhausted, locking
+ * the.5 regression that every tier other than max keeps the existing budget semantics.
      */
     @Test
     void intensityFullFallsBackProgrammaticWhenBudgetExhausted() {
@@ -587,11 +629,12 @@ class AgentRuntimeTest {
         verify(decisionService, Mockito.times(1)).generateProgrammaticDecision(any());
     }
 
-    // ==================== R1 引擎异步批次线程标志（2026-09-28） ====================
+    // ==================== The engine asynchronous batch thread flag ====================
 
     /**
-     * 线程标志生命周期：mark → inBatchDispatch=true → clear → false（WorldEngine 任务包装
-     * try/finally 成对调用；标志是 ThreadLocal——池线程复用不受污染，清除后才算完整契约）。
+     * The lifecycle of the thread flag: mark makes inBatchDispatch true and clear makes it false again. WorldEngine wraps
+     * its tasks in try and finally and calls both as a pair, and because the flag is a ThreadLocal a pooled thread is not
+     * polluted by reuse, so the contract only holds once the flag has been cleared.
      */
     @Test
     void batchDispatchFlagLifecycle() {
@@ -603,9 +646,10 @@ class AgentRuntimeTest {
     }
 
     /**
-     * R1 异步批次语义①：批次线程内的决策链<b>不进 tick 屏障</b>（register/complete 均跳过）——
-     * 批次任务跨引擎 tick/扫描运行，登记在途会让每个 tick 的 awaitQuiescence 白等（≤30s/次）。
-     * 对照组：非批次线程的 trigger 照常 register/complete。
+ * asynchronous batch semantics 1: a decision chain inside a batch thread does not enter the tick barrier, so both
+     * register and complete are skipped, because batch tasks run across engine ticks and scans and registering them in
+     * flight would make every tick wait out awaitQuiescence for nothing, up to 30 seconds each time. The control group is a
+     * trigger on a non-batch thread, which still registers and completes as usual.
      */
     @Test
     void batchDispatchSkipsTickBarrierRegistration() {
@@ -614,7 +658,7 @@ class AgentRuntimeTest {
         when(decisionService.generateDecision(any(), any(), any(), anyBoolean())).thenReturn(decision());
         DecisionContext ctx = DecisionContext.builder().projectId(100L).userId(1L).build();
 
-        // 批次线程：不登记
+        // A batch thread registers nothing.
         AgentRuntime.markBatchDispatch();
         try {
             runtime.trigger(AgentTrigger.ENGINE_TICK, "npc:1", ctx);
@@ -623,16 +667,17 @@ class AgentRuntimeTest {
         }
         assertEquals(0, barrier.registers(), "批次线程决策不得登记 tick 屏障");
 
-        // 对照组（普通线程）：照常 register/complete
+        // The control group on an ordinary thread registers and completes as usual.
         runtime.trigger(AgentTrigger.ENGINE_TICK, "npc:1", ctx);
         assertEquals(1, barrier.registers(), "普通线程决策照常登记 tick 屏障");
         assertEquals(1, barrier.completes(), "普通线程决策照常完成登记");
     }
 
     /**
-     * R1 异步批次语义②：批次线程内的决策链预算走<b>独立批次命名空间</b>（tryConsumeBatch），
-     * 与引擎 tick 窗口隔离——批次窗口开启时消费批次预算；批次预算用尽 → 程序化兜底；
-     * 批次窗口未开启（无批次上下文误标）→ 程序化兜底（不误用 tick 窗口）。
+ * asynchronous batch semantics 2: the budget of a decision chain inside a batch thread uses its own batch namespace
+     * through tryConsumeBatch and is isolated from the engine tick window. With a batch window open it consumes the batch
+     * budget, an exhausted batch budget falls back to a procedural decision, and a missing batch window, where a batch was
+     * marked without a context, also falls back to procedural decisions instead of misusing the tick window.
      */
     @Test
     void batchDispatchConsumesBatchBudgetNotTickBudget() {
@@ -644,7 +689,7 @@ class AgentRuntimeTest {
         try {
             AgentResult result = runtime.trigger(AgentTrigger.ENGINE_TICK, "npc:1", ctx);
             assertTrue(result.success());
-            // 批次窗口消费计数：须在 endBatch 前断言（endBatch 会清理内存态）
+            // The batch window consumption counter must be asserted before endBatch, which clears the in-memory state.
             assertEquals(1, budgetGuard.batchUsed(100L), "批次预算消费 1 次");
             assertEquals(-1, budgetGuard.budgetTotal(100L), "tick 窗口完全未被触碰（命名空间隔离）");
         } finally {
@@ -655,7 +700,8 @@ class AgentRuntimeTest {
     }
 
     /**
-     * R1 异步批次语义②补充：批次预算用尽 → 程序化兜底（不冻结、不误用 tick 窗口预算）。
+ * A further note on asynchronous batch semantics 2: an exhausted batch budget falls back to a procedural decision
+     * without freezing and without misusing the budget of the tick window.
      */
     @Test
     void batchDispatchBudgetExhaustedFallsBackProgrammatic() {
@@ -676,12 +722,14 @@ class AgentRuntimeTest {
     }
 
     /**
-     * R1 异步批次语义②补充：批次窗口未开启时，批次标志内的决策链预算门控失败 →
-     * 程序化兜底（fail-safe：批次上下文缺失不会退回 tick 窗口乱扣预算）。
+ * Another note on asynchronous batch semantics 2: when the batch window was never opened, the budget gate of a
+     * decision chain inside the batch flag fails and the code falls back to a procedural decision, which is fail-safe,
+     * because a missing batch context never falls back to the tick window and deducts from it wrongly.
      */
     @Test
     void batchDispatchWithoutBatchWindowFallsBackProgrammatic() {
-        // 不开批次窗口（异常场景：标记了批次但窗口未开——如任务提交失败竞态）
+        // The batch window is not opened, which is the abnormal case where a batch was marked without a window, as in a race
+        // where the task submission failed.
         when(decisionService.generateProgrammaticDecision(any())).thenReturn(decision());
         DecisionContext ctx = DecisionContext.builder().projectId(100L).userId(1L).build();
 
@@ -697,9 +745,10 @@ class AgentRuntimeTest {
     }
 
     /**
-     * P0-02 验收 3（可重试性）：重试补算的决策（ctx.retry()=true）成功 → 决策点打标
-     * {@code AI_RETRY}（可追溯「这条 AI 决策经过重试」）——台账来源为 AI_RETRY（聚合属 AI），
-     * 且 action_json 随计划 JSON 透传该标记（下游动作日志/记忆/事件/编年史同源打标）。
+     * Acceptance item 3 of P0-02, retryability: when a retried decision, marked with ctx.retry()=true, succeeds, the
+     * decision point is tagged AI_RETRY, so it stays traceable that this AI decision went through a retry. The ledger source
+     * becomes AI_RETRY, which aggregates as AI, and action_json carries the tag with the plan JSON, so the action log,
+     * memories, events and chronicle downstream are tagged from the same source.
      */
     @Test
     void engineTickRetryContextTagsDecisionAsAiRetry() {
@@ -712,11 +761,12 @@ class AgentRuntimeTest {
         AgentResult result = runtime.trigger(AgentTrigger.ENGINE_TICK, "npc:1", ctx);
 
         assertTrue(result.success());
-        // 台账：来源 AI_RETRY、gameSecond=原定时刻（回填到历史位置）
+        // The ledger records the source AI_RETRY and the originally scheduled game second, which places it back at the
+        // historical position.
         verify(ledger, times(1)).record(eq(100L), eq(1L), eq("npc:1"), eq(3600L),
                 eq(DecisionSource.AI_RETRY), eq("按日常习惯活动"), eq("engine_tick"));
-        // 下游透传：行动计划 action_json 携带 _decisionSource=AI_RETRY（AgentActionService
-        // 据此写动作日志/事件/记忆的 decision_source 列）
+        // The downstream pass-through: the action plan action_json carries _decisionSource=AI_RETRY, which is what
+        // AgentActionService uses to fill the decision_source column of the action log, events and memories.
         ArgumentCaptor<ActorActionPlan> planCap = ArgumentCaptor.forClass(ActorActionPlan.class);
         verify(planRepository, atLeastOnce()).save(planCap.capture());
         assertTrue(planCap.getAllValues().stream()
@@ -725,8 +775,8 @@ class AgentRuntimeTest {
     }
 
     /**
-     * 非重试路径不打标 AI_RETRY：常规 ENGINE_TICK 决策（ctx.retry()=false）→ 台账来源保持
-     * 决策链原生标记（此处 mock 未打标 → 视为 AI，不升级为 AI_RETRY）。
+     * The non-retry path is never tagged AI_RETRY: a regular ENGINE_TICK decision, with ctx.retry()=false, keeps the native
+     * marker of the decision chain, and because the mock sets none here it counts as AI and is not upgraded to AI_RETRY.
      */
     @Test
     void engineTickWithoutRetryKeepsOriginalSource() {
@@ -738,14 +788,15 @@ class AgentRuntimeTest {
 
         runtime.trigger(AgentTrigger.ENGINE_TICK, "npc:1", ctx);
 
-        // 常规路径不升级为 AI_RETRY；决策链产物未打标（mock 直返 Map）→ 传 null 来源，
-        // 由 DecisionLedgerService.record 兜底视为 AI（台账完整性：未打标不丢行）
+        // The regular path is not upgraded to AI_RETRY: the product of the decision chain carries no tag, since the mock
+        // returns a plain map, so a null source is passed and DecisionLedgerService.record treats it as AI, which keeps the
+        // ledger complete because an untagged decision still produces a row.
         verify(ledger, times(1)).record(eq(100L), eq(1L), eq("npc:1"), eq(7200L),
                 isNull(), eq("按日常习惯活动"), eq("engine_tick"));
     }
 
     /**
-     * 记录 register/complete 的屏障替身（R1 批次不进屏障断言用）。
+ * A barrier double that records register and complete, used to assert that an batch never enters the barrier.
      */
     private static final class RecordingTickBarrier extends TickBarrier {
 

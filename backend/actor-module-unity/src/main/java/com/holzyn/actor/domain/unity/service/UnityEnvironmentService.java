@@ -18,14 +18,14 @@
 
 package com.holzyn.actor.domain.unity.service;
 
-import com.holzyn.actor.shared.dto.WorldEventCommand;
+import com.holzyn.actor.shared.dto.world.WorldEventCommand;
 import com.holzyn.actor.shared.error.BizException;
 import com.holzyn.actor.shared.port.IdentityPort;
-import com.holzyn.actor.shared.port.SandboxSsePort;
-import com.holzyn.actor.shared.port.StimulusPort;
-import com.holzyn.actor.shared.port.WorldEnvironmentPort;
-import com.holzyn.actor.shared.port.WorldEventPublishPort;
-import com.holzyn.actor.shared.port.WorldRuntimePort;
+import com.holzyn.actor.shared.port.map.SandboxSsePort;
+import com.holzyn.actor.shared.port.agent.StimulusPort;
+import com.holzyn.actor.shared.port.world.WorldEnvironmentPort;
+import com.holzyn.actor.shared.port.world.WorldEventPublishPort;
+import com.holzyn.actor.shared.port.world.WorldRuntimePort;
 import com.holzyn.actor.shared.util.Seasons;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
@@ -57,7 +57,7 @@ import java.util.concurrent.Executors;
  * <li><b>SSE weather 推送</b>——经沙盘广播契约（前端/Unity 下行同步更新天气表现）。</li>
  * </ul>
  *
- * <p><b> 的解耦（本类曾是 B3 收口的最大障碍）</b>：此前它同时持有世界帧仓储、事件总线、
+ * <p><b> 的解耦（本类曾是 收口的最大障碍）</b>：此前它同时持有世界帧仓储、事件总线、
  * 环境刺激服务、沙盘 SSE 中枢、环境上下文服务与季节工具——<b>跨四个域</b>。现在这些全部收敛到
  * 六个契约上：</p>
  * <ul>

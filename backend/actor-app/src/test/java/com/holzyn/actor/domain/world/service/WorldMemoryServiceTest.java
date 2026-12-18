@@ -1,16 +1,16 @@
 package com.holzyn.actor.domain.world.service;
 
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiChatResult;
-import com.holzyn.actor.shared.dto.CharacterProfileView;
-import com.holzyn.actor.shared.dto.CharacterRelationView;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
+import com.holzyn.actor.shared.dto.character.CharacterRelationView;
 import com.holzyn.actor.shared.port.AiGateway;
-import com.holzyn.actor.shared.port.AiIntensityPort;
+import com.holzyn.actor.shared.port.ai.AiIntensityPort;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
 import com.holzyn.actor.shared.port.PromptCatalog;
 import com.holzyn.actor.shared.port.UsageMeter;
 import com.holzyn.actor.shared.port.IdentityPort;
-import com.holzyn.actor.shared.port.WorldEventPublishPort;
+import com.holzyn.actor.shared.port.world.WorldEventPublishPort;
 import com.holzyn.actor.domain.agent.event.WorldEventBus;
 import com.holzyn.actor.domain.npc.profile.entity.ActorCharacter;
 import com.holzyn.actor.domain.npc.profile.repository.ActorCharacterRepository;
@@ -52,7 +52,7 @@ import static org.mockito.Mockito.when;
 import com.holzyn.actor.domain.world.service.WorldMemoryService;
 
 /**
- * 项目记忆服务单元测试（记忆系统重构 M2/M3，2026-09-12，domain/world/service，同包）。
+ * 项目记忆服务单元测试（记忆系统重构 /，domain/world/service，同包）。
  * <p>职责：验证——双通道路由（事件类→编年史 / 状态类→实体状态失效更新 / 无匹配丢弃防污染）、
  * 每日提炼幂等（当日 source=daily 存在跳过）、机制兜底（AI 关断时当日重要事件原文成条）、
  * 即时提炼幂等（事件 id 已提炼跳过）、实体失效更新（新行 supersedes 旧行 + 旧行 valid_to、
@@ -109,12 +109,13 @@ class WorldMemoryServiceTest {
         when(entityRepository.findByProjectIdOrderByIdDesc(anyLong())).thenReturn(List.of());
         when(entityRepository.save(any(ActorWorldEntity.class))).thenAnswer(inv -> inv.getArgument(0));
         when(traceContextPort.traceAiCall(anyString(), any(), org.mockito.ArgumentMatchers.anyInt(),
-                org.mockito.ArgumentMatchers.<java.util.function.Supplier<com.holzyn.actor.shared.dto.AiChatResult>>any()))
+                org.mockito.ArgumentMatchers.<java.util.function.Supplier<com.holzyn.actor.shared.dto.ai.AiChatResult>>any()))
                 .thenAnswer(inv -> ((java.util.function.Supplier<?>) inv.getArgument(3)).get());
         when(chronicleRepository.save(any(ActorWorldChronicle.class))).thenAnswer(inv -> inv.getArgument(0));
+        com.holzyn.actor.testsupport.PortStubs.fill(service);
     }
 
-    // ==================== 双通道路由（M2，§4.2） ====================
+    // ==================== 双通道路由（§4.2） ====================
 
     /**
      * 路由：事件类（kind=event）→ 编年史条目（source=instant，标题=内容截断）。
@@ -155,7 +156,7 @@ class WorldMemoryServiceTest {
         Mockito.verify(entityRepository, never()).save(any(ActorWorldEntity.class));
     }
 
-    // ==================== 每日批量提炼（M2 触发②） ====================
+    // ==================== 每日批量提炼（触发②） ====================
 
     /**
      * 每日提炼幂等：当日已存在 source=daily 条目 → 跳过（不落库）。
@@ -200,7 +201,7 @@ class WorldMemoryServiceTest {
         Mockito.verify(chronicleRepository, Mockito.atLeastOnce()).save(any(ActorWorldChronicle.class));
     }
 
-    // ==================== 即时提炼（M2 触发①） ====================
+    // ==================== 即时提炼（触发①） ====================
 
     /**
      * 即时提炼幂等：事件 id 已出现在既有编年史 event_ids 中 → 跳过（不重复提炼）。
@@ -212,7 +213,7 @@ class WorldMemoryServiceTest {
         c.setProjectId(100L);
         c.setEventIds("[11]");
         when(chronicleRepository.findByProjectIdOrderByGameDayDesc(100L)).thenReturn(List.of(c));
-        // M4 冒烟抓修：幂等判定仅对「真实存在的 actor_event 主键」生效——11 是真实事件（existsById=true）
+        // 冒烟抓修：幂等判定仅对「真实存在的 actor_event 主键」生效——11 是真实事件（existsById=true）
         when(eventRepository.existsById(11L)).thenReturn(true);
         ActorEvent event = new ActorEvent();
         event.setId(11L);
@@ -226,7 +227,7 @@ class WorldMemoryServiceTest {
     }
 
     /**
-     * M4 冒烟抓修：event_ids 为「流内序号」（非真实主键）且与既有条目撞车（如既有 [3]）时——
+ * 冒烟抓修：event_ids 为「流内序号」（非真实主键）且与既有条目撞车（如既有 [3]）时——
      * 幂等判定不生效，条目正常落库（此前整条被误判已提炼静默丢弃）。
      */
     @Test
@@ -273,7 +274,7 @@ class WorldMemoryServiceTest {
         Mockito.verify(chronicleRepository, never()).save(any(ActorWorldChronicle.class));
     }
 
-    // ==================== 实体状态失效更新（M3，Zep 式） ====================
+    // ==================== 实体状态失效更新（Zep 式） ====================
 
     /**
      * 失效更新：同键存在不同状态旧行 → 写新行（supersedes 旧行）+ 旧行 valid_to=当前游戏日（不删旧行）。
@@ -336,7 +337,7 @@ class WorldMemoryServiceTest {
         assertEquals("古槐被雷劈断", asOf.get(0).getCurrentState());
     }
 
-    // ==================== nearby 注入过滤（M5，§4.5 用户决策） ====================
+    // ==================== nearby 注入过滤（§4.5 用户决策） ====================
 
     /**
      * nearby 键集合：特殊 NPC=所在地点 + 本人 + 关系网对端；普通 NPC=归属地 + 归属势力。
@@ -407,12 +408,12 @@ class WorldMemoryServiceTest {
         c.setContent("村口古树遭雷击，乡邻议论纷纷");
         when(chronicleRepository.findTop10ByProjectIdOrderByGameDayDescIdDesc(100L)).thenReturn(List.of(c));
         String seg = service.recentChronicleSegment(100L, 0);
-        assertTrue(seg.contains("【世界近闻】"));
-        assertTrue(seg.contains("第6日"), "游戏日 5（第 6 日）应带时效前缀");
+        assertTrue(seg.contains("【World news】"));
+        assertTrue(seg.contains("[day 6]"), "游戏日 5（第 6 日）应带时效前缀");
         assertTrue(seg.contains("村口古树遭雷击"));
     }
 
-    // ==================== 编年史超龄归档（M2 §4.3 保留策略） ====================
+    // ==================== 编年史超龄归档（§4.3 保留策略） ====================
 
     /**
      * 归档：game_day ≤ 当前日-3 游戏年 的条目 → 复制入归档表 + 删除原行。
@@ -456,10 +457,10 @@ class WorldMemoryServiceTest {
         verify(chronicleRepository).findByProjectIdAndGameDayLessThanEqualOrderByGameDayAsc(eq(100L), Mockito.anyLong());
     }
 
-    // ==================== M4 编年史联动（season / weather_snapshot 填充） ====================
+    // ==================== 编年史联动（season / weather_snapshot 填充） ====================
 
     /**
-     * M4：对话路由事件类候选 → 编年史条目带 season（按游戏日派生：第 6 日=1 月=春）+ weather_snapshot
+ * 对话路由事件类候选 → 编年史条目带 season（按游戏日派生：第 6 日=1 月=春）+ weather_snapshot
      * （当日帧首区域压缩 JSON）。
      */
     @Test
@@ -482,7 +483,7 @@ class WorldMemoryServiceTest {
     }
 
     /**
-     * M4：每日提炼机制兜底条目按游戏日绑定季节——第 302 日（11 月）=冬；无当日帧 → weather_snapshot 保持 null。
+ * 每日提炼机制兜底条目按游戏日绑定季节——第 302 日（11 月）=冬；无当日帧 → weather_snapshot 保持 null。
      */
     @Test
     void dailyDistillFillsSeasonByGameDayWithoutFrame() {
@@ -504,7 +505,7 @@ class WorldMemoryServiceTest {
     }
 
     /**
-     * M4：每日提炼 AI 条目带 season=summer（第 96 日=4 月=夏）+ 帧天气快照（温度整数值输出整数防抖动）。
+ * 每日提炼 AI 条目带 season=summer（第 96 日=4 月=夏）+ 帧天气快照（温度整数值输出整数防抖动）。
      */
     @Test
     void dailyDistillSnapshotUsesIntegerTemperature() {
@@ -527,7 +528,7 @@ class WorldMemoryServiceTest {
     }
 
     /**
-     * M4：手动补充编年史同样填充 season/weather_snapshot（口径与 AI/机制提炼一致）。
+ * 手动补充编年史同样填充 season/weather_snapshot（口径与 AI/机制提炼一致）。
      */
     @Test
     void manualAddChronicleFillsSeasonAndSnapshot() {
@@ -546,7 +547,7 @@ class WorldMemoryServiceTest {
     }
 
     /**
-     * M4：季节按游戏日固定绑定跨月边界——第 1/90/180/270 日（1/4/7/10 月）→ 春/夏/秋/冬；
+ * 季节按游戏日固定绑定跨月边界——第 1/90/180/270 日（1/4/7/10 月）→ 春/夏/秋/冬；
      * 月边界=30 日整日（第 90 日=第 4 月首日），与 SeasonService.seasonOf(gameSecond) 同源。
      */
     @Test
@@ -566,7 +567,7 @@ class WorldMemoryServiceTest {
     }
 
     /**
-     * M4：当日帧天气 JSON 非法/无区域 → 天气快照 null（隔离不抛）；season 仍正常填充。
+ * 当日帧天气 JSON 非法/无区域 → 天气快照 null（隔离不抛）；season 仍正常填充。
      */
     @Test
     void weatherSnapshotToleratesBrokenFrameJson() {
@@ -583,7 +584,7 @@ class WorldMemoryServiceTest {
     }
 
     /**
-     * M4 冒烟抓修（AI 路径回归锁定）：AI 提炼输出 event_ids 为「流内序号」（如 [3]）且该序号与既有
+ * 冒烟抓修（AI 路径回归锁定）：AI 提炼输出 event_ids 为「流内序号」（如 [3]）且该序号与既有
      * 条目 event_ids 撞车（历史 [3]）——但 actor_event 主键 3 不存在 → 幂等判定不生效，条目正常落库
      * （此前整条被误判已提炼静默丢弃，编年史丢失）。
      */
@@ -635,7 +636,7 @@ class WorldMemoryServiceTest {
         assertTrue(saved.getEventIds().contains("3"), "AI 序号 event_ids 不应被幂等误跳过，实际：" + saved.getEventIds());
     }
 
-    /** 批6 收口：chronicle_distill 属「世界视角」——AI 请求前置 段2D【当前世界动态】。 */
+    /** 批6 收口：chronicle_distill 属「世界视角」——AI 请求前置 段2D【World now】。 */
     @Test
     void chronicleDistillPrependsWorldDynamics() {
         ActorEvent e = new ActorEvent();
@@ -655,10 +656,10 @@ class WorldMemoryServiceTest {
         ReflectionTestUtils.setField(service, "aiChatGateway", aiChatGateway);
         ReflectionTestUtils.setField(service, "usageLogService", usageLogService);
         ReflectionTestUtils.setField(service, "currentUserProvider", currentUserProvider);
-        com.holzyn.actor.shared.port.AgentContextPort injector =
-                Mockito.mock(com.holzyn.actor.shared.port.AgentContextPort.class);
+        com.holzyn.actor.shared.port.agent.AgentContextPort injector =
+                Mockito.mock(com.holzyn.actor.shared.port.agent.AgentContextPort.class);
         when(injector.worldContextPrefix(100L, null))
-                .thenReturn("【世界观】青禾村\n\n【当前世界动态】\n世界历 0421年11月01日 · 冬 · 天气雪");
+                .thenReturn("【World setting】青禾村\n\n【World now】\n世界历 0421年11月01日 · 冬 · 天气雪");
         ReflectionTestUtils.setField(service, "agentContextPort", injector);
         when(promptTemplateService.render(anyLong(), anyLong(), anyString(), any())).thenReturn("编年史提炼 prompt");
         when(promptTemplateService.systemMessage(anyLong(), anyLong(), anyString(), any())).thenReturn(null);
@@ -670,8 +671,8 @@ class WorldMemoryServiceTest {
         ArgumentCaptor<AiChatRequest> cap = ArgumentCaptor.forClass(AiChatRequest.class);
         verify(aiChatGateway).chatCompletion(anyLong(), anyLong(), any(), cap.capture());
         String userMsg = cap.getValue().messages().get(1).content();
-        assertTrue(userMsg.startsWith("【世界观】"), "chronicle_distill 必须前置 段1A【世界观】: " + userMsg);
-        assertTrue(userMsg.contains("【当前世界动态】"), "应含段2D 当前世界动态: " + userMsg);
+        assertTrue(userMsg.startsWith("【World setting】"), "chronicle_distill 必须前置 段1A【World setting】: " + userMsg);
+        assertTrue(userMsg.contains("【World now】"), "应含段2D 当前世界动态: " + userMsg);
         assertTrue(userMsg.contains("编年史提炼 prompt"), "模板正文须保留在段 2D 之后");
     }
 
@@ -723,13 +724,13 @@ class WorldMemoryServiceTest {
                 null, null, null, null);
     }
 
-    // ==================== M5.5 微层接线：AI 强度档位（编年史提炼/实体判定） ====================
+    // ====================.5 微层接线：AI 强度档位（编年史提炼/实体判定） ====================
 
 
     /** 构造 AI 强度闸门（mock 引擎行，档位可配）并注入服务。 */
     private void intensityGate(String level) {
-        com.holzyn.actor.shared.port.WorldEngineConfigPort engineConfigPort =
-                Mockito.mock(com.holzyn.actor.shared.port.WorldEngineConfigPort.class);
+        com.holzyn.actor.shared.port.world.WorldEngineConfigPort engineConfigPort =
+                Mockito.mock(com.holzyn.actor.shared.port.world.WorldEngineConfigPort.class);
         when(engineConfigPort.intensityOf(100L)).thenReturn(level);
         AiIntensityPort gate = new com.holzyn.actor.domain.agent.plugin.AiIntensityPortAdapter(
                 new com.holzyn.actor.domain.agent.runtime.AiIntensityGate(engineConfigPort));

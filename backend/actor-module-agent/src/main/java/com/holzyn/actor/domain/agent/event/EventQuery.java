@@ -19,7 +19,7 @@
 package com.holzyn.actor.domain.agent.event;
 
 /**
- * 世界事件查询条件（B1 世界事件总线，domain/agent/event）。
+ * 世界事件查询条件（世界事件总线，domain/agent/event）。
  * <p>供感知 / 时间线 / 前端 / 引擎共用 {@link WorldEventBus#query(Long, EventQuery)}：
  * 按项目 + 类别 + 来源 + 地点 + 角色 ref（可见性过滤） + 游戏时间窗过滤；limit 截断。</p>
  * <p>可见性过滤语义：<ul>
@@ -42,7 +42,7 @@ public record EventQuery(String kind, String source, Long locationId, String cha
     }
 
     /**
-     * 指定角色视角的近期可见事件（感知组件 使用，B2 落地）。
+ * 指定角色视角的近期可见事件（感知组件 使用， 落地）。
      *
      * @param locationId 当前所在地点 ID（可空，用于 location 可见性在场匹配）
      *

@@ -1,9 +1,9 @@
 package com.holzyn.actor.domain.world.service;
 
 import com.holzyn.actor.domain.world.config.EvolutionDramatizeProperties;
-import com.holzyn.actor.shared.dto.WorldEventView;
-import com.holzyn.actor.shared.port.DecisionActivationPort;
-import com.holzyn.actor.shared.port.WorldEventPublishPort;
+import com.holzyn.actor.shared.dto.world.WorldEventView;
+import com.holzyn.actor.shared.port.decision.DecisionActivationPort;
+import com.holzyn.actor.shared.port.world.WorldEventPublishPort;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
@@ -21,13 +21,13 @@ import static org.mockito.Mockito.when;
 import com.holzyn.actor.domain.world.service.WorldEvolutionMechanismService;
 
 /**
- * 重大世界帧事件触发演绎单元测试（世界演化与游戏时间系统 M6，domain/world/service，同包）。
+ * 重大世界帧事件触发演绎单元测试（世界演化与游戏时间系统，domain/world/service，同包）。
  * <p>职责：验证——① 总开关（关=不注册订阅者/不触发）；② 触发类别限定（kind=world_frame +
  * source=engine，evolution 归档排除防「演绎的演绎」）；③ 重要度阈值；④ 实时决策激活闸门；
  * ⑤ 幂等去重（同 source_key 只演绎一次）；⑥ 每日限频（每项目每游戏日 ≤ maxPerDay）；
- * ⑦ 独立每日预算（2026-09-07 用户确认：不依赖 tick 预算，触发即异步创建演绎会话——保证引擎活跃
+ * ⑦ 独立每日预算（用户确认：不依赖 tick 预算，触发即异步创建演绎会话——保证引擎活跃
  * 时重大事件一定被演绎，成本由开关默认关+每日限频约束）。</p>
- * <p>设计依据：《HolzynActor_世界演化与游戏时间系统_开发路径_V1.0》§4.5 + 2026-09-07 用户决策。</p>
+ * <p>设计依据：《HolzynActor_世界演化与游戏时间系统_开发路径_V1.0》§4.5 + 用户决策。</p>
  */
 class EvolutionDramatizeTriggerTest {
 
@@ -89,7 +89,7 @@ class EvolutionDramatizeTriggerTest {
 
     @Test
     void evolutionArchiveExcludedToPreventLoop() {
-        // 归档事件 kind=world_frame 但 source=evolution（M6 起）→ 不触发（防「演绎的演绎」循环）
+        // 归档事件 kind=world_frame 但 source=evolution（起）→ 不触发（防「演绎的演绎」循环）
         WorldEventView e = frameEvent(1L, "evolution", 5, 100L, "evolution:9", 1L);
         trigger.onEvent(e);
         verify(evolutionMechanismService, never()).startDramatization(any(), any());

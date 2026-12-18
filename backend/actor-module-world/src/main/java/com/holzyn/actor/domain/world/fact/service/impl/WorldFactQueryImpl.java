@@ -23,6 +23,7 @@ import com.holzyn.actor.domain.world.fact.entity.ActorWorldFactKnowledge;
 import com.holzyn.actor.domain.world.fact.repository.ActorWorldFactKnowledgeRepository;
 import com.holzyn.actor.domain.world.fact.repository.ActorWorldFactRepository;
 import com.holzyn.actor.domain.world.fact.service.WorldFactQuery;
+import com.holzyn.actor.shared.util.PromptSections;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 
@@ -36,7 +37,7 @@ import java.util.Optional;
  * 事实派生读模型实现（零写入）。
  *
  * <p>提示词摘要的格式是<b>契约</b>：同一 {@code gameSecond}、同一组事实，输出必须逐字节一致
- * （R8 缓存命中率的前提）。因此这里不拼时间戳、不拼随机 ID，只用 {@code gameSecond} 与版本号。</p>
+ * （缓存命中率的前提）。因此这里不拼时间戳、不拼随机 ID，只用 {@code gameSecond} 与版本号。</p>
  */
 @Service
 public class WorldFactQueryImpl implements WorldFactQuery {
@@ -131,21 +132,21 @@ public class WorldFactQueryImpl implements WorldFactQuery {
             if (!validAt(fact, gameSecond)) {
                 continue;
             }
-            lines.add("- " + displayName(fact) + "：" + fact.getStateText()
-                    + "（" + sourceNote(row) + "）");
+            lines.add("- " + displayName(fact) + ": " + fact.getStateText()
+                    + " (" + sourceNote(row) + ")");
         }
         if (lines.isEmpty()) {
             return "";
         }
-        StringBuilder sb = new StringBuilder("【我所知道的事】");
+        StringBuilder sb = new StringBuilder(PromptSections.WHAT_I_KNOW);
         for (String line : lines) {
             sb.append('\n').append(line);
         }
         long total = knowledgeRepository.countByProjectIdAndKnowerRef(projectId, ref);
         if (total > lines.size()) {
-            sb.append("\n- 还有 ").append(total - lines.size()).append(" 件事你记着");
+            sb.append("\n- and ").append(total - lines.size()).append(" more things you remember");
         }
-        sb.append("\n[世界状态版本 ").append(stateVersion(projectId, gameSecond)).append(']');
+        sb.append("\n[World state version ").append(stateVersion(projectId, gameSecond)).append(']');
         return sb.toString();
     }
 
@@ -244,14 +245,14 @@ public class WorldFactQueryImpl implements WorldFactQuery {
     private String sourceNote(ActorWorldFactKnowledge row) {
         String type = row.getSourceType() == null ? "" : row.getSourceType().toLowerCase();
         return switch (type) {
-            case "own" -> "我自己的事";
-            case "perceive" -> "我今天亲眼看见";
+            case "own" -> "my own business";
+            case "perceive" -> "saw it myself today";
             case "told" -> row.getSourceRef() == null || row.getSourceRef().isBlank()
-                    ? "听人说的" : "听" + row.getSourceRef() + "说的";
-            case "rumor" -> "听说，未必准";
-            case "public" -> "大家都知道";
-            case "infer" -> "我猜的";
-            default -> "我知道的";
+                    ? "someone told me" : "heard it from " + row.getSourceRef();
+            case "rumor" -> "rumour, not necessarily true";
+            case "public" -> "everyone knows";
+            case "infer" -> "my own guess";
+            default -> "what I know";
         };
     }
 }

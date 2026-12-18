@@ -13,18 +13,24 @@
 -->
 <template>
   <div class="model-api-view" :class="{ embedded, compact }">
-    <!-- 嵌入设置弹窗（embedded）或作为子页内容（compact）时标题区隐藏，由弹窗标题/页头承担，
-         但保留右侧「新增供应商」操作区。 -->
-    <PageHeader :class="{ 'is-embedded-ops': embedded || compact }" title="模型供应商" :desc="embedded ? '' : pageDesc">
+    <!-- Embedded in a settings dialog or used as a sub page, the title area is hidden
+         because the dialog title or page header owns it. The add action stays visible. -->
+    <PageHeader
+      :class="{ 'is-embedded-ops': embedded || compact }"
+      :title="t('settings.modelApi.title')"
+      :desc="embedded ? '' : pageDesc"
+    >
       <template #actions>
         <el-button type="primary" @click="openProviderDialog()">
-          <el-icon><HIcon name="Plus" /></el-icon>&nbsp;新增供应商
+          <el-icon><HIcon name="Plus" /></el-icon>&nbsp;{{ t('settings.modelApi.addProvider') }}
         </el-button>
       </template>
     </PageHeader>
 
-    <!-- 三类模型一眼清：文本 / 向量 / 决策（点一下就地过滤，大供应商里不必翻找某一类）。
-         决策模型与文本模型不是同一种调用——它输出概率分布而不是长文本，混在一起最容易填错位置。 -->
+    <!-- Three roles at a glance: text, embedding and decision. One click filters in place,
+         so a large provider does not need scrolling to find one kind of model. Decision
+         models are not the same call as text models: they emit a probability distribution
+         rather than prose, and mixing the two is the easiest way to configure the wrong one. -->
     <div class="role-bar">
       <button
         v-for="opt in roleFilterOptions"
@@ -41,9 +47,10 @@
       <span class="role-bar-hint">{{ roleBarHint }}</span>
     </div>
 
-    <!-- 供应商卡片列表：一个供应商一张卡，卡头是供应商，卡内紧跟它自己的模型（每个一行）。
-         旧版是「左侧供应商导航 + 右侧详情表」，弹窗 900px 宽时模型表被压到操作列下重叠（实测截图），
-         改成一列卡片后供应商与其模型天然贴在一起，也不再需要"先点左边再找右边"。 -->
+    <!-- One card per provider: the head is the provider and its own models follow
+         immediately, one per row. The old layout put provider navigation on the left and a
+         detail table on the right, and at a 900px dialog width the action column overlapped
+         the model table, so the two were replaced by a single column of cards. -->
     <div class="provider-list" v-loading="loading">
       <ModelProviderSection
         v-for="p in providers"
@@ -80,17 +87,19 @@
       />
 
       <div v-if="!providers.length && !loading" class="pv-empty">
-        <p class="emp-title">还没有供应商</p>
-        <p class="muted">供应商是配置单位：一个供应商填一次 Base URL 与 API Key，其下再挂文本 / 向量 / 决策模型。</p>
-        <el-button type="primary" @click="openProviderDialog()">添加第一个供应商</el-button>
+        <p class="emp-title">{{ t('settings.modelApi.empty.title') }}</p>
+        <p class="muted">{{ t('settings.modelApi.empty.desc') }}</p>
+        <el-button type="primary" @click="openProviderDialog()">
+          {{ t('settings.modelApi.empty.action') }}
+        </el-button>
       </div>
     </div>
 
-    <!-- 供应商新增/编辑。append-to-body：本组件内嵌在 GlobalSettingsDialog 的 overflow 正文里，
-         不逃出去会被裁掉下半截（历史事故）。 -->
+    <!-- Provider create and edit. append-to-body matters: this component is embedded in
+         the settings dialog body, which clips overflowing content. -->
     <el-dialog
       v-model="providerDialog.visible"
-      :title="providerDialog.form.id ? '编辑供应商' : '新增供应商'"
+      :title="providerDialog.form.id ? t('settings.modelApi.dialog.editTitle') : t('settings.modelApi.dialog.addTitle')"
       width="900px"
       align-center
       append-to-body
@@ -98,41 +107,55 @@
       :close-on-click-modal="false"
     >
       <el-form ref="providerFormRef" :model="providerDialog.form" :rules="providerRules" label-width="96px">
-        <el-form-item label="名称" prop="name">
-          <el-input v-model="providerDialog.form.name" placeholder="如：DeepSeek / 智谱 / 本地网关" maxlength="50" />
+        <el-form-item :label="t('settings.modelApi.dialog.name')" prop="name">
+          <el-input
+            v-model="providerDialog.form.name"
+            :placeholder="t('settings.modelApi.dialog.namePlaceholder')"
+            maxlength="50"
+          />
         </el-form-item>
-        <el-form-item label="Base URL" prop="baseUrl">
+        <el-form-item :label="t('settings.modelApi.dialog.baseUrl')" prop="baseUrl">
           <el-input
             v-model="providerDialog.form.baseUrl"
-            placeholder="OpenAI 兼容地址，如 https://api.deepseek.com/v1"
+            :placeholder="t('settings.modelApi.dialog.baseUrlPlaceholder')"
             maxlength="255"
           />
-          <div class="form-hint muted">同一供应商下的所有模型共用这个地址与 Key；末尾会自动去掉多余斜杠。</div>
+          <div class="form-hint muted">{{ t('settings.modelApi.dialog.baseUrlHint') }}</div>
         </el-form-item>
-        <el-form-item label="API Key" prop="apiKey">
+        <el-form-item :label="t('settings.modelApi.dialog.apiKey')" prop="apiKey">
           <el-input
             v-model="providerDialog.form.apiKey"
             type="password"
             show-password
-            :placeholder="providerDialog.form.id ? '留空表示保持原 Key 不变' : '填写该供应商的 API Key'"
+            :placeholder="
+              providerDialog.form.id
+                ? t('settings.modelApi.dialog.keyKeepPlaceholder')
+                : t('settings.modelApi.dialog.keyPlaceholder')
+            "
             maxlength="512"
           />
         </el-form-item>
-        <el-form-item label="流式支持">
+        <el-form-item :label="t('settings.modelApi.dialog.stream')">
           <el-switch v-model="providerDialog.form.supportsStream" />
-          <span class="form-hint muted">该供应商是否支持 SSE 流式输出（对话页使用）</span>
+          <span class="form-hint muted">{{ t('settings.modelApi.dialog.streamHint') }}</span>
         </el-form-item>
-        <el-form-item label="备注">
-          <el-input v-model="providerDialog.form.remark" placeholder="用途 / 计费说明（选填）" maxlength="255" />
+        <el-form-item :label="t('settings.modelApi.dialog.remark')">
+          <el-input
+            v-model="providerDialog.form.remark"
+            :placeholder="t('settings.modelApi.dialog.remarkPlaceholder')"
+            maxlength="255"
+          />
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="providerDialog.visible = false">取消</el-button>
-        <el-button type="primary" :loading="providerDialog.saving" @click="handleSaveProvider">保存</el-button>
+        <el-button @click="providerDialog.visible = false">{{ t('common.action.cancel') }}</el-button>
+        <el-button type="primary" :loading="providerDialog.saving" @click="handleSaveProvider">
+          {{ t('common.action.save') }}
+        </el-button>
       </template>
     </el-dialog>
 
-    <!-- 模型新增/编辑（名称、类别、上下文容量、默认、启用、备注） -->
+    <!-- Model create and edit: name, role, context window, default, enabled and note -->
     <ModelEditDialog
       v-model:visible="modelDialog.visible"
       :form="modelDialog.form"
@@ -148,31 +171,38 @@
 
 <script setup>
 /**
- * 模型供应商设置页（供应商 → 多模型 → 类别）。
+ * Model provider settings page, organised as provider, then models, then role.
  *
- * <p>职责：用户级/项目级 AI 供应商的列表 / 新增 / 编辑 / 删除 / 设为默认 / 连通性测试，
- * 以及供应商下模型的增删改、类别分配（文本 / 向量 / 决策）、上下文容量标注、默认模型、启停、
- * 从接口拉取全部模型（拉完就地勾选导入，不再弹「添加模型」窗）。</p>
+ * Covers listing, creating, editing, deleting and defaulting user level and project level
+ * AI providers, connectivity tests, and per provider model management: add, update,
+ * delete, role assignment across text, embedding and decision, context window metadata,
+ * default model, enable and disable, and importing every model the endpoint advertises
+ * into an in place selection list instead of a second dialog.
  *
- * <p>归属：projectId 传入=项目级（随 .holzyn 包导入导出），不传=用户级默认；项目空间合并展示
- * 项目级 + 用户级（来源用 _scope 标记，用户级默认仍由全局设置管理）。运行时规则「项目级优先、用户级回退」。</p>
+ * Scope: passing projectId selects project level, which travels inside the project
+ * package, while omitting it selects the user level default. A project space shows both
+ * and marks the source with `_scope`; the user level default still belongs to global
+ * settings. At runtime project level wins and user level is the fallback.
  *
- * <p><b>布局（2026-10 重构）</b>：一列供应商卡片，卡头是供应商（名称 / 默认·用户级标记 / 主机 ·
- * Key 尾 4 位 · 模型数 / 测试·编辑·更多），卡内紧跟它自己的模型行（模型 · 类别 · 上下文 · 启用 · ⋯），
- * 模型行右侧只留一个「⋯」菜单。旧版左右分栏 + 表格 fixed-right 操作列，在 900px 设置弹窗里
- * 操作列会压到类别/备注上（用户实测反馈"模型信息和操作重合"），故废掉表格与分栏。</p>
+ * Layout: a single column of provider cards. The head shows the provider with its default
+ * and user level markers, host, masked key and model count plus test, edit and more, and
+ * its models follow immediately with role, context, enabled and a single overflow menu.
+ * The old split view with a fixed right action column overlapped model details at a 900px
+ * dialog width, so both the table and the split were dropped.
  *
- * <p><b>上下文容量</b>只是元数据（见 ProviderModelVO#contextWindow）：不参与运行时裁剪，
- * 因为 OpenAI 兼容的 {@code GET /models} 不返回该字段，只能人工填。</p>
+ * The context window is metadata only and never trims runtime context, because the OpenAI
+ * compatible `GET /models` endpoint does not report it, so it can only be filled by hand.
  *
- * <p><b>文件拆分（2026-11）</b>：纯提取，无行为改动——取数与动作在 composables/useModelApiSettings.js
- * 与 useModelEditDialog.js，供应商卡片在 components/ModelProviderSection.vue，模型表在
- * components/ModelTable.vue，模型弹窗在 components/ModelEditDialog.vue；本文件只留页面装配、
- * 类别过滤条与供应商新增/编辑弹窗（它建完供应商要接着打开模型弹窗，属于页面级编排）。</p>
+ * Data and actions live in useModelApiSettings and useModelEditDialog, the provider card
+ * in ModelProviderSection, the model rows in ModelTable and the model dialog in
+ * ModelEditDialog. This file keeps page assembly, the role filter bar and the provider
+ * dialog, which is page level orchestration because it opens the model dialog right after
+ * creating a provider.
  */
 import { ref, reactive, computed } from 'vue'
 import { ElMessage } from 'element-plus'
 import { createModelApi, updateModelApi } from '@/shared/api'
+import { t } from '@/i18n'
 import PageHeader from '@/shared/layout/PageHeader.vue'
 import ModelProviderSection from '../components/ModelProviderSection.vue'
 import ModelEditDialog from '../components/ModelEditDialog.vue'
@@ -186,11 +216,11 @@ const props = defineProps({
 })
 
 /**
- * 列表重载后通知外层（changed）。
+ * Notify the host after every list reload.
  *
- * <p>为什么需要：首启引导把本组件整页内嵌进「连接模型」步，外层要据此刷新
- * 「已配置 N 个供应商」与「AI 补充生成」的可用状态；不加这个事件，用户刚设好供应商
- * 外层还显示「未配置」，会以为没保存成功。</p>
+ * The first-run wizard embeds this whole page in its model connection stage and uses the
+ * event to refresh its configured provider count and the availability of the AI fill-in.
+ * Without it the wizard keeps showing "not configured" right after a successful save.
  */
 const emit = defineEmits(['changed'])
 
@@ -233,20 +263,18 @@ const {
 const { modelDialog, dialogFetching, selectableDialogModels, openModelDialog, handleFetchInDialog, handleSaveModel } =
   useModelEditDialog({ rowProjectId, onSaved: loadList })
 
-/** 页面描述（嵌入弹窗时不展示） */
+/** Page description, hidden when embedded in a dialog */
 const pageDesc = computed(() =>
-  projectMode.value
-    ? '供应商是配置单位：一个供应商填一次 Base URL 与 Key，其下可添加多个模型并分配类别。本项目空间合并展示「项目级」（优先）与「用户级」（回退，来源已标记）；API Key 加密存储，仅显示末 4 位。'
-    : '供应商是配置单位：一个供应商填一次 Base URL 与 Key，其下可添加文本 / 向量 / 决策模型并标注上下文容量。API Key 加密存储，仅显示末 4 位。'
+  projectMode.value ? t('settings.modelApi.descProject') : t('settings.modelApi.descUser')
 )
 
-/** 模型「⋯」菜单命令：编辑要开弹窗，其余（测试 / 设默认 / 删除）交给 composable */
+/** Model overflow menu: edit opens the dialog, the rest is handled by the composable */
 function onModelCommand(cmd, p, m) {
   if (cmd === 'edit') openModelDialog(m, p)
   else handleModelCommand(cmd, p, m)
 }
 
-// ==================== 供应商弹窗 ====================
+// Provider dialog
 const providerFormRef = ref(null)
 const providerDialog = reactive({
   visible: false,
@@ -255,12 +283,12 @@ const providerDialog = reactive({
 })
 let providerScope = props.projectId ?? null
 
-const providerRules = {
-  name: [{ required: true, message: '请输入供应商名称', trigger: 'blur' }],
-  baseUrl: [{ required: true, message: '请输入 Base URL', trigger: 'blur' }]
-}
+const providerRules = computed(() => ({
+  name: [{ required: true, message: t('settings.modelApi.dialog.nameRequired'), trigger: 'blur' }],
+  baseUrl: [{ required: true, message: t('settings.modelApi.dialog.baseUrlRequired'), trigger: 'blur' }]
+}))
 
-/** 打开新增（无参）或编辑（传供应商）弹窗 */
+/** Open the dialog for a new provider, or for the one passed in */
 function openProviderDialog(row) {
   Object.assign(
     providerDialog.form,
@@ -279,11 +307,11 @@ function openProviderDialog(row) {
   providerDialog.visible = true
 }
 
-/** 保存供应商（Key 留空=保持原值） */
+/** Save a provider; an empty key keeps the stored one */
 async function handleSaveProvider() {
   await providerFormRef.value.validate()
   if (!providerDialog.form.id && !providerDialog.form.apiKey.trim()) {
-    ElMessage.warning('请填写 API Key')
+    ElMessage.warning(t('settings.modelApi.dialog.keyRequired'))
     return
   }
   providerDialog.saving = true
@@ -297,13 +325,13 @@ async function handleSaveProvider() {
     }
     if (providerDialog.form.id) {
       await updateModelApi(providerDialog.form.id, payload, providerScope)
-      ElMessage.success('保存成功')
+      ElMessage.success(t('settings.modelApi.message.saved'))
       providerDialog.visible = false
       await loadList()
       return
     }
     const created = await createModelApi(payload, providerScope)
-    ElMessage.success('供应商已创建，接着添加模型')
+    ElMessage.success(t('settings.modelApi.message.providerCreated'))
     providerDialog.visible = false
     await loadList()
     const fresh =
@@ -311,7 +339,7 @@ async function handleSaveProvider() {
       list.value.find((x) => x.id === created?.id)
     if (fresh) openModelDialog(null, fresh)
   } catch (e) {
-    ElMessage.error(e.message || '保存失败')
+    ElMessage.error(e.message || t('settings.modelApi.message.saveFailed'))
   } finally {
     providerDialog.saving = false
   }
@@ -319,11 +347,11 @@ async function handleSaveProvider() {
 </script>
 
 <style scoped>
-.model-api-view {
-  width: 100%;
-  max-width: var(--page-w-content, 1200px);
-  margin: 0 auto;
-}
+  .model-api-view {
+    width: 100%;
+    max-width: var(--content-max-w, 1440px);
+    margin: 0 auto;
+  }
 .model-api-view.embedded,
 .model-api-view.compact {
   max-width: none;
@@ -341,7 +369,7 @@ async function handleSaveProvider() {
   justify-content: flex-end;
 }
 
-/* ===== 供应商卡片 ===== */
+/* Provider cards */
 .provider-list {
   display: flex;
   flex-direction: column;
@@ -350,7 +378,7 @@ async function handleSaveProvider() {
   min-height: 120px;
 }
 
-/* ===== 空态 ===== */
+/* Empty state */
 .pv-empty {
   display: flex;
   flex-direction: column;
@@ -359,7 +387,7 @@ async function handleSaveProvider() {
   padding: 40px 16px;
   background: var(--bg-layer-1);
   border: 1px solid var(--border-l1);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-md);
 }
 .emp-title {
   margin: 0;
@@ -367,7 +395,7 @@ async function handleSaveProvider() {
   color: var(--text-primary);
 }
 
-/* ===== 三类模型过滤条 ===== */
+/* Role filter bar */
 .role-bar {
   display: flex;
   align-items: center;
@@ -380,16 +408,16 @@ async function handleSaveProvider() {
   align-items: center;
   gap: 6px;
   padding: 4px 10px;
-  font-size: var(--density-font-sm, 0.82rem);
+  font-size: var(--fs-body);
   color: var(--text-secondary);
   background: var(--bg-layer-1);
   border: 1px solid var(--border-l1);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   cursor: pointer;
   transition:
-    border-color 0.15s ease,
-    color 0.15s ease,
-    background 0.15s ease;
+    border-color var(--duration-hover) var(--ease-standard),
+    color var(--duration-hover) var(--ease-standard),
+    background var(--duration-hover) var(--ease-standard);
 }
 .role-chip:hover {
   border-color: var(--border-l2, var(--border-l1));
@@ -409,20 +437,21 @@ async function handleSaveProvider() {
 .role-chip.is-active .role-chip-count {
   color: var(--brand-primary, var(--text-primary));
 }
-/* 过滤条右侧的说明：贴在壁纸背景上时纯文字几乎看不见，给它一个浅底胶囊 */
+/* Hint beside the filter bar: plain text is unreadable over the wallpaper, so it gets a
+   light capsule background */
 .role-bar-hint {
   margin-left: auto;
   padding: 3px 10px;
   color: var(--text-secondary);
   background: var(--bg-layer-1);
   border: 1px dashed var(--border-l1);
-  border-radius: 999px;
-  font-size: var(--density-font-sm, 0.82rem);
+  border-radius: var(--radius-pill);
+  font-size: var(--fs-body);
 }
 
-/* ===== 弹窗内小件（供应商弹窗用；模型弹窗的同名样式跟着组件走） ===== */
-/* 表单说明必须独占一行：.el-form-item__content 是 flex 容器，行内 hint 会挤在控件右侧，
-   实测「决策模型」radio 与类别说明、上下文输入与其说明会重叠成一条。 */
+/* Dialog internals for the provider dialog; the model dialog carries its own copies */
+/* A hint must take a full line: .el-form-item__content is a flex container, so an inline
+   hint squeezes beside the control and overlaps the label or the neighbouring field. */
 .form-hint {
   flex: 1 0 100%;
   width: 100%;
@@ -431,6 +460,6 @@ async function handleSaveProvider() {
 }
 .muted {
   color: var(--text-placeholder);
-  font-size: var(--density-font-sm, 0.82rem);
+  font-size: var(--fs-body);
 }
 </style>

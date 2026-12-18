@@ -18,11 +18,11 @@
 
 package com.holzyn.actor.domain.conversation.service;
 
-import com.holzyn.actor.shared.dto.CharacterProfileView;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
 import com.holzyn.actor.shared.error.BizException;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
 import com.holzyn.actor.shared.port.IdentityPort;
-import com.holzyn.actor.shared.port.ProjectPort;
+import com.holzyn.actor.shared.port.project.ProjectPort;
 import com.holzyn.actor.shared.util.NpcRefs;
 import com.holzyn.actor.domain.conversation.dto.ConversationDTO;
 import com.holzyn.actor.domain.dialogue.entity.ActorConversation;
@@ -63,9 +63,11 @@ public class ConversationService {
     /** 当前身份（P16 身份契约） */
     private final IdentityPort identityPort;
 
-    /** 位置归一（字段注入保持构造器不变；null=归一关闭，对话不落 location_id） */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.holzyn.actor.shared.port.LocationQueryPort locationNormalizationService;
+    /**
+     * 位置归一（）。
+     */
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.holzyn.actor.shared.port.world.LocationQueryPort locationNormalizationService;
 
     /**
      * 位置归一落地点 ID（；归一服务缺失/未命中返回 null，自由文本兜底）。
@@ -77,7 +79,7 @@ public class ConversationService {
      * @return 地点表 ID 或 null
      */
     private Long normalizeLocationId(Long projectId, String location) {
-        if (locationNormalizationService == null || projectId == null || location == null || location.isBlank()) {
+        if (projectId == null || location == null || location.isBlank()) {
             return null;
         }
         try {
@@ -89,7 +91,7 @@ public class ConversationService {
     }
 
     /**
-     * 创建会话（单聊/群聊，B5 成员类型化：支持普通型 NPC 以 npc:{id} 进会话）。
+ * 创建会话（单聊/群聊， 成员类型化：支持普通型 NPC 以 npc:{id} 进会话）。
      *
      * @param projectId 项目 ID
      *
@@ -263,7 +265,7 @@ public class ConversationService {
     }
 
     /**
-     * 将会话实体组装为 VO（含成员详情列表，B5 成员类型化）。
+ * 将会话实体组装为 VO（含成员详情列表， 成员类型化）。
      *
      * @param c 会话实体
      *

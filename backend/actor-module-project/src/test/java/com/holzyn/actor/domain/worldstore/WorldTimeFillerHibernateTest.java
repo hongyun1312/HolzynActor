@@ -50,7 +50,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 标准列填充在<b>真实 Hibernate flush 流程</b>下的验收（R5-A3）。
+ * 标准列填充在<b>真实 Hibernate flush 流程</b>下的验收。
  *
  * <p>为什么必须起 SessionFactory：{@link WorldTimeFiller} 继承
  * {@code DefaultFlushEntityEventListener}，它能生效的前提是「注册后确实接管了

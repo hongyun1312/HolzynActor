@@ -1,15 +1,15 @@
 package com.holzyn.actor.domain.knowledge.service;
 
-import com.holzyn.actor.shared.dto.AiProviderConfig;
-import com.holzyn.actor.shared.port.KnowledgeVectorPort;
+import com.holzyn.actor.shared.dto.ai.AiProviderConfig;
+import com.holzyn.actor.shared.port.memory.KnowledgeVectorPort;
 import com.holzyn.actor.shared.port.IdentityPort;
 import com.holzyn.actor.domain.npc.profile.entity.ActorCharacter;
 import com.holzyn.actor.domain.npc.profile.repository.ActorCharacterRepository;
 import com.holzyn.actor.domain.knowledge.entity.ActorKnowledgeDoc;
 import com.holzyn.actor.domain.knowledge.repository.ActorKnowledgeDocRepository;
 import com.holzyn.actor.domain.knowledge.vo.KnowledgeDocVO;
-import com.holzyn.actor.shared.port.ProjectPort;
-import com.holzyn.actor.shared.port.AiProviderPort;
+import com.holzyn.actor.shared.port.project.ProjectPort;
+import com.holzyn.actor.shared.port.platform.AiProviderPort;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -26,17 +26,20 @@ import static org.mockito.Mockito.when;
 import com.holzyn.actor.domain.knowledge.service.KnowledgeService;
 
 /**
- * KnowledgeService 知识页四态 VO 单元测试（AI 接入层重构 M4，2026-09-06，用户决策：判定改走向量库 + 改 VO/前端展示结构）。
- * <p>职责：验证 toVO 四态判定——①内容为空 → EMPTY；②未配置 embedding 供应商 → NOT_CONFIGURED；
- * ③向量库含该 docId chunk → VECTORIZED（chunkCount&gt;0，embeddingModel 展示）；
- * ④供应商已配置但向量库无该文档 → FAILED（向量化失败/未入库）。
- * 四态均以 {@link VectorStoreService#docChunkCount} 为判定源（不再读旧 embedding 列）。</p>
+ * Unit tests of the four-state VO of a knowledge page in KnowledgeService, from of the AI access layer refactor, where
+ * the state is judged against the vector store and the VO and front-end presentation structure were changed.
+ *
+ * They verify the four states decided by toVO. EMPTY when the content is empty. NOT_CONFIGURED when no embedding provider
+ * is configured. VECTORIZED when the vector store holds a chunk for the document, with chunkCount above 0 and the
+ * embedding model shown. FAILED when a provider is configured but the vector store holds nothing for the document, which
+ * means vectorisation failed or never landed. All four take their evidence from VectorStoreService.docChunkCount rather
+ * than the old embedding column.
  */
 class KnowledgeServiceStoreStateTest {
 
     private final ActorKnowledgeDocRepository docRepository = mock(ActorKnowledgeDocRepository.class);
-    private final com.holzyn.actor.shared.port.ProjectPort projectPort =
-            mock(com.holzyn.actor.shared.port.ProjectPort.class);
+    private final com.holzyn.actor.shared.port.project.ProjectPort projectPort =
+            mock(com.holzyn.actor.shared.port.project.ProjectPort.class);
     private final ActorCharacterRepository characterRepository = mock(ActorCharacterRepository.class);
     private final IdentityPort currentUserProvider = mock(IdentityPort.class);
     private final KnowledgeRetrievalService retrievalService = mock(KnowledgeRetrievalService.class);
@@ -44,8 +47,8 @@ class KnowledgeServiceStoreStateTest {
     private final WorldKnowledgeSyncService worldKnowledgeSyncService = mock(WorldKnowledgeSyncService.class);
     private final CharacterKnowledgeCardSyncService characterKnowledgeCardSyncService =
             mock(CharacterKnowledgeCardSyncService.class);
-    private final com.holzyn.actor.shared.port.KnowledgeVectorPort vectorStoreService =
-            mock(com.holzyn.actor.shared.port.KnowledgeVectorPort.class);
+    private final com.holzyn.actor.shared.port.memory.KnowledgeVectorPort vectorStoreService =
+            mock(com.holzyn.actor.shared.port.memory.KnowledgeVectorPort.class);
     private final AiProviderPort modelApiService = mock(AiProviderPort.class);
 
     private KnowledgeService newService() {
@@ -55,10 +58,10 @@ class KnowledgeServiceStoreStateTest {
                 characterKnowledgeCardSyncService, vectorStoreService, modelApiService);
     }
 
-    /** 基础 mock：当前用户 + 项目归属 + embedding 模型名（项目级优先/用户级回退） */
+    /** Base mocks: the current user, the project ownership and the embedding model name, preferring the project level and falling back to the user level. */
     private void baseMocks(boolean providerConfigured) {
         when(currentUserProvider.currentUserId()).thenReturn(1L);
-        //：项目归属经 P17 判定（existsForUser），不再注入项目仓储
+        // project ownership is decided through P17 existsForUser, so the project repository is no longer injected
         when(projectPort.existsForUser(2L, 1L)).thenReturn(true);
         if (providerConfigured) {
             when(modelApiService.embeddingProvider(1L, 2L))
@@ -68,7 +71,7 @@ class KnowledgeServiceStoreStateTest {
         }
     }
 
-    /** 构造文档实体 */
+    /** Builds a document entity. */
     private static ActorKnowledgeDoc doc(long id, String title, String content) {
         ActorKnowledgeDoc d = new ActorKnowledgeDoc();
         d.setId(id);
@@ -80,7 +83,7 @@ class KnowledgeServiceStoreStateTest {
     }
 
     /**
-     * ① 内容为空 → EMPTY（无内容可分块向量化）。
+     * 1. Empty content gives EMPTY, since there is nothing to chunk or vectorise.
      */
     @Test
     void emptyContentYieldsEmptyState() {
@@ -95,7 +98,8 @@ class KnowledgeServiceStoreStateTest {
     }
 
     /**
-     * ② 未配置 embedding 供应商 → NOT_CONFIGURED（前端顶部降级提示），不触发向量库查询。
+     * 2. With no embedding provider configured the state is NOT_CONFIGURED, which the front end shows as a degradation
+     * notice, and the vector store is never queried.
      */
     @Test
     void noProviderYieldsNotConfigured() {
@@ -110,7 +114,8 @@ class KnowledgeServiceStoreStateTest {
     }
 
     /**
-     * ③ 向量库含该 docId chunk → VECTORIZED（chunkCount 取向量库计数，embeddingModel 展示）。
+     * 3. When the vector store holds a chunk for the document the state is VECTORIZED, with chunkCount taken from the
+     * vector store count and the embedding model shown.
      */
     @Test
     void storeHasDocYieldsVectorized() {
@@ -127,7 +132,8 @@ class KnowledgeServiceStoreStateTest {
     }
 
     /**
-     * ④ 供应商已配置但向量库无该文档 → FAILED（向量化失败/未入库）。
+     * 4. With a provider configured but nothing in the vector store for the document the state is FAILED, meaning
+     * vectorisation failed or never landed.
      */
     @Test
     void providerConfiguredButStoreMissingYieldsFailed() {
@@ -144,7 +150,7 @@ class KnowledgeServiceStoreStateTest {
     }
 
     /**
-     * 角色级文档：characterName 正常解析（不影响四态判定）。
+     * A character-level document resolves characterName normally, which does not affect the four-state decision.
      */
     @Test
     void characterDocResolvesName() {

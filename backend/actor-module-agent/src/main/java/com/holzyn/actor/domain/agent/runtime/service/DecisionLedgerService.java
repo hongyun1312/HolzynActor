@@ -20,16 +20,17 @@ package com.holzyn.actor.domain.agent.runtime.service;
 
 import com.holzyn.actor.shared.util.NpcRefs;
 import com.holzyn.actor.domain.agent.runtime.entity.ActorDecisionLog;
-import com.holzyn.actor.shared.dto.CharacterProfileView;
-import com.holzyn.actor.shared.dto.WorldEngineTickStatView;
-import com.holzyn.actor.shared.port.WorldChroniclePort;
-import com.holzyn.actor.shared.port.WorldEngineTickStatPort;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
+import com.holzyn.actor.shared.dto.world.WorldEngineTickStatView;
+import com.holzyn.actor.shared.port.world.WorldChroniclePort;
+import com.holzyn.actor.shared.port.world.WorldEngineTickStatPort;
 import com.holzyn.actor.shared.util.WorldTimeText;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -80,6 +81,12 @@ public class DecisionLedgerService {
 
     /** 行动文本摘要上限（列宽） */
     private static final int ACTION_TEXT_MAX = 255;
+
+    /** How many recent windows are re-derived; a window older than this keeps what it was told. */
+    private static final int WINDOW_REFRESH_TICKS = 120;
+
+    /** Wall clock horizon for re-deriving a window; the measured lag is under ten minutes. */
+    private static final long WINDOW_REFRESH_MINUTES = 20L;
 
     /**
      * 回填「决策落点解析留痕」（V1.1.3-beta.1 三方对账 · F9）。
@@ -233,7 +240,7 @@ public class DecisionLedgerService {
         record(projectId, ch.characterId(), NpcRefs.of(ch.characterId()), gameSecond,
                 DecisionSource.DECISION_MISSING, "决策缺失（" + reasonText + "）", "engine_tick");
         try {
-            chroniclePort.append(new com.holzyn.actor.shared.dto.WorldChronicleCommand(
+            chroniclePort.append(new com.holzyn.actor.shared.dto.world.WorldChronicleCommand(
                     projectId,
                     Math.floorDiv(gameSecond, 86400L),
                     Math.floorDiv(gameSecond, 3600L),
@@ -252,19 +259,22 @@ public class DecisionLedgerService {
     }
 
     /**
-     * 持久化本轮推进的预算统计（P0-03 修法 2：预算/已用/降级决策数落库，防 endTick 后丢失）。
-     * <p>各来源决策数来自台账按 {@code [fromSecond, toSecond)} 窗口查询（本轮的决策行
-     * 都在该窗口内；异步在途行稍晚落库不计入本轮统计，台账本身完整）。</p>
+     * Persists the budget statistics of the tick that just closed (P0-03 measure 2).
      *
-     * @param projectId 项目 ID
+     * <p>The decision counters are counted from {@code [fromSecond, toSecond)} and are usually
+     * zero here: the hourly fan-out leaves decisions waiting on the model after the engine has
+     * moved on. {@link #finalizeRecentWindows} re-derives the windows that are still receiving
+     * rows, so the counters fill in later; the budget numbers written here are final.</p>
      *
-     * @param fromSecond 本轮推进起始游戏秒（含）
+     * @param projectId project id
      *
-     * @param toSecond 本轮推进到的游戏秒（不含，作为窗口上界）
+     * @param fromSecond window lower bound, inclusive
      *
-     * @param budgetTotal 本 tick AI 预算总量
+     * @param toSecond game second the tick advanced to, exclusive window upper bound
      *
-     * @param budgetUsed 本 tick 实际 AI 预算消耗数
+     * @param budgetTotal AI budget of this tick
+     *
+     * @param budgetUsed AI budget this tick actually spent
      */
     @Transactional
     public void persistTickStat(Long projectId, Long fromSecond, Long toSecond,
@@ -283,6 +293,7 @@ public class DecisionLedgerService {
             log.warn("[决策台账] tick 预算统计持久化失败（隔离继续）: project={} : {}",
                     projectId, e.getMessage());
         }
+        finalizeRecentWindows(projectId);
     }
 
     /**
@@ -307,6 +318,132 @@ public class DecisionLedgerService {
             }
         }
         return out;
+    }
+
+    /**
+     * Re-derives the decision counters of the windows that are still receiving rows.
+     *
+     * <p>A window is not final when it closes. The hourly fan-out hands each decision to a
+     * dispatch pool and the engine keeps advancing once the barrier gives up, so a decision still
+     * waiting on the model writes its ledger row minutes after its tick was recorded. The count
+     * taken at close therefore reads zero however many decisions ran: on a real run the window
+     * ending at 41883205769 was recorded at 12:33 and its four decisions landed 12:38 to 12:40.</p>
+     *
+     * <p>The newest windows are re-counted on every tick until they age out of the horizon. Only
+     * the four decision counters are rewritten; the budget columns belong to the tick that closed
+     * the window. Cost is one grouped query plus one update per window that changed.</p>
+     *
+     * @param projectId project id
+     */
+    private void finalizeRecentWindows(Long projectId) {
+        List<WorldEngineTickStatView> windows;
+        try {
+            windows = tickStatPort.recent(projectId, WINDOW_REFRESH_TICKS);
+        } catch (Exception e) {
+            log.warn("[决策台账] tick 统计窗口回填失败（隔离继续）: project={} : {}",
+                    projectId, e.getMessage());
+            return;
+        }
+        if (windows == null || windows.size() < 2) {
+            return;
+        }
+        // Newest first. The oldest re-derivable window is the second to last: the lower bound of a
+        // window is the game second of the row after it.
+        LocalDateTime horizon = LocalDateTime.now().minusMinutes(WINDOW_REFRESH_MINUTES);
+        int last = -1;
+        for (int i = 0; i + 1 < windows.size(); i++) {
+            LocalDateTime createdAt = windows.get(i).createdAt();
+            if (createdAt != null && createdAt.isBefore(horizon)) {
+                break;
+            }
+            last = i;
+        }
+        if (last < 0) {
+            return;
+        }
+        int count = last + 1;
+        long fromSecond = windows.get(count).gameSecond();
+        long toSecond = windows.get(0).gameSecond();
+        if (fromSecond >= toSecond) {
+            return;
+        }
+        int[][] fresh;
+        try {
+            fresh = countsByWindow(projectId, windows, count, fromSecond, toSecond);
+        } catch (Exception e) {
+            log.warn("[决策台账] tick 统计窗口回填查询失败（隔离继续）: project={} : {}",
+                    projectId, e.getMessage());
+            return;
+        }
+        for (int j = 0; j < count; j++) {
+            WorldEngineTickStatView view = windows.get(count - 1 - j);
+            int[] counts = fresh[j];
+            if (sameCounts(view, counts)) {
+                continue;
+            }
+            try {
+                tickStatPort.record(projectId, view.gameSecond(), value(view.budgetTotal()),
+                        value(view.budgetUsed()), counts[3], counts[0], counts[1], counts[2]);
+            } catch (Exception e) {
+                log.warn("[决策台账] tick 统计窗口回填写入失败（隔离继续）: project={} : {}",
+                        projectId, e.getMessage());
+            }
+        }
+    }
+
+    /**
+     * Buckets the per-second ledger counts into the windows under re-derivation.
+     *
+     * <p>Window {@code j} of the result covers {@code [ends[j-1], ends[j])}, with the ends ascending
+     * as the index grows and {@code ends[0]} being the oldest window's lower bound.</p>
+     */
+    private int[][] countsByWindow(Long projectId, List<WorldEngineTickStatView> windows, int count,
+                                   long fromSecond, long toSecond) {
+        long[] ends = new long[count];
+        for (int j = 0; j < count; j++) {
+            ends[j] = windows.get(count - 1 - j).gameSecond();
+        }
+        int[][] out = new int[count][4];
+        for (ActorDecisionLogRepository.SecondSourceCount row
+                : decisionLogRepository.countBySecondAndSource(projectId, fromSecond, toSecond)) {
+            long gameSecond = row.getGameSecond() == null ? fromSecond : row.getGameSecond();
+            int window = windowOf(ends, gameSecond);
+            DecisionSource src = window < 0 ? null : DecisionSources.parse(row.getSource());
+            if (src == null) {
+                continue;
+            }
+            int cnt = row.getCnt() == null ? 0 : row.getCnt().intValue();
+            switch (src) {
+                case AI, AI_RETRY -> out[window][0] += cnt;
+                case FALLBACK_PROGRAMMATIC -> out[window][1] += cnt;
+                case DECISION_MISSING -> out[window][2] += cnt;
+                case BUDGET_EXHAUSTED -> out[window][3] += cnt;
+            }
+        }
+        return out;
+    }
+
+    /** Index of the window holding a game second: the first window end above it. */
+    private static int windowOf(long[] ends, long gameSecond) {
+        for (int j = 0; j < ends.length; j++) {
+            if (gameSecond < ends[j]) {
+                return j;
+            }
+        }
+        return -1;
+    }
+
+    /** Whether a stored window already carries these counters. */
+    private static boolean sameCounts(WorldEngineTickStatView view, int[] counts) {
+        return value(view.aiDecisions()) == counts[0]
+                && value(view.fallbackDecisions()) == counts[1]
+                && value(view.missingDecisions()) == counts[2]
+                && value(view.exhaustedDecisions()) == counts[3];
+    }
+
+    /** Null-safe read of a nullable counter column. */
+    private static int value(Integer v) {
+        return v == null ? 0 : v;
     }
 
     /**

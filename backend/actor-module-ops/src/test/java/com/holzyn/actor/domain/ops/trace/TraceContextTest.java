@@ -34,7 +34,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * {@link TraceContext} 单元测试（R4b-B3）。
+ * {@link TraceContext} 单元测试。
  *
  * <p>覆盖：未注册 sink 直通 / run 的载荷生命周期与恢复 / withTrace 继承与恢复 /
  * begin-end 嵌套配对 / recordStep 归一化 / 数据源累积与消费 / 降级标记 / 快照 / 清理。</p>

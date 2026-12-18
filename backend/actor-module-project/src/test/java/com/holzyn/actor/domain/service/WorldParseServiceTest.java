@@ -7,7 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * WorldParseService 纯逻辑单元测试（2026-08-19 新建项目解析重构）。
+ * WorldParseService 纯逻辑单元测试（新建项目解析重构）。
  * <p>职责：验证严格格式判定（标题命中 ≥5/7 类）、完整分段提取（嵌套子标题块）、
  * AI 分段输出解析（缺字段兜底）与程序化扩写兜底（≥1500 字）。</p>
  */
@@ -120,7 +120,7 @@ class WorldParseServiceTest {
         assertTrue(section.contains("敖烈是配角。"));
     }
 
-    /** 严格格式/提取对 Windows \r\n 换行免疫（2026-08-19 修复：标题行尾部 \r 不再导致判定与提取失败）。 */
+    /** 严格格式/提取对 Windows \r\n 换行免疫（修复：标题行尾部 \r 不再导致判定与提取失败）。 */
     @Test
     void strictFormatAndExtractionHandleCrLf() {
         String content = "# 地理设定\r\n山海交错之地。\r\n# 势力格局\r\n两大阵营对峙。\r\n"

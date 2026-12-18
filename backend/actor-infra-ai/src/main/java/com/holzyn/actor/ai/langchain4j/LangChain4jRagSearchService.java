@@ -18,14 +18,14 @@
 
 package com.holzyn.actor.ai.langchain4j;
 
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.KnowledgeHit;
-import com.holzyn.actor.shared.dto.AiProviderConfig;
-import com.holzyn.actor.shared.port.AiTraceHandle;
-import com.holzyn.actor.shared.port.AiTracePort;
-import com.holzyn.actor.shared.port.AiProviderPort;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.memory.KnowledgeHit;
+import com.holzyn.actor.shared.dto.ai.AiProviderConfig;
+import com.holzyn.actor.shared.port.ai.AiTraceHandle;
+import com.holzyn.actor.shared.port.ai.AiTracePort;
+import com.holzyn.actor.shared.port.platform.AiProviderPort;
 import com.holzyn.actor.shared.port.UsageMeter;
-import com.holzyn.actor.shared.dto.AiUsageRecord;
+import com.holzyn.actor.shared.dto.ai.AiUsageRecord;
 
 import dev.langchain4j.data.document.Metadata;
 import dev.langchain4j.data.embedding.Embedding;
@@ -81,7 +81,7 @@ public class LangChain4jRagSearchService implements RagSearchService {
     private final AiTracePort tracePort;
     private final UsageMeter usageMeter;
 
-    // ==================== 同文本向量复用（调用风暴抓修 2026-10-07） ====================
+    // ==================== 同文本向量复用（调用风暴抓修） ====================
     // 问题：群聊/感知并行决策时 3+ 个角色会以同一 query/话题词各自检索知识，每次都重新
     // embedding——实测 120 条 embedding 请求只有 ~15 条不同文本（"云来茶馆"×21、"后山"×18、
     // "掌柜"×9…全部是 3 的倍数）。向量化是「同文本→同向量」的幂等只读计算，重复调用纯属

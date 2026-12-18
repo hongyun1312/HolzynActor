@@ -71,7 +71,7 @@
 import { ref, onMounted } from 'vue'
 import { get } from '../api'
 // 统一身份引用（G1a：special:/crowd: 已废弃，一律 npc:{id}）
-import { npcRef } from '../utils/npcRef'
+import { npcRef } from '@shared/npcRef.js'
 
 const data = ref(null)
 const projects = ref([])

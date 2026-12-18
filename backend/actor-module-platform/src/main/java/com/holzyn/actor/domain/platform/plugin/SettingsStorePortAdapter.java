@@ -20,15 +20,15 @@ package com.holzyn.actor.domain.platform.plugin;
 
 import com.holzyn.actor.domain.settings.entity.ActorSetting;
 import com.holzyn.actor.domain.settings.repository.ActorSettingRepository;
-import com.holzyn.actor.shared.dto.SettingEntryView;
-import com.holzyn.actor.shared.port.SettingsStorePort;
+import com.holzyn.actor.shared.dto.platform.SettingEntryView;
+import com.holzyn.actor.shared.port.platform.SettingsStorePort;
 import org.springframework.beans.factory.ObjectProvider;
 
 import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 设置项读写端口的过渡实现（R7 随 platform 构件收口）。
+ * 设置项读写端口的过渡实现（随 platform 构件收口）。
  *
  * <p><b>为什么 {@code clearPrefix} 用「读全量再过滤」而不是派生查询</b>：{@code actor_setting}
  * 是小表（几十行），而 legacy 的「重置全部」本来就是 {@code findAll + deleteAll}。

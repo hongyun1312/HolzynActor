@@ -17,15 +17,14 @@
  */
 
 /**
- * 普通型人群页：列表 / 筛选 / 排序 / 分页 / 统计 / 环境摘要 / 增删改（features/crowd/composables）。
+ * Resident list, filters, sorting, paging, stats, environment summary and CRUD.
  *
- * <p>纯提取自 CrowdView.vue：请求参数、刷新顺序（列表→统计→环境）与提示文案逐字保留。</p>
- *
- * <p>弹窗的表单状态不在这里：编辑表单由 CrowdResidentDialog 自持，本 composable 只保留「打开哪一行」
- * （editDialog.resident / editingId）与保存态；保存动作接收子组件 emit 的已清洗 payload。</p>
+ * The edit form lives in CrowdResidentDialog; this composable only tracks which row is
+ * open and the saving state, and accepts the cleaned save payload.
  */
 import { ref, reactive, computed } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { t } from '@/i18n'
 import {
   fetchOrdinaryNpcs,
   createOrdinaryNpc,
@@ -38,12 +37,9 @@ import {
 } from '@/shared/api'
 import { unique } from '../crowdMeta'
 
-/**
- * @param {string|number} projectId 项目 ID
- * @returns 列表/筛选/分页/统计/环境的响应式状态与动作
- */
+/** Resident state and actions for one project. */
 export function useCrowdResidents(projectId) {
-  // ===== 列表 / 筛选 / 排序 / 分页 =====
+  // ===== List, filters, sorting and paging =====
   const list = ref([])
   const loading = ref(false)
   const total = ref(0)
@@ -63,17 +59,17 @@ export function useCrowdResidents(projectId) {
   })
   const sortState = reactive({ sortBy: '', sortDir: 'asc' })
 
-  // ===== 统计 / 环境 =====
+  // ===== Stats and environment =====
   const stats = ref({})
   const envSummary = ref('')
-  /** 世界观地点表（所在地候选的一半；另一半是既有居民的自由文本） */
+  /** World location names; existing resident locations supply the other half of the filter. */
   const worldLocationNames = ref([])
 
-  // ===== 编辑弹窗（只存打开哪一行；表单状态在 CrowdResidentDialog 内） =====
+  // ===== Edit dialog; form state lives in CrowdResidentDialog =====
   const editDialog = reactive({ visible: false, mode: 'create', resident: null, editingId: null })
   const editSaving = ref(false)
 
-  /** 归属分布 Top 5（剔除空归属：未填这一栏的居民不该占一个没有文字的空 chip）。 */
+  /** Top five affiliations, excluding blank values. */
   const topAffiliations = computed(() => {
     const by = stats.value.byAffiliation || {}
     return Object.entries(by)
@@ -82,12 +78,12 @@ export function useCrowdResidents(projectId) {
       .slice(0, 5)
   })
 
-  // ：所在地候选 = 世界观地点表优先 + 既有居民自由文本兜底（可自由输入；保存时后端归一到地点表）
+  // Location candidates: world locations first, then existing resident locations.
   const locationOptions = computed(() =>
     unique([...worldLocationNames.value, ...list.value.map((r) => r.location).filter(Boolean)])
   )
 
-  /** 加载世界观地点表作为所在地候选（失败静默，回退既有居民地点）。 */
+  /** Load world locations; failures fall back to existing resident locations. */
   async function loadWorldLocations() {
     try {
       const locs = await fetchWorldLocations(projectId)
@@ -97,9 +93,9 @@ export function useCrowdResidents(projectId) {
     }
   }
 
-  // ==================== 列表 ====================
+  // ==================== List ====================
 
-  /** 加载分页列表（带筛选 + 排序）。 */
+  /** Load one page with filters and sorting. */
   async function loadPage() {
     loading.value = true
     try {
@@ -117,13 +113,13 @@ export function useCrowdResidents(projectId) {
       page.value = res.page || 1
       selection.value = []
     } catch (e) {
-      ElMessage.error(e.message || '加载居民失败')
+      ElMessage.error(e.message || t('crowd.messages.residents.loadFailed'))
     } finally {
       loading.value = false
     }
   }
 
-  /** 加载统计（总数/主次分类字段分布/归属分布）。 */
+  /** Load stats. */
   async function loadStats() {
     try {
       stats.value = (await fetchOrdinaryNpcStats(projectId)) || {}
@@ -132,7 +128,7 @@ export function useCrowdResidents(projectId) {
     }
   }
 
-  /** 加载环境摘要。 */
+  /** Load the environment summary. */
   async function loadEnv() {
     try {
       const res = await fetchOrdinaryNpcEnvSummary(projectId)
@@ -142,21 +138,21 @@ export function useCrowdResidents(projectId) {
     }
   }
 
-  // ==================== 筛选 / 排序 ====================
+  // ==================== Filters and sorting ====================
 
-  /** 切换种族筛选：清空次级种族后查询。 */
+  /** Clear the subrace when the race filter changes, then query. */
   function onRaceFilterChange() {
     if (!filters.race) filters.subRace = ''
     search()
   }
 
-  /** 查询（回到第一页）。 */
+  /** Query from the first page. */
   function search() {
     page.value = 1
     loadPage()
   }
 
-  /** 重置筛选与排序。 */
+  /** Reset filters and sorting. */
   function resetFilter() {
     Object.assign(filters, {
       gender: '',
@@ -186,17 +182,17 @@ export function useCrowdResidents(projectId) {
     loadPage()
   }
 
-  /** 筛选栏回写：整份替换（子组件只读 props.filters，不就地改 props）。 */
+  /** Replace the whole filter object. */
   function updateFilters(next) {
     Object.assign(filters, next)
   }
 
-  /** 表格勾选变化（批量删除按钮的计数与目标行）。 */
+  /** Table selection changed. */
   function onSelectionChange(sel) {
     selection.value = sel
   }
 
-  /** 列排序（el-table sortable="custom"）：映射到后端 sortBy/sortDir 白名单。 */
+  /** Map column sorting to the backend sortBy/sortDir whitelist. */
   function onSortChange({ prop, order }) {
     if (!prop || !order) {
       sortState.sortBy = ''
@@ -208,9 +204,9 @@ export function useCrowdResidents(projectId) {
     search()
   }
 
-  // ==================== 增删改 ====================
+  // ==================== CRUD ====================
 
-  /** 打开新增居民对话框（当前页无入口，保留供后续工具栏使用）。 */
+  /** Open the create dialog. */
   function openCreate() {
     editDialog.mode = 'create'
     editDialog.resident = null
@@ -218,7 +214,7 @@ export function useCrowdResidents(projectId) {
     editDialog.visible = true
   }
 
-  /** 打开编辑居民对话框（回显含次级种族）。 */
+  /** Open the edit dialog for a row. */
   function openEdit(row) {
     editDialog.mode = 'edit'
     editDialog.resident = row
@@ -226,53 +222,59 @@ export function useCrowdResidents(projectId) {
     editDialog.visible = true
   }
 
-  /** 新增/编辑保存（payload 由 CrowdResidentDialog 按原口径清洗后传入）。 */
+  /** Save a create or edit payload from CrowdResidentDialog. */
   async function saveEdit(data) {
     editSaving.value = true
     try {
       if (editDialog.mode === 'create') {
         await createOrdinaryNpc(projectId, data)
-        ElMessage.success('居民已新增')
+        ElMessage.success(t('crowd.messages.residents.added'))
       } else {
         await updateOrdinaryNpc(editDialog.editingId, data)
-        ElMessage.success('居民已更新')
+        ElMessage.success(t('crowd.messages.residents.updated'))
       }
       editDialog.visible = false
       await loadPage()
       await loadStats()
       await loadEnv()
     } catch (e) {
-      ElMessage.error(e.message || '保存失败')
+      ElMessage.error(e.message || t('crowd.messages.residents.saveFailed'))
     } finally {
       editSaving.value = false
     }
   }
 
-  /** 删除单个居民。 */
+  /** Delete one resident. */
   async function doDelete(row) {
     try {
-      await ElMessageBox.confirm(`确认删除居民「${row.name}」？`, '删除确认', { type: 'warning' })
+      await ElMessageBox.confirm(
+        t('crowd.messages.residents.deleteConfirm', { name: row.name }),
+        t('crowd.messages.residents.deleteTitle'),
+        { type: 'warning' }
+      )
     } catch (_) {
       return
     }
     try {
       await deleteOrdinaryNpc(row.id)
-      ElMessage.success('已删除')
+      ElMessage.success(t('crowd.messages.residents.deleted'))
       await loadPage()
       await loadStats()
       await loadEnv()
     } catch (e) {
-      ElMessage.error(e.message || '删除失败')
+      ElMessage.error(e.message || t('crowd.messages.residents.deleteFailed'))
     }
   }
 
-  /** 批量删除。 */
+  /** Delete the selected residents. */
   async function doBatchDelete() {
-    const names = selection.value.map((r) => r.name).join('、')
+    const names = selection.value.map((r) => r.name).join(t('common.text.listSeparator'))
     try {
-      await ElMessageBox.confirm(`确认删除选中的 ${selection.value.length} 名居民（${names}）？`, '批量删除确认', {
-        type: 'warning'
-      })
+      await ElMessageBox.confirm(
+        t('crowd.messages.residents.batchDeleteConfirm', { count: selection.value.length, names }),
+        t('crowd.messages.residents.batchDeleteTitle'),
+        { type: 'warning' }
+      )
     } catch (_) {
       return
     }
@@ -281,12 +283,12 @@ export function useCrowdResidents(projectId) {
         projectId,
         selection.value.map((r) => r.id)
       )
-      ElMessage.success(`已删除 ${res.deleted || 0} 名居民`)
+      ElMessage.success(t('crowd.messages.residents.batchDeleted', { count: res.deleted || 0 }))
       await loadPage()
       await loadStats()
       await loadEnv()
     } catch (e) {
-      ElMessage.error(e.message || '批量删除失败')
+      ElMessage.error(e.message || t('crowd.messages.residents.batchDeleteFailed'))
     }
   }
 

@@ -24,13 +24,13 @@ import com.holzyn.actor.domain.growth.infant.InfantBehaviorService;
 import com.holzyn.actor.domain.growth.lod.BrainTierService;
 import com.holzyn.actor.domain.growth.romance.MarriageService;
 import com.holzyn.actor.domain.growth.stage.DevelopmentalStageService;
-import com.holzyn.actor.shared.port.GrowthLifecyclePort;
+import com.holzyn.actor.shared.port.growth.GrowthLifecyclePort;
 import org.springframework.beans.factory.ObjectProvider;
 
 import java.util.List;
 
 /**
- * 成长生命周期调度的过渡实现（R7 随 growth 构件收口）。
+ * 成长生命周期调度的过渡实现（随 growth 构件收口）。
  *
  * <p><b>为什么每个协作者都走 {@link ObjectProvider}</b>：这六件维护各自的开关、依赖与
  * AI 前置条件都不同，裁剪装配下经常只装其中两三件。让「缺一件就整个端口缺席」会把其余

@@ -18,12 +18,12 @@
 
 package com.holzyn.actor.domain.world.service;
 
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiChatResult;
-import com.holzyn.actor.shared.dto.AiUsageRecord;
-import com.holzyn.actor.shared.dto.CharacterProfileView;
-import com.holzyn.actor.shared.dto.PromptVars;
-import com.holzyn.actor.shared.dto.WorldFrameSnapshot;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
+import com.holzyn.actor.shared.dto.ai.AiUsageRecord;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
+import com.holzyn.actor.shared.dto.platform.PromptVars;
+import com.holzyn.actor.shared.dto.world.WorldFrameSnapshot;
 import com.holzyn.actor.shared.port.AiGateway;
 import com.holzyn.actor.shared.port.IdentityPort;
 import com.holzyn.actor.shared.port.PromptCatalog;
@@ -32,11 +32,13 @@ import com.holzyn.actor.shared.port.TraceContextPort;
 import com.holzyn.actor.shared.port.UsageMeter;
 import com.holzyn.actor.shared.error.BizException;
 import com.holzyn.actor.shared.util.JsonUtil;
+import com.holzyn.actor.shared.util.PromptPhrases;
 import com.holzyn.actor.shared.util.WorldEventCommands;
-import com.holzyn.actor.shared.port.WorldEventPublishPort;
-import com.holzyn.actor.shared.port.WorldEventListener;
-import com.holzyn.actor.shared.dto.WorldEventView;
-import com.holzyn.actor.shared.port.AiIntensityPort;
+import com.holzyn.actor.shared.port.world.WorldEventPublishPort;
+import com.holzyn.actor.shared.port.world.WorldEventListener;
+import com.holzyn.actor.shared.dto.world.WorldEventView;
+import com.holzyn.actor.shared.port.ai.AiIntensityPort;
+import com.holzyn.actor.shared.view.WorldMode;
 import com.holzyn.actor.domain.world.config.WorldFrameProperties;
 import com.holzyn.actor.domain.world.entity.ActorWorldFrame;
 import com.holzyn.actor.domain.world.entity.ActorInfoDiffusion;
@@ -116,6 +118,18 @@ public class WorldFrameService implements WorldEventListener {
      */
     public static final String HINT_NO_FRAME = "世界还没过完第一个游戏日——第一份世界帧会在第一个游戏日 00:00 自动生成";
 
+    /**
+     * Same hint in the world's own language.
+     *
+     * <p>"No frame yet" is a normal state, not an error, so the reason has to be readable by the
+     * player. The frontend shows this string verbatim and cannot translate it.</p>
+     */
+    static String hintNoFrame(com.holzyn.actor.shared.view.ContentLanguage language) {
+        return com.holzyn.actor.shared.i18n.LocalizedText.of(language, HINT_NO_FRAME,
+                "The first game day is not over yet - the first world frame is generated automatically"
+                        + " at 00:00 of the first game day");
+    }
+
     /** 机制天气轮换池（按游戏日轮换，保证多样性与可预测） */
     private static final String[] MECHANISM_WEATHER = {"晴", "多云", "小雨", "阴", "微风晴"};
 
@@ -126,6 +140,23 @@ public class WorldFrameService implements WorldEventListener {
             "第%d日：%s的集市出现一批来路不明的货物，商贩们压低声音议论着它们的来历。",
             "第%d日：%s附近河道水位略涨，渡口摆渡的船夫比平时谨慎了几分。",
             "第%d日：%s的告示栏贴出新的通告，往来行人驻足阅读，随后各自散去。"
+    };
+
+    /**
+     * English pool for {@link #MECHANISM_EVENT_TEMPLATES}, one entry per Chinese entry.
+     *
+     * <p>Rotated by the same game day, so a world that switches language keeps its day-to-theme
+     * mapping. The summary is persisted as the frame's macro event body and read by the user.</p>
+     */
+    private static final String[] MECHANISM_EVENT_TEMPLATES_EN = {
+            "Day %d: traffic at %s is as usual, the market opens on time, and now and then a trader"
+                    + " from far away brings a scrap of news.",
+            "Day %d: the clouds thicken over %s; the wind picks up after dark and early risers find"
+                    + " the roads a little slick.",
+            "Day %d: a batch of goods of unknown origin appears at the market of %s, and the traders"
+                    + " trade whispers about where it came from.",
+            "Day %d: the river near %s rises a little; the ferrymen are warier than usual.",
+            "Day %d: a fresh notice goes up on the board in %s; passers-by stop to read it and move on."
     };
 
     private final ActorWorldFrameRepository frameRepository;
@@ -142,8 +173,10 @@ public class WorldFrameService implements WorldEventListener {
     private final WorldFrameProperties props;
     private final ObjectMapper objectMapper;
 
-    /** 当前用户解析（本地单用户 id=1；null=回退 1L） */
-    @Autowired(required = false)
+    /**
+     * 当前用户解析（本地单用户 id=1）。
+     */
+    @Autowired
     private IdentityPort currentUserProvider;
 
     /** 世界时钟（当前游戏秒回退；null=未装配） */
@@ -151,22 +184,19 @@ public class WorldFrameService implements WorldEventListener {
     private WorldClockService worldClockService;
 
     /**
-     * 统一上下文注入器（V2.0 段位装配；字段注入保持构造器不变）。
-     * <p>批 6 收口（world_frame_daily 属「世界视角」）：AI 帧生成请求前置 段1A【世界观】+
-     * 段2D【当前世界动态】（`worldContextPrefix`，世界历时刻/季节/天气），帧贴合世界设定与
-     * 当下世界；null=未装配 → 原样渲染（fail-open 零阻断）。</p>
+     * 统一上下文注入器（V2.0 段位装配；字段注入保持构造器不变）。批 6 收口（world_frame_daily 属「世界视角」）：AI 帧生成请求前置 段1A【World setting】+ 段2D【World
+     * now】（`worldContextPrefix`，世界历时刻/季节/天气），帧贴合世界设定与 当下世界。
      */
-    @Autowired(required = false)
-    private com.holzyn.actor.shared.port.AgentContextPort agentContextPort;
+    @Autowired
+    private com.holzyn.actor.shared.port.agent.AgentContextPort agentContextPort;
 
     /**
-     * 环境刺激服务（实时行为决策系统 环境刺激：帧生成/紧急更新落库后挂钩 diff——
-     * 天气/环境变化对比前帧 → 特殊 NPC 即时决策 + 人群轻量 AI；@Lazy 破 Bean 环
-     * [环境刺激→实时决策→AgentRuntime→引擎→世界帧服务]，null=未装配跳过）
+     * 环境刺激服务（实时行为决策系统 环境刺激：帧生成/紧急更新落库后挂钩 diff—— 天气/环境变化对比前帧 → 特殊 NPC 即时决策 + 人群轻量 AI；@Lazy 破 Bean 环
+     * [环境刺激→实时决策→AgentRuntime→引擎→世界帧服务]）。
      */
     @org.springframework.context.annotation.Lazy
-    @Autowired(required = false)
-    private com.holzyn.actor.shared.port.EnvironmentStimulusPort environmentStimulusPort;
+    @Autowired
+    private com.holzyn.actor.shared.port.agent.EnvironmentStimulusPort environmentStimulusPort;
 
     /**
      * 季节服务（时间季节系统：帧季节上下文/机制帧季节天气气温/季节更替事件；
@@ -187,12 +217,25 @@ public class WorldFrameService implements WorldEventListener {
      * programmatic=零 AI 全机制帧 / light|full=标准（帧独立预算每日≤1 次由幂等天然约束）/
      * max=全 AI 必调；字段注入保持构造器不变）
      */
-    @Autowired(required = false)
+    @Autowired
     private AiIntensityPort aiIntensityPort;
 
     /** 季节系统总开关（默认 true；false=帧不加季节上下文/不发布季节更替事件） */
     @org.springframework.beans.factory.annotation.Value("${holzyn.actor.climate.enabled:true}")
     private boolean climateEnabled;
+
+    /**
+     * 世界模式（日常世界的帧不含宏观事件，且提示词里要带模式边界段）。
+     *
+     * <p>为什么用 setter 注入：ArchUnit R03 禁止 {@code @Autowired} 字段注入且冻结库只减不增；
+     * setter 不在判定面内，也不增构造点。未装配（纯单测）时按正常模式放行。</p>
+     */
+    private WorldModeService worldModeService;
+
+    @Autowired(required = false)
+    public void setWorldModeService(WorldModeService worldModeService) {
+        this.worldModeService = worldModeService;
+    }
 
     /**
      * 紧急更新限频表：projectId → 上次紧急更新所在游戏日（进程内存态；对齐 冷却先例，
@@ -267,12 +310,12 @@ public class WorldFrameService implements WorldEventListener {
         // 凭据为 null 表示不归本段收口（见 TraceContextPort#beginTraceIfAbsent）。
         String traceId = traceContextPort.beginTraceIfAbsent();
         try {
-            Long userId = currentUserProvider == null ? 1L : currentUserProvider.currentUserId();
+            Long userId = currentUserProvider.currentUserId();
             WorldFrameSnapshot frame = null;
             String source = "mechanism";
             // ① AI 主通道（开关开启时尝试；独立每日预算——每日 ≤1 次调用由幂等天然约束；
             // 微层接线：programmatic 档零 AI——直接机制帧）
-            if (props.isAiEnabled() && (aiIntensityPort == null || aiIntensityPort.allowsAi(projectId))) {
+            if (props.isAiEnabled() && (aiIntensityPort.allowsAi(projectId))) {
                 try {
                     WorldFrameSnapshot aiFrame = emergency == null
                             ? tryAiDailyFrame(userId, projectId, gameDay, gameSecond, previous)
@@ -308,6 +351,15 @@ public class WorldFrameService implements WorldEventListener {
             }
             // ④ 归一化 + 落库（帧 + 信息包实体化 + 旧帧 superseded/紧急就地更新 + 发布事件）
             WorldFrameSnapshot norm = WorldFrameValidator.normalize(frame, gameDay);
+            // 日常世界没有宏观事件这一层：AI 主通道、机制兜底、紧急合并三条来源都在这里收口，
+            // 落库的帧里不会留下一句"某某势力开战"（提示词里已带模式边界，这里是不让它漏出去）
+            WorldMode mode = modeOf(projectId);
+            if (mode == WorldMode.DAILY) {
+                // 宏观不只藏在 macro 表里：信息包/进行中事件/前日摘要都由模型自由生成，
+                // 曾经从这些文本里漏回「势力」「盐价要涨，囤多少粮合算」，再经感知进决策。
+                // 收口放在落库前，三个来源（AI 主通道、机制兜底、紧急合并）共用同一道闸。
+                norm = DailyNarrativeFilter.sanitize(norm);
+            }
             // 实时行为决策系统环境刺激：
             // 帧生成/紧急更新落库后对比前一帧 → 天气/环境变化 → 特殊 NPC 即时决策 + 人群轻量 AI。
             // ⚠️ 前一帧取<b>落库前解析快照</b>（紧急就地更新时前一帧实体与当前帧是同一持久化
@@ -316,7 +368,7 @@ public class WorldFrameService implements WorldEventListener {
             WorldFrameSnapshot previousSnapshot = previous == null
                     ? null : parseFrameJson(previous);
             ActorWorldFrame persisted = persistFrame(projectId, gameDay, gameSecond, norm, source, emergency != null);
-            if (environmentStimulusPort != null && environmentStimulusPort.available()) {
+            if (environmentStimulusPort.available()) {
                 try {
                     // 帧快照以 JSON 文本跨端口传递：两端都用自己的映射器读写同一个模型，
                     // 中间没有人再解释字段含义（见 EnvironmentStimulusPort 类注释）
@@ -449,7 +501,7 @@ public class WorldFrameService implements WorldEventListener {
     /**
      * 当前生效世界帧（无 active 帧 → 200 + {@code generated=false}，非 404）。
      *
-     * <p><b>契约（UI V2.0 §8.4，2026-10-15 改判）</b>：改前无 active 帧抛 404「当前无生效世界帧」，
+ * <p><b>契约（UI V2.0 §8.4， 改判）</b>：改前无 active 帧抛 404「当前无生效世界帧」，
      * 结果前端每次首访首页都在 DevTools 里报一条红色 4xx（实测 6 条/轮采集），且"世界里还没有
      * 世界帧"与"接口挂了"在前端无法区分。世界帧在首个游戏日 00:00 才诞生，**未生成是正常状态**，
      * 故改为恒 200 + {@code generated} 显式字段 + {@code hint} 说明原因。</p>
@@ -465,7 +517,7 @@ public class WorldFrameService implements WorldEventListener {
             WorldFrameVO pending = new WorldFrameVO();
             pending.setGenerated(false);
             pending.setProjectId(projectId);
-            pending.setHint(HINT_NO_FRAME);
+            pending.setHint(hintNoFrame(contentLanguageOf(projectId)));
             return pending;
         }
         return toVO(f, projectId);
@@ -560,22 +612,23 @@ public class WorldFrameService implements WorldEventListener {
         return mergeEmergencyFrame(current, ai, input, gameDay);
     }
 
-    /** 紧急更新输入 → 提示词段。 */
+    /** Render the emergency input as a prompt block. */
     private String buildEmergencyHint(EmergencyInput input) {
-        StringBuilder sb = new StringBuilder("紧急事件：");
+        StringBuilder sb = new StringBuilder("Emergency event: ");
         if (input.eventType() != null && !input.eventType().isBlank()) {
             sb.append(input.eventType());
         } else {
-            sb.append("重大事件");
+            sb.append("a major event");
         }
         if (input.location() != null && !input.location().isBlank()) {
-            sb.append("，发生地点：").append(input.location());
+            sb.append("; where: ").append(input.location());
         }
         if (input.summary() != null && !input.summary().isBlank()) {
-            sb.append("，事件摘要：").append(input.summary());
+            sb.append("; summary: ").append(input.summary());
         }
-        sb.append("。请只重生成与该事件相关的宏观事件与信息包（event_id 建议带 e 后缀以示紧急），"
-                + "天气与环境变化保持与当前一致（可省略）。");
+        sb.append(". Regenerate only the macro events and information packets tied to this event "
+                + "(an e suffix on event_id marks it as urgent); keep weather and environment unchanged "
+                + "or omit them.");
         return sb.toString();
     }
 
@@ -612,14 +665,13 @@ public class WorldFrameService implements WorldEventListener {
                 AiChatResult result = traceContextPort.traceAiCall(SCENE_FRAME, null, attempt, () -> {
                     String prompt = promptTemplateService.render(userId, projectId,
                             PromptCatalog.CODE_WORLD_FRAME_DAILY, PromptVars.fromMap(placeholders));
-                    // 批6 收口（每日世界帧属「世界视角」）：前置 段1A【世界观】+ 段2D 当前世界动态（零阻断）
-                    String prefix = agentContextPort == null ? ""
-                            : agentContextPort.worldContextPrefix(projectId, null);
+                    // 批6 收口（每日世界帧属「世界视角」）：前置 段1A【World setting】+ 段2D 当前世界动态（零阻断）
+                    String prefix = agentContextPort.worldContextPrefix(projectId, null);
                     String finalPrompt = prefix.isBlank() ? prompt : prefix + "\n\n" + prompt;
                     String sys = promptTemplateService.systemMessage(userId, projectId,
                             PromptCatalog.CODE_WORLD_FRAME_DAILY, null);
                     if (sys == null || sys.isBlank()) {
-                        sys = "你只输出严格的 JSON 对象，不输出任何其他文字。";
+                        sys = PromptPhrases.JSON_ONLY;
                     }
                     AiChatRequest req = new AiChatRequest(null, List.of(
                             new AiChatRequest.ChatMessage("system", sys),
@@ -653,9 +705,12 @@ public class WorldFrameService implements WorldEventListener {
      */
     private WorldFrameSnapshot mechanismDailyFrame(Long projectId, Long gameDay,
                                                           ActorWorldFrame previous) {
+        com.holzyn.actor.shared.view.ContentLanguage language = contentLanguageOf(projectId);
+        String[] templates = com.holzyn.actor.shared.i18n.LocalizedText.isEnglish(language)
+                ? MECHANISM_EVENT_TEMPLATES_EN : MECHANISM_EVENT_TEMPLATES;
         List<String> locations = locationNames(projectId);
         String location = pickLocation(locations, gameDay);
-        String template = MECHANISM_EVENT_TEMPLATES[Math.floorMod(gameDay, MECHANISM_EVENT_TEMPLATES.length)];
+        String template = templates[Math.floorMod(gameDay, templates.length)];
         String summary = String.format(template, gameDay + 1, location);
         // 时间季节系统：机制帧天气按季节倾向确定性选择（游戏日取模加权）+ 气温按季基准修正
         String season = SeasonService.seasonOf(gameDay * 86400L);
@@ -670,12 +725,18 @@ public class WorldFrameService implements WorldEventListener {
         Map<String, WorldFrameSnapshot.WeatherEntry> weather = new LinkedHashMap<>();
         weather.put(location, new WorldFrameSnapshot.WeatherEntry(condition, temperature, wind));
         List<WorldFrameSnapshot.MacroEvent> macroEvents = List.of(new WorldFrameSnapshot.MacroEvent(
-                "E-" + gameDay + "-001", "日常异动", location, 2, summary, gameDay, 3L,
-                List.of(location)));
+                "E-" + gameDay + "-001",
+                com.holzyn.actor.shared.i18n.LocalizedText.of(language, "日常异动", "Routine unrest"),
+                location, 2, summary, gameDay, 3L, List.of(location)));
         List<WorldFrameSnapshot.InfoPackage> packets = List.of(new WorldFrameSnapshot.InfoPackage(
                 "I-" + gameDay + "-001-1", location,
-                location + "传出日常异动，往来商旅偶有议论。", 0.6, List.of("商队"), 1.0,
-                gameDay + 3, List.of("距离越远，越可能夸大"), null));
+                com.holzyn.actor.shared.i18n.LocalizedText.format(language,
+                        "%s传出日常异动，往来商旅偶有议论。",
+                        "Word of routine unrest in %s; passing travellers have a remark or two to make.",
+                        location),
+                0.6, List.of("商队"), 1.0, gameDay + 3,
+                List.of(com.holzyn.actor.shared.i18n.LocalizedText.of(language,
+                        "距离越远，越可能夸大", "the further it travels, the more it grows")), null));
         return new WorldFrameSnapshot(gameDay, weather, macroEvents, packets, new ArrayList<>(),
                 previousDaySummaryText(previous), ongoingEventsList(previous));
     }
@@ -686,13 +747,19 @@ public class WorldFrameService implements WorldEventListener {
      */
     private WorldFrameSnapshot mechanismEmergencyFrame(Long projectId, Long gameDay,
                                                               ActorWorldFrame current, EmergencyInput input) {
+        com.holzyn.actor.shared.view.ContentLanguage language = contentLanguageOf(projectId);
         String location = input.location() != null && !input.location().isBlank()
                 ? input.location() : pickLocation(locationNames(projectId), gameDay);
         String type = input.eventType() != null && !input.eventType().isBlank()
-                ? input.eventType() : "重大事件";
+                ? input.eventType()
+                : com.holzyn.actor.shared.i18n.LocalizedText.of(language, "重大事件", "a major incident");
         String summary = input.summary() != null && !input.summary().isBlank()
                 ? input.summary()
-                : "第" + (gameDay + 1) + "日：" + location + "一带突发" + type + "，远近震动，消息正在传开。";
+                : com.holzyn.actor.shared.i18n.LocalizedText.format(language,
+                        "第%d日：%s一带突发%s，远近震动，消息正在传开。",
+                        "Day %d: %s is shaken by %s; the shock is felt far and near and the news"
+                                + " is spreading.",
+                        gameDay + 1, location, type);
         List<WorldFrameSnapshot.MacroEvent> macroEvents = List.of(new WorldFrameSnapshot.MacroEvent(
                 "E-" + gameDay + "-001e", type, location, 4, summary, gameDay, 5L,
                 List.of(location)));
@@ -844,16 +911,22 @@ public class WorldFrameService implements WorldEventListener {
     /** 宏观事件逐条发布 actor_event（kind=world_frame、source=engine、global、幂等键带 eventId）。 */
     private void publishFrameEvents(Long projectId, Long gameDay, WorldFrameSnapshot frame,
                                     Long gameSecond, String source) {
-        Long userId = currentUserProvider == null ? 1L : currentUserProvider.currentUserId();
+        Long userId = currentUserProvider.currentUserId();
         List<WorldFrameSnapshot.MacroEvent> events = frame.macroEvents();
+        com.holzyn.actor.shared.view.ContentLanguage language = contentLanguageOf(projectId);
+        boolean english = com.holzyn.actor.shared.i18n.LocalizedText.isEnglish(language);
         if (events == null || events.isEmpty()) {
             // 无宏观事件 → 帧摘要兜底 1 条（重要度 2=信息级）
             worldEventPublishPort.publish(userId, projectId, WorldEventCommands.builder()
                     .kind(KIND_WORLD_FRAME)
                     .source("engine")
                     .visibility("global")
-                    .title("世界帧·第" + (gameDay + 1) + "日")
-                    .content("第" + (gameDay + 1) + "日世界帧已生成（来源=" + source + "），今日无重大宏观事件。")
+                    .title(com.holzyn.actor.shared.i18n.LocalizedText.format(language,
+                            "世界帧·第%d日", "World frame - day %d", gameDay + 1))
+                    .content(com.holzyn.actor.shared.i18n.LocalizedText.format(language,
+                            "第%d日世界帧已生成（来源=%s），今日无重大宏观事件。",
+                            "World frame generated for day %d (source=%s); no major macro events today.",
+                            gameDay + 1, source))
                     .importance(2)
                     .gameHour(gameSecond == null ? null : gameSecond / 3600L)
                     .sourceKey("frame:" + projectId + ":" + gameDay + ":summary")
@@ -861,8 +934,12 @@ public class WorldFrameService implements WorldEventListener {
             return;
         }
         for (WorldFrameSnapshot.MacroEvent e : events) {
-            String title = (e.type() == null ? "世界帧事件" : e.type())
-                    + (e.location() == null || e.location().isBlank() ? "" : "·" + e.location());
+            String type = e.type() == null
+                    ? com.holzyn.actor.shared.i18n.LocalizedText.of(language, "世界帧事件", "World frame event")
+                    : e.type();
+            String title = e.location() == null || e.location().isBlank()
+                    ? type
+                    : type + (english ? " - " : "·") + e.location();
             String eventId = e.eventId() == null ? "E-" + gameDay + "-" + e.hashCode() : e.eventId();
             worldEventPublishPort.publish(userId, projectId, WorldEventCommands.builder()
                     .kind(KIND_WORLD_FRAME)
@@ -880,32 +957,96 @@ public class WorldFrameService implements WorldEventListener {
 
     // ==================== 素材组装（提示词输入） ====================
 
-    /** 世界观文本（最高版本 world_setting：名称/题材/地理/规则/文化 + freeText 截断）。 */
+    /**
+     * Content language of the world, read from the setting row this service already owns.
+     *
+     * <p>Not cached: a settings change must show on the next frame, and this is one indexed lookup
+     * on a row that is otherwise touched once per game day.</p>
+     */
+    private com.holzyn.actor.shared.view.ContentLanguage contentLanguageOf(Long projectId) {
+        if (projectId == null) {
+            return com.holzyn.actor.shared.view.ContentLanguage.DEFAULT;
+        }
+        try {
+            com.holzyn.actor.domain.world.entity.ActorWorldSetting ws = worldSettingRepository
+                    .findTopByProjectIdOrderByVersionDesc(projectId).orElse(null);
+            return com.holzyn.actor.shared.view.ContentLanguage.ofCode(
+                    ws == null ? null : ws.getContentLanguage());
+        } catch (RuntimeException e) {
+            return com.holzyn.actor.shared.view.ContentLanguage.DEFAULT;
+        }
+    }
+
+    /**
+     * 该项目的世界模式（读不到按正常模式：读不到就当成日常，会让所有世界的帧悄悄丢掉宏观事件）。
+     *
+     * @param projectId 项目 ID
+     *
+     * @return 世界模式
+     */
+    private WorldMode modeOf(Long projectId) {
+        if (worldModeService == null) {
+            return WorldMode.NORMAL;
+        }
+        try {
+            return worldModeService.mode(projectId);
+        } catch (RuntimeException e) {
+            log.debug("[世界帧] 世界模式读取失败，按正常模式: project={} : {}", projectId, e.toString());
+            return WorldMode.NORMAL;
+        }
+    }
+
+    /**
+     * 帧的模式边界段（日常=边界段，正常=空串）。
+     *
+     * <p>为什么加在 {@code world_setting} 占位符里而不是改模板：模板改动要同步
+     * {@code PromptTemplateServiceTest} 的计数与 {@code PromptSpecRegistry} 登记（AGENTS §8.1.8），
+     * 而这段文本本来就是"世界观设定"的一部分——日常世界连世界观都不该写势力。</p>
+     *
+     * @param projectId 项目 ID
+     *
+     * @return 以「；」开头可直接拼接的边界段（正常模式为空串）
+     */
+    private String boundaryOf(Long projectId) {
+        String boundary = modeOf(projectId).boundary();
+        return boundary.isBlank() ? "" : "；" + boundary;
+    }
+
+    /**
+     * 去掉帧里的宏观事件（其余段原样保留）。
+     *
+     * <p>日常模式下由 {@link DailyNarrativeFilter#sanitize} 一并处理（它清宏观事件、也清
+     * 从信息包/进行中事件/摘要里漏回来的宏观文本）；保留本方法是因为「只清宏观事件」
+     * 在别处仍可能被需要，且语义单一、便于单测。</p>
+     *
+     * @param frame 帧快照
+     *
+     * @return 宏观事件为空的帧快照
+     */
+    static WorldFrameSnapshot withoutMacroEvents(WorldFrameSnapshot frame) {
+        if (frame.macroEvents() == null || frame.macroEvents().isEmpty()) {
+            return frame;
+        }
+        return new WorldFrameSnapshot(frame.gameDay(), frame.weather(), List.of(), frame.infoPackages(),
+                frame.environmentChanges(), frame.previousDaySummary(), frame.ongoingEvents());
+    }
+
+    /**
+     * World setting text for the daily frame prompt.
+     *
+     * Delegates to the shared digest so the frame's notion of the world matches the one the map and
+     * the dialogue path use; a day narrated in an age the world does not have is the same defect as
+     * a map drawn in the wrong century.
+     */
     private String worldSettingText(Long projectId) {
         ActorWorldSetting ws = worldSettingRepository.findTopByProjectIdOrderByVersionDesc(projectId)
                 .orElse(null);
         if (ws == null) {
-            return "（未配置世界观设定）";
+            return "（未配置世界观设定）" + boundaryOf(projectId);
         }
-        StringBuilder sb = new StringBuilder();
-        if (ws.getName() != null && !ws.getName().isBlank()) {
-            sb.append("世界观名称：").append(ws.getName()).append("；");
-        }
-        if (ws.getGenre() != null && !ws.getGenre().isBlank()) {
-            sb.append("题材：").append(ws.getGenre()).append("；");
-        }
-        if (ws.getEra() != null && !ws.getEra().isBlank()) {
-            sb.append("时代：").append(ws.getEra()).append("；");
-        }
-        appendField(sb, "地理", ws.getGeography());
-        appendField(sb, "势力", ws.getFactions());
-        appendField(sb, "规则体系", ws.getMagicSystem());
-        appendField(sb, "文化", ws.getCulture());
-        appendField(sb, "历史", ws.getHistory());
-        if (ws.getFreeText() != null && !ws.getFreeText().isBlank()) {
-            sb.append("完整设定：").append(abbreviate(ws.getFreeText(), 800));
-        }
-        return sb.toString();
+        String body = com.holzyn.actor.shared.util.WorldSettingDigest.render(
+                WorldSettingViews.of(ws), com.holzyn.actor.shared.util.WorldSettingDigest.Budget.NARRATIVE);
+        return body + boundaryOf(projectId);
     }
 
     /** 前一日帧摘要（连续性输入；无前帧=首日说明）。 */
@@ -1044,8 +1185,9 @@ public class WorldFrameService implements WorldEventListener {
     // ==================== 时间季节系统：季节上下文/更替事件 ====================
 
     /**
-     * 帧生成 AI 提示词季节上下文段：季节名（游戏月）+ 气温区间 + 天气倾向 + 日出日落 +
-     * 季节更替提示（前帧季节不同）。零 AI 纯文本组装；季节服务未装配回退内置默认骨架。
+     * Season context for the frame-generation prompt: season name, temperature range, weather tendency,
+     * sunrise and sunset, plus a note when the season just turned. Plain text with no AI call; falls
+     * back to the built-in skeleton when the season service is not wired.
      */
     private String seasonContextText(Long projectId, Long gameSecond, ActorWorldFrame previous) {
         try {
@@ -1054,20 +1196,22 @@ public class WorldFrameService implements WorldEventListener {
                     ? SeasonService.defaultSkeleton().get(season)
                     : seasonService.skeletonOf(projectId, season);
             long gameDay = Math.floorDiv(gameSecond == null ? 0L : gameSecond, 86400L);
-            StringBuilder sb = new StringBuilder("当前季节：")
+            StringBuilder sb = new StringBuilder("Current season: ")
                     .append(SeasonService.seasonDisplayName(season))
-                    .append("（游戏月 ").append(SeasonService.monthOf(gameSecond)).append("）")
-                    .append("；气温区间 ").append(sk.tempRangeText())
-                    .append("；天气倾向：").append(tendencyText(sk))
-                    .append("；日出 ").append(SeasonService.minuteToText(
+                    .append(" (game month ").append(SeasonService.monthOf(gameSecond)).append(")")
+                    .append("; temperature range ").append(sk.tempRangeText())
+                    .append("; weather tendency: ").append(tendencyText(sk))
+                    .append("; sunrise ").append(SeasonService.minuteToText(
                             SeasonService.sunriseMinuteOf(sk, season, gameDay)))
-                    .append(" 日落 ").append(SeasonService.minuteToText(
+                    .append(" sunset ").append(SeasonService.minuteToText(
                             SeasonService.sunsetMinuteOf(sk, season, gameDay)));
             String prevSeason = previousSeasonOf(previous);
             if (prevSeason != null && !prevSeason.equals(season)) {
-                sb.append("；⚠️ 昨日仍是").append(SeasonService.seasonDisplayName(prevSeason))
-                        .append("，今日起季节更替为").append(SeasonService.seasonDisplayName(season))
-                        .append("——请让今日天气/宏观事件贴合新季节的特征与变化");
+                sb.append("; season change: yesterday was still ")
+                        .append(SeasonService.seasonDisplayName(prevSeason))
+                        .append(", and today the season turns to ")
+                        .append(SeasonService.seasonDisplayName(season))
+                        .append(" - make today's weather and macro events fit the new season");
             }
             return sb.toString();
         } catch (Exception e) {
@@ -1110,7 +1254,7 @@ public class WorldFrameService implements WorldEventListener {
      */
     private void publishSeasonChange(Long projectId, Long gameDay, String prevSeason, String newSeason,
                                      Long gameSecond) {
-        Long userId = currentUserProvider == null ? 1L : currentUserProvider.currentUserId();
+        Long userId = currentUserProvider.currentUserId();
         String prevName = SeasonService.seasonDisplayName(prevSeason);
         String newName = SeasonService.seasonDisplayName(newSeason);
         worldEventPublishPort.publish(userId, projectId, WorldEventCommands.builder()

@@ -37,7 +37,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 启动收编（V1.1.2-beta.1 M2）。
+ * 启动收编（V1.1.2-beta.1）。
  *
  * <p>收编是"把整个 worlds/&lt;uid&gt;/ 拷到另一台机器就能用"的唯一实现路径，它的四个分支
  * （收编 / 校验 / 缺目录 / 清单坏）都必须真跑一遍：任何一个分支写错，用户看到的是

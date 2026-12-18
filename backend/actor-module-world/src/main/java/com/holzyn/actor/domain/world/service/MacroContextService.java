@@ -18,9 +18,10 @@
 
 package com.holzyn.actor.domain.world.service;
 
-import com.holzyn.actor.shared.dto.CharacterProfileView;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
 import com.holzyn.actor.shared.util.NpcRefs;
+import com.holzyn.actor.shared.util.PromptSections;
 import com.holzyn.actor.domain.world.config.MacroProperties;
 import com.holzyn.actor.domain.world.config.MacroTemplate;
 import lombok.RequiredArgsConstructor;
@@ -79,7 +80,9 @@ public class MacroContextService {
      * @return 段文本（空=跳过）
      */
     public String macroDynamicsSegment(Long projectId) {
-        if (!props.isEnabled() || projectId == null) {
+        // 日常世界没有宏观层：这里若照常组装，空状态会被读成"米价平稳、无人议论"，
+        // 等于拿假数据替世界说话（日常的生计由物品市场那套子系统提供，与本段无关）
+        if (!props.isEnabled() || projectId == null || !macroStateService.macroVisible(projectId)) {
             return "";
         }
         try {
@@ -88,16 +91,18 @@ public class MacroContextService {
                 return "";
             }
             MacroTemplate tpl = templateOf(projectId);
-            StringBuilder sb = new StringBuilder("【宏观环境】");
+            StringBuilder sb = new StringBuilder(PromptSections.MACRO_CLIMATE);
             int budget = 150;
             int used = 6;
             MacroState.Economy eco = st.getEconomy();
             double base = props.getInitial().getGrainPriceBase();
             double ratio = base > 0 ? eco.getGrainPrice() / base : 1.0;
-            String priceLine = "\n· " + tpl.coreResource() + "价 " + eco.getGrainPrice()
-                    + " " + tpl.priceUnit() + "（"
-                    + (ratio >= 1.2 ? "较常年贵了不少" : ratio <= 0.85 ? "较常年便宜" : "与常年相仿")
-                    + "）";
+            // The resource noun and its price suffix come from the template, so only the note is prose.
+            String priceLine = "\n- " + tpl.coreResource() + "价 " + eco.getGrainPrice()
+                    + " " + tpl.priceUnit() + " ("
+                    + (ratio >= 1.2 ? "much dearer than usual"
+                    : ratio <= 0.85 ? "cheaper than usual" : "about the same as usual")
+                    + ")";
             if (used + priceLine.length() <= budget) {
                 sb.append(priceLine);
                 used += priceLine.length();
@@ -106,8 +111,8 @@ public class MacroContextService {
                     .max(java.util.Comparator.comparingDouble(MacroState.Faction::getInfluence)).orElse(null);
             if (top != null) {
                 String leader = leaderName(projectId, top);
-                String line = "\n· " + tpl.communityName() + "中「" + top.getName() + "」最有权势"
-                        + (leader == null ? "" : "（领袖" + leader + "）");
+                String line = "\n- the most influential in " + tpl.communityName() + " is \"" + top.getName() + "\""
+                        + (leader == null ? "" : " (led by " + leader + ")");
                 if (used + line.length() <= budget) {
                     sb.append(line);
                     used += line.length();
@@ -116,7 +121,7 @@ public class MacroContextService {
             MacroState.Issue issue = st.getIssues().stream()
                     .max(java.util.Comparator.comparingDouble(MacroState.Issue::getIntensity)).orElse(null);
             if (issue != null && issue.getIntensity() >= 0.5) {
-                String line = "\n· " + tpl.communityName() + "上下都在议论「" + issue.getTopic() + "」";
+                String line = "\n- all of " + tpl.communityName() + " is talking about \"" + issue.getTopic() + "\"";
                 if (used + line.length() <= budget) {
                     sb.append(line);
                 }
@@ -137,7 +142,7 @@ public class MacroContextService {
      * @return 段文本（空=跳过）
      */
     public String livelihoodSegment(Long projectId) {
-        if (!props.isEnabled() || projectId == null) {
+        if (!props.isEnabled() || projectId == null || !macroStateService.macroVisible(projectId)) {
             return "";
         }
         try {
@@ -146,47 +151,48 @@ public class MacroContextService {
                 return "";
             }
             MacroTemplate tpl = templateOf(projectId);
-            StringBuilder sb = new StringBuilder("【生计压力】");
-            int budget = 150;
+            StringBuilder sb = new StringBuilder(PromptSections.COST_OF_LIVING);
+            int budget = 220;
             int used = 6;
             MacroState.Economy eco = st.getEconomy();
             double base = props.getInitial().getGrainPriceBase();
             double ratio = base > 0 ? eco.getGrainPrice() / base : 1.0;
-            // 粮价 → 生计处境（核心：像真人一样为吃饭发愁/松快）
+            // Resource price drives how the household feels about food.
             String line;
             if (ratio >= 1.5) {
-                line = "\n· " + tpl.coreResource() + "价贵得离谱，寻常人家都要算计着吃，顿顿不敢放开";
+                line = "\n- " + tpl.coreResource() + "价 is painfully high: households ration every meal";
             } else if (ratio >= 1.2) {
-                line = "\n· " + tpl.coreResource() + "价偏贵，家中用度紧巴了些";
+                line = "\n- " + tpl.coreResource() + "价 is on the dear side: the budget is tight";
             } else if (ratio <= 0.85) {
-                line = "\n· " + tpl.coreResource() + "价便宜，日子过得松快";
+                line = "\n- " + tpl.coreResource() + "价 is cheap: the days feel easier";
             } else {
-                line = "\n· 米价平稳，生计如常";
+                line = "\n- " + tpl.coreResource() + "价 is steady; livelihood goes on as usual";
             }
             if (used + line.length() <= budget) {
                 sb.append(line);
                 used += line.length();
             }
-            // 民怨（民生不满）
+            // Public resentment.
             if (st.getGrievance() != null && st.getGrievance() >= 60) {
-                String g = "\n· 村里怨气不小，街巷间常有人叹气";
+                String g = "\n- there is real resentment; people sigh in the lanes";
                 if (used + g.length() <= budget) {
                     sb.append(g);
                     used += g.length();
                 }
             }
-            // 收成/极端天气（季节链处境）
+            // Harvest and extreme weather, carried in from the seasonal chain.
             if (eco.getSeason() != null) {
                 String seasonText = SeasonService.seasonDisplayName(eco.getSeason());
-                String w = eco.getWeatherCondition() == null ? "" : "，" + eco.getWeatherCondition();
+                String w = eco.getWeatherCondition() == null ? "" : ", " + eco.getWeatherCondition();
                 if (eco.getHarvestFactor() != null && eco.getHarvestFactor() < 0.7) {
-                    String h = "\n· " + seasonText + "季收成差" + w + "，地里的收成让人发愁";
+                    String h = "\n- the " + seasonText + " harvest was poor" + w
+                            + "; the fields are a worry";
                     if (used + h.length() <= budget) {
                         sb.append(h);
                         used += h.length();
                     }
                 } else if (eco.getHarvestOutcome() != null && eco.getHarvestOutcome() == 1) {
-                    String h = "\n· 今季收成好，仓里有粮心里不慌";
+                    String h = "\n- this season's harvest was good; the granary is full";
                     if (used + h.length() <= budget) {
                         sb.append(h);
                         used += h.length();

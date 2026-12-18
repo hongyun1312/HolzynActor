@@ -42,20 +42,20 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * {@link WorldClockSimClockAdapter} 的口径测试（R2）。
+ * Behaviour tests for WorldClockSimClockAdapter.
  *
- * <p>为什么不起 Spring 上下文：适配器的全部逻辑就是「一行记录 → 一个快照」的映射，
- * 用真库只会把测试变成「H2 能不能存 Long」的测试。真正的装配由
- * {@code ApplicationContextSmokeTest}（Bean 装配）和世界时钟基线（真实数据）分别兜住。</p>
+ * No Spring context is started because the whole logic of the adapter is the mapping from one row to one snapshot;
+ * using a real database would only turn this into a test of whether H2 can store a Long. Real wiring is covered by
+ * ApplicationContextSmokeTest for bean assembly and by the world clock baseline for real data.
  *
- * <p>为什么专门断言「从不写入」：只读契约一旦偷偷 {@code save}，读一次时间就能在别的世界里
- * 造出一个时钟行——这类缺陷在生产上要几周才可能被发现。</p>
+ * The "never writes" case is asserted explicitly because a read-only contract that quietly calls save turns a single
+ * time read into a new clock row in some other world, and such a defect can take weeks to show up in production.
  */
 class WorldClockSimClockAdapterTest {
 
     private static final long PROJECT_ID = 7L;
 
-    /** 真实世界冻结基线（docs/验收报告/refactor-baseline.md）：33 年前的澄江镇已跑到这里。 */
+    /** Real-world frozen baseline recorded in the acceptance report, file refactor-baseline.md: Chenjiang town from 33 years ago has run up to here. */
     private static final long BASELINE_GAME_SECOND = 62_287_774_161L;
 
     private ActorWorldClockRepository repository;

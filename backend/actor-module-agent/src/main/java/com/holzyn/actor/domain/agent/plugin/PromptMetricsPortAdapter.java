@@ -20,7 +20,7 @@ package com.holzyn.actor.domain.agent.plugin;
 
 import com.holzyn.actor.domain.agent.prompt.PromptMetricsService;
 import com.holzyn.actor.domain.agent.prompt.PromptSpecRegistry;
-import com.holzyn.actor.shared.port.PromptMetricsPort;
+import com.holzyn.actor.shared.port.platform.PromptMetricsPort;
 
 /**
  * {@link PromptMetricsPort} 的过渡实现：转发到 legacy 的 {@code PromptMetricsService}。

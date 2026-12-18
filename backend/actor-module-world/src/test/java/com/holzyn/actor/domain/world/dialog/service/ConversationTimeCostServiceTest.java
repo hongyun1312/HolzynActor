@@ -35,7 +35,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * 对话时间成本测试（V1.2 M1 A11）。
+ * 对话时间成本测试（V1.2 A11）。
  *
  * <p>关键语义：只在世界暂停/停止时拨钟；运行态由真实流逝推进，额外拨钟会跨过未模拟 tick。
  * 冻结态单聊在关闭时按轮数一次性补推。</p>

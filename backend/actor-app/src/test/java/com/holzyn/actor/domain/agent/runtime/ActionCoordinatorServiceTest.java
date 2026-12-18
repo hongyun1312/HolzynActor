@@ -1,6 +1,6 @@
 package com.holzyn.actor.domain.agent.runtime;
 
-import com.holzyn.actor.shared.dto.AiChatResult;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
 import com.holzyn.actor.ai.spring.AiSpringChatGateway;
 import com.holzyn.actor.shared.port.IdentityPort;
 import com.holzyn.actor.domain.agent.runtime.entity.ActorResourceOccupancy;
@@ -34,11 +34,17 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * 意图冲突检测与协商服务单元测试（O2 决策与协调 P1-3，domain/agent/runtime 同包）。
- * <p>职责：验证——资源占用冲突/进行中计划占用/目标角色正忙三路检测、优先级排序
- * （高者强占）、协商（预算内 AI，失败回退确定性等待）、确定性兜底（等待+waitMinutes+防重入标记）、
- * 无冲突登记占用、配置关闭跳过。</p>
- * <p>设计依据：现状优化轨道 §7.2 P1-3（用户决策：混合=既有判定+资源登记）。</p>
+ * Unit tests for the intent conflict detection and negotiation service, from P1-3 of O2 decision and coordination, in the
+ * same package domain/agent/runtime.
+ *
+ * It verifies the three conflict checks, covering resource occupancy, an in-progress plan holding the target and a target
+ * character being busy; the priority ordering where the higher one takes over; negotiation through an AI kept inside the
+ * budget, with a deterministic wait as the fallback on failure; the deterministic fallback itself, with waiting,
+ * waitMinutes and a re-entry marker; the registration of occupancy when there is no conflict; and the skip when the
+ * configuration is off.
+ *
+ * The design reference is section 7.2 P1-3 of the current-state optimisation track, following the user decision to mix the
+ * existing checks with resource registration.
  */
 class ActionCoordinatorServiceTest {
 
@@ -71,8 +77,8 @@ class ActionCoordinatorServiceTest {
         when(currentUserProvider.currentUserId()).thenReturn(1L);
     }
 
-    /** 重建服务（D1② 的改道需要地点端口；构造器注入，所以按需重建而不是反射改字段）。 */
-    private ActionCoordinatorService newService(com.holzyn.actor.shared.port.LocationQueryPort locationPort) {
+    /** Rebuilds the service, since the redirect of D1 item 2 needs the location port; because it is constructor injected the service is rebuilt rather than mutated through reflection. */
+    private ActionCoordinatorService newService(com.holzyn.actor.shared.port.world.LocationQueryPort locationPort) {
         return new ActionCoordinatorService(occupancyRepository, conflictRepository,
                 com.holzyn.actor.testsupport.ViewFixtures.planPort(planRepository),
                 com.holzyn.actor.testsupport.ViewFixtures.queryPort(characterRepository, null),
@@ -80,7 +86,7 @@ class ActionCoordinatorServiceTest {
                 budgetGuard, currentUserProvider, mapper, locationPort);
     }
 
-    // ==================== 构造辅助 ====================
+    // ==================== Construction helpers ====================
 
     private ObjectNode decision(String action, String target, int urgency) {
         ObjectNode node = mapper.createObjectNode();
@@ -123,9 +129,9 @@ class ActionCoordinatorServiceTest {
                 .thenReturn(List.of());
     }
 
-    // ==================== 无冲突：登记占用 + 原样放行 ====================
+    // ==================== No conflict: register occupancy and let the action through unchanged ====================
 
-    /** 无冲突且目标为地点性资源 → 登记占用 + 不调整。 */
+    /** With no conflict and a location-like target the occupancy is registered and the decision is not adjusted. */
     @Test
     void noConflictRegistersOccupancy() {
         noOccupancy();
@@ -139,7 +145,7 @@ class ActionCoordinatorServiceTest {
         verify(occupancyRepository).save(any());
     }
 
-    /** 无明确目标 → 不检测不登记。 */
+    /** Without a clear target nothing is checked and nothing is registered. */
     @Test
     void blankTargetUnchanged() {
         noOccupancy();
@@ -150,7 +156,7 @@ class ActionCoordinatorServiceTest {
         verify(occupancyRepository, never()).save(any());
     }
 
-    /** 协调标记（_coordinated=true）→ 不再二次检测（防递归）。 */
+    /** An already coordinated decision, with _coordinated=true, is not checked a second time, which prevents recursion. */
     @Test
     void coordinatedMarkerSkipsDetection() {
         ObjectNode node = decision("见摊位有人用，稍候再去", "集市摊位", 2);
@@ -160,18 +166,20 @@ class ActionCoordinatorServiceTest {
         verify(occupancyRepository, never()).save(any());
     }
 
-    // ==================== 冲突检测三路 ====================
+    // ==================== The three conflict checks ====================
 
-    /** 资源占用冲突 + 我方优先级低 → 确定性兜底等待（含 waitMinutes + 防重入标记）。 */
+    /** A resource occupancy conflict with the lower priority on our side falls back to a deterministic wait, carrying waitMinutes and the re-entry marker. */
     @Test
     void resourceConflictFallsBackToWait() {
-        // 容量配 1 = 回到「目标独享」旧语义：只要有一人占用即冲突（本用例验的是冲突后的让位分支）
+        // A capacity of 1 restores the old exclusive-target rule, where one occupant is enough to conflict; this case
+        // covers the yielding branch after the conflict.
         props.getCoordination().setSharedLocationCapacity(1);
         when(occupancyRepository.findByProjectIdAndResourceKeyAndStatusOrderByIdDesc(100L, "集市摊位", "active"))
                 .thenReturn(List.of(occupancy("special:5", "陆沉舟", "集市摊位", 9000L)));
         when(occupancyRepository.findByProjectIdAndNpcRefAndStatusOrderByIdDesc(anyLong(), anyString(), anyString()))
                 .thenReturn(List.of());
-        // 对手陆沉舟重要度 5 × 3 = 15；我方沈砚秋 4 × 1(urgency=1) = 4 → 我方低 → 等待
+        // The opponent Lu Chenzhou scores 5 times 3, which is 15, while our side, Shen Yanqiu, scores 4 times 1 for
+        // urgency 1, which is 4, so our side is lower and waits.
         when(characterRepository.findByProjectIdAndDeletedOrderByIdAsc(100L, 0)).thenReturn(List.of());
         when(characterRepository.findById(3L)).thenReturn(java.util.Optional.of(character(3L, "沈砚秋", 4, null)));
         when(characterRepository.findById(5L)).thenReturn(java.util.Optional.of(character(5L, "陆沉舟", 5, null)));
@@ -185,11 +193,11 @@ class ActionCoordinatorServiceTest {
         assertTrue(String.valueOf(adj.decision().get("action")).contains("稍候"));
         assertTrue(adj.decision().containsKey("waitMinutes"));
         assertTrue(Boolean.TRUE.equals(adj.decision().get(ActionCoordinatorService.COORDINATED_MARKER)));
-        // 冲突记录落库
+        // The conflict record is persisted.
         verify(conflictRepository).save(any());
     }
 
-    /** 资源占用冲突 + 我方优先级高 → 强占（释放对方占用 + 登记自己）+ 不调整。 */
+    /** A resource occupancy conflict with the higher priority on our side takes over, releasing the other occupancy and registering our own, and the decision is not adjusted. */
     @Test
     void resourceConflictTakeoverWhenHigherPriority() {
         props.getCoordination().setSharedLocationCapacity(1);
@@ -207,13 +215,13 @@ class ActionCoordinatorServiceTest {
                 decision("去集市摊位买药", "集市摊位", 5), 1000L, false);
 
         assertFalse(adj.changed());
-        // 对方占用释放 + 自己占用登记
+        // The other occupancy is released and our own is registered.
         assertEquals("released", occ.getStatus());
         verify(occupancyRepository, Mockito.atLeastOnce()).save(any());
         verify(conflictRepository).save(any());
     }
 
-    /** 既有判定：其他 NPC 进行中计划目标同地点 → 冲突。 */
+    /** The existing check: an in-progress plan of another NPC targeting the same location is a conflict. */
     @Test
     void planOccupancyDetected() {
         props.getCoordination().setSharedLocationCapacity(1);
@@ -233,10 +241,10 @@ class ActionCoordinatorServiceTest {
         var adj = service.resolveConflict(100L, "special:3", "沈砚秋",
                 decision("去集市摊位买药", "集市摊位", 1), 1000L, false);
 
-        assertTrue(adj.changed()); // 我方 4×1=4 < 对方 5×3=15 → 等待
+        assertTrue(adj.changed()); // Our side scores 4 times 1, which is 4, below the 15 of the other side, so we wait.
     }
 
-    /** 既有判定：目标角色正忙（target 命中角色名且其有当前活动）→ 冲突。 */
+    /** The existing check: the target character is busy, meaning the target matches a character name that has a current activity, so it is a conflict. */
     @Test
     void targetCharacterBusyDetected() {
         noOccupancy();
@@ -251,9 +259,9 @@ class ActionCoordinatorServiceTest {
         assertTrue(adj.changed());
     }
 
-    // ==================== 共享地点容量（coordination.shared-location-capacity） ====================
+    // ==================== Shared location capacity (coordination.shared-location-capacity) ====================
 
-    /** 默认容量 3：同一地点已有 2 人在场 → 视为共处，不判冲突、不写冲突记录。 */
+    /** With the default capacity of 3, two people already at the location count as coexisting, so no conflict is judged and no conflict record is written. */
     @Test
     void sharedCapacityAllowsCoexistingOccupants() {
         when(occupancyRepository.findByProjectIdAndResourceKeyAndStatusOrderByIdDesc(100L, "集市摊位", "active"))
@@ -273,7 +281,7 @@ class ActionCoordinatorServiceTest {
         verify(occupancyRepository, Mockito.atLeastOnce()).save(any());
     }
 
-    /** 容量被占满（3 人）→ 才判冲突；配 1 时退化为旧「独享」语义。 */
+    /** A conflict is judged only once the capacity of 3 is full, and a capacity of 1 degrades to the old exclusive rule. */
     @Test
     void sharedCapacityConflictsOnlyWhenFull() {
         when(occupancyRepository.findByProjectIdAndResourceKeyAndStatusOrderByIdDesc(100L, "集市摊位", "active"))
@@ -294,9 +302,9 @@ class ActionCoordinatorServiceTest {
         verify(conflictRepository, Mockito.atLeastOnce()).save(any());
     }
 
-    // ==================== AI 协商（预算内） ====================
+    // ==================== AI negotiation within the budget ====================
 
-    /** 协商启用+预算通过+AI 输出 wait → 调整后决策带 waitMinutes；失败回退确定性等待。 */
+    /** With negotiation enabled, the budget passing and the AI answering wait, the adjusted decision carries waitMinutes, while a failure falls back to the deterministic wait. */
     @Test
     void negotiateAiWait() {
         props.getCoordination().setSharedLocationCapacity(1);
@@ -322,7 +330,7 @@ class ActionCoordinatorServiceTest {
         verify(aiChatGateway).chatCompletion(anyLong(), anyLong(), any(), any());
     }
 
-    /** 协商 AI 失败/非法输出 → 回退确定性等待（不抛错）。 */
+    /** A failed negotiation AI or illegal output falls back to the deterministic wait without throwing. */
     @Test
     void negotiateFailureFallsBackToDeterministic() {
         props.getCoordination().setSharedLocationCapacity(1);
@@ -341,12 +349,16 @@ class ActionCoordinatorServiceTest {
                 decision("去集市摊位买药", "集市摊位", 1), 1000L, true);
 
         assertTrue(adj.changed());
-        assertTrue(String.valueOf(adj.decision().get("reason")).contains("确定性兜底"));
+        // The reason states only what happened, that the location is occupied, and never that this is a fallback branch,
+        // per D-05.
+        String reason = String.valueOf(adj.decision().get("reason"));
+        assertTrue(reason.contains("被占") || reason.contains("用着"), "理由应说明地点被占: " + reason);
+        assertFalse(reason.contains("确定性兜底"), "理由不得含实现层标记: " + reason);
     }
 
-    // ==================== 配置门控 ====================
+    // ==================== Configuration gates ====================
 
-    /** 冲突检测总开关关闭 → 不检测不登记不落冲突记录。 */
+    /** With the master conflict check off nothing is checked or registered and no conflict record is written. */
     @Test
     void disabledSkipsAll() {
         props.getCoordination().setConflictDetectEnabled(false);
@@ -359,7 +371,7 @@ class ActionCoordinatorServiceTest {
         verify(conflictRepository, never()).save(any());
     }
 
-    /** 资源登记开关关闭 → 无冲突也不登记（仅检测）。 */
+    /** With resource registration off nothing is registered even without a conflict, and only the check runs. */
     @Test
     void occupancyDisabledStillDetects() {
         props.getCoordination().setOccupancyEnabled(false);
@@ -371,7 +383,7 @@ class ActionCoordinatorServiceTest {
         verify(occupancyRepository, never()).save(any());
     }
 
-    // ==================== 资源键归一化（静态） ====================
+    // ==================== Resource key normalisation (static) ====================
 
     @Test
     void resourceKeyNormalizes() {
@@ -379,7 +391,7 @@ class ActionCoordinatorServiceTest {
         assertEquals("market", ActionCoordinatorService.resourceKey("MARKET"));
     }
 
-    /** 同一处判定的包含关系（「米行」与「米行门口」视为同一处，「米」不算）。 */
+    /** The containment rule for same-place checks: the rice shop and its doorway count as the same place, while the bare word rice does not. */
     @Test
     void samePlaceMatchesContainmentOnlyForRealNames() {
         assertTrue(ActionCoordinatorService.samePlace("米行", "米行门口"));
@@ -388,11 +400,13 @@ class ActionCoordinatorServiceTest {
         assertFalse(ActionCoordinatorService.samePlace(null, "米行门口"));
     }
 
-    // ==================== A1：让位兜底「改道」优先于「原地等待」 ====================
+    // ==================== A1: redirect is preferred to waiting in place when yielding ====================
 
     /**
-     * 有备选地点 → 兜底改成「改道」：type=move、目标换成备选、措辞不含「稍候片刻」，
-     * 冲突处置记为 fallback_redirect。这条是 D1②「全聚落同屏做同一件事」的行为解。
+     * With an alternative location available the fallback becomes a redirect: the type is move, the target becomes the
+     * alternative, the wording carries no request to wait a moment, and the conflict handling is recorded as
+     * fallback_redirect. This is the behavioural answer to D1 item 2, where a whole settlement does the same thing on one
+     * screen.
      */
     @Test
     void fallbackRedirectsToAlternativeLocation() {
@@ -423,7 +437,7 @@ class ActionCoordinatorServiceTest {
         assertEquals("fallback_redirect", cap.getValue().getResolution());
     }
 
-    /** 无备选（地点表为空/只有目标本身）→ 仍退回原地等待（改道是「能用就用」，不是新的失败点）。 */
+    /** Without an alternative, because the location table is empty or holds only the target itself, the decision falls back to waiting in place, since a redirect is used when available and is never a new failure point. */
     @Test
     void fallbackWaitsWhenNoAlternativeLocation() {
         props.getCoordination().setSharedLocationCapacity(1);
@@ -446,7 +460,7 @@ class ActionCoordinatorServiceTest {
         assertTrue(adj.decision().containsKey("waitMinutes"));
     }
 
-    /** 角色名缺失时等待句不拼「我」（历史实现拼「我」，导致十几个角色逐字同句）。 */
+    /** When the character name is missing the wait sentence does not use the first person, because the historical implementation did and a dozen characters ended up with the same sentence word for word. */
     @Test
     void waitActionOmitsPronounWhenNameMissing() {
         props.getCoordination().setSharedLocationCapacity(1);
@@ -466,7 +480,7 @@ class ActionCoordinatorServiceTest {
         assertTrue(action.contains("稍候片刻"), action);
     }
 
-    /** 关掉改道开关 → 回到纯等待旧语义（可回滚）。 */
+    /** With the redirect switch off the old pure-wait semantics return, so the change can be rolled back. */
     @Test
     void fallbackRedirectCanBeDisabled() {
         props.getCoordination().setSharedLocationCapacity(1);
@@ -486,12 +500,15 @@ class ActionCoordinatorServiceTest {
         assertEquals("rest", adj.decision().get("type"), "开关关闭时不再改道");
     }
 
-    // ==================== D1② 改道措辞（小时桶打散） ====================
+    // ==================== D1 item 2: redirect wording spread over hour buckets ====================
 
     /**
-     * 同一角色 + 同一被占目标 + 同一备选，跨游戏小时必须换说法。
-     * <p>复验缺陷：12 游戏小时实跑中同一角色 6 次改道逐字重复同一句（改道率 31%，但一句话
-     * 占了 6 条记忆）。备选目的地本身已按小时桶分散，措辞不跟着换 = 「地点变了、句子没变」。</p>
+     * The same character, the same occupied target and the same alternative must change their wording across game hours.
+     *
+     * The defect found on re-verification was that, in a real run of 12 game hours, one character redirected six times with
+     * the same sentence word for word. The redirect rate was 31 percent, yet that single sentence filled six memories. The
+     * alternatives are already spread over hour buckets, so keeping the wording fixed means the place changes while the
+     * sentence does not.
      */
     @Test
     void redirectWordingChangesAcrossGameHours() {
@@ -510,7 +527,7 @@ class ActionCoordinatorServiceTest {
                 "同一小时桶内必须稳定（不会在一次行动里反复换说法）");
     }
 
-    /** 角色名为空时不留悬空主语（「见集市摊位那边正忙」而不是「null见…」）。 */
+    /** An empty character name leaves no dangling subject, so the sentence starts with the verb instead of showing null. */
     @Test
     void redirectWordingOmitsSubjectWhenNameMissing() {
         String t = ActionCoordinatorService.redirectAction("", "集市摊位", "河埠头", 7L);
@@ -518,18 +535,18 @@ class ActionCoordinatorServiceTest {
         assertFalse(t.contains("null"), t);
     }
 
-    // ==================== 测试辅助：地点端口 ====================
+    // ==================== Test helper: the location port ====================
 
-    private com.holzyn.actor.shared.port.LocationQueryPort locationPort(
-            List<com.holzyn.actor.shared.dto.WorldLocationView> locations) {
-        return new com.holzyn.actor.shared.port.LocationQueryPort() {
+    private com.holzyn.actor.shared.port.world.LocationQueryPort locationPort(
+            List<com.holzyn.actor.shared.dto.world.WorldLocationView> locations) {
+        return new com.holzyn.actor.shared.port.world.LocationQueryPort() {
             @Override
-            public List<com.holzyn.actor.shared.dto.WorldLocationView> locationsOf(long projectId) {
+            public List<com.holzyn.actor.shared.dto.world.WorldLocationView> locationsOf(long projectId) {
                 return locations;
             }
 
             @Override
-            public com.holzyn.actor.shared.dto.WorldLocationView findById(long locationId) {
+            public com.holzyn.actor.shared.dto.world.WorldLocationView findById(long locationId) {
                 return null;
             }
 
@@ -539,7 +556,7 @@ class ActionCoordinatorServiceTest {
             }
 
             @Override
-            public List<com.holzyn.actor.shared.dto.WorldLocationView> search(long projectId,
+            public List<com.holzyn.actor.shared.dto.world.WorldLocationView> search(long projectId,
                                                                               String keyword, int limit) {
                 return List.of();
             }
@@ -556,8 +573,8 @@ class ActionCoordinatorServiceTest {
         };
     }
 
-    private com.holzyn.actor.shared.dto.WorldLocationView location(String name, String type) {
-        return new com.holzyn.actor.shared.dto.WorldLocationView(1L, name, type, null, 3, 0,
+    private com.holzyn.actor.shared.dto.world.WorldLocationView location(String name, String type) {
+        return new com.holzyn.actor.shared.dto.world.WorldLocationView(1L, name, type, null, 3, 0,
                 null, null, null, null);
     }
 }

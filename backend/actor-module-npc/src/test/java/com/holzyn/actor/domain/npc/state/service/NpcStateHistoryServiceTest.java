@@ -20,10 +20,10 @@ import static org.mockito.Mockito.when;
 import com.holzyn.actor.domain.npc.state.service.NpcStateHistoryService;
 
 /**
- * NPC 状态历史快照服务单元测试（状态模块 M4，domain/npc/state/service，同包）。
+ * NPC 状态历史快照服务单元测试（状态模块，domain/npc/state/service，同包）。
  * <p>职责：验证——采样落库（全字段拷贝/幂等同秒跳过/开关关闭跳过）、保留上限滚动清理
  * （超 maxPerNpc 删最旧）、读接口（升序/限量取最近 N 条/参数非法空列表）。</p>
- * <p>设计依据：《NPC状态模块_主开发方案_V1.0》§12 M4（调试前端曲线数据源）。</p>
+ * <p>设计依据：《NPC状态模块_主开发方案_V1.0》§12 （调试前端曲线数据源）。</p>
  */
 class NpcStateHistoryServiceTest {
 

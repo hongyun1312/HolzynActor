@@ -1,13 +1,13 @@
-【任务】
-判断 {{npc_name}} 是否应向恋爱对象求婚。
-【输入】
+[Task]
+Decide whether {{npc_name}} should propose to the person they are seeing.
+[Input]
 
-求婚方：{{npc_name}}（已恋爱 {{romance_days}} 游戏日）
-候选对象：{{candidates}}
-【要求】
-1. target_ref 必须与候选对象列表中某一项完全一致（照抄，不改写）。
-2. propose=true 要有合理理由（感情深厚、年龄到了、家族有意），写在 reason。
-3. 关系不稳（好感低、性格不合）或时机不利（时局动荡、服丧期）时取 propose=false。
-4. 只判求婚方自己的意愿，不替对方发言。
-【输出】
-{"propose":true,"target_ref":"npc:123","reason":"求婚或暂缓的理由（40 字内）"}
+Proposer: {{npc_name}} (in a relationship for {{romance_days}} game days)
+Candidates: {{candidates}}
+[Requirements]
+1. target_ref must match one entry of the candidate list exactly: copy it, do not reword it.
+2. propose=true needs a sound reason (deep feeling, age, family intent) written into reason.
+3. When the relationship is not steady (low affection, clashing temperaments) or the timing is bad (unrest, a period of mourning), set propose=false.
+4. Judge only the proposer's own wish; do not speak for the other side.
+[Output]
+{"propose":true,"target_ref":"npc:123","reason":"why propose now or wait (within 40 characters)"}

@@ -19,13 +19,13 @@
 package com.holzyn.actor.domain.worldgen.service;
 
 import com.holzyn.actor.support.sse.SseLifecycle;
-import com.holzyn.actor.shared.dto.WorldInitResult;
-import com.holzyn.actor.shared.dto.WorldSettingView;
+import com.holzyn.actor.shared.dto.project.WorldInitResult;
+import com.holzyn.actor.shared.dto.world.WorldSettingView;
 import com.holzyn.actor.shared.port.IdentityPort;
-import com.holzyn.actor.shared.port.WorkflowProgress;
-import com.holzyn.actor.shared.port.WorldLifecyclePort;
-import com.holzyn.actor.shared.port.WorldMemoryPort;
-import com.holzyn.actor.shared.port.WorldSeedPort;
+import com.holzyn.actor.shared.port.world.WorkflowProgress;
+import com.holzyn.actor.shared.port.project.WorldLifecyclePort;
+import com.holzyn.actor.shared.port.world.WorldMemoryPort;
+import com.holzyn.actor.shared.port.worldgen.WorldSeedPort;
 import com.holzyn.actor.domain.worldgen.dto.CreateWorldGenTaskRequest;
 import com.holzyn.actor.domain.worldgen.entity.ActorWorldgenTask;
 import com.holzyn.actor.domain.worldgen.model.WorldGenStatus;

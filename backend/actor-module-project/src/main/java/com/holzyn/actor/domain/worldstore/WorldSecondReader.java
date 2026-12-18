@@ -18,6 +18,7 @@
 
 package com.holzyn.actor.domain.worldstore;
 
+import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.util.Map;
@@ -30,127 +31,177 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 /**
- * 世界秒读取器：给 {@link WorldTimeFiller} 提供「当前游戏秒」，带 1 秒缓存与全链路降级。
+ * Reads the current game second for {@link WorldTimeFiller}, with a one-second cache and a
+ * never-fail contract.
  *
- * <p><b>为什么不注入 {@code SimClock}</b>：{@code SimClock} 的实现走 JPA 查询，而填充器运行在
- * <b>flush 内部</b>——在 flush 里发起一次 ORM 查询会触发自动 flush，等于在刷新过程中再次刷新。
- * 这里用 {@link Session#doReturningWork} 在同一条 JDBC 连接上做一次只读查询：不经过 HQL/JPQL，
- * 不触发自动 flush，也不额外占用一条连接。</p>
+ * <p>Why not {@code SimClock}: the filler runs inside a flush, and a JPA query there triggers an
+ * auto-flush, which is a flush inside a flush. {@link Session#doReturningWork} runs one read-only
+ * statement on the connection the flush is already holding, without HQL and without a second
+ * connection.</p>
  *
- * <p><b>为什么缓存 1 秒</b>：一次 tick 会写几十到上千行，逐行查库会把一次 flush 变成上千次往返。
- * 世界时钟是单调推进的秒级量，1 秒的滞后对「这一行属于哪个游戏秒」这类审计语义没有影响。</p>
+ * <p>Why every cache is keyed by the JDBC catalog: one SessionFactory serves both the catalog
+ * database and the mounted world database through {@link WorldRoutingDataSource}. A single
+ * "does this database have a world schema" flag therefore answered for the wrong database — a
+ * catalog-side insert flipped it to false for the next minute, and any world-side insert in that
+ * window silently wrote {@code game_second = 0}. The key names the database the statement will
+ * actually hit, so one side can no longer poison the other.</p>
  *
- * <p><b>为什么读不到就写 0 并告警</b>：{@code game_second} 是 {@code not null default 0} 的标准列，
- * 0 的语义是「世界刚开服/无时钟」，与「读不到」在数据上都是「未知时间」，但绝不能让一次世界写入
- * 因为时钟没准备好而失败。告警只打一次（每项目），不刷屏。</p>
+ * <p>Why unreadable means zero plus one warning: {@code game_second} is a
+ * {@code not null default 0} column, and a world write must never fail because the clock is not
+ * ready yet. Zero and "unknown" are the same value on disk; the warning (once per target) is the
+ * only signal.</p>
  */
 @Component
 public class WorldSecondReader {
 
-    /** 世界时钟表（唯一权威列的所在地）。 */
+    /** World clock table, the single authority for the column. */
     static final String QUERY = "select last_game_second from wld.world_clock where project_id = ?";
 
     /**
-     * 无归属列的表用的兜底查询：单活动世界模型下 {@code world_clock} 只有一行。
+     * Fallback query for tables without an owner column: one mounted world means one clock row.
      *
-     * <p>为什么需要它：{@code act.action_log}、{@code soc.dialogue_message}、
-     * {@code soc.talk_message} 这三张表都<b>没有 project_id 列</b>，实体上也拿不到项目归属，
-     * 于是填充器算不出该查哪个项目 → 一律写 0。症状是「行为与对白的世界时间恒为 0」，
-     * 时间线只能靠真实时钟近似，而同一个世界里的其它表却都是准的。</p>
+     * <p>{@code act.action_log}, {@code soc.dialogue_message} and {@code soc.talk_message} have no
+     * project column, so the entity cannot answer "which project am I". Without this query they
+     * all wrote 0 while every other table in the same database was accurate.</p>
      */
     static final String ACTIVE_QUERY = "select last_game_second from wld.world_clock limit 1";
 
-    /** 活动世界兜底采样的缓存键（与真实项目 ID 不会撞：项目 ID 从 1 起）。 */
+    /** Cache key suffix for the owner-less lookup (project ids start at 1, so no collision). */
     private static final long ACTIVE_KEY = 0L;
 
     private static final long TTL_MILLIS = 1_000L;
 
-    /** 世界库存在性的探测结果缓存时长：库挂上/卸下都以分钟级为准，不值得每次写入都探一遍。 */
+    /** How long a "this database has no world schema" answer stays valid. */
     private static final long SCHEMA_TTL_MILLIS = 60_000L;
 
-    /** 探测语句：H2 的 information_schema 里看有没有 wld 这个 schema。 */
+    /** Probe for the {@code wld} schema; H2 exposes it through information_schema. */
     private static final String SCHEMA_QUERY =
             "select count(*) from information_schema.schemata where lower(schema_name) = 'wld'";
 
+    /** Used when the catalog cannot be read; keeps behaviour deterministic instead of guessing. */
+    private static final String UNKNOWN_CATALOG = "?";
+
     private static final Logger log = LoggerFactory.getLogger(WorldSecondReader.class);
 
-    /** projectId → 最近一次采样（值 + 时间戳）。 */
-    private final Map<Long, Sample> cache = new ConcurrentHashMap<>();
+    /** "<catalog>#<projectId>" → last sample. */
+    private final Map<String, Sample> cache = new ConcurrentHashMap<>();
 
-    /** 已经告警过的项目。 */
-    private final Map<Long, Boolean> warned = new ConcurrentHashMap<>();
+    /** catalog → whether it carries a world schema, and when that was decided. */
+    private final Map<String, Presence> presence = new ConcurrentHashMap<>();
 
-    /** 世界库是否存在（缓存 60 秒；null 表示还没探过）。 */
-    private volatile Boolean worldSchemaPresent;
-
-    /** 上次探测时刻。 */
-    private volatile long worldSchemaCheckedAt;
-
-    /** 是否已经提示过"没有世界库"（只提示一次，不刷屏）。 */
-    private volatile boolean worldSchemaMissingReported;
+    /** Targets already warned about, so a broken database does not flood the log. */
+    private final Map<String, Boolean> warned = new ConcurrentHashMap<>();
 
     /**
-     * 读取指定世界的当前游戏秒。
+     * Reads the game second of one project.
      *
-     * @param session   当前 Hibernate 会话（复用其 JDBC 连接；新增与更新监听器给的是同一族会话对象）
-     * @param projectId 项目 ID
+     * @param session   current Hibernate session (reuses its JDBC connection)
+     * @param projectId project id
      *
-     * @return 游戏秒；读不到时为 0（并告警一次）
+     * @return the game second, or 0 when it cannot be read
      */
     public long resolve(SharedSessionContractImplementor session, long projectId) {
-        Sample cached = cache.get(projectId);
-        long now = System.currentTimeMillis();
-        if (cached != null && now - cached.atMillis() < TTL_MILLIS) {
+        Session hibernateSession = asSession(session, "resolve(projectId=" + projectId + ")");
+        if (hibernateSession == null) {
+            return 0L;
+        }
+        String catalog = catalogOf(hibernateSession);
+        if (!worldStorePresent(hibernateSession, catalog)) {
+            return 0L;
+        }
+        String key = catalog + "#" + projectId;
+        Sample cached = fresh(key);
+        if (cached != null) {
             return cached.second();
         }
-        long second = query(session, projectId);
-        cache.put(projectId, new Sample(second, now));
+        long second = queryProject(hibernateSession, projectId, key);
+        remember(key, second);
         return second;
     }
 
     /**
-     * 读取当前活动世界的游戏秒（实体没有 {@code projectId} 时的兜底）。
+     * Reads the game second of the mounted world, for entities that carry no project id.
      *
-     * <p>只认 {@code wld.world_clock} 的第一行：单活动世界模型下一个世界库只有一条时钟行，
-     * 所以「哪个项目」这个问题不需要实体回答。读不到（目录库没有该表、世界未挂载）时返回 0，
-     * 与 {@link #resolve} 的降级口径一致。</p>
+     * <p>Only the first {@code wld.world_clock} row is used: one mounted world per database means
+     * the entity does not have to answer "which project".</p>
      *
-     * @param session 当前 Hibernate 会话
+     * @param session current Hibernate session (reuses its JDBC connection)
      *
-     * @return 游戏秒；读不到时为 0
+     * @return the game second, or 0 when it cannot be read
      */
     public long resolveActive(SharedSessionContractImplementor session) {
-        Sample cached = cache.get(ACTIVE_KEY);
-        long now = System.currentTimeMillis();
-        if (cached != null && now - cached.atMillis() < TTL_MILLIS) {
+        Session hibernateSession = asSession(session, "resolveActive");
+        if (hibernateSession == null) {
+            return 0L;
+        }
+        String catalog = catalogOf(hibernateSession);
+        if (!worldStorePresent(hibernateSession, catalog)) {
+            return 0L;
+        }
+        String key = catalog + "#" + ACTIVE_KEY;
+        Sample cached = fresh(key);
+        if (cached != null) {
             return cached.second();
         }
-        long second = queryWithoutArg(session);
-        cache.put(ACTIVE_KEY, new Sample(second, now));
+        long second = queryActive(hibernateSession, key);
+        remember(key, second);
         return second;
     }
 
     /**
-     * 清空缓存（测试与「切换世界」时用：不同世界同一个 projectId 不会出现，但缓存不该跨库泄漏）。
+     * Drops every cached answer (tests, and a world switch: the same catalog name serves every
+     * world file, so a stale second must not survive the swap).
      */
     public void clear() {
         cache.clear();
-        worldSchemaPresent = null;
+        presence.clear();
     }
 
-    private long queryWithoutArg(SharedSessionContractImplementor session) {
-        if (!(session instanceof Session hibernateSession)) {
-            if (warned.putIfAbsent(ACTIVE_KEY, Boolean.TRUE) == null) {
-                log.warn("[R5] 会话不支持 JDBC 直读（{}），无归属表的 game_second 回退为 0",
-                        session.getClass().getName());
-            }
-            return 0L;
+    private Session asSession(SharedSessionContractImplementor session, String target) {
+        if (session instanceof Session hibernateSession) {
+            return hibernateSession;
         }
-        if (!worldStorePresent(hibernateSession)) {
-            return 0L;
-        }
+        warnOnce(target, "[R5] 会话不支持 JDBC 直读（" + (session == null ? "null" : session.getClass().getName())
+                + "），game_second 回退为 0");
+        return null;
+    }
+
+    /**
+     * Names the database this session's statements will hit.
+     *
+     * <p>The catalog is read from the very connection the flush holds, so routing is already
+     * resolved and the answer cannot disagree with where the INSERT goes.</p>
+     *
+     * @param session current session
+     *
+     * @return catalog name, or {@code "?"} when it cannot be read
+     */
+    private String catalogOf(Session session) {
         try {
-            Long value = hibernateSession.doReturningWork(connection -> {
+            String catalog = session.doReturningWork(Connection::getCatalog);
+            return catalog == null || catalog.isBlank() ? UNKNOWN_CATALOG : catalog;
+        } catch (RuntimeException e) {
+            return UNKNOWN_CATALOG;
+        }
+    }
+
+    private Sample fresh(String key) {
+        Sample cached = cache.get(key);
+        if (cached == null || System.currentTimeMillis() - cached.atMillis() >= TTL_MILLIS) {
+            return null;
+        }
+        return cached;
+    }
+
+    private void remember(String key, long second) {
+        if (second > 0) {
+            cache.put(key, new Sample(second, System.currentTimeMillis()));
+        }
+    }
+
+    private long queryActive(Session session, String key) {
+        try {
+            Long value = session.doReturningWork(connection -> {
                 try (PreparedStatement statement = connection.prepareStatement(ACTIVE_QUERY);
                      ResultSet result = statement.executeQuery()) {
                     return result.next() ? result.getLong(1) : null;
@@ -158,25 +209,14 @@ public class WorldSecondReader {
             });
             return value == null ? 0L : value;
         } catch (RuntimeException e) {
-            if (warned.putIfAbsent(ACTIVE_KEY, Boolean.TRUE) == null) {
-                log.warn("[R5] 读取活动世界秒失败（无归属列的表），game_second 回退为 0：{}", e.toString());
-            }
+            warnOnce(key, "[R5] 读取活动世界秒失败，game_second 回退为 0：" + e);
             return 0L;
         }
     }
 
-    private long query(SharedSessionContractImplementor session, long projectId) {
-        if (!(session instanceof Session hibernateSession)) {
-            if (warned.putIfAbsent(projectId, Boolean.TRUE) == null) {
-                log.warn("[R5] 会话不支持 JDBC 直读（{}），game_second 回退为 0", session.getClass().getName());
-            }
-            return 0L;
-        }
-        if (!worldStorePresent(hibernateSession)) {
-            return 0L;
-        }
+    private long queryProject(Session session, long projectId, String key) {
         try {
-            Long value = hibernateSession.doReturningWork(connection -> {
+            Long value = session.doReturningWork(connection -> {
                 try (PreparedStatement statement = connection.prepareStatement(QUERY)) {
                     statement.setLong(1, projectId);
                     try (ResultSet result = statement.executeQuery()) {
@@ -186,38 +226,28 @@ public class WorldSecondReader {
             });
             return value == null ? 0L : value;
         } catch (RuntimeException e) {
-            if (warned.putIfAbsent(projectId, Boolean.TRUE) == null) {
-                log.warn("[R5] 读取世界秒失败（projectId={}），game_second 回退为 0：{}", projectId, e.toString());
-            }
+            warnOnce(key, "[R5] 读取世界秒失败（projectId=" + projectId + "），game_second 回退为 0：" + e);
             return 0L;
         }
     }
 
-    /** 一次采样。 */
-    private record Sample(long second, long atMillis) {
-    }
-
     /**
-     * 世界库（{@code wld} schema）在不在。
+     * Whether the given database has a world schema.
      *
-     * <p><b>为什么要先探一次</b>：陪伴域这类"没有项目"的写入同样会经过世界秒填充器，而目录库里根本
-     * 没有 {@code wld} schema。直接查 {@code wld.world_clock} 会让 Hibernate 每轮打两条
-     * {@code Schema "wld" not found} 的 WARN（实测 48 轮 218 行），把真正的告警淹掉；本类的
-     * "只告警一次"管不到 Hibernate 自己那一层，所以只能在发起查询前先判断库在不在。
-     * 探测结果缓存 60 秒：世界挂载/卸载是分钟级动作，不需要每次写入都探。</p>
+     * <p>The probe exists because the world second filler also sees registry-side inserts, and
+     * querying {@code wld.world_clock} there makes Hibernate log a schema-not-found warning per
+     * flush. Probing first keeps that noise out of the log without losing the write.</p>
      *
-     * <p>探测本身失败时按"存在"处理，让后面的真实查询走原来的降级与告警路径——不能因为探不到
-     * 就把所有世界的 {@code game_second} 都写成 0。</p>
+     * @param session current session
+     * @param catalog the database name this session is routed to
      *
-     * @param session 当前 Hibernate 会话
-     *
-     * @return true=可以查世界时钟；false=没有世界库（已提示过一次）
+     * @return true when {@code wld} exists and the clock can be queried
      */
-    private boolean worldStorePresent(Session session) {
+    private boolean worldStorePresent(Session session, String catalog) {
+        Presence cached = presence.get(catalog);
         long now = System.currentTimeMillis();
-        Boolean cached = worldSchemaPresent;
-        if (cached != null && now - worldSchemaCheckedAt < SCHEMA_TTL_MILLIS) {
-            return cached;
+        if (cached != null && now - cached.atMillis() < SCHEMA_TTL_MILLIS) {
+            return cached.present();
         }
         boolean present;
         try {
@@ -229,14 +259,28 @@ public class WorldSecondReader {
             });
             present = count != null && count > 0;
         } catch (RuntimeException e) {
+            // A failed probe must not black out every world: assume present and let the real
+            // query take its own degradation path.
             return true;
         }
-        worldSchemaPresent = present;
-        worldSchemaCheckedAt = now;
-        if (!present && !worldSchemaMissingReported) {
-            worldSchemaMissingReported = true;
-            log.info("[R5] 当前库没有世界库（无 wld schema）：无归属表的 game_second 记 0，不再逐次告警");
+        presence.put(catalog, new Presence(present, now));
+        if (!present) {
+            warnOnce(catalog, "[R5] 数据库 " + catalog + " 没有世界库（无 wld schema）：无归属列的 game_second 记 0");
         }
         return present;
+    }
+
+    private void warnOnce(String key, String message) {
+        if (warned.putIfAbsent(key, Boolean.TRUE) == null) {
+            log.warn(message);
+        }
+    }
+
+    /** One cached sample. */
+    private record Sample(long second, long atMillis) {
+    }
+
+    /** One cached schema answer. */
+    private record Presence(boolean present, long atMillis) {
     }
 }

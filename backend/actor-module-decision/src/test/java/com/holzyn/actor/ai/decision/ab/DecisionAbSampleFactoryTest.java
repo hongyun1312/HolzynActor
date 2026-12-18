@@ -1,7 +1,7 @@
 package com.holzyn.actor.ai.decision.ab;
 
-import com.holzyn.actor.shared.dto.AiCallSampleView;
-import com.holzyn.actor.shared.port.AiCallObservationPort;
+import com.holzyn.actor.shared.dto.ai.AiCallSampleView;
+import com.holzyn.actor.shared.port.ai.AiCallObservationPort;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;

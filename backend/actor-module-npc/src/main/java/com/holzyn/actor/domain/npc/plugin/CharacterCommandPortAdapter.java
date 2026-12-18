@@ -25,10 +25,10 @@ import com.holzyn.actor.domain.character.vo.CharacterVO;
 import com.holzyn.actor.domain.npc.player.PlayerCharacterService;
 import com.holzyn.actor.domain.npc.profile.entity.ActorCharacter;
 import com.holzyn.actor.domain.npc.profile.repository.ActorCharacterRepository;
-import com.holzyn.actor.shared.dto.CardGenerationSummary;
-import com.holzyn.actor.shared.dto.CharacterDraft;
-import com.holzyn.actor.shared.dto.NewbornDraft;
-import com.holzyn.actor.shared.port.CharacterCommandPort;
+import com.holzyn.actor.shared.dto.character.CardGenerationSummary;
+import com.holzyn.actor.shared.dto.character.CharacterDraft;
+import com.holzyn.actor.shared.dto.character.NewbornDraft;
+import com.holzyn.actor.shared.port.character.CharacterCommandPort;
 
 /**
  * {@link CharacterCommandPort} 的过渡实现（；扩两条写入面）。
@@ -184,7 +184,7 @@ public class CharacterCommandPortAdapter implements CharacterCommandPort {
         Integer safeAge = com.holzyn.actor.shared.util.CharacterAges.normalize(age);
         patch(characterId, c -> {
             if (gender != null) {
-                c.setGender(gender);
+                c.setGender(com.holzyn.actor.shared.util.GenderTexts.normalize(gender));
             }
             if (safeAge != null) {
                 c.setAge(safeAge);
@@ -214,7 +214,7 @@ public class CharacterCommandPortAdapter implements CharacterCommandPort {
         child.setProjectId(draft.projectId());
         child.setType(draft.type() == null || draft.type().isBlank() ? "common" : draft.type());
         child.setName(draft.name());
-        child.setGender(draft.gender());
+        child.setGender(com.holzyn.actor.shared.util.GenderTexts.normalize(draft.gender()));
         child.setRace(draft.race());
         child.setSubRace(draft.subRace());
         child.setAffiliation(draft.affiliation());

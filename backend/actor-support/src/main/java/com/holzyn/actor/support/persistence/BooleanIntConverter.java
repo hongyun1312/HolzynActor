@@ -22,13 +22,13 @@ import jakarta.persistence.AttributeConverter;
 import jakarta.persistence.Converter;
 
 /**
- * 整数布尔 ↔ 数据库 boolean 的属性转换器（R5-A2）。
+ * 整数布尔 ↔ 数据库 boolean 的属性转换器。
  *
- * <p><b>为什么需要它</b>：R5 把 20 张表的 31 个「用 {@code integer} 模拟布尔」的列改成了
+ * <p><b>为什么需要它</b>： 把 20 张表的 31 个「用 {@code integer} 模拟布尔」的列改成了
  * 真正的 {@code boolean}（设计文档 §7.4、验收 L7-4）。但这些字段在 Java 侧被 200+ 处
  * 调用点当作 {@code 0/1} 使用，且部分 DTO 直接把它们序列化给前端（前端按 {@code 0/1} 判断）。
  * 一次性把 Java 字段改成 {@code Boolean} 会把「数据库类型规范」变成「HTTP 契约 + 前端行为变更」，
- * 与 R5「行为零变化」的批次判据冲突。</p>
+ * 与 「行为零变化」的批次判据冲突。</p>
  *
  * <p><b>做法</b>：数据库列保持 {@code boolean}，实体字段保持 {@code Integer}，中间加本转换器。
  * 于是：</p>
@@ -40,7 +40,7 @@ import jakarta.persistence.Converter;
  * </ul>
  *
  * <p><b>边界</b>：本类只解决「DB 类型 vs Java 类型」的桥接，不改变语义。Java 字段统一改成
- * {@code Boolean}、去掉转换器，是 R6 的收尾项（届时同步改 DTO 与前端判断）。</p>
+ * {@code Boolean}、去掉转换器，是 的收尾项（届时同步改 DTO 与前端判断）。</p>
  *
  * <p>所属模块：actor-support（跨模块共享的持久化基础设施）</p>
  */

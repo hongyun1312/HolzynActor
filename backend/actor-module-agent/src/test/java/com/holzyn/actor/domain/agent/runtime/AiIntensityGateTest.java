@@ -1,6 +1,6 @@
 package com.holzyn.actor.domain.agent.runtime;
 
-import com.holzyn.actor.shared.port.WorldEngineConfigPort;
+import com.holzyn.actor.shared.port.world.WorldEngineConfigPort;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
@@ -12,7 +12,7 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.when;
 
 /**
- * AI 强度闸门单元测试（宏观社会演化系统 M5，domain/agent/runtime，同包）。
+ * AI 强度闸门单元测试（宏观社会演化系统，domain/agent/runtime，同包）。
  * <p>职责：验证四档独立维度（programmatic/light/full/max）——档位归一化、默认 full、
  * programmatic 零 AI、light 预算减半、max 无预算限制、设置持久化+缓存、与 runMode 正交语义。</p>
  */

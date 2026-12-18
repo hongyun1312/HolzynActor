@@ -20,10 +20,10 @@ package com.holzyn.actor.domain.knowledge.service;
 
 import com.holzyn.actor.domain.knowledge.entity.ActorKnowledgeDoc;
 import com.holzyn.actor.domain.knowledge.repository.ActorKnowledgeDocRepository;
-import com.holzyn.actor.shared.dto.WorldLocationView;
-import com.holzyn.actor.shared.dto.WorldSettingView;
-import com.holzyn.actor.shared.port.WorldSeedPort;
-import com.holzyn.actor.shared.port.LocationQueryPort;
+import com.holzyn.actor.shared.dto.world.WorldLocationView;
+import com.holzyn.actor.shared.dto.world.WorldSettingView;
+import com.holzyn.actor.shared.port.worldgen.WorldSeedPort;
+import com.holzyn.actor.shared.port.world.LocationQueryPort;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -225,7 +225,7 @@ public class WorldKnowledgeSyncService {
         if (name != null && !name.isBlank()) {
             sb.append("【").append(name.trim()).append("】");
         }
-        String genre = ws.getGenre();
+        String genre = com.holzyn.actor.shared.view.WorldCategory.labelOf(ws.getGenre(), ws.language());
         String era = ws.getEra();
         if ((genre != null && !genre.isBlank()) || (era != null && !era.isBlank())) {
             sb.append("题材：").append(genre == null || genre.isBlank() ? "未知" : genre.trim());

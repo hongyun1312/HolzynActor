@@ -44,7 +44,7 @@ public interface ActorProjectRepository extends JpaRepository<ActorProject, Long
     List<ActorProject> findByUserIdAndDeletedOrderByUpdatedAtDesc(Long userId, Integer deleted);
 
     /**
-     * 查询全部未删除的项目（B3 世界推进引擎 scanAndAdvance 扫描用——不再按「最近有对话」
+ * 查询全部未删除的项目（世界推进引擎 scanAndAdvance 扫描用——不再按「最近有对话」
      * 的活跃窗口筛选，改为按每项目 world_running 常驻开关筛选，修 L-02/）。
      *
      * @param deleted 软删除标记（0 正常）

@@ -64,7 +64,7 @@ public class DialogueSessionService {
     private ActorDialogueMessageRepository messageRepository;
 
     /** 角色契约（归属校验与角色名都走 P01，不再直连 actor_profile 仓储） */
-    @Autowired(required = false)
+    @Autowired
     private CharacterQueryPort characterQueryPort;
 
     /** 冻结快照服务（进入对谈的机器状态快照，只读） */
@@ -80,12 +80,12 @@ public class DialogueSessionService {
      * {@code @Lazy} 放在构造参数上：模式端口背后是 world 域的服务链，延迟到首次调用再解析，
      * 不为一个进入路径引入启动期依赖顺序问题。</p>
      */
-    private final com.holzyn.actor.shared.port.OperatingModePort operatingModePort;
+    private final com.holzyn.actor.shared.port.world.OperatingModePort operatingModePort;
 
-    /** 世界回写（V1.2 M1：关闭会话补推时间 + 最后一次抽取；开关关时 no-op） */
+    /** 世界回写（V1.2：关闭会话补推时间 + 最后一次抽取；开关关时 no-op） */
     @Lazy
-    @Autowired(required = false)
-    private com.holzyn.actor.shared.port.WorldDialogPort dialogWorldService;
+    @Autowired
+    private com.holzyn.actor.shared.port.world.WorldDialogPort dialogWorldService;
 
     /** 默认标题截断长度（字符） */
     private static final int TITLE_MAX = 40;
@@ -96,14 +96,14 @@ public class DialogueSessionService {
      * @param operatingModePort 运行模式端口（进入对谈时切到聊天模式；单测可传 null 表示「不切模式」）
      */
     public DialogueSessionService(
-            @Lazy com.holzyn.actor.shared.port.OperatingModePort operatingModePort) {
+            @Lazy com.holzyn.actor.shared.port.world.OperatingModePort operatingModePort) {
         this.operatingModePort = operatingModePort;
     }
 
     /**
      * 新建对谈会话（单聊/群聊）。
      *
-     * <p>创建即进入聊天模式：先经 {@link com.holzyn.actor.shared.port.OperatingModePort} 把项目切到聊天模式
+     * <p>创建即进入聊天模式：先经 {@link com.holzyn.actor.shared.port.world.OperatingModePort} 把项目切到聊天模式
      * （世界冻结、实时决策关闭由模式切换一次写入），再由 {@link DialogueFreezeService#freeze} 快照
      * 冻结时刻/角色状态/在场，序列化存入会话行。</p>
      *
@@ -114,7 +114,7 @@ public class DialogueSessionService {
      *
      * @param projectId    项目 ID
      * @param userId       用户 ID
-     * @param type         会话类型（single/group；M1 仅 single）
+ * @param type 会话类型（single/group； 仅 single）
      * @param characterRef 单聊对谈角色（npc:{id}；type=single 必填）
      * @param title        会话标题（可空=延迟到首条玩家消息生成）
      *
@@ -166,7 +166,7 @@ public class DialogueSessionService {
     }
 
     /**
-     * 会话搜索（M6 打磨）：按关键字匹配标题/角色名/群聊场景地点名（大小写不敏感）。
+ * 会话搜索（打磨）：按关键字匹配标题/角色名/群聊场景地点名（大小写不敏感）。
      * 关键字为空/空白 → 等价 {@link #list}（全量）。纯本地 DB 只读，零 AI。
      *
      * @param projectId 项目 ID
@@ -228,19 +228,17 @@ public class DialogueSessionService {
         s.setStatus("closed");
         s.setUpdatedAt(LocalDateTime.now());
         sessionRepository.save(s);
-        // V1.2 M1：关闭时补推冻结态时间成本 + 最后一次批量抽取（开关关时 no-op）
-        if (dialogWorldService != null) {
-            try {
-                dialogWorldService.onSessionClosed(projectId, "dialogue", sessionId, s.getUserId(),
-                        s.getFrozenGameSecond() != null);
-            } catch (Exception e) {
-                log.warn("[对谈] 关闭会话世界回写失败（fail-open）: session={} : {}", sessionId, e.getMessage());
-            }
+        // V1.2：关闭时补推冻结态时间成本 + 最后一次批量抽取（开关关时 no-op）
+        try {
+            dialogWorldService.onSessionClosed(projectId, "dialogue", sessionId, s.getUserId(),
+                    s.getFrozenGameSecond() != null);
+        } catch (Exception e) {
+            log.warn("[对谈] 关闭会话世界回写失败（fail-open）: session={} : {}", sessionId, e.getMessage());
         }
     }
 
     /**
-     * 更新作者注释配置（M4，可选）：常驻提示 + 位置（深度）+ 频率（每 N 条注入）。
+ * 更新作者注释配置（可选）：常驻提示 + 位置（深度）+ 频率（每 N 条注入）。
      * 零 AI，短事务。作者注释为空串=清除（不再注入）。
      *
      * @param projectId        项目 ID
@@ -271,7 +269,7 @@ public class DialogueSessionService {
     }
 
     /**
-     * 更新滚动窗口摘要（M4 超窗自动摘要落点；由 {@code DialogueSummaryService} 在 AI 摘要
+ * 更新滚动窗口摘要（超窗自动摘要落点；由 {@code DialogueSummaryService} 在 AI 摘要
      * 生成成功后经本方法短事务写回——AI 调用方无 @Transactional，写回与 AI 分离）。
      *
      * @param projectId           项目 ID
@@ -291,7 +289,7 @@ public class DialogueSessionService {
     }
 
     /**
-     * 更新群聊场景地点（M5 换场；会话行写入口，由 {@code DialogueGroupService} 编排调用）。
+ * 更新群聊场景地点（换场；会话行写入口，由 {@code DialogueGroupService} 编排调用）。
      * 零 AI，短事务。locationId/locationName 均可空（空=无场景地点，成员可由拉人补充）。
      *
      * @param projectId    项目 ID
@@ -309,7 +307,7 @@ public class DialogueSessionService {
     }
 
     /**
-     * 记录沉淀版本（M6：会话 {@code player_relation_version} 写入口，短事务）。
+ * 记录沉淀版本（会话 {@code player_relation_version} 写入口，短事务）。
      * 由 {@code DialogueConsolidationService.apply} 在关系/记忆写完后调用（其自身零 AI）。
      *
      * @param projectId 项目 ID
@@ -342,7 +340,7 @@ public class DialogueSessionService {
         }
         if (s.getCharacterRef() != null) {
             Long id = NpcRefs.idOf(s.getCharacterRef());
-            if (id != null && characterQueryPort != null) {
+            if (id != null ) {
                 try {
                     String name = characterQueryPort.nameOf(id);
                     if (name != null && name.toLowerCase().contains(kw)) {
@@ -362,7 +360,7 @@ public class DialogueSessionService {
             return;
         }
         Long id = NpcRefs.idOf(characterRef);
-        if (id == null || characterQueryPort == null) {
+        if (id == null ) {
             throw new BizException(404, "对谈角色不存在");
         }
         // profileInProject 的口径与 findByIdAndProjectId 一致（含软删行）——档案存在即会话可建，
@@ -431,7 +429,7 @@ public class DialogueSessionService {
     /** 会话 → 视图（角色名 + 冻结时间文本附带）。 */
     private DialogueSessionVO toVO(ActorDialogueSession s, Long messageCount) {
         String characterName = null;
-        if (s.getCharacterRef() != null && characterQueryPort != null) {
+        if (s.getCharacterRef() != null ) {
             Long id = NpcRefs.idOf(s.getCharacterRef());
             if (id != null) {
                 characterName = characterQueryPort.nameOf(id);

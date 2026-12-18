@@ -22,10 +22,10 @@ import com.holzyn.actor.domain.item.config.ItemProperties;
 import com.holzyn.actor.domain.item.entity.ActorItemDef;
 import com.holzyn.actor.domain.item.entity.ActorItemLedger;
 import com.holzyn.actor.domain.item.entity.ActorItemStack;
-import com.holzyn.actor.shared.dto.DurabilityChange;
+import com.holzyn.actor.shared.dto.item.DurabilityChange;
 import com.holzyn.actor.domain.item.model.InsufficientItemException;
 import com.holzyn.actor.shared.util.ItemRefs;
-import com.holzyn.actor.shared.dto.ItemView;
+import com.holzyn.actor.shared.dto.item.ItemView;
 import com.holzyn.actor.domain.item.repository.ActorItemDefRepository;
 import com.holzyn.actor.domain.item.repository.ActorItemLedgerRepository;
 import com.holzyn.actor.domain.item.repository.ActorItemStackRepository;
@@ -585,6 +585,57 @@ public class InventoryService {
             return own;
         }
         return defRepository.findByProjectIdAndItemKey(ActorItemDef.GLOBAL_PROJECT, key);
+    }
+
+    /**
+     * Renames the currency catalogue entry to the word this world's economy uses.
+     *
+     * The seed catalogue ships one currency row named after copper cash, and every world inherited it:
+     * a town with banks still paid in strings of copper coins. The row is only relabelled, never
+     * removed - cash amounts elsewhere are plain numbers whose unit is decided by the world.
+     *
+     * @param projectId project whose catalogue row is relabelled
+     * @param eraLevel  declared tech level; pre-modern and fantasy worlds keep the seeded name
+     */
+    @Transactional
+    public void relabelCurrency(Long projectId, String eraLevel) {
+        if (projectId == null) {
+            return;
+        }
+        String label = currencyLabelOf(eraLevel);
+        if (label == null) {
+            return;
+        }
+        try {
+            // The seeded catalogue lives in the shared rows (project_id=0), so looking the currency up
+            // by project alone found nothing and every world kept paying in copper cash. Both scopes
+            // are read, ordered by project id, and the world's own row wins when it has one.
+            ActorItemDef def = defRepository
+                    .findByProjectIdInOrderByProjectIdAscItemKeyAsc(List.of(0L, projectId))
+                    .stream()
+                    .filter(d -> "coin".equals(d.getItemKey()))
+                    .reduce((shared, own) -> own)
+                    .orElse(null);
+            if (def == null || label.equals(def.getName())) {
+                return;
+            }
+            def.setName(label);
+            defRepository.save(def);
+            log.info("[物品] 本世界货币改称「{}」（时代档 {}）", label, eraLevel);
+        } catch (RuntimeException e) {
+            log.warn("[物品] 货币改名失败（不影响供给）：{}", e.getMessage());
+        }
+    }
+
+    /** Currency word for an era; null when the seeded word already fits. */
+    private static String currencyLabelOf(String eraLevel) {
+        String level = eraLevel == null ? "" : eraLevel.trim().toLowerCase(java.util.Locale.ROOT);
+        return switch (level) {
+            case "industrial" -> "银元";
+            case "modern" -> "元";
+            case "future" -> "信用点";
+            default -> null;
+        };
     }
 
     // ==================== 核心移动 ====================

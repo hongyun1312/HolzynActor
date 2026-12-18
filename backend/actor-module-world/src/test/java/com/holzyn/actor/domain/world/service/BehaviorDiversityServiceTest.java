@@ -9,9 +9,9 @@ import com.holzyn.actor.domain.world.repository.ActorMacroDiversityRepository;
 import com.holzyn.actor.domain.world.repository.ActorMesoGroupRepository;
 import com.holzyn.actor.domain.world.repository.ActorMesoMembershipRepository;
 import com.holzyn.actor.domain.world.repository.ActorWorldMacroDeltaRepository;
-import com.holzyn.actor.shared.dto.NpcStateView;
-import com.holzyn.actor.shared.port.AiIntensityPort;
-import com.holzyn.actor.shared.port.NpcStatePort;
+import com.holzyn.actor.shared.dto.character.NpcStateView;
+import com.holzyn.actor.shared.port.ai.AiIntensityPort;
+import com.holzyn.actor.shared.port.character.NpcStatePort;
 import com.holzyn.actor.shared.port.TraceContextPort;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -36,9 +36,10 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import com.holzyn.actor.domain.world.service.BehaviorDiversityService;
 import com.holzyn.actor.domain.world.service.WorldClockService;
+import com.holzyn.actor.shared.util.PromptSections;
 
 /**
- * 行为多样性注入器单元测试（宏观社会演化系统 M6.5b，domain/world/service，同包）。
+ * 行为多样性注入器单元测试（宏观社会演化系统.5b，domain/world/service，同包）。
  * <p>职责：验证三类噪声（OCEAN 偏好波动/情绪干扰/社会参照）、人格稳定度钳制、档位联动
  * （programmatic 关闭/light 弱幅）、衰减、注入段组装、记录落库、读接口。</p>
  */
@@ -136,7 +137,7 @@ class BehaviorDiversityServiceTest {
                 .thenReturn(List.of());
         String seg = service.inject(100L, "special:1", 6L * 3600L, null);
         assertNotNull(seg, "应有偏好波动注入");
-        assertTrue(seg.startsWith("【状态涟漪】"));
+        assertTrue(seg.startsWith(PromptSections.STATE_RIPPLE));
         var captor = org.mockito.ArgumentCaptor.forClass(ActorMacroDiversity.class);
         verify(diversityRepository).save(captor.capture());
         assertEquals("special:1", captor.getValue().getActorRef());
@@ -154,8 +155,8 @@ class BehaviorDiversityServiceTest {
                 .thenReturn(List.of());
         String seg = service.inject(100L, "special:1", 6L * 3600L, null);
         assertNotNull(seg);
-        assertTrue(seg.contains("情绪"), "段应含情绪干扰描述");
-        assertTrue(seg.contains("保守"), "负愉悦 → 偏保守");
+        assertTrue(seg.contains("Emotion: "), "段应含情绪干扰描述");
+        assertTrue(seg.contains("low, so cautious"), "负愉悦 → 偏保守");
     }
 
     /** 社会参照：同组 2 人以上窗口内同类行为 → 从众文本；不足 2 人 → null。 */
@@ -187,7 +188,7 @@ class BehaviorDiversityServiceTest {
                 .thenReturn(List.of(d2, d3));
         String ref = service.socialReference(100L, "special:1", 10L * 86400L);
         assertNotNull(ref, "同组 2 人囤积应产生从众参照");
-        assertTrue(ref.contains("囤积"), "从众方向=囤积");
+        assertTrue(ref.contains("hoarding"), "从众方向=囤积");
         // 不足 socialMinActors → null
         when(deltaRepository.findByProjectIdAndGameDayBetweenOrderByGameDayAsc(anyLong(), anyLong(), anyLong()))
                 .thenReturn(List.of(d2));

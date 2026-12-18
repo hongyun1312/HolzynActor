@@ -29,9 +29,9 @@ import com.holzyn.actor.ai.decision.ab.entity.ActorDecisionAbSample;
 import com.holzyn.actor.ai.decision.ab.repository.ActorDecisionAbRunRepository;
 import com.holzyn.actor.ai.decision.ab.repository.ActorDecisionAbSampleRepository;
 import com.holzyn.actor.shared.error.BizException;
-import com.holzyn.actor.shared.dto.JudgeScore;
-import com.holzyn.actor.shared.dto.PromptVars;
-import com.holzyn.actor.shared.port.JudgePort;
+import com.holzyn.actor.shared.dto.platform.JudgeScore;
+import com.holzyn.actor.shared.dto.platform.PromptVars;
+import com.holzyn.actor.shared.port.platform.JudgePort;
 import com.holzyn.actor.shared.port.PromptCatalog;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -55,7 +55,7 @@ import java.util.concurrent.TimeUnit;
  * 决策模型 A/B 质量评估 · 异步批跑编排。
  * <p>流程：</p>
  * <ol>
- * <li><b>样本构造</b>：{@link DecisionAbSampleFactory} 从青禾村真实运行记录
+ * <li><b>样本构造</b>：{@link DecisionAbSampleFactory} 从真实世界运行记录
  * （actor_ai_call_log）抽取真实情境 → 三类场景三题型判定题（配额：情绪 75 /
  * 候选选择 75 / 社交意愿 50）；</li>
  * <li><b>落样本</b>：actor_decision_ab_sample 行（seq 递增，题面/情境快照）；</li>

@@ -16,7 +16,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-// 观测域只读聚合 API（布局重构批次③ 的后端配套，纯只读、零 AI 成本；R6-A3：换成生成客户端）
+// 观测域只读聚合 API（布局重构批次③ 的后端配套，纯只读、零 AI 成本；：换成生成客户端）
 import { configuration, unwrap } from './client'
 import { ProjectObservabilityApi } from './generated/api/project-observability-api'
 

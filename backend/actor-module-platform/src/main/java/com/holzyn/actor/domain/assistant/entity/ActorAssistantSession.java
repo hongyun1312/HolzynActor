@@ -64,7 +64,7 @@ public class ActorAssistantSession {
     private String defaultMode = "narrative";
 
     /**
-     * 干预确认粒度（M4，能力域 F）：strict 严格（每次确认）/ standard 标准（默认，
+ * 干预确认粒度（能力域 F）：strict 严格（每次确认）/ standard 标准（默认，
      * 低风险首次确认后放行、高风险每次确认）/ trust 信任（自动执行仅结果通知）。
      */
     @Column(name = "confirm_mode", length = 16)
@@ -81,11 +81,11 @@ public class ActorAssistantSession {
     /** 更新时间（列表按此倒序；每次新消息刷新） */
     @Column(name = "updated_at")
     private LocalDateTime updatedAt;
-    /** 世界时间轴（游戏秒）：R5 起由 {@code WorldTimeListener} 统一填充，读不到时钟写 0 并告警。 */
+    /** 世界时间轴（游戏秒）： 起由 {@code WorldTimeListener} 统一填充，读不到时钟写 0 并告警。 */
     @Column(name = "game_second")
     private Long gameSecond;
 
-    /** 乐观锁版本号（R5 标准列）：JPA {@code @Version} 维护，每次更新 +1。 */
+    /** 乐观锁版本号（标准列）：JPA {@code @Version} 维护，每次更新 +1。 */
     @Version
     @Column(name = "row_version", nullable = false)
     private long rowVersion;

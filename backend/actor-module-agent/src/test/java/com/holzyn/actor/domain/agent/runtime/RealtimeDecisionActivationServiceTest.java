@@ -1,6 +1,6 @@
 package com.holzyn.actor.domain.agent.runtime;
 
-import com.holzyn.actor.shared.port.WorldEngineConfigPort;
+import com.holzyn.actor.shared.port.world.WorldEngineConfigPort;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
@@ -16,29 +16,29 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
- * 实时决策激活闸门单元测试（世界演化与游戏时间系统 M6 用户需求，domain/agent/runtime，同包）。
+ * 实时决策激活闸门单元测试（世界演化与游戏时间系统 用户需求，domain/agent/runtime，同包）。
  * <p>职责：验证——① 默认关（无引擎行/存量 NULL=关，后端启动不自动运行）；② 手动常开（setManual
  * 持久化 DB + 缓存生效，优先于页面自动态）；③ 页面级开/关（sandbox/evolution 幂等，markOpen 激活、
  * markClose 去激活）；④ isActive 判定 = 手动常开 ∪ 沙盘页打开 ∪ 演化会话进行，任一成立即激活；
- * ⑤ <b>M6 世界静止语义（2026-09-08）</b>：markOpen（打开沙盘/演化页）与 setManual(true) 激活时
+ * ⑤ <b> 世界静止语义</b>：markOpen（打开沙盘/演化页）与 setManual(true) 激活时
  * 重置引擎回补基准（worldClockService.anchorEngineToNow）——世界从冻结进度接续、不补离线进度；
  * markClose / setManual(false) 关闭时不重置（世界静止）。</p>
- * <p>设计依据：2026-09-07 用户需求（后端启动不自动运行实时行为决策——默认关，仅打开沙盘/演化页
- * 或手动常开时世界才推进；进度由 last_game_second 持久化延续）+ 2026-09-08 用户需求（关闭=世界静止，
+ * <p>设计依据： 用户需求（后端启动不自动运行实时行为决策——默认关，仅打开沙盘/演化页
+ * 或手动常开时世界才推进；进度由 last_game_second 持久化延续）+ 用户需求（关闭=世界静止，
  * 重新打开=从冻结进度接续推进，不把关闭期间落下的进度补回来）。</p>
  */
 class RealtimeDecisionActivationServiceTest {
 
     private WorldEngineConfigPort engineConfigPort;
-    private com.holzyn.actor.shared.port.WorldRuntimePort worldClockService;
+    private com.holzyn.actor.shared.port.world.WorldRuntimePort worldClockService;
     private RealtimeDecisionActivationService service;
 
     @BeforeEach
     void setUp() {
         engineConfigPort = Mockito.mock(WorldEngineConfigPort.class);
-        worldClockService = Mockito.mock(com.holzyn.actor.shared.port.WorldRuntimePort.class);
+        worldClockService = Mockito.mock(com.holzyn.actor.shared.port.world.WorldRuntimePort.class);
         service = new RealtimeDecisionActivationService(engineConfigPort);
-        // 注入世界时钟服务（M6 世界静止语义：激活时重置引擎回补基准）
+        // 注入世界时钟服务（世界静止语义：激活时重置引擎回补基准）
         ReflectionTestUtils.setField(service, "worldRuntimePort", worldClockService);
         // 默认无引擎行（懒创建前=关）
         when(engineConfigPort.realtimeDecisionEnabled(anyLong())).thenReturn(false);
@@ -69,7 +69,7 @@ class RealtimeDecisionActivationServiceTest {
 
     @Test
     void manualEnabledLoadsFromDbLazily() {
-        // O2（2026-09-16）：DB 常开标记仅在 auto-resume=true 配置下启动懒加载恢复
+        // O2：DB 常开标记仅在 auto-resume=true 配置下启动懒加载恢复
         service.setAutoResume(true);
         when(engineConfigPort.realtimeDecisionEnabled(1L)).thenReturn(true);
         assertTrue(service.isManualEnabled(1L), "auto-resume=true：DB 持久化常开恢复（重启后保持）");
@@ -83,7 +83,7 @@ class RealtimeDecisionActivationServiceTest {
         assertFalse(service.isManualEnabled(1L), "DB 显式 0=关");
     }
 
-    // ==================== O2 世界运行时门控：启动全静止（2026-09-16 用户需求） ====================
+    // ==================== O2 世界运行时门控：启动全静止（用户需求） ====================
 
     /**
      * O2 启动全静止：auto-resume=false（默认）时，即使 DB 存有上次「手动常开」标记，
@@ -131,6 +131,24 @@ class RealtimeDecisionActivationServiceTest {
     }
 
     @Test
+    void manualStopClearsPageSourcesLeftBehind() {
+        // Real failure: a sandbox page vanished without calling markClose (browser killed) and the
+        // world kept advancing for twenty minutes while the manual switch read "off".
+        service.markOpen(1L, RealtimeDecisionActivationService.REASON_SANDBOX);
+        service.setManual(1L, false);
+        assertFalse(service.isSandboxActive(1L), "手动停止必须清掉页面激活源");
+        assertFalse(service.isActive(1L), "停止后世界不得继续推进");
+    }
+
+    @Test
+    void manualStopAlsoClearsEvolutionSource() {
+        service.markOpen(1L, RealtimeDecisionActivationService.REASON_EVOLUTION);
+        service.setManual(1L, false);
+        assertFalse(service.isEvolutionActive(1L));
+        assertFalse(service.isActive(1L));
+    }
+
+    @Test
     void anyReasonOpenActivates() {
         // 沙盘 + 演化任一打开即激活；仅关一方仍激活（另一原因保持）
         service.markOpen(1L, RealtimeDecisionActivationService.REASON_SANDBOX);
@@ -167,7 +185,7 @@ class RealtimeDecisionActivationServiceTest {
         verify(engineConfigPort, times(1)).setRealtimeDecisionEnabled(1L, false);
     }
 
-    // ==================== M6 世界静止语义：激活重置引擎回补基准 ====================
+    // ==================== 世界静止语义：激活重置引擎回补基准 ====================
 
     @Test
     void markOpenResetsEngineAnchor() {
@@ -201,7 +219,7 @@ class RealtimeDecisionActivationServiceTest {
         verifyNoInteractions(worldClockService);
     }
 
-    // ==================== U1 Unity 连接独占激活（2026-09-21，用户决策：连接期间独占） ====================
+    // ==================== U1 Unity 连接独占激活（用户决策：连接期间独占） ====================
 
     /**
      * U1 独占激活：Unity 连接期间 isActive 只看 Unity 源——即使沙盘/演化/手动全关，

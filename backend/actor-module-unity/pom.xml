@@ -6,7 +6,7 @@
     <parent>
         <groupId>com.holzyn</groupId>
         <artifactId>holzyn-actor-parent</artifactId>
-        <version>1.1.4-beta.1</version>
+        <version>1.1.5-beta.1</version>
     </parent>
 
     <artifactId>actor-module-unity</artifactId>
@@ -17,11 +17,11 @@
       依赖铁律（设计文档 §4.3 / §4.7）：
         · 只允许依赖 actor-shared + 第三方库；
         · 不依赖任何 actor-module-*（sandbox / world / agent 的事实一律走 shared.port）；
-        · 不依赖 actor-runtime / actor-legacy（反向：legacy 允许依赖本构件，R7 消失）。
+ · 不依赖 actor-runtime / actor-legacy（反向：legacy 允许依赖本构件， 消失）。
 
-      B3 起本构件装真代码：Unity 通道（协议编解码、会话注册表、坐标换算、WS 配置）。
+ 起本构件装真代码：Unity 通道（协议编解码、会话注册表、坐标换算、WS 配置）。
       与 legacy 之间的全部接缝就是 com.holzyn.actor.transition.unity 下的适配器，
-      R7 删除 legacy 时那些适配器由各领域自己的端口实现替代。
+ 删除 legacy 时那些适配器由各领域自己的端口实现替代。
     -->
 
     <dependencies>

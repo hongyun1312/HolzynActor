@@ -176,8 +176,10 @@ class PromptEngineeringTest {
     @Test
     void normalizerUnifiesOutputRuleWording() {
         String out = PromptNormalizer.normalize("请严格输出一个 JSON 对象，禁止输出任何其他文字。");
-        assertTrue(out.contains("请严格输出 JSON 对象，禁止输出任何其他文字。"));
+        // Legacy Chinese wording converges on the single English rule; the all-caps anchor stays.
+        assertTrue(out.contains(com.holzyn.actor.shared.util.PromptPhrases.JSON_ONLY));
         assertTrue(out.contains("DO NOT OUTPUT ANYTHING OTHER THAN VALID JSON."));
+        assertFalse(out.contains("请严格输出一个 JSON 对象"));
     }
 
     @Test

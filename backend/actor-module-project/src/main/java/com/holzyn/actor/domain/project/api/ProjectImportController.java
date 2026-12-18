@@ -51,7 +51,7 @@ import java.util.concurrent.Executors;
 /**
  * 文件解析建世界控制器（上传 txt/md → AI 解析 → 预览 → 确认创建）。
  *
- * <p><b>路径为什么是 {@code /api/worlds/parse} 而不是 {@code /import}（V1.1.2-beta.1 M6）</b>：
+ * <p><b>路径为什么是 {@code /api/worlds/parse} 而不是 {@code /import}（V1.1.2-beta.1）</b>：
  * {@code /api/worlds/import} 已被"导入 {@code .holzyn} 存档包"占用（{@code WorldLifecycleController}）。
  * 两者语义完全不同——一个是"从零建一个新世界"，一个是"把别人的存档搬过来"——共用前缀会让
  * 请求上下文判定（{@code WorldRequestContextFilter}）必须为每条子路径开例外，最终没人说得清哪条走目录库。</p>
@@ -130,8 +130,8 @@ public class ProjectImportController {
      */
     @PostMapping(value = "/parse/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public SseEmitter parseStream(@RequestParam("files") MultipartFile[] files) {
-        // 不限时：程序持续输出即可一直等待（贴合「只要还在正常输出就重置超时」）； 统一工具创建
-        SseEmitter emitter = sseLifecycle.create(0L, 0L, null);
+        // 不限时：程序持续输出即可一直等待（贴合「只要还在正常输出就重置超时」）；带心跳保活
+        SseEmitter emitter = sseLifecycle.create(0L, SseLifecycle.DEFAULT_HEARTBEAT_MS, null);
         // 关键：必须在请求线程获取 userId（SecurityContext 是 ThreadLocal，不会自动传入异步线程）
         Long userId = identityPort.currentUserId();
         parseExecutor.execute(() -> {

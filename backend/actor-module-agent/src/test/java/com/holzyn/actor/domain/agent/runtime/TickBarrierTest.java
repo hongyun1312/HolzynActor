@@ -170,22 +170,51 @@ class TickBarrierTest {
     }
 
     /**
-     * 连续超时自愈：连续 N 次超时后清零在途计数——防某个漏掉 complete 的 bug 让每 tick 都白等满
-     * max-wait-ms（观测数据反噬业务）。
+     * 连续超时 → 停止等待但保留在途计数；在途自然排空后恢复常规等待语义。
      */
     @Test
-    void consecutiveTimeoutsSelfHealPendingCount() {
+    void consecutiveTimeoutsStopWaitingWithoutClearingPending() {
         prop("maxWaitMs", 1L);
         prop("selfHealAfterTimeouts", 2);
         barrier.beginTick(1L);
         barrier.register(1L); // 故意漏 complete
 
         assertTrue(barrier.awaitQuiescence(1L).timedOut(), "第 1 次超时");
-        assertEquals(1, barrier.pending(1L), "未达阈值不清零");
+        assertEquals(1, barrier.pending(1L), "未达阈值仍按实等待");
         assertTrue(barrier.awaitQuiescence(1L).timedOut(), "第 2 次超时");
-        assertEquals(0, barrier.pending(1L), "达阈值自愈清零");
-        assertFalse(barrier.awaitQuiescence(1L).timedOut(), "自愈后不再白等");
+        assertEquals(1, barrier.pending(1L), "停止等待不得清掉在途计数（任务可能还在跑）");
+        assertFalse(barrier.awaitQuiescence(1L).timedOut(), "停止等待后不再白等");
+        assertEquals(0L, barrier.awaitQuiescence(1L).waitedMs(), "停止等待后不再耗时");
+        barrier.complete(1L);
+        assertEquals(0, barrier.pending(1L), "自然完成后归零");
+        assertFalse(barrier.awaitQuiescence(1L).timedOut(), "归零后恢复常规语义");
+    }
+
+    /**
+     * 停止等待后仍有新任务在跑：complete 归零才恢复等待，期间不再耗时。
+     */
+    @Test
+    void waitingResumesOnlyAfterInflightDrains() {
+        prop("maxWaitMs", 2L);
+        prop("selfHealAfterTimeouts", 1);
+        barrier.beginTick(1L);
+        barrier.register(1L);
+        assertTrue(barrier.awaitQuiescence(1L).timedOut());
+        assertEquals(0L, barrier.awaitQuiescence(1L).waitedMs(), "已停止等待");
+
+        barrier.register(1L); // 仍有在途（共 2 个）
+        assertEquals(2, barrier.pending(1L));
+        assertEquals(0L, barrier.awaitQuiescence(1L).waitedMs(), "在途未排空，继续不等待");
+        barrier.complete(1L);
+        assertEquals(1, barrier.pending(1L));
+        assertEquals(0L, barrier.awaitQuiescence(1L).waitedMs(), "仍在途，继续不等待");
+        barrier.complete(1L);
         assertEquals(0, barrier.pending(1L));
+
+        barrier.register(1L);
+        TickBarrier.AwaitResult resumed = barrier.awaitQuiescence(1L);
+        assertTrue(resumed.waitedMs() >= 1L, "排空后恢复正常等待（真的等了 budget）");
+        assertTrue(resumed.timedOut());
     }
 
     /** 超时后正常完成：连续超时计数复位（不误触发自愈）。 */

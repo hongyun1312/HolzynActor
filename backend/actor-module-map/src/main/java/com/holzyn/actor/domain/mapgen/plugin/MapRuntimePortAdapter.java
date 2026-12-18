@@ -26,10 +26,10 @@ import com.holzyn.actor.domain.mapnav.entity.ActorNpcPath;
 import com.holzyn.actor.domain.mapnav.entity.ActorNpcPosition;
 import com.holzyn.actor.domain.mapnav.repository.ActorNpcPathRepository;
 import com.holzyn.actor.domain.mapnav.service.NpcPositionService;
-import com.holzyn.actor.shared.dto.MapFeatureFootprint;
-import com.holzyn.actor.shared.dto.MapNpcPosition;
-import com.holzyn.actor.shared.dto.MapPathView;
-import com.holzyn.actor.shared.port.MapRuntimePort;
+import com.holzyn.actor.shared.dto.map.MapFeatureFootprint;
+import com.holzyn.actor.shared.dto.map.MapNpcPosition;
+import com.holzyn.actor.shared.dto.map.MapPathView;
+import com.holzyn.actor.shared.port.map.MapRuntimePort;
 import lombok.extern.slf4j.Slf4j;
 
 import java.util.ArrayList;

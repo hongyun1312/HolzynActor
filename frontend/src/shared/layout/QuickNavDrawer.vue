@@ -13,9 +13,9 @@
 -->
 <template>
   <!--
-    导航型抽屉内容：把某个「域」或「置顶组」的入口以卡片形式铺开，点击直达。
-    用途：顶栏左侧那几个图标（角色 / 记忆与知识 / 世界设定）点击后展开——
-    对齐酒馆「点图标看一眼、点一下就进」的肌肉记忆，同时不必记住侧栏位置。
+    Navigation drawer body: lays out one domain or the pinned group as cards that navigate on click.
+    The topbar icons open these, which keeps the tavern habit of clicking an icon to look and clicking
+    once more to go, without having to remember where the entry sits in the sidebar.
   -->
   <div class="qnd">
     <div class="qnd-head">
@@ -40,32 +40,42 @@
     </button>
 
     <div class="qnd-foot">
-      <span class="qnd-tip">提示：等长的面板都可用面板头部的「钥匙图标」固定为常驻，固定后不会被 Esc 或点击空白关闭。</span>
+      <span class="qnd-tip">{{ t('shell.quickNav.tip') }}</span>
     </div>
   </div>
 </template>
 
 <script setup>
 /**
- * 导航型抽屉内容组件。
+ * Navigation drawer body.
  *
- * <p>职责：按 domainKey 从 navModel 取该域（或置顶组）的导航项，渲染为可点击卡片；
- * 点击后跳转并关闭抽屉。当前所在页会高亮并显示对勾。</p>
- *
- * <p>为什么不做成「侧栏已经有的东西再来一遍」：顶栏图标的价值在于**不必先看侧栏**——
- * 尤其在窄屏侧栏被收起、或用户在对话页深处时，点一个图标就能直接跳到目标页。</p>
+ * Resolves the entries of one domain or the pinned group from the nav model and renders them as
+ * clickable cards; clicking navigates and closes the drawer, and the current page is highlighted.
+ * The topbar icons exist so the sidebar is not a prerequisite: on narrow screens where it is
+ * collapsed, or deep inside a dialogue, one click still jumps straight to the target page.
  */
 import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useLayoutStore } from '@/shared/store/layout'
-import { DOMAINS, PINNED_ITEMS, NAV_ITEMS, DIALOGUE_ITEMS, DIALOGUE_SETTINGS_ITEMS, itemPath, findItemByPath } from './navModel'
+import { worldModeOf } from '@/shared/store/worldMode'
+import { t } from '@/i18n'
+import {
+  DOMAINS,
+  DIALOGUE_ITEMS,
+  DIALOGUE_SETTINGS_ITEMS,
+  PINNED_ITEMS,
+  findItemByPath,
+  itemPath,
+  navItemsForMode
+} from './navModel'
+import { navDomainDesc, navDomainName, navItemDesc, navItemName } from './navLabels'
 
 const props = defineProps({
-  /** 域 key（world/cast/mind/observe/settings），或 'pinned' 表示置顶组 */
+  /** Domain key, or 'pinned' for the pinned group */
   domainKey: { type: String, required: true },
-  /** 项目 ID（拼绝对路径） */
+  /** Project id used to build absolute paths */
   projectId: { type: Number, default: null },
-  /** 当前界面（浮生 / 对谈）：'pinned' 置顶组在对话界面展示对谈界面项 */
+  /** Current interface; the pinned group shows dialogue entries while in dialogue mode */
   interfaceKey: { type: String, default: 'fusheng' }
 })
 
@@ -75,25 +85,38 @@ const layout = useLayoutStore()
 
 const meta = computed(() => {
   if (props.domainKey === 'pinned') {
-    // 主工作区抽屉随界面切换：对谈界面显示对谈项
+    // The main workspace drawer follows the interface
     return props.interfaceKey === 'dialogue'
-      ? { name: '对谈', icon: 'ic_public_message', desc: '与角色对谈 · 世界静止' }
-      : { name: '主工作区', icon: 'ic_gallery_map_all', desc: '世界地图与对话' }
+      ? {
+          name: t('shell.quickNav.dialogueName'),
+          icon: 'ic_public_message',
+          desc: t('shell.quickNav.dialogueDesc')
+        }
+      : {
+          name: t('shell.quickNav.workspaceName'),
+          icon: 'ic_gallery_map_all',
+          desc: t('shell.quickNav.workspaceDesc')
+        }
   }
-  const d = DOMAINS.find(x => x.key === props.domainKey)
-  return d ? { name: d.name, icon: d.icon, desc: d.desc } : { name: '快捷入口', icon: 'ic_public_file', desc: '' }
+  const d = DOMAINS.find((x) => x.key === props.domainKey)
+  return d
+    ? { name: navDomainName(d), icon: d.icon, desc: navDomainDesc(d) }
+    : { name: t('shell.quickNav.fallbackName'), icon: 'ic_public_file', desc: '' }
 })
 
 const items = computed(() => {
+  const localize = (i) => ({ ...i, name: navItemName(i), desc: navItemDesc(i) })
   if (props.domainKey === 'pinned') {
-    return props.interfaceKey === 'dialogue'
-      ? [...DIALOGUE_ITEMS, ...DIALOGUE_SETTINGS_ITEMS].map(i => ({ ...i }))
-      : PINNED_ITEMS.map(i => ({ ...i }))
+    const source = props.interfaceKey === 'dialogue' ? [...DIALOGUE_ITEMS, ...DIALOGUE_SETTINGS_ITEMS] : PINNED_ITEMS
+    return source.map(localize)
   }
-  return NAV_ITEMS.filter(i => i.domain === props.domainKey).map(i => ({ ...i }))
+  // The drawer trims entries the same way the sidebar does, so a daily world hides live/graph/overview
+  return navItemsForMode(worldModeOf(props.projectId))
+    .filter((i) => i.domain === props.domainKey)
+    .map(localize)
 })
 
-const activeKey = computed(() => findItemByPath(route.path, props.projectId)?.key || '')
+const activeKey = computed(() => findItemByPath(route.path, props.projectId, worldModeOf(props.projectId))?.key || '')
 
 function go(item) {
   const target = itemPath(props.projectId, item.path)
@@ -104,30 +127,83 @@ function go(item) {
 </script>
 
 <style scoped>
-.qnd { display: flex; flex-direction: column; gap: 4px; }
-.qnd-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 8px; color: var(--text-secondary); }
-.qnd-title { font-weight: 600; color: var(--text-primary); }
-.qnd-desc { font-size: 0.76rem; color: var(--text-tertiary); }
+.qnd {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.qnd-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 8px;
+  color: var(--text-secondary);
+}
+.qnd-title {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.qnd-desc {
+  font-size: var(--fs-body-sm);
+  color: var(--text-tertiary);
+}
 
 .qnd-item {
-  display: flex; align-items: center; gap: 10px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
   width: 100%;
   padding: 9px 10px;
   background: var(--bg-layer-2);
   border: 1px solid transparent;
-  border-radius: var(--radius-md, 12px);
+  border-radius: var(--radius-md);
   text-align: left;
   cursor: pointer;
-  transition: all .15s var(--dsw-ease);
+  transition: all var(--duration-hover) var(--ease-standard);
 }
-.qnd-item:hover { border-color: var(--accent-border); background: var(--bg-layer-1); transform: translateX(2px); }
-.qnd-item.active { border-color: var(--accent-border); background: var(--accent-soft); }
-.qnd-icon { color: var(--accent-text); flex-shrink: 0; }
-.qnd-text { display: flex; flex-direction: column; min-width: 0; flex: 1; }
-.qnd-name { font-size: var(--density-font, 0.9rem); color: var(--text-primary); font-weight: 600; }
-.qnd-sub { font-size: 0.74rem; color: var(--text-tertiary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.qnd-current { color: var(--accent-text); }
+.qnd-item:hover {
+  border-color: var(--accent-border);
+  background: var(--bg-layer-1);
+  transform: translateX(2px);
+}
+.qnd-item.active {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+}
+.qnd-icon {
+  color: var(--accent-text);
+  flex-shrink: 0;
+}
+.qnd-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+.qnd-name {
+  font-size: var(--fs-subtitle);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+.qnd-sub {
+  font-size: var(--fs-body-sm);
+  color: var(--text-tertiary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.qnd-current {
+  color: var(--accent-text);
+}
 
-.qnd-foot { margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--border-l1); }
-.qnd-tip { font-size: 0.74rem; color: var(--text-tertiary); line-height: 1.6; }
+.qnd-foot {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border-l1);
+}
+.qnd-tip {
+  font-size: var(--fs-body-sm);
+  color: var(--text-tertiary);
+  line-height: 1.6;
+}
 </style>

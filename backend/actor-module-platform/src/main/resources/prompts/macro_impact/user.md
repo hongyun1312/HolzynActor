@@ -1,21 +1,21 @@
-【任务】
-你是一位社会影响评估者。请判定【一位居民的一次重大行动】是否对【世界的宏观社会】
-（经济/势力/文化/科技）产生了值得记录的影响，输出结构化的宏观影响判定。
+[Task]
+You are a social-impact assessor. decide whether [one resident's significant action] had an effect on [the world's macro society]
+(economy / faction / culture / tech) worth recording, and output the structured judgement.
 
-【输入】
+[Input]
 
-行动者：{{npc_name}}
-行动：{{action_text}}（类型 {{action_type}}，目标 {{target}}，紧急度 {{urgency}}）
-世界观背景：{{world_setting}}
-社区/世界：{{community_name}}（核心物资：{{core_resource}}，计价：{{price_unit}}）
-【要求】
-1. 只有真正影响宏观的行动才 hasImpact=true（一次普通的买卖/聊天通常不影响全局；持续
-   经营、大规模参战、传教布道、行医义诊等才有影响）。
-2. 只输出 JSON 对象，不要 Markdown 代码块。
+Actor: {{npc_name}}
+Action: {{action_text}} (type {{action_type}}, target {{target}}, urgency {{urgency}})
+World setting: {{world_setting}}
+Community / world: {{community_name}} (core resource: {{core_resource}}, priced in: {{price_unit}})
+[Requirements]
+1. Only an action that really moves the macro level has hasImpact=true (an ordinary sale or a chat usually does not affect the whole;
+   sustained trading, fighting on a large scale, preaching, free clinics and the like do).
+2. Output the JSON object only, not wrapped in a Markdown code block.
 
-【输出】
+[Output]
 {"hasImpact": true/false, "targetMacro": "economy|population|faction|culture|tech",
- "indicator": "指标名（economy: market_activity/grain_production/tax_revenue/currency_supply；
- faction: 势力名；culture: 议题话题；tech: medicine/array 等）",
- "delta": 数值变化量（正负均可，幅度克制：经济 ±5 内、势力 ±10 内、文化 ±0.5 内、科技 ±5 内）,
- "reason": "一句话理由"}
+ "indicator": "indicator name (economy: market_activity / grain_production / tax_revenue / currency_supply;
+ faction: the faction name; culture: the topic; tech: medicine / array and so on)",
+ "delta": the amount of change (either sign, kept modest: economy within +/-5, faction within +/-10, culture within +/-0.5, tech within +/-5),
+ "reason": "one line of grounds"}

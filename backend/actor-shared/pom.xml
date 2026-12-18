@@ -6,7 +6,7 @@
     <parent>
         <groupId>com.holzyn</groupId>
         <artifactId>holzyn-actor-parent</artifactId>
-        <version>1.1.4-beta.1</version>
+        <version>1.1.5-beta.1</version>
     </parent>
 
     <artifactId>actor-shared</artifactId>
@@ -18,7 +18,7 @@
       本 POM 刻意不声明任何 compile 作用域的 dependency —— 需要 JDK 之外的库时先走 ADR；
       一旦 shared 引入 Spring/JPA/HTTP 类型，所有插件的「只依赖契约」就退化成「依赖实现」。
 
-      R2（2026-11-10）：仅新增 test 作用域依赖（ArchUnit + JUnit），用于 ContractGuardTest
+：仅新增 test 作用域依赖（ArchUnit + JUnit），用于 ContractGuardTest
       逐条断言「shared 是纯的、port 是接口、dto 是 record、契约都带 @FrozenApi」。
       test 作用域不进 jar、不传给消费者，因此不违反上面的 0 依赖红线。
     -->

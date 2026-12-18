@@ -16,20 +16,21 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-// 对谈模式 API（M1 后端 /api/worlds/{id}/dialogue/*，M2 前端单聊闭环接入）
+// 对谈模式 API（后端 /api/worlds/{id}/dialogue/*， 前端单聊闭环接入）
 // 语义：与「浮生」主模式同级的静止世界聊天（世界冻结于 frozen_game_second，零世界推进）。
 // SSE 端点（chat/regenerate）为 POST 流式，走 streamFetch（EventSource 仅支持 GET）。
-// 传输层=R6-A3 生成客户端；三个 SSE URL 构建函数列入例外清单（只把前缀换成 /api/v1）。
+// 传输层= 生成客户端；三个 SSE URL 构建函数列入例外清单（只把前缀换成 /api/v1）。
 import { configuration, unwrap } from './client'
 import { DialogueApi } from './generated/api/dialogue-api'
-import { AI_TIMEOUT } from './http'
+import http from './http'
+import { runUnaryTask } from './unaryTasks'
 
 const dialogueApi = new DialogueApi(configuration)
 
 // ==================== 会话 CRUD ====================
 // 新建对谈会话（创建即冻结：运行中自动暂停 + 冻结时刻快照）→ DialogueSessionVO
 export const createDialogueSession = (projectId, data) => unwrap(dialogueApi.dialogueCreate(projectId, data))
-// 项目对谈会话列表（按更新时间倒序；keyword 可空=全量，M6 支持按标题/角色名/地点名搜索）→ DialogueSessionVO[]
+// 项目对谈会话列表（按更新时间倒序；keyword 可空=全量， 支持按标题/角色名/地点名搜索）→ DialogueSessionVO[]
 export const fetchDialogueSessions = (projectId, keyword) =>
   unwrap(dialogueApi.dialogueSessions(projectId, keyword || undefined))
 // 单会话 → DialogueSessionVO
@@ -57,7 +58,7 @@ export const swipeDialogueMessage = (projectId, sessionId, messageId) =>
 // ==================== 开场白 / 流式对话 ====================
 // AI 动态开场白（新会话首句；成功落库为 assistant 消息）→ { content }
 export const generateDialogueGreeting = (projectId, sessionId) =>
-  unwrap(dialogueApi.dialogueGreeting(projectId, sessionId, { timeout: AI_TIMEOUT }))
+  runUnaryTask(`/api/v1/worlds/${projectId}/dialogue/sessions/${sessionId}/greeting/runs`)
 
 /**
  * 一轮对谈 SSE URL（POST + JSON body，EventSource 不可用 → streamFetch 消费）。
@@ -75,7 +76,7 @@ export const dialogueChatUrl = (projectId, sessionId) =>
 export const dialogueRegenerateUrl = (projectId, sessionId) =>
   `/api/v1/worlds/${projectId}/dialogue/sessions/${sessionId}/regenerate`
 
-// ==================== 世界书（M4：会话级关键词触发条目） ====================
+// ==================== 世界书（会话级关键词触发条目） ====================
 // 会话世界书条目列表（含停用；按 priority 升序）→ DialogueWorldbookVO[]
 export const fetchDialogueWorldbook = (projectId, sessionId) =>
   unwrap(dialogueApi.dialogueWorldbookList(projectId, sessionId))
@@ -89,7 +90,7 @@ export const updateDialogueWorldbook = (projectId, sessionId, entryId, data) =>
 export const deleteDialogueWorldbook = (projectId, sessionId, entryId) =>
   unwrap(dialogueApi.dialogueWorldbookDelete(projectId, sessionId, entryId))
 
-// ==================== 上下文配置 / 用量（M4） ====================
+// ==================== 上下文配置 / 用量 ====================
 // 上下文配置（作者注释 + 滚动窗口摘要水位 + 世界书条目数）→ DialogueContextConfigVO
 export const fetchDialogueContextConfig = (projectId, sessionId) =>
   unwrap(dialogueApi.dialogueContextConfig(projectId, sessionId))
@@ -99,7 +100,7 @@ export const saveDialogueAuthorNote = (projectId, sessionId, data) =>
 // 上下文用量估算（消息/段字符 + 估算 token）→ DialogueUsageVO
 export const fetchDialogueUsage = (projectId, sessionId) => unwrap(dialogueApi.dialogueUsage(projectId, sessionId))
 
-// ==================== 群聊（M5：场景化成员 / 换场 / 拉人） ====================
+// ==================== 群聊（场景化成员 / 换场 / 拉人） ====================
 // 群聊成员列表（present 在场在前、manual 拉人在后）→ DialogueGroupMemberVO[]
 export const fetchDialogueGroupMembers = (projectId, sessionId) =>
   unwrap(dialogueApi.dialogueGroupMembers(projectId, sessionId))
@@ -123,10 +124,18 @@ export const changeDialogueGroupLocation = (projectId, sessionId, locationId) =>
 export const dialogueGroupChatUrl = (projectId, sessionId) =>
   `/api/v1/worlds/${projectId}/dialogue/sessions/${sessionId}/group/chat`
 
-// ==================== 沉淀（M6：确认卡片 preview + 应用 apply） ====================
+// ==================== 沉淀（确认卡片 preview + 应用 apply） ====================
 // 沉淀确认卡片：AI 抽取每位对谈角色的关系 delta + NPC 记忆要点（只读不落库，供确认展示）→ DialogueConsolidationVO
 export const fetchDialogueConsolidationPreview = (projectId, sessionId) =>
-  unwrap(dialogueApi.dialogueConsolidatePreview(projectId, sessionId, { timeout: AI_TIMEOUT }))
+  runUnaryTask(`/api/v1/worlds/${projectId}/dialogue/sessions/${sessionId}/consolidate/preview/runs`)
 // 应用沉淀（用户确认后；候选由卡片原样回传）→ DialogueConsolidationResultVO
 export const applyDialogueConsolidation = (projectId, sessionId, characters) =>
   unwrap(dialogueApi.dialogueConsolidateApply(projectId, sessionId, { characters }))
+
+// ==================== 候选回复（输入框上方三选一） ====================
+// 读取最近一批已存候选（零 AI）→ { messageId, options:[{tone,text}] }
+export const fetchDialogueSuggestions = (projectId, sessionId) =>
+  http.get(`/api/v1/worlds/${projectId}/dialogue/sessions/${sessionId}/suggestions`)
+// 生成（或换一批）并覆盖落库；AI 生成走 20s 超时，比列表请求宽、比正文流式窄
+export const generateDialogueSuggestions = (projectId, sessionId) =>
+  runUnaryTask(`/api/v1/worlds/${projectId}/dialogue/sessions/${sessionId}/suggestions/runs`)

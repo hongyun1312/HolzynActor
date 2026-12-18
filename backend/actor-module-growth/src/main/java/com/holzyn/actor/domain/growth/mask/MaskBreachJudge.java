@@ -18,8 +18,8 @@
 
 package com.holzyn.actor.domain.growth.mask;
 
-import com.holzyn.actor.shared.dto.BooleanVerdictView;
-import com.holzyn.actor.shared.port.DecisionGatePort;
+import com.holzyn.actor.shared.dto.decision.BooleanVerdictView;
+import com.holzyn.actor.shared.port.decision.DecisionGatePort;
 import com.holzyn.actor.shared.util.NpcRefs;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -38,8 +38,10 @@ public class MaskBreachJudge {
     /** 判定破绽后的默认抑制降幅（对齐程序化创伤触发物默认 0.3） */
     public static final double DEFAULT_DROP = 0.3;
 
-    /** 判定层端口（字段注入保持构造器不变；null=未装配直接回退程序化） */
-    @Autowired(required = false)
+    /**
+     * 判定层端口（）。
+     */
+    @Autowired
     private DecisionGatePort decisionGate;
 
     /**
@@ -59,7 +61,7 @@ public class MaskBreachJudge {
      */
     public MaskBreachDecision.BreachResult detect(Long projectId, String npcRef, String npcName,
                                                   String contextText, String triggerSummary) {
-        if (npcRef == null || decisionGate == null) {
+        if (npcRef == null ) {
             return null;
         }
         try {

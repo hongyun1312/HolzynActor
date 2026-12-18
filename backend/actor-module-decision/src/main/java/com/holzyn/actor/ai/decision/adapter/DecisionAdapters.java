@@ -30,7 +30,7 @@ import java.util.Map;
  * 适配器注册表（Spring 收集全部 {@link DecisionAdapter} 实现，按 ID 解析）。
  *
  * <p><b>单一解析入口</b>：配置 {@code holzyn.actor.ai.decision.adapter} 是唯一选择依据；
- * 未配置/配置了未知 ID 时回退到 {@link NanojevAdapter#ID}（保持既有部署的行为不变），
+ * 未配置/配置了未知 ID 时回退到 {@link LocalEvalAdapter#ID}（保持既有部署的行为不变），
  * 并对未知 ID 打一条 WARN —— 静默回退到错误模型是比「报错」更坏的故障形态。</p>
  */
 @Slf4j
@@ -38,7 +38,7 @@ import java.util.Map;
 public class DecisionAdapters {
 
     /** 兼容旧部署的缺省适配器 ID（未配置 adapter 时使用） */
-    public static final String DEFAULT_ID = NanojevAdapter.ID;
+    public static final String DEFAULT_ID = LocalEvalAdapter.ID;
 
     private final Map<String, DecisionAdapter> byId = new LinkedHashMap<>();
 

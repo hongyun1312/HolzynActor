@@ -23,29 +23,33 @@ import static org.mockito.Mockito.when;
 import com.holzyn.actor.domain.knowledge.service.KnowledgeLifecycleService;
 
 /**
- * 知识层生命周期（P1 ②-2）单元测试。
- * <p>覆盖：四态状态机判定（hot/warm/stale/archived 阈值边界与保护）；定期扫描迁移
- * （按游戏日差：无访问→逐级衰减；archived 不自动迁移；无时钟跳过不误衰减）；
- * 引用率驱动（recordAccess 计数+时间刷新+stale 复活）；置信度衰减/提升；
- * 手动归档/还原；开关门控。</p>
- * <p>装配：仓库 mock 直接 new 构造（构造器=仓库）；worldClock 字段注入
- * {@code ReflectionTestUtils.setField}——gameHourAt 按「真实天数差 × 24 小时」换算
- * （当前游戏日=101，基准游戏日=100 - N 天 × 1 日），直观驱动阈值。</p>
+ * Unit tests of the knowledge-layer lifecycle, P1 item 2.2.
+ *
+ * They cover the four-state decision with the hot, warm, stale and archived threshold boundaries and their protection, the
+ * periodical sweep that migrates by game-day difference so that no access decays one level at a time, archived documents
+ * never migrate automatically and a missing clock skips the sweep instead of decaying by mistake, the reference-rate
+ * driver where recordAccess increments the count, refreshes the time and revives a stale document, the decay and rise of
+ * confidence, manual archiving and restoration, and the switch gate.
+ *
+ * The wiring constructs the service directly from a mocked repository, which is its only constructor argument, and injects
+ * worldClock with ReflectionTestUtils.setField, with gameHourAt converting a real day difference into 24 hours each, so
+ * that a baseline of game day 100 minus N days drives the thresholds against the current game day of 101 directly.
  */
 class KnowledgeLifecycleServiceTest {
 
     private static final long PROJECT_ID = 100L;
 
     private final ActorKnowledgeDocRepository docRepo = mock(ActorKnowledgeDocRepository.class);
-    private final com.holzyn.actor.shared.port.ProjectPort projectPort = mock(com.holzyn.actor.shared.port.ProjectPort.class);
+    private final com.holzyn.actor.shared.port.project.ProjectPort projectPort = mock(com.holzyn.actor.shared.port.project.ProjectPort.class);
     private final WorldClockService clock = mock(WorldClockService.class);
     private final KnowledgeLifecycleService service = new KnowledgeLifecycleService(docRepo, projectPort);
 
-    /** 当前游戏日基准：Day101 0 点（last_game_second=101×86400）。 */
+    /** Baseline of the current game day, day 101 at zero hour, with last_game_second at 101 times 86400. */
     private static final long NOW_GAME_DAY = 101L;
 
     private void stubClock() {
-        // 当前引擎秒 → Day101 0 点；速率 4（游戏秒/真实秒）——换算：真实 N 天 = N×4 游戏日
+        // The current engine second is day 101 at zero hour, with a rate of 4 game seconds per real second, so N real days
+        // equal N times 4 game days
         when(clock.currentEngineGameSecond(PROJECT_ID)).thenReturn(NOW_GAME_DAY * 86400L);
         when(clock.rateOf(PROJECT_ID)).thenReturn(4);
         ReflectionTestUtils.setField(service, "worldClockService", clock);
@@ -65,11 +69,11 @@ class KnowledgeLifecycleServiceTest {
         return d;
     }
 
-    // ==================== 状态判定纯逻辑 ====================
+    // ==================== Pure logic of the state decision ====================
 
     @Test
     void evaluateStateBoundaries() {
-        // 默认阈值 3/7/14
+        // The default thresholds are 3, 7 and 14
         assertEquals(KnowledgeLifecycleService.STATE_HOT, KnowledgeLifecycleService.evaluateState(0, 3, 7, 14));
         assertEquals(KnowledgeLifecycleService.STATE_HOT, KnowledgeLifecycleService.evaluateState(2, 3, 7, 14));
         assertEquals(KnowledgeLifecycleService.STATE_WARM, KnowledgeLifecycleService.evaluateState(3, 3, 7, 14));
@@ -80,31 +84,31 @@ class KnowledgeLifecycleServiceTest {
         assertEquals(KnowledgeLifecycleService.STATE_ARCHIVED, KnowledgeLifecycleService.evaluateState(99, 3, 7, 14));
     }
 
-    /** 阈值保护：非递增/非法阈值强制递增（h+1/s+1 单调，防负窗口误迁移）。 */
+    /** Threshold protection: a non-increasing or illegal threshold is forced to increase, keeping h plus 1 and s plus 1 monotonic so that a negative window cannot cause a wrong migration. */
     @Test
     void evaluateStateProtectsThresholds() {
-        // (3,3,3) → 保护为 h=3, s=4, a=5
+        // Equal values are protected into h=3, s=4 and a=5
         assertEquals(KnowledgeLifecycleService.STATE_HOT, KnowledgeLifecycleService.evaluateState(2, 3, 3, 3));
         assertEquals(KnowledgeLifecycleService.STATE_WARM, KnowledgeLifecycleService.evaluateState(3, 3, 3, 3));
         assertEquals(KnowledgeLifecycleService.STATE_STALE, KnowledgeLifecycleService.evaluateState(4, 3, 3, 3));
         assertEquals(KnowledgeLifecycleService.STATE_ARCHIVED, KnowledgeLifecycleService.evaluateState(5, 3, 3, 3));
-        // (0,0,0) → 保护为 h=1, s=2, a=3
+        // Zero values are protected into h=1, s=2 and a=3
         assertEquals(KnowledgeLifecycleService.STATE_HOT, KnowledgeLifecycleService.evaluateState(0, 0, 0, 0));
         assertEquals(KnowledgeLifecycleService.STATE_WARM, KnowledgeLifecycleService.evaluateState(1, 0, 0, 0));
         assertEquals(KnowledgeLifecycleService.STATE_STALE, KnowledgeLifecycleService.evaluateState(2, 0, 0, 0));
         assertEquals(KnowledgeLifecycleService.STATE_ARCHIVED, KnowledgeLifecycleService.evaluateState(3, 0, 0, 0));
     }
 
-    /** 置信度提升（桥接确认/访问复活/还原）上限 1.0；衰减下限 0.1。 */
+    /** Confidence rises on bridge confirmation, revival by access or restoration up to a cap of 1.0, and decays down to a floor of 0.1. */
     @Test
     void confidenceBounds() {
         assertEquals(1.0, KnowledgeLifecycleService.boostConfidence(0.95), 1e-9);
         assertEquals(0.6, KnowledgeLifecycleService.boostConfidence(0.5), 1e-9);
     }
 
-    // ==================== 引用率驱动（recordAccess） ====================
+    // ==================== Reference-rate driver through recordAccess ====================
 
-    /** 命中即引用：access_count+1、last_access_at 刷新。 */
+    /** A hit counts as a reference: access_count rises by one and last_access_at is refreshed. */
     @Test
     void recordAccessCountsAndRefreshes() {
         ActorKnowledgeDoc d = doc(1L, KnowledgeLifecycleService.STATE_HOT, LocalDateTime.now().minusDays(10), 0.5, 3);
@@ -119,7 +123,7 @@ class KnowledgeLifecycleServiceTest {
         assertEquals(KnowledgeLifecycleService.STATE_HOT, d.getLifecycleState(), "hot 保持");
     }
 
-    /** 访问复活：stale 被再次引用 → warm + 置信度提升。 */
+    /** Revival by access: a stale document referenced again becomes warm and its confidence rises. */
     @Test
     void recordAccessRevivesStale() {
         ActorKnowledgeDoc d = doc(2L, KnowledgeLifecycleService.STATE_STALE, LocalDateTime.now().minusDays(20), 0.2, 0);
@@ -132,7 +136,7 @@ class KnowledgeLifecycleServiceTest {
         assertEquals(0.3, d.getConfidence(), 1e-9, "置信度提升");
     }
 
-    /** 跨项目 docId 不计数（归属校验）。 */
+    /** A docId belonging to another project is not counted, because ownership is checked. */
     @Test
     void recordAccessIgnoresOtherProject() {
         ActorKnowledgeDoc d = doc(3L, KnowledgeLifecycleService.STATE_HOT, LocalDateTime.now(), 0.5, 0);
@@ -144,9 +148,9 @@ class KnowledgeLifecycleServiceTest {
         assertEquals(0, d.getAccessCount());
     }
 
-    // ==================== 衰减扫描（scanProject） ====================
+    // ==================== Decay sweep through scanProject ====================
 
-    /** 全部区间（rate=4：真实 1 天=4 游戏日）：0 天=hot 保持；1 天=hot→warm；2 天=warm→stale；4 天=stale→archived。 */
+    /** Every interval, with a rate of 4 where one real day equals 4 game days: 0 days stays hot, 1 day moves hot to warm, 2 days move warm to stale and 4 days move stale to archived. */
     @Test
     void scanProjectMigratesAllLevels() {
         ActorKnowledgeDoc hot = doc(1L, KnowledgeLifecycleService.STATE_HOT, LocalDateTime.now(), 0.6, 5);
@@ -169,7 +173,7 @@ class KnowledgeLifecycleServiceTest {
         assertEquals(1, r.byState().getOrDefault(KnowledgeLifecycleService.STATE_ARCHIVED, 0));
     }
 
-    /** 衰减伴随置信度递减（每级 -0.1，下限 0.1）。 */
+    /** Decay also lowers the confidence by 0.1 per level, down to a floor of 0.1. */
     @Test
     void scanProjectDecaysConfidence() {
         ActorKnowledgeDoc toArchived = doc(4L, KnowledgeLifecycleService.STATE_STALE, LocalDateTime.now().minusDays(4), 0.15, 0);
@@ -182,7 +186,7 @@ class KnowledgeLifecycleServiceTest {
         assertEquals(0.1, toArchived.getConfidence(), 1e-9, "衰减至下限 0.1");
     }
 
-    /** archived 不自动迁移（还原走手动端点）。 */
+    /** An archived document never migrates automatically, since restoration goes through the manual endpoint. */
     @Test
     void scanProjectSkipsArchived() {
         ActorKnowledgeDoc archived = doc(5L, KnowledgeLifecycleService.STATE_ARCHIVED, LocalDateTime.now().minusDays(99), 0.1, 0);
@@ -196,11 +200,11 @@ class KnowledgeLifecycleServiceTest {
         assertEquals(KnowledgeLifecycleService.STATE_ARCHIVED, archived.getLifecycleState());
     }
 
-    /** 从未被引用（last_access_at null + access_count 0）→ 不衰减（保持 hot，防存量文档批量误归档）。 */
+    /** A document never referenced, with last_access_at null and access_count 0, does not decay and stays hot, which keeps the existing documents from being archived in bulk by mistake. */
     @Test
     void scanProjectNeverAccessedStaysHot() {
         ActorKnowledgeDoc neverUsed = doc(9L, KnowledgeLifecycleService.STATE_HOT, null, 0.5, 0);
-        neverUsed.setCreatedAt(LocalDateTime.now().minusDays(60)); // 即使创建很久
+        neverUsed.setCreatedAt(LocalDateTime.now().minusDays(60)); // created long ago and still never used
         when(docRepo.findByProjectIdOrderByIdAsc(PROJECT_ID)).thenReturn(List.of(neverUsed));
         stubClock();
 
@@ -211,12 +215,12 @@ class KnowledgeLifecycleServiceTest {
         assertEquals(KnowledgeLifecycleService.STATE_HOT, neverUsed.getLifecycleState());
     }
 
-    /** 世界时钟缺失（未装配）→ 全部跳过（不误衰减）。 */
+    /** With the world clock missing, everything is skipped instead of decaying by mistake. */
     @Test
     void scanProjectWithoutClockSkipsAll() {
         ActorKnowledgeDoc d = doc(6L, KnowledgeLifecycleService.STATE_HOT, LocalDateTime.now().minusDays(30), 0.5, 0);
         when(docRepo.findByProjectIdOrderByIdAsc(PROJECT_ID)).thenReturn(List.of(d));
-        // 不注入 clock → currentGameDay null → 跳过
+        // No clock is injected, so currentGameDay is null and the sweep is skipped
 
         KnowledgeLifecycleService.ScanResult r = service.scanProject(PROJECT_ID);
 
@@ -225,7 +229,7 @@ class KnowledgeLifecycleServiceTest {
         assertEquals(KnowledgeLifecycleService.STATE_HOT, d.getLifecycleState(), "时钟缺失不迁移");
     }
 
-    /** 开关关 → 扫描零操作。 */
+    /** With the switch off the sweep does nothing. */
     @Test
     void scanProjectDisabledReturnsEmpty() {
         ReflectionTestUtils.setField(service, "enabled", false);
@@ -239,9 +243,9 @@ class KnowledgeLifecycleServiceTest {
         assertEquals(0, r.migrated());
     }
 
-    // ==================== 全项目扫描 / 手动归档还原 ====================
+    // ==================== Whole-project sweep, manual archiving and restoration ====================
 
-    /** 全项目扫描：遍历所有项目。 */
+    /** The whole-project sweep walks every project. */
     @Test
     void scanAllProjectsIteratesProjects() {
         when(projectPort.allProjectIds()).thenReturn(List.of(PROJECT_ID));
@@ -255,7 +259,7 @@ class KnowledgeLifecycleServiceTest {
         assertEquals(1, out.get(PROJECT_ID).migrated());
     }
 
-    /** 手动归档 + 还原（归档衰减 -0.1 → 还原提升 +0.1，回到原置信度）。 */
+    /** Manual archiving and restoration: archiving lowers the confidence by 0.1 and restoring raises it by 0.1, back to where it started. */
     @Test
     void manualArchiveAndRestore() {
         ActorKnowledgeDoc d = doc(8L, KnowledgeLifecycleService.STATE_WARM, LocalDateTime.now(), 0.5, 1);
@@ -276,7 +280,7 @@ class KnowledgeLifecycleServiceTest {
         assertEquals(0, service.archiveDoc(8L), "已 archived 不可重复归档");
     }
 
-    /** 手动操作开关门控。 */
+    /** The switch also gates the manual operations. */
     @Test
     void manualOpsDisabled() {
         ReflectionTestUtils.setField(service, "enabled", false);

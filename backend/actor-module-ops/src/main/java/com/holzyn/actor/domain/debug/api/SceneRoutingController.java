@@ -18,7 +18,7 @@
 
 package com.holzyn.actor.domain.debug.api;
 
-import com.holzyn.actor.shared.port.SceneRoutingAdminPort;
+import com.holzyn.actor.shared.port.ai.SceneRoutingAdminPort;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.DeleteMapping;

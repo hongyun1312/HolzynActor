@@ -11,7 +11,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * KnowledgeRetrievalService 纯逻辑单元测试（P3 知识库 RAG）。
  * <p>职责：验证文本分块（大小/重叠/空文本）、句子切分、批量拆分与文本关键词降级打分。
- * （余弦相似度 M5 起随旧余弦路径移除，改由 SemanticCacheService 内部实现并单独测试）</p>
+ * （余弦相似度 起随旧余弦路径移除，改由 SemanticCacheService 内部实现并单独测试）</p>
  */
 class KnowledgeRetrievalServiceTest {
 
@@ -71,7 +71,7 @@ class KnowledgeRetrievalServiceTest {
 
     /**
      * Embedding 批量拆分：11 条输入按每批 10 拆为 2 批，顺序与条数正确（修复「input limit exceeded: max 10, got 11」）。
-     * M5 起静态方法随旧 EmbeddingService 迁入 {@link KnowledgeChunker}。
+ * 起静态方法随旧 EmbeddingService 迁入 {@link KnowledgeChunker}。
      */
     @Test
     void embeddingBatchSplitsOverLimit() {

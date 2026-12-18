@@ -19,7 +19,7 @@
 package com.holzyn.actor.domain.world.service;
 
 import com.holzyn.actor.domain.world.entity.ActorWorldFrame;
-import com.holzyn.actor.shared.dto.WorldFrameSnapshot;
+import com.holzyn.actor.shared.dto.world.WorldFrameSnapshot;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ObjectNode;

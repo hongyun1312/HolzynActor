@@ -38,23 +38,21 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 物品域配置校验（V1.2 I1，2026-11-08）。
+ * Validation of the item domain configuration.
  *
- * <p>为什么必须有：本仓库没有任何 {@code @SpringBootTest}，yml 键名拼错/占位符写坏
- * 不会被既有套件发现，只会在真实启动时炸（AGENTS §8.4.3）。本测试直载 yml、不启
- * Spring 上下文，同时校验「键可解析」与「生产实际读取方式（{@link ItemProperties} 绑定）」。</p>
+ * This repository has no test that loads the whole context, so a mistyped yml key or a broken placeholder is not
+ * discovered by the existing suites and only fails on a real start. This test loads the yml directly, starts no
+ * Spring context, and checks both that the keys resolve and that the production binding reads the same values.
  *
- * <p>锁定内容：</p>
- * <ol>
- *   <li>总开关默认 <b>false</b>（R24/I8：未装配端口时行为与基线一致）；</li>
- *   <li>{@code provider/lazy-def/default-stack-max/max-qty-per-transfer} 默认值与设计文档一致；</li>
- *   <li>关键项可被 {@code HOLOZYN_ACTOR_ITEM_*} 环境变量覆盖（占位符名精确匹配 yml）；</li>
- *   <li>{@link ItemProvider} 可从 yml 文本（db/engine）绑定，未知值回退 DB。</li>
- * </ol>
+ * The locked content is as follows. The master switch defaults to off, because with no inventory port wired the
+ * behaviour matches the baseline. The provider, lazy definition, default stack ceiling, and transfer quantity
+ * ceiling defaults match the design document. The key entries can be overridden by the item environment
+ * variables, matching the placeholder names exactly. The provider enum binds from the yml text, and an unknown
+ * value falls back to the database form.
  */
 class ItemYamlTest {
 
-    /** 合并加载 application.yml + application-actor.yml 到 StandardEnvironment（占位符可解析）。 */
+    /** Loads both configuration files merged into a standard environment, so that placeholders resolve. */
     private static StandardEnvironment env() throws IOException {
         List<PropertySource<?>> sources = new YamlPropertySourceLoader()
                 .load("application", new ClassPathResource("application.yml"));

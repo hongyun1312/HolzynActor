@@ -19,9 +19,9 @@
 package com.holzyn.actor.domain.growth.romance.service;
 
 import com.holzyn.actor.shared.util.NpcRefs;
-import com.holzyn.actor.shared.dto.NpcDiagnosticView;
-import com.holzyn.actor.shared.port.CharacterEdgePort;
-import com.holzyn.actor.shared.port.NpcDiagnosticsPort;
+import com.holzyn.actor.shared.dto.character.NpcDiagnosticView;
+import com.holzyn.actor.shared.port.character.CharacterEdgePort;
+import com.holzyn.actor.shared.port.character.NpcDiagnosticsPort;
 import com.holzyn.actor.domain.growth.lineage.LineageService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -53,12 +53,12 @@ public class MarriageWidowBackfillRunner implements ApplicationRunner {
     private final LineageService lineageService;
 
     /**
-     * 世界闸门（V1.1.2-beta.1 M4）：启动时通常没有挂载世界，此时 {@code actor_profile} /
+ * 世界闸门（V1.1.2-beta.1）：启动时通常没有挂载世界，此时 {@code actor_profile} /
      * {@code actor_character_relation} 都不在目录库里，扫描只会报 "Table not found" 并白跑一遍。
-     * 未挂载就跳过（M3 迁移已把存量婚姻边原样搬进世界库，不会漏修）。
+ * 未挂载就跳过（迁移已把存量婚姻边原样搬进世界库，不会漏修）。
      */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.holzyn.actor.shared.port.WorldGatePort worldGate;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.holzyn.actor.shared.port.project.WorldGatePort worldGate;
 
     /**
      * 启动时执行存量丧偶婚姻终止（幂等）。
@@ -67,11 +67,7 @@ public class MarriageWidowBackfillRunner implements ApplicationRunner {
      */
     @Override
     public void run(ApplicationArguments args) {
-        if (worldGate == null) {
-            backfillNow();
-        } else {
             worldGate.tryMaintenance("MarriageWidowBackfillRunner.run", this::backfillNow);
-        }
     }
 
     /** 补行实体（世界未挂载时不会进入） */

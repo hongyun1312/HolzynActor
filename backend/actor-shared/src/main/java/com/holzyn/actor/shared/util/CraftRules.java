@@ -18,10 +18,10 @@
 
 package com.holzyn.actor.shared.util;
 
-import com.holzyn.actor.shared.dto.CraftRecipeView;
-import com.holzyn.actor.shared.dto.ItemView;
-import com.holzyn.actor.shared.dto.MaterialGap;
-import com.holzyn.actor.shared.dto.RecipeInput;
+import com.holzyn.actor.shared.dto.item.CraftRecipeView;
+import com.holzyn.actor.shared.dto.item.ItemView;
+import com.holzyn.actor.shared.dto.item.MaterialGap;
+import com.holzyn.actor.shared.dto.item.RecipeInput;
 
 import java.util.ArrayList;
 import java.util.List;

@@ -18,18 +18,18 @@
 
 package com.holzyn.actor.domain.agent.learning;
 
-import com.holzyn.actor.shared.dto.AbilityView;
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiChatResult;
-import com.holzyn.actor.shared.dto.SelfEfficacyEntryView;
+import com.holzyn.actor.shared.dto.growth.AbilityView;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
+import com.holzyn.actor.shared.dto.growth.SelfEfficacyEntryView;
 import com.holzyn.actor.shared.port.AiGateway;
-import com.holzyn.actor.shared.port.PersonaPort;
+import com.holzyn.actor.shared.port.growth.PersonaPort;
 import com.holzyn.actor.shared.util.JsonUtil;
 import com.holzyn.actor.shared.util.NpcRefs;
 import com.holzyn.actor.domain.agent.prompt.PromptSpecRegistry;
 import com.holzyn.actor.domain.agent.context.AgentCallContext;
-import com.holzyn.actor.shared.dto.AiUsageRecord;
-import com.holzyn.actor.shared.dto.PromptVars;
+import com.holzyn.actor.shared.dto.ai.AiUsageRecord;
+import com.holzyn.actor.shared.dto.platform.PromptVars;
 import com.holzyn.actor.shared.port.IdentityPort;
 import com.holzyn.actor.shared.port.PromptCatalog;
 import com.holzyn.actor.shared.port.UsageMeter;
@@ -86,34 +86,36 @@ public class SelfEfficacyService {
     private static final int CONTEXT_MAX = 1200;
 
     /** Prompt 渲染（AI 判定）。 */
-    @Autowired(required = false)
+    @Autowired
     @Lazy
     private PromptCatalog promptTemplateService;
 
     /** AI 网关（AI 判定；真实网关/测试 mock）。 */
-    @Autowired(required = false)
+    @Autowired
     @Lazy
     private AiGateway aiChatGateway;
 
     /** 用量记账（AI 判定）。 */
-    @Autowired(required = false)
+    @Autowired
     @Lazy
     private UsageMeter usageLogService;
 
     /** 当前用户（AI 判定记账归属）。 */
-    @Autowired(required = false)
+    @Autowired
     @Lazy
     private IdentityPort currentUserProvider;
 
-    /** 档案端口（读 ability 视图 + 合并写回自评；null=未装配跳过微调）。 */
-    @Autowired(required = false)
+    /**
+ * 档案端口（读 ability 视图 + 合并写回自评）。
+     */
+    @Autowired
     @Lazy
     private PersonaPort personaService;
 
     /**
      * 统一上下文注入器（V2.0 段位装配；字段注入保持构造器不变）。
      * <p>批 6 收口（self_efficacy_update 属批4 记忆链·角色视角）：自评微调请求前置
-     * 段1A【世界观】+段1C【角色核心卡】+段2D【当前世界动态】+段2E【当前状态】
+     * 段1A【World setting】+段1C【角色核心卡】+段2D【World now】+段2E【Current state】
      * （{@code memoryChainContext}）；null=未装配 → 原样渲染（fail-open 零阻断）。</p>
      */
     @Autowired(required = false)
@@ -143,10 +145,10 @@ public class SelfEfficacyService {
         long startMs = System.currentTimeMillis();
         try {
             Long charId = NpcRefs.idOf(characterRef);
-            if (charId == null || personaService == null) {
+            if (charId == null ) {
                 return;
             }
-            //：档案读取改走契约（ability 扁平读面），本类不再自己解析 persona_json。
+            // 档案读取改走契约（ability 扁平读面），本类不再自己解析 persona_json。
             // 「无档案」与「有档案但无 ability」必须分开——前者跳过，后者仍可新建 ability。
             String personaJson = personaService.latestPersonaJson(charId).orElse(null);
             if (personaJson == null || personaJson.isBlank()) {
@@ -344,11 +346,8 @@ public class SelfEfficacyService {
      */
     private Verdict judge(Long projectId, String characterRef, Map<String, Integer> current, String currentComment,
                           String skillsText, String reflectionContext) {
-        if (promptTemplateService == null || aiChatGateway == null || usageLogService == null) {
-            return null;
-        }
         try {
-            Long userId = currentUserProvider != null ? currentUserProvider.currentUserId() : 1L;
+            Long userId = currentUserProvider.currentUserId();
             Map<String, Object> placeholders = new LinkedHashMap<>();
             placeholders.put("self_efficacy_current", currentText(current, currentComment));
             placeholders.put("skills", skillsText.isBlank() ? "（无记录）" : skillsText);
@@ -365,7 +364,7 @@ public class SelfEfficacyService {
             }
             String system = promptTemplateService.systemMessage(userId, projectId, SCENE_SELF_EFFICACY_UPDATE, null);
             if (system == null || system.isBlank()) {
-                system = "你只输出严格的 JSON 对象，不输出任何其他文字。";
+                system = "Output the JSON object only. DO NOT OUTPUT ANYTHING OTHER THAN VALID JSON.";
             }
             AiChatRequest req = new AiChatRequest(null, List.of(
                     new AiChatRequest.ChatMessage("system", system),

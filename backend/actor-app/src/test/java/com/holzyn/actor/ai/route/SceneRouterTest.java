@@ -1,7 +1,7 @@
 package com.holzyn.actor.ai.route;
 
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiChatRequest.ChatMessage;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest.ChatMessage;
 import com.holzyn.actor.domain.settings.service.ModelApiService;
 import com.holzyn.actor.domain.platform.plugin.AiProviderPortAdapter;
 import org.junit.jupiter.api.Test;
@@ -15,7 +15,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 场景-模型路由器单元测试（O3 评估与工程 P2-5，2026-09-21）。
+ * 场景-模型路由器单元测试（O3 评估与工程 P2-5）。
  * <p>职责：验证——①类别档位命中（decision/dialog/memory/world/crowd/tool）；
  * ②全局默认回退（未列出场景）；③yml 场景覆盖优先于类别；④运行时覆盖优先级最高；
  * ⑤applyToRequest 补档位（调用方显式值保留、空值补档位）；⑥供应商规则
@@ -116,7 +116,7 @@ class SceneRouterTest {
         AiChatRequest applied = router.applyToRequest(req, route);
         assertEquals(0.8, applied.temperature());
         assertEquals(1024, applied.maxTokens());
-        // 用户决策（2026-09-21）路由优先：调用方显式温度/长度也被档位覆盖
+        // 用户决策路由优先：调用方显式温度/长度也被档位覆盖
         AiChatRequest explicit = new AiChatRequest(null, List.of(new ChatMessage("user", "你好")), 0.1, 32, false);
         AiChatRequest appliedExplicit = router.applyToRequest(explicit, route);
         assertEquals(0.8, appliedExplicit.temperature());

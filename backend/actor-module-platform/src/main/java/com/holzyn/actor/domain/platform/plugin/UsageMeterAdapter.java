@@ -18,7 +18,7 @@
 
 package com.holzyn.actor.domain.platform.plugin;
 
-import com.holzyn.actor.shared.dto.AiUsageRecord;
+import com.holzyn.actor.shared.dto.ai.AiUsageRecord;
 import com.holzyn.actor.shared.port.UsageMeter;
 import com.holzyn.actor.domain.usage.service.UsageLogService;
 

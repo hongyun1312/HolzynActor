@@ -36,7 +36,7 @@ import java.util.function.Consumer;
  * 广播 action 事件，前端时间线实时刷新（无需轮询）。</p>
  * <p>扩展：新增「监听器」机制（{@link #addListener(Consumer)}）——调试前端
  * （{@code DebugEventHub}）注册为监听器后，行动事件同时转发到调试「事件流」页，零侵入复用广播。</p>
- * <p>B1（事件总线）调整：DebugEventHub 已改为 {@code WorldEventBus} 订阅者
+ * <p>（事件总线）调整：DebugEventHub 已改为 {@code WorldEventBus} 订阅者
  * （行动事件由 ActionEngine 发布总线后同源推送），不再挂钩本 Hub；监听器机制保留供其他旁路消费方使用。</p>
  * <p>（SSE 生命周期统一）：订阅型长连接走 {@link SseLifecycle}——统一超时/15s 心跳/
  * 终止清理/事件名（connected/ping/action）。</p>

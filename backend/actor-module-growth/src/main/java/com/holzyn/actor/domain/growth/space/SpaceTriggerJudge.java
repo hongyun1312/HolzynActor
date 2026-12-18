@@ -20,11 +20,11 @@ package com.holzyn.actor.domain.growth.space;
 
 import com.holzyn.actor.shared.util.NpcRefs;
 import com.holzyn.actor.domain.growth.config.GrowthProperties;
-import com.holzyn.actor.shared.dto.BooleanVerdictView;
-import com.holzyn.actor.shared.dto.RelationDeltaVerdictView;
-import com.holzyn.actor.shared.port.AgentRelationPort;
-import com.holzyn.actor.shared.port.DecisionGatePort;
-import com.holzyn.actor.shared.port.WorldClockReadPort;
+import com.holzyn.actor.shared.dto.decision.BooleanVerdictView;
+import com.holzyn.actor.shared.dto.decision.RelationDeltaVerdictView;
+import com.holzyn.actor.shared.port.agent.AgentRelationPort;
+import com.holzyn.actor.shared.port.decision.DecisionGatePort;
+import com.holzyn.actor.shared.port.world.WorldClockReadPort;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Lazy;
@@ -92,7 +92,7 @@ public class SpaceTriggerJudge {
     }
 
     /** 决策模型 判定门 */
-    @Autowired(required = false)
+    @Autowired
     private DecisionGatePort decisionGate;
 
     /**
@@ -105,8 +105,10 @@ public class SpaceTriggerJudge {
     @Autowired(required = false)
     private GrowthSpaceService growthSpaceService;
 
-    /** 世界时钟（当前游戏秒；null=未知） */
-    @Autowired(required = false)
+    /**
+     * 世界时钟（当前游戏秒）。
+     */
+    @Autowired
     private WorldClockReadPort worldClockService;
 
     /** 生命周期配置（程序化阈值：emotionShiftThreshold 等） */
@@ -241,7 +243,7 @@ public class SpaceTriggerJudge {
         if (projectId == null || refA == null || refB == null) {
             return;
         }
-        // 调用风暴抓修（2026-10-07 实测）：一次群聊收尾事件可产生 120+ 对两两评估，全部
+        // 调用风暴抓修（实测）：一次群聊收尾事件可产生 120+ 对两两评估，全部
         // 异步提交会让 决策模型 排队到 60s 超时雪崩（同事件 360 次调用 260 次超时失败）。
         // 关系评估是「幅度×方向」的平滑细化，并发超过上限时直接回退固定增量
         // （fallbackDelta）——失败语义与 决策模型 调用失败一致（零阻断、不丢关系更新），
@@ -302,9 +304,6 @@ public class SpaceTriggerJudge {
     /** 回退固定增量（关系更新本体；与 决策模型 失败路径同语义，不丢更新）。 */
     private void applyFallbackDelta(Long projectId, String refA, String refB,
                                     String eventTitle, int fallbackDelta, Long gameSecond) {
-        if (relationDynamics == null) {
-            return;
-        }
         try {
             relationDynamics.applyDialogPairDelta(projectId, refA, refB, fallbackDelta,
                     "共同经历事件：" + (eventTitle == null || eventTitle.isBlank() ? "事件" : eventTitle.trim()));
@@ -338,8 +337,7 @@ public class SpaceTriggerJudge {
 
     /** 决策模型 场景是否活跃（用于轨迹标注：true=语义判定，false=程序化兜底）。 */
     private boolean isDecisionActive() {
-        return decisionGate != null
-                && decisionGate.enabled(DecisionGatePort.SCENE_SPACE_TRIGGER);
+        return decisionGate.enabled(DecisionGatePort.SCENE_SPACE_TRIGGER);
     }
 
     /** 触发轨迹写（满上限丢最旧）。 */
@@ -365,8 +363,7 @@ public class SpaceTriggerJudge {
      */
     private boolean decideTrigger(Long projectId, String npcRef, String qid, String changeText,
                                   Long gameSecond) {
-        if (decisionGate == null
-                || !decisionGate.enabled(DecisionGatePort.SCENE_SPACE_TRIGGER)) {
+        if (!decisionGate.enabled(DecisionGatePort.SCENE_SPACE_TRIGGER)) {
             return true; // 场景未启用 → 程序化阈值兜底（变化信号存在即触发）
         }
         BooleanVerdictView out = decisionGate.judgeSpaceTrigger(projectId, NpcRefs.idOf(npcRef),
@@ -385,7 +382,7 @@ public class SpaceTriggerJudge {
         }
         try {
             Long gs = gameSecond;
-            if (gs == null && worldClockService != null) {
+            if (gs == null ) {
                 gs = worldClockService.currentEngineGameSecond(projectId);
             }
             growthSpaceService.triggerRegenerate(projectId, npcRef, trigger, gs);
@@ -400,8 +397,7 @@ public class SpaceTriggerJudge {
                                            String eventTitle, String eventContent,
                                            int fallbackDelta, Long gameSecond) {
         int delta = fallbackDelta;
-        if (decisionGate != null
-                && decisionGate.enabled(DecisionGatePort.SCENE_RELATION_DELTA)) {
+        if (decisionGate.enabled(DecisionGatePort.SCENE_RELATION_DELTA)) {
             String stateText = "角色A与角色B 共同经历了事件：「" + truncate(eventTitle, 60)
                     + "」。" + truncate(eventContent == null ? "" : eventContent, 180);
             RelationDeltaVerdictView verdict = decisionGate.judgeRelationDelta(projectId,
@@ -423,7 +419,7 @@ public class SpaceTriggerJudge {
         }
         // 应用好感更新（走关系契约 AgentRelationPort；delta=0 仅刷新互动时间——
         // 提供方内部 @Transactional 且含关系跨档检测挂钩，与 触发判定闭环）
-        if (relationDynamics != null && delta != 0) {
+        if (delta != 0) {
             relationDynamics.applyDialogPairDelta(projectId, refA, refB, delta,
                     "共同经历事件：" + truncate(eventTitle == null ? "事件" : eventTitle, 50));
         }
@@ -446,7 +442,7 @@ public class SpaceTriggerJudge {
      * 本类只表达「这两个人共同经历了某事」。</p>
      */
     @Lazy
-    @Autowired(required = false)
+    @Autowired
     private AgentRelationPort relationDynamics;
 
     /** 截断（null/空返回 null；超长截断）。 */

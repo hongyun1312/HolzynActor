@@ -13,68 +13,74 @@
 -->
 <template>
   <div class="world-memory-page">
-    <!-- 标题 + 操作（统一页头：图标 + 标题 + 说明 + 右侧操作）。
-         旧版把「（世界编年史 · 实体状态 · 世界事实 · 物品与装备）」塞进 H1，再用 ~110 字解释四个子系统——
-         那四个名字本来就是下面的 Tab 名，说明改成一句话。 -->
-    <PageHeader icon="Notebook" title="项目记忆" desc="编年史、实体状态与事实">
+    <!-- Shared page header: title, description and actions on the right. -->
+    <PageHeader :title="t('worldMemory.view.title')" :desc="t('worldMemory.view.desc')">
       <template #actions>
         <el-button type="primary" @click="openAddChronicle">
-          <el-icon><HIcon name="Plus" /></el-icon>&nbsp;补充编年史
+          <el-icon><HIcon name="Plus" /></el-icon>&nbsp;{{ t('worldMemory.view.actions.addChronicle') }}
         </el-button>
         <el-button @click="openUpdateEntity">
-          <el-icon><HIcon name="EditPen" /></el-icon>&nbsp;更新实体状态
+          <el-icon><HIcon name="EditPen" /></el-icon>&nbsp;{{ t('worldMemory.view.actions.updateEntity') }}
         </el-button>
       </template>
     </PageHeader>
 
-    <!-- 概览卡片 -->
+    <!-- Overview cards -->
     <div v-if="overview" class="wm-cards">
       <div class="wm-card">
-        <div class="wm-card-label">编年史条目</div>
+        <div class="wm-card-label">{{ t('worldMemory.view.cards.chronicleCount') }}</div>
         <div class="wm-card-value">{{ overview.chronicleCount }}</div>
       </div>
       <div class="wm-card">
-        <div class="wm-card-label">实体当前态</div>
+        <div class="wm-card-label">{{ t('worldMemory.view.cards.activeEntityCount') }}</div>
         <div class="wm-card-value">{{ overview.activeEntityCount }}</div>
       </div>
       <div class="wm-card">
-        <div class="wm-card-label">实体总版本行</div>
+        <div class="wm-card-label">{{ t('worldMemory.view.cards.entityTotalCount') }}</div>
         <div class="wm-card-value">{{ overview.entityTotalCount }}</div>
       </div>
       <div class="wm-card">
-        <div class="wm-card-label">编年史归档</div>
+        <div class="wm-card-label">{{ t('worldMemory.view.cards.archiveCount') }}</div>
         <div class="wm-card-value">{{ overview.archiveCount }}</div>
       </div>
       <div class="wm-card wm-card-wide">
-        <div class="wm-card-label">最新编年史</div>
+        <div class="wm-card-label">{{ t('worldMemory.view.cards.latestChronicle') }}</div>
         <div class="wm-card-text" :title="overview.latestChronicle?.content">
           {{
             overview.latestChronicle
               ? `${dayText(overview.latestChronicle)} · ${overview.latestChronicle.title}`
-              : '（暂无）'
+              : t('worldMemory.view.cards.none')
           }}
         </div>
       </div>
       <div class="wm-card wm-card-wide">
-        <div class="wm-card-label">近期实体变化</div>
+        <div class="wm-card-label">{{ t('worldMemory.view.cards.recentEntityChanges') }}</div>
         <div class="wm-card-text">
           <span v-for="e in overview.latestEntityChanges" :key="e.id" class="wm-change-chip" :title="e.currentState">
-            {{ typeLabel(e.entityType) }}·{{ e.name }}：{{ e.recentChange }}
+            {{
+              t('worldMemory.view.cards.changeChip', {
+                type: typeLabel(e.entityType),
+                name: e.name,
+                change: e.recentChange
+              })
+            }}
           </span>
-          <span v-if="!overview.latestEntityChanges?.length" class="wm-dim">（暂无）</span>
+          <span v-if="!overview.latestEntityChanges?.length" class="wm-dim">{{
+            t('worldMemory.view.cards.none')
+          }}</span>
         </div>
       </div>
     </div>
 
-    <!-- Tab：编年史 / 实体状态；整块收进一张卡片，表格在卡片内滚动（页面本身不滚） -->
+    <!-- Tabs for chronicle, entity state, facts and items; the table scrolls inside the card. -->
     <PageTabs v-model="tab" class="wm-panel">
-      <!-- ==================== 编年史 ==================== -->
-      <el-tab-pane label="世界编年史" name="chronicle">
+      <!-- Chronicle -->
+      <el-tab-pane :label="t('worldMemory.view.tabs.chronicle')" name="chronicle">
         <div class="wm-filters">
           <el-input-number
             v-model="filters.fromDay"
             :min="0"
-            placeholder="起始日"
+            :placeholder="t('worldMemory.view.filters.fromDay')"
             controls-position="right"
             class="wm-f-day"
             @change="reloadChronicle"
@@ -83,7 +89,7 @@
           <el-input-number
             v-model="filters.toDay"
             :min="0"
-            placeholder="结束日"
+            :placeholder="t('worldMemory.view.filters.toDay')"
             controls-position="right"
             class="wm-f-day"
             @change="reloadChronicle"
@@ -91,7 +97,7 @@
           <el-input
             v-model="filters.entityKey"
             clearable
-            placeholder="关联实体键（location:村口牌坊）"
+            :placeholder="t('worldMemory.view.filters.entityKey')"
             class="wm-f-kw"
             @clear="reloadChronicle"
             @keyup.enter="reloadChronicle"
@@ -99,52 +105,59 @@
           <el-select
             v-model="filters.importance"
             clearable
-            placeholder="重要度≥"
+            :placeholder="t('worldMemory.view.filters.importanceAtLeast')"
             class="wm-f-imp"
             @change="reloadChronicle"
           >
-            <el-option v-for="n in [2, 3, 4, 5]" :key="n" :label="`≥${n}`" :value="n" />
+            <el-option
+              v-for="n in [2, 3, 4, 5]"
+              :key="n"
+              :label="t('worldMemory.view.filters.importanceOption', { value: n })"
+              :value="n"
+            />
           </el-select>
           <el-button type="primary" @click="reloadChronicle">
-            <el-icon><HIcon name="Search" /></el-icon>&nbsp;查询
+            <el-icon><HIcon name="Search" /></el-icon>&nbsp;{{ t('worldMemory.view.filters.query') }}
           </el-button>
         </div>
         <div v-loading="loading" class="wm-body">
           <div class="wm-table-wrap">
-            <el-table :data="chronicles" height="100%" empty-text="暂无编年史条目" row-key="id">
-              <el-table-column label="世界历" width="130" align="center">
+            <el-table :data="chronicles" height="100%" :empty-text="t('worldMemory.view.empty.chronicle')" row-key="id">
+              <el-table-column :label="t('worldMemory.view.columns.worldDate')" width="130" align="center">
                 <template #default="{ row }"
                   ><span class="wm-day">{{ dayText(row) }}</span></template
                 >
               </el-table-column>
-              <el-table-column label="标题" min-width="190" show-overflow-tooltip>
+              <el-table-column :label="t('worldMemory.view.columns.title')" min-width="190" show-overflow-tooltip>
                 <template #default="{ row }">{{ row.title }}</template>
               </el-table-column>
-              <el-table-column label="内容" min-width="235" show-overflow-tooltip>
+              <el-table-column :label="t('worldMemory.view.columns.content')" min-width="235" show-overflow-tooltip>
                 <template #default="{ row }">{{ row.content }}</template>
               </el-table-column>
-              <el-table-column label="重要度" width="80" align="center">
+              <el-table-column :label="t('worldMemory.view.columns.importance')" width="80" align="center">
                 <template #default="{ row }">
                   <el-tag size="small" :type="impTag(row.importance)" effect="light">{{ row.importance }}</el-tag>
                 </template>
               </el-table-column>
-              <el-table-column label="涉及实体" width="150" show-overflow-tooltip>
+              <el-table-column :label="t('worldMemory.view.columns.entities')" width="150" show-overflow-tooltip>
                 <template #default="{ row }">{{ entityNames(row.involvedEntities) }}</template>
               </el-table-column>
-              <el-table-column label="来源" width="112" align="center">
+              <el-table-column :label="t('worldMemory.view.columns.source')" width="112" align="center">
                 <template #default="{ row }">
                   <span class="wm-src-cell">
                     <el-tag size="small" effect="plain">{{ sourceLabel(row.source) }}</el-tag>
-                    <!-- 编年史标签：宏观社会演化事件（kind=macro）→「宏观」徽标 -->
-                    <el-tag v-if="(row.tags || []).includes('macro')" size="small" type="warning" effect="light"
-                      >宏观</el-tag
-                    >
+                    <!-- Macro tag for social evolution events (kind=macro). -->
+                    <el-tag v-if="(row.tags || []).includes('macro')" size="small" type="warning" effect="light">{{
+                      t('worldMemory.view.macro')
+                    }}</el-tag>
                   </span>
                 </template>
               </el-table-column>
-              <el-table-column label="操作" width="84" align="center" fixed="right">
+              <el-table-column :label="t('worldMemory.view.columns.actions')" width="84" align="center" fixed="right">
                 <template #default="{ row }">
-                  <el-button size="small" link type="primary" @click="openDetail(row)">详情</el-button>
+                  <el-button size="small" link type="primary" @click="openDetail(row)">{{
+                    t('worldMemory.view.detailButton')
+                  }}</el-button>
                 </template>
               </el-table-column>
             </el-table>
@@ -163,60 +176,78 @@
         </div>
       </el-tab-pane>
 
-      <!-- ==================== 实体状态 ==================== -->
-      <el-tab-pane label="实体状态（三域）" name="entity">
+      <!-- Entity state across the three domains -->
+      <el-tab-pane :label="t('worldMemory.view.tabs.entity')" name="entity">
         <div class="wm-filters">
-          <el-select v-model="filters.type" clearable placeholder="全部类型" class="wm-f-imp" @change="reloadEntity">
-            <el-option label="地点" value="location" />
-            <el-option label="人物" value="person" />
-            <el-option label="势力" value="faction" />
+          <el-select
+            v-model="filters.type"
+            clearable
+            :placeholder="t('worldMemory.view.filters.allTypes')"
+            class="wm-f-imp"
+            @change="reloadEntity"
+          >
+            <el-option :label="t('worldMemory.view.entityTypes.location')" value="location" />
+            <el-option :label="t('worldMemory.view.entityTypes.person')" value="person" />
+            <el-option :label="t('worldMemory.view.entityTypes.faction')" value="faction" />
           </el-select>
           <el-input-number
             v-model="filters.asOfGameDay"
             :min="0"
-            placeholder="按游戏日查（空=当前态）"
+            :placeholder="t('worldMemory.view.filters.asOfGameDay')"
             controls-position="right"
             class="wm-f-day-lg"
             @change="reloadEntity"
           />
           <el-button type="primary" @click="reloadEntity">
-            <el-icon><HIcon name="Search" /></el-icon>&nbsp;查询
+            <el-icon><HIcon name="Search" /></el-icon>&nbsp;{{ t('worldMemory.view.filters.query') }}
           </el-button>
         </div>
         <div v-loading="loading" class="wm-body">
           <div class="wm-table-wrap">
-            <el-table :data="entities" height="100%" empty-text="暂无实体状态" row-key="id">
-              <el-table-column label="类型" width="70" align="center">
+            <el-table :data="entities" height="100%" :empty-text="t('worldMemory.view.empty.entity')" row-key="id">
+              <el-table-column :label="t('worldMemory.view.columns.type')" width="70" align="center">
                 <template #default="{ row }">
                   <el-tag size="small" :type="typeTag(row.entityType)" effect="plain">{{
                     typeLabel(row.entityType)
                   }}</el-tag>
                 </template>
               </el-table-column>
-              <el-table-column label="实体键" width="170" show-overflow-tooltip>
+              <el-table-column :label="t('worldMemory.view.columns.entityKey')" width="170" show-overflow-tooltip>
                 <template #default="{ row }"
                   ><span class="wm-mono">{{ row.entityKey }}</span></template
                 >
               </el-table-column>
-              <el-table-column label="当前状态" min-width="240" show-overflow-tooltip>
+              <el-table-column
+                :label="t('worldMemory.view.columns.currentState')"
+                min-width="240"
+                show-overflow-tooltip
+              >
                 <template #default="{ row }">{{ row.currentState }}</template>
               </el-table-column>
-              <el-table-column label="最近变化" min-width="150" show-overflow-tooltip>
+              <el-table-column
+                :label="t('worldMemory.view.columns.recentChange')"
+                min-width="150"
+                show-overflow-tooltip
+              >
                 <template #default="{ row }">{{ row.recentChange || '—' }}</template>
               </el-table-column>
-              <el-table-column label="有效窗口" width="140" align="center">
+              <el-table-column :label="t('worldMemory.view.columns.validWindow')" width="140" align="center">
                 <template #default="{ row }">
-                  <span class="wm-mono">{{ row.validFromGameDay }} → {{ row.validToGameDay ?? '至今' }}</span>
+                  <span class="wm-mono"
+                    >{{ row.validFromGameDay }} → {{ row.validToGameDay ?? t('worldMemory.view.openEnded') }}</span
+                  >
                 </template>
               </el-table-column>
-              <el-table-column label="来源" width="90" align="center">
+              <el-table-column :label="t('worldMemory.view.columns.source')" width="90" align="center">
                 <template #default="{ row }">
                   <el-tag size="small" effect="plain">{{ provLabel(row.provenance) }}</el-tag>
                 </template>
               </el-table-column>
-              <el-table-column label="操作" width="88" align="center" fixed="right">
+              <el-table-column :label="t('worldMemory.view.columns.actions')" width="88" align="center" fixed="right">
                 <template #default="{ row }">
-                  <el-button size="small" link type="primary" @click="openEntityHistory(row)">版本链</el-button>
+                  <el-button size="small" link type="primary" @click="openEntityHistory(row)">{{
+                    t('worldMemory.view.historyButton')
+                  }}</el-button>
                 </template>
               </el-table-column>
             </el-table>
@@ -235,69 +266,92 @@
         </div>
       </el-tab-pane>
 
-      <!-- ==================== 世界事实（V1.2 M6） ==================== -->
-      <el-tab-pane label="世界事实" name="fact" lazy>
+      <!-- World facts -->
+      <el-tab-pane :label="t('worldMemory.view.tabs.fact')" name="fact" lazy>
         <WorldFactLedgerTab :project-id="projectId" />
       </el-tab-pane>
 
-      <!-- ==================== 物品与装备（M×I 对接） ==================== -->
-      <el-tab-pane label="物品与装备" name="item" lazy>
+      <!-- Items and equipment -->
+      <el-tab-pane :label="t('worldMemory.view.tabs.item')" name="item" lazy>
         <ItemLedgerTab :project-id="projectId" />
       </el-tab-pane>
     </PageTabs>
 
-    <!-- 编年史详情抽屉 -->
-    <el-drawer v-model="detailVisible" size="460px" :title="detail?.title || '编年史详情'">
+    <!-- Chronicle detail drawer -->
+    <el-drawer v-model="detailVisible" size="460px" :title="detail?.title || t('worldMemory.view.detail.title')">
       <div v-if="detail" class="wm-detail">
         <div class="wm-detail-row">
-          <span class="wm-detail-label">世界历</span
-          ><span
+          <span class="wm-detail-label">{{ t('worldMemory.view.detail.worldDate') }}</span><span
             >{{ dayText(detail)
             }}{{
-              detail.gameHour != null ? ` · ${String(Math.floor(detail.gameHour % 24)).padStart(2, '0')} 时` : ''
+              detail.gameHour != null
+                ? ` · ${t('worldMemory.view.detail.hourValue', {
+                    hour: String(Math.floor(detail.gameHour % 24)).padStart(2, '0')
+                  })}`
+                : ''
             }}</span
           >
         </div>
         <div class="wm-detail-row">
-          <span class="wm-detail-label">重要度</span
-          ><el-tag size="small" :type="impTag(detail.importance)" effect="light">{{ detail.importance }}</el-tag>
+          <span class="wm-detail-label">{{ t('worldMemory.view.detail.importance') }}</span><el-tag
+            size="small"
+            :type="impTag(detail.importance)"
+            effect="light"
+            >{{ detail.importance }}</el-tag
+          >
         </div>
         <div class="wm-detail-row">
-          <span class="wm-detail-label">来源</span>
+          <span class="wm-detail-label">{{ t('worldMemory.view.detail.source') }}</span>
           <el-tag size="small" effect="plain">{{ sourceLabel(detail.source) }}</el-tag>
-          <el-tag v-if="(detail.tags || []).includes('macro')" size="small" type="warning" effect="light">宏观</el-tag>
+          <el-tag v-if="(detail.tags || []).includes('macro')" size="small" type="warning" effect="light">{{
+            t('worldMemory.view.macro')
+          }}</el-tag>
         </div>
         <div class="wm-detail-block">
-          <div class="wm-detail-label">内容</div>
+          <div class="wm-detail-label">{{ t('worldMemory.view.detail.content') }}</div>
           <div class="wm-detail-text">{{ detail.content }}</div>
         </div>
         <div class="wm-detail-block">
-          <div class="wm-detail-label">涉及实体</div>
-          <div class="wm-detail-text">{{ (detail.involvedEntities || []).join('、') || '—' }}</div>
+          <div class="wm-detail-label">{{ t('worldMemory.view.detail.entities') }}</div>
+          <div class="wm-detail-text">
+            {{ (detail.involvedEntities || []).join(t('common.text.listSeparator')) || '—' }}
+          </div>
         </div>
         <div class="wm-detail-block">
-          <div class="wm-detail-label">关联事件 id</div>
-          <div class="wm-detail-text wm-mono">{{ (detail.eventIds || []).join('、') || '—' }}</div>
+          <div class="wm-detail-label">{{ t('worldMemory.view.detail.eventIds') }}</div>
+          <div class="wm-detail-text wm-mono">
+            {{ (detail.eventIds || []).join(t('common.text.listSeparator')) || '—' }}
+          </div>
         </div>
         <div class="wm-detail-block">
-          <div class="wm-detail-label">天气快照</div>
-          <div class="wm-detail-text wm-mono">{{ detail.weatherSnapshot || '—（第二轮时间季节系统填充）' }}</div>
+          <div class="wm-detail-label">{{ t('worldMemory.view.detail.weatherSnapshot') }}</div>
+          <div class="wm-detail-text wm-mono">
+            {{ detail.weatherSnapshot || t('worldMemory.view.detail.weatherEmpty') }}
+          </div>
         </div>
       </div>
     </el-drawer>
 
-    <!-- 实体版本链抽屉 -->
-    <el-drawer v-model="historyVisible" size="520px" :title="`实体版本链 · ${historyEntity?.entityKey || ''}`">
+    <!-- Entity version chain drawer -->
+    <el-drawer
+      v-model="historyVisible"
+      size="520px"
+      :title="t('worldMemory.view.history.title', { key: historyEntity?.entityKey || '' })"
+    >
       <div v-if="historyEntity" class="wm-detail">
         <div class="wm-detail-block">
-          <div class="wm-detail-label">当前状态</div>
+          <div class="wm-detail-label">{{ t('worldMemory.view.history.currentState') }}</div>
           <div class="wm-detail-text">{{ historyEntity.currentState }}</div>
         </div>
         <el-timeline class="wm-timeline">
           <el-timeline-item
             v-for="h in historyRows"
             :key="h.id"
-            :timestamp="`第 ${h.validFromGameDay + 1} 日 起${h.validToGameDay != null ? ` 至 第 ${h.validToGameDay + 1} 日` : '（至今）'}`"
+            :timestamp="`${t('worldMemory.view.history.fromDay', { day: h.validFromGameDay + 1 })}${
+              h.validToGameDay != null
+                ? t('worldMemory.view.history.toDay', { day: h.validToGameDay + 1 })
+                : t('worldMemory.view.history.present')
+            }`"
             placement="top"
           >
             <div class="wm-tl-state">{{ h.currentState }}</div>
@@ -312,46 +366,64 @@
       </div>
     </el-drawer>
 
-    <!-- 手动补充编年史 -->
-    <el-dialog v-model="addVisible" title="补充编年史条目" width="520px">
+    <!-- Add a chronicle entry manually -->
+    <el-dialog v-model="addVisible" :title="t('worldMemory.view.add.title')" width="520px">
       <el-form label-width="90px">
-        <el-form-item label="游戏日"
+        <el-form-item :label="t('worldMemory.view.add.gameDay')"
           ><el-input-number v-model="addForm.gameDay" :min="0" controls-position="right" style="width: 100%"
         /></el-form-item>
-        <el-form-item label="标题"><el-input v-model="addForm.title" placeholder="留空=取内容前 40 字" /></el-form-item>
-        <el-form-item label="内容" required
-          ><el-input v-model="addForm.content" type="textarea" :rows="4" placeholder="发生了什么+影响"
+        <el-form-item :label="t('worldMemory.view.add.titleLabel')"
+          ><el-input v-model="addForm.title" :placeholder="t('worldMemory.view.add.titlePlaceholder')"
         /></el-form-item>
-        <el-form-item label="重要度"><el-rate v-model="addForm.importance" :max="5" /></el-form-item>
-        <el-form-item label="涉及实体"
-          ><el-input v-model="addForm.involvedEntities" placeholder='JSON 数组，如 ["location:村口牌坊"]'
+        <el-form-item :label="t('worldMemory.view.add.content')" required
+          ><el-input
+            v-model="addForm.content"
+            type="textarea"
+            :rows="4"
+            :placeholder="t('worldMemory.view.add.contentPlaceholder')"
+        /></el-form-item>
+        <el-form-item :label="t('worldMemory.view.add.importance')"
+          ><el-rate v-model="addForm.importance" :max="5"
+        /></el-form-item>
+        <el-form-item :label="t('worldMemory.view.add.entities')"
+          ><el-input v-model="addForm.involvedEntities" :placeholder="t('worldMemory.view.add.entitiesPlaceholder')"
         /></el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="addVisible = false">取消</el-button>
-        <el-button type="primary" :loading="saving" @click="doAddChronicle">保存</el-button>
+        <el-button @click="addVisible = false">{{ t('worldMemory.view.add.cancel') }}</el-button>
+        <el-button type="primary" :loading="saving" @click="doAddChronicle">{{
+          t('worldMemory.view.add.save')
+        }}</el-button>
       </template>
     </el-dialog>
 
-    <!-- 手动更新实体状态 -->
-    <el-dialog v-model="updateVisible" title="更新实体状态（Zep 式失效更新）" width="520px">
+    <!-- Update entity state manually -->
+    <el-dialog v-model="updateVisible" :title="t('worldMemory.view.update.title')" width="520px">
       <el-form label-width="90px">
-        <el-form-item label="实体键" required
-          ><el-input v-model="entityForm.entityKey" placeholder="location:村口牌坊 / person:npc:110 / faction:青禾村"
+        <el-form-item :label="t('worldMemory.view.update.entityKey')" required
+          ><el-input v-model="entityForm.entityKey" :placeholder="t('worldMemory.view.update.entityKeyPlaceholder')"
         /></el-form-item>
-        <el-form-item label="当前状态" required
-          ><el-input v-model="entityForm.currentState" type="textarea" :rows="3" placeholder="变化后的世界视角公共状态"
+        <el-form-item :label="t('worldMemory.view.update.currentState')" required
+          ><el-input
+            v-model="entityForm.currentState"
+            type="textarea"
+            :rows="3"
+            :placeholder="t('worldMemory.view.update.currentStatePlaceholder')"
         /></el-form-item>
-        <el-form-item label="最近变化"
-          ><el-input v-model="entityForm.recentChange" placeholder="一句话变化描述（可空）"
+        <el-form-item :label="t('worldMemory.view.update.recentChange')"
+          ><el-input
+            v-model="entityForm.recentChange"
+            :placeholder="t('worldMemory.view.update.recentChangePlaceholder')"
         /></el-form-item>
-        <el-form-item label="游戏日"
+        <el-form-item :label="t('worldMemory.view.update.gameDay')"
           ><el-input-number v-model="entityForm.gameDay" :min="0" controls-position="right" style="width: 100%"
         /></el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="updateVisible = false">取消</el-button>
-        <el-button type="primary" :loading="saving" @click="doUpdateEntity">保存</el-button>
+        <el-button @click="updateVisible = false">{{ t('worldMemory.view.update.cancel') }}</el-button>
+        <el-button type="primary" :loading="saving" @click="doUpdateEntity">{{
+          t('worldMemory.view.update.save')
+        }}</el-button>
       </template>
     </el-dialog>
   </div>
@@ -359,17 +431,15 @@
 
 <script setup>
 /**
- * 项目记忆页。
- * <p>职责：展示/管理<b>项目记忆</b>（世界视角公共记忆，与角色记忆双系统并列）——</p>
- * <ul>
- * <li>概览卡片：编年史条数/实体当前态/实体总版本行/归档数/最新条目/近期实体变化；</li>
- * <li>世界编年史 Tab：按游戏日区间/关联实体/重要度过滤分页 + 详情抽屉 + 手动补充；</li>
- * <li>实体状态 Tab：按类型/按时间点（as-of）查询 + 版本链历史抽屉 + 手动更新（触发失效更新）。</li>
- * </ul>
- * <p>数据来源：/api/worlds/{id}/world-memory/*（chronicle 查询/详情/补充、entities 查询/历史/更新、overview）。</p>
+ * World memory page.
+ *
+ * Shows the shared world-perspective memory alongside per-character memory: an overview, the
+ * chronicle with filters and manual entries, and entity states with as-of queries and version
+ * chains. Data comes from /api/worlds/{id}/world-memory/*.
  */
 import { ref, reactive, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import {
   fetchWorldMemoryOverview,
@@ -381,42 +451,43 @@ import {
   updateEntity,
   fetchWorldClock
 } from '@/shared/api'
-import { formatWorldTimeMinute, calendarNameOf } from '@/shared/worldClock'
+import { formatWorldDateLabel, worldTimeParts, calendarNameOf } from '@/shared/worldClock'
 import PageHeader from '@/shared/layout/PageHeader.vue'
 import PageTabs from '@/shared/layout/PageTabs.vue'
 import WorldFactLedgerTab from '@/features/worldmemory/components/WorldFactLedgerTab.vue'
 import ItemLedgerTab from '@/features/worldmemory/components/ItemLedgerTab.vue'
 
 const route = useRoute()
+const { t } = useI18n()
 const projectId = Number(route.params.id)
 
 const tab = ref('chronicle')
 const loading = ref(false)
 const saving = ref(false)
 
-// 概览
+// Overview
 const overview = ref(null)
-// 世界历法名（把天序号渲染成日期用；空=默认历法名）
+// Calendar name used to render day numbers as dates; empty falls back to the default calendar.
 const calendarName = ref('')
 
-// 编年史列表
+// Chronicle list
 const chronicles = ref([])
 const page = ref(1)
 const size = ref(20)
 const total = ref(0)
 const filters = reactive({ fromDay: null, toDay: null, entityKey: '', importance: null, type: null, asOfGameDay: null })
 
-// 实体列表
+// Entity list
 const entities = ref([])
 
-// 详情/历史
+// Detail and history
 const detailVisible = ref(false)
 const detail = ref(null)
 const historyVisible = ref(false)
 const historyEntity = ref(null)
 const historyRows = ref([])
 
-// 手动补充/更新
+// Manual add and update dialogs
 const addVisible = ref(false)
 const addForm = reactive({ gameDay: null, title: '', content: '', importance: 3, involvedEntities: '' })
 const updateVisible = ref(false)
@@ -428,9 +499,7 @@ onMounted(() => {
   reloadChronicle()
 })
 
-/**
- * 取一次世界历法名（仅用于把天序号渲染成日期；失败静默，回退默认历法名）。
- */
+/** Load the world calendar name once; failures fall back silently to the default name. */
 async function loadCalendarName() {
   try {
     const clock = await fetchWorldClock(projectId)
@@ -441,14 +510,11 @@ async function loadCalendarName() {
 }
 
 /**
- * 编年史行的「世界历日期」。
+ * World date of a chronicle row.
  *
- * <p>库里的 {@code game_day} 是<b>自纪元起算的天序号</b>（这个世界已经跑到 40 万天），
- * 直接上屏就是「第 405116 日」——用户读到的既不是日历也不是人话。这里按世界历渲染成
- * 「1126年04月26日」，与顶栏时钟同源；只有拿不到时刻时才回退天序号。</p>
- *
- * @param {object} row 编年史行（含 gameSecond / gameHour / gameDay）
- * @returns {string} 世界历日期
+ * The stored game_day counts days since the epoch, so rendering it directly is unreadable; the
+ * value is converted into the same calendar format as the top bar clock, falling back to the day
+ * number only when no game time is available.
  */
 function dayText(row) {
   const second =
@@ -460,11 +526,9 @@ function dayText(row) {
           ? Number(row.gameDay) * 86400
           : null
   if (second == null || !Number.isFinite(second)) {
-    return row?.gameDay != null ? `第${Number(row.gameDay) + 1}日` : '—'
+    return row?.gameDay != null ? t('common.clock.dayNumber', { day: Number(row.gameDay) + 1 }) : '—'
   }
-  const full = formatWorldTimeMinute(second, calendarName.value)
-  const m = /(\d{4})年(\d{2})月(\d{2})日/.exec(full)
-  return m ? `${m[1]}年${m[2]}月${m[3]}日` : full
+  return formatWorldDateLabel(worldTimeParts(second))
 }
 
 async function loadOverview() {
@@ -487,7 +551,7 @@ async function loadChronicle() {
     chronicles.value = res.list || []
     total.value = res.total || 0
   } catch (e) {
-    ElMessage.error(e.message || '编年史加载失败')
+    ElMessage.error(e.message || t('worldMemory.view.messages.loadChronicleFailed'))
   } finally {
     loading.value = false
   }
@@ -508,7 +572,7 @@ async function loadEntity() {
     entities.value = res.list || []
     total.value = res.total || 0
   } catch (e) {
-    ElMessage.error(e.message || '实体状态加载失败')
+    ElMessage.error(e.message || t('worldMemory.view.messages.loadEntityFailed'))
   } finally {
     loading.value = false
   }
@@ -524,7 +588,7 @@ async function openDetail(row) {
     detail.value = await fetchChronicleDetail(projectId, row.id)
     detailVisible.value = true
   } catch (e) {
-    ElMessage.error(e.message || '详情加载失败')
+    ElMessage.error(e.message || t('worldMemory.view.messages.detailFailed'))
   }
 }
 
@@ -534,7 +598,7 @@ async function openEntityHistory(row) {
   try {
     historyRows.value = await fetchEntityHistory(projectId, row.entityKey)
   } catch (e) {
-    ElMessage.error(e.message || '版本链加载失败')
+    ElMessage.error(e.message || t('worldMemory.view.messages.historyFailed'))
   }
 }
 
@@ -545,7 +609,7 @@ function openAddChronicle() {
 
 async function doAddChronicle() {
   if (!addForm.content?.trim()) {
-    ElMessage.warning('内容不能为空')
+    ElMessage.warning(t('worldMemory.view.messages.contentRequired'))
     return
   }
   saving.value = true
@@ -554,12 +618,12 @@ async function doAddChronicle() {
     if (addForm.gameDay != null) body.gameDay = addForm.gameDay
     if (addForm.involvedEntities?.trim()) body.involvedEntities = addForm.involvedEntities.trim()
     await addChronicle(projectId, body)
-    ElMessage.success('编年史条目已补充')
+    ElMessage.success(t('worldMemory.view.messages.chronicleAdded'))
     addVisible.value = false
     loadOverview()
     reloadChronicle()
   } catch (e) {
-    ElMessage.error(e.message || '补充失败')
+    ElMessage.error(e.message || t('worldMemory.view.messages.addFailed'))
   } finally {
     saving.value = false
   }
@@ -572,7 +636,7 @@ function openUpdateEntity() {
 
 async function doUpdateEntity() {
   if (!entityForm.entityKey?.trim() || !entityForm.currentState?.trim()) {
-    ElMessage.warning('实体键与当前状态不能为空')
+    ElMessage.warning(t('worldMemory.view.messages.entityFieldsRequired'))
     return
   }
   saving.value = true
@@ -581,49 +645,50 @@ async function doUpdateEntity() {
     if (entityForm.recentChange?.trim()) body.recentChange = entityForm.recentChange.trim()
     if (entityForm.gameDay != null) body.gameDay = entityForm.gameDay
     await updateEntity(projectId, body)
-    ElMessage.success('实体状态已更新（旧状态行已失效归档保留）')
+    ElMessage.success(t('worldMemory.view.messages.entityUpdated'))
     updateVisible.value = false
     loadOverview()
     reloadEntity()
   } catch (e) {
-    ElMessage.error(e.message || '更新失败')
+    ElMessage.error(e.message || t('worldMemory.view.messages.updateFailed'))
   } finally {
     saving.value = false
   }
 }
 
-// ===== 展示辅助 =====
-function typeLabel(t) {
-  return { location: '地点', person: '人物', faction: '势力' }[t] || t || '实体'
+// Display helpers
+function typeLabel(type) {
+  return ['location', 'person', 'faction'].includes(type)
+    ? t(`worldMemory.view.entityTypes.${type}`)
+    : type || t('worldMemory.view.entityTypes.fallback')
 }
-function typeTag(t) {
-  return { location: 'primary', person: 'success', faction: 'warning' }[t] || 'info'
+function typeTag(type) {
+  return { location: 'primary', person: 'success', faction: 'warning' }[type] || 'info'
 }
 function impTag(i) {
   return i >= 4 ? 'danger' : i === 3 ? 'warning' : 'info'
 }
 function sourceLabel(s) {
-  return { instant: '即时', daily: '每日批量', consolidation: '巩固补漏', manual: '手动' }[s] || s || '—'
+  return ['instant', 'daily', 'consolidation', 'manual'].includes(s) ? t(`worldMemory.view.sources.${s}`) : s || '—'
 }
 function provLabel(p) {
-  return (
-    { chronicle: '编年史', event: '事件', manual: '手动', consolidation: '巩固', dialog: '对话路由' }[p] || p || '—'
-  )
+  return ['chronicle', 'event', 'manual', 'consolidation', 'dialog'].includes(p)
+    ? t(`worldMemory.view.provenance.${p}`)
+    : p || '—'
 }
 /**
- * 涉及实体列：库里存的是 `person:沈砚秋` 这类带类型前缀的键，直接展示会让一列全是
- * `person:`/`location:`，既挤掉真正要看的人名，也读不出这是「谁」。
- * 这里只去掉前缀，类型仍留在实体状态页的「实体键 / 类型」两列可查。
+ * Involved entity column: stored keys carry a `person:` style prefix that would crowd out the
+ * names in the column. Keep only the name; the type stays visible on the entity state tab.
  */
 function entityNames(list) {
   if (!list || !list.length) return '—'
-  return list.map((k) => String(k).replace(/^[a-z_]+:/i, '')).join('、')
+  return list.map((k) => String(k).replace(/^[a-z_]+:/i, '')).join(t('common.text.listSeparator'))
 }
 </script>
 
 <style scoped>
-/* 页面容器：限宽走统一令牌；高度取外壳内容区 100%（替代旧的 calc(100vh - 140px) 魔法值，
-   顶栏/内边距/密度变化时自动适应）；gap 与页头自带外边距不叠加（置零首个子项外边距）。 */
+/* Page container: width from the shared token, height from the shell content area so it adapts
+   to header and density changes, and no gap stacked on the page header margin. */
 .world-memory-page {
   display: flex;
   flex-direction: column;
@@ -638,8 +703,8 @@ function entityNames(list) {
   margin-bottom: 0;
   flex: none;
 }
-/* 页头/说明样式由全局类提供（原自绘 .wm-top/.wm-title/.wm-sub/.wm-ops 已移除） */
-/* 页内主导航面板：整高卡片，标签栏固定，表格在卡片内滚动 */
+/* The page header and description use the global classes. */
+/* In-page navigation: a full-height card with a fixed tab bar and a table scrolling inside. */
 .wm-panel {
   flex: 1;
   min-height: 0;
@@ -648,7 +713,7 @@ function entityNames(list) {
   padding: 8px 16px 12px;
   background: var(--surface-content, var(--bg-layer-1));
   border: 1px solid var(--border-l1);
-  border-radius: var(--radius-md, 12px);
+  border-radius: var(--radius-lg);
 }
 .wm-panel :deep(> .el-tabs__header) {
   margin-bottom: var(--space-2, 8px);
@@ -667,17 +732,21 @@ function entityNames(list) {
   flex-direction: column;
   gap: var(--space-2, 8px);
 }
-/* 概览条：四个数字一行，宽卡片只在有内容时出现（原来 2 行 × 16px 内边距把表区顶掉了 130px） */
+/* Overview surface: one shared container with thin internal rules instead of separate cards. */
 .wm-cards {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: var(--space-2, 8px);
+  gap: 1px;
   flex: none;
+  background: var(--border-l1);
+  border: 1px solid var(--border-l1);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
 }
 .wm-card {
   background: var(--surface-content, var(--bg-layer-1));
-  border: 1px solid var(--border-l1);
-  border-radius: var(--radius-sm, 8px);
+  border: none;
+  border-radius: 0;
   padding: 8px 12px;
   display: flex;
   align-items: baseline;
@@ -690,17 +759,17 @@ function entityNames(list) {
 }
 .wm-card-label {
   color: var(--text-tertiary);
-  font-size: 0.75rem;
+  font-size: var(--fs-body-sm);
   white-space: nowrap;
 }
 .wm-card-value {
-  font-size: 1.15rem;
+  font-size: var(--fs-title);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   color: var(--text-primary);
 }
 .wm-card-text {
-  font-size: 0.8rem;
+  font-size: var(--fs-body);
   margin-top: 2px;
   line-height: 1.5;
   color: var(--text-regular);
@@ -711,14 +780,14 @@ function entityNames(list) {
 .wm-change-chip {
   display: inline-block;
   background: var(--accent-softer);
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   padding: 1px 6px;
   margin: 1px 6px 1px 0;
-  font-size: 0.75rem;
+  font-size: var(--fs-body-sm);
 }
 .wm-dim {
   color: var(--text-placeholder);
-  font-size: 0.78rem;
+  font-size: var(--fs-body-sm);
 }
 .wm-filters {
   display: flex;
@@ -762,9 +831,9 @@ function entityNames(list) {
 }
 .wm-mono {
   font-family: ui-monospace, Consolas, monospace;
-  font-size: 0.78rem;
+  font-size: var(--fs-body-sm);
 }
-/* 「第 377713 日」在 80px 列里折成三行（实测），单行后行高从 92 回到 56 */
+/* Long day numbers wrapped into three lines in the narrow column; keep them on one line. */
 .wm-day {
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
@@ -778,7 +847,7 @@ function entityNames(list) {
   display: flex;
   align-items: center;
   gap: 10px;
-  font-size: 0.85rem;
+  font-size: var(--fs-body);
 }
 .wm-src-cell {
   display: inline-flex;
@@ -787,7 +856,7 @@ function entityNames(list) {
 }
 .wm-detail-label {
   color: var(--text-secondary, #888);
-  font-size: 0.78rem;
+  font-size: var(--fs-body-sm);
   min-width: 70px;
 }
 .wm-detail-block {
@@ -796,14 +865,14 @@ function entityNames(list) {
   gap: 4px;
 }
 .wm-detail-text {
-  font-size: 0.85rem;
+  font-size: var(--fs-body);
   line-height: 1.6;
 }
 .wm-timeline {
   margin-top: 10px;
 }
 .wm-tl-state {
-  font-size: 0.85rem;
+  font-size: var(--fs-body);
   line-height: 1.5;
 }
 .wm-tl-meta {
@@ -811,5 +880,26 @@ function entityNames(list) {
   align-items: center;
   gap: 8px;
   margin-top: 4px;
+}
+
+/* Phone portrait: four stat cards in one row are 88px each, so the labels ran past the card edge
+   and the latest-change chips could not wrap inside a nowrap line. */
+html[data-viewport='phone'] .wm-cards {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+html[data-viewport='phone'] .wm-card-label {
+  white-space: normal;
+}
+html[data-viewport='phone'] .wm-card-text {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+  white-space: normal;
+}
+html[data-viewport='phone'] .wm-change-chip {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 </style>

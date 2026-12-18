@@ -21,22 +21,23 @@ package com.holzyn.actor.domain.agent.runtime;
 import com.holzyn.actor.shared.error.BizException;
 import com.holzyn.actor.shared.util.JsonUtil;
 import com.holzyn.actor.shared.util.NpcRefs;
+import com.holzyn.actor.shared.util.PromptPhrases;
 import com.holzyn.actor.domain.agent.action.service.AgentActionService;
 import com.holzyn.actor.domain.agent.context.AgentCallContext;
-import com.holzyn.actor.shared.port.MemoryQueryPort;
-import com.holzyn.actor.shared.dto.ActionPlanView;
-import com.holzyn.actor.shared.dto.AiUsageRecord;
-import com.holzyn.actor.shared.dto.CharacterProfileView;
-import com.holzyn.actor.shared.dto.InterruptRecordView;
-import com.holzyn.actor.shared.port.ActionPlanCommandPort;
+import com.holzyn.actor.shared.port.memory.MemoryQueryPort;
+import com.holzyn.actor.shared.dto.agent.ActionPlanView;
+import com.holzyn.actor.shared.dto.ai.AiUsageRecord;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
+import com.holzyn.actor.shared.dto.character.InterruptRecordView;
+import com.holzyn.actor.shared.port.character.ActionPlanCommandPort;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
 import com.holzyn.actor.shared.port.IdentityPort;
-import com.holzyn.actor.shared.port.InterruptRecordPort;
-import com.holzyn.actor.shared.port.PromptScenePort;
+import com.holzyn.actor.shared.port.character.InterruptRecordPort;
+import com.holzyn.actor.shared.port.platform.PromptScenePort;
 import com.holzyn.actor.shared.port.UsageMeter;
-import com.holzyn.actor.shared.port.WorldClockReadPort;
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiChatResult;
+import com.holzyn.actor.shared.port.world.WorldClockReadPort;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
 import com.holzyn.actor.shared.port.AiGateway;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -105,25 +106,31 @@ public class InterruptRecoveryService {
     private final IdentityPort currentUserProvider;
     private final ObjectMapper objectMapper;
 
-    /** 世界时钟（当前游戏秒回退；null=纯数据单测/未装配） */
-    @Autowired(required = false)
+    /**
+     * 世界时钟（当前游戏秒回退）。
+     */
+    @Autowired
     private WorldClockReadPort worldClockService;
 
-    /** 行动裁决入口（V1.2 M2；null/关闭时透传旧执行） */
-    @Autowired(required = false)
-    private com.holzyn.actor.shared.port.ActionAdjudicationPort actionAdjudicationService;
+    /** 行动裁决入口（V1.2；null/关闭时透传旧执行） */
+    @Autowired
+    private com.holzyn.actor.shared.port.agent.ActionAdjudicationPort actionAdjudicationService;
 
-    /** L3 核心记忆（轻量性格注入：renderCoreSegment；null=未装配跳过，不阻断恢复决策） */
-    @Autowired(required = false)
+    /**
+     * L3 核心记忆（轻量性格注入：renderCoreSegment）。
+     */
+    @Autowired
     private MemoryQueryPort coreMemoryService;
 
-    /** 角色卡仓库（性格/价值观/行为模式摘要；null=未装配跳过） */
-    @Autowired(required = false)
-    private com.holzyn.actor.shared.port.PersonaPort personaService;
+    /**
+     * 角色卡仓库（性格/价值观/行为模式摘要）。
+     */
+    @Autowired
+    private com.holzyn.actor.shared.port.growth.PersonaPort personaService;
 
-    /** NPC 状态端口（【当前状态】段：需求/心情/情绪/urgency；null=跳过状态段） */
-    @Autowired(required = false)
-    private com.holzyn.actor.shared.port.NpcStatePort npcStateService;
+    /** NPC state port (【Current state】 section: needs/mood/emotion/urgency; null skips the section) */
+    @Autowired
+    private com.holzyn.actor.shared.port.character.NpcStatePort npcStateService;
 
     /**
      * 个性注入服务（实时行为决策系统：全量【角色个性】段组装[persona+L3+brainProfile+关系+时间感]；
@@ -242,7 +249,7 @@ public class InterruptRecoveryService {
                             projectId, npcRef);
                     applyResumeDecision(projectId, npcRef, rec,
                             new ResumeDecisionParse.ResumeDecision("abandon", null, null,
-                                    "共性框架兜底：原计划已过时效（state delta 校验），放弃恢复"), nowSecond,
+                                    "原计划已经过时，先不接着做了"), nowSecond,
                             DecisionSource.FALLBACK_PROGRAMMATIC);
                     return;
                 }
@@ -354,11 +361,7 @@ public class InterruptRecoveryService {
                     (source == null ? DecisionSource.FALLBACK_PROGRAMMATIC : source).name());
             ActionPlanView plan = actionPlanCommandPort.createPlan(characterId, null, toJson(decision),
                     TRIGGER_TYPE_RESUME, null, null);
-            if (actionAdjudicationService != null) {
-                actionAdjudicationService.executeGated(plan.planId());
-            } else {
-                agentActionService.execute(plan);
-            }
+            actionAdjudicationService.executeGated(plan.planId());
             AgentCallContext.recordStep(projectId, "agent_decision", "resume",
                     "打断恢复执行（plan=" + plan.planId() + " " + abbreviate(action, 60) + "）", 0);
         } catch (Exception e) {
@@ -414,7 +417,7 @@ public class InterruptRecoveryService {
         String characterInfo = (personalitySegment != null && !personalitySegment.isBlank())
                 ? personalitySegment : buildCharacterInfo(ch);
         String currentActivity = ch.currentActivity() == null || ch.currentActivity().isBlank()
-                ? "（手头无事）" : ch.currentActivity();
+                ? "(nothing in hand)" : ch.currentActivity();
         Long userId = currentUserProvider == null ? 1L : currentUserProvider.currentUserId();
         for (int attempt = 1; attempt <= MAX_RETRY; attempt++) {
             try {
@@ -423,7 +426,7 @@ public class InterruptRecoveryService {
                     String prompt = promptService.interruptProbe(userId, projectId,
                             characterInfo, currentActivity, stimulusText);
                     AiChatRequest req = new AiChatRequest(null, List.of(
-                            new AiChatRequest.ChatMessage("system", "你只输出严格的 JSON，不输出任何其他文字。"),
+                            new AiChatRequest.ChatMessage("system", PromptPhrases.JSON_ONLY),
                             new AiChatRequest.ChatMessage("user", prompt)), 0.7, PROBE_MAX_TOKENS, true);
                     long startMs = System.currentTimeMillis();
                     AiChatResult result = aiChatGateway.chatCompletion(userId, projectId, null, req);
@@ -491,7 +494,7 @@ public class InterruptRecoveryService {
                     String prompt = promptService.interruptResume(userId, projectId,
                             characterInfo, stimulusText, interruptedTask, currentState, tomSection);
                     AiChatRequest req = new AiChatRequest(null, List.of(
-                            new AiChatRequest.ChatMessage("system", "你只输出严格的 JSON，不输出任何其他文字。"),
+                            new AiChatRequest.ChatMessage("system", PromptPhrases.JSON_ONLY),
                             new AiChatRequest.ChatMessage("user", prompt)), 0.7, RESUME_MAX_TOKENS, true);
                     long startMs = System.currentTimeMillis();
                     AiChatResult result = aiChatGateway.chatCompletion(userId, projectId, null, req);
@@ -527,18 +530,18 @@ public class InterruptRecoveryService {
      */
     static ResumeDecisionParse.ResumeDecision fallbackResumeDecision(InterruptRecordView rec, Long nowSecond) {
         if (rec == null) {
-            return new ResumeDecisionParse.ResumeDecision("abandon", null, null, "共性框架兜底：无打断记录");
+            return new ResumeDecisionParse.ResumeDecision("abandon", null, null, "没找到被打断的那件事，先做别的");
         }
         if (expired(rec, nowSecond)) {
             return new ResumeDecisionParse.ResumeDecision("abandon", null, null,
-                    "共性框架兜底：打断任务已超过恢复窗口，放弃恢复");
+                    "被打断的事已经过去太久，接不上了");
         }
         if (rec.interruptedActivity() == null || rec.interruptedActivity().isBlank()) {
             return new ResumeDecisionParse.ResumeDecision("abandon", null, null,
-                    "共性框架兜底：原任务为空，放弃恢复");
+                    "被打断的事没记清，先做别的");
         }
         return new ResumeDecisionParse.ResumeDecision("resume", rec.interruptedActivity(),
-                rec.interruptedLocation(), "共性框架兜底：未过期且原任务仍合理，恢复原任务");
+                rec.interruptedLocation(), "手上那件事还没做完，接着做");
     }
 
     /**
@@ -588,29 +591,25 @@ public class InterruptRecoveryService {
         if (ch.title() != null && !ch.title().isBlank()) {
             sb.append("（").append(ch.title().trim()).append("）");
         }
-        if (personaService != null) {
-            try {
-                List<String> bits = new ArrayList<>();
-                bits.addAll(personaService.newTextsOf(ch.characterId(), bits, 3, "dims", "personality", "traits_summary"));
-                bits.addAll(personaService.newTextsOf(ch.characterId(), bits, 3, "dims", "values", "value_weights"));
-                bits.addAll(personaService.newTextsOf(ch.characterId(), bits, 3, "dims", "values", "life_goals"));
-                bits.addAll(personaService.newTextsOf(ch.characterId(), bits, 3, "dims", "habits", "micro_movements"));
-                if (!bits.isEmpty()) {
-                    sb.append("；性格/经历：").append(String.join("、", bits));
-                }
-            } catch (Exception ignored) {
-                // 忽略角色卡解析失败
+        try {
+            List<String> bits = new ArrayList<>();
+            bits.addAll(personaService.newTextsOf(ch.characterId(), bits, 3, "dims", "personality", "traits_summary"));
+            bits.addAll(personaService.newTextsOf(ch.characterId(), bits, 3, "dims", "values", "value_weights"));
+            bits.addAll(personaService.newTextsOf(ch.characterId(), bits, 3, "dims", "values", "life_goals"));
+            bits.addAll(personaService.newTextsOf(ch.characterId(), bits, 3, "dims", "habits", "micro_movements"));
+            if (!bits.isEmpty()) {
+                sb.append("；性格/经历：").append(String.join("、", bits));
             }
+        } catch (Exception ignored) {
+            // 忽略角色卡解析失败
         }
-        if (coreMemoryService != null) {
-            try {
-                String core = coreMemoryService.coreSegmentOf(ch.projectId(), com.holzyn.actor.shared.util.NpcRefs.of(ch.characterId()));
-                if (core != null && !core.isBlank()) {
-                    sb.append("；核心信念/价值观：").append(core.length() > 300 ? core.substring(0, 300) : core);
-                }
-            } catch (Exception ignored) {
-                // 忽略 L3 注入失败
+        try {
+            String core = coreMemoryService.coreSegmentOf(ch.projectId(), com.holzyn.actor.shared.util.NpcRefs.of(ch.characterId()));
+            if (core != null && !core.isBlank()) {
+                sb.append("；核心信念/价值观：").append(core.length() > 300 ? core.substring(0, 300) : core);
             }
+        } catch (Exception ignored) {
+            // 忽略 L3 注入失败
         }
         return sb.toString();
     }
@@ -653,15 +652,13 @@ public class InterruptRecoveryService {
      * 失败回退角色 current_activity/location 基础描述。
      */
     private String buildCurrentState(CharacterProfileView ch, Long gameSecond) {
-        if (npcStateService != null) {
-            try {
-                String seg = npcStateService.stateSegment(ch.projectId(), com.holzyn.actor.shared.util.NpcRefs.of(ch.characterId()), gameSecond);
-                if (seg != null && !seg.isBlank()) {
-                    return seg;
-                }
-            } catch (Exception ignored) {
-                // 失败回退基础描述
+        try {
+            String seg = npcStateService.stateSegment(ch.projectId(), com.holzyn.actor.shared.util.NpcRefs.of(ch.characterId()), gameSecond);
+            if (seg != null && !seg.isBlank()) {
+                return seg;
             }
+        } catch (Exception ignored) {
+            // 失败回退基础描述
         }
         return "当前在做：" + (ch.currentActivity() == null || ch.currentActivity().isBlank()
                 ? "空闲" : ch.currentActivity())
@@ -685,7 +682,7 @@ public class InterruptRecoveryService {
     /** 当前游戏秒（世界时钟引擎推进位置；失败/未装配返回 null）。 */
     private Long currentEngineGameSecond(Long projectId) {
         try {
-            return worldClockService == null ? null : worldClockService.currentEngineGameSecond(projectId);
+            return worldClockService.currentEngineGameSecond(projectId);
         } catch (Exception e) {
             return null;
         }
@@ -696,11 +693,8 @@ public class InterruptRecoveryService {
      * 返回空串=不注入，零阻断）。
      */
     private String tomSectionOf(CharacterProfileView ch) {
-        if (personaService == null) {
-            return "";
-        }
         try {
-            String persona = (personaService == null ? null : personaService.latestPersonaJson(ch.characterId()).orElse(null));
+            String persona = (personaService.latestPersonaJson(ch.characterId()).orElse(null));
             return com.holzyn.actor.domain.agent.runtime.TomInference.segmentOf(persona);
         } catch (Exception e) {
             return "";

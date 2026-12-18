@@ -19,7 +19,7 @@
 package com.holzyn.actor.app.web;
 
 import com.holzyn.actor.shared.error.BizException;
-import com.holzyn.actor.shared.port.OperatingModePort;
+import com.holzyn.actor.shared.port.world.OperatingModePort;
 import com.holzyn.actor.shared.util.ModeCapabilityState;
 import com.holzyn.actor.shared.util.OperatingMode;
 import com.holzyn.actor.support.web.RequiresModeCapability;
@@ -34,56 +34,58 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 运行模式能力守卫：按 {@link RequiresModeCapability} 把「这个接口现在能不能用」交给能力矩阵。
+ * Guard for the capabilities of the current operating mode, which decides through
+ * RequiresModeCapability whether an endpoint may be used right now according to the capability matrix.
  *
- * <p><b>为什么要在后端拦一次</b>：前端路由守卫拦的是「入口」，拦不住手写的请求、旧的深链、
- * 脚本与还没刷新的页面。冻结世界是运行契约而不是界面效果——任何一条路径都能把世界推起来，
- * 这个契约就不成立。所以前端负责「不把用户带到那里并给出切换引导」，后端负责「到了也拒绝」。</p>
+ * A backend check is required because the frontend route guard covers entry points only and cannot stop
+ * handcrafted requests, stale deep links, scripts, or a page that has not been reloaded. A frozen world
+ * is a runtime contract rather than an interface effect: if any path can still advance the world, the
+ * contract does not hold. The frontend is responsible for not leading the user there and for offering
+ * the switch guidance, and the backend is responsible for refusing the request when it arrives anyway.
  *
- * <p><b>为什么拒绝用 409 而不是 403</b>：这不是权限问题（同一用户切个模式就能用），而是
- * 「当前状态与请求冲突」。403 会让人去找「是不是没登录/没授权」，409 配合说明文字才说得清
- * 「世界此刻被冻着」。</p>
+ * A rejection uses 409 rather than 403, because this is not a permission problem, since the same user
+ * can use the endpoint after switching modes, but a conflict between the current state and the request.
+ * 403 sends people looking for a missing login or grant, whereas 409 together with the explanation says
+ * clearly that the world is frozen at the moment.
  *
- * <p><b>fail-open 的边界</b>：解析不出项目 ID、处理器没有注解、能力矩阵没有该项目（未挂载/未迁移）时
- * 一律放行。把「查不到」当成「不允许」会让一次数据库抖动变成全站写操作失败；而放行的最坏结果是
- * 请求落到业务层，那里仍有引擎闸门兜底——模式闸门在世界推进的唯一入口上，不在控制器上。</p>
+ * Fail-open boundary: a request passes when the project id cannot be resolved, when the handler carries
+ * no annotation, or when the capability matrix has no entry for the project because it is not mounted or
+ * not migrated. Treating "cannot determine" as "not allowed" would turn one database hiccup into failed
+ * writes across the whole site, and the worst case of passing is that the request reaches the business
+ * layer, where the engine gate still applies; the mode gate sits on the single entry point of world
+ * advancement, not on the controllers.
  *
- * <p>所属模块：app（装配层，横切 Web 规则）</p>
+ * Owning module: app, the assembly layer for cross-cutting web rules.
  */
 @Slf4j
 public class ModeCapabilityInterceptor implements HandlerInterceptor {
 
     /**
-     * 路径变量里承载项目 ID 的名字。
+     * Names that carry the project id in path variables.
      *
-     * <p>本项目两种写法并存（{@code {projectId}} 与 {@code {id}}），从
-     * {@link HandlerMapping#URI_TEMPLATE_VARIABLES_ATTRIBUTE} 取原始字符串而不是反射参数注解：
-     * 后者要处理 {@code @PathVariable("x")} 的显式命名，前者已经是解析后的结果。</p>
+     * Both spellings coexist in this project, {projectId} and {id}, and the raw strings are read from
+     * HandlerMapping.URI_TEMPLATE_VARIABLES_ATTRIBUTE rather than through reflection on the parameter
+     * annotations, because the latter would have to handle the explicit naming of @PathVariable("x")
+     * while the former already holds the resolved result.
      */
     private static final List<String> PROJECT_ID_VARIABLES = List.of("projectId", "id");
 
-    /** 三态判定源（唯一） */
+    /** Single source of the three-state capability decision. */
     private final OperatingModePort operatingModePort;
 
     /**
-     * 创建守卫。
-     *
-     * @param operatingModePort 运行模式端口（能力判定的唯一来源）
+     * Creates the guard with the operating mode port, the only source of capability decisions.
      */
     public ModeCapabilityInterceptor(OperatingModePort operatingModePort) {
         this.operatingModePort = operatingModePort;
     }
 
     /**
-     * 请求进入控制器前判定能力。
+     * Decides the capability before the request reaches the controller.
      *
-     * @param request  请求
-     * @param response 响应
-     * @param handler  处理器
-     *
-     * @return 恒为 true（拒绝通过抛异常交给全局异常处理器，保证响应体与其它接口同构）
-     *
-     * @throws BizException 当前模式不允许该能力（409）
+     * The method always returns true, and a rejection is thrown as an exception handled by the global
+     * exception handler, so that the response body keeps the same shape as every other endpoint. The
+     * exception carries status 409 when the current mode does not allow the capability.
      */
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) {
@@ -106,11 +108,8 @@ public class ModeCapabilityInterceptor implements HandlerInterceptor {
     }
 
     /**
-     * 处理器上声明的能力要求（方法优先，其次类）。
-     *
-     * @param handlerMethod 处理器方法
-     *
-     * @return 注解；未声明返回 {@code null}
+     * Returns the capability requirement declared on the handler, preferring the method over the
+     * declaring class, or null when nothing is declared.
      */
     static RequiresModeCapability declaredOn(HandlerMethod handlerMethod) {
         RequiresModeCapability onMethod = handlerMethod.getMethodAnnotation(RequiresModeCapability.class);
@@ -118,11 +117,7 @@ public class ModeCapabilityInterceptor implements HandlerInterceptor {
     }
 
     /**
-     * 从路径变量里取项目 ID。
-     *
-     * @param request 请求
-     *
-     * @return 项目 ID；取不到或不是数字返回 {@code null}
+     * Reads the project id from the path variables, returning null when it is absent or not numeric.
      */
     static Long projectIdOf(HttpServletRequest request) {
         Object attribute = request.getAttribute(HandlerMapping.URI_TEMPLATE_VARIABLES_ATTRIBUTE);
@@ -144,16 +139,12 @@ public class ModeCapabilityInterceptor implements HandlerInterceptor {
     }
 
     /**
-     * 读能力三态。
+     * Reads the three-state capability.
      *
-     * <p>能力词写错时 {@link OperatingModePort#capabilityOf} 抛 {@link IllegalArgumentException}——
-     * 那是开发期错误，必须响得比「不可用」清楚：转成 500 并在日志里点名，而不是让调用方以为
-     * 自己权限不够。</p>
-     *
-     * @param projectId  项目 ID
-     * @param capability 能力标识
-     *
-     * @return 三态（非空）
+     * A misspelled capability makes OperatingModePort.capabilityOf throw IllegalArgumentException,
+     * which is a development-time error and must be louder than an unavailable capability: it becomes
+     * a 500 that names the capability in the log, so that the caller does not conclude that it lacks
+     * permission.
      */
     private ModeCapabilityState stateOf(Long projectId, String capability) {
         try {
@@ -165,12 +156,8 @@ public class ModeCapabilityInterceptor implements HandlerInterceptor {
     }
 
     /**
-     * 拒绝说明：注解自带的理由 + 当前模式（便于用户知道该切到哪边）。
-     *
-     * @param projectId 项目 ID
-     * @param required  能力要求
-     *
-     * @return 说明文字（非空）
+     * Builds the rejection message from the reason carried by the annotation plus the current mode, so
+     * that the user can tell which mode to switch to.
      */
     private String denyMessage(Long projectId, RequiresModeCapability required) {
         String reason = required.reason() == null || required.reason().isBlank()

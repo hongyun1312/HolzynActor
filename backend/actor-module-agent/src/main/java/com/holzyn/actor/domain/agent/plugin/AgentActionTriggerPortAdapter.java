@@ -19,13 +19,13 @@
 package com.holzyn.actor.domain.agent.plugin;
 
 import com.holzyn.actor.domain.agent.runtime.AgentRuntime;
-import com.holzyn.actor.shared.dto.ActionPlanBrief;
-import com.holzyn.actor.shared.dto.ActionPlanView;
-import com.holzyn.actor.shared.port.AgentActionTriggerPort;
+import com.holzyn.actor.shared.dto.agent.ActionPlanBrief;
+import com.holzyn.actor.shared.dto.agent.ActionPlanView;
+import com.holzyn.actor.shared.port.agent.AgentActionTriggerPort;
 import org.springframework.beans.factory.ObjectProvider;
 
 /**
- * 手动触发行动端口的过渡实现（写入；R7 随 agent 构件收口）。
+ * 手动触发行动端口的过渡实现（写入； 随 agent 构件收口）。
  *
  * <p><b>为什么只固定三个入参</b>：{@code AgentRuntime.triggerAction} 有七个参数，其中四个
  * （会话 ID / 计划时刻 / 情境 / 触发类型）在沙盘干预链路里恒为 {@code null}/{@code null}/
@@ -33,7 +33,7 @@ import org.springframework.beans.factory.ObjectProvider;
  * 「我该传什么情境」——那是 agent 的编排细节。这里固定成调用方本来就会传的那三项。</p>
  *
  * <p><b>为什么返回摘要而不是计划实体</b>：计划实体带 {@code actionJson}/{@code effectsJson}
- * 与状态机，干预方只回显四个字段。返回实体等于把计划格式变成公共 API（B5 的 P56 同一条裁定）。
+ * 与状态机，干预方只回显四个字段。返回实体等于把计划格式变成公共 API（的 P56 同一条裁定）。
  * 计划为空时仍返回一个 {@code planId=null} 的摘要，而不是 {@code null}——契约注释写明
  * 「{@code planId} 可空=未生成计划」，调用方（{@code SandboxInterventionService.action}）
  * 直接读四个访问器，不该再判空一次。</p>

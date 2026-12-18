@@ -12,40 +12,17 @@
   SPDX-License-Identifier: Apache-2.0
 -->
 <!--
-  新用户引导（全局挂载 App.vue；11 步，可在教程中心重看）。
-
-  <p><b>2026-10-25 修复（开局引导三处真实缺陷）</b>：</p>
-  <ol>
-    <li><b>气泡底部按钮挤出窗口</b>：`.frg-pop-foot` 原是不换行的 flex 行，第 3 步 4 个按钮
-        （跳过引导/上一步/进入世界 CTA/下一步）最小宽度和 &gt; 气泡 340px，实测最后一个按钮
-        右边界 912px 而气泡右边界 810px（越界 102px）。现在：气泡改 flex 纵向 +
-        `max-height: calc(100vh - 24px)`，正文可滚，底部按钮区 `flex-wrap: wrap` 且动作组右对齐；
-        气泡定位改用「渲染后实测高度」（{@link popH}）夹在视口内，不再用 250/280 这类写死估值。</li>
-    <li><b>点「下一步」直接跳到末步</b>：原 `next()` 只认「当前路由能否匹配」，第 4~6 步都要求
-        项目空间，在画廊下全不匹配 → 直接落到「你已经会玩了」，实测 3/7 点下一步变 7/7。
-        现在：需要换界面的步骤（进入世界 / 去对谈 / 回到浮生）<b>只有 CTA 一个主按钮</b>，
-        它就是真正的「下一步」；有 CTA 时不再渲染第二个「下一步」，`next()` 也拒绝越过 CTA。</li>
-    <li><b>聚光灯指不到东西</b>：第 2、3 步的目标选择器（`fr-add-project` / `project-card` /
-        `data-guide-demo`）在世界画廊改版后根本不存在，气泡只能居中不挖洞。现在由世界画廊补上
-        `data-tour` / `data-guide-demo` 属性，示例世界选取规则收敛到 {@link pickGuideProject}，
-        两处共用一份，避免「引导说点青屿镇、高亮却在别的卡片」。</li>
-  </ol>
-
-  <p><b>步骤（11）</b>：画廊 ①欢迎 ②新建世界 ③进入世界（CTA=进入）→ 浮生 ④世界时钟
-  ⑤浮生⇄对谈（CTA=去对谈）→ 对谈 ⑥会话列表 ⑦输入框 ⑧对谈详情（CTA=回浮生）→
-  浮生 ⑨域侧栏与命令面板 ⑩项目级 AI 助手 → ⑪完成。</p>
-
-  <p>健壮性：目标元素不存在（窄屏/元素被折叠/示例世界被删）时气泡居中不挖洞；用户中途离开
-  某一步的作用域（例如从项目空间回画廊）时引导暂时隐藏、回到作用域自动接续，
-  不会出现「指向空气的聚光灯」或「卡住不能动」。</p>
+  First-run guide, mounted globally in App.vue and replayable from the tutorial center.
+  The bubble measures its rendered height and clamps to the viewport, steps that change
+  interfaces expose only their CTA, and the guide hides while the current route does not match.
 -->
 <template>
   <teleport to="body">
-    <div v-if="visible" class="frg-root" role="dialog" aria-modal="false" aria-label="新用户引导">
-      <!-- 挖洞矩形：单矩形 + 超大 box-shadow = 全屏压暗且中间透明 -->
+    <div v-if="visible" class="frg-root" role="dialog" aria-modal="false" :aria-label="t('firstRunGuide.ariaLabel')">
+      <!-- Spotlight hole: one rectangle with a huge spread shadow darkens the rest of the screen. -->
       <div class="frg-hole" :style="holeStyle"></div>
 
-      <!-- 说明气泡：纵向 flex，正文可滚，按钮区永不越出气泡 -->
+      <!-- Description bubble: body scrolls, action buttons wrap inside the bubble. -->
       <div ref="popRef" class="frg-pop" :style="popStyle">
         <div class="frg-pop-body">
           <div class="frg-pop-head">
@@ -58,13 +35,10 @@
           </div>
         </div>
         <div class="frg-pop-foot">
-          <el-button size="small" text class="frg-skip" @click="finish">跳过引导</el-button>
+          <el-button size="small" text class="frg-skip" @click="finish">{{ t('firstRunGuide.skip') }}</el-button>
           <div class="frg-actions">
-            <el-button v-if="canPrev" size="small" @click="prev">上一步</el-button>
-            <!--
-              唯一主按钮：需要换界面的步骤（进入世界/去对谈/回浮生）它就是「下一步」，
-              不再是「CTA + 下一步」两个按钮并列（实测并列会挤出气泡，且下一步会跳过整段作用域）。
-            -->
+            <el-button v-if="canPrev" size="small" @click="prev">{{ t('firstRunGuide.prev') }}</el-button>
+            <!-- The single primary action; steps that change interfaces use their CTA as Next. -->
             <el-button v-if="primaryAction" size="small" type="primary" :loading="ctaBusy" @click="runPrimary">
               {{ primaryAction.label }}
             </el-button>
@@ -77,17 +51,13 @@
 
 <script setup>
 /**
- * 新用户引导（步骤列表见 {@link STEPS}）。
- *
- * <p>状态机：`active`（本组件是否显示引导）× `index`（当前步骤）。触发条件由
- * {@link shouldStartGuide} 决定——「待启动」标记 + 后端未标记完成；「完成/跳过」由
- * {@link completeGuide} 写后端，跨重启不再出现。</p>
- *
- * <p>与「界面导览」（GuidedTour）分工：界面导览解释「界面为什么长这样」（布局升级一次性）；
- * 新手引导是「新用户按顺序把世界跑起来」的第一次旅程（完成一次，可在教程中心重看）。</p>
+ * First-run guide driven by active and index state. Starting requires the armed flag and an
+ * unfinished backend account; finishing marks the account server-side so it does not reappear.
+ * Unlike the layout tour, this walks a new user through bringing a world to life.
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import { useAccountStore } from '@/shared/store'
 import { useLayoutStore } from '@/shared/store/layout'
 import { fetchProjects, openWorld } from '@/shared/api'
@@ -96,143 +66,136 @@ import { pickGuideProject } from '@/shared/onboarding/guideProject'
 
 const route = useRoute()
 const router = useRouter()
+const { t } = useI18n()
 const account = useAccountStore()
 const layout = useLayoutStore()
 
 const active = ref(false)
 const index = ref(0)
 const rect = ref(null)
-/** 气泡实测高度（渲染后量，定位用它夹视口，而不是猜一个 250px） */
+/** Measured bubble height used to clamp the bubble inside the viewport. */
 const popH = ref(0)
 const popRef = ref(null)
-/** CTA 正在打开世界（按钮 loading，防连点） */
+/** A CTA is opening a world; disables repeated clicks. */
 const ctaBusy = ref(false)
 
-/** 引导要带去「逛逛」的项目（示例世界优先，其次最近项目；无项目时为空） */
+/** Project the guide points at, preferring the sample world and then the most recent one. */
 const guideProject = ref(null)
-/** 画廊项目是否已加载完（决定步骤③的文案：有项目=请点卡片；无项目=先建一个） */
+/** Whether the gallery project list has loaded. */
 const projectsLoaded = ref(false)
 
-// ==================== 作用域判定（三种界面：世界画廊 / 浮生 / 对谈） ====================
-/**
- * 作用域刻意写精确，不做「/world/ 一律算项目空间」：
- * 对谈页也有侧栏与顶栏，若共用项目空间判定，第 ④⑤ 步会在对谈页指向世界时钟/界面切换，
- * 而那两个元素在对谈页并不存在（改前就是这样「指向空气」）。 */
+// Scope checks for the gallery, world home and dialogue interfaces.
+// Dialogue pages share the project shell, so /world/ alone is not enough to identify the home page.
 const isGallery = (path) => path === '/'
 const isWorldHome = (path) => /^\/world\/\d+\/sandbox$/.test(path)
 const isDialogue = (path) => /^\/world\/\d+\/dialogue(\/|$)/.test(path)
 
-/** 当前路由里的项目 ID（用于「进入世界 / 去对谈 / 回浮生」CTA） */
+/** Project id used by CTAs for entering a world, going to dialogue or returning home. */
 const currentProjectId = computed(() => {
   const id = Number(route.params?.id)
   if (Number.isFinite(id) && id > 0) return id
   return guideProject.value?.id || null
 })
 
-/** 项目名过长时截断（CTA 按钮宽度有限，名字太长会把按钮撑出气泡） */
+/** Shorten long project names so CTA labels fit inside the bubble. */
 function shortName(name, max = 10) {
-  const s = String(name || '这个世界')
+  const s = String(name || t('firstRunGuide.defaultName'))
   return s.length > max ? s.slice(0, max) + '…' : s
 }
 
 /**
- * 步骤定义。
- * <ul>
- *   <li>{@code route}：步骤只在满足该路径谓词的界面出现（不满足时向后寻找可用步骤，不会指向空气）；</li>
- *   <li>{@code targets}：聚光灯目标选择器（按顺序取第一个可见元素；空=居中气泡）；</li>
- *   <li>{@code desc}：支持函数形式，用于拼接动态文案（示例世界名、是否已有项目）；</li>
- *   <li>{@code cta}：换界面的主动作；有 CTA 的步骤不再渲染「下一步」（CTA 即下一步）。</li>
- * </ul>
+ * Step definitions. route restricts a step to matching interfaces, targets lists ordered
+ * spotlight selectors, desc and cta may be functions for dynamic text, and a CTA replaces Next.
  */
-const STEPS = [
+const STEPS = computed(() => [
   {
     id: 'welcome',
     route: isGallery,
-    title: '先建一个世界',
-    desc: () => '每个世界有自己的世界观、角色与时间，互不干扰。'
+    title: t('firstRunGuide.steps.welcome.title'),
+    desc: () => t('firstRunGuide.steps.welcome.desc')
   },
   {
     id: 'enter-world',
     route: isGallery,
     targets: ['[data-guide-demo="1"]', '[data-tour="project-card"]'],
-    title: '进入世界',
+    title: t('firstRunGuide.steps.enter.title'),
     desc: () => {
-      if (!projectsLoaded.value) return '正在读取你的世界…'
-      if (!guideProject.value) return '画廊里还没有世界，先用「新建世界」建一个。'
-      return `点「${shortName(guideProject.value.name)}」的卡片进入。`
+      if (!projectsLoaded.value) return t('firstRunGuide.steps.enter.descLoading')
+      if (!guideProject.value) return t('firstRunGuide.steps.enter.descEmpty')
+      return t('firstRunGuide.steps.enter.descReady', { name: shortName(guideProject.value.name) })
     },
     cta: () => {
       const p = guideProject.value
-      if (!p) return { label: '去新建世界 →', route: '/world/new' }
-      return { label: `进入「${shortName(p.name)}」→`, route: `/world/${p.id}/sandbox`, openWorldId: p.id }
+      if (!p) return { label: t('firstRunGuide.steps.enter.ctaCreate'), route: '/world/new' }
+      return {
+        label: t('firstRunGuide.steps.enter.ctaEnter', { name: shortName(p.name) }),
+        route: `/world/${p.id}/sandbox`,
+        openWorldId: p.id
+      }
     }
   },
   {
     id: 'clock',
     route: isWorldHome,
     targets: ['[data-tour="fr-clock"]'],
-    title: '世界默认静止',
-    desc: '开「世界运行」它才会自己走；「推进一轮」只走一个游戏小时。'
+    title: t('firstRunGuide.steps.clock.title'),
+    desc: t('firstRunGuide.steps.clock.desc')
   },
   {
     id: 'talk',
     route: (path) => isWorldHome(path) || isDialogue(path),
     targets: ['button.hm-dock-btn', '[data-tour="mode-switch"]'],
-    title: '和角色说话',
-    desc: '点侧栏「对话」找人说话；对话时世界停在此刻。',
-    cta: () => (currentProjectId.value ? { label: '去对话 →', route: `/world/${currentProjectId.value}/chat` } : null)
+    title: t('firstRunGuide.steps.talk.title'),
+    desc: t('firstRunGuide.steps.talk.desc'),
+    cta: () => (currentProjectId.value ? { label: t('firstRunGuide.steps.talk.cta'), route: `/world/${currentProjectId.value}/chat` } : null)
   },
   {
     id: 'done',
     route: () => true,
-    title: '可以开始了',
-    desc: '随时按 Ctrl + K 找页面或命令。'
+    title: t('firstRunGuide.steps.done.title'),
+    desc: t('firstRunGuide.steps.done.desc')
   }
-]
+])
 
-const current = computed(() => STEPS[index.value] || STEPS[0])
+const current = computed(() => STEPS.value[index.value] || STEPS.value[0])
 
-/** 动态文案（desc 支持字符串或函数） */
+/** Resolve the step description, which may be a function. */
 const currentDesc = computed(() => {
   const d = current.value?.desc
   return typeof d === 'function' ? d() : d || ''
 })
 
-/** 动态 CTA（按运行期数据生成；无则本步用「下一步」推进） */
+/** Resolve the step CTA from runtime data. */
 const currentCta = computed(() => {
   const c = current.value?.cta
   return typeof c === 'function' ? c() : c || null
 })
 
-const isLast = computed(() => index.value === STEPS.length - 1)
+const isLast = computed(() => index.value === STEPS.value.length - 1)
 
-/**
- * 主按钮（气泡右下角唯一的主色按钮）。
- * <p>CTA 优先——换界面的步骤只有它，因此不存在「CTA 和下一步并列」导致的两个问题：
- * 按钮挤爆气泡宽度、以及下一步跳过整段作用域直接收尾。</p>
- */
+/** Primary button: the CTA when present, otherwise Finish on the last step or Next. */
 const primaryAction = computed(() => {
   const cta = currentCta.value
   if (cta) return { label: cta.label, kind: 'cta' }
-  if (isLast.value) return { label: '开始使用', kind: 'finish' }
-  return { label: '下一步', kind: 'next' }
+  if (isLast.value) return { label: t('firstRunGuide.finish'), kind: 'finish' }
+  return { label: t('firstRunGuide.next'), kind: 'next' }
 })
 
-/** 当前步骤的作用域是否匹配当前路由 */
+/** Whether the current step applies to the current route. */
 function matches(step, path = route.path) {
   return typeof step.route === 'function' ? step.route(path) : true
 }
 
-/** 引导是否可见：处于激活态且当前步骤作用域匹配（不匹配时暂时隐藏，回到作用域自动接续） */
+/** Visible only while active and the step matches the route; otherwise it waits. */
 const visible = computed(() => active.value && matches(current.value))
 
-/** 是否可上一步（向前找第一个当前作用域可用的步骤） */
+/** Whether an earlier applicable step exists. */
 const canPrev = computed(() => {
-  for (let i = index.value - 1; i >= 0; i--) if (matches(STEPS[i])) return true
+  for (let i = index.value - 1; i >= 0; i--) if (matches(STEPS.value[i])) return true
   return false
 })
 
-/** 挖洞样式（目标缺失时全屏压暗、气泡居中） */
+/** Spotlight hole style; with no target it only darkens the screen. */
 const holeStyle = computed(() => {
   if (!rect.value) return { left: '50%', top: '50%', width: 0, height: 0, boxShadow: '0 0 0 9999px var(--bg-scrim)' }
   const pad = 6
@@ -245,11 +208,8 @@ const holeStyle = computed(() => {
 })
 
 /**
- * 气泡位置。
- * <p>用 {@link popH}（渲染后实测）而不是写死的高度估值：改前用 250/280 的估值判断
- * 「下面放不下就翻上去」，实测气泡高度的差异（184~230px）会把气泡顶出视口底部。
- * 这里先按「目标下方优先」算，再统一夹到 `[12, vh - popH - 12]`，配合 CSS 的
- * `max-height` 做到「无论文案多长都不出屏」。</p>
+ * Bubble position based on the measured height, clamped into the viewport with CSS max-height
+ * as a second guard for long descriptions.
  */
 const popStyle = computed(() => {
   const vw = window.innerWidth
@@ -259,7 +219,7 @@ const popStyle = computed(() => {
   const clampTop = (t) => Math.max(12, Math.min(Math.round(t), Math.max(12, vh - h - 12)))
   const clampLeft = (l) => Math.min(Math.max(12, Math.round(l)), Math.max(12, vw - w - 12))
 
-  // 无目标：居中（纵向也居中，而不是固定 30vh）
+  // No target: centre both axes.
   if (!rect.value) {
     return {
       left: `${clampLeft((vw - w) / 2)}px`,
@@ -269,14 +229,14 @@ const popStyle = computed(() => {
   }
   const r = rect.value
   const gap = 14
-  // 大目标（如整条域侧栏/对谈会话列表）：气泡放右侧或左侧，避免压住高亮区
+  // Large targets (sidebar, dialogue session list): place beside them rather than over them.
   const isLarge = r.height > vh * 0.5 || r.width > vw * 0.45
   if (isLarge) {
     const rightLeft = r.right + gap
     const left = rightLeft + w <= vw - 12 ? rightLeft : r.left - w - gap
     return { left: `${clampLeft(left)}px`, top: `${clampTop(r.top + 40)}px`, width: `${w}px` }
   }
-  // 小目标：下方优先；下方放不下且上方放得下 → 翻到上方
+  // Small targets: prefer below, flip above when there is no room.
   const below = r.bottom + gap
   const above = r.top - gap - h
   let top = below
@@ -284,12 +244,7 @@ const popStyle = computed(() => {
   return { left: `${clampLeft(r.left + r.width / 2 - w / 2)}px`, top: `${clampTop(top)}px`, width: `${w}px` }
 })
 
-/**
- * 解析当前步骤的目标选择器。
- * <p>`targets` 允许写成函数：对谈页首次进入时没有会话，输入框根本不存在
- * （composer 只在有 currentSession 时渲染），此时「怎么开口」这一步要改指 hero 的
- * 「新建对谈」按钮——否则聚光灯找不到目标只能居中，等于没指。</p>
- */
+/** Target selectors for a step; targets may be a function because the composer is absent until a session exists. */
 function resolveTargets(step) {
   const t = step?.targets
   const v = typeof t === 'function' ? t() : t
@@ -298,11 +253,8 @@ function resolveTargets(step) {
 }
 
 /**
- * 取当前步骤第一个「可见且在当前视口内」的目标元素。
- * <p>两个条件都必要：<br>
- * ① 宽高为 0（`v-if` 折叠、隐藏面板）不算；<br>
- * ② 完全在视口外也不算——对谈页窄屏时右栏是「移到屏幕外的覆盖式抽屉」（有尺寸但 translateX 到视口外），
- * 改前会把挖洞画在屏幕外，用户只看到整屏变暗、没有任何高亮，比居中气泡更像坏了。</p>
+ * First target that has size and intersects the viewport. Off-screen drawers have a size but
+ * no visible intersection, so they are skipped.
  */
 function findTarget() {
   const vw = window.innerWidth
@@ -319,7 +271,7 @@ function findTarget() {
   return null
 }
 
-/** 量气泡自身高度（定位要用；内容变化后必须重量） */
+/** Measure the bubble height after content changes. */
 async function syncPopSize() {
   await nextTick()
   const el = popRef.value
@@ -328,11 +280,7 @@ async function syncPopSize() {
   if (h > 0 && h !== popH.value) popH.value = h
 }
 
-/**
- * 量测当前步骤目标；目标缺失时置空（气泡居中，不挖洞）。
- * <p>目标在屏幕外时先滚动到视野中部再量——否则聚光灯会落在看不见的地方，
- * 用户只看到「页面没动、按钮点不到」。</p>
- */
+/** Measure the current target, scrolling it into view first when it is near an edge. */
 async function measure() {
   await nextTick()
   const el = findTarget()
@@ -347,7 +295,7 @@ async function measure() {
     try {
       el.scrollIntoView({ block: 'center', inline: 'nearest' })
     } catch (_) {
-      /* 老内核不支持参数，忽略 */
+      /* Older engines ignore scroll options. */
     }
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
   }
@@ -356,15 +304,11 @@ async function measure() {
   await syncPopSize()
 }
 
-/**
- * 下一步：向前找当前作用域内的下一个步骤。
- * <p>有 CTA 的步骤直接 return——改前这里会一路跳过所有不匹配的作用域落到末步
- * （画廊第 3 步点下一步 → 直接「你已经会玩了」），因为末步 `route: () => true` 总能匹配。</p>
- */
+/** Advance to the next applicable step; a step with a CTA never advances via Next. */
 function next() {
   if (currentCta.value) return
-  for (let i = index.value + 1; i < STEPS.length; i++) {
-    if (matches(STEPS[i])) {
+  for (let i = index.value + 1; i < STEPS.value.length; i++) {
+    if (matches(STEPS.value[i])) {
       index.value = i
       measure()
       return
@@ -373,10 +317,10 @@ function next() {
   finish()
 }
 
-/** 上一步：往前找第一个当前作用域内可用的步骤 */
+/** Go back to the previous applicable step. */
 function prev() {
   for (let i = index.value - 1; i >= 0; i--) {
-    if (matches(STEPS[i])) {
+    if (matches(STEPS.value[i])) {
       index.value = i
       measure()
       return
@@ -384,7 +328,7 @@ function prev() {
   }
 }
 
-/** 主按钮分派（CTA / 开始使用 / 下一步） */
+/** Run the primary button action. */
 function runPrimary() {
   const p = primaryAction.value
   if (p.kind === 'cta') doCta(currentCta.value)
@@ -392,12 +336,7 @@ function runPrimary() {
   else next()
 }
 
-/**
- * 执行 CTA。
- * <p>「进入世界」必须先在画廊侧打开世界（单活动世界模型：`POST /api/worlds/{id}/open`），
- * 直接 push 到 `/world/{id}/sandbox` 会进一个没挂载的世界（改前就是这样）。
- * 打开失败（已在别处打开/状态不允许）也照样跳转，由页面自己提示，不把用户卡在引导里。</p>
- */
+/** Run a CTA, opening its world first; open failures still navigate so the guide never traps the user. */
 async function doCta(cta) {
   if (!cta || !cta.route) return
   if (cta.openWorldId) {
@@ -405,7 +344,7 @@ async function doCta(cta) {
     try {
       await openWorld(cta.openWorldId)
     } catch (_) {
-      /* 失败交由沙盘页提示 */
+      /* The sandbox page reports open failures. */
     } finally {
       ctaBusy.value = false
     }
@@ -413,18 +352,17 @@ async function doCta(cta) {
   router.push(cta.route)
 }
 
-/** 完成/跳过：关闭并写后端完成标记（跨重启不再出现） */
+/** Finish or skip the guide and persist the completion flag. */
 function finish() {
   active.value = false
   firstRunGuideActive.value = false
   rect.value = null
-  // 新用户引导已覆盖「侧栏 / 界面切换 / 命令面板」，不再叠加播放「界面导览」；
-  // 想看的用户可在帮助抽屉或教程中心随时重看。
+  // The guide covers the sidebar, interface switching and command palette; do not stack the tour.
   layout.endTour(true)
   completeGuide()
 }
 
-/** 加载项目列表，决定步骤③指向哪个世界（示例世界优先，其次最近更新） */
+/** Load projects to pick the world the enter step points at. */
 async function loadGuideProject() {
   try {
     const res = await fetchProjects({ page: 1, size: 100 })
@@ -437,36 +375,28 @@ async function loadGuideProject() {
   }
 }
 
-/**
- * 启动判定：等待账户加载完成后，按「待启动 + 后端未完成」决定是否启动。
- * <p>账户加载失败（后端未就绪）时按未完成处理并保持引导关闭——宁可这次不弹，
- * 也不要在用户已经看完引导后反复弹（前端可通过教程中心重看）。</p>
- */
+/** Start only when the account loaded and both the armed flag and backend status allow it. */
 async function maybeStart() {
   if (active.value) return
   try {
     await account.loadAccount()
   } catch (_) {
-    /* 失败按未加载处理 */
+    /* Treat a failed load as not loaded. */
   }
-  // 账户都没取到（后端未就绪/离线）时不启动：既无法判断是否已完成，也不该在坏状态下打扰用户
+  // Do not start without an account; completion cannot be checked and the app may be offline.
   if (!account.account) return
   if (!shouldStartGuide(account.account)) return
   disarmGuide()
   active.value = true
   firstRunGuideActive.value = true
   index.value = 0
-  // 极端情况下「界面导览」已被自动打开：先关掉，避免两个聚光灯叠在一起
+  // Close an already open layout tour so the two spotlights do not overlap.
   if (layout.tourActive) layout.endTour(false)
   loadGuideProject()
   measure()
 }
 
-/**
- * 路由变化：作用域仍匹配则重量；否则向后寻找可用步骤（画廊→浮生→对谈自动接续）。
- * <p>换界面时目标元素往往「晚一拍」才挂载（沙盘首屏要等项目详情/时钟接口），
- * 所以立刻量一次之后 400ms 再补量一次——否则聚光灯会短暂停在上一页的坐标上。</p>
- */
+/** On route changes, keep matching steps or advance to the next applicable one and remeasure later. */
 function onRouteChange() {
   if (!active.value) {
     maybeStart()
@@ -477,19 +407,19 @@ function onRouteChange() {
     remeasureSoon()
     return
   }
-  // 排除收尾步骤：用户中途回画廊时引导暂隐，回到作用域再自动接续，而不是直接结束
-  for (let i = index.value + 1; i < STEPS.length - 1; i++) {
-    if (matches(STEPS[i])) {
+  // Exclude the final step so returning to the gallery only hides the guide instead of ending it.
+  for (let i = index.value + 1; i < STEPS.value.length - 1; i++) {
+    if (matches(STEPS.value[i])) {
       index.value = i
       measure()
       remeasureSoon()
       return
     }
   }
-  // 无更靠后的可用步骤：保持当前步骤（visible=false 暂隐），等用户回到作用域
+  // No later step applies: keep the current one and wait for its scope.
 }
 
-/** 延迟补量一次（新页面目标晚挂载） */
+/** Remeasure after the new page's targets mount. */
 let remeasureTimer = null
 function remeasureSoon() {
   if (remeasureTimer) clearTimeout(remeasureTimer)
@@ -498,13 +428,13 @@ function remeasureSoon() {
   }, 400)
 }
 
-/** 键盘：←/→/Enter 推进（输入框内不拦截，避免干扰表单） */
+/** Keyboard navigation with arrow keys and Enter, disabled inside form fields. */
 function onKeydown(e) {
   if (!active.value) return
-  const t = e.target
-  if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return
-  // 焦点在引导气泡内的按钮上时不再拦截：Enter/空格本就该触发该按钮，否则会「一次按键走两步」
-  if (t && typeof t.closest === 'function' && t.closest('.frg-pop')) return
+  const target = e.target
+  if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return
+  // Buttons inside the bubble handle their own keys; intercepting would advance twice.
+  if (target && typeof target.closest === 'function' && target.closest('.frg-pop')) return
   if (e.key === 'ArrowRight' || e.key === 'Enter') {
     e.preventDefault()
     runPrimary()
@@ -543,17 +473,16 @@ watch(visible, (v) => {
   pointer-events: none;
 }
 
-/* 挖洞：单矩形 + 超大扩散阴影 = 全屏压暗且中间透明；圆角让边缘不突兀 */
+/* Spotlight hole: one rectangle with a wide spread shadow darkens the rest of the screen. */
 .frg-hole {
   position: fixed;
-  border-radius: var(--radius-md, 12px);
+  border-radius: var(--radius-md);
   box-shadow: 0 0 0 9999px var(--bg-scrim);
-  transition: all 0.22s var(--dsw-ease);
+  transition: all var(--duration-panel) var(--ease-standard);
   pointer-events: none;
 }
 
-/* 气泡：纵向 flex + 视口高度上限。
-   底部按钮区改前是不换行的 flex 行，文案一长就横向溢出（实测越界 102px）。 */
+/* Bubble: vertical flex capped to the viewport height; the footer wraps around long labels. */
 .frg-pop {
   position: fixed;
   pointer-events: auto;
@@ -563,11 +492,11 @@ watch(visible, (v) => {
   padding: var(--space-4, 16px);
   background: var(--bg-layer-1);
   border: 1px solid var(--border-l2);
-  border-radius: var(--radius-lg, 16px);
+  border-radius: var(--radius-lg);
   box-shadow: var(--shadow-lv3);
-  transition: all 0.22s var(--dsw-ease);
+  transition: all var(--duration-panel) var(--ease-standard);
 }
-/* 正文区：唯一滚动容器（步骤文案长短差异大，长的内部滚，不撑破气泡） */
+/* Body is the only scroll container so long descriptions never stretch the bubble. */
 .frg-pop-body {
   min-height: 0;
   overflow-y: auto;
@@ -580,21 +509,21 @@ watch(visible, (v) => {
 }
 .frg-step {
   font-family: var(--dsw-font-family-code);
-  font-size: 0.72rem;
+  font-size: var(--fs-meta);
   color: var(--accent-text);
   background: var(--accent-soft);
   padding: 1px 6px;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   white-space: nowrap;
 }
 .frg-title {
-  font-size: 0.95rem;
+  font-size: var(--fs-subtitle);
   font-weight: 700;
   color: var(--text-primary);
 }
 .frg-desc {
   margin: 10px 0 8px;
-  font-size: 0.82rem;
+  font-size: var(--fs-body);
   line-height: 1.75;
   color: var(--text-secondary);
 }
@@ -605,7 +534,7 @@ watch(visible, (v) => {
 .frg-dot {
   width: 12px;
   height: 3px;
-  border-radius: 2px;
+  border-radius: var(--radius-xs);
   background: var(--border-l2);
 }
 .frg-dot.done {
@@ -615,7 +544,7 @@ watch(visible, (v) => {
   background: var(--accent);
 }
 
-/* 底部按钮区：可换行，动作组右对齐（跳过引导恒在左） */
+/* Footer wraps and keeps the action group right-aligned while Skip stays on the left. */
 .frg-pop-foot {
   display: flex;
   align-items: center;

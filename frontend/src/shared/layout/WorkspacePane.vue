@@ -13,32 +13,34 @@
 -->
 <template>
   <!--
-    面板上下文边界：只做一件事——给本面板的插槽内容 provide 一份隔离的上下文，
-    让并置的多个面板互不污染各自的选中项/筛选（详见 usePanelContext.js 的说明）。
-    自身不渲染任何 DOM（Fragment 根），因此不引入额外盒子、不影响面板内布局。
+    Panel context boundary. It does one thing: provide an isolated context to this pane's slot
+    content so side-by-side panes cannot pollute each other's selection or filters, as described in
+    usePanelContext.js. It renders no DOM of its own, a fragment root, so it adds no box and does not
+    affect the layout inside the pane.
   -->
   <slot></slot>
 </template>
 
 <script setup>
 /**
- * 面板上下文提供者（`WorkspaceSplit` 的每个面板各包一层）。
+ * Panel context provider, wrapped once around each pane of WorkspaceSplit.
  *
- * <p>为什么需要这层：Vue 的插槽内容虽然写在页面里，但**组件实例的父子链挂在渲染它的
- * 容器子树中**，因此这里 provide 的上下文能被面板插槽内的子组件 inject 到；
- * 每个面板一个实例，隔离天然成立。</p>
+ * Why the layer is needed: slot content is written in the page, but the component instance hierarchy
+ * follows the container subtree that renders it, so a context provided here is injectable by the
+ * components inside the pane slot, and one instance per pane makes the isolation automatic.
  *
- * <p>两种建桶方式：① 页面传 `context`（页面与面板共享同一个桶，适合「列表选中驱动页面加载」）；
- * ② 不传则按 `paneKey` 自建（适合纯自包含面板）。</p>
+ * Two ways to get a bucket: pass context to share the page's bucket, which suits a selection that
+ * drives page loading, or omit it and let the pane build its own from paneKey, which suits a
+ * self-contained panel.
  */
 import { provideExistingPanelContext, providePanelContext } from './usePanelContext'
 
 const props = defineProps({
-  /** 面板键（上下文标识） */
+  /** Pane key, the context identity */
   paneKey: { type: String, required: true },
-  /** 页面创建的上下文桶（可选；给了就共享，不给就自建） */
+  /** Context bucket created by the page; shared when given, otherwise the pane builds its own */
   context: { type: Object, default: null },
-  /** 自建桶时的初始界面状态（选中项/筛选等） */
+  /** Initial UI state for a self-built bucket, such as selection and filters */
   initial: { type: Object, default: () => ({}) }
 })
 

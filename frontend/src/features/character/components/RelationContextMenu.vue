@@ -11,26 +11,24 @@
   limitations under the License.
   SPDX-License-Identifier: Apache-2.0
 
-  RelationContextMenu：右键菜单（从 RelationTopology.vue 的「右键菜单」区块整体提取）。
-
-  三种形态共用同一个浮层：edge=对这条关系（编辑/精修/删除）；node=以某人为起点（新增关系+以他为中心）；
-  canvas=空白处（只有新增关系）。坐标由工作台算好（stage 的 getBoundingClientRect + 鼠标点，
-  并夹在视口内），本组件只负责显示与上抛动作，不碰 DOM 坐标。
+  RelationContextMenu: context menu for edges, nodes and blank canvas.
+  Coordinates are computed and clamped to the viewport by the workbench; this component
+  only renders and emits actions.
 -->
 <template>
   <div v-if="visible" class="rel-ctxmenu" :style="{ left: x + 'px', top: y + 'px' }" @contextmenu.prevent>
     <template v-if="type === 'edge'">
       <div class="rel-ctx-title">{{ edgeLabel }}</div>
-      <div class="rel-ctx-item" @click="emit('edit')"><el-icon><HIcon name="Edit" /></el-icon>&nbsp;编辑关系</div>
-      <div class="rel-ctx-item" @click="emit('refine')"><el-icon><HIcon name="MagicStick" /></el-icon>&nbsp;AI 精修关系</div>
-      <div class="rel-ctx-item danger" @click="emit('remove')"><el-icon><HIcon name="Delete" /></el-icon>&nbsp;删除关系</div>
+      <div class="rel-ctx-item" @click="emit('edit')"><el-icon><HIcon name="Edit" /></el-icon>&nbsp;{{ t('character.topology.contextMenu.edit') }}</div>
+      <div class="rel-ctx-item" @click="emit('refine')"><el-icon><HIcon name="MagicStick" /></el-icon>&nbsp;{{ t('character.topology.contextMenu.refine') }}</div>
+      <div class="rel-ctx-item danger" @click="emit('remove')"><el-icon><HIcon name="Delete" /></el-icon>&nbsp;{{ t('character.topology.contextMenu.remove') }}</div>
     </template>
     <template v-else>
       <div class="rel-ctx-item" @click="emit('add-relation')">
-        <el-icon><HIcon name="Plus" /></el-icon>&nbsp;{{ type === 'node' ? `以「${nodeName}」为起点新增关系` : '新增关系' }}
+        <el-icon><HIcon name="Plus" /></el-icon>&nbsp;{{ type === 'node' ? t('character.topology.contextMenu.addFrom', { name: nodeName }) : t('character.topology.contextMenu.add') }}
       </div>
       <div v-if="type === 'node'" class="rel-ctx-item" @click="emit('focus-node')">
-        <el-icon><HIcon name="DataAnalysis" /></el-icon>&nbsp;以「{{ nodeName }}」为中心查看
+        <el-icon><HIcon name="DataAnalysis" /></el-icon>&nbsp;{{ t('character.topology.contextMenu.centerOn', { name: nodeName }) }}
       </div>
     </template>
   </div>
@@ -38,23 +36,25 @@
 
 <script setup>
 /**
- * 右键菜单浮层。
- *
- * <p>定位契约：`position: fixed` + 视口坐标（与拆分前同一个元素、同一套坐标）；
- * 点击穿透与「点空白自动关闭」由工作台挂的 document click/scroll 监听负责，本组件不自己加监听。</p>
+ * Context menu overlay. Fixed positioning uses viewport coordinates; the workbench's
+ * document click and scroll listeners close the menu.
  */
+import { useI18n } from 'vue-i18n'
+
+const { t } = useI18n()
+
 defineProps({
-  /** 是否显示 */
+  /** Whether the menu is visible. */
   visible: { type: Boolean, default: false },
-  /** 视口 X（px） */
+  /** Viewport X coordinate. */
   x: { type: Number, default: 0 },
-  /** 视口 Y（px） */
+  /** Viewport Y coordinate. */
   y: { type: Number, default: 0 },
-  /** 形态：canvas / node / edge */
+  /** Menu type: canvas, node or edge. */
   type: { type: String, default: 'canvas' },
-  /** edge 形态的标题（「A → B（关系）」） */
+  /** Edge title such as “A → B (relationship)”. */
   edgeLabel: { type: String, default: '' },
-  /** node 形态的角色名 */
+  /** Character name for the node menu. */
   nodeName: { type: String, default: '' }
 })
 
@@ -62,22 +62,22 @@ const emit = defineEmits(['edit', 'refine', 'remove', 'add-relation', 'focus-nod
 </script>
 
 <style scoped>
-/* 右键菜单 */
+/* Context menu */
 .rel-ctxmenu {
   position: fixed;
   z-index: 3000;
   min-width: 190px;
   background: var(--bg-layer-1);
   border: 1px solid var(--border-l2);
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   box-shadow: var(--shadow-lv3);
   padding: 5px;
-  font-size: 0.8rem;
+  font-size: var(--fs-body);
   color: var(--text-primary);
 }
 .rel-ctx-title {
   padding: 5px 10px;
-  font-size: 0.72rem;
+  font-size: var(--fs-meta);
   color: var(--text-tertiary);
   border-bottom: 1px solid var(--border-light);
   margin-bottom: 4px;
@@ -90,7 +90,7 @@ const emit = defineEmits(['edit', 'refine', 'remove', 'add-relation', 'focus-nod
   display: flex;
   align-items: center;
   padding: 7px 10px;
-  border-radius: 6px;
+  border-radius: var(--radius-xs);
   cursor: pointer;
   color: var(--text-regular);
   white-space: nowrap;

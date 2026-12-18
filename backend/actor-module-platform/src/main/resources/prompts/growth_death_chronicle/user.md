@@ -1,9 +1,9 @@
-【任务】
-为 {{name}}（{{age}} 岁）的离世写一页编年史。
-【输入】
+[Task]
+Write one page of chronicle for the death of {{name}} (age {{age}}).
+[Input]
 
-离世原因：{{reason}}
-【要求】
-时辰、天气、家人与邻里的反应要具体；基调沉静克制，不煽情、不惊悚、不美化；不编造其生前未有的经历。
-【输出】
-120–250 字正文，无标题，纯文本。
+Cause of death: {{reason}}
+[Requirements]
+The time of day, the weather and the reactions of family and neighbours must be concrete; keep the tone quiet and restrained - not sentimental, not lurid, not glossed over; do not invent anything the person never lived through.
+[Output]
+120-250 characters of body text, no title, plain text.

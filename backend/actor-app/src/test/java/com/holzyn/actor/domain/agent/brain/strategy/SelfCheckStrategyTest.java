@@ -1,7 +1,7 @@
 package com.holzyn.actor.domain.agent.brain.strategy;
 
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiChatResult;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
 import com.holzyn.actor.ai.spring.AiSpringChatGateway;
 import com.holzyn.actor.domain.agent.context.AgentCallContext;
 import com.holzyn.actor.domain.debug.service.AiCallContext;
@@ -39,10 +39,13 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * SelfCheckStrategy 自省-行为一致性校验（自省漂移检测·候选 A）单元测试。
- * <p>验证：门控（特殊 NPC/非 programmatic/概率抽样/反思窗口）、直查最近反思洞察、
- * AI 判定（一致/漂移/fail-open 降级）、trace 落点（stepType=self_check + ref 前缀）、
- * 旁路语义（applies 恒 false/decide 恒 empty 不产出决策）。</p>
+ * Unit tests for SelfCheckStrategy, the introspection versus behaviour consistency check, which is introspection
+ * drift detection, candidate A.
+ *
+ * It verifies the gate (special NPC, non-programmatic tier, probability sampling and the reflection window), the
+ * direct lookup of the latest reflection insight, the AI judgement (consistent, drift and fail-open degradation), the
+ * trace target (stepType=self_check with a ref prefix), and the sideline semantics (applies is always false and decide
+ * is always empty, so no decision is produced).
  */
 class SelfCheckStrategyTest {
 
@@ -59,11 +62,13 @@ class SelfCheckStrategyTest {
     @BeforeEach
     void setUp() {
         strategy = new SelfCheckStrategy();
-        // R4b-B2：抽样随机流由容器随机源派生（setter 注入）；测试给固定桩，
-        // 抽样率 1.0 时仍能命中（未注入则视为能力关闭，校验一律跳过）
+        // the sampling random stream is derived from the container random source through setter injection; the
+        // test supplies a fixed stub so a sampling rate of 1.0 can still hit. Without injection the capability counts
+        // as off and the check is always skipped.
         strategy.setDeterministicRandom(com.holzyn.actor.testsupport.ViewFixtures.fixedRandomSource());
-        //：trace 改经 AgentCallContext → TraceContextPort 发出；端口未绑定=空操作。
-        // 绑定过渡适配器（内部转调 AiCallContext），下面的 setSink 才能收到环节行。
+        // the trace now goes out through AgentCallContext and TraceContextPort, and an unbound port is a
+        // no-op. The transitional adapter is bound and delegates internally to AiCallContext, so the setSink below
+        // receives the step rows.
         AgentCallContext.bind(new com.holzyn.actor.domain.ops.plugin.TraceContextPortAdapter());
         memoryRepository = mock(ActorMemoryRepository.class);
         worldClockService = mock(WorldClockService.class);
@@ -76,10 +81,12 @@ class SelfCheckStrategyTest {
         ReflectionTestUtils.setField(strategy, "promptTemplateService", promptTemplateService);
         ReflectionTestUtils.setField(strategy, "aiChatGateway", aiChatGateway);
         ReflectionTestUtils.setField(strategy, "usageLogService", usageLogService);
-        // 测试确定性：抽样率 1.0（必校验）+ 反思窗口 1 游戏日
+        // Determinism for the test: sampling rate 1.0, so the check always runs, and a reflection window of one game
+        // day.
         ReflectionTestUtils.setField(strategy, "sampleRate", 1.0);
         ReflectionTestUtils.setField(strategy, "reflectionTopN", 3);
         ReflectionTestUtils.setField(strategy, "reflectionWindowGameDays", 1L);
+        com.holzyn.actor.testsupport.PortStubs.fill(strategy);
     }
 
     @AfterEach
@@ -93,12 +100,12 @@ class SelfCheckStrategyTest {
         AiCallContext.setSink(capturedSink[0]);
     }
 
-    /** 过滤出本校验器写的环节 trace（stepType=self_check；AI 调用行 scene 同名但 stepType=ai_call）。 */
+    /** Filters out the step traces written by this checker, which use stepType=self_check; AI call rows share the scene name but use stepType=ai_call. */
     private List<AiCallTrace> selfCheckTraces() {
         return traces.stream().filter(t -> "self_check".equals(t.getStepType())).toList();
     }
 
-    private com.holzyn.actor.shared.dto.CharacterProfileView character() {
+    private com.holzyn.actor.shared.dto.character.CharacterProfileView character() {
         return com.holzyn.actor.testsupport.ViewFixtures.profile()
                 .id(3L).projectId(100L).name("林安").type("special").build();
     }
@@ -128,9 +135,9 @@ class SelfCheckStrategyTest {
                 .thenReturn(new AiChatResult(json, "qwen", 100, 50, 150, 0, 100, 1L));
     }
 
-    // ==================== 旁路语义（BrainStrategy 占位） ====================
+    // ==================== Sideline semantics (BrainStrategy placeholder) ====================
 
-    /** 旁路校验器：永不作为产出策略进链。 */
+    /** A sideline checker never joins the chain as a producing strategy. */
     @Test
     void neverProducesDecision() {
         assertFalse(strategy.applies(ctx(NpcKind.SPECIAL, "full")), "applies 恒 false（不进产出链）");
@@ -138,9 +145,9 @@ class SelfCheckStrategyTest {
         assertEquals("self_check", strategy.name());
     }
 
-    // ==================== 门控 ====================
+    // ==================== Gate ====================
 
-    /** 普通 NPC 不校验（无反思机制）。 */
+    /** Ordinary NPCs are not checked, because they have no reflection mechanism. */
     @Test
     void skipsCommonNpc() {
         captureTraces();
@@ -148,7 +155,7 @@ class SelfCheckStrategyTest {
         assertTrue(selfCheckTraces().isEmpty(), "普通 NPC 不校验");
     }
 
-    /** programmatic 档不校验（程序化决策无 AI 意志）。 */
+    /** The programmatic tier is not checked, because a procedural decision carries no AI will. */
     @Test
     void skipsProgrammaticBrainLevel() {
         captureTraces();
@@ -156,7 +163,7 @@ class SelfCheckStrategyTest {
         assertTrue(selfCheckTraces().isEmpty(), "programmatic 档不校验");
     }
 
-    /** 概率抽样未命中 → 跳过（不校验不 trace）。 */
+    /** A sampling miss skips the check: nothing is verified and no trace is written. */
     @Test
     void skipsWhenSampleNotHit() {
         captureTraces();
@@ -165,7 +172,7 @@ class SelfCheckStrategyTest {
         assertTrue(selfCheckTraces().isEmpty(), "抽样未命中跳过");
     }
 
-    /** 无最近反思洞察 → 跳过（无从校验）。 */
+    /** Without a recent reflection insight the check is skipped, because there is nothing to compare against. */
     @Test
     void skipsWhenNoRecentReflection() {
         captureTraces();
@@ -175,7 +182,7 @@ class SelfCheckStrategyTest {
         assertTrue(selfCheckTraces().isEmpty(), "无反思跳过");
     }
 
-    /** 反思在窗口外（超过 1 游戏日）→ 跳过（陈旧反思不参与）。 */
+    /** A reflection outside the window, older than one game day, is skipped, because stale reflections do not take part. */
     @Test
     void skipsWhenReflectionOutsideWindow() {
         captureTraces();
@@ -189,9 +196,9 @@ class SelfCheckStrategyTest {
         assertTrue(selfCheckTraces().isEmpty(), "窗口外反思跳过");
     }
 
-    // ==================== 判定与 trace ====================
+    // ==================== Judgement and trace ====================
 
-    /** 一致：AI 判定 consistent=true → trace 记「与最近反思一致」。 */
+    /** Consistent: the AI judges consistent=true and the trace records agreement with the latest reflection. */
     @Test
     void consistentWritesTrace() throws Exception {
         captureTraces();
@@ -210,7 +217,7 @@ class SelfCheckStrategyTest {
         assertTrue(selfCheckTraces().get(0).getContent().startsWith("ref=npc:3"), "content 带角色 ref 前缀（反思闭环检索）");
     }
 
-    /** 漂移：AI 判定 consistent=false → trace 记「自省漂移」（明知故犯）。 */
+    /** Drift: the AI judges consistent=false and the trace records introspection drift, meaning acting against what the character knows. */
     @Test
     void driftWritesTrace() throws Exception {
         captureTraces();
@@ -230,7 +237,7 @@ class SelfCheckStrategyTest {
         assertTrue(selfCheckTraces().get(0).getContent().contains("反思要克制却与人争吵"), "理由入 trace");
     }
 
-    /** fail-open：AI 判定失败/解析失败 → 不标记（降级，零 trace 干扰）。 */
+    /** Fail-open: a failed AI judgement or a parse failure marks nothing, degrading without trace noise. */
     @Test
     void aiFailureFailsOpenNoTrace() throws Exception {
         captureTraces();
@@ -251,7 +258,7 @@ class SelfCheckStrategyTest {
         assertTrue(selfCheckTraces().isEmpty(), "AI 失败 fail-open：不写漂移 trace");
     }
 
-    /** 批6 收口：self_check 属批4 记忆链·角色视角——AI 判定请求前置 段1A+1C+2D+2E。 */
+    /** Batch 6 wrap-up: self_check belongs to the batch 4 memory chain from the character viewpoint, so the AI judgement request is prefixed with segments 1A, 1C, 2D and 2E. */
     @Test
     void aiRequestPrependsMemoryChainContext() throws Exception {
         captureTraces();
@@ -264,18 +271,18 @@ class SelfCheckStrategyTest {
         com.holzyn.actor.domain.agent.context.AiContextInjector injector =
                 mock(com.holzyn.actor.domain.agent.context.AiContextInjector.class);
         when(injector.memoryChainContext(eq(100L), eq("npc:3"), any()))
-                .thenReturn("【世界观】青禾村…\n\n【我的身份与处境】沈砚秋…\n\n【当前世界动态】…\n\n【当前状态】…");
+                .thenReturn("【World setting】青禾村…\n\n【Who you are】沈砚秋…\n\n【World now】…\n\n【Current state】…");
         ReflectionTestUtils.setField(strategy, "aiContextInjector", injector);
 
         strategy.check(ctx(NpcKind.SPECIAL, "full"), Map.of("action", "先退一步", "reason", "冷静处理"));
 
         ArgumentCaptor<AiChatRequest> cap = ArgumentCaptor.forClass(AiChatRequest.class);
         verify(aiChatGateway).chatCompletion(anyLong(), eq(100L), any(), cap.capture());
-        assertTrue(cap.getValue().messages().get(1).content().startsWith("【世界观】"),
+        assertTrue(cap.getValue().messages().get(1).content().startsWith("【World setting】"),
                 "self_check 请求必须前置 记忆链段位");
     }
 
-    /** 非法判定输出（无 consistent 键）→ 降级不标记。 */
+    /** Illegal judgement output, without a consistent key, degrades without marking anything. */
     @Test
     void invalidVerdictFailsOpen() throws Exception {
         captureTraces();
@@ -291,7 +298,7 @@ class SelfCheckStrategyTest {
         assertTrue(selfCheckTraces().isEmpty(), "非法判定输出 fail-open");
     }
 
-    /** 校验异常隔离：仓库异常不抛出（绝不干扰主决策流程）。 */
+    /** Check failure isolation: a repository exception is not propagated, so the main decision flow is never disturbed. */
     @Test
     void exceptionIsolated() {
         captureTraces();
@@ -304,9 +311,9 @@ class SelfCheckStrategyTest {
         assertTrue(selfCheckTraces().isEmpty(), "异常隔离，不抛出不 trace");
     }
 
-    // ==================== 纯逻辑 ====================
+    // ==================== Pure logic ====================
 
-    /** 判定解析：合法 JSON → 一致。 */
+    /** Judgement parsing: legal JSON yields consistent. */
     @Test
     void parseVerdictConsistent() {
         SelfCheckStrategy.SelfCheckVerdict v = SelfCheckStrategy.parseVerdict(
@@ -316,7 +323,7 @@ class SelfCheckStrategyTest {
         assertEquals("符合", v.reason());
     }
 
-    /** 判定解析：合法 JSON → 漂移。 */
+    /** Judgement parsing: legal JSON yields drift. */
     @Test
     void parseVerdictDrift() {
         SelfCheckStrategy.SelfCheckVerdict v = SelfCheckStrategy.parseVerdict(
@@ -325,7 +332,7 @@ class SelfCheckStrategyTest {
         assertFalse(v.consistent());
     }
 
-    /** 判定解析：null/空白/非法 → null。 */
+    /** Judgement parsing: null, blank or illegal input yields null. */
     @Test
     void parseVerdictInvalid() {
         assertNull(SelfCheckStrategy.parseVerdict(null));
@@ -334,7 +341,7 @@ class SelfCheckStrategyTest {
         assertNull(SelfCheckStrategy.parseVerdict("{\"foo\": 1}"));
     }
 
-    /** 决策文本提取：特殊链 ReAct 键集优先 action。 */
+    /** Decision text extraction: in the special chain ReAct key set, action comes first. */
     @Test
     void extractDecisionTextPrecedence() {
         assertEquals("去茶馆", SelfCheckStrategy.extractDecisionText(Map.of(
@@ -345,22 +352,23 @@ class SelfCheckStrategyTest {
         assertNull(SelfCheckStrategy.extractDecisionText(null));
     }
 
-    /** 反思窗口判定：窗口内 true / 窗口外 false。 */
+    /** Reflection window test: true inside the window and false outside it. */
     @Test
     void withinReflectionWindow() {
         when(worldClockService.gameHourAt(eq(100L), any(LocalDateTime.class))).thenReturn(10L);
-        // 当前 100 游戏小时，创建时刻换算 10 游戏小时 → 差 90 小时 > 24 → 窗口外
+        // The current time is 100 game hours and the creation instant converts to 10 game hours, so the difference of
+        // 90 hours exceeds 24 and the reflection is outside the window.
         assertFalse(strategy.withinReflectionWindow(100L, LocalDateTime.now(), 100L));
-        // 差 20 小时 < 24 → 窗口内
+        // A difference of 20 hours is below 24, so the reflection is inside the window.
         when(worldClockService.gameHourAt(eq(100L), any(LocalDateTime.class))).thenReturn(80L);
         assertTrue(strategy.withinReflectionWindow(100L, LocalDateTime.now(), 100L));
-        // 无法换算 → 窗口外
+        // When the conversion fails the reflection counts as outside the window.
         when(worldClockService.gameHourAt(eq(100L), any(LocalDateTime.class))).thenReturn(null);
         assertFalse(strategy.withinReflectionWindow(100L, LocalDateTime.now(), 100L));
         assertFalse(strategy.withinReflectionWindow(100L, null, 100L));
     }
 
-    /** 字符串截断。 */
+    /** String truncation. */
     @Test
     void abbreviateTrims() {
         assertEquals("abc", SelfCheckStrategy.abbreviate("abc", 10));

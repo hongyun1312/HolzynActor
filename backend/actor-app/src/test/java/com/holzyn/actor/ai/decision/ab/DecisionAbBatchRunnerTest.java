@@ -8,8 +8,8 @@ import com.holzyn.actor.ai.decision.ab.entity.ActorDecisionAbSample;
 import com.holzyn.actor.ai.decision.ab.repository.ActorDecisionAbRunRepository;
 import com.holzyn.actor.ai.decision.ab.repository.ActorDecisionAbSampleRepository;
 import com.holzyn.actor.ai.judge.JudgeScoreParse;
-import com.holzyn.actor.shared.dto.JudgeScore;
-import com.holzyn.actor.shared.port.JudgePort;
+import com.holzyn.actor.shared.dto.platform.JudgeScore;
+import com.holzyn.actor.shared.port.platform.JudgePort;
 import com.holzyn.actor.shared.port.PromptCatalog;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -75,7 +75,7 @@ class DecisionAbBatchRunnerTest {
 
         @Override
         public String modelName() {
-            return "deepseek-v4-flash";
+            return "judge-model";
         }
     }
 

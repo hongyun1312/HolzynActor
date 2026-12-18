@@ -1,7 +1,7 @@
 package com.holzyn.actor.domain.debug.service;
 
-import com.holzyn.actor.shared.dto.NpcDiagnosticView;
-import com.holzyn.actor.shared.port.NpcDiagnosticsPort;
+import com.holzyn.actor.shared.dto.character.NpcDiagnosticView;
+import com.holzyn.actor.shared.port.character.NpcDiagnosticsPort;
 import com.holzyn.actor.domain.debug.entity.ActorAiCallLog;
 import com.holzyn.actor.domain.debug.repository.ActorAiCallLogRepository;
 import com.holzyn.actor.domain.project.entity.ActorProject;
@@ -26,28 +26,34 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
 
 /**
- * DebugTraceService（D5 F19 决策链路可视化 · trace 关联查询）单元测试（与实现同包，domain/debug/service）。
- * <p>职责：验证——按 trace_id 聚合链路（一次决策一条链路：同 trace_id 多行合并/汇总 token 与耗时/
- * 状态取最差）、trace_id 为空行各自成独立链路、单链路详情（id 升序 + detail_json）、
- * 每角色最近 N 次决策轨迹（取 N 条、按链路最新时间倒序）、行级筛选（projectId/characterId）。</p>
- * <p>说明：不依赖数据库（Mockito mock 仓库）；findAll(spec, pageable) 返回构造的分页行。</p>
+ * Unit tests of DebugTraceService, the D5 F19 decision-chain visualisation and its trace lookup, in the same package as
+ * the implementation, domain/debug/service.
+ *
+ * They verify the aggregation of a chain by trace_id, where one decision is one chain and rows sharing a trace_id are
+ * merged with their tokens and durations summed and the worst status kept, then that rows with an empty trace_id each
+ * become a separate chain, the detail of a single chain ordered by id and carrying detail_json, the latest N decision
+ * traces per character limited to N and ordered by the latest chain time, and the row-level filters on projectId and
+ * characterId.
+ *
+ * Nothing here depends on a database, since the repositories are Mockito mocks and findAll with a spec and a pageable
+ * returns the constructed page rows.
  */
 class DebugTraceServiceTest {
 
     private ActorAiCallLogRepository aiCallLogRepository;
-    private com.holzyn.actor.shared.port.ProjectPort projectPort;
+    private com.holzyn.actor.shared.port.project.ProjectPort projectPort;
     private NpcDiagnosticsPort npcDiagnosticsPort;
     private DebugTraceService service;
 
     @BeforeEach
     void setUp() {
         aiCallLogRepository = Mockito.mock(ActorAiCallLogRepository.class);
-        projectPort = Mockito.mock(com.holzyn.actor.shared.port.ProjectPort.class);
+        projectPort = Mockito.mock(com.holzyn.actor.shared.port.project.ProjectPort.class);
         npcDiagnosticsPort = Mockito.mock(NpcDiagnosticsPort.class);
         service = new DebugTraceService(aiCallLogRepository, projectPort, npcDiagnosticsPort);
     }
 
-    /** 构造 AI 调用环节行 */
+    /** Builds a row of one AI call step. */
     private static ActorAiCallLog call(Long id, String traceId, String stepType, int attempt, String status,
                                        int tokenIn, int tokenOut, int durationMs, Long projectId,
                                        Long characterId, String scene, LocalDateTime createdAt) {
@@ -67,21 +73,21 @@ class DebugTraceServiceTest {
         return c;
     }
 
-    /** 构造角色名解析 */
+    /** Stubs the character name lookup. */
     private static NpcDiagnosticView character(Long id, String name) {
         return new NpcDiagnosticView(id, 1L, name, "special", null, null, null, null, null, null, null, null,
                 null, null, null, null, null, null, null, null, null, null, null, null, null, null, 0);
     }
 
     /**
-     * 链路聚合：同 trace_id 多行合并为一条链路——环节数/token 汇总/耗时汇总/状态取最差
-     * （degraded 覆盖 success，failed 覆盖 degraded）。
+     * Chain aggregation: rows sharing a trace_id merge into one chain, with the step count, tokens and duration summed
+     * and the worst status kept, so degraded outranks success and failed outranks degraded.
      */
     @Test
     void traceListGroupsSameTraceIntoOneChain() {
         LocalDateTime t0 = LocalDateTime.of(2026, 8, 27, 10, 0, 0);
         List<ActorAiCallLog> rows = List.of(
-                // id 倒序传入（findAll 按 id desc）
+                // Passed in descending id order, matching findAll ordered by id desc
                 call(5L, "trace-1", "event", 1, "success", 0, 0, 5, 1L, 2L, "action", t0.plusSeconds(30)),
                 call(4L, "trace-1", "action", 1, "success", 0, 0, 10, 1L, 2L, "action", t0.plusSeconds(25)),
                 call(3L, "trace-1", "ai_call", 2, "degraded", 30, 10, 300, 1L, 2L, "action", t0.plusSeconds(20)),
@@ -100,7 +106,7 @@ class DebugTraceServiceTest {
         Map<String, Object> chain = (Map<String, Object>) items.get(0);
         assertEquals("trace-1", chain.get("traceId"));
         assertEquals(5, chain.get("stepCount"));
-        assertEquals("degraded", chain.get("status")); // 组内最差（failed>degraded>success）
+        assertEquals("degraded", chain.get("status")); // the worst in the group: failed, then degraded, then success
         assertEquals(90, chain.get("tokenIn"));
         assertEquals(30, chain.get("tokenOut"));
         assertEquals(518, chain.get("durationMs"));
@@ -109,14 +115,14 @@ class DebugTraceServiceTest {
         assertEquals("action", chain.get("scene"));
         assertEquals(2L, chain.get("characterId"));
 
-        // steps 按 id 升序（感知→思考→行动→事件）
+        // Steps come back in ascending id order: perception, thinking, action, event
         List<?> steps = (List<?>) chain.get("steps");
         assertEquals("perception", ((Map<?, ?>) steps.get(0)).get("stepType"));
         assertEquals("event", ((Map<?, ?>) steps.get(4)).get("stepType"));
     }
 
     /**
-     * trace_id 为空的行各自成独立链路（不合并、不丢）。
+     * Rows with an empty trace_id each become their own chain, neither merged nor dropped.
      */
     @Test
     void traceListKeepsNullTraceRowsAsSingles() {
@@ -132,14 +138,14 @@ class DebugTraceServiceTest {
         Map<String, Object> r = service.traceList(null, null, null, null, null, null, null, 1, 20);
         List<?> items = (List<?>) r.get("items");
         assertEquals(3, items.size(), "null trace 行各自成组 + trace-2 一组");
-        // 按链路最新时间倒序：两单条在前，trace-2 在后
+        // Ordered by the latest chain time: the two single rows first and trace-2 after them
         assertEquals("trace-2", ((Map<?, ?>) items.get(2)).get("traceId"));
         assertNull(((Map<?, ?>) items.get(0)).get("traceId"));
         assertEquals(1, ((Map<?, ?>) items.get(0)).get("stepCount"));
     }
 
     /**
-     * 链路状态最差合并：组内有 failed 时整链路取 failed。
+     * The worst status wins within a chain, so a group containing a failed step reports failed for the whole chain.
      */
     @Test
     void traceListWorstStatusFailedWins() {
@@ -157,7 +163,8 @@ class DebugTraceServiceTest {
     }
 
     /**
-     * 单链路详情：trace_id 下全部环节按 id 升序，AI 环节附带 detail_json。
+     * Detail of a single chain: every step under the trace_id in ascending id order, with the AI steps carrying their
+     * detail_json.
      */
     @Test
     void traceDetailReturnsStepsAscWithDetailJson() {
@@ -178,12 +185,14 @@ class DebugTraceServiceTest {
     }
 
     /**
-     * 每角色最近 N 次决策轨迹：只取该角色链路（仓库按 characterId 过滤），按链路最新时间倒序。
+     * The latest N decision traces of one character: only that character's chains, filtered by characterId in the
+     * repository, ordered by the latest chain time in descending order.
      */
     @Test
     void characterTracesReturnsRecentNChains() {
         LocalDateTime t0 = LocalDateTime.of(2026, 8, 27, 14, 0, 0);
-        // 仓库已按 characterId=2 过滤（Specification 行为），此处只返回角色 2 的两条链路
+        // The repository has already filtered on characterId=2 through the specification, so only the two chains of
+        // character 2 come back here
         List<ActorAiCallLog> rows = List.of(
                 call(6L, "trace-b", "ai_call", 1, "success", 10, 5, 80, 1L, 2L, "action", t0.plusSeconds(40)),
                 call(5L, "trace-a", "event", 1, "success", 0, 0, 5, 1L, 2L, "action", t0.plusSeconds(30)),
@@ -199,13 +208,13 @@ class DebugTraceServiceTest {
         assertEquals("林晓", r.get("characterName"));
         List<?> items = (List<?>) r.get("items");
         assertEquals(2, items.size(), "角色 2 只有两条链路");
-        // 按链路最新时间倒序：trace-b（最新）在前
+        // Ordered by the latest chain time: trace-b, the most recent, comes first
         assertEquals("trace-b", ((Map<?, ?>) items.get(0)).get("traceId"));
         assertEquals("trace-a", ((Map<?, ?>) items.get(1)).get("traceId"));
     }
 
     /**
-     * limit 生效：角色链路多于 N 时只取最近 N 条。
+     * The limit applies: when a character has more than N chains, only the latest N are returned.
      */
     @Test
     void characterTracesRespectsLimit() {
@@ -227,7 +236,8 @@ class DebugTraceServiceTest {
     }
 
     /**
-     * 行级筛选：characterId 过滤传入 Specification（冒烟：非 null 行时正常返回）。
+     * Row-level filtering: the characterId filter is passed into the specification, a smoke check that rows come back
+     * normally when the predicate is not null.
      */
     @Test
     void traceListSupportsCharacterFilter() {

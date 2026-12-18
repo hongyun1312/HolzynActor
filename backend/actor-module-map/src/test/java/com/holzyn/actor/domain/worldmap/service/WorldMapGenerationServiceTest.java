@@ -1,16 +1,16 @@
 package com.holzyn.actor.domain.worldmap.service;
 
-import com.holzyn.actor.shared.dto.AiChatResult;
-import com.holzyn.actor.shared.dto.CharacterProfileView;
-import com.holzyn.actor.shared.dto.WorldLocationView;
-import com.holzyn.actor.shared.dto.WorldSettingView;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
+import com.holzyn.actor.shared.dto.world.WorldLocationView;
+import com.holzyn.actor.shared.dto.world.WorldSettingView;
 import com.holzyn.actor.shared.port.AiGateway;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
-import com.holzyn.actor.shared.port.LocationQueryPort;
+import com.holzyn.actor.shared.port.world.LocationQueryPort;
 import com.holzyn.actor.shared.port.PromptCatalog;
 import com.holzyn.actor.shared.port.TraceContextPort;
 import com.holzyn.actor.shared.port.UsageMeter;
-import com.holzyn.actor.shared.port.WorldSeedPort;
+import com.holzyn.actor.shared.port.worldgen.WorldSeedPort;
 import com.holzyn.actor.domain.sandbox.entity.ActorSandboxScene;
 import com.holzyn.actor.domain.sandbox.repository.ActorSandboxSceneRepository;
 import com.holzyn.actor.domain.worldmap.config.WorldMapProperties;
@@ -34,7 +34,7 @@ import static org.mockito.Mockito.when;
 import com.holzyn.actor.domain.worldmap.service.WorldMapPersistService;
 
 /**
- * WorldMapGenerationService 单元测试（位置移动与地图生成系统 M1，V1.3 第六层：仓库全 mock）。
+ * WorldMapGenerationService 单元测试（位置移动与地图生成系统，V1.3 第六层：仓库全 mock）。
  * <p>职责：AI 主通道成功 → source=ai；AI 失败/校验失败 → 机制兜底 source=mechanism；
  * 无地点跳过；配置关闭 → 机制兜底（零 AI）。</p>
  */

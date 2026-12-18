@@ -21,26 +21,27 @@ package com.holzyn.actor.domain.world.adjudicate.service;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import com.holzyn.actor.shared.util.NpcRefs;
-import com.holzyn.actor.shared.port.ActionExecutionPort;
-import com.holzyn.actor.shared.dto.CraftFacilityView;
-import com.holzyn.actor.shared.dto.CraftRecipeView;
+import com.holzyn.actor.shared.port.agent.ActionExecutionPort;
+import com.holzyn.actor.shared.dto.item.CraftFacilityView;
+import com.holzyn.actor.shared.dto.item.CraftRecipeView;
 import com.holzyn.actor.shared.util.EquipmentSlot;
-import com.holzyn.actor.shared.dto.EquipmentView;
-import com.holzyn.actor.shared.dto.ItemView;
-import com.holzyn.actor.shared.dto.MarketQuote;
-import com.holzyn.actor.shared.port.CraftPort;
-import com.holzyn.actor.shared.port.EquipmentPort;
-import com.holzyn.actor.shared.port.InventoryPort;
-import com.holzyn.actor.shared.port.ItemPolicyPort;
-import com.holzyn.actor.shared.port.MarketPort;
-import com.holzyn.actor.shared.dto.ActionPlanView;
-import com.holzyn.actor.shared.dto.ActionResolved;
-import com.holzyn.actor.shared.dto.CharacterProfileView;
-import com.holzyn.actor.shared.dto.CharacterRelationView;
-import com.holzyn.actor.shared.dto.NpcStateView;
-import com.holzyn.actor.shared.port.ActionPlanPort;
+import com.holzyn.actor.shared.dto.item.EquipmentView;
+import com.holzyn.actor.shared.dto.item.ItemView;
+import com.holzyn.actor.shared.dto.item.MarketQuote;
+import com.holzyn.actor.shared.port.item.CraftPort;
+import com.holzyn.actor.shared.port.item.EquipmentPort;
+import com.holzyn.actor.shared.port.item.InventoryPort;
+import com.holzyn.actor.shared.port.item.ItemPolicyPort;
+import com.holzyn.actor.shared.port.item.MarketPort;
+import com.holzyn.actor.shared.util.ItemAvailability;
+import com.holzyn.actor.shared.dto.agent.ActionPlanView;
+import com.holzyn.actor.shared.dto.agent.ActionResolved;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
+import com.holzyn.actor.shared.dto.character.CharacterRelationView;
+import com.holzyn.actor.shared.dto.character.NpcStateView;
+import com.holzyn.actor.shared.port.agent.ActionPlanPort;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
-import com.holzyn.actor.shared.port.NpcStatePort;
+import com.holzyn.actor.shared.port.character.NpcStatePort;
 import com.holzyn.actor.domain.world.adjudicate.model.ActionIntent;
 import com.holzyn.actor.domain.world.adjudicate.model.ActionVerdict;
 import com.holzyn.actor.domain.world.adjudicate.model.AdjudicationContext;
@@ -71,7 +72,7 @@ import java.util.Optional;
  *
  * <p><b>开关等价</b>：{@code holzyn.actor.world-loop.enabled=false} 或
  * {@code adjudicate.enabled=false} 时直接走旧 {@link ActionExecutionPort#executeById} 透传：
- * 不读裁决上下文、不写 verdict/reason/effects/event_id，行为与 M2 之前逐字节一致。</p>
+ * 不读裁决上下文、不写 verdict/reason/effects/event_id，行为与 之前逐字节一致。</p>
  */
 @Slf4j
 @Service
@@ -104,7 +105,7 @@ public class ActionAdjudicationService {
     @Autowired(required = false)
     private AdjudicationAiService aiService;
 
-    @Autowired(required = false)
+    @Autowired
     private ActionExecutionPort actionExecutionPort;
 
     /**
@@ -139,24 +140,24 @@ public class ActionAdjudicationService {
     @Autowired(required = false)
     private WorldClockService worldClockService;
 
-    /** I1：物品清单（null=物品域未启用/未装配 → 裁决按「未知」处理，行为回 M2） */
+    /** I1：物品清单（null=物品域未启用/未装配 → 裁决按「未知」处理，行为回） */
     @Autowired(required = false)
     private InventoryPort inventoryPort;
 
     /** I2：市场（报价/货架/资金；null 或未启用 → TRADE 保持「未知」） */
-    @Autowired(required = false)
+    @Autowired
     private MarketPort marketPort;
 
     /** I3：制作（配方/设施/在制作业；null 或未启用 → CRAFT 保持「配方未知」） */
-    @Autowired(required = false)
+    @Autowired
     private CraftPort craftPort;
 
     /** I4：装备（手上那件/身上戴着什么；null 或未启用 → ATTACK 走 I1 旧口径） */
-    @Autowired(required = false)
+    @Autowired
     private EquipmentPort equipmentPort;
 
     /** I4：物品/损耗域开关（判定「损耗数据可不可信」；原 ItemProperties + WearProperties） */
-    @Autowired(required = false)
+    @Autowired
     private ItemPolicyPort itemPolicyPort;
 
     /**
@@ -186,7 +187,7 @@ public class ActionAdjudicationService {
      * @param planId 行动计划 ID（可空=无事可做）
      */
     public void executeGated(Long planId) {
-        if (planId == null || actionExecutionPort == null || !actionExecutionPort.available()) {
+        if (planId == null || !actionExecutionPort.available()) {
             return;
         }
         if (!enabled()) {
@@ -207,7 +208,7 @@ public class ActionAdjudicationService {
         ActionIntent intent = intentOf(plan);
         ActionVerdict verdict;
         try {
-            // V1.2 M5：主动性计划只走规则裁决，禁止 AI（scan 零 AI + 成本可控）。
+            // V1.2：主动性计划只走规则裁决，禁止 AI（scan 零 AI + 成本可控）。
             verdict = "initiative".equalsIgnoreCase(plan.triggerType())
                     ? adjudicateInitiative(plan, intent)
                     : adjudicateBeforeExecute(plan, intent);
@@ -243,7 +244,7 @@ public class ActionAdjudicationService {
     }
 
     /**
-     * M5 主动性规则裁决：只跑规则，UNSURE 统一降为 PARTIAL，绝不调用 AI。
+ * 主动性规则裁决：只跑规则，UNSURE 统一降为 PARTIAL，绝不调用 AI。
      *
      * @param plan 主动性计划
      *
@@ -391,7 +392,21 @@ public class ActionAdjudicationService {
                 ? null : sameLocation(actor.location(), targetChar.location());
 
         ActorWorldLocation location = findLocation(projectId, target);
-        Boolean targetLocationExists = target.isBlank() ? null : location != null;
+        // 「附近/周围/一带」这类相对方位不是地名：调度器在决策没给目标时会补「驻地附近」，
+        // 若照字面去地点表里找，必然「不存在」→ 角色连「在驻地歇一会儿」都被判 TARGET_NOT_FOUND。
+        // 相对方位与空目标同口径（未知 = 放行），不冒充「明确不在场」的证据。
+        //
+        // 同理，活人和职业也不是地点：模型把「孙茂林」「伙计」填进 target 时，
+        // 旧口径会判「镇上并没有这个去处」并把行动标成「（未成）」——实测两模式共 9 条。
+        // 人是人，不是地名：这类目标按「未知」放行，由意图规则（TALK 等）自己判。
+        Boolean targetLocationExists;
+        if (isRelativePlace(target) || location != null) {
+            targetLocationExists = isRelativePlace(target) ? null : Boolean.TRUE;
+        } else if (targetChar != null || isPersonOrRoleTarget(projectId, target)) {
+            targetLocationExists = null;
+        } else {
+            targetLocationExists = Boolean.FALSE;
+        }
 
         ActorWorldFact route = routeFact(projectId, actor.location(), target, gameSecond);
         ActorWorldFact facility = facilityFact(projectId, location, gameSecond);
@@ -404,7 +419,7 @@ public class ActionAdjudicationService {
         List<ItemView> inventory = List.of();
         boolean inventoryKnown = false;
         String actorRef = NpcRefs.of(actor.characterId());
-        if (inventoryPort != null) {
+        if (ItemAvailability.inventoryPresent(inventoryPort)) {
             try {
                 inventory = inventoryPort.list(projectId, actorRef);
                 inventoryKnown = true;
@@ -505,7 +520,7 @@ public class ActionAdjudicationService {
      */
     private TradeContext tradeContext(Long projectId, String actorRef, String targetRef, IntentKind intent,
                                       JsonNode decision, long gameSecond) {
-        if (intent != IntentKind.TRADE || marketPort == null || !marketPort.enabled()) {
+        if (intent != IntentKind.TRADE || !marketPort.enabled()) {
             return TradeContext.EMPTY;
         }
         // P1-4：买卖方向按动作文本里的词判定，同样先解包（JSON 字面量里不会出现「卖/赊」）
@@ -526,7 +541,7 @@ public class ActionAdjudicationService {
         boolean credit = boolOf(params, "credit") || action.contains("赊");
         List<ItemView> stock = List.of();
         boolean stockKnown = false;
-        if (inventoryPort != null) {
+        if (ItemAvailability.inventoryPresent(inventoryPort)) {
             try {
                 stock = inventoryPort.list(projectId, seller);
                 stockKnown = true;
@@ -559,7 +574,7 @@ public class ActionAdjudicationService {
             }
         }
         Integer funds = null;
-        if (inventoryPort != null) {
+        if (ItemAvailability.inventoryPresent(inventoryPort)) {
             try {
                 funds = inventoryPort.quantityOf(projectId, buyer, currencyKey);
             } catch (RuntimeException e) {
@@ -606,7 +621,7 @@ public class ActionAdjudicationService {
     private CraftContext craftContext(Long projectId, CharacterProfileView actor, String actorRef,
                                       ActorWorldLocation targetLocation, IntentKind intent,
                                       JsonNode decision, long gameSecond) {
-        if (intent != IntentKind.CRAFT || craftPort == null || !craftPort.enabled()) {
+        if (intent != IntentKind.CRAFT || !craftPort.enabled()) {
             return CraftContext.UNKNOWN;
         }
         try {
@@ -701,9 +716,9 @@ public class ActionAdjudicationService {
     private WearContext wearContext(Long projectId, String actorRef, String targetRef, IntentKind intent,
                                     JsonNode decision, List<ItemView> inventory, boolean inventoryKnown,
                                     long gameSecond) {
-        boolean dataKnown = itemPolicyPort != null && itemPolicyPort.wearEnabled()
+        boolean dataKnown = itemPolicyPort.wearEnabled()
                 && itemPolicyPort.itemEnabled()
-                && inventoryKnown && inventoryPort != null;
+                && inventoryKnown;
         if (!dataKnown) {
             return WearContext.UNKNOWN;
         }
@@ -715,7 +730,7 @@ public class ActionAdjudicationService {
         try {
             List<EquipmentView> equipment = List.of();
             boolean equipmentKnown = false;
-            if (equipmentPort != null && equipmentPort.enabled()) {
+            if (equipmentPort.enabled()) {
                 try {
                     equipment = equipmentPort.equipmentOf(projectId, actorRef);
                     equipmentKnown = true;
@@ -840,14 +855,85 @@ public class ActionAdjudicationService {
         }
     }
 
+    /** 相对方位后缀（「驻地附近」「城西一带」）：是方位描述，不是可解析成地点表的专名） */
+    static final String[] RELATIVE_PLACE_SUFFIXES = {
+            "附近", "周围", "周边", "一带", "那边", "这边", "那里", "这里", "本地", "外地"
+    };
+
+    /**
+     * 目标是否是一个「人」而不是地点（姓名命中，或命中某个角色的职业/头衔）。
+     *
+     * <p>为什么不用职业词表：职业是<b>这个世界自己的词</b>（掌柜/货郎/船工…），写死一份清单
+     * 迟早与档案脱节；从项目角色档案里取职业与头衔，命中了就是「某人的身份」，
+     * 而身份不可能是地名。代价是一次项目级投影读（与 {@link #findCharacter} 同源，已在同一路径里读过）。</p>
+     *
+     * @param projectId 项目 ID
+     *
+     * @param target    目标文本（可空）
+     *
+     * @return true=目标是某个人的姓名/职业/头衔
+     */
+    private boolean isPersonOrRoleTarget(Long projectId, String target) {
+        if (projectId == null || target == null || target.isBlank()) {
+            return false;
+        }
+        String text = target.trim();
+        try {
+            for (CharacterProfileView c : characterQueryPort.profilesOfProject(projectId)) {
+                if (text.equals(c.name())) {
+                    return true;
+                }
+                if (c.occupation() != null && !c.occupation().isBlank()
+                        && (text.contains(c.occupation()) || c.occupation().contains(text))) {
+                    return true;
+                }
+                if (c.title() != null && !c.title().isBlank() && text.contains(c.title())) {
+                    return true;
+                }
+            }
+        } catch (RuntimeException e) {
+            return false;
+        }
+        return false;
+    }
+
+    /**
+     * 目标是否只是相对方位/泛指（空、或「…附近」这类后缀）。
+     *
+     * <p><b>为什么要判这一条</b>：{@code ActionCoordinatorService} 在决策没给目标时会补
+     * 「驻地附近」，而地点表里不会有这种词。裁决器若把它当成「明确的地点名」，就会判定
+     * 「镇上并没有『驻地附近』这个地方」——与「角色回不了自家铺子」是同一个用户可见失败：
+     * 角色想去的地方被判成不存在。相对方位与空目标同口径（未知放行）。</p>
+     *
+     * @param target 目标文本（可空）
+     *
+     * @return true=相对方位/泛指，不能作为「地点不存在」的证据
+     */
+    static boolean isRelativePlace(String target) {
+        if (target == null) {
+            return true;
+        }
+        String text = target.trim();
+        if (text.isEmpty()) {
+            return true;
+        }
+        for (String suffix : RELATIVE_PLACE_SUFFIXES) {
+            if (text.endsWith(suffix)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private ActorWorldLocation findLocation(Long projectId, String name) {
         if (name == null || name.isBlank() || locationRepository == null) {
             return null;
         }
         try {
-            return locationRepository.findByProjectId(projectId).stream()
-                    .filter(l -> l.getName() != null && l.getName().equalsIgnoreCase(name))
-                    .findFirst().orElse(null);
+            // 名称匹配走位置归一服务的唯一判据（精确 → 包含，取最长名）：模型写「陈家药铺后宅」
+            // 而表里是「陈家药铺」时，旧实现在这里判「镇上并没有这个去处」，同一件事连失败五次。
+            return com.holzyn.actor.domain.world.service.LocationNormalizationService.matchLocation(
+                    name, locationRepository.findByProjectId(projectId));
         } catch (Exception e) {
             return null;
         }
@@ -1015,7 +1101,7 @@ public class ActionAdjudicationService {
         }
         // 文本只说了类别（「买些吃食」「买水喝」）时按类别取一件：
         // 生理需求的兜底文本不会点名具体货物，只认名字的话这类「去买点吃的」永远不成交。
-        // 2026-11-08 复测：模型说的是「馒头 / 热饼 / 馄饨 / 素包子 / 烧饼」——柜台上一件都不叫这些名字，
+        // 复测：模型说的是「馒头 / 热饼 / 馄饨 / 素包子 / 烧饼」——柜台上一件都不叫这些名字，
         // 只认「吃食/口粮」的话 29 条含「买」的决策一条都成交不了。这里把常见吃食词也算成「想吃」，
         // 按类别取柜台上的第一件（买到的是柜台真有的那件，不是凭空造一个「馒头」）。
         boolean wantFood = action.contains("吃食") || action.contains("吃的")

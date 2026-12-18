@@ -1,7 +1,7 @@
 package com.holzyn.actor.domain.agent.memory;
 
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiChatResult;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
 import com.holzyn.actor.ai.spring.AiSpringChatGateway;
 import com.holzyn.actor.domain.conversation.service.ConversationService;
 import com.holzyn.actor.domain.memory.service.AgentMemoryService;
@@ -18,8 +18,8 @@ import com.holzyn.actor.domain.npc.profile.entity.ActorCharacter;
 import com.holzyn.actor.domain.npc.profile.repository.ActorCharacterRepository;
 import com.holzyn.actor.shared.port.PromptCatalog;
 import com.holzyn.actor.domain.usage.service.UsageLogService;
-import com.holzyn.actor.shared.dto.WorldMemoryRouteCandidate;
-import com.holzyn.actor.shared.port.WorldMemoryPort;
+import com.holzyn.actor.shared.dto.world.WorldMemoryRouteCandidate;
+import com.holzyn.actor.shared.port.world.WorldMemoryPort;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
@@ -40,11 +40,17 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * 记忆抽取三重机制单元测试（记忆系统重构 M1，2026-09-12，domain/agent/memory）。
- * <p>职责：验证 extractAfterRound 的三重机制——重要度分级（1 丢 / 2 进 L1 草稿 / 3+ 直进 L2）、
- * 操作判定（update 版本链 supersedes + 旧条归档 / invalidate 旧条软删归档不写新条）、
- * 双通道路由（target=world → WorldMemoryService.routeFromExtraction）、按需 AI 复核触发。</p>
- * <p>设计依据：《记忆系统重构与世界时间季节系统_设计方案_V1.0》§3.2/§3.4/§4.2。</p>
+ * Unit tests for the triple mechanism of memory extraction from the memory refactor of 
+ * domain/agent/memory.
+ *
+ * It verifies the three mechanisms of extractAfterRound. The first is importance grading, where 1 is dropped, 2 goes to
+ * an L1 draft and 3 or more goes straight to L2. The second is the operation decision, where update builds a version
+ * chain through supersedes and archives the old row, while invalidate soft-deletes and archives the old row without
+ * writing a new one. The third is the dual-channel routing, where target=world goes to
+ * WorldMemoryService.routeFromExtraction, plus the trigger of the on-demand AI review.
+ *
+ * The design reference is section 3.2, 3.4 and 4.2 of the design document V1.0 for the memory refactor and the world
+ * time and season system.
  */
 class AgentMemoryTripleMechanismTest {
 
@@ -77,11 +83,11 @@ class AgentMemoryTripleMechanismTest {
         worldMemoryPort = Mockito.mock(WorldMemoryPort.class);
         service = new AgentMemoryService(memoryRepository);
         ReflectionTestUtils.setField(service, "memoryEnabled", true);
-        ReflectionTestUtils.setField(service, "gateEnabled", false); // 聚焦三重机制，跳过寒暄门控
+        ReflectionTestUtils.setField(service, "gateEnabled", false); // Focus on the triple mechanism and skip the small-talk gate.
         ReflectionTestUtils.setField(service, "extractDropBelow", 1);
         ReflectionTestUtils.setField(service, "extractDraftBelow", 3);
         ReflectionTestUtils.setField(service, "extractReviewThreshold", 3);
-        ReflectionTestUtils.setField(service, "extractReviewEnabled", false); // 多数用例关闭复核调用
+        ReflectionTestUtils.setField(service, "extractReviewEnabled", false); // Most cases disable the review call.
         ReflectionTestUtils.setField(service, "supersedeMatchThreshold", 0.4);
         ReflectionTestUtils.setField(service, "dedupThreshold", 0.6);
         ReflectionTestUtils.setField(service, "summaryInterval", 100);
@@ -136,6 +142,7 @@ class AgentMemoryTripleMechanismTest {
             }
             return m;
         });
+        com.holzyn.actor.testsupport.PortStubs.fill(service);
     }
 
     private void stubExtract(String aiJson) {
@@ -144,7 +151,7 @@ class AgentMemoryTripleMechanismTest {
     }
 
     /**
-     * 重要度分级①：importance=1 直接丢弃（不写草稿不写 L2）。
+     * Importance grading 1: importance=1 is dropped immediately, writing neither a draft nor an L2 row.
      */
     @Test
     void importanceOneIsDropped() {
@@ -155,7 +162,8 @@ class AgentMemoryTripleMechanismTest {
     }
 
     /**
-     * 重要度分级②：importance=2 进 L1 草稿（会话结束巩固时复核提升）。
+     * Importance grading 2: importance=2 goes to an L1 draft, which is reviewed and promoted when the conversation
+     * ends.
      */
     @Test
     void importanceTwoGoesToDraft() {
@@ -167,7 +175,7 @@ class AgentMemoryTripleMechanismTest {
     }
 
     /**
-     * 重要度分级③：importance=3 直进 L2（semantic，不再先落草稿）。
+     * Importance grading 3: importance=3 goes straight to L2 as semantic without landing in a draft first.
      */
     @Test
     void importanceThreeGoesDirectToL2() {
@@ -181,7 +189,8 @@ class AgentMemoryTripleMechanismTest {
     }
 
     /**
-     * 操作判定 update：匹配旧条 → 写新条（supersedes 旧条 + 版本 +1）+ 旧条软删归档。
+     * Operation decision update: a match with the old row writes a new one that supersedes it and carries a version
+     * increased by one, and the old row is soft-deleted and archived.
      */
     @Test
     void updateWritesVersionChainAndArchivesOld() {
@@ -196,23 +205,24 @@ class AgentMemoryTripleMechanismTest {
         old.setVersion(1);
         when(memoryRepository.findByProjectIdAndCharacterIdAndTypeInAndDeletedOrderByCreatedAtDesc(
                 anyLong(), anyLong(), anyList(), eq(0))).thenReturn(List.of(old));
-        // update 内容自然包含旧事实主体（Dice ≥ supersede-match-threshold=0.4 → 命中旧条）
+        // The update content naturally contains the subject of the old fact, so the Dice coefficient reaches the
+        // supersede match threshold of 0.4 and the old row is matched.
         stubExtract("[{\"operation\":\"update\","
                 + "\"content\":\"张屠户在村西卖肉，如今铺子改成了卖布\",\"importance\":4}]");
         service.extractAfterRound(1L, 1L);
-        // 新条写 L2：supersedes_id=5、version=2
+        // The new row is written to L2 with supersedes_id=5 and version=2.
         verify(memoryRepository).save(Mockito.argThat(m -> m instanceof ActorMemory
                 && ((ActorMemory) m).getSupersedesId() != null && ((ActorMemory) m).getSupersedesId() == 5L
                 && ((ActorMemory) m).getVersion() != null && ((ActorMemory) m).getVersion() == 2
                 && "张屠户在村西卖肉，如今铺子改成了卖布".equals(((ActorMemory) m).getContent())));
-        // 旧条软删 + 归档
+        // The old row is soft-deleted and archived.
         verify(memoryRepository).save(Mockito.argThat(m -> m instanceof ActorMemory
                 && ((ActorMemory) m).getId() == 5L && ((ActorMemory) m).getDeleted() == 1));
         verify(archiveService).archiveL2Memory(old, "superseded");
     }
 
     /**
-     * 操作判定 invalidate：匹配旧条 → 软删+归档，不写新条。
+     * Operation decision invalidate: a match with the old row soft-deletes and archives it without writing a new one.
      */
     @Test
     void invalidateArchivesOldWithoutNewRow() {
@@ -232,12 +242,12 @@ class AgentMemoryTripleMechanismTest {
         verify(memoryRepository).save(Mockito.argThat(m -> m instanceof ActorMemory
                 && ((ActorMemory) m).getId() == 6L && ((ActorMemory) m).getDeleted() == 1));
         verify(archiveService).archiveL2Memory(old, "superseded");
-        // 不写新条（除旧条软删外仅有一次 save）
+        // No new row is written, so there is only one save besides the soft-delete of the old row.
         verify(memoryRepository, Mockito.times(1)).save(Mockito.argThat(m -> m instanceof ActorMemory));
     }
 
     /**
-     * invalidate 无匹配旧条：丢弃（不写任何东西）。
+     * invalidate without a matching old row is dropped and writes nothing.
      */
     @Test
     void invalidateWithoutMatchDrops() {
@@ -247,7 +257,8 @@ class AgentMemoryTripleMechanismTest {
     }
 
     /**
-     * 双通道路由：target=world 条目 → WorldMemoryService.routeFromExtraction（角色侧不写）。
+     * Dual-channel routing: an entry with target=world goes to WorldMemoryService.routeFromExtraction and nothing is
+     * written on the character side.
      */
     @Test
     void worldTargetRoutesToWorldMemory() {
@@ -261,7 +272,8 @@ class AgentMemoryTripleMechanismTest {
     }
 
     /**
-     * target=both：世界侧路由 + 角色侧记个人经历（episodic 直进 L2）。
+     * target=both routes to the world side and records a personal experience on the character side, which goes straight
+     * to L2 as episodic.
      */
     @Test
     void bothTargetRoutesBothSides() {
@@ -275,12 +287,13 @@ class AgentMemoryTripleMechanismTest {
     }
 
     /**
-     * 按需复核：重要度≥3 候选触发 memory_extract_review 批量调用（复核 drop → 不写）。
+     * On-demand review: candidates with importance at least 3 trigger a batch call to memory_extract_review, and a drop
+     * verdict from the review means nothing is written.
      */
     @Test
     void reviewCandidatesInvokesReviewAndDrops() {
         ReflectionTestUtils.setField(service, "extractReviewEnabled", true);
-        // 第一次调用=抽取返回候选；第二次调用=复核返回 drop
+        // The first call is the extraction returning candidates and the second is the review returning drop.
         when(aiChatGateway.chatCompletion(eq(1L), eq(100L), any(), any(AiChatRequest.class)))
                 .thenReturn(new AiChatResult("[{\"content\":\"村口老槐树被雷劈断了大半\",\"importance\":4}]",
                                 "test-model", 10, 10, 20, 1L),
@@ -293,7 +306,8 @@ class AgentMemoryTripleMechanismTest {
     }
 
     /**
-     * 按需复核失败静默回退：复核调用抛异常 → 仍按初判直进 L2（不阻断）。
+     * An on-demand review failure falls back silently: an exception from the review call still lets the initial verdict
+     * go straight to L2, so nothing is blocked.
      */
     @Test
     void reviewFailureFallsBackToInitialJudgment() {
@@ -308,34 +322,36 @@ class AgentMemoryTripleMechanismTest {
     }
 
     /**
-     * 批 4 记忆与反思链·段 2F 对齐：抽取（memory_extract）请求前置 memoryChainContext
-     * （段1A 世界观 + 段1C 角色卡 + 段2D 世界动态 + 段2E 状态）。
+     * Batch 4 alignment of the memory and reflection chain with segment 2F: the extraction request, identified as
+     * memory_extract, is prefixed with memoryChainContext made of segment 1A worldview, segment 1C character card,
+     * segment 2D world dynamics and segment 2E state.
      */
     @Test
     void extractPrependsMemoryChainContextToPrompt() {
         com.holzyn.actor.domain.agent.context.AiContextInjector injector =
                 Mockito.mock(com.holzyn.actor.domain.agent.context.AiContextInjector.class);
         when(injector.memoryChainContext(eq(100L), eq("npc:10"), any()))
-                .thenReturn("【世界观】\n青禾村四面环山。\n\n【我的身份与处境】\n姓名：沈砚秋\n\n"
-                        + "【当前世界动态】\n世界历 0420-05-15 06时00分 · 夏季\n\n【当前状态】\n- 需求：饥饿 68/100（略饿）");
+                .thenReturn("【World setting】\n青禾村四面环山。\n\n【Who you are】\n姓名：沈砚秋\n\n"
+                        + "【World now】\n世界历 0420-05-15 06时00分 · 夏季\n\n【Current state】\n- 需求：饥饿 68/100（略饿）");
         ReflectionTestUtils.setField(service, "agentContextProvider",
                 com.holzyn.actor.testsupport.ViewFixtures.provider(
                         com.holzyn.actor.testsupport.ViewFixtures.contextPort(injector)));
         stubExtract("[{\"content\":\"村口老槐树被雷劈断了大半\",\"importance\":4}]");
         service.extractAfterRound(1L, 1L);
-        // 捕获实际请求：user 消息应前置记忆链段位
+        // Capture the real request: the user message must be prefixed with the memory chain segments.
         org.mockito.ArgumentCaptor<AiChatRequest> reqCaptor = org.mockito.ArgumentCaptor.forClass(AiChatRequest.class);
         verify(aiChatGateway).chatCompletion(eq(1L), eq(100L), any(), reqCaptor.capture());
         String user = reqCaptor.getValue().messages().get(1).content();
-        org.junit.jupiter.api.Assertions.assertTrue(user.contains("【世界观】"), "应含段1A世界观: " + user);
-        org.junit.jupiter.api.Assertions.assertTrue(user.contains("【我的身份与处境】"), "应含段1C角色卡: " + user);
-        org.junit.jupiter.api.Assertions.assertTrue(user.contains("【当前世界动态】"), "应含段2D世界动态: " + user);
-        org.junit.jupiter.api.Assertions.assertTrue(user.contains("【当前状态】"), "应含段2E当前状态: " + user);
+        org.junit.jupiter.api.Assertions.assertTrue(user.contains("【World setting】"), "应含段1A世界观: " + user);
+        org.junit.jupiter.api.Assertions.assertTrue(user.contains("【Who you are】"), "应含段1C角色卡: " + user);
+        org.junit.jupiter.api.Assertions.assertTrue(user.contains("【World now】"), "应含段2D世界动态: " + user);
+        org.junit.jupiter.api.Assertions.assertTrue(user.contains("【Current state】"), "应含段2E当前状态: " + user);
         org.junit.jupiter.api.Assertions.assertTrue(user.contains("prompt"), "模板仍在注入段之后: " + user);
     }
 
     /**
-     * 批 4 记忆与反思链·段 2F 对齐：按需复核（memory_extract_review）请求前置 memoryChainContext。
+     * Batch 4 alignment of the memory and reflection chain with segment 2F: the on-demand review request, identified as
+     * memory_extract_review, is prefixed with memoryChainContext.
      */
     @Test
     void reviewPrependsMemoryChainContextToPrompt() {
@@ -343,12 +359,12 @@ class AgentMemoryTripleMechanismTest {
         com.holzyn.actor.domain.agent.context.AiContextInjector injector =
                 Mockito.mock(com.holzyn.actor.domain.agent.context.AiContextInjector.class);
         when(injector.memoryChainContext(eq(100L), eq("npc:10"), any()))
-                .thenReturn("【世界观】\n青禾村四面环山。\n\n【我的身份与处境】\n姓名：沈砚秋\n\n"
-                        + "【当前世界动态】\n世界历 0420-05-15 06时00分 · 夏季\n\n【当前状态】\n- 需求：饥饿 68/100（略饿）");
+                .thenReturn("【World setting】\n青禾村四面环山。\n\n【Who you are】\n姓名：沈砚秋\n\n"
+                        + "【World now】\n世界历 0420-05-15 06时00分 · 夏季\n\n【Current state】\n- 需求：饥饿 68/100（略饿）");
         ReflectionTestUtils.setField(service, "agentContextProvider",
                 com.holzyn.actor.testsupport.ViewFixtures.provider(
                         com.holzyn.actor.testsupport.ViewFixtures.contextPort(injector)));
-        // 第一次调用=抽取返回候选；第二次调用=复核返回 drop
+        // The first call is the extraction returning candidates and the second is the review returning drop.
         when(aiChatGateway.chatCompletion(eq(1L), eq(100L), any(), any(AiChatRequest.class)))
                 .thenReturn(new AiChatResult("[{\"content\":\"村口老槐树被雷劈断了大半\",\"importance\":4}]",
                                 "test-model", 10, 10, 20, 1L),
@@ -357,11 +373,11 @@ class AgentMemoryTripleMechanismTest {
         service.extractAfterRound(1L, 1L);
         org.mockito.ArgumentCaptor<AiChatRequest> reqCaptor = org.mockito.ArgumentCaptor.forClass(AiChatRequest.class);
         verify(aiChatGateway, Mockito.times(2)).chatCompletion(eq(1L), eq(100L), any(), reqCaptor.capture());
-        // 第二次调用 = 复核请求，user 消息应前置记忆链段位
+        // The second call is the review request, whose user message must be prefixed with the memory chain segments.
         String user = reqCaptor.getAllValues().get(1).messages().get(1).content();
-        org.junit.jupiter.api.Assertions.assertTrue(user.contains("【世界观】"), "应含段1A世界观: " + user);
-        org.junit.jupiter.api.Assertions.assertTrue(user.contains("【我的身份与处境】"), "应含段1C角色卡: " + user);
-        org.junit.jupiter.api.Assertions.assertTrue(user.contains("【当前世界动态】"), "应含段2D世界动态: " + user);
-        org.junit.jupiter.api.Assertions.assertTrue(user.contains("【当前状态】"), "应含段2E当前状态: " + user);
+        org.junit.jupiter.api.Assertions.assertTrue(user.contains("【World setting】"), "应含段1A世界观: " + user);
+        org.junit.jupiter.api.Assertions.assertTrue(user.contains("【Who you are】"), "应含段1C角色卡: " + user);
+        org.junit.jupiter.api.Assertions.assertTrue(user.contains("【World now】"), "应含段2D世界动态: " + user);
+        org.junit.jupiter.api.Assertions.assertTrue(user.contains("【Current state】"), "应含段2E当前状态: " + user);
     }
 }

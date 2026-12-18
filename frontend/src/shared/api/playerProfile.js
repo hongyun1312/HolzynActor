@@ -16,10 +16,10 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-// 玩家档案 API（M3：玩家 persona + 玩家-角色关系设定 / 关系行）
+// 玩家档案 API（玩家 persona + 玩家-角色关系设定 / 关系行）
 // 语义：对谈模式以「玩家档案」身份与你对话（与特殊 NPC 档案同构、无记忆/状态/行动）；
 // 关系设定（用户级，存玩家档案 relation_settings_json）+ 关系行（项目级，actor_talk_player_relation）。
-// R6-A3：换成生成客户端。
+// 换成生成客户端。
 import { configuration, unwrap } from './client'
 import { PlayerProfileApi } from './generated/api/player-profile-api'
 import { PlayerProfileRelationApi } from './generated/api/player-profile-relation-api'

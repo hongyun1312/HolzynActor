@@ -30,7 +30,7 @@
  * <p>这样做的目的是让「哪些调用是调试专用的」在代码里一目了然：以后下线 debug-frontend 时，
  * 只需看本文件与 features/dev 目录。</p>
  *
- * <p>传输层=R6-A3 生成客户端：path 前缀 / R 解包 / 错误语义统一由 client.js 承担，本文件只做参数收口；
+ * <p>传输层= 生成客户端：path 前缀 / R 解包 / 错误语义统一由 client.js 承担，本文件只做参数收口；
  * 契约里没有声明的旧筛选键不再透传（实测后端也未消费）。末尾三条 SSE 通道属于例外清单，
  * 仍由页面自建 EventSource（URL 已切到 /api/v1）。</p>
  */
@@ -162,8 +162,8 @@ export const fetchAgentRuntimeOverview = (projectId) => unwrap(debugApi.debugAge
 export const fetchLogBuffer = (params = {}) =>
   unwrap(debugApi.debugLogsBuffer(params.page, params.size, params.level, params.keyword))
 
-/** AI 调用列表（分页） */
-export const fetchAiCalls = (params = {}) =>
+/** AI 调用列表（分页）；与 misc.js 的同名封装指向不同端点，故加 Debug 前缀避免取错 */
+export const fetchDebugAiCalls = (params = {}) =>
   unwrap(
     debugApi.debugAiCalls(
       params.projectId,
@@ -209,8 +209,8 @@ export const fetchCharacterTraces = (characterId, limit = 10) =>
 export const fetchDriftMetrics = (params = {}) =>
   unwrap(debugApi.debugDriftMetrics(params.projectId, params.characterId, params.days))
 
-/** 用量聚合 */
-export const fetchUsageStats = (days = 30) => unwrap(debugApi.debugUsageStats(days))
+/** 用量聚合；与 settings.js 的 fetchUsageStats 不是同一端点（此处按天数聚合调试调用量） */
+export const fetchDebugUsageStats = (days = 30) => unwrap(debugApi.debugUsageStats(days))
 
 /** DB 白名单表清单 */
 export const fetchDbTables = () => unwrap(debugApi.debugDbTables())
@@ -293,16 +293,11 @@ export const fetchDecisionGateStats = (max = 50) => unwrap(decisionApi.decisionS
 /** 认知 LOD + 微决策（N5） */
 export const fetchN5Cognition = () => unwrap(growthDebugApi.growthdebugN5())
 
-/** 成长模块概览 */
-export const fetchGrowthOverview = () => unwrap(growthDebugApi.growthdebugOverview())
+/** 成长模块概览（实现归 character.js；旧调用点不传 projectId，这里补上） */
+export { fetchGrowthOverview } from './character'
 
-/** 记忆健康度 */
-export const fetchMemoryHealth = (projectId, characterRef) =>
-  unwrap(memoryApi.memoryMemoryHealth(projectId, characterRef))
-
-/** 记忆注入预览 */
-export const fetchInjectionPreview = (projectId, params = {}) =>
-  unwrap(memoryApi.memoryInjectionPreview(projectId, params.characterRef, params.scenario, params.query))
+/** 记忆注入预览（实现归 memory.js，签名一致，直接复用） */
+export { fetchInjectionPreview } from './memory'
 
 /** 记忆注入路由预览 */
 export const fetchInjectRoute = (projectId, params = {}) =>
@@ -310,8 +305,8 @@ export const fetchInjectRoute = (projectId, params = {}) =>
     memoryApi.memoryInjectRoutePreview(projectId, params.characterRef, params.scenario, params.query, params.urgency)
   )
 
-/** 项目记忆概览 */
-export const fetchWorldMemoryOverview = (projectId) => unwrap(worldMemoryApi.worldmemoryOverview(projectId))
+/** 项目记忆概览（实现归 worldMemory.js，签名一致，直接复用） */
+export { fetchWorldMemoryOverview } from './worldMemory'
 
 /** 项目记忆编年史 */
 // 契约只声明 fromDay/toDay/entityKey/importance/page/size；旧调用点传的 limit 后端从未消费
@@ -349,7 +344,8 @@ export const fetchDecisionOccupancy = (projectId) =>
 export const fetchWorldEngine = (projectId) => unwrap(worldEngineApi.worldengineGet(projectId))
 
 /** 世界引擎决策统计 */
-export const fetchDecisionStats = (projectId) => unwrap(worldEngineDecisionApi.worldenginedecisionDecisionStats(projectId))
+export const fetchDecisionStats = (projectId) =>
+  unwrap(worldEngineDecisionApi.worldenginedecisionDecisionStats(projectId))
 
 /** 行为评估批跑列表 */
 export const fetchEvalRuns = (projectId) => unwrap(testApi.testListEvalRuns(projectId))

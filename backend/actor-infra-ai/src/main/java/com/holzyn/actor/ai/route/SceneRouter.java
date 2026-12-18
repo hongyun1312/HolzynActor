@@ -18,9 +18,9 @@
 
 package com.holzyn.actor.ai.route;
 
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiProviderConfig;
-import com.holzyn.actor.shared.port.AiProviderPort;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiProviderConfig;
+import com.holzyn.actor.shared.port.platform.AiProviderPort;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 

@@ -51,7 +51,7 @@ class ArchivePackageTest {
     @Test
     @DisplayName("清单：写入后再读回，字段与内容块一致")
     void descriptorRoundTrip() throws IOException {
-        ArchiveContent content = new ArchiveContent(ArchivePackage.KIND_COMPANION, "1.0", "companion/",
+        ArchiveContent content = new ArchiveContent("profile", "1.0", "profile/",
                 "小鲸", Map.of("messages", 12L, "threads", 3L), null);
         ArchiveDescriptor descriptor = new ArchiveDescriptor(ArchivePackage.FORMAT, ArchivePackage.FORMAT_VERSION,
                 "2026-11-24T14:00:00", "1.1.4-beta.1", List.of(content));
@@ -63,10 +63,10 @@ class ArchivePackageTest {
         assertEquals(ArchivePackage.FORMAT, read.format());
         assertEquals("2026-11-24T14:00:00", read.createdAt());
         assertEquals(1, read.contents().size());
-        assertEquals("companion", read.contents().get(0).normalizedKind());
-        assertEquals("companion", read.contents().get(0).normalizedPath());
+        assertEquals("profile", read.contents().get(0).normalizedKind());
+        assertEquals("profile", read.contents().get(0).normalizedPath());
         assertEquals(12L, read.contents().get(0).counts().get("messages"));
-        assertTrue(read.has("COMPANION"), "内容类型匹配必须大小写不敏感");
+        assertTrue(read.has("PROFILE"), "内容类型匹配必须大小写不敏感");
         assertFalse(read.has("world"));
     }
 
@@ -79,11 +79,11 @@ class ArchivePackageTest {
     @Test
     @DisplayName("zip：目录打包后可重新解出同样内容，且能被 peek 读到清单")
     void zipRoundTripAndPeek() throws IOException {
-        Files.createDirectories(temp.resolve("companion"));
-        Files.writeString(temp.resolve("companion/profile.json"), "{\"name\":\"小鲸\"}", StandardCharsets.UTF_8);
+        Files.createDirectories(temp.resolve("profile"));
+        Files.writeString(temp.resolve("profile/profile.json"), "{\"name\":\"小鲸\"}", StandardCharsets.UTF_8);
         ArchivePackage.writeDescriptor(temp, new ArchiveDescriptor(ArchivePackage.FORMAT,
                 ArchivePackage.FORMAT_VERSION, null, null,
-                List.of(new ArchiveContent(ArchivePackage.KIND_COMPANION, "1.0", "companion", "小鲸",
+                List.of(new ArchiveContent("profile", "1.0", "profile", "小鲸",
                         Map.of(), null))));
 
         ByteArrayOutputStream buffer = new ByteArrayOutputStream();
@@ -92,13 +92,13 @@ class ArchivePackageTest {
 
         ArchiveDescriptor peeked = ArchivePackage.peekDescriptor(new ByteArrayInputStream(buffer.toByteArray()));
         assertNotNull(peeked);
-        assertTrue(peeked.has(ArchivePackage.KIND_COMPANION));
+        assertTrue(peeked.has("profile"));
 
         Path out = temp.resolveSibling("unpacked");
         int extracted = ArchivePackage.extract(new ByteArrayInputStream(buffer.toByteArray()), out);
         assertEquals(2, extracted);
         assertEquals("{\"name\":\"小鲸\"}",
-                Files.readString(out.resolve("companion/profile.json"), StandardCharsets.UTF_8).trim());
+                Files.readString(out.resolve("profile/profile.json"), StandardCharsets.UTF_8).trim());
     }
 
     @Test

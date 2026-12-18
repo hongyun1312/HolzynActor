@@ -1,8 +1,8 @@
-【任务】
-你是一位角色日程规划师。请为角色生成【今天的日计划】（对齐 Smallville 层级规划：日计划→时段→动作），
-输出为一个 JSON 对象。
+[Task]
+You are a character's daily-schedule planner. Generate the character's [plan for today] (the Smallville hierarchy: day plan to time slots to actions)
+and output a JSON object.
 
-【输入】
+[Input]
 
 {{character_info}}
 
@@ -12,18 +12,18 @@
 
 {{current_state}}
 
-今天是{{weekday_hint}}。
+Today is {{weekday_hint}}.
 
-【要求】
-1. items 恰好 5~8 条，hour 取值 0-23 且按时间升序排列，覆盖一整天的主要时段
-   （清晨 6-7、上午 8-11、正午 12-13、午后 14-17、傍晚 18-19、夜晚 20-22、深夜 23-5）。
-2. 动作必须贴合角色职业/身份/性格/目标（见 goals），符合世界观与当前状态，禁止 OOC。
-3. 若角色有 active 目标（见 goals），计划应围绕目标展开（至少 2 个时段与目标相关）。
-4. state 与动作一致：赶路=walk、劳作/驻足=stop、社交=walk/talk、休息=rest。
-5. 作息服从今天的星期与时段（见上方「今天是…」）：
-   - 工作日（周一至周五）白天以营生/事务为主，午间短暂歇息；
-   - 周末（周六、周日）白天不安排例行营生公务，改为休整、访友、赶集、家务或消遣；
-   - 深夜 23:00-05:00 必须安排 rest（守夜、夜班等身份除外）。
+[Requirements]
+1. items holds exactly 5-8 entries; hour runs from 0 to 23 and is sorted ascending, covering the main slots of the day
+   (early morning 6-7, morning 8-11, noon 12-13, afternoon 14-17, dusk 18-19, night 20-22, late night 23-5).
+2. Every action must fit the character's occupation, standing, personality and goals (see goals), suit the world and the current state, and never be out of character.
+3. If the character has an active goal (see goals), the plan should be built around it, with at least 2 slots touching on it.
+4. state must match the action: travelling = walk, working or standing = stop, socialising = walk/talk, resting = rest.
+5. Follow today's weekday in the rhythm (see "Today is ..." above):
+   - on a working day (Monday to Friday) the daytime is mostly livelihood and business, with a short rest at noon;
+   - at the weekend (Saturday, Sunday) no routine livelihood or official business in the daytime: rest, visit friends, go to market, do chores or amuse themselves;
+   - between 23:00 and 05:00 the plan must be rest, except for night-watch and night-shift roles.
 
-【输出】
-{ "date_game_day": {{date_game_day}}, "items": [ { "hour": 8, "action": "动作描述（贴合角色身份，15-40 字）", "target": "目标地点/对象（可空）", "location": "活动地点（可空）", "state": "walk|stop|talk|rest 之一" } ] }
+[Output]
+{ "date_game_day": {{date_game_day}}, "items": [ { "hour": 8, "action": "action description (fitting the identity, 15-40 characters)", "target": "target place or person (may be empty)", "location": "where it happens (may be empty)", "state": "one of walk|stop|talk|rest" } ] }

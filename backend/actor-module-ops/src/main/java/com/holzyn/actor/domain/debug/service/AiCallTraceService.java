@@ -45,10 +45,13 @@ import java.util.concurrent.atomic.AtomicInteger;
  * {@code AiCallTrace.toDetailJson()} 组装的全量详情 JSON 一并写入 {@code actor_ai_call_log.detail_json}
  * 列（LONGTEXT）；同时以同名 JSON 文件输出到 {@code <data-dir>/ai-call-logs/}（命名
  * {@code ai-call-{id}-{scene}.json}，pretty 打印便于人工查看）——落库 + 文件双份存储。
- * 文件输出开关 {@code holzyn.actor.debug.ai-log.file.enabled}（默认 true）；</p>
+ * 这两样都受全量开关控制（见下）。</p>
  * <p>开关/截断：<ul>
  * <li>{@code holzyn.actor.debug.ai-log.enabled}（默认 true）：false 时全部跳过不落库；</li>
- * 截断上限，防超长内容撑爆库。</li>
+ * <li>{@code holzyn.actor.debug.ai-log.full-payload.enabled}（默认 false）：true 才写
+ * system_prompt / user_prompt / response / detail_json 四列并生成 JSON 文件；false 时只留摘要行
+ * （场景/trace/模型/token/缓存/耗时/游戏秒/状态/错误），体积回到摘要量级；</li>
+ * <li>{@code holzyn.actor.debug.ai-log.file.enabled}（默认 true）：文件副本开关，被全量开关短路。</li>
  * </ul></p>
  * <p><b>长跑测试用量明细（，表 actor_test_usage_log）</b>：本方法是全仓库 AI 调用的
  * 唯一汇聚点，因此长跑计量在此挂第二个 sink —— {@link TestUsageLogService}（独立开关
@@ -74,6 +77,16 @@ public class AiCallTraceService {
     /** 详情 JSON 文件输出开关（@Value 字段注入，默认 true；字段初值 false 仅用于直接构造的测试场景不落文件） */
     @Value("${holzyn.actor.debug.ai-log.file.enabled:true}")
     private boolean fileEnabled = false;
+
+    /**
+     * 全量文本留存开关（默认关闭）：控制四个 LONGTEXT 列与 {@code ai-call-logs/} 文件副本。
+     *
+     * <p>默认关闭是这个开关唯一有意义的默认值——全量 prompt/response 是这张表体积的全部来源
+     * （单世界两天实测 746.9 MB），而摘要列已经够回答「调了谁、花了多少、成没成」。
+     * 字段初值 false 让直接 {@code new} 出来的测试实例也走摘要态。</p>
+     */
+    @Value("${holzyn.actor.debug.ai-log.full-payload.enabled:false}")
+    private boolean fullPayloadEnabled = false;
 
     /** 本地数据目录（@Value 字段注入，取 holzyn.actor.data-dir；文件输出根 = <data-dir>/ai-call-logs） */
     @Value("${holzyn.actor.data-dir:./data}")
@@ -106,8 +119,8 @@ public class AiCallTraceService {
      * 前缀可复用；跨天整体换档。按真实时间聚合会把两个游戏日混成一份，看不出日内的稳定性。
      * 拿不到时钟（未开世界/测试直构）时记 0，日维度聚合自动忽略。</p>
      */
-    @Autowired(required = false)
-    private com.holzyn.actor.shared.port.WorldClockReadPort worldClockService;
+    @Autowired
+    private com.holzyn.actor.shared.port.world.WorldClockReadPort worldClockService;
 
     /**
      * 构造（Spring 使用：仓库注入，开关/截断/数据目录由 @Value 字段注入）。
@@ -152,6 +165,9 @@ public class AiCallTraceService {
         this.maxPromptChars = Math.max(0, maxPromptChars);
         this.fileEnabled = fileEnabled;
         this.dataDir = dataDir;
+        // 测试构造 = 「显式装配全量留存」：既有用例断言的就是四列与文件内容，
+        // 生产默认值由 @Value 决定（默认关闭），不在这里重复一次 false。
+        this.fullPayloadEnabled = true;
     }
 
     /**
@@ -159,7 +175,7 @@ public class AiCallTraceService {
      */
     @PostConstruct
     void registerSink() {
-        // R4b-B3：追踪上下文已搬到 actor-support，落库口在那边注册；
+        // 追踪上下文已搬到 actor-support，落库口在那边注册；
         // AiCallContext.setSink 只是兼容门面（它转发到这里同一个适配器）。
         com.holzyn.actor.domain.ops.trace.TraceContext.setSink(new AiTraceSinkAdapter(this::submitAsync));
     }
@@ -174,12 +190,17 @@ public class AiCallTraceService {
         return maxPromptChars;
     }
 
+    /** 全量文本留存开关（供概览页只读展示） */
+    public boolean isFullPayloadEnabled() {
+        return fullPayloadEnabled;
+    }
+
     /**
      * 开始一次 trace（Router 埋点调用）。
      * <ul>
      * <li>当前线程有 {@link AiCallContext}：复用其 trace 并回填 projectId（块尾由 run 统一提交）；</li>
      * <li>无上下文：创建兜底 trace（scene=通用值），由 {@link #end(AiCallTrace)} 提交；
-     * 兜底 trace 继承当前业务动作级 trace_id（B5，withTrace 包裹时）。</li>
+ * 兜底 trace 继承当前业务动作级 trace_id（withTrace 包裹时）。</li>
      * </ul>
      *
      * @param projectId 项目 ID（无项目调用=null）
@@ -211,7 +232,7 @@ public class AiCallTraceService {
      * @return 游戏秒；0=未知
      */
     private long gameSecondOf(Long projectId) {
-        if (projectId == null || worldClockService == null) {
+        if (projectId == null ) {
             return 0L;
         }
         try {
@@ -239,7 +260,7 @@ public class AiCallTraceService {
      * 创建指定场景的全新 trace（不关联当前 AiCallContext，contextOwned=false，由 {@link #end} 提交）。
      * <p>A5：供非对话类 AI 调用（如 embedding 向量化）使用——保证每次调用一条独立 trace、
      * 场景固定（如 embedding），即使在循环/多批调用中也不会共享同一上下文 trace 相互覆盖。
-     * B5：继承当前业务动作级 trace_id（withTrace 包裹时，embedding 调用也挂到决策链路）。</p>
+ * 继承当前业务动作级 trace_id（withTrace 包裹时，embedding 调用也挂到决策链路）。</p>
      *
      * @param projectId 项目 ID（无项目调用=null）
      *
@@ -283,10 +304,10 @@ public class AiCallTraceService {
         inFlight.incrementAndGet();
         executor.submit(() -> {
             try {
-                ActorAiCallLog saved = repository.save(trace.toEntity(maxPromptChars));
+                ActorAiCallLog saved = repository.save(trace.toEntity(maxPromptChars, fullPayloadEnabled));
                 // mock 仓库可能返回 null（测试/异常路径），回退到入参实体
                 if (saved == null) {
-                    saved = trace.toEntity(maxPromptChars);
+                    saved = trace.toEntity(maxPromptChars, fullPayloadEnabled);
                 }
                 writeDetailFile(saved);
             } catch (Exception e) {
@@ -306,7 +327,8 @@ public class AiCallTraceService {
      * @param saved 已落库（或待落库）的实体（含 detailJson）
      */
     private void writeDetailFile(ActorAiCallLog saved) {
-        if (!fileEnabled || dataDir == null || dataDir.isBlank() || saved == null
+        // 全量关闭时不产出文件副本：开关的语义是「要么全量、要么只有摘要」，一半留一半不算关闭
+        if (!fullPayloadEnabled || !fileEnabled || dataDir == null || dataDir.isBlank() || saved == null
                 || saved.getDetailJson() == null || saved.getDetailJson().isBlank()) {
             return;
         }

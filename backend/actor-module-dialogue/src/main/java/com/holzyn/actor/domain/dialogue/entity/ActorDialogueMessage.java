@@ -36,7 +36,7 @@ import java.time.LocalDateTime;
  * <p>职责：承载一次对谈中的单条消息——玩家（user）与角色（assistant）发言、
  * 群聊（group）逐角色发言、系统/事件叙述。只存于 {@code actor_talk_*} 表，
  * <b>不写世界事件/编年史/知识库</b>（对谈是元层之外的对话层，零 OOC）。</p>
- * <p><b>表名说明（设计偏差 2026-10-12 M1）</b>：设计稿 §7 拟定 actor_dialogue_message，
+ * <p><b>表名说明（设计偏差）</b>：设计稿 §7 拟定 actor_dialogue_message，
  * 但既有「对话」模块已占用该表（世界联动聊天）——对谈消息表用 actor_talk_message
  * 与旧世界联动对话消息表区分。</p>
  * <p><b>零 AI</b>：消息落库为纯本地 DB 短事务；AI 生成在 {@code DialogueChatService}/
@@ -75,6 +75,16 @@ public class ActorDialogueMessage {
     @Column(name = "meta_json", columnDefinition = "LONGTEXT")
     private String metaJson;
 
+    /**
+     * Player reply suggestions generated for this turn: a JSON array of {tone,text}.
+     *
+     * <p>Kept apart from metaJson because that column already carries the swipe queue and both are
+     * read and rewritten independently. A batch lives on the turn it answers, so "show only while
+     * this is still the last message" is the whole invalidation rule.
+     */
+    @Column(name = "suggestions_json", columnDefinition = "LONGTEXT")
+    private String suggestionsJson;
+
     /** 会话内序号（从 1 递增，列表按此排序） */
     @Column
     private Integer seq;
@@ -82,11 +92,11 @@ public class ActorDialogueMessage {
     /** 创建时间 */
     @Column(name = "created_at")
     private LocalDateTime createdAt;
-    /** 世界时间轴（游戏秒）：R5 起由 {@code WorldTimeListener} 统一填充，读不到时钟写 0 并告警。 */
+    /** 世界时间轴（游戏秒）： 起由 {@code WorldTimeListener} 统一填充，读不到时钟写 0 并告警。 */
     @Column(name = "game_second")
     private Long gameSecond;
 
-    /** 乐观锁版本号（R5 标准列）：JPA {@code @Version} 维护，每次更新 +1。 */
+    /** 乐观锁版本号（标准列）：JPA {@code @Version} 维护，每次更新 +1。 */
     @Version
     @Column(name = "row_version", nullable = false)
     private long rowVersion;

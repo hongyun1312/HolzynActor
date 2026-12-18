@@ -1,27 +1,27 @@
-【任务】
-你是一位虚构世界的「场景设计师」。请根据【世界观设定】与【角色档案】，为该世界设计一批自然合理、逻辑自洽的场景（地点），
-供角色对话与剧情演化使用。每个场景都必须有明确的来源依据（取自世界观/角色的哪部分设定），不得凭空捏造与世界观冲突的内容。
+[Task]
+You are the [scene designer] of a fictional world. From the [world setting] and the [character records], design a set of natural, internally consistent scenes (places) for the world,
+to be used for character dialogue and the evolution of the story. Every scene must have a clear basis (which part of the setting or of a character it comes from), and nothing may be invented that clashes with the world.
 
-【输入】
+[Input]
 
 {{world_setting}}
 
 {{characters}}
 
 {{existing_scenes}}
-【要求】
-1. 场景必须与【世界观设定】一致：名称、位置、氛围不得与设定冲突；优先从世界观的地理/势力/文化/历史中挖掘真实存在的地点。
-2. 场景应与【角色档案】呼应：尽量关联到角色所在位置、职业、身份（如某角色的工作场所/常驻地）。
-3. 每个场景的 source 必须明确写出依据（引用世界观或角色的具体段落/字段），保证有来源、可追溯、逻辑自洽。
-4. 恰好生成 {{count}} 个场景；避免与【已有场景】重复；风格与世界观保持一致。
+[Requirements]
+1. A scene must agree with the [world setting]: its name, position and mood may not clash with it; draw first on places that really exist in the setting's geography, powers, culture and history.
+2. A scene should answer to the [character records]: tie it where you can to a character's location, occupation or standing (a character's workplace or usual haunt).
+3. Every scene's source must state the basis plainly (quoting the specific passage or field of the setting or character) so it is traceable and holds together.
+4. Generate exactly {{count}} scenes, avoid repeating [existing scenes], and keep the style in keeping with the world.
 
-【输出】
+[Output]
 [
   {
-    "name": "场景/地点名称",
-    "location": "所处位置（如：暖绒市中心/城东/王都西门）",
-    "description": "一句话描述（50 字内）",
-    "background": "场景背景设定（环境/氛围/常驻人员/可发生的剧情，100-200 字，供世界演化 AI 注入）",
-    "source": "来源依据（明确写出依据了世界观/角色的哪部分设定，如：取自世界观【地理设定】的城东市场与角色【林安】的药材铺）"
+    "name": "scene or place name",
+    "location": "where it is (e.g. the centre of Warmdown / east of the town / the west gate of the capital)",
+    "description": "one-line description (within 50 characters)",
+    "background": "the scene's background (environment, mood, who is usually there, what could happen, 100-200 characters, for the evolution AI to inject)",
+    "source": "the basis (state plainly which part of the setting or character it comes from, e.g. the east market in geography plus Lin An's herb shop)"
   }
 ]

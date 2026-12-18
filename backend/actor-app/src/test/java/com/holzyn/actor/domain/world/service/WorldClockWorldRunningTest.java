@@ -1,8 +1,8 @@
 package com.holzyn.actor.domain.world.service;
 
 import com.holzyn.actor.domain.project.entity.ActorProject;
-import com.holzyn.actor.shared.dto.ProjectView;
-import com.holzyn.actor.shared.port.ProjectPort;
+import com.holzyn.actor.shared.dto.project.ProjectView;
+import com.holzyn.actor.shared.port.project.ProjectPort;
 import com.holzyn.actor.domain.world.dto.WorldClockDTO;
 import com.holzyn.actor.domain.world.entity.ActorWorldClock;
 import com.holzyn.actor.domain.world.repository.ActorWorldClockRepository;
@@ -29,9 +29,11 @@ import static org.mockito.Mockito.when;
 import com.holzyn.actor.domain.world.service.WorldClockService;
 
 /**
- * WorldClockService「世界持续运行」开关（B3 F3 world_running）单元测试。
- * <p>职责：验证 ① 存量行开启持续运行时重置引擎回补基准（不补推开启前历史）；
- * ② 关闭时置 0 且不回写基准；③ 新建时钟行默认持续运行开（新项目默认开，用户决策）。</p>
+ * Unit tests for the keep world running switch of WorldClockService (F3 world_running).
+ *
+ * Verifies that turning the switch on for an existing row resets the engine catch-up baseline so the history before the
+ * switch is not replayed, that turning it off stores 0 without writing the baseline, and that a new clock row starts
+ * with the switch on, since new projects default to on by product decision.
  */
 class WorldClockWorldRunningTest {
 
@@ -60,7 +62,8 @@ class WorldClockWorldRunningTest {
     }
 
     /**
-     * 关闭 → 开启：world_running 置 1 且引擎回补基准重置为当前（防补推开启前积压历史）。
+     * Off to on: world_running becomes 1 and the engine catch-up baseline resets to now, so the backlog accumulated
+     * before the switch is not replayed.
      */
     @Test
     void turnOnRunningResetsBaseline() {
@@ -75,7 +78,7 @@ class WorldClockWorldRunningTest {
     }
 
     /**
-     * 开启 → 关闭：world_running 置 0（引擎完全不推进该项目）。
+     * On to off: world_running becomes 0, which stops the engine from advancing this project at all.
      */
     @Test
     void turnOffRunning() {
@@ -91,10 +94,12 @@ class WorldClockWorldRunningTest {
     }
 
     /**
-     * 新建时钟行默认「持续运行」开（新项目默认开，存量已有时钟行保持关由列 NULL 表达）。
+     * A new clock row starts with keep running on, since new projects default to on while an existing row keeps it off
+     * through a NULL column.
      *
-     * <p>懒创建的口径是「查一次 → 锁内复查 → 落库 → 回读」：插入由仓库的原生 SQL 完成
-     * （{@code insertRow}，独立事务），实体从这里回读，因此本用例按调用顺序给出三次查询结果。</p>
+     * Lazy creation runs as a first lookup, a recheck under the lock, an insert and a reread. The insert itself is a
+     * native SQL call on the repository, insertRow, in its own transaction, and the entity is reread afterwards, so this
+     * case supplies three lookup results in call order.
      */
     @Test
     void newClockDefaultsToRunning() {
@@ -113,7 +118,8 @@ class WorldClockWorldRunningTest {
     }
 
     /**
-     * 存量行 world_running 为 NULL 时 VO 归 0（存量默认关，需手动开启）。
+     * An existing row with a null world_running shows as 0 in the view object, because existing rows default to off and
+     * need the switch turned on by hand.
      */
     @Test
     void legacyNullRunningShowsOff() {
@@ -128,13 +134,16 @@ class WorldClockWorldRunningTest {
         assertNull(c.getLastEngineRunAt(), "不更新则基准保持不变");
     }
 
-    // ============ 2026-09-27 第 2 轮长跑缺陷 P0-6 回归：配置写入必须走窄列更新 ============
+    // ============ P0-6 regression for the second long run defect of config writes must go through a narrow column update ============
 
     /**
-     * P0-6 回归①（纯改速率）：配置侧只写配置列（{@code updateConfig}），<b>不再整实体 save</b>——
-     * 原实现整实体回写会把引擎 tick 同期写入的位置/基准覆盖成事务前快照（第 2 轮长跑实测：
-     * 暂停态把 rate 设成 8，重开世界后被打回 6；设成 6 又被打回 8；日历偏移 −196s → +1207s）。
-     * 纯改速率未重设基准 → {@code lastEngineRunAt} 传 null（保持库内现值，不用旧快照覆盖）。
+     * P0-6 regression one, a pure rate change: the configuration path writes only configuration columns through
+     * updateConfig and no longer saves the whole entity. Writing the whole entity back used to overwrite the position
+     * and baseline that the engine tick wrote concurrently with the snapshot taken before the transaction, which the
+     * second long run measured: setting the rate to 8 while paused was pushed back to 6 after the world was reopened,
+     * setting 6 was pushed back to 8, and the calendar offset drifted from -196s to +1207s. A pure rate change resets no
+     * baseline, so lastEngineRunAt stays null and the stored value is kept instead of being overwritten by an old
+     * snapshot.
      */
     @Test
     void rateOnlyChangeUsesNarrowUpdateAndKeepsBaseline() {
@@ -152,8 +161,9 @@ class WorldClockWorldRunningTest {
     }
 
     /**
-     * P0-6 回归②（暂停恢复）：只有本方法真的重设了回补基准（暂停恢复 / 开启持续运行），
-     * 才把 {@code last_engine_run_at} 写下去（非 null）——保证「恢复后不补冻结期」语义仍成立。
+     * P0-6 regression two, resuming from a pause: only when this method really resets the catch-up baseline, which
+     * happens on resume or when keep running is switched on, is last_engine_run_at written as a non-null value, so the
+     * promise that the frozen period is never replayed still holds.
      */
     @Test
     void unpausePassesFreshBaselineInNarrowUpdate() {

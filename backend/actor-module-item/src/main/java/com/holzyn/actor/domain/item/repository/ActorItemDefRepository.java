@@ -58,7 +58,7 @@ public interface ActorItemDefRepository extends JpaRepository<ActorItemDef, Long
     /**
      * 某项目登记过的全部定义（按物品键排序）。
      *
-     * <p>M6 物品面板用：一次把本项目 + 全局（{@code project_id=0}）的定义捞出来，
+ * <p> 物品面板用：一次把本项目 + 全局（{@code project_id=0}）的定义捞出来，
      * 前端才能把「柴刀」显示成「柴刀（武器/手上）」而不是一串键。</p>
      *
      * @param projectIds 项目 ID 集合（通常含 0 与本项目）

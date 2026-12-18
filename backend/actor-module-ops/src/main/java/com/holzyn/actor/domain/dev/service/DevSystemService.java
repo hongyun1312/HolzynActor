@@ -19,9 +19,10 @@
 package com.holzyn.actor.domain.dev.service;
 
 import com.holzyn.actor.shared.util.DataDirResolver;
-import com.holzyn.actor.shared.port.ProjectPort;
+import com.holzyn.actor.domain.debug.service.BuildVersion;
+import com.holzyn.actor.shared.port.project.ProjectPort;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
-import com.holzyn.actor.shared.port.WorldRuntimePort;
+import com.holzyn.actor.shared.port.world.WorldRuntimePort;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.flywaydb.core.Flyway;
@@ -64,7 +65,7 @@ public class DevSystemService {
     private final JdbcTemplate jdbcTemplate;
     private final Environment environment;
     private final Flyway flyway;
-    private final com.holzyn.actor.shared.port.ProjectPort projectPort;
+    private final com.holzyn.actor.shared.port.project.ProjectPort projectPort;
     /** 角色计数走契约（开发者总览的内容块不再直连 act.profile） */
     private final CharacterQueryPort characterQueryPort;
     private final WorldRuntimePort worldRuntimePort;
@@ -123,7 +124,7 @@ public class DevSystemService {
         checks.add(check("decision", "决策模型 判定层", () -> {
             String v = environment.getProperty("holzyn.actor.ai.decision.enabled", "false");
             return Boolean.parseBoolean(v);
-        }, "判定层总开关（关闭=nanojev 零调用、全部判定走规则兜底，且不报错；"
+        }, "判定层总开关（关闭=local-eval 零调用、全部判定走规则兜底，且不报错；"
                 + "开启还需配 base-url，否则同样静默降级）"));
         checks.add(check("datadir", "数据目录可写", () -> {
             Path dir = dataDir();
@@ -352,7 +353,7 @@ public class DevSystemService {
      *
      * @return 世界时钟实体（未挂载/异常为 null）
      */
-    private com.holzyn.actor.shared.dto.ClockView safeClock(Long projectId) {
+    private com.holzyn.actor.shared.dto.world.ClockView safeClock(Long projectId) {
         if (projectId == null) {
             return null;
         }
@@ -409,11 +410,7 @@ public class DevSystemService {
         }
     }
 
-    /**
-     * 应用版本（jar manifest 优先，开发态回退固定串）。
-     */
     private String appVersion() {
-        String v = getClass().getPackage() == null ? null : getClass().getPackage().getImplementationVersion();
-        return v == null ? "dev" : v;
+        return BuildVersion.version();
     }
 }

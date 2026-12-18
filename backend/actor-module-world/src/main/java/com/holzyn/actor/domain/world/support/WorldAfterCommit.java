@@ -30,7 +30,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
  * 指令就是典型：宏指令要落库，meso 协同只应在宏事件提交后触发，否则回滚会留下幽灵指令）。</p>
  *
  * <p><b>语义与 legacy 版逐字一致</b>：有事务同步 → 注册 afterCommit；无事务 → 立即执行；
- * 异常只记日志不外抛（增强环节绝不反噬业务）。R4 拆构件时若把 {@code common} 的通用工具
+ * 异常只记日志不外抛（增强环节绝不反噬业务）。 拆构件时若把 {@code common} 的通用工具
  * 下沉到 {@code actor-support}，两份可合并为该处唯一一份。</p>
  */
 @Slf4j

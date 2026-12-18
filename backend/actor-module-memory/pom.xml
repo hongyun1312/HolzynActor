@@ -6,7 +6,7 @@
     <parent>
         <groupId>com.holzyn</groupId>
         <artifactId>holzyn-actor-parent</artifactId>
-        <version>1.1.4-beta.1</version>
+        <version>1.1.5-beta.1</version>
     </parent>
 
     <artifactId>actor-module-memory</artifactId>
@@ -19,14 +19,14 @@
         · 不依赖 actor-runtime / actor-infra-ai（AI 也只能走 shared.port.AiGateway）；
         · 不依赖 actor-legacy（反向同样禁止：legacy 允许依赖插件，插件不允许看见 legacy）。
 
-      B2 起本构件开始装真代码：memory 的 MemoryPort 实现（plugin/）。
+ 起本构件开始装真代码：memory 的 MemoryPort 实现（plugin）。
       过渡期默认实现仍在 legacy 的 com.holzyn.actor.transition.memory（它必须调用尚未搬完的
       AgentMemoryService）。两个实现按 holzyn.actor.plugins.memory.implementation 二选一，
-      这就是 R4「双实现可切换」的第一次真实演练。
+ 这就是 「双实现可切换」的第一次真实演练。
 
-      B2b起本构件还own 记忆的<b>数据层</b>：6 张记忆表（actor_memory /
+ 起本构件还own 记忆的<b>数据层</b>：6 张记忆表（actor_memory /
       actor_core_memory / actor_memory_archive / actor_memory_working / actor_memory_fuzz_state /
-      actor_memory_lineage）的实体与仓储已迁入。因此 POM 必须引 JPA —— R1 写的
+ actor_memory_lineage）的实体与仓储已迁入。因此 POM 必须引 JPA —— 写的
       「不引 jpa、一个记忆插件不该把数据访问栈塞进类路径」是空壳期的猜测：
       设计文档 §7.1 的表所有权要求「一张表只有一个模块能写」，memory 要写自己的表就必须
       自己持有映射与仓储，否则表所有权只能挂在 legacy 名下，插件化就是假的。
@@ -39,7 +39,7 @@
             <artifactId>actor-shared</artifactId>
         </dependency>
         <!-- 跨模块共享的持久化基础设施（BooleanIntConverter：DB boolean ↔ Java 0/1 桥接）。
-             R5-A2 起记忆的 deleted 列在库里是 boolean，实体仍按 Integer 使用，转换器住在 support。 -->
+ 起记忆的 deleted 列在库里是 boolean，实体仍按 Integer 使用，转换器住在 support。 -->
         <dependency>
             <groupId>com.holzyn</groupId>
             <artifactId>actor-support</artifactId>
@@ -68,7 +68,7 @@
             <groupId>org.slf4j</groupId>
             <artifactId>slf4j-api</artifactId>
         </dependency>
-        <!-- Jackson 3（tools.jackson）：B2b 切片 2 搬入的 *Parse（记忆抽取/复核/核心块自编辑
+        <!-- Jackson 3（tools.jackson）： 切片 2 搬入的 *Parse（记忆抽取/复核/核心块自编辑
              三类模型输出的解析）要在这里解 JSON。这些类不是「AI 侧」——它们解析的是已经落库的
              文本，不碰供应商，所以不引 infra-ai（模块也不许依赖它）。 -->
         <dependency>

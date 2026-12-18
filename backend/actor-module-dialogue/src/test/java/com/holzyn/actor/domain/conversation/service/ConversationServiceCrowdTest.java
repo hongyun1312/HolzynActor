@@ -1,6 +1,6 @@
 package com.holzyn.actor.domain.conversation.service;
 
-import com.holzyn.actor.shared.dto.CharacterProfileView;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
 import com.holzyn.actor.shared.error.BizException;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
 import com.holzyn.actor.domain.conversation.dto.ConversationDTO;
@@ -27,7 +27,7 @@ import static org.mockito.Mockito.when;
 import com.holzyn.actor.domain.conversation.service.ConversationService;
 
 /**
- * ConversationService B5（F4 普通 NPC 参与通道）单元测试（domain/conversation/service）。
+ * ConversationService （F4 普通 NPC 参与通道）单元测试（domain/conversation/service）。
  * <p>职责：验证会话创建支持统一成员引用 memberRefs——{@code npc:{id}} 单前缀（G1a：不再编码类型），
  * 类型取 {@code actor_profile.type}：special → member_type=special；common（历史 crowd）→ member_type=common
  * + member_name 快照；越权/不存在校验；characterIds 兼容。</p>
@@ -39,10 +39,10 @@ class ConversationServiceCrowdTest {
 
     private ActorConversationRepository conversationRepository;
     private ActorConversationMemberRepository memberRepository;
-    /**：项目归属校验换 P17 契约（原 {@code ActorProjectRepository}） */
-    private com.holzyn.actor.shared.port.ProjectPort projectPort;
+    /** 项目归属校验换 P17 契约（原 {@code ActorProjectRepository}） */
+    private com.holzyn.actor.shared.port.project.ProjectPort projectPort;
     private CharacterQueryPort characterQueryPort;
-    /**：当前用户换 P16 契约（原 {@code CurrentUserProvider}） */
+    /** 当前用户换 P16 契约（原 {@code CurrentUserProvider}） */
     private com.holzyn.actor.shared.port.IdentityPort identityPort;
     private ConversationService service;
 
@@ -50,7 +50,7 @@ class ConversationServiceCrowdTest {
     void setUp() {
         conversationRepository = Mockito.mock(ActorConversationRepository.class);
         memberRepository = Mockito.mock(ActorConversationMemberRepository.class);
-        projectPort = Mockito.mock(com.holzyn.actor.shared.port.ProjectPort.class);
+        projectPort = Mockito.mock(com.holzyn.actor.shared.port.project.ProjectPort.class);
         characterQueryPort = Mockito.mock(CharacterQueryPort.class);
         identityPort = Mockito.mock(com.holzyn.actor.shared.port.IdentityPort.class);
         ActorMessageRepository messageRepository = Mockito.mock(ActorMessageRepository.class);

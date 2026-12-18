@@ -14,32 +14,34 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 停机阶段上限（{@code spring.lifecycle.timeout-per-shutdown-phase}）配置校验（2026-10-23）。
+ * Configuration check of the shutdown phase timeout.
  *
- * <p>背景：本仓库没有任何 {@code @SpringBootTest}，yml 键名拼错/占位符写坏不会被既有套件
- * 发现，只会在真实启动时炸（见 AGENTS.md §8.4-3）。本次新增的这个键决定**关闭流程**是否
- * 干净：桌面端退出时窗口里仍挂着世界实时 SSE 长连接，Tomcat 优雅停机停在
- * 「Waiting for active requests to complete」，桌面端 8s 超时后 taskkill 进程树 → H2 不是干净落盘
- * （真实日志：20:18:13 收到关闭请求 → 20:18:21 强杀）。把停机阶段上限压到 3s 后实测
- * 「19:28:29.223 请求 → 19:28:33.113 进程退出（exitCode=0）」，Hikari/H2 依次干净关闭。</p>
+ * This repository has no test that loads the whole context, so a mistyped yml key or a broken placeholder is not
+ * discovered by the existing suites and only fails on a real start. The key added here decides whether shutdown is
+ * clean: on desktop exit the world realtime SSE connection is still open, so Tomcat waits in graceful shutdown for
+ * active requests, the desktop timeout kills the process tree after eight seconds, and H2 is no longer flushed
+ * cleanly, which the real log shows as a shutdown request at 20:18:13 followed by a kill at 20:18:21. With the
+ * phase limit reduced to three seconds, a real run went from the request at 19:28:29.223 to process exit at
+ * 19:28:33.113 with exit code 0, and Hikari and H2 closed cleanly in order.
  *
- * <p>锁定不变量：①键必须存在且可解析（拼错就被本测试拦住）；②解析值必须显著小于桌面端
- * 等待超时（8s），否则桌面端又会走强杀分支。</p>
+ * The locked invariants are that the key exists and resolves, since a typo is caught here, and that the resolved
+ * value is clearly smaller than the desktop wait timeout of eight seconds, otherwise the desktop takes the kill
+ * branch again.
  *
- * <p>所属模块：test/config（系统底层配置校验）</p>
+ * The class belongs to the configuration tests of the config test module.
  */
 class ShutdownYamlTimeoutTest {
 
-    /** Spring 的停机阶段超时键（SpringApplication 生命周期，非 server.* 段） */
+    /** The Spring shutdown phase timeout key, which belongs to the application lifecycle rather than the server section. */
     private static final String KEY = "spring.lifecycle.timeout-per-shutdown-phase";
 
-    /** 桌面端等待后端退出的超时（desktop/main.js：waitForProcExit(backend, 8000)） */
+    /** The timeout the desktop waits for the backend to exit, which is eight seconds in the desktop entry point. */
     private static final long DESKTOP_EXIT_TIMEOUT_MS = 8_000L;
 
-    /** 必须留给桌面端的余量：上下文销毁（Hikari/H2/EntityManagerFactory）与进程退出开销 */
+    /** Headroom that must be left for the desktop, covering context destruction of the connection pool, the database, and the entity manager factory, plus process exit. */
     private static final long HEADROOM_MS = 3_000L;
 
-    /** 只加载 application.yml（该键属系统底层段，在主文件里） */
+    /** Loads application.yml only, since the key belongs to the base configuration in the main file. */
     private static StandardEnvironment env() throws IOException {
         List<PropertySource<?>> sources = new YamlPropertySourceLoader()
                 .load("application", new ClassPathResource("application.yml"));
@@ -49,7 +51,7 @@ class ShutdownYamlTimeoutTest {
         return environment;
     }
 
-    /** 解析 Spring 时长写法（3s / 3000ms / 3m / 纯数字=毫秒）为毫秒；无法解析返回 -1 */
+    /** Parses a Spring duration such as seconds, milliseconds, or minutes, and a bare number as milliseconds, returning minus one when it cannot be parsed. */
     static long parseMillis(String raw) {
         if (raw == null) {
             return -1L;

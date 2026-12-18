@@ -18,7 +18,7 @@
 
 package com.holzyn.actor.domain.growth.space;
 
-import com.holzyn.actor.shared.dto.MapPlaceView;
+import com.holzyn.actor.shared.dto.map.MapPlaceView;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 

@@ -19,8 +19,8 @@
 package com.holzyn.actor.domain.growth.mask;
 
 import com.holzyn.actor.shared.util.NpcRefs;
-import com.holzyn.actor.shared.dto.NpcDiagnosticView;
-import com.holzyn.actor.shared.port.NpcDiagnosticsPort;
+import com.holzyn.actor.shared.dto.character.NpcDiagnosticView;
+import com.holzyn.actor.shared.port.character.NpcDiagnosticsPort;
 import com.holzyn.actor.domain.growth.persona.PersonaDims;
 import com.holzyn.actor.domain.growth.persona.PersonaJson;
 import com.holzyn.actor.domain.growth.persona.PersonaProfile;

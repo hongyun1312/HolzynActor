@@ -19,19 +19,24 @@
 package com.holzyn.actor.domain.project.service;
 
 import com.holzyn.actor.shared.util.NpcRefs;
+import com.holzyn.actor.shared.dto.character.CharacterRelationView;
+import com.holzyn.actor.shared.dto.worldgen.RelationEdgeView;
+import com.holzyn.actor.shared.dto.worldgen.RelationWebView;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
+import com.holzyn.actor.shared.port.worldgen.RelationWebPort;
 import com.holzyn.actor.domain.project.model.WorldInitStep;
 import com.holzyn.actor.domain.project.vo.WorldInitStatusVO;
 import com.holzyn.actor.domain.project.vo.WorldInitStepVO;
-import com.holzyn.actor.shared.dto.WorldSettingView;
-import com.holzyn.actor.shared.port.WorldRuntimePort;
-import com.holzyn.actor.shared.port.WorldSeedPort;
-import com.holzyn.actor.shared.port.LocationQueryPort;
+import com.holzyn.actor.shared.dto.world.WorldSettingView;
+import com.holzyn.actor.shared.port.world.WorldRuntimePort;
+import com.holzyn.actor.shared.port.worldgen.WorldSeedPort;
+import com.holzyn.actor.shared.port.world.LocationQueryPort;
 import com.holzyn.actor.domain.worldstore.MountedWorld;
 import com.holzyn.actor.domain.worldstore.WorldContext;
 import com.holzyn.actor.domain.worldstore.WorldIndexDao;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.JsonNode;
@@ -40,9 +45,11 @@ import tools.jackson.databind.node.ObjectNode;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 世界初始化状态服务（"这个世界是否完全初始化完成"的唯一判定与唯一写入口）。
@@ -106,6 +113,16 @@ public class WorldInitStatusService {
     private final WorldRuntimePort worldRuntimePort;
 
     /**
+     * Relation web port (worldgen plugin), optional.
+     *
+     * The step's completion cannot be judged from the relation table alone: the fill step writes a
+     * few attached edges long before the designed cast-to-cast edges land, so "some rows exist" said
+     * yes while the world had none of the ties it was designed around. A deployment without the
+     * plugin falls back to that older check instead of failing to start.
+     */
+    private final ObjectProvider<RelationWebPort> relationWebPortProvider;
+
+    /**
      * 目录库索引 DAO（步骤明细 + 完成度快照的唯一读写入口）。
      *
      * <p>字段注入 {@code required=false}：单元测试与"目录库未迁移"的场景下装配不到它，
@@ -132,8 +149,8 @@ public class WorldInitStatusService {
      * 待办的可选步。</p>
      */
     @org.springframework.context.annotation.Lazy
-    @Autowired(required = false)
-    private com.holzyn.actor.shared.port.WorldSettingPort worldSettingPort;
+    @Autowired
+    private com.holzyn.actor.shared.port.world.WorldSettingPort worldSettingPort;
 
     // ==================================================================
     // 读：状态判定
@@ -182,7 +199,13 @@ public class WorldInitStatusService {
         String currentStep = null;
         boolean started = false;
         boolean degraded = false;
+        // 日常世界没有宏观这一步：列表、分母、消息里的“还差几步”必须同时按可见步骤算，
+        // 否则会出现「10/11 完成，但永远差一个不可能完成的步骤」
+        com.holzyn.actor.shared.view.WorldMode mode = worldModeOf(projectId);
         for (WorldInitStep step : WorldInitStep.values()) {
+            if (!step.visibleIn(mode)) {
+                continue;
+            }
             boolean satisfied = satisfied(projectId, step);
             StepState state = states.get(step.code());
             String status = state == null || state.status == null
@@ -192,21 +215,27 @@ public class WorldInitStatusService {
                 // 存档里的 RUNNING 但没有对应执行线程：进程退出/后端重启/线程死亡。若不改判，
                 // 界面会永久显示「正在执行…」且重试不可用（「卡在角色卡」的第二种成因）。
                 status = WorldInitStepVO.STATUS_FAILED;
-                orphanMessage = "上次执行被中断（应用退出或后端重启），请重新执行本步";
+                orphanMessage = com.holzyn.actor.shared.i18n.LocalizedText.current(
+                        "上次执行被中断（应用退出或后端重启），请重新执行本步",
+                        "The previous run was interrupted (the application exited or the backend restarted);"
+                                + " run this step again");
             }
-            String toneSkip = toneSkipMessage(projectId, step);
-            if (toneSkip != null && WorldInitStepVO.STATUS_PENDING.equals(status)) {
-                // 档位决定这一步"本世界不需要"：直接呈现为已跳过（不是失败、也不拉低完成度）
+            String modeSkip = modeSkipMessage(projectId, step);
+            if (modeSkip != null && WorldInitStepVO.STATUS_PENDING.equals(status)) {
+                // 模式决定这一步"本世界不需要"：直接呈现为已跳过（不是失败、也不拉低完成度）
                 status = WorldInitStepVO.STATUS_SKIPPED;
                 satisfied = true;
                 state = new StepState();
                 state.status = WorldInitStepVO.STATUS_SKIPPED;
-                state.message = toneSkip;
+                state.message = modeSkip;
             }
             if (!WorldInitStepVO.STATUS_PENDING.equals(status)) {
                 started = true;
             }
-            WorldInitStepVO vo = WorldInitStepVO.of(step, status, satisfied,
+            WorldInitStepVO vo = WorldInitStepVO.of(step,
+                    com.holzyn.actor.shared.i18n.RequestLanguage.resolve(
+                            com.holzyn.actor.shared.view.ContentLanguage.DEFAULT),
+                    status, satisfied,
                     state == null || state.count == null ? 0 : state.count,
                     orphanMessage != null ? orphanMessage : (state == null ? null : state.message),
                     state == null || state.attempts == null ? 0 : state.attempts,
@@ -231,13 +260,25 @@ public class WorldInitStatusService {
         boolean complete = currentStep == null;
         String message;
         if (complete) {
-            message = degraded
-                    ? "初始化已完成（部分可选步骤未完成，世界仍可正常运行）"
-                    : "初始化已完成，世界可以正常开始";
+            message = com.holzyn.actor.shared.i18n.LocalizedText.current(
+                    degraded
+                            ? "初始化已完成（部分可选步骤未完成，世界仍可正常运行）"
+                            : "初始化已完成，世界可以正常开始",
+                    degraded
+                            ? "Initialisation is complete (some optional steps did not finish; the world still"
+                            + " runs normally)"
+                            : "Initialisation is complete and the world can start");
         } else {
             WorldInitStep pending = WorldInitStep.of(currentStep).orElse(null);
-            message = "初始化未完成：还差 " + (requiredTotal - requiredDone) + " 个必需步骤，"
-                    + "下一步是「" + (pending == null ? currentStep : pending.label()) + "」";
+            String pendingLabel = pending == null
+                    ? String.valueOf(currentStep)
+                    : pending.label(com.holzyn.actor.shared.i18n.RequestLanguage.resolve(
+                    com.holzyn.actor.shared.view.ContentLanguage.DEFAULT));
+            message = com.holzyn.actor.shared.i18n.LocalizedText.current(
+                    "初始化未完成：还差 " + (requiredTotal - requiredDone) + " 个必需步骤，"
+                            + "下一步是「" + pendingLabel + "」",
+                    "Initialisation is not complete: " + (requiredTotal - requiredDone) + " required steps"
+                            + " remain, the next one is \"" + pendingLabel + "\"");
         }
         return new WorldInitStatusVO(projectId, worldNameOf(projectId), started, complete, complete && degraded,
                 doneCount, steps.size(), requiredDone, requiredTotal, currentStep, message, steps);
@@ -299,7 +340,7 @@ public class WorldInitStatusService {
                 case NPCS:
                     return commonNpcCount(projectId) > 0;
                 case RELATIONS:
-                    return !characterRepository.relationsOfProject(projectId).isEmpty();
+                    return relationsSettled(projectId);
                 case WORLD_TIME:
                     return clockReady(projectId);
                 default:
@@ -315,24 +356,96 @@ public class WorldInitStatusService {
     }
 
     /**
-     * 角色是否全部已建 11 维档案（每位一条非空 {@code persona_json}）。
+     * Whether the relation step is done: every cast-to-cast edge the web designed has landed.
      *
-     * <p>只要还有一位角色的档案为空就判「本步未完成」——世界初始化向导会因此重新执行这一步，
-     * 而这一步本身是幂等的（只补缺的）。一个角色都没有时也返回 {@code false}：
-     * 那说明前置的「生成核心角色」还没跑，本步没有可建档对象。</p>
+     * The slots are not the test. The fill step writes one edge per filled slot while the design is
+     * still unapplied, so a world could show rows and still be missing every tie between its core
+     * characters. Comparing the design with the table is the only check that tells those two states
+     * apart.
      *
-     * @param projectId 项目 ID
+     * A web without cast edges keeps the older rule, and so does a deployment without the worldgen
+     * plugin: the table is the only evidence there, and demanding a design that does not exist would
+     * leave the step permanently unfinished.
      *
-     * @return true=所有角色都有档案
+     * @param projectId project id
+     *
+     * @return true when the stored rows cover the designed cast edges
+     */
+    private boolean relationsSettled(Long projectId) {
+        List<CharacterRelationView> rows = characterRepository.relationsOfProject(projectId);
+        RelationWebPort web = relationWebPortProvider == null ? null : relationWebPortProvider.getIfAvailable();
+        RelationWebView view = web == null ? null : web.webOf(projectId);
+        if (view == null || view.castEdges() == null || view.castEdges().isEmpty()) {
+            return rows != null && !rows.isEmpty();
+        }
+        Set<String> stored = new HashSet<>();
+        if (rows != null) {
+            for (CharacterRelationView row : rows) {
+                if (row != null) {
+                    stored.add(edgeKey(row.fromName(), row.toName()));
+                }
+            }
+        }
+        for (RelationEdgeView edge : view.castEdges()) {
+            if (edge != null && !stored.contains(edgeKey(edge.fromName(), edge.toName()))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** Stable key of a directed edge, by the names the web and the table both carry. */
+    private static String edgeKey(String from, String to) {
+        return (from == null ? "" : from.trim()) + '\u0000' + (to == null ? "" : to.trim());
+    }
+
+    /**
+     * Rows currently in the relation table.
+     *
+     * Read when the relation step is skipped on an idempotent rerun: the step is complete, but the
+     * result still has to report how many relations the world holds instead of zero.
+     *
+     * @param projectId project id
+     *
+     * @return row count, zero when the world table cannot be read
+     */
+    public int relationRowCount(Long projectId) {
+        try {
+            List<CharacterRelationView> rows = characterRepository.relationsOfProject(projectId);
+            return rows == null ? 0 : rows.size();
+        } catch (RuntimeException e) {
+            log.debug("[世界初始化状态] 关系行数读取失败 project={}：{}", projectId, e.toString());
+            return 0;
+        }
+    }
+
+    /**
+     * Whether every cast character already has an 11-dimension archive (one non-blank {@code persona_json}).
+     *
+     * <p>Only cast characters count ({@link NpcRefs#TYPE_SPECIAL}). Ordinary residents are produced by
+     * their own step and archived by the resident pipeline, so including them here made the judgement
+     * depend on data a later step creates: finishing the resident step turned this step back to
+     * unsatisfied, and every step behind it failed its gate with "finish step 4 first" — a state no
+     * retry of the blocked step could leave.</p>
+     *
+     * <p>An empty cast is unsatisfied: the upstream "generate cast" step has not run yet and there is
+     * nothing to archive.</p>
+     *
+     * <p>The player avatar is skipped. It is created on demand with type {@code special} and carries no
+     * archive of its own, so counting it would block this step forever once a player entered the world.</p>
+     *
+     * @param projectId project id
+     *
+     * @return true when every cast character has an archive
      */
     private boolean charactersAllArchived(Long projectId) {
-        List<com.holzyn.actor.shared.dto.CharacterProfileView> chars =
-                characterRepository.profilesOfProject(projectId);
+        List<com.holzyn.actor.shared.dto.character.CharacterProfileView> chars =
+                characterRepository.profilesOfProject(projectId, null, NpcRefs.TYPE_SPECIAL);
         if (chars == null || chars.isEmpty()) {
             return false;
         }
-        for (com.holzyn.actor.shared.dto.CharacterProfileView c : chars) {
-            if (c == null) {
+        for (com.holzyn.actor.shared.dto.character.CharacterProfileView c : chars) {
+            if (c == null || c.player()) {
                 continue;
             }
             String persona = c.personaJson();
@@ -366,7 +479,24 @@ public class WorldInitStatusService {
     }
 
     /**
-     * 该步骤是否因「世界程度」而整体不适用（目前只有宏观社会模板一步）。
+     * 项目当前的世界模式（读不到一律按正常处理：正常模式 = 改造前行为）。
+     *
+     * @param projectId 项目 ID
+     *
+     * @return 世界模式（永不为 null）
+     */
+    private com.holzyn.actor.shared.view.WorldMode worldModeOf(Long projectId) {
+        try {
+            com.holzyn.actor.shared.view.WorldMode mode = worldSettingPort.worldMode(projectId);
+            return mode == null ? com.holzyn.actor.shared.view.WorldMode.NORMAL : mode;
+        } catch (RuntimeException e) {
+            log.debug("[世界初始化] 世界模式读取失败，按正常模式判定 project={}：{}", projectId, e.toString());
+            return com.holzyn.actor.shared.view.WorldMode.NORMAL;
+        }
+    }
+
+    /**
+     * 该步骤是否因「世界模式」而整体不适用（目前只有宏观社会模板一步）。
      *
      * @param projectId 项目 ID
      *
@@ -374,18 +504,21 @@ public class WorldInitStatusService {
      *
      * @return 需要注意的跳过说明；不适用时返回 {@code null}
      */
-    private String toneSkipMessage(Long projectId, WorldInitStep step) {
-        if (step != com.holzyn.actor.domain.project.model.WorldInitStep.MACRO || worldSettingPort == null) {
+    private String modeSkipMessage(Long projectId, WorldInitStep step) {
+        if (step != com.holzyn.actor.domain.project.model.WorldInitStep.MACRO ) {
             return null;
         }
         try {
-            com.holzyn.actor.shared.view.WorldTone tone = worldSettingPort.worldTone(projectId);
-            if (!tone.skipsMacroTemplate()) {
+            com.holzyn.actor.shared.view.WorldMode mode = worldSettingPort.worldMode(projectId);
+            if (!mode.skipsMacroTemplate()) {
                 return null;
             }
-            return "该档位不生成宏观模板（世界程度：" + tone.label() + "），已按设定跳过";
+            return com.holzyn.actor.shared.i18n.LocalizedText.current(
+                    "该模式不生成宏观模板（世界模式：" + mode.label() + "），已按设定跳过",
+                    "This world mode has no macro template (mode: " + mode.label()
+                            + "), skipped as designed");
         } catch (RuntimeException e) {
-            log.debug("[世界初始化] 世界程度读取失败，按标准档判定 project={}：{}", projectId, e.toString());
+            log.debug("[世界初始化] 世界模式读取失败，按正常模式判定 project={}：{}", projectId, e.toString());
             return null;
         }
     }
@@ -650,7 +783,10 @@ public class WorldInitStatusService {
             return;
         }
         try {
-            worldIndexDao.updateClassification(projectId, s.getGenre(), s.getTone());
+            // The contract carries the category code; the index mirrors the stored label.
+            String genre = com.holzyn.actor.shared.view.WorldCategory.labelOf(
+                    s.getGenre(), com.holzyn.actor.shared.view.ContentLanguage.DEFAULT);
+            worldIndexDao.updateClassification(projectId, genre, s.getWorldMode());
         } catch (Exception e) {
             log.debug("[世界初始化状态] 分类快照同步失败 project={}：{}", projectId, e.toString());
         }

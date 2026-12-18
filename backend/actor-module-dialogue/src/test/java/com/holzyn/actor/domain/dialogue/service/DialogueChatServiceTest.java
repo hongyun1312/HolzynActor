@@ -1,7 +1,7 @@
 package com.holzyn.actor.domain.dialogue.service;
 
 import com.holzyn.actor.shared.error.AiCallException;
-import com.holzyn.actor.shared.dto.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
 import com.holzyn.actor.shared.port.AiGateway;
 import com.holzyn.actor.domain.dialogue.entity.ActorDialogueMessage;
 import com.holzyn.actor.domain.dialogue.entity.ActorDialogueSession;
@@ -33,7 +33,7 @@ import com.holzyn.actor.domain.dialogue.service.DialogueSessionService;
 /**
  * 对谈单聊编排单元测试（AI mock，零真实调用）。
  * <p>职责：验证——SSE 事件序 meta→token→done（done 含 messageId/content/characterName）、
- * 上下文装配进 AI 请求（system/user 双段）、历史剔除刚落库的本轮发言（对齐助手域 M5 抓修）、
+ * 上下文装配进 AI 请求（system/user 双段）、历史剔除刚落库的本轮发言（对齐助手域 抓修）、
  * 流式失败 error 降级（不落库）。</p>
  */
 class DialogueChatServiceTest {
@@ -65,6 +65,10 @@ class DialogueChatServiceTest {
         ReflectionTestUtils.setField(service, "traceContextPort", DialogueTestFixtures.traceContext());
 
         when(characterQueryPort.nameOf(1L)).thenReturn("沈守拙");
+        // Ports are required at the injection point, so a hand-built instance supplies the world-dialog gate,
+        // which reads as disabled and therefore leaves the plain session path untouched.
+        ReflectionTestUtils.setField(service, "dialogWorldService",
+                org.mockito.Mockito.mock(com.holzyn.actor.shared.port.world.WorldDialogPort.class));
     }
 
     private ActorDialogueSession session() {
@@ -130,6 +134,29 @@ class DialogueChatServiceTest {
     }
 
     @Test
+    void chatStoresOneKindPerLine() {
+        when(messageService.appendUser(1L, 7L, "你好")).thenReturn(msg("user", "你好", 1L));
+        when(sessionService.require(1L, 7L)).thenReturn(session());
+        when(messageService.listEntities(1L, 7L)).thenReturn(List.of(msg("user", "你好", 1L)));
+        when(assembler.composeSingle(eq(1L), eq(1L), any(), eq("你好"), any()))
+                .thenReturn(new DialogueContextAssembler.ComposedContext("sys", "usr"));
+        // One paragraph with a movement glued to the front: it has to be split before it is stored.
+        doAnswer(inv -> {
+            java.util.function.Consumer<String> onToken = inv.getArgument(4);
+            onToken.accept("（放下茶碗）");
+            onToken.accept("坐吧，茶还热着。");
+            return null;
+        }).when(aiChatGateway).chatCompletionStream(eq(1L), eq(1L), eq(null), any(), any(), any());
+        when(messageService.appendAssistant(any(), any(), any(), any(), any()))
+                .thenReturn(msg("assistant", "x", 9L));
+
+        service.chat(1L, 1L, 7L, "你好", new CaptureSink());
+
+        verify(messageService).appendAssistant(eq(1L), eq(7L), eq("npc:1"),
+                eq("（放下茶碗）\n坐吧，茶还热着。"), eq(null));
+    }
+
+    @Test
     @SuppressWarnings("unchecked")
     void chatDropsJustAppendedUserFromHistory() {
         when(messageService.appendUser(1L, 7L, "在吗")).thenReturn(msg("user", "在吗", 1L));
@@ -185,7 +212,7 @@ class DialogueChatServiceTest {
         when(sessionService.require(1L, 7L)).thenReturn(session());
         when(messageService.listEntities(1L, 7L)).thenReturn(List.of(msg("user", "你好", 1L)));
         when(assembler.composeSingle(eq(1L), eq(1L), any(), eq("你好"), any()))
-                .thenReturn(new DialogueContextAssembler.ComposedContext("【世界观】L0", "【本轮】L1"));
+                .thenReturn(new DialogueContextAssembler.ComposedContext("【World setting】L0", "【本轮】L1"));
         doAnswer(inv -> {
             java.util.function.Consumer<String> onToken = inv.getArgument(4);
             onToken.accept("回");
@@ -199,11 +226,11 @@ class DialogueChatServiceTest {
         ArgumentCaptor<AiChatRequest> reqCaptor = ArgumentCaptor.forClass(AiChatRequest.class);
         verify(aiChatGateway).chatCompletionStream(eq(1L), eq(1L), eq(null), reqCaptor.capture(), any(), any());
         AiChatRequest req = reqCaptor.getValue();
-        // 2026-11-04：卡段（ctx.system）与动态段（ctx.user）合并为单条 user——网关会把调用方 system
+        // 卡段（ctx.system）与动态段（ctx.user）合并为单条 user——网关会把调用方 system
         // 后置到最后一条 user 末尾，卡段因此吃不到前缀缓存；合并后静态在前、动态在后。
         assertEquals(1, req.messages().size());
         assertEquals("user", req.messages().get(0).role());
-        assertEquals("【世界观】L0\n\n【本轮】L1", req.messages().get(0).content());
+        assertEquals("【World setting】L0\n\n【本轮】L1", req.messages().get(0).content());
     }
 
     // ==================== 重写（regenerate） ====================
@@ -304,7 +331,7 @@ class DialogueChatServiceTest {
         verify(messageService, never()).appendAssistant(any(), any(), any(), any(), any());
     }
 
-    // ==================== M4：用量记账 + 滚动窗口摘要触发 ====================
+    // ====================：用量记账 + 滚动窗口摘要触发 ====================
 
     @Test
     void chatRecordsUsageSceneDialogueChat() throws Exception {

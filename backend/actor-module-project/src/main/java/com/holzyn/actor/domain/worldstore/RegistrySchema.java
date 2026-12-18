@@ -28,37 +28,30 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * 目录库 schema 迁移（程序化 Flyway，V1.1.2-beta.1 起；R5 起 6 schema）。
+ * Catalog schema migration: one programmatic Flyway instance per schema.
  *
- * <p><b>为什么不再用 Boot 的 Flyway 自动装配</b>：自动装配只认 {@code spring.datasource.url}，
- * 而分档后"目录库在哪"必须由 {@link WorldPaths#registryDbUrl()} 单一派生。实测过两者会分叉：
- * {@code spring.datasource.url} 里的 {@code ${HOLOZYN_ACTOR_DATA_DIR:./data}} 与
- * {@code holzyn.actor.data-dir} 是两处独立解析，环境变量只改得动其中一处时，就会出现
- * "世界放在 A 目录、索引库在 B 目录"——这是分档方案最不能有的错（备份搬走的是一半）。</p>
+ * Boot's Flyway auto-configuration is not used because it only reads {@code spring.datasource.url}, while
+ * the catalog location must derive from {@link WorldPaths#registryDbUrl()}. Both resolve
+ * {@code holzyn.actor.data-dir} independently, so when only one of them sees the environment variable the
+ * worlds and the catalog land in different directories.
  *
- * <p>于是目录库与世界库走<b>同一套</b>程序化迁移：位置在代码里写死（{@link #LOCATION}），
- * 连接串来自 {@link WorldPaths}，{@code spring.datasource.url} 降级为兜底（仅供 {@code remote}
- * 等遗留 profile 使用）。</p>
+ * Every schema has its own baseline, Flyway instance and {@code flyway_history_<schema>} table. One shared
+ * instance would put all baselines in {@code PUBLIC} while schema-qualified names create objects elsewhere,
+ * and after a failure nobody could tell which schema had been migrated.
  *
- * <p><b>R5 起目录库按 schema 拆基线</b>（{@code sys/ops/soc/act/per/sct}，陪伴域上线后追加 {@code cmp}）：
- * 每个 schema 一份基线、
- * 一个 Flyway 实例、一张独立历史表 {@code flyway_history_<schema>}。为什么不合并成一个 Flyway：
- * 合并后所有基线都会落在 {@code PUBLIC}，而表名里带 schema 时 H2 会建在别处、历史表却留在
- * {@code PUBLIC}，一旦某个 schema 迁移失败，"哪些 schema 已迁移"就说不清了。</p>
+ * {@code baselineOnMigrate(false)}: an empty database is created by this version, and baselining a database
+ * that already holds data would silently cover an accident. {@link LegacyBaselineGuard} rejects retired
+ * databases before Flyway runs, so a V1100+ file never reaches this point.
  *
- * <p>为什么 {@code baselineOnMigrate(false)}：空库由本版本首次创建；若在承载历史数据的库上
- * 打基线，会把"旧库被误当目录库"这类事故悄悄盖住——这一步之后紧接着由
- * {@link RegistryDataMigrator} 显式搬数据，搬没搬得动必须留证据。</p>
- *
- * <p>所属模块：domain/worldstore（世界存档存储）</p>
+ * Module: domain/worldstore (world archive storage).
  */
 public final class RegistrySchema {
 
-    /** 目录库的 7 个 schema（顺序固定：依赖少的先建） */
+    /** The seven catalog schemas, in fixed order (fewer dependencies first). */
     public static final java.util.List<String> SCHEMAS = java.util.List.of(
             "sys", "ops", "soc", "act", "per", "sct", "cmp");
 
-    /** 目录库迁移脚本根；每个 schema 一个子目录（R5 起） */
+    /** Migration root; every schema has its own sub-directory. */
     public static final String LOCATION = "classpath:db/migration/registry";
 
     private static final Logger log = LoggerFactory.getLogger(RegistrySchema.class);
@@ -67,11 +60,10 @@ public final class RegistrySchema {
     }
 
     /**
-     * 在给定连接池上执行目录库迁移（幂等：已是最新则什么都不做）。
+     * Migrates the catalog schemas that are not at their latest version yet.
      *
-     * @param dataSource 目录库连接池
-     *
-     * @return 本次实际执行的迁移数（各 schema 合计）
+     * Returns the number of migrations executed across all schemas, which is 0 on every start after the
+     * first one.
      */
     public static int migrate(DataSource dataSource) {
         int executed = 0;
@@ -86,14 +78,10 @@ public final class RegistrySchema {
     }
 
     /**
-     * 装配目录库 Flyway 实例（供 {@code /api/system/schema} 查询迁移状态）。
+     * Assembles a Flyway instance for the schema status endpoint.
      *
-     * <p>只 {@code load()} 不 {@code migrate()}：真正的迁移在建池时就做完了；
-     * 返回 {@code sys} 那个实例即可代表整体版本（其余 schema 与它同批演进）。</p>
-     *
-     * @param dataSource 目录库连接池
-     *
-     * @return Flyway 实例
+     * It is loaded but never migrated: migration already ran when the pool was created. The {@code sys}
+     * instance represents the whole catalog, since all schemas advance in the same batch.
      */
     public static Flyway load(DataSource dataSource) {
         return configure(dataSource, SCHEMAS.get(0)).load();
@@ -108,6 +96,7 @@ public final class RegistrySchema {
                 .defaultSchema(schema)
                 .table("flyway_history_" + schema)
                 .baselineOnMigrate(false)
+                // A missing location would otherwise migrate zero scripts and look successful.
                 .failOnMissingLocations(true);
     }
 }

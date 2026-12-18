@@ -21,8 +21,8 @@ package com.holzyn.actor.domain.world.plugin;
 import com.holzyn.actor.domain.world.entity.ActorEvent;
 import com.holzyn.actor.domain.world.repository.ActorEventRepository;
 import com.holzyn.actor.domain.world.service.TimelineService;
-import com.holzyn.actor.shared.dto.WorldEventView;
-import com.holzyn.actor.shared.port.WorldTimelinePort;
+import com.holzyn.actor.shared.dto.world.WorldEventView;
+import com.holzyn.actor.shared.port.world.WorldTimelinePort;
 
 import java.util.LinkedHashMap;
 import java.util.Map;

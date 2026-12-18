@@ -18,8 +18,8 @@
 
 package com.holzyn.actor.domain.growth.romance;
 
-import com.holzyn.actor.shared.dto.BooleanVerdictView;
-import com.holzyn.actor.shared.port.DecisionGatePort;
+import com.holzyn.actor.shared.dto.decision.BooleanVerdictView;
+import com.holzyn.actor.shared.port.decision.DecisionGatePort;
 import com.holzyn.actor.shared.util.NpcRefs;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -38,8 +38,10 @@ public class RomanceAttractionJudge {
     /** 置信度缺失时的中性默认值 */
     public static final double DEFAULT_CONFIDENCE = 0.5;
 
-    /** 判定层端口（字段注入保持构造器不变；null=未装配直接回退 Qwen） */
-    @Autowired(required = false)
+    /**
+     * 判定层端口（）。
+     */
+    @Autowired
     private DecisionGatePort decisionGate;
 
     /**
@@ -50,7 +52,7 @@ public class RomanceAttractionJudge {
      * @return 判定结果（采纳时）；null=未启用/升级/失败（调用方回退 Qwen）
      */
     public RomanceDecisions.AttractionDecision decide(RomanceDecisions.AttractionContext ctx) {
-        if (ctx == null || ctx.npcRef() == null || ctx.partnerRef() == null || decisionGate == null) {
+        if (ctx == null || ctx.npcRef() == null || ctx.partnerRef() == null ) {
             return null;
         }
         try {

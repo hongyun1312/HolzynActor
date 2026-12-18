@@ -46,21 +46,23 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 容器装配的端到端断言（R4a；施工图 §7.1 A1 的完成判据）。
+ * End-to-end assertion of container wiring, which is the completion criterion of the container round in
+ * section 7.1 of the design document.
  *
- * <p><b>为什么它在 {@code actor-app} 而不是 {@code actor-runtime}</b>：只有唯一打包点同时看得见
- * 全部 16 个插件构件。把这条断言放进容器构件，容器看不到任何 {@code @ActorModule} 声明，
- * 测试就会「因为一个模块都没有而通过」——那是最典型的假护栏。</p>
+ * It lives in actor-app rather than in the runtime artifact because only the single packaging point sees all
+ * 15 plugin artifacts. Inside the container artifact the container would see no module declaration at all and
+ * the test would pass because it found nothing, which is the most typical false guard.
  *
- * <p><b>为什么 {@code @SpringBootTest} 属性必须与 {@link ApplicationContextSmokeTest} 逐字一致</b>：
- * Spring Test 按「配置 + 属性」缓存上下文，两处一致才能复用同一次启动（否则本测试会多花
- * 一分钟再起一个全量上下文）。这不是洁癖——本仓的全量上下文启动已经是分钟级，
- * 每加一个「顺手再起一个」的测试，收工验收就多一分钟。</p>
+ * The @SpringBootTest properties must match ApplicationContextSmokeTest word for word because Spring Test
+ * caches contexts by configuration and properties, and only matching values let both tests share one startup.
+ * This is not fussiness: a full context already takes minutes to start in this repository, and every additional
+ * test that spins up another one adds a minute to the closing acceptance run.
  *
- * <p><b>它断言的是「装配事实」而不是「启动成功」</b>：启动成功只能证明没有异常，
- * 16 个模块是不是都被登记、169 个端口是不是都绑对了、有没有冲突，都得逐条读报告。
- * 特别地，{@code conflicts} 必须为空——端口冲突在运行期表现为「注入到了不想要的那个实现」，
- * 不会抛异常，只会行为漂移。</p>
+ * The test asserts the wiring facts rather than a successful start. A successful start proves only that no
+ * exception was thrown, while whether all 15 modules were registered, whether all 162 contracts were bound to the
+ * right provider, and whether any conflict exists must be read from the report item by item. In particular
+ * conflicts must be empty, because a port conflict shows up at runtime as the wrong implementation being
+ * injected, which raises no exception and only drifts the behaviour.
  */
 @SpringBootTest(
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
@@ -75,18 +77,19 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
         })
 class RuntimeModulesWiringTest {
 
-    /** 16 个插件构件（15 个 actor-module-* + actor-infra-ai）的模块 ID。 */
+    /** Module identifiers of the 15 plugin artifacts, which are 14 module artifacts plus the AI infrastructure artifact. */
     private static final Set<String> EXPECTED_MODULE_IDS = Set.of(
             "infra-ai", "world", "project", "map", "npc", "agent", "growth", "memory",
-            "dialogue", "companion", "worldgen", "item", "decision", "platform", "unity", "ops");
+            "dialogue", "worldgen", "item", "decision", "platform", "unity", "ops");
 
     /**
-     * 四个「提供方内核契约」（施工图 §5.4 第 4 步）。
+     * Four provider-owned kernel contracts, described in section 5.4 of the design document.
      *
-     * <p>它们与 169 个 port 一起进 {@code ports} 计数，但**提供方必须是容器自己或唯一提供方**：
-     * {@code SimClock} / {@code DeterministicRandom} 由容器供应，{@code EventJournal} 由 world 供应。
-     * 少一个绑定意味着某个批次「说落地了其实没装配」——它不会让启动失败，只会让某个模块
-     * 在运行期拿到 {@code null} 或者干脆拿不到依赖。</p>
+     * They are counted in the same ports total as the other contracts, but the provider must be the container
+     * itself or the single owning provider: the simulation clock and the deterministic random source come from
+     * the container, and the event journal comes from the world. A missing binding means that some batch claimed
+     * a contract was delivered while it was never wired, which does not fail startup and only leaves a module
+     * receiving null or no dependency at all at runtime.
      */
     private static final Set<String> EXPECTED_KERNEL_CONTRACTS = Set.of(
             "com.holzyn.actor.shared.kernel.SimClock",
@@ -95,27 +98,25 @@ class RuntimeModulesWiringTest {
             "com.holzyn.actor.shared.kernel.DeterministicRandom");
 
     /**
-     * 允许「零实现」的 8 个契约。
+     * The contracts allowed to have no implementation.
      *
-     * <p><b>为什么不是漏实现</b>：它们分三类。
-     * <b>回调/句柄类</b>（{@code AiTraceHandle}、{@code EvolutionStream}、{@code WorkflowProgress}、
-     * {@code CrowdProgressListener}、{@code ConversationLiveListener}、{@code SandboxEventListener}）
-     * 由调用方以 lambda 或适配器内部类传入，容器里本来就不该有对应 Bean；
-     * <b>条件装配类</b>（{@code InventoryPort} 随 {@code holzyn.actor.item.enabled} 装配）；
-     * <b>实现专属类</b>（{@code LifeMemorySignalPort} 只由 {@code implementation=life} 提供，
-     * 默认的 {@code legacy} 记忆实现没有这套信号，消费方按可选端口注入）。</p>
+     * They are not missing implementations and fall into two groups. The callback and handle contracts, namely
+     * the AI trace handle, evolution stream, workflow progress, the two callback shapes nested in their own port
+     * (npc progress and conversation live), and the sandbox event listener, are passed in by the caller as a
+     * lambda or an adapter inner class, so no bean should exist in the container. The conditional contract, the
+     * inventory port, is wired only when the item domain is enabled.
      *
-     * <p><b>为什么锁成精确清单</b>：只打印不置断言时，将来某个真漏实现的端口会混在这几个里
-     * 无人察觉（零实现不会让启动失败，只会在运行期拿到 {@code null}）。锁死清单后，
-     * 新增一项就是红灯，必须解释是「新增回调契约」还是「忘了写实现」。</p>
+     * The list is pinned exactly because a report that is only printed never fails: a genuinely missing
+     * implementation would later hide among these, since a contract with no implementation does not fail
+     * startup and only yields null at runtime. With the list pinned, adding an entry turns the build red and
+     * forces an explanation of whether it is a new callback contract or a forgotten implementation.
      */
     private static final Set<String> UNBOUND_CONTRACTS = Set.of(
             "AiTraceHandle",
-            "ConversationLiveListener",
-            "CrowdProgressListener",
             "EvolutionStream",
             "InventoryPort",
-            "LifeMemorySignalPort",
+            "Listener",
+            "ProgressListener",
             "SandboxEventListener",
             "WorkflowProgress");
 
@@ -135,22 +136,23 @@ class RuntimeModulesWiringTest {
     }
 
     @Test
-    @DisplayName("容器登记 16 个模块、端口绑定无冲突、报告自洽")
+    @DisplayName("容器登记 15 个模块、端口绑定无冲突、报告自洽")
     void containerRegistersEveryModuleWithoutPortConflicts() {
         ModuleReport report = registry.snapshot();
 
         assertEquals(ModuleState.READY, report.container().state(),
                 () -> "容器未就绪，失败明细：" + report.container().failures());
-        assertEquals(16, report.totals().modules(), "模块数应为 16（15 个 actor-module-* + actor-infra-ai）");
+        assertEquals(15, report.totals().modules(), "模块数应为 15（14 个 actor-module-* + actor-infra-ai）");
 
         Set<String> ids = report.modules().stream()
                 .map(ModuleReport.Module::id)
                 .collect(Collectors.toSet());
         assertEquals(EXPECTED_MODULE_IDS, ids, "模块清单与构件清单不一致");
 
-        assertTrue(report.totals().ports() >= 171,
-                "参与校验的契约数异常偏低（应为 169 个 port + 4 个提供方内核契约 = 173）："
-                        + report.totals().ports());
+        assertTrue(report.totals().ports() >= 162,
+                "参与校验的契约数异常偏低（应为 155 个 port 接口 + 3 个嵌套回调接口 SandboxSsePort$SandboxEventListener"
+                        + " / NpcProvisionPort$ProgressListener / ConversationLivePort$Listener"
+                        + " + 4 个提供方内核契约 = 162）：" + report.totals().ports());
         assertTrue(report.conflicts().isEmpty(),
                 () -> "存在端口冲突（≥2 实现且无唯一 @Primary）：" + report.conflicts());
         assertTrue(report.bindings().keySet().containsAll(EXPECTED_KERNEL_CONTRACTS),
@@ -161,19 +163,15 @@ class RuntimeModulesWiringTest {
         assertEquals(report.totals().ports(),
                 report.totals().boundPorts() + report.conflicts().size() + report.totals().unboundPorts().size(),
                 "契约总数必须等于「已绑定 + 冲突 + 未绑定」");
-        Set<String> expectedUnbound = new java.util.TreeSet<>(UNBOUND_CONTRACTS);
-        if (context.getBeanNamesForType(com.holzyn.actor.shared.port.LifeMemorySignalPort.class).length > 0) {
-            // 生活记忆实现激活时该端口有实现，不再属于「零实现」；默认 legacy 下它应留在清单里。
-            expectedUnbound.remove("LifeMemorySignalPort");
-        }
-        assertEquals(expectedUnbound, Set.copyOf(report.totals().unboundPorts()),
+        assertEquals(new java.util.TreeSet<>(UNBOUND_CONTRACTS), Set.copyOf(report.totals().unboundPorts()),
                 () -> "零实现契约清单发生变化：多出来的项要么是新增回调/条件契约（更新清单并写明理由），"
                         + "要么是真漏了实现（零实现不报错，运行期只会拿到 null）");
         assertEquals(ModuleState.READY, report.container().state());
         assertTrue(report.container().failures().isEmpty(),
                 () -> "装配失败明细应为空：" + report.container().failures());
 
-        // 打印一份现场，便于验收报告引用（不做断言，避免把运行环境差异变成红灯）
+        // Print a snapshot for the acceptance report to cite, without asserting on it so that differences
+        // between machines never turn into a red build.
         System.out.printf("[container] modules=%d ports=%d bound=%d unbound=%d conflicts=%d transition=%d unassigned=%d%n",
                 report.totals().modules(), report.totals().ports(), report.totals().boundPorts(),
                 report.totals().unboundPorts().size(), report.conflicts().size(),
@@ -199,9 +197,10 @@ class RuntimeModulesWiringTest {
     @Test
     @DisplayName("健康聚合里注册了 modules 指示器（容器自检对运维可见）")
     void healthExposesModulesIndicator() {
-        // 不通过 /actuator/health 的响应体断言：Boot 默认 show-details=never，只回聚合状态，
-        // 组件名根本不在响应里（改它就得把全部 indicator 的细节摊到运维面上，为一个断言不值得）。
-        // 直接断言「指示器已注册 + 报告 UP」，这才是「装配事实」。
+        // The response body of /actuator/health is not asserted because Boot defaults to show-details=never
+        // and returns only the aggregate status, so component names are absent from it, and changing that
+        // would expose every indicator detail to operations for the sake of one assertion. Asserting that the
+        // indicator is registered and reports UP states the wiring fact instead.
         assertTrue(context.containsBean("modulesHealthIndicator"),
                 "ModuleHealthIndicator 未注册（Bean 名必须是 modulesHealthIndicator，"
                         + "否则 health 里的 key 不会是 modules）");

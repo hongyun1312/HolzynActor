@@ -18,7 +18,7 @@
 
 package com.holzyn.actor.domain.agent.brain.strategy;
 
-import com.holzyn.actor.shared.dto.CrowdActionView;
+import com.holzyn.actor.shared.dto.character.CrowdActionView;
 
 import java.util.LinkedHashMap;
 import java.util.Map;

@@ -16,7 +16,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-// 项目记忆功能域 API（R6-A3：换成生成客户端）
+// 项目记忆功能域 API（换成生成客户端）
 import { configuration, unwrap } from './client'
 import { WorldMemoryApi } from './generated/api/world-memory-api'
 import { WorldFactApi } from './generated/api/world-fact-api'
@@ -47,7 +47,7 @@ export const updateEntity = (projectId, data) => unwrap(worldMemoryApi.worldmemo
 // 项目记忆概览（编年史条数/实体数/归档数/最新条目/近期实体变化）
 export const fetchWorldMemoryOverview = (projectId) => unwrap(worldMemoryApi.worldmemoryOverview(projectId))
 
-// ==================== 世界事实台账（V1.2 M6） ====================
+// ==================== 世界事实台账（V1.2） ====================
 // 事实列表（status 默认 active；factType 九类；keyword 命中 factKey/name/stateText；limit≤500）
 export const fetchWorldFacts = (projectId, params) =>
   unwrap(worldFactApi.worldfactList(projectId, undefined, undefined, undefined, undefined, { params }))

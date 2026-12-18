@@ -19,10 +19,10 @@
 package com.holzyn.actor.domain.item.plugin;
 
 import com.holzyn.actor.domain.market.service.MarketService;
-import com.holzyn.actor.shared.dto.MarketQuote;
-import com.holzyn.actor.shared.dto.TradeRequest;
-import com.holzyn.actor.shared.dto.TradeResult;
-import com.holzyn.actor.shared.port.MarketPort;
+import com.holzyn.actor.shared.dto.item.MarketQuote;
+import com.holzyn.actor.shared.dto.item.TradeRequest;
+import com.holzyn.actor.shared.dto.item.TradeResult;
+import com.holzyn.actor.shared.port.item.MarketPort;
 import org.springframework.beans.factory.ObjectProvider;
 
 /**

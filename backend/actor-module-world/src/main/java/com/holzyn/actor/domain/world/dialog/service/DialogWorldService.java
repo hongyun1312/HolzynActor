@@ -18,12 +18,12 @@
 
 package com.holzyn.actor.domain.world.dialog.service;
 
-import com.holzyn.actor.shared.dto.CharacterProfileView;
-import com.holzyn.actor.shared.dto.WorldEventCommand;
-import com.holzyn.actor.shared.dto.WorldEventView;
-import com.holzyn.actor.shared.port.CharacterCommandPort;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
+import com.holzyn.actor.shared.dto.world.WorldEventCommand;
+import com.holzyn.actor.shared.dto.world.WorldEventView;
+import com.holzyn.actor.shared.port.character.CharacterCommandPort;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
-import com.holzyn.actor.shared.port.WorldEventPublishPort;
+import com.holzyn.actor.shared.port.world.WorldEventPublishPort;
 import com.holzyn.actor.shared.util.NpcRefs;
 import com.holzyn.actor.shared.util.WorldEventCommands;
 import com.holzyn.actor.domain.world.config.WorldLoopProperties;
@@ -45,7 +45,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * 对话回写世界（V1.2 M1，domain/world/dialog）。
+ * 对话回写世界（V1.2，domain/world/dialog）。
  *
  * <p><b>每轮做三件事</b>：① 落一条 {@code kind=dialog} 事件（sourceKey 按最后一条消息 ID 幂等，
  * 根事件 correlation 由总线回填自身 ID）；② 把参与者坐标对齐到会话地点（写入口
@@ -75,7 +75,7 @@ public class DialogWorldService {
     @Autowired(required = false)
     private WorldLoopProperties properties;
 
-    @Autowired(required = false)
+    @Autowired
     private WorldEventPublishPort worldEventPublishPort;
 
     /** 玩家同构角色的建行面（对话回写要一个 npc:{id} 引用；构造器注入，见 CharacterCommandPort 注释） */
@@ -83,6 +83,12 @@ public class DialogWorldService {
 
     /** 角色档案只读面（参与者名字/所在地点回退） */
     private final CharacterQueryPort characterQueryPort;
+
+    /**
+     * World output language: the event title is persisted and rendered as-is, so an English world
+     * must not get a Chinese one.
+     */
+    private final com.holzyn.actor.shared.port.world.WorldSettingPort worldSettingPort;
 
     @Autowired(required = false)
     private DialogPositionSyncService positionSyncService;
@@ -243,11 +249,9 @@ public class DialogWorldService {
 
     /** 发布 dialog 事件（失败返回 null，不阻断）。 */
     WorldEventView publish(DialogRound round, String key) {
-        if (worldEventPublishPort == null) {
-            return null;
-        }
         String summary = truncate(round.getSummary(), EVENT_SUMMARY_MAX);
-        String title = "对话 · " + truncate(locationOf(round), LOCATION_TITLE_MAX);
+        String title = com.holzyn.actor.shared.i18n.LocalizedText.format(contentLanguageOf(round.getProjectId()),
+                "对话 · %s", "Conversation · %s", truncate(locationOf(round), LOCATION_TITLE_MAX));
         String sourceKey = sourceKey(round);
         WorldEventCommand spec = WorldEventCommands.builder()
                 .kind("dialog")
@@ -453,6 +457,20 @@ public class DialogWorldService {
             return gs == null ? 0L : gs;
         } catch (Exception e) {
             return 0L;
+        }
+    }
+
+    /**
+     * World output language, defaulting to Chinese when the port is absent or the read fails.
+     */
+    private com.holzyn.actor.shared.view.ContentLanguage contentLanguageOf(Long projectId) {
+        if (worldSettingPort == null || projectId == null) {
+            return com.holzyn.actor.shared.view.ContentLanguage.DEFAULT;
+        }
+        try {
+            return worldSettingPort.contentLanguage(projectId);
+        } catch (RuntimeException e) {
+            return com.holzyn.actor.shared.view.ContentLanguage.DEFAULT;
         }
     }
 

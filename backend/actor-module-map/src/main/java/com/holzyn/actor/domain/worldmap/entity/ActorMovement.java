@@ -24,7 +24,7 @@ import lombok.Data;
 import java.time.LocalDateTime;
 
 /**
- * 在途移动瞬态实体（位置移动与地图生成系统 · M2，表 actor_movement）——连续移动状态机权威。
+ * 在途移动瞬态实体（位置移动与地图生成系统 ·，表 actor_movement）——连续移动状态机权威。
  * <p>职责：记录一个 NPC（特殊 + 普通人群）的一次<b>真实移动</b>——起点/终点坐标、出发与
  * 预计到达的游戏秒、步行速度、触发源（reason）、目标地点。引擎每 tick 按当前游戏秒线性插值
  * 推进 {@code ActorSandboxState.posX/posZ/heading}（坐标权威读写点仍是沙盘状态行），到点后
@@ -129,11 +129,11 @@ public class ActorMovement {
     private LocalDateTime updatedAt;
 
     /** 插入前回调：填充时间与默认值。 */
-    /** 世界时间轴（游戏秒）：R5 起由 {@code WorldTimeListener} 统一填充，读不到时钟写 0 并告警。 */
+    /** 世界时间轴（游戏秒）： 起由 {@code WorldTimeListener} 统一填充，读不到时钟写 0 并告警。 */
     @Column(name = "game_second")
     private Long gameSecond;
 
-    /** 乐观锁版本号（R5 标准列）：JPA {@code @Version} 维护，每次更新 +1。 */
+    /** 乐观锁版本号（标准列）：JPA {@code @Version} 维护，每次更新 +1。 */
     @Version
     @Column(name = "row_version", nullable = false)
     private long rowVersion;

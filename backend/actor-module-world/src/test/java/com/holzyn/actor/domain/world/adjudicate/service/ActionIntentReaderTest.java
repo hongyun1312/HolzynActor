@@ -20,7 +20,7 @@ package com.holzyn.actor.domain.world.adjudicate.service;
 
 import com.holzyn.actor.domain.world.adjudicate.model.ActionIntent;
 import com.holzyn.actor.domain.world.adjudicate.model.IntentKind;
-import com.holzyn.actor.shared.dto.ActionPlanView;
+import com.holzyn.actor.shared.dto.agent.ActionPlanView;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 

@@ -1,8 +1,8 @@
-【任务】
-你是一位情绪评估引擎。请阅读【角色身份】与【当前情绪状态】，结合【本次情境】，评估该角色此刻应产生的情绪，
-输出为一个 JSON 对象。
+[Task]
+You are an emotion evaluation engine. Read [character identity] and [current emotional state], take in [this situation], assess the emotion the character should feel right now,
+and output a JSON object.
 
-【输入】
+[Input]
 
 {{character_info}}
 
@@ -13,23 +13,23 @@
 {{context}}
 
 {{game_time}}
-【要求】
-1. emotion 只能取给定标签（calm/happy/angry/sad/fearful/surprised/disgusted）或 custom: 开头自定义标签；
-   情境未引起明确情绪时输出空串（服务端按 PAD 最近锚点判定）。
-2. padDelta 是相对当前 PAD 的位移：情绪更愉悦 → pleasure 正；更激动 → arousal 正；更受支配 → dominance 负；
-   各轴可省略（该轴不变）。
-3. OCC 三维仅在存在明确认知评价时填写：合意性=事件对角色目标是否有利（正=有利）；称赞性=他人行为值得称赞（正）/应受谴责（负）；
-   喜好性=对对象/情境的喜好（正=喜欢）；无明显评价时省略或给 0。
-4. 评估必须基于角色身份、当前状态与情境，不得脱离人设、不得与世界观冲突；
-   情境平淡、无情绪波动时保持当前情绪或回落 calm，不要为了改而改。
+[Requirements]
+1. emotion must be one of the given labels (calm / happy / angry / sad / fearful / surprised / disgusted) or a custom label starting with "custom:";
+   output an empty string when the situation stirs no clear emotion (the server then falls back to the nearest PAD anchor).
+2. padDelta is the shift from the current PAD: more pleasant gives a positive pleasure; more aroused a positive arousal; more dominated a negative dominance;
+   an axis may be left out when it does not change.
+3. The three OCC dimensions are filled only when there is a clear appraisal: desirability = whether the event helps the character's goal (positive = helps); praiseworthiness = whether another's action deserves praise (positive) or blame (negative);
+   liking = how much the object or situation is liked (positive = liked); leave them out or give 0 when there is no clear appraisal.
+4. The assessment must rest on the character's identity, current state and situation, must stay in character and must not clash with the world;
+   when nothing much is happening, keep the current emotion or drift back to calm - never change for the sake of changing.
 
-【输出】
+[Output]
 {
-  "emotion": "主导情绪标签（calm|happy|angry|sad|fearful|surprised|disgusted 或 custom:自定义，可空）",
-  "intensity": 情绪强度 0-100 的整数（可空，缺省按 PAD 模长重算）,
-  "padDelta": { "pleasure": P 轴位移（-1~1，可空）, "arousal": A 轴位移（-1~1，可空）, "dominance": D 轴位移（-1~1，可空） },
-  "desirability": OCC 合意性（-1~1，可空；事件对角色自身目标的合意程度，正=有利）,
-  "praiseworthiness": OCC 称赞性（-1~1，可空；对他人行为的称赞/谴责程度，正=称赞）,
-  "liking": OCC 喜好性（-1~1，可空；对对象/情境的喜好程度，正=喜欢）,
-  "reason": "评估理由（一句话，30 字内）"
+  "emotion": "the dominant emotion label (calm / happy / angry / sad / fearful / surprised / disgusted, or custom:..., may be empty)",
+  "intensity": emotion intensity, an integer 0-100 (may be empty; defaults to the PAD magnitude),
+  "padDelta": { "pleasure": pleasure shift (-1 to 1, may be empty), "arousal": arousal shift (-1 to 1, may be empty), "dominance": dominance shift (-1 to 1, may be empty) },
+  "desirability": OCC desirability (-1 to 1, may be empty; how far the event suits the character's own goal, positive = helps),
+  "praiseworthiness": OCC praiseworthiness (-1 to 1, may be empty; praise or blame for another's action, positive = praise),
+  "liking": OCC liking (-1 to 1, may be empty; how much the object or situation is liked, positive = liked),
+  "reason": "the grounds (one sentence, within 30 characters)"
 }

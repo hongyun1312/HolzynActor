@@ -18,7 +18,7 @@
 
 package com.holzyn.actor.domain.debug.service;
 
-import com.holzyn.actor.shared.dto.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
 import com.holzyn.actor.domain.debug.entity.ActorAiCallLog;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
@@ -34,11 +34,11 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 单次 AI 调用的 trace 数据载体（可变构建器， 调试前端埋点 + B5 决策链路立基扩展）。
+ * 单次 AI 调用的 trace 数据载体（可变构建器， 调试前端埋点 + 决策链路立基扩展）。
  * <p>职责：在一次 AI 调用生命周期内承载 scene/项目/角色/完整 Prompt/输出/状态/token/耗时，
  * 由 {@link AiProviderRouter}（埋点）填充，调用方可经 {@link AiCallContext#markDegraded()} 标记降级，
  * 最终由 {@link AiCallTraceService#submitAsync(AiCallTrace)} 异步落库为 {@link ActorAiCallLog}。</p>
- * <p><b>B5</b>：新增 traceId（业务动作级决策链路贯穿，经 {@link AiCallContext#withTrace} 包裹后
+ * <p><b></b>：新增 traceId（业务动作级决策链路贯穿，经 {@link AiCallContext#withTrace} 包裹后
  * 块内全部 AI 调用共享）、attempt、stepType（环节类型：ai_call 缺省 /
  * perception/action/event 等非 AI 环节，content 存环节摘要）。</p>
  * <p><b>AI 调用详情 JSON</b>：新增
@@ -64,13 +64,13 @@ public class AiCallTrace {
     /** 调用开始时刻（毫秒，用于耗时统计） */
     private final long startMs = System.currentTimeMillis();
 
-    /** 决策链路 trace_id（B5：withTrace 包裹时设置；可空） */
+    /** 决策链路 trace_id（withTrace 包裹时设置；可空） */
     private String traceId;
 
     /** 重试尝试序号 */
     private int attempt = 1;
 
-    /** 环节类型（B5：ai_call 缺省 / perception / action / event 等） */
+    /** 环节类型（ai_call 缺省 / perception / action / event 等） */
     private String stepType = "ai_call";
 
     /** 环节摘要（非 AI 环节存描述+耗时；AI 调用为空） */
@@ -108,7 +108,7 @@ public class AiCallTrace {
     /** 失败原因（截断） */
     private String errorMessage;
 
-    /** 重试次数（预留，当前 Provider 内部重试不暴露，恒 0） */
+    /** Retry count derived from the actual attempts recorded through setAttempt. */
     private int retryCount = 0;
 
     /** 输入 token */
@@ -258,13 +258,19 @@ public class AiCallTrace {
     void setDegraded(boolean degraded) { this.degraded = degraded; }
     void markInvoked() { this.invoked = true; }
 
-    /** 设置决策链路 trace_id（B5：AiCallContext.withTrace/run 自动设置，包内） */
+    /** 设置决策链路 trace_id（AiCallContext.withTrace/run 自动设置，包内） */
     void setTraceId(String traceId) { this.traceId = traceId; }
 
-    /** 设置重试尝试序号（B5 -4：AiCallContext.run(attempt) 传入） */
-    void setAttempt(int attempt) { this.attempt = Math.max(1, attempt); }
+    /**
+     * Sets the actual attempt count; retry_count mirrors the retries beyond the first attempt.
+     */
+    public void setAttempt(int attempt) {
+        int normalized = Math.max(1, attempt);
+        this.attempt = normalized;
+        this.retryCount = normalized - 1;
+    }
 
-    /** 设置环节类型（B5：非 AI 环节由 recordStep 设置） */
+    /** 设置环节类型（非 AI 环节由 recordStep 设置） */
     void setStepType(String stepType) {
         this.stepType = stepType == null || stepType.isBlank() ? "ai_call" : stepType;
     }
@@ -458,6 +464,23 @@ public class AiCallTrace {
      * @return 待落库的实体
      */
     ActorAiCallLog toEntity(int maxChars) {
+        return toEntity(maxChars, true);
+    }
+
+    /**
+     * 转实体（可选择是否保留全量文本）。
+     *
+     * <p>为什么要有 {@code withPayload}：四列 LONGTEXT 加详情 JSON 是这张表体积的全部来源
+     * （单世界两天实测 746.9 MB），而调用链、缓存命中率、用量对账都只读摘要列。
+     * 关掉全量时这四列留空，行照写——可观测性不受影响，体积回到摘要量级。</p>
+     *
+     * @param maxChars 单段截断上限（<=0 表示不截断）
+     *
+     * @param withPayload true=写 system/user/response/detail_json 四列；false=四列留空
+     *
+     * @return 待落库的实体
+     */
+    ActorAiCallLog toEntity(int maxChars, boolean withPayload) {
         ActorAiCallLog e = new ActorAiCallLog();
         e.setProjectId(projectId);
         e.setCharacterId(characterId);
@@ -468,9 +491,11 @@ public class AiCallTrace {
         e.setScene(scene);
         e.setProviderId(providerId);
         e.setModel(model);
-        e.setSystemPrompt(truncate(systemPrompt, maxChars));
-        e.setUserPrompt(truncate(userPrompt, maxChars));
-        e.setResponse(truncate(response, maxChars));
+        if (withPayload) {
+            e.setSystemPrompt(truncate(systemPrompt, maxChars));
+            e.setUserPrompt(truncate(userPrompt, maxChars));
+            e.setResponse(truncate(response, maxChars));
+        }
         e.setStatus(degraded ? "degraded" : status);
         e.setErrorMessage(errorMessage);
         e.setRetryCount(retryCount);
@@ -483,7 +508,9 @@ public class AiCallTrace {
         e.setCacheMissTokens(cacheMiss);
         e.setDurationMs((int) Math.min(Integer.MAX_VALUE, getDurationMs()));
         e.setGameSecond(gameSecond == null ? 0L : gameSecond);
-        e.setDetailJson(toDetailJson(maxChars));
+        if (withPayload) {
+            e.setDetailJson(toDetailJson(maxChars));
+        }
         return e;
     }
 

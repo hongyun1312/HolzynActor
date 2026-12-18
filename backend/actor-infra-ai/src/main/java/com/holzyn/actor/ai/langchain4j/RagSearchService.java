@@ -18,7 +18,7 @@
 
 package com.holzyn.actor.ai.langchain4j;
 
-import com.holzyn.actor.shared.dto.KnowledgeHit;
+import com.holzyn.actor.shared.dto.memory.KnowledgeHit;
 
 import java.util.List;
 

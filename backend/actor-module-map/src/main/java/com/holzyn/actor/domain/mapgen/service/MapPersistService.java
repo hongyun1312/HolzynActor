@@ -43,6 +43,7 @@ import com.holzyn.actor.domain.mapgen.repository.ActorWorldMapRepository;
 import com.holzyn.actor.domain.worldmap.entity.ActorNpcHome;
 import com.holzyn.actor.domain.worldmap.repository.ActorNpcHomeRepository;
 import com.holzyn.actor.shared.error.BizException;
+import com.holzyn.actor.shared.util.WorldProfile;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -127,7 +128,7 @@ public class MapPersistService {
      * 落库 S0b 世界→地图契约（V5 起主存 {@code brief_json}，同时保留 {@code params_json.brief} 兼容旧读法）。
      *
      * <p>为什么两处都写：{@code /map/brief}、单阶段重跑、报告脚本都按 {@code params_json.brief} 读；
-     * 而 M6 之后「世界 → 地图」的绑定关系越来越多引用契约（住所/设施/锚点），
+ * 而 之后「世界 → 地图」的绑定关系越来越多引用契约（住所/设施/锚点），
      * 把整份契约独立成一列，查询时不必解析整棵地形参数树。等旧读法全部迁完再删旧键。</p>
      *
      * @param mapId 地图 ID
@@ -289,11 +290,15 @@ public class MapPersistService {
             Map<String, Object> prof = new HashMap<>();
             prof.put("mapName", profile.mapName());
             prof.put("genreProfile", profile.genreProfile());
+            // The era level drives every era-bound word on the map, and loadProfile reads it back from
+            // here; dropping it silently turned every single-stage rerun into a premodern world.
+            prof.put("eraLevel", profile.eraLevel());
             prof.put("climate", profile.climate());
             prof.put("narrative", profile.narrative());
             prof.put("landmarks", profile.landmarks());
             prof.put("forbidden", profile.forbidden());
             prof.put("allowedCategories", profile.allowedCategories());
+            prof.put("sacredSites", profile.sacredSites());
             prof.put("aiGenerated", profile.aiGenerated());
             map.setProfileJson(MAPPER.writeValueAsString(prof));
         } catch (Exception e) {
@@ -337,7 +342,9 @@ public class MapPersistService {
                     root.path("climate").asText(null),
                     root.path("narrative").asText(null), p, marks,
                     strings(root.path("forbidden")), strings(root.path("allowedCategories")),
-                    null, root.path("aiGenerated").asBoolean(false));
+                    null, root.path("aiGenerated").asBoolean(false),
+                    WorldProfile.normaliseLevel(root.path("eraLevel").asText("")),
+                    strings(root.path("sacredSites")));
         } catch (Exception e) {
             log.warn("[mapgen] 读回 S0 档案失败（map={}）：{}", mapId, e.getMessage());
             return null;
@@ -577,7 +584,7 @@ public class MapPersistService {
         }
         parcelRepository.saveAll(parcels);
 
-        // M6：把「图上的主屋」写回「世界数据里的住所」。
+        // 把「图上的主屋」写回「世界数据里的住所」。
         // 顺序必须在要素落库之后：要拿到 feature 主键，角色才能顺着 id 找到那栋房子。
         backfillHomeAnchors(mapId, projectId, result.features(), featureIdByCode);
 
@@ -767,12 +774,12 @@ public class MapPersistService {
         }
     }
 
-    // ==================== M6：住所坐标回写 ====================
+    // ====================：住所坐标回写 ====================
 
     /**
      * 把落位结果里的主屋坐标写回 {@code actor_npc_home}。
      *
-     * <p><b>这一步是整个 M6 的目的</b>：世界数据里有 12 个住所（名字/住户/所属区域），
+ * <p><b>这一步是整个 的目的</b>：世界数据里有 12 个住所（名字/住户/所属区域），
      * 图上有 12 栋主屋（坐标/朝向/门位）。不写回的话，角色侧只知道「我家叫渔家小院」，
      * 不知道它在图上的哪个米数——「回家」这条路就断在第一米。</p>
      *
@@ -949,7 +956,7 @@ public class MapPersistService {
         return len;
     }
 
-    /** 阶段 → 序号（S0=0 … S5=5；非法按 0）。R7：编排器留在 service 包，跨包调用改为 public。 */
+    /** 阶段 → 序号（S0=0 … S5=5；非法按 0）。：编排器留在 service 包，跨包调用改为 public。 */
     public static int stageIndex(String stage) {
         if (stage == null || stage.length() < 2) {
             return 0;

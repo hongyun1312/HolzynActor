@@ -75,14 +75,21 @@
         "livelihood": { "type": "string", "description": "谋生方式" },
         "property": {
           "type": "object",
+          "description": "财产：数量与单位分开存，单位由世界时代决定（亩/石/贯只属于前现代，现代是 平方米/公斤/元）",
           "additionalProperties": false,
           "properties": {
             "house": { "type": "string" },
-            "land_mu": { "type": "number" },
-            "grain_shi": { "type": "number" },
-            "money_guan": { "type": "number" },
+            "land": { "type": "number", "description": "田产数量，单位见 land_unit" },
+            "land_unit": { "type": "string", "description": "田产单位，如 mu / sqm / acre" },
+            "stores": { "type": "number", "description": "存粮数量，单位见 stores_unit" },
+            "stores_unit": { "type": "string", "description": "存粮单位，如 shi / kg" },
+            "cash": { "type": "number", "description": "现钱数量，单位见 cash_unit" },
+            "cash_unit": { "type": "string", "description": "货币单位，如 yuan / guan / credit" },
             "heirlooms": { "type": "array", "items": { "type": "string" } },
-            "notes": { "type": "string" }
+            "notes": { "type": "string" },
+            "land_mu": { "type": "number", "description": "旧档字段（亩），只为读回历史档案保留" },
+            "grain_shi": { "type": "number", "description": "旧档字段（石），只为读回历史档案保留" },
+            "money_guan": { "type": "number", "description": "旧档字段（贯），只为读回历史档案保留" }
           }
         },
         "reputation": {

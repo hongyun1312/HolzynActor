@@ -37,7 +37,7 @@ import java.util.stream.Stream;
  * 任何一处用自己拼的字符串就会造出"第二个 worlds 目录"——历史上世界地图资源就出过
  * 两处路径各拼一份、结果图生成到 A 目录而前端读 B 目录的事故。全仓库只允许经本类取路径。</p>
  *
- * <p>布局（V1.1.2-beta.1 M3 定稿）：</p>
+ * <p>布局（V1.1.2-beta.1 定稿）：</p>
  * <pre>
  * &lt;data-dir&gt;/
  *   holzyn-registry.mv.db        目录库：16 张索引/全局配置表，不含世界内容

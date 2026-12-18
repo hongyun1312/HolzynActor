@@ -19,13 +19,13 @@
 package com.holzyn.actor.runtime.module;
 
 /**
- * 容器状态（R4a；施工图 §5.4 的启动序列）。
+ * 容器状态（施工图 §5.4 的启动序列）。
  *
  * <p><b>为什么是一个枚举而不是若干 boolean</b>：容器状态是「同一时刻只能有一种」的事实，
  * 用 {@code started/failed/stopped} 三个布尔会有 2³ 种组合，其中大多数是不可能的。
  * 枚举把不可能状态从代码里删掉，也让 {@code /actuator/modules} 的输出可以直接被人读懂。</p>
  *
- * <p><b>为什么没有 {@code RECOVERING}</b>：R4a 的容器不自我恢复——装配失败就是启动失败
+ * <p><b>为什么没有 {@code RECOVERING}</b>： 的容器不自我恢复——装配失败就是启动失败
  * （fail-fast），没有「先起来再慢慢修」的中间态。真需要重扫时走「重启」这条最笨但最可靠的路。</p>
  */
 public enum ModuleState {

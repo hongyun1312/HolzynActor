@@ -12,46 +12,45 @@
   SPDX-License-Identifier: Apache-2.0
 -->
 <template>
-  <!-- V2.0：页面骨架化（PageShell width="wide"）——此前本页内联 max-width:1100px 居中，
-       与对谈页的 1440、角色页的"铺满"并存，导致同一产品在 1920 宽下出现三种内容列左边界
-       （实测 x=300 / 378 / 548）。现由骨架统一档位，页面不再自写限宽。 -->
+  <!-- Wide page shell; the page no longer sets its own max width. -->
   <PageShell width="wide" fill class="dashboard-view">
-    <!-- 世界初始化未完成提示（全链路三处之一：画廊角标 / 详情页横幅 / 本页）：给出进度与直接入口 -->
+    <!-- Incomplete initialisation banner with progress and a direct entry -->
     <div v-if="initStatus && !initStatus.complete" class="dash-init-banner tech-card">
       <div class="dib-text">
         <div class="dib-title">
-          这个世界还没初始化完成
+          {{ t('dashboard.init.title') }}
           <el-tag size="small" type="warning" effect="plain">
-            必需 {{ initStatus.requiredDoneCount }}/{{ initStatus.requiredTotalCount }} · 全部
-            {{ initStatus.doneCount }}/{{ initStatus.totalCount }}
+            {{ t('dashboard.init.progress', {
+              requiredDone: initStatus.requiredDoneCount,
+              requiredTotal: initStatus.requiredTotalCount,
+              done: initStatus.doneCount,
+              total: initStatus.totalCount
+            }) }}
           </el-tag>
         </div>
         <div class="dib-desc">
           {{
             initStatus.message ||
-            '世界观设定、地点、角色卡、普通 NPC、关系、地图与世界时间需要按顺序生成后，世界才能正常运转。'
+            t('dashboard.init.defaultMessage')
           }}
         </div>
       </div>
       <el-button size="small" type="primary" @click="go('/init')">
-        <el-icon><HIcon name="VideoPlay" /></el-icon>&nbsp;去完成初始化
+        <el-icon><HIcon name="VideoPlay" /></el-icon>&nbsp;{{ t('dashboard.init.go') }}
       </el-button>
     </div>
 
-    <!-- 页头卡：世界名 + 状态 + 当前游戏时刻（第一眼要看的）+ 主操作
-         改前是「欢迎区 + 世界概况卡」两块：世界名在标题、副标题（世界观：xxx）、世界观单元格里各出现一次，
-         当前时刻与模拟状态又被拆到第二块的三格，视线来回跳。合并为一块，主操作固定在右上。 -->
+    <!-- Header card: world name, status, current game time and primary actions -->
     <div class="dash-head tech-card">
       <div class="dh-main">
         <div class="dh-title">
-          <span class="dh-name">{{ project?.name || '项目' }}</span>
-          <el-tag v-if="world?.genre" size="small" type="primary" effect="plain">{{ world.genre }}</el-tag>
+          <span class="dh-name">{{ project?.name || t('dashboard.head.projectFallback') }}</span>
+          <el-tag v-if="world?.genre" size="small" type="primary" effect="plain">{{ genreLabel(world.genre) }}</el-tag>
           <el-tag size="small" :type="statusType(project?.status)" effect="light">{{
             statusText(project?.status)
           }}</el-tag>
           <span class="dh-sim">
-            <!-- V2.0：状态指示唯一化——只保留一个状态胶囊（RuntimeStatusPill），
-                 实时决策是否激活降为 tooltip 说明；时间控制入口在沙盘页。 -->
+            <!-- One status pill; realtime decision state is explained in a tooltip. -->
             <RuntimeStatusPill
               :status="simStatus.status"
               :status-label="simStatus.label"
@@ -60,7 +59,7 @@
               :time-text="''"
             />
             <el-tooltip placement="top" :content="rtStatusHint">
-              <span class="wo-rt-note">{{ rtDecision.active ? '实时决策已激活' : '实时决策未激活' }}</span>
+              <span class="wo-rt-note">{{ rtDecision.active ? t('dashboard.head.rtActive') : t('dashboard.head.rtInactive') }}</span>
             </el-tooltip>
             <span class="wo-switch">
               <el-switch
@@ -69,60 +68,58 @@
                 :loading="rtBusy"
                 @change="toggleRtManual"
               />
-              <span class="wo-switch-label" title="常开：即使不打开世界地图页，世界也持续推进（手动优先于页面自动态）"
-                >手动常开</span
+              <span class="wo-switch-label" :title="t('dashboard.head.manualTitle')"
+                >{{ t('dashboard.head.manualLabel') }}</span
               >
             </span>
           </span>
         </div>
-        <!-- 实时时钟（本地插值 + SSE clock 校准，暂停冻结；完整世界历到分） -->
+        <!-- Live clock: local interpolation calibrated by SSE clock events -->
         <div class="dh-clock">
           <span class="dh-clock-value" :class="{ 'clock-live': !!clock }">{{ clock ? clockText : '—' }}</span>
-          <span v-if="clock" class="dh-clock-rate">速率 ×{{ clock.rate }} · 每真实小时推进的游戏小时</span>
+          <span v-if="clock" class="dh-clock-rate">{{ t('dashboard.head.rate', { rate: clock.rate }) }}</span>
         </div>
         <div class="dh-summary">
-          {{ world?.summary || project?.summary || '暂无世界观概要，点击「世界详情」补全设定' }}
+          {{ world?.summary || project?.summary || t('dashboard.head.summaryFallback') }}
         </div>
       </div>
       <div class="dh-ops">
-        <!-- 统一工具条：常驻动作预算 ≤2 + 其余进「⋯」，窄屏降为 1 个而不是折行 -->
+        <!-- Shared toolbar: at most two inline actions, the rest in overflow -->
         <Toolbar :max-inline="2" :narrow-max-inline="1" :actions="welcomeActions" @action="onWelcomeAction" />
       </div>
     </div>
 
-    <!-- 宏观社会卡片 -->
+    <!-- Macro society card -->
     <div class="world-ov-card tech-card">
       <div class="wo-cell">
-        <div class="wo-label">宏观社会</div>
-        <div class="wo-value">{{ macro?.templateId ? templateLabel(macro.templateId) : '未初始化' }}</div>
-        <!-- V2.0 §8.1：原先固定宽度下这句被截断成「AI 强度：标准 · 第 150…」且无 tooltip，
-             用户既看不到完整值也不知道口径。现补全 tooltip（口径写清）+ 不再截断。 -->
+        <div class="wo-label">{{ t('dashboard.macro.title') }}</div>
+        <div class="wo-value">{{ macro?.templateId ? templateLabel(macro.templateId) : t('dashboard.macro.uninitialized') }}</div>
         <div
           v-if="macro"
           class="wo-sub"
-          :title="`AI 强度：${aiIntensityLabel} —— 智能体使用 AI 的密度档位（与运行模式正交）；世界已运行至第 ${(macro.gameDay || 0) + 1} 日`"
+          :title="t('dashboard.macro.tooltip', { intensity: aiIntensityLabel, day: (macro.gameDay || 0) + 1 })"
         >
-          AI 强度：{{ aiIntensityLabel }} · 第 {{ (macro.gameDay || 0) + 1 }} 日
+          {{ t('dashboard.macro.intensity', { intensity: aiIntensityLabel, day: (macro.gameDay || 0) + 1 }) }}
         </div>
-        <div class="wo-sub" v-else>世界模拟推进后自动初始化（每日 00:05 宏观 tick）</div>
+        <div class="wo-sub" v-else>{{ t('dashboard.macro.initHint') }}</div>
       </div>
       <div class="wo-divider"></div>
       <div class="wo-cell">
-        <div class="wo-label">人口</div>
+        <div class="wo-label">{{ t('dashboard.macro.population') }}</div>
         <div class="wo-value">{{ macro?.population ?? '—' }}</div>
-        <div class="wo-sub">口（宏观人口池）</div>
+        <div class="wo-sub">{{ t('dashboard.macro.populationUnit') }}</div>
       </div>
       <div class="wo-divider"></div>
       <div class="wo-cell">
-        <div class="wo-label">粮价</div>
+        <div class="wo-label">{{ t('dashboard.macro.grainPrice') }}</div>
         <div class="wo-value">{{ macro?.grainPrice != null ? Math.round(macro.grainPrice) : '—' }}</div>
         <div class="wo-sub">
-          文/石 · 市集 {{ macro?.marketActivity != null ? Math.round(macro.marketActivity) : '—' }}
+          {{ t('dashboard.macro.grainSub', { activity: macro?.marketActivity != null ? Math.round(macro.marketActivity) : '—' }) }}
         </div>
       </div>
       <div class="wo-divider"></div>
       <div class="wo-cell">
-        <div class="wo-label">民怨</div>
+        <div class="wo-label">{{ t('dashboard.macro.grievance') }}</div>
         <div class="wo-value" style="display: flex; align-items: center; gap: 8px">
           <span>{{ macro?.grievance != null ? Math.round(macro.grievance) : '—' }}</span>
           <el-progress
@@ -134,93 +131,88 @@
             :color="grievanceColor(macro.grievance)"
           />
         </div>
-        <div class="wo-sub">生计→舆论→势力因果链</div>
+        <div class="wo-sub">{{ t('dashboard.macro.grievanceSub') }}</div>
       </div>
       <div class="wo-divider"></div>
       <div class="wo-cell">
-        <div class="wo-label">季节 · 收成</div>
+        <div class="wo-label">{{ t('dashboard.macro.season') }}</div>
         <div class="wo-value">
           {{ seasonName(macro?.season) }}{{ macro?.harvestFactor ? ' · ' + macro.harvestFactor.toFixed(2) : '' }}
         </div>
-        <!-- V2.0 §8.1：缺失值不能只给一个破折号，要说明「什么时候会有」 -->
-        <div class="wo-sub">{{ macro?.season ? '收成系数（季节×天气×累积）' : '世界运行满 1 天后生成' }}</div>
+        <div class="wo-sub">{{ macro?.season ? t('dashboard.macro.seasonSub') : t('dashboard.macro.seasonLater') }}</div>
       </div>
       <div class="wo-divider"></div>
-      <!-- 宏观详情入口 → 沙盘宏观面板（实时民怨/事件流） -->
+      <!-- Macro details entry into the sandbox macro panel -->
       <div class="wo-cell" style="cursor: pointer" @click="go('/sandbox')">
-        <div class="wo-label">宏观详情</div>
-        <div class="wo-value" style="font-size: 13px; color: var(--brand-primary)">沙盘宏观面板 →</div>
-        <div class="wo-sub">民怨 / 最近宏观事件</div>
+        <div class="wo-label">{{ t('dashboard.macro.detail') }}</div>
+        <div class="wo-value" style="font-size: var(--fs-body-sm); color: var(--brand-primary)">{{ t('dashboard.macro.detailLink') }}</div>
+        <div class="wo-sub">{{ t('dashboard.macro.detailSub') }}</div>
       </div>
     </div>
 
-    <!-- 统计行（四张指标卡）
-         V2.0：改用 MetricCard（**一卡一指标** + 单位 + 口径 tooltip + 可解释缺失）。
-         改造前每张卡并排两个同尺寸大数字（7/10、38/0、18/0、0/0），下方才是小字标签，
-         用户无法判断是分数、对比还是两项独立指标；现在主值只有一个（总量），
-         第二项数据降级为小字行（breakdown），缺失值给出原因而不是无解释的破折号。 -->
+    <!-- Four metric cards, one primary metric per card with unit, tooltip and missing reason -->
     <div class="stats-row">
       <MetricCard
-        label="角色"
+        :label="t('dashboard.stats.characters.label')"
         :value="charCount.special + charCount.common"
-        unit="位"
-        hint="特殊型拥有独立 11 维档案与记忆；普通型按群体调度"
+        :unit="t('dashboard.stats.characters.unit')"
+        :hint="t('dashboard.stats.characters.hint')"
         :missing="charCount.special + charCount.common === 0"
-        missing-reason="尚未创建角色"
+        :missing-reason="t('dashboard.stats.characters.missing')"
         :breakdown="[
-          { label: '特殊型', value: charCount.special },
-          { label: '普通型', value: charCount.common }
+          { label: t('dashboard.stats.characters.breakdownSpecial'), value: charCount.special },
+          { label: t('dashboard.stats.characters.breakdownCommon'), value: charCount.common }
         ]"
-        action-text="前往角色详情"
+        :action-text="t('dashboard.stats.characters.action')"
         @action="go('/characters')"
       />
       <MetricCard
-        label="知识库"
+        :label="t('dashboard.stats.knowledge.label')"
         :value="kb.docs"
-        unit="篇文档"
-        hint="世界设定、角色知识等文档；检索时按向量相似度召回"
+        :unit="t('dashboard.stats.knowledge.unit')"
+        :hint="t('dashboard.stats.knowledge.hint')"
         :missing="kb.docs === 0"
-        missing-reason="尚未导入知识文档"
+        :missing-reason="t('dashboard.stats.knowledge.missing')"
         :breakdown="[
-          { label: '向量块', value: kb.chunks },
-          { label: '已向量化', value: kb.vectorRate + '%' }
+          { label: t('dashboard.stats.knowledge.breakdownChunks'), value: kb.chunks },
+          { label: t('dashboard.stats.knowledge.breakdownVectorized'), value: kb.vectorRate + '%' }
         ]"
-        action-text="前往知识库"
+        :action-text="t('dashboard.stats.knowledge.action')"
         @action="go('/knowledge')"
       />
       <MetricCard
-        label="记忆（有效）"
+        :label="t('dashboard.stats.memory.label')"
         :value="memory.total"
-        unit="条"
+        :unit="t('dashboard.stats.memory.unit')"
         :hint="
           memory.partial
-            ? '只计有效长期记忆（不含软删与日计划 type=plan）；已超过一页，分项暂不显示'
-            : '只计有效长期记忆（不含软删与日计划 type=plan）；角色级=角色个人经历，项目级=世界编年史与大事记'
+            ? t('dashboard.stats.memory.hintPartial')
+            : t('dashboard.stats.memory.hint')
         "
         :missing="memory.total === 0"
-        missing-reason="世界运行后开始沉淀"
+        :missing-reason="t('dashboard.stats.memory.missing')"
         :breakdown="memoryBreakdown"
-        action-text="查看世界大事记"
+        :action-text="t('dashboard.stats.memory.action')"
         @action="go('/world-memory')"
       />
       <MetricCard
-        label="AI 用量"
+        :label="t('dashboard.stats.ai.label')"
         :value="fmtTokens(usage.tokens)"
-        unit="Tokens"
-        hint="本项目累计推理消耗（含决策/对话/记忆等全部场景）"
+        :unit="t('dashboard.stats.ai.unit')"
+        :hint="t('dashboard.stats.ai.hint')"
         :missing="!usage.count"
-        missing-reason="还没有调用过模型"
-        :breakdown="[{ label: '调用次数', value: usage.count }]"
-        action-text="前往 AI 用量"
+        :missing-reason="t('dashboard.stats.ai.missing')"
+        :breakdown="[{ label: t('dashboard.stats.ai.breakdownCalls'), value: usage.count }]"
+        :action-text="t('dashboard.stats.ai.action')"
         @action="go('/settings/usage')"
       />
     </div>
 
-    <!-- 最近动态区 -->
+    <!-- Recent activity -->
     <div class="recent-card tech-card">
-      <div class="recent-title">最近动态</div>
+      <div class="recent-title">{{ t('dashboard.recent.title') }}</div>
       <div v-if="recent.length === 0" class="recent-empty">
-        暂无动态——开始对话、触发行动或推进世界模拟后，这里会展示事件/行动/对话记录。
+        {{ t('dashboard.recent.empty') }}
       </div>
       <div v-else class="recent-list">
         <div v-for="(r, i) in recent" :key="i" class="recent-item" @click="jumpTo(r)">
@@ -235,15 +227,13 @@
 
 <script setup>
 /**
- * 项目仪表盘。
- * <p>职责：进入项目空间后的默认落地页，一屏总览——
- * 欢迎区（项目名/题材标签/快捷操作）+ 世界概况（世界观/当前游戏时刻/模拟状态）+
- * 统计行（角色/知识库/记忆/用量四卡，点击跳转）+ 最近动态（事件/行动/对话/记忆，点击定位）。</p>
- * <p>数据来源：projects、world-setting、world-clock、characters、knowledge-docs、memories、usage/stats、
- * actions/timeline、conversations 等现有接口。</p>
+ * Project dashboard: project header, world overview, macro society, four metric cards and recent
+ * activity assembled from the existing project, world, character, knowledge, memory, usage,
+ * action and conversation endpoints.
  */
 import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import { ElMessageBox } from 'element-plus'
 import PageShell from '@/shared/layout/PageShell.vue'
 import MetricCard from '@/shared/components/MetricCard.vue'
@@ -252,6 +242,7 @@ import Toolbar from '@/shared/components/Toolbar.vue'
 import { createSubscription } from '@/shared/sse/sseClient'
 import { gameSecondNow, engineSecondNow, formatWorldTimeMinute, calendarNameOf } from '@/shared/worldClock'
 import { toDisplayText } from '@/shared/narrative/displayText'
+import { genreLabel } from '@/shared/worldGenres'
 import {
   fetchProject,
   fetchWorldSetting,
@@ -272,6 +263,7 @@ import {
 
 const route = useRoute()
 const router = useRouter()
+const { t } = useI18n()
 const projectId = Number(route.params.id)
 
 const project = ref(null)
@@ -279,25 +271,25 @@ const world = ref(null)
 const clock = ref(null)
 
 /**
- * 世界模拟状态（V2.2 收敛「持续运行/模拟状态」重叠）：worldRunning=0 → 已停止；运行中且暂停 → 已暂停；否则推进中。
- * 与设置页「世界时钟」/ 世界地图顶栏同源（同一权威字段），消除「世界已关闭却显示推进中」的误导。
+ * Simulation state derived from the same fields as the world clock: worldRunning=0 is stopped,
+ * a paused running world is paused, otherwise it is advancing.
  */
 const simStatus = computed(() => {
   const c = clock.value || {}
-  if (c.worldRunning !== 1) return { status: 'stopped', label: '已停止' }
-  if (c.paused) return { status: 'paused', label: '已暂停' }
-  return { status: 'running', label: '推进中' }
+  if (c.worldRunning !== 1) return { status: 'stopped', label: t('dashboard.status.stopped') }
+  if (c.paused) return { status: 'paused', label: t('dashboard.status.paused') }
+  return { status: 'running', label: t('dashboard.status.running') }
 })
 
-// ：宏观社会状态（/macro/state 摘要 + AI 强度标签；60s 周期刷新）
+// Macro society summary and AI intensity, refreshed every 60 seconds
 const macro = ref(null)
 const aiIntensityLabel = ref('—')
 let macroTimer = null
 
-// ：世界初始化状态（必需要素是否齐备；未完成时页头给横幅入口）
+// World initialisation status, shown as a banner while incomplete
 const initStatus = ref(null)
 
-/** 读世界初始化状态（失败静默：横幅是增益信息，不该影响仪表盘其它区块） */
+/** Read initialisation status; failures stay silent. */
 async function loadInitStatus() {
   try {
     initStatus.value = await fetchWorldInitStatus(projectId)
@@ -306,54 +298,46 @@ async function loadInitStatus() {
   }
 }
 
-/** 季节显示名 */
+/** Season display name. */
 function seasonName(s) {
-  return { spring: '春季', summer: '夏季', autumn: '秋季', winter: '冬季' }[s] || '—'
+  return ['spring', 'summer', 'autumn', 'winter'].includes(s) ? t(`dashboard.macro.seasons.${s}`) : '—'
 }
-/** 模板显示名 */
-function templateLabel(t) {
-  return (
-    {
-      xianxia: '仙侠·农耕',
-      ancient: '古代·农耕',
-      wuxia: '高武·农耕',
-      modern: '现代·工业',
-      future: '未来·信息'
-    }[t] ||
-    t ||
-    '—'
-  )
+/** Template display name. */
+function templateLabel(key) {
+  return ['xianxia', 'ancient', 'wuxia', 'modern', 'future'].includes(key)
+    ? t(`dashboard.macro.templates.${key}`)
+    : key || '—'
 }
-/** 民怨进度条颜色（<50 绿 / <80 橙 / ≥80 红） */
+/** Grievance bar colour: below 50 green, below 80 orange, otherwise red. */
 function grievanceColor(g) {
   return g >= 80 ? '#e74c3c' : g >= 50 ? '#e6a23c' : '#52c41a'
 }
 
-/** 加载宏观状态摘要 + AI 强度（404=未初始化静默） */
+/** Load the macro summary and AI intensity; 404 means not initialised. */
 async function loadMacro() {
   try {
     macro.value = await fetchMacroState(projectId)
   } catch (_) {
-    /* 未初始化/接口异常静默 */
+    /* Not initialised or failed: stay silent. */
   }
   try {
     const c = await fetchWorldEngineConfig(projectId)
-    aiIntensityLabel.value = c.aiIntensityLabel || '标准'
+    aiIntensityLabel.value = c.aiIntensityLabel || t('dashboard.macro.defaultIntensity')
   } catch (_) {
-    /* 引擎行懒创建，保持默认 */
+    /* The engine row is created lazily; keep the default. */
   }
 }
 
-// ：实时决策激活状态（默认关；active=手动常开 ∪ 沙盘页打开 ∪ 演化会话进行）
+// Realtime decision state: active when manually enabled, the sandbox is open or evolution runs
 const rtDecision = reactive({ active: false, manualEnabled: false, sandboxActive: false, evolutionActive: false })
 const rtBusy = ref(false)
 
-// ：实时时钟（本地插值 + SSE clock 校准；暂停冻结）
+// Live clock interpolated locally and calibrated by SSE clock events
 const liveGameSecond = ref(0)
 let clockTick = null
 let clockSub = null
 
-/** 实时时钟文案（完整世界历到分；历法名取 VO calendarName 或从 gameTimeText 解析） */
+/** Full world calendar text down to the minute. */
 const clockText = computed(() => {
   if (!clock.value) return '—'
   return formatWorldTimeMinute(
@@ -362,54 +346,51 @@ const clockText = computed(() => {
   )
 })
 
-// 统计
+// Statistics
 const charCount = reactive({ special: 0, common: 0 })
 const kb = reactive({ docs: 0, chunks: 0, vectorRate: 0 })
 const memory = reactive({ character: 0, project: 0, total: 0, partial: false })
-/** 记忆卡的分项：一次没取全（total > 当前页）时不给分项，避免把 100 条当成全部 */
+/** Breakdown is hidden when the first page does not hold every memory. */
 const memoryBreakdown = computed(() => {
   if (memory.partial || memory.total === 0) return []
   return [
-    { label: '角色级', value: memory.character },
-    { label: '项目级', value: memory.project }
+    { label: t('dashboard.stats.memory.breakdownCharacter'), value: memory.character },
+    { label: t('dashboard.stats.memory.breakdownProject'), value: memory.project }
   ]
 })
 const usage = reactive({ tokens: 0, count: 0 })
 
-// 最近动态
+// Recent activity
 const recent = ref([])
 
-/** 项目状态文案/类型 */
+/** Project status label and tag type. */
 function statusText(s) {
-  return s === 1 ? '已生成角色卡' : s === 2 ? '进行中' : '草稿'
+  return s === 1
+    ? t('dashboard.status.generated')
+    : s === 2
+      ? t('dashboard.status.ongoing')
+      : t('dashboard.status.draft')
 }
 function statusType(s) {
   return s === 1 ? 'success' : s === 2 ? 'primary' : 'info'
 }
 
-/** 快捷跳转（相对 /world/:id） */
+/** Jump relative to /world/:id. */
 function go(sub) {
   router.push(`/world/${projectId}${sub}`)
 }
 
 /**
- * 世界初始化/重新初始化入口。
- * 点击弹提醒确认，确认后进入独立全屏世界初始化页（/world/:id/init）。
- *
- * <p>语义：初始化页把 11 个步骤合并成 5 个阶段，一键串行执行、可暂停可续跑；
- * 已生成的内容会自动跳过，想全部重来再打开「全量重建」。</p>
+ * Entry to the full-screen world initialisation page after a confirmation. The page merges
+ * eleven steps into five stages that run in sequence, can pause and skip completed content.
  */
 function openWorldInit() {
   ElMessageBox.confirm(
-    `即将进入「世界初始化」页面。\n` +
-      `初始化按顺序完成 5 个阶段：① 世界地基（世界观定稿 + 地点）② 核心角色（角色阵容 + 档案）` +
-      `③ 世界居民（普通居民 + 关系网）④ 世界落成（家族/地图/世界时间）⑤ 世界补全（宏观模板 + 知识库）。\n\n` +
-      `必需内容：地基、角色、居民、世界时间；可选内容：家族与基因、世界地图、宏观模板、知识向量化（未完成只算降级）。\n` +
-      `进页只读状态、不会自动调用 AI；点「开始初始化」一次跑完，中途可暂停，之后回来继续。是否继续？`,
-    '世界初始化',
+    t('dashboard.initConfirm.body'),
+    t('dashboard.initConfirm.title'),
     {
-      confirmButtonText: '进入初始化',
-      cancelButtonText: '取消',
+      confirmButtonText: t('dashboard.initConfirm.confirm'),
+      cancelButtonText: t('dashboard.initConfirm.cancel'),
       type: 'info'
     }
   )
@@ -417,11 +398,11 @@ function openWorldInit() {
       router.push(`/world/${projectId}/init`)
     })
     .catch(() => {
-      /* 用户取消 */
+      /* Cancelled by the user */
     })
 }
 
-/** Token 格式化（千分位/万） */
+/** Compact token formatting. */
 function fmtTokens(t) {
   const n = Number(t) || 0
   if (n >= 10000) return (n / 10000).toFixed(1) + 'w'
@@ -429,60 +410,66 @@ function fmtTokens(t) {
   return String(n)
 }
 
-/** 时间格式化 */
+/** Time display. */
 function fmtTime(t) {
   if (!t) return ''
   return String(t).slice(5, 16).replace('T', ' ')
 }
 
-/** 动态类型标签 */
-function recentTypeLabel(t) {
-  return { event: '世界事件', action: '角色行动', dialog: '对话', memory: '记忆' }[t] || t
+/** Recent activity type label. */
+function recentTypeLabel(type) {
+  return ['event', 'action', 'dialog', 'memory'].includes(type)
+    ? t(`dashboard.recent.types.${type}`)
+    : type
 }
-function recentTagType(t) {
-  return { event: 'warning', action: 'primary', dialog: 'success', memory: 'info' }[t] || 'info'
+function recentTagType(type) {
+  return { event: 'warning', action: 'primary', dialog: 'success', memory: 'info' }[type] || 'info'
 }
 
-/** 记忆类型显示名 */
+/** Memory kind label. */
 function memKindLabel(m) {
-  if (m.type === 'semantic') return m.subtype === 'summary' ? '摘要' : '事实'
-  if (m.type === 'episodic') return '经历'
-  if (m.type === 'reflection') return '反思'
-  if (m.type === 'plan') return '计划'
-  return '记忆'
+  if (m.type === 'semantic') {
+    return m.subtype === 'summary'
+      ? t('dashboard.recent.memoryKinds.summary')
+      : t('dashboard.recent.memoryKinds.fact')
+  }
+  if (m.type === 'episodic') return t('dashboard.recent.memoryKinds.episodic')
+  if (m.type === 'reflection') return t('dashboard.recent.memoryKinds.reflection')
+  if (m.type === 'plan') return t('dashboard.recent.memoryKinds.plan')
+  return t('dashboard.recent.memoryKinds.memory')
 }
 
-/** 最近动态跳转（事件/行动 → 时间线；对话 → 对话页；记忆 → 世界详情/知识库） */
+/** Recent activity destination: timeline, dialogue or world detail. */
 function jumpTo(r) {
   if (r.type === 'dialog') go('/chat')
   else if (r.type === 'memory') go('/world')
   else go('/timeline')
 }
 
-/** 加载项目/世界观/时钟 */
+/** Load the project, worldview and clock. */
 async function loadBase() {
   try {
     project.value = await fetchProject(projectId)
   } catch (_) {
-    /* 忽略 */
+    /* Ignore */
   }
   try {
     world.value = await fetchWorldSetting(projectId)
   } catch (_) {
-    /* 忽略 */
+    /* Ignore */
   }
   try {
     applyClockPayload(await fetchWorldClock(projectId))
   } catch (_) {
-    /* 忽略 */
+    /* Ignore */
   }
 }
 
-// ====================：实时时钟（插值 + SSE 校准） ====================
+// Live clock: interpolation and SSE calibration
 
 /**
- * 合并 clock 载荷并校准插值锚点：world-clock VO（含 calendarName/gameSecond/refRealTime/rate/paused）
- * 或沙盘 SSE clock 事件（gameDay/gameSecond/refRealTime/rate/paused/gameTimeText，无独立 calendarName）。
+ * Merge a clock payload and recalibrate the interpolation anchor. Accepts either a world-clock
+ * VO or a sandbox clock event without a standalone calendar name.
  */
 function applyClockPayload(data) {
   if (!data) return
@@ -494,8 +481,8 @@ function applyClockPayload(data) {
 }
 
 /**
- * 基于锚点本地插值当前游戏秒（起：载荷含引擎位置 engineGameSecond → 显示引擎实际推进位置
- * [世界的实际时间，AI 慢/引擎停顿不虚快]；载荷缺引擎字段 → 回退 流动时钟换算插值）
+ * Interpolate the current game second. With engine fields it shows the engine's real position;
+ * without them it falls back to the flowing clock.
  */
 function calcLiveGameSecond() {
   const c = clock.value
@@ -506,7 +493,7 @@ function calcLiveGameSecond() {
   return gameSecondNow(c.gameSecond, c.refRealTime, c.rate, c.paused)
 }
 
-/** 启动本地时钟插值 tick（每 1 真实秒重算一次，驱动时钟连续跳动） */
+/** Start the local clock tick and refresh it once per real second. */
 function startClockTick() {
   stopClockTick()
   clockTick = setInterval(() => {
@@ -515,7 +502,7 @@ function startClockTick() {
   liveGameSecond.value = calcLiveGameSecond()
 }
 
-/** 停止本地时钟插值 tick（组件卸载时清理） */
+/** Stop the local clock tick. */
 function stopClockTick() {
   if (clockTick) {
     clearInterval(clockTick)
@@ -524,8 +511,8 @@ function stopClockTick() {
 }
 
 /**
- * 订阅沙盘实时流的 clock 事件校准锚点（：与沙盘页同协议——「收到 clock 事件 → 记锚点 → 本地插值」；
- * 仅消费 clock / sandbox:init 的 clock 段，其余事件忽略；断线/失败静默，一次性锚点仍可本地插值）。
+ * Calibrate the anchor from sandbox clock events using the same protocol as the map page. Only
+ * clock and sandbox:init clock values are consumed; failures leave the one-shot anchor working.
  */
 function connectClockStream() {
   try {
@@ -540,25 +527,25 @@ function connectClockStream() {
         } else if (name === 'clock') applyClockPayload(data)
       },
       onError: () => {
-        /* 静默：world-clock 锚点 + 本地插值仍可用 */
+        /* The world-clock anchor and local interpolation still work. */
       },
       onGiveUp: () => {
-        /* 静默 */
+        /* Silence */
       }
     })
   } catch (_) {
-    /* 连接失败静默 */
+    /* Connection failures stay silent */
   }
 }
 
-/** 加载统计 */
+/** Load the metric card values. */
 async function loadStats() {
   try {
     const chars = await fetchCharacters(projectId)
     charCount.special = chars.filter((c) => c.type !== 'common').length
     charCount.common = chars.filter((c) => c.type === 'common').length
   } catch (_) {
-    /* 忽略 */
+    /* Ignore */
   }
   try {
     const docs = await fetchKnowledgeDocs(projectId)
@@ -567,7 +554,7 @@ async function loadStats() {
     const vec = docs.filter((d) => d.vectorized)
     kb.vectorRate = docs.length ? Math.round((vec.length / docs.length) * 100) : 0
   } catch (_) {
-    /* 忽略 */
+    /* Ignore */
   }
   try {
     const page = await fetchMemories(projectId, { page: 1, size: 200 })
@@ -579,18 +566,18 @@ async function loadStats() {
       memory.character = list.length - memory.project
     }
   } catch (_) {
-    /* 忽略 */
+    /* Ignore */
   }
   try {
     const s = await fetchUsageStats({ projectId })
     usage.tokens = (s?.summary?.tokenIn || 0) + (s?.summary?.tokenOut || 0)
     usage.count = s?.summary?.count || 0
   } catch (_) {
-    /* 忽略 */
+    /* Ignore */
   }
 }
 
-/** 加载最近动态（行动时间线 + 会话 + 记忆，合并按时间倒序取前 12） */
+/** Merge the action timeline, conversations and memory into the latest dozen items. */
 async function loadRecent() {
   const items = []
   try {
@@ -603,7 +590,7 @@ async function loadRecent() {
       })
     })
   } catch (_) {
-    /* 忽略 */
+    /* Ignore */
   }
   try {
     const convs = await fetchConversations(projectId)
@@ -611,19 +598,25 @@ async function loadRecent() {
       items.push({
         type: 'dialog',
         time: c.updatedAt,
-        text: `会话：${c.title || (c.mode === 'group' ? '群聊' : '单聊')}`
+        text: t('dashboard.recent.conversation', {
+          title: c.title || (c.mode === 'group' ? t('dashboard.recent.groupChat') : t('dashboard.recent.singleChat'))
+        })
       })
     })
   } catch (_) {
-    /* 忽略 */
+    /* Ignore */
   }
   try {
     const page = await fetchMemories(projectId, { page: 1, size: 10 })
     ;(page.list || []).forEach((m) => {
-      items.push({ type: 'memory', time: m.createdAt, text: `记忆（${memKindLabel(m)}）：${m.content}`.slice(0, 80) })
+      items.push({
+        type: 'memory',
+        time: m.createdAt,
+        text: t('dashboard.recent.memory', { kind: memKindLabel(m), content: m.content }).slice(0, 80)
+      })
     })
   } catch (_) {
-    /* 忽略 */
+    /* Ignore */
   }
   const seen = new Set()
   recent.value = items
@@ -646,7 +639,7 @@ onMounted(() => {
   loadRtState()
   loadMacro()
   loadInitStatus()
-  macroTimer = setInterval(loadMacro, 60000) // ：宏观指标 60s 周期刷新（世界持续推进时保持新鲜）
+  macroTimer = setInterval(loadMacro, 60000) // Refresh macro metrics every minute.
 })
 onBeforeUnmount(() => {
   stopClockTick()
@@ -660,9 +653,9 @@ onBeforeUnmount(() => {
   }
 })
 
-// ====================：实时决策激活（默认关；仅展示与手动常开，不驱动页面打开） ====================
+// Realtime decision state: display and manual override only; page presence drives the rest
 
-/** 主动拉取激活状态（仪表盘仅展示 + 手动常开；沙盘/演化页才驱动页面自动开/关） */
+/** Fetch the activation state; this page only displays it and toggles the manual override. */
 async function loadRtState() {
   try {
     const st = await fetchRealtimeDecision(projectId)
@@ -673,11 +666,11 @@ async function loadRtState() {
       rtDecision.evolutionActive = !!st.evolutionActive
     }
   } catch (_) {
-    /* 静默 */
+    /* Silence */
   }
 }
 
-/** 手动常开开关（手动优先于页面自动态：常开=不开页面世界也持续推进） */
+/** Manual override: the world keeps advancing even without opening the map page. */
 async function toggleRtManual(enabled) {
   rtBusy.value = true
   try {
@@ -687,43 +680,55 @@ async function toggleRtManual(enabled) {
       rtDecision.manualEnabled = !!st.manualEnabled
     }
   } catch (_) {
-    /* 静默 */
+    /* Silence */
   } finally {
     rtBusy.value = false
   }
 }
 
-/**
- * 实时决策状态的完整口径说明（V2.0）。
- *
- * <p>改造前这里直接铺了一整句「世界静止（启动全静止，进入沙盘才运行）」当作标签，
- * 既挤占宽度又与旁边的「已暂停/推进中」语义重叠。现在标签只留「实时决策已激活/未激活」，
- * 完整口径进 tooltip。</p>
- */
+/** Full explanation of realtime decision activation for the tooltip. */
 const rtStatusHint = computed(() => {
   const parts = []
-  if (rtDecision.manualEnabled) parts.push('手动常开')
-  if (rtDecision.sandboxActive) parts.push('世界地图页已打开')
-  if (rtDecision.evolutionActive) parts.push('演化会话进行中')
-  const why = parts.length ? `当前来源：${parts.join(' + ')}` : '当前没有来源（世界时间可在世界地图页手动推进）'
-  return `实时决策：让角色按自己的日程自动行动。${why}`
+  if (rtDecision.manualEnabled) parts.push(t('dashboard.realtime.manual'))
+  if (rtDecision.sandboxActive) parts.push(t('dashboard.realtime.sandbox'))
+  if (rtDecision.evolutionActive) parts.push(t('dashboard.realtime.evolution'))
+  const why = parts.length
+    ? t('dashboard.realtime.source', { sources: parts.join(' + ') })
+    : t('dashboard.realtime.noSource')
+  return t('dashboard.realtime.hint', { why })
 })
 
-/** 欢迎区动作（V2.0：交给统一工具条做优先级与收纳，不再平铺 4 个同权重按钮） */
+/** Header actions handed to the shared toolbar for priority and overflow. */
 const welcomeActions = computed(() => [
-  { key: 'chat', label: '进入对话', icon: 'ChatDotRound', kind: 'primary', title: '与角色单聊 / 群聊（世界继续推进）' },
-  { key: 'sandbox', label: '世界地图', icon: 'MapLocation', title: '看世界正在发生什么，并控制世界时钟' },
-  { key: 'characters', label: '新增角色', icon: 'Plus', title: '创建特殊 NPC 并生成 11 维档案' },
+  {
+    key: 'chat',
+    label: t('dashboard.realtime.actions.chat'),
+    icon: 'ChatDotRound',
+    kind: 'primary',
+    title: t('dashboard.realtime.actions.chatTitle')
+  },
+  {
+    key: 'sandbox',
+    label: t('dashboard.realtime.actions.sandbox'),
+    icon: 'MapLocation',
+    title: t('dashboard.realtime.actions.sandboxTitle')
+  },
+  {
+    key: 'characters',
+    label: t('dashboard.realtime.actions.characters'),
+    icon: 'Plus',
+    title: t('dashboard.realtime.actions.charactersTitle')
+  },
   {
     key: 'init',
-    label: '世界初始化',
+    label: t('dashboard.realtime.actions.init'),
     icon: 'Setting',
     kind: 'danger',
-    title: '重新生成世界设定与角色阵容（需二次确认）'
+    title: t('dashboard.realtime.actions.initTitle')
   }
 ])
 
-/** 欢迎区动作分发 */
+/** Dispatch header actions. */
 function onWelcomeAction(key) {
   if (key === 'chat') {
     go('/chat')
@@ -745,10 +750,8 @@ function onWelcomeAction(key) {
 </script>
 
 <style scoped>
-/* V2.0：本页不再自写限宽（原 max-width:1100px 造成与其它页的内容列错位）——
-   限宽与居中交给 PageShell width="wide"，这里只保留页面纵向节奏的兜底。
-   2026-11-27：改成整页填满（fill）：卡片顺序 页头 → 宏观 → 指标 → 最近动态，
-   最近动态吃剩余高度，页面本身不滚动、也不留空白到底部画布。 */
+/* PageShell supplies width and centring. The page fills the available height: header, macro
+   overview, metrics and recent activity, with the last card taking the remaining space. */
 .dashboard-view {
   display: flex;
   flex-direction: column;
@@ -757,7 +760,7 @@ function onWelcomeAction(key) {
   min-height: 0;
 }
 
-/* 初始化未完成横幅 */
+/* Incomplete initialisation banner */
 .dash-init-banner {
   display: flex;
   align-items: center;
@@ -776,12 +779,12 @@ function onWelcomeAction(key) {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 0.9rem;
+  font-size: var(--fs-subtitle);
   font-weight: 700;
   color: var(--text-primary);
 }
 .dib-desc {
-  font-size: 0.78rem;
+  font-size: var(--fs-body-sm);
   color: var(--text-secondary);
   line-height: 1.6;
 }
@@ -792,7 +795,7 @@ function onWelcomeAction(key) {
   }
 }
 
-/* 页头卡（世界名 + 状态 + 当前时刻 + 主操作） */
+/* Header card: world name, status, current time and primary actions */
 .dash-head {
   display: flex;
   align-items: flex-start;
@@ -813,8 +816,7 @@ function onWelcomeAction(key) {
   gap: 8px;
   flex-wrap: wrap;
 }
-/* 标题行的胶囊一律不许被压扁：flex 子项默认 flex-shrink:1，长世界名会把「草稿」挤到
-   半截字（实测「草稿」右半边被裁掉），这里统一 nowrap + 不收缩。 */
+/* Pills in the title row never shrink so long world names cannot clip their labels. */
 .dh-title > * {
   flex: none;
 }
@@ -822,7 +824,7 @@ function onWelcomeAction(key) {
   white-space: nowrap;
 }
 .dh-name {
-  font-size: 1.35rem;
+  font-size: var(--fs-headline);
   font-weight: 700;
   color: var(--text-primary);
 }
@@ -840,18 +842,18 @@ function onWelcomeAction(key) {
   flex-wrap: wrap;
 }
 .dh-clock-value {
-  font-size: 1.15rem;
+  font-size: var(--fs-title);
   font-weight: 600;
   color: var(--text-primary);
   font-variant-numeric: tabular-nums;
 }
 .dh-clock-rate {
-  font-size: 0.75rem;
+  font-size: var(--fs-body-sm);
   color: var(--text-secondary);
 }
-/* 概要最多两行：长概要不再把卡片顶成一堵墙，也不必截成 40 字半句话 */
+/* Clamp the summary to two lines so long summaries do not stretch the card. */
 .dh-summary {
-  font-size: 0.85rem;
+  font-size: var(--fs-body);
   color: var(--text-secondary);
   line-height: 1.6;
   display: -webkit-box;
@@ -871,7 +873,7 @@ function onWelcomeAction(key) {
   }
 }
 
-/* 世界概况（宏观社会一行六格） */
+/* World overview: six macro cells in one row */
 .world-ov-card {
   padding: 16px 24px;
   display: flex;
@@ -890,19 +892,18 @@ function onWelcomeAction(key) {
   flex-shrink: 0;
 }
 .wo-label {
-  font-size: 0.75rem;
+  font-size: var(--fs-body-sm);
   color: var(--text-secondary);
   margin-bottom: 6px;
 }
 .wo-value {
-  font-size: 1.05rem;
+  font-size: var(--fs-subtitle);
   font-weight: 700;
   color: var(--text-primary);
 }
-/* 口径说明允许折行：改前 nowrap + ellipsis，「生计→舆论→势力因果链」「收成系数（季节×天气×累积）」
-   都被截成半句（实测「生汁→舆论→势力因…」）。折行比截断更省读者一次悬停。 */
+/* Notes wrap instead of being truncated so the explanation stays readable. */
 .wo-sub {
-  font-size: 0.78rem;
+  font-size: var(--fs-body-sm);
   color: var(--text-secondary);
   margin-top: 4px;
   line-height: 1.5;
@@ -910,25 +911,24 @@ function onWelcomeAction(key) {
   overflow-wrap: anywhere;
 }
 
-/* 统计行 */
+/* Metrics row */
 .stats-row {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
   gap: 16px;
 }
-/* 旧 .stat-card/.stat-nums/.stat-num/.stat-link 样式在 V2.0 已被 MetricCard 组件取代
-   （删掉以免成为第二套"指标卡"实现；保留 .stat-num 的单数字观感由组件内部承担）。 */
+/* Legacy stat card classes were replaced by MetricCard; keep only the shared overrides. */
 .stat-card {
   padding: 16px 20px;
   cursor: pointer;
-  transition: all 0.2s;
+  transition: all var(--duration-control) var(--ease-standard);
 }
 .stat-card:hover {
   border-color: var(--brand-primary);
   box-shadow: var(--card-shadow-hover);
 }
 .stat-title {
-  font-size: 0.85rem;
+  font-size: var(--fs-body);
   font-weight: 600;
   color: var(--text-secondary);
   margin-bottom: 10px;
@@ -942,22 +942,22 @@ function onWelcomeAction(key) {
   flex-direction: column;
 }
 .stat-num .num {
-  font-size: 1.6rem;
+  font-size: var(--fs-headline);
   font-weight: 700;
   color: var(--brand-primary);
   line-height: 1.2;
 }
 .stat-num .lbl {
-  font-size: 0.75rem;
+  font-size: var(--fs-body-sm);
   color: var(--text-secondary);
 }
 .stat-link {
-  font-size: 0.75rem;
+  font-size: var(--fs-body-sm);
   color: var(--brand-primary);
   margin-top: 10px;
 }
 
-/* V2.0：世界模拟状态单元格——状态胶囊 + 一句补充说明 + 操作行（标签一律 nowrap，杜绝竖排） */
+/* Simulation status cell: status pill, explanation and actions; labels never wrap vertically. */
 .wo-value {
   display: flex;
   align-items: center;
@@ -965,7 +965,7 @@ function onWelcomeAction(key) {
   flex-wrap: wrap;
 }
 .wo-rt-note {
-  font-size: 0.72rem;
+  font-size: var(--fs-meta);
   color: var(--text-tertiary);
   cursor: help;
   white-space: nowrap;
@@ -981,7 +981,7 @@ function onWelcomeAction(key) {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 0.75rem;
+  font-size: var(--fs-body-sm);
   color: var(--text-secondary);
 }
 .wo-switch-label {
@@ -989,8 +989,7 @@ function onWelcomeAction(key) {
   cursor: help;
 }
 
-/* 最近动态：吃掉页面剩余高度、列表内部滚动，卡片底边与内容区底边齐平
-   （改前列表只有一行字，卡片到 810px 就结束，下面整片露出背景画布） */
+/* Recent activity fills the remaining height and scrolls inside the card. */
 .recent-card {
   padding: 16px 20px;
   flex: 1 1 auto;
@@ -1010,7 +1009,7 @@ function onWelcomeAction(key) {
   align-items: center;
   justify-content: center;
   color: var(--text-secondary);
-  font-size: 0.85rem;
+  font-size: var(--fs-body);
   text-align: center;
   padding: 20px 0;
 }
@@ -1026,9 +1025,9 @@ function onWelcomeAction(key) {
   align-items: center;
   gap: 12px;
   padding: 10px 8px;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   cursor: pointer;
-  transition: background 0.15s;
+  transition: background var(--duration-hover) var(--ease-standard);
   border-bottom: 1px solid var(--border-light);
 }
 .recent-item:last-child {
@@ -1038,17 +1037,50 @@ function onWelcomeAction(key) {
   background: var(--bg-light);
 }
 .recent-time {
-  font-size: 0.75rem;
+  font-size: var(--fs-body-sm);
   color: var(--text-placeholder);
   width: 110px;
   flex-shrink: 0;
 }
 .recent-text {
   flex: 1;
-  font-size: 0.86rem;
+  font-size: var(--fs-body);
   color: var(--text-regular);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* Phone portrait: the header title row opts every child out of shrinking, so the simulation pill
+   plus the realtime note and switch kept their full 444px and pushed the whole card past the
+   screen edge. They get their own wrapped row instead, and the six-cell macro card becomes two
+   rows of three with the dividers dropped. */
+html[data-viewport='phone'] .dh-title > * {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+html[data-viewport='phone'] .dh-sim {
+  flex: 1 1 100%;
+  margin-left: 0;
+  gap: 8px;
+}
+html[data-viewport='phone'] .dh-clock-value {
+  font-size: var(--fs-subtitle);
+}
+html[data-viewport='phone'] .dash-head {
+  padding: 14px;
+  gap: 14px;
+}
+html[data-viewport='phone'] .world-ov-card {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 14px;
+  padding: 14px;
+}
+html[data-viewport='phone'] .wo-cell {
+  min-width: 0;
+}
+html[data-viewport='phone'] .wo-divider {
+  display: none;
 }
 </style>

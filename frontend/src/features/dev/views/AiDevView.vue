@@ -12,10 +12,7 @@
   SPDX-License-Identifier: Apache-2.0
 -->
 <template>
-  <PageHeader
-    title="AI 调用与 Prompt"
-    desc="AI 调用记录、用量成本、Prompt 模板与场景路由。"
-  >
+  <PageHeader title="AI 调用与 Prompt" desc="AI 调用记录、用量成本、Prompt 模板与场景路由。">
     <template #actions>
       <el-tag v-if="page.lastAt" size="small" effect="plain">数据于 {{ page.lastAt }}</el-tag>
     </template>
@@ -35,7 +32,14 @@
         flush
       >
         <template #actions>
-          <el-select v-model="status" size="small" clearable placeholder="全部状态" style="width: 120px" @change="reloadCalls">
+          <el-select
+            v-model="status"
+            size="small"
+            clearable
+            placeholder="全部状态"
+            style="width: 120px"
+            @change="reloadCalls"
+          >
             <el-option label="成功" value="success" />
             <el-option label="失败" value="failed" />
             <el-option label="降级" value="degraded" />
@@ -45,7 +49,14 @@
             <el-option label="按耗时" value="duration" />
             <el-option label="按 Token" value="tokens" />
           </el-select>
-          <el-input v-model="keyword" size="small" placeholder="搜索关键词" clearable style="width: 180px" @keyup.enter="reloadCalls" />
+          <el-input
+            v-model="keyword"
+            size="small"
+            placeholder="搜索关键词"
+            clearable
+            style="width: 180px"
+            @keyup.enter="reloadCalls"
+          />
           <el-checkbox v-model="failedFirst" size="small" @change="reloadCalls">失败优先</el-checkbox>
           <el-button size="small" @click="reloadCalls">刷新</el-button>
         </template>
@@ -66,7 +77,9 @@
             <template #default="{ row }">{{ row.characterName || '—' }}</template>
           </el-table-column>
           <el-table-column label="模型" width="170" show-overflow-tooltip>
-            <template #default="{ row }"><span class="dev-mono">{{ row.model || '—' }}</span></template>
+            <template #default="{ row }"
+              ><span class="dev-mono">{{ row.model || '—' }}</span></template
+            >
           </el-table-column>
           <el-table-column label="状态" width="90">
             <template #default="{ row }">
@@ -74,10 +87,14 @@
             </template>
           </el-table-column>
           <el-table-column label="Token 入/出" width="120">
-            <template #default="{ row }"><span class="dev-mono">{{ row.tokenIn ?? '—' }}/{{ row.tokenOut ?? '—' }}</span></template>
+            <template #default="{ row }"
+              ><span class="dev-mono">{{ row.tokenIn ?? '—' }}/{{ row.tokenOut ?? '—' }}</span></template
+            >
           </el-table-column>
           <el-table-column label="缓存 命中/未命中" width="140">
-            <template #default="{ row }"><span class="dev-mono">{{ row.cacheHit ?? 0 }}/{{ row.cacheMiss ?? 0 }}</span></template>
+            <template #default="{ row }"
+              ><span class="dev-mono">{{ row.cacheHit ?? 0 }}/{{ row.cacheMiss ?? 0 }}</span></template
+            >
           </el-table-column>
           <el-table-column label="耗时" width="90">
             <template #default="{ row }">{{ row.durationMs != null ? `${row.durationMs} ms` : '—' }}</template>
@@ -100,7 +117,11 @@
         </div>
       </DevCard>
 
-      <DevCard v-if="callDetail" :title="`调用 #${callDetail.id} 详情`" :desc="`${callDetail.sceneName || callDetail.scene || ''} · ${callDetail.model || ''} · ${callDetail.status || ''}`">
+      <DevCard
+        v-if="callDetail"
+        :title="`调用 #${callDetail.id} 详情`"
+        :desc="`${callDetail.sceneName || callDetail.scene || ''} · ${callDetail.model || ''} · ${callDetail.status || ''}`"
+      >
         <template #actions>
           <el-button size="small" @click="callDetail = null">关闭</el-button>
         </template>
@@ -185,8 +206,15 @@ import DevCard from '../components/DevCard.vue'
 import DevAuto from '../components/DevAuto.vue'
 import DevJson from '../components/DevJson.vue'
 import {
-  fetchAiCalls, fetchAiCallDetail, fetchUsageStats, fetchPromptSpecs, fetchPromptStats,
-  fetchPromptAlerts, fetchGuardRails, fetchSceneRouting, fetchDebugConfig
+  fetchDebugAiCalls,
+  fetchAiCallDetail,
+  fetchDebugUsageStats,
+  fetchPromptSpecs,
+  fetchPromptStats,
+  fetchPromptAlerts,
+  fetchGuardRails,
+  fetchSceneRouting,
+  fetchDebugConfig
 } from '@/shared/api/dev'
 import { useDevPage, formatTime } from '../useDevPage'
 
@@ -204,11 +232,18 @@ const usage = ref(null)
 const { state: page, load } = useDevPage(async ({ worldId }) => {
   const safe = (p) => p.catch(() => null)
   const [calls, usageStats, specs, stats, alerts, rails, routing, config] = await Promise.all([
-    safe(fetchAiCalls({
-      projectId: worldId, status: status.value || undefined, keyword: keyword.value || undefined,
-      sort: sort.value, failedFirst: failedFirst.value, page: pageNo.value, size: pageSize.value
-    })),
-    safe(fetchUsageStats(usageDays.value)),
+    safe(
+      fetchDebugAiCalls({
+        projectId: worldId,
+        status: status.value || undefined,
+        keyword: keyword.value || undefined,
+        sort: sort.value,
+        failedFirst: failedFirst.value,
+        page: pageNo.value,
+        size: pageSize.value
+      })
+    ),
+    safe(fetchDebugUsageStats(usageDays.value)),
     safe(fetchPromptSpecs()),
     safe(fetchPromptStats()),
     safe(fetchPromptAlerts()),
@@ -232,7 +267,12 @@ const sceneRouting = computed(() => page.data?.routing)
 const debugConfig = computed(() => page.data?.config)
 
 // 用语聚合随窗口变化单独拉（首屏值同时回填）
-watch(() => page.data?.usageStats, (v) => { if (v) usage.value = v })
+watch(
+  () => page.data?.usageStats,
+  (v) => {
+    if (v) usage.value = v
+  }
+)
 
 /** 状态 → 标签色 */
 function statusType(s) {
@@ -265,7 +305,7 @@ async function openCall(row) {
 /** 重新拉用量 */
 async function reloadUsage() {
   try {
-    usage.value = await fetchUsageStats(usageDays.value)
+    usage.value = await fetchDebugUsageStats(usageDays.value)
   } catch (e) {
     usage.value = { error: e?.message || '读取失败' }
   }
@@ -273,6 +313,10 @@ async function reloadUsage() {
 </script>
 
 <style scoped>
-.dev-mt { margin-top: var(--space-3, 12px); }
-.dev-tab-pad { padding: 0 24px var(--density-card-pad, 16px); }
+.dev-mt {
+  margin-top: var(--space-3, 12px);
+}
+.dev-tab-pad {
+  padding: 0 24px var(--density-card-pad, 16px);
+}
 </style>

@@ -19,7 +19,7 @@
 package com.holzyn.actor.ai.decision.gate;
 
 import com.holzyn.actor.ai.decision.DecisionCallClient;
-import com.holzyn.actor.shared.port.TestGatePort;
+import com.holzyn.actor.shared.port.platform.TestGatePort;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -63,8 +63,10 @@ public class DecisionController {
     @GetMapping("/status")
     public Map<String, Object> status() {
         Map<String, Object> out = new LinkedHashMap<>();
+        // gateEnabled = 本层总闸（decision.gate.enabled）；decisionEnabled = 决策通道实际可用
+        //（手工开关 或 模型配置里配了决策模型，两条来源任一成立即为 true）
         out.put("gateEnabled", properties.isEnabled());
-        out.put("decisionEnabled", decisionClient == null ? false : decisionClient.isEnabled());
+        out.put("decisionEnabled", decisionClient != null && decisionClient.isEnabled());
         out.put("decisionBaseUrl", decisionClient == null ? "" : decisionClient.baseUrl());
         List<Map<String, Object>> scenes = new ArrayList<>();
         for (String code : DecisionScenes.ALL) {
@@ -170,7 +172,7 @@ public class DecisionController {
             out.put("message", "场景未启用（三重门控）——判定 fail-closed 回退，无 决策模型 调用");
             return out;
         }
-        // 反事实调制实验（2026-11-04）：可选自定义候选集（键=动作 ID、值=自包含描述）。
+        // 反事实调制实验：可选自定义候选集（键=动作 ID、值=自包含描述）。
         // 不传时行为与既有冒烟完全一致（通用三项），传了则用它做「同一动作集、只换环境段」的对照。
         Map<String, String> customCandidates = parseCandidates(body);
         String stateId = "probe" + (characterId == null ? 0 : characterId);

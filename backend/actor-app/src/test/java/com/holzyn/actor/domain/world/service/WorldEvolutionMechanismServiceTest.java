@@ -13,16 +13,19 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.holzyn.actor.domain.world.service.WorldEvolutionMechanismService;
 
 /**
- * 世界演化机制服务逻辑单元测试（V2.1 世界演化；C3 拆壳后）。
- * <p>职责：验证 AI 编排输出解析（C3 起引用角色扮演组件 {@link RoleplayService#parsePlan}，
- * 原 WorldEvolutionService.parsePlan 迁入 agent 域）、逐拍调度解析（{@link RoleplayService#parseSchedule}，
- * C3 收编）与收尾判定（{@link WorldEvolutionMechanismService#shouldFinish} 仍在世界域机制侧），
- * 保证演化不会无限持续。</p>
+ * Unit tests for the logic of the world evolution mechanism service (V2.1 world evolution, after the C3 split).
+ *
+ * Verifies parsing of the AI orchestration output, which since C3 references the roleplay component through
+ * RoleplayService.parsePlan because the former WorldEvolutionService.parsePlan moved into the agent domain; parsing of
+ * the per beat schedule through RoleplayService.parseSchedule, which C3 took over; and the finish decision, which stays
+ * on the world domain mechanism side in WorldEvolutionMechanismService.shouldFinish. Together they keep an evolution
+ * from running forever.
  */
 class WorldEvolutionMechanismServiceTest {
 
     /**
-     * 正常解析：只保留在场角色的消息，透传 sceneEvent/joins/leaves/shouldFinish/summary。
+     * Normal parsing keeps only the messages of characters present in the scene and passes sceneEvent, joins, leaves,
+     * shouldFinish and summary through.
      */
     @Test
     void parsePlanKeepsActiveMessagesOnly() {
@@ -53,7 +56,7 @@ class WorldEvolutionMechanismServiceTest {
     }
 
     /**
-     * 空 messages 兜底：用首位在场角色补一句推进，避免演化停滞。
+     * An empty message list falls back to one line from the first character present, so the evolution does not stall.
      */
     @Test
     void parsePlanFallsBackWhenNoMessages() {
@@ -65,7 +68,7 @@ class WorldEvolutionMechanismServiceTest {
     }
 
     /**
-     * 无有效 JSON：返回 null（调用方走兜底推进）。
+     * No valid JSON returns null, and the caller then falls back to its own nudge forward.
      */
     @Test
     void parsePlanReturnsNullOnInvalidJson() {
@@ -74,7 +77,8 @@ class WorldEvolutionMechanismServiceTest {
     }
 
     /**
-     * 收尾判定：AI 判定收束 / 仅剩 1 人 / 达到轮次上限 → 收尾；否则不收尾。
+     * The finish decision ends the evolution when the AI says it is winding down, when only one character remains, or
+     * when the round cap is reached, and keeps it going otherwise.
      */
     @Test
     void shouldFinishRules() {
@@ -84,10 +88,11 @@ class WorldEvolutionMechanismServiceTest {
         assertFalse(WorldEvolutionMechanismService.shouldFinish(false, 3, 5, 20), "多人在场且未到上限不结束");
     }
 
-    // ==================== vP5-7.9 群聊式连续演化：逐拍调度解析 ====================
+    // ==================== vP5-7.9 continuous chat style evolution: per beat schedule parsing ====================
 
     /**
-     * 正常调度解析：characterId 在场、desire 收敛、beatType 收敛、场景变化/加入退场透传。
+     * Normal schedule parsing: the characterId is present in the scene, desire and beatType are clamped into range, and
+     * scene changes plus joins and leaves pass through.
      */
     @Test
     void parseScheduleValid() {
@@ -104,7 +109,8 @@ class WorldEvolutionMechanismServiceTest {
     }
 
     /**
-     * 调度解析收敛：desire 越界收敛 1~5；beatType 非法回退 text；不在场角色判定无效。
+     * Schedule parsing clamps values: desire outside the range is pulled back into 1 to 5, an illegal beatType falls
+     * back to text, and a character who is not present makes the schedule invalid.
      */
     @Test
     void parseScheduleClampsAndValidates() {
@@ -113,13 +119,14 @@ class WorldEvolutionMechanismServiceTest {
         assertEquals(5, d.get("desire"));
         assertEquals("text", d.get("beatType"));
 
-        // 选中不在场角色 → 判定无效（返回 null）
+        // Choosing a character who is not present makes the schedule invalid, so null is returned
         assertNull(RoleplayService.parseSchedule(
                 "{ \"characterId\": 99, \"desire\": 5 }", List.of(59L)));
     }
 
     /**
-     * 调度解析兜底：无有效 JSON / null 返回 null（调用方走首位角色兜底）。
+     * Schedule parsing falls back to null for missing or invalid JSON, and the caller then uses its first character
+     * fallback.
      */
     @Test
     void parseScheduleInvalidReturnsNull() {

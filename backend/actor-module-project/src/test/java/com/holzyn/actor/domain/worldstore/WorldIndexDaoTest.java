@@ -34,7 +34,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 存档索引 DAO（V1.1.2-beta.1 M2）——真 H2 库。
+ * 存档索引 DAO（V1.1.2-beta.1）——真 H2 库。
  *
  * <p>这个 DAO 承担"存档列表的全部数据来源"，它的失败方式都是用户可见的：
  * 少读一列 → 卡片显示 0；写错状态 → 点不开；对过渡态不兼容 → 整个列表 500。</p>
@@ -84,13 +84,16 @@ class WorldIndexDaoTest {
         assertEquals(WorldStatus.MOUNTED, mounted.status());
         assertNotNull(mounted.lastOpenedAt(), "挂载必须记下最近打开时间（列表页「最后游玩」）");
 
-        dao.markClosed(id, new WorldIndexDao.ClosedSummary(LocalDateTime.now(), 32_628_096_000L, 24L, 4096L, "{}", "1.1.2-beta.1"));
+        dao.markClosed(id, new WorldIndexDao.ClosedSummary(LocalDateTime.now(), 32_628_096_000L, 24L, 4096L,
+                "{}", "1.1.2-beta.1", 172_800L, "浮生小镇历"));
         WorldIndexDao.WorldIndexRow closed = dao.readById(id).orElseThrow();
         assertEquals(WorldStatus.CLOSED, closed.status());
         assertNotNull(closed.lastClosedAt());
         assertEquals(32_628_096_000L, closed.gameSecond());
         assertEquals(24L, closed.characterCount());
         assertEquals(4096L, closed.sizeBytes());
+        assertEquals(172_800L, closed.elapsedGameSecond(), "已运行游戏秒是画廊「第 N 天」的唯一依据");
+        assertEquals("浮生小镇历", closed.calendarName(), "历名快照供画廊悬浮提示");
     }
 
     @Test
@@ -98,14 +101,18 @@ class WorldIndexDaoTest {
     void closedSummaryKeepsPreviousValues() {
         WorldIndexDao dao = newDao("index_coalesce");
         long id = dao.insertIndexRow("uid-3", "保护世界", 1L, WorldStatus.CLOSED, null, null, LocalDateTime.now());
-        dao.markClosed(id, new WorldIndexDao.ClosedSummary(LocalDateTime.now(), 777L, 9L, 100L, "{}", "v1"));
+        dao.markClosed(id, new WorldIndexDao.ClosedSummary(LocalDateTime.now(), 777L, 9L, 100L, "{}", "v1",
+                43_200L, "保护世界历"));
 
         // 第二次关闭时摘要全部读失败（世界库损坏/被外部改过）
-        dao.markClosed(id, new WorldIndexDao.ClosedSummary(LocalDateTime.now(), null, null, null, null, null));
+        dao.markClosed(id, new WorldIndexDao.ClosedSummary(LocalDateTime.now(), null, null, null, null, null,
+                null, null));
         WorldIndexDao.WorldIndexRow row = dao.readById(id).orElseThrow();
         assertEquals(777L, row.gameSecond(), "世界时间被擦成 NULL，用户会以为世界回到开局");
         assertEquals(9L, row.characterCount());
         assertEquals(100L, row.sizeBytes());
+        assertEquals(43_200L, row.elapsedGameSecond(), "读不到时保留上次的运行时长");
+        assertEquals("保护世界历", row.calendarName());
     }
 
     @Test
@@ -139,7 +146,7 @@ class WorldIndexDaoTest {
     @Test
     @DisplayName("过渡态（目录库缺索引列）：读能工作、写抛 503")
     void transitionStateToleratesMissingColumns() {
-        // R5：目录库已进 6 schema，"旧单体库"不再是合法上游状态；这里模拟的是"重建后索引列没补齐"
+        // 目录库已进 6 schema，"旧单体库"不再是合法上游状态；这里模拟的是"重建后索引列没补齐"
         // 的半成品库（schema 对、列缺），验证读取降级与写入明确 503 这两条兜底仍然成立。
         DataSource partial = WorldStoreTestSupport.mem("index_partial");
         WorldStoreTestSupport.exec(partial,

@@ -6,7 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 人口数值引擎单元测试（宏观社会演化系统 M1，domain/world/service，纯静态）。
+ * 人口数值引擎单元测试（宏观社会演化系统，domain/world/service，纯静态）。
  * <p>职责：验证出生/死亡/迁徙统计模型数学正确性、饥荒经济压力修正（出生↓死亡↑外迁）、
  * 瘟疫/流民确定性触发、总人口不为负、jitter 确定性。</p>
  */

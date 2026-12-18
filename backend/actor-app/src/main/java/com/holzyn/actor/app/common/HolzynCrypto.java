@@ -31,55 +31,58 @@ import java.security.SecureRandom;
 import java.util.Base64;
 
 /**
- * .holzyn 项目包「密码加密」工具。
- * <p>职责：对敏感配置块（如 settings/apis.json）做口令加密——
- * PBKDF2（HMAC-SHA256，迭代 ≥210_000）从用户密码派生密钥 → AES-256-GCM 加密；
- * 密文格式 {@code v1:<saltBase64>:<ivBase64>:<dataBase64>}；salt/iv 每次随机生成。</p>
- * <p>与 API Key 加密（AesCipherService）不同：这里是用户口令派生密钥（可导出/导入携带），
- * 解密密钥只存在于内存，不落盘。</p>
+ * Password encryption utility for .holzyn project packages.
+ *
+ * Encrypts sensitive configuration blocks such as settings/apis.json. A key is derived from
+ * the user password with PBKDF2 (HMAC-SHA256, at least 210000 iterations) and used with
+ * AES-256-GCM; the ciphertext format is v1:<saltBase64>:<ivBase64>:<dataBase64>, and a fresh
+ * salt and IV are generated for every call.
+ *
+ * This differs from API key encryption (AesCipherService): here the key is derived from a
+ * user passphrase so that it can travel with an exported package, while the decryption key
+ * lives in memory only and is never written to disk.
  */
 @Slf4j
 @Component
 public class HolzynCrypto {
 
-    /** 密文版本前缀 */
+    /** Ciphertext version prefix. */
     private static final String PREFIX = "v1:";
 
-    /** 密钥派生算法：PBKDF2 + HMAC-SHA256 */
+    /** Key derivation algorithm: PBKDF2 with HMAC-SHA256. */
     private static final String PBKDF2_ALGO = "PBKDF2WithHmacSHA256";
 
-    /** 加密算法：AES-GCM（NoPadding） */
+    /** Encryption algorithm: AES-GCM without padding. */
     private static final String CIPHER_ALGO = "AES/GCM/NoPadding";
 
-    /** 密钥算法名 */
+    /** Key algorithm name. */
     private static final String KEY_ALGO = "AES";
 
-    /** GCM 认证标签长度（128 位） */
+    /** GCM authentication tag length in bits (128). */
     private static final int TAG_BITS = 128;
 
-    /** IV 长度（12 字节，GCM 推荐值） */
+    /** IV length in bytes (12, the value recommended for GCM). */
     private static final int IV_BYTES = 12;
 
-    /** PBKDF2 盐长度（16 字节） */
+    /** PBKDF2 salt length in bytes (16). */
     private static final int SALT_BYTES = 16;
 
-    /** PBKDF2 迭代次数 */
+    /** PBKDF2 iteration count. */
     private static final int ITERATIONS = 210_000;
 
-    /** 派生密钥长度（256 位） */
+    /** Derived key length in bits (256). */
     private static final int KEY_BITS = 256;
 
-    /** 随机数源 */
+    /** Random number source. */
     private final SecureRandom secureRandom = new SecureRandom();
 
     /**
-     * 用密码加密明文（每次生成随机 salt/iv）。
+     * Encrypts the plaintext with the password, generating a random salt and IV for every
+     * call.
      *
-     * @param plain 明文（如 apis.json 的 JSON 文本）
-     *
-     * @param password 用户密码（不可空）
-     *
-     * @return 密文（v1:salt:iv:data，均为 base64）；明文为空返回 null
+     * The plaintext is typically the JSON text of apis.json. Returns the ciphertext in the
+     * form v1:salt:iv:data with every part base64 encoded, or null when the plaintext is
+     * empty or the password is missing.
      */
     public String encrypt(String plain, String password) {
         if (plain == null || plain.isBlank() || password == null || password.isEmpty()) {
@@ -104,13 +107,10 @@ public class HolzynCrypto {
     }
 
     /**
-     * 用密码解密密文。
+     * Decrypts ciphertext with the password.
      *
-     * @param cipherText 密文（v1:salt:iv:data）
-     *
-     * @param password 用户密码
-     *
-     * @return 明文；密码错误 / 格式非法 / 解密失败返回 null
+     * Accepts the form v1:salt:iv:data and returns null for a wrong password, an invalid
+     * format, or any decryption failure.
      */
     public String decrypt(String cipherText, String password) {
         if (cipherText == null || cipherText.isBlank() || password == null || password.isEmpty()) {
@@ -130,21 +130,15 @@ public class HolzynCrypto {
             cipher.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(TAG_BITS, iv));
             return new String(cipher.doFinal(enc), StandardCharsets.UTF_8);
         } catch (Exception e) {
-            // 密码错误 / 数据损坏：返回 null 由调用方置空并提示
+            // Wrong password or corrupted data: return null and let the caller clear the value
+            // and report it.
             return null;
         }
     }
 
     /**
-     * PBKDF2 派生 256 位 AES 密钥。
-     *
-     * @param password 用户密码
-     *
-     * @param salt 随机盐
-     *
-     * @return AES 密钥
-     *
-     * @throws Exception 派生失败（理论上不会）
+     * Derives a 256-bit AES key with PBKDF2. A derivation failure propagates to the caller,
+     * which reports it as an encryption failure.
      */
     private SecretKeySpec deriveKey(String password, byte[] salt) throws Exception {
         PBEKeySpec spec = new PBEKeySpec(password.toCharArray(), salt, ITERATIONS, KEY_BITS);

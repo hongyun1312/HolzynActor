@@ -128,7 +128,7 @@ import { get } from '../api'
 import EChart from '../components/EChart.vue'
 import PersonaArchivePanel from '../components/PersonaArchivePanel.vue'
 import PersonaEditorDialog from '../components/PersonaEditorDialog.vue'
-import { npcIdOf } from '../utils/npcRef'
+import { npcIdOf } from '@shared/npcRef.js'
 
 const projects = ref([])
 const npcs = ref([])

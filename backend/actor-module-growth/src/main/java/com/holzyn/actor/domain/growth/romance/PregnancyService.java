@@ -19,11 +19,12 @@
 package com.holzyn.actor.domain.growth.romance;
 
 import com.holzyn.actor.shared.util.NpcRefs;
-import com.holzyn.actor.shared.dto.CharacterProfileView;
-import com.holzyn.actor.shared.dto.NpcStateDiagnosticView;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
+import com.holzyn.actor.shared.dto.character.NpcDiagnosticView;
+import com.holzyn.actor.shared.dto.character.NpcStateDiagnosticView;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
-import com.holzyn.actor.shared.port.NpcDiagnosticsPort;
-import com.holzyn.actor.shared.port.NpcStatePort;
+import com.holzyn.actor.shared.port.character.NpcDiagnosticsPort;
+import com.holzyn.actor.shared.port.character.NpcStatePort;
 import com.holzyn.actor.domain.growth.config.GrowthProperties;
 import com.holzyn.actor.domain.growth.genetic.OffspringGenerator;
 import lombok.RequiredArgsConstructor;
@@ -69,6 +70,19 @@ public class PregnancyService {
         if (projectId == null || motherRef == null || gameSecond == null) {
             return false;
         }
+        // 性别是受孕的前置事实，不能只由调用方保证：婚配/族谱/档案补齐三条路都可能把配偶行写成同性，
+        // 一旦落库就会出现「男性角色有了身孕」这类玩家可见的硬错乱（两个模式都实测到过）。
+        NpcDiagnosticView mother = characterOf(motherRef);
+        if (mother == null || !"女".equals(mother.gender())) {
+            log.warn("[孕期] 母方不是女性，拒绝受孕：motherRef={} 性别={}", motherRef,
+                    mother == null ? "（查无此人）" : mother.gender());
+            return false;
+        }
+        NpcDiagnosticView father = fatherRef == null ? null : characterOf(fatherRef);
+        if (father != null && !"男".equals(father.gender())) {
+            log.warn("[孕期] 父方不是男性，拒绝受孕：fatherRef={} 性别={}", fatherRef, father.gender());
+            return false;
+        }
         NpcStateDiagnosticView state = npcDiagnosticsPort.stateOf(projectId, motherRef);
         if (state == null) {
             return false;
@@ -107,11 +121,18 @@ public class PregnancyService {
                 if (state.pregnancyDueGameSecond() > gameSecond) {
                     continue;
                 }
-                // V1.2 M0（§7.2）：玩家不参与 NPC 自主生育链路（玩家死亡/重伤走 Q2 方案，不在此处）
+                // V1.2 （§7.2）：玩家不参与 NPC 自主生育链路（玩家死亡/重伤走 Q2 方案，不在此处）
                 Long motherId = NpcRefs.idOf(state.npcRef());
                 CharacterProfileView mother = motherId == null ? null
                         : characterQueryPort.profileInProject(motherId, projectId);
                 if (mother != null && mother.player()) {
+                    continue;
+                }
+                // 存量数据的止血：历史库里可能已经落了「男性在孕」的行，分娩前再按性别筛一次，
+                // 避免把错乱继续放大成「他生了个孩子」。
+                if (mother != null && !"女".equals(mother.gender())) {
+                    log.warn("[孕期] 分娩跳过：母方不是女性（存量错乱）ref={} 性别={}", state.npcRef(),
+                            mother.gender());
                     continue;
                 }
                 if (offspringGenerator.createOffspring(projectId, state.npcRef(),
@@ -132,5 +153,11 @@ public class PregnancyService {
     public boolean isPregnant(Long projectId, String npcRef) {
         NpcStateDiagnosticView state = npcDiagnosticsPort.stateOf(projectId, npcRef);
         return state != null && state.pregnancyFromRef() != null;
+    }
+
+    /** 角色诊断投影（ref 为空或解析不出 id → null，调用方按「查无此人」处理）。 */
+    private NpcDiagnosticView characterOf(String ref) {
+        Long id = NpcRefs.idOf(ref);
+        return id == null ? null : npcDiagnosticsPort.characterOf(id);
     }
 }

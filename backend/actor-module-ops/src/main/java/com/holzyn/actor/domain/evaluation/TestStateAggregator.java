@@ -21,13 +21,13 @@ package com.holzyn.actor.domain.evaluation;
 import com.holzyn.actor.domain.debug.entity.ActorAiCallLog;
 import com.holzyn.actor.domain.debug.repository.ActorAiCallLogRepository;
 import com.holzyn.actor.domain.evaluation.entity.ActorTestRun;
-import com.holzyn.actor.shared.dto.NpcDiagnosticView;
-import com.holzyn.actor.shared.port.AgentRuntimeAdminPort;
-import com.holzyn.actor.shared.port.AiIntensityPort;
-import com.holzyn.actor.shared.port.AutonomousChatPort;
-import com.holzyn.actor.shared.port.DecisionActivationPort;
-import com.holzyn.actor.shared.port.NpcDiagnosticsPort;
-import com.holzyn.actor.shared.port.WorldRuntimePort;
+import com.holzyn.actor.shared.dto.character.NpcDiagnosticView;
+import com.holzyn.actor.shared.port.agent.AgentRuntimeAdminPort;
+import com.holzyn.actor.shared.port.ai.AiIntensityPort;
+import com.holzyn.actor.shared.port.dialogue.AutonomousChatPort;
+import com.holzyn.actor.shared.port.decision.DecisionActivationPort;
+import com.holzyn.actor.shared.port.character.NpcDiagnosticsPort;
+import com.holzyn.actor.shared.port.world.WorldRuntimePort;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -73,7 +73,7 @@ public class TestStateAggregator {
     private final ActorAiCallLogRepository aiCallLogRepository;
     private final ObjectMapper objectMapper;
     /** 旧对话读写面（P125 契约；评估快照不再直连会话/消息仓储） */
-    private final com.holzyn.actor.shared.port.ConversationPort conversationPort;
+    private final com.holzyn.actor.shared.port.dialogue.ConversationPort conversationPort;
     /** 诊断只读端口（角色名/引用解析不再直连 actor_profile） */
     private final NpcDiagnosticsPort npcDiagnosticsPort;
     private final EvaluationProperties properties;
@@ -107,7 +107,7 @@ public class TestStateAggregator {
 
     private Map<String, Object> engineBlock(Long projectId, LocalDateTime from) {
         Map<String, Object> m = new LinkedHashMap<>();
-        com.holzyn.actor.shared.dto.ClockView clock = null;
+        com.holzyn.actor.shared.dto.world.ClockView clock = null;
         try {
             clock = worldRuntimePort.clockView(projectId);
         } catch (Exception ignored) {
@@ -130,7 +130,7 @@ public class TestStateAggregator {
         m.put("evolutionActive", activationService.isEvolutionActive(projectId));
         m.put("aiIntensity", aiIntensityPort.intensityOf(projectId));
         m.put("aiIntensityLabel", AiIntensityPort.label(aiIntensityPort.intensityOf(projectId)));
-        //：引擎配置行走 P138（JSON），缺行时 runMode=standard / budgetPerTick=缺省 5
+        // 引擎配置行走 P138（JSON），缺行时 runMode=standard / budgetPerTick=缺省 5
         Map<String, Object> engine = new LinkedHashMap<>();
         try {
             String json = agentRuntimeAdminPort.engineConfigJson(projectId);
@@ -170,15 +170,15 @@ public class TestStateAggregator {
     private Map<String, Object> chatBlock(Long projectId, LocalDateTime from) {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("runningEpisodes", autonomousChatPort.runningEpisodeCount());
-        List<com.holzyn.actor.shared.dto.ConversationView> groups = new ArrayList<>();
+        List<com.holzyn.actor.shared.dto.dialogue.ConversationView> groups = new ArrayList<>();
         try {
             groups = conversationPort.conversationsOfProjectByMode(projectId, "group");
         } catch (Exception ignored) {
             // 查询失败 → 空
         }
         m.put("groupConversations", groups.size());
-        List<Long> ids = groups.stream().map(com.holzyn.actor.shared.dto.ConversationView::id).toList();
-        List<com.holzyn.actor.shared.dto.ConversationTurnView> msgs = ids.isEmpty() ? List.of()
+        List<Long> ids = groups.stream().map(com.holzyn.actor.shared.dto.dialogue.ConversationView::id).toList();
+        List<com.holzyn.actor.shared.dto.dialogue.ConversationTurnView> msgs = ids.isEmpty() ? List.of()
                 : conversationPort.turnsOfType(ids, null).stream()
                         .filter(x -> x.createdAt() == null || !x.createdAt().isBefore(from))
                         .toList();
@@ -186,7 +186,7 @@ public class TestStateAggregator {
         // 发言者分布（characterId → 条数；名字解析）
         Map<Long, Long> byChar = msgs.stream()
                 .filter(x -> x.characterId() != null)
-                .collect(Collectors.groupingBy(com.holzyn.actor.shared.dto.ConversationTurnView::characterId,
+                .collect(Collectors.groupingBy(com.holzyn.actor.shared.dto.dialogue.ConversationTurnView::characterId,
                         Collectors.counting()));
         List<Map<String, Object>> speakers = new ArrayList<>();
         byChar.entrySet().stream()
@@ -199,7 +199,7 @@ public class TestStateAggregator {
                     speakers.add(s);
                 });
         m.put("speakers", speakers);
-        LocalDateTime latest = msgs.stream().map(com.holzyn.actor.shared.dto.ConversationTurnView::createdAt)
+        LocalDateTime latest = msgs.stream().map(com.holzyn.actor.shared.dto.dialogue.ConversationTurnView::createdAt)
                 .max(Comparator.naturalOrder()).orElse(null);
         m.put("latestMessageAt", latest == null ? null : String.valueOf(latest));
         return m;
@@ -209,7 +209,7 @@ public class TestStateAggregator {
 
     private Map<String, Object> budgetBlock(Long projectId) {
         Map<String, Object> out = new LinkedHashMap<>();
-        //：预算窗口走 P138（tick + episode 两段，含 hasWindow 语义）
+        // 预算窗口走 P138（tick + episode 两段，含 hasWindow 语义）
         Map<String, Object> windows;
         try {
             windows = readMap(agentRuntimeAdminPort.budgetWindowsJson(projectId));
@@ -336,7 +336,7 @@ public class TestStateAggregator {
     /**
      * 取本项目内的角色行。
      *
-     * <p>：单表统一后两个仓储指向同一张 {@code actor_profile}，原先「先特殊、再普通」
+ * <p>：单表统一后两个仓储指向同一张 {@code actor_profile}，原先「先特殊、再普通」
      * 是两次同一查询；合并成一次，项目归属过滤保留。</p>
      *
      * @param projectId 项目 ID

@@ -19,20 +19,22 @@
 package com.holzyn.actor.ai.decision;
 
 import com.holzyn.actor.shared.error.AiCallException;
-import com.holzyn.actor.shared.dto.AiProviderConfig;
+import com.holzyn.actor.shared.dto.ai.AiProviderConfig;
 import com.holzyn.actor.ai.decision.adapter.DecisionAdapter;
 import com.holzyn.actor.ai.decision.adapter.DecisionAdapters;
 import com.holzyn.actor.ai.decision.local.DecisionLocalRuntime;
 import com.holzyn.actor.ai.decision.protocol.DecisionProtocol;
-import com.holzyn.actor.shared.dto.AiUsageRecord;
-import com.holzyn.actor.shared.port.AiProviderPort;
-import com.holzyn.actor.shared.port.AiTraceHandle;
-import com.holzyn.actor.shared.port.AiTracePort;
+import com.holzyn.actor.ai.decision.text.TextDecisionClient;
+import com.holzyn.actor.shared.dto.ai.AiUsageRecord;
+import com.holzyn.actor.shared.port.platform.AiProviderPort;
+import com.holzyn.actor.shared.port.ai.AiTraceHandle;
+import com.holzyn.actor.shared.port.ai.AiTracePort;
 import com.holzyn.actor.shared.port.IdentityPort;
 import com.holzyn.actor.shared.port.TraceContextPort;
 import com.holzyn.actor.shared.port.UsageMeter;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
@@ -42,9 +44,12 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.IntConsumer;
 import java.util.function.Supplier;
 
 /**
@@ -111,18 +116,57 @@ public class DecisionCallClient {
      *
      * <p><b>为什么必须有</b>：决策模型是单进程小模型服务（0.6B，单次前向数十 ms～数秒），
      * 并发吃不下会自动排队；一旦客户端无上限地并发打进去，服务端队列越积越长，
-     * 每个请求都拖到超时 → 重试 → 队列更长，形成自激的死亡螺旋（2026-11-04 实跑事故：
+ * 每个请求都拖到超时 → 重试 → 队列更长，形成自激的死亡螺旋（实跑事故：
      * 12 个刺激同 tick 齐发，5 分钟内 400+ 次超时、6900+ 次防重入重试）。
      * 闸门把「无界并发」换成「有界并发 + 有界排队」：等不到许可立即 fail-closed 降级，
      * 由调用方走程序化兜底，绝不把压力转嫁给服务端队列。</p>
      */
     private volatile Semaphore concurrencyGate;
 
-    /** 连续传输失败次数（熔断用：超时/连接异常计数，成功即清零） */
+    /** Consecutive transport failures (timeouts and connection errors); a success clears the count. */
     private final AtomicInteger consecutiveFailures = new AtomicInteger();
 
-    /** 熔断开路截止时刻（毫秒时间戳；0=闭合。开路期间直接 fail-closed，不发 HTTP） */
+    /** Breaker open deadline in epoch millis; 0 means closed. While open, calls degrade without HTTP. */
     private volatile long breakerOpenUntilMs;
+
+    /**
+     * Half-open probe slot. When the open window expires exactly one caller is let through and the
+     * rest keep degrading until it reports back, so a single slow request can not re-open the window
+     * for every scene at once.
+     */
+    private final AtomicBoolean breakerProbeInFlight = new AtomicBoolean();
+
+    /**
+     * Per-scene health: consecutive read timeouts, the shed window, and the single probe slot.
+     *
+ * <p>Why a per-scene layer sits next to the global breaker: the run failed 1,295 of
+     * 12,824 decision calls (10.1%), and the failures were not spread evenly - {@code space_decision}
+     * 53.4%, {@code micro_decision} 51.6%, {@code attention} 51.0%. Those scenes were systematically
+     * slower than the batch that carried them, and every attempt burned a full read timeout of a
+     * global gate slot before failing closed. Shrinking the shared ceiling (the AIMD layer below)
+     * punished the healthy scenes too. A scene that keeps timing out is the one to stop calling: it
+     * degrades to the programmatic path either way, so the only difference is whether it costs a
+     * gate slot and twenty seconds first.</p>
+     */
+    private final Map<String, SceneHealth> sceneHealth = new ConcurrentHashMap<>();
+
+    /** Minimum shed window of a scene, so a slow scenario is not re-probed every few seconds. */
+    private static final long SCENE_SHED_MIN_MS = 60_000L;
+
+    /** Upper bound of the escalated shed window of a scene. */
+    private static final long SCENE_SHED_MAX_MS = 15 * 60_000L;
+
+    /** One scene's timeout streak and shed state. */
+    private static final class SceneHealth {
+        /** Read timeouts in a row; a successful call clears it. */
+        final AtomicInteger consecutiveTimeouts = new AtomicInteger();
+        /** How many times the scene was shed without a success in between (drives the window growth). */
+        final AtomicInteger consecutiveOpens = new AtomicInteger();
+        /** Set while the single half-open probe of this scene is in flight. */
+        final AtomicBoolean probeInFlight = new AtomicBoolean();
+        /** Shed deadline in epoch millis; 0 means the scene is callable. */
+        volatile long openUntilMs;
+    }
 
     /** 决策模型配置（@Component + @ConfigurationProperties；可空=未装配视为禁用） */
     @Autowired(required = false)
@@ -141,16 +185,42 @@ public class DecisionCallClient {
     private com.holzyn.actor.ai.decision.local.DecisionLocalStore localStore;
 
     /** 主 AI 供应商配置端口（P20；设置域的 API Key 解析） */
-    @Autowired(required = false)
+    @Autowired
     private AiProviderPort modelApiService;
 
     /** AI 用量计量（P16；usage_log 记账，0 token） */
-    @Autowired(required = false)
+    @Autowired
     private UsageMeter usageLogService;
 
     /** 当前用户提供者（P16b；单用户 id=1；用量/trace 归属） */
-    @Autowired(required = false)
+    @Autowired
     private IdentityPort currentUserProvider;
+
+    /**
+     * 判定层可用性判据（手工开关或模型配置里的决策模型；可空=未装配则只看 {@link #properties}）。
+     *
+     * <p>用 setter 注入而不是字段注入：本类字段注入已被 R03 冻结库登记，只减不增；
+     * 而单测大量直构（不装配它）时行为必须回落到「只看 properties」。</p>
+     */
+    private DecisionAvailability availability;
+
+    /**
+     * 注入判定层可用性判据（Spring 装配；可空）。
+     *
+     * @param availability 可用性判据
+     */
+    @Autowired(required = false)
+    public void setAvailability(DecisionAvailability availability) {
+        this.availability = availability;
+    }
+
+    /** Text-model decision route; injected through a setter to keep constructor call sites intact. */
+    private TextDecisionClient textDecisionClient;
+
+    @Autowired(required = false)
+    public void setTextDecisionClient(@Lazy TextDecisionClient textDecisionClient) {
+        this.textDecisionClient = textDecisionClient;
+    }
 
     /** 选择缓存时间戳 */
     private volatile long selectionCachedAt;
@@ -183,13 +253,43 @@ public class DecisionCallClient {
         return a == null || a.protocol() == null ? "" : a.protocol().id();
     }
 
-    /** 当前运行形态（api / local）。 */
+    /** Effective run mode: text, local or api. */
     public String mode() {
+        if (usesTextModel()) {
+            return "text";
+        }
         String selected = selectedMode();
         if (selected != null && !selected.isBlank()) {
             return selected;
         }
         return properties == null ? "api" : properties.getMode();
+    }
+
+    /**
+     * Whether the effective route is the text-model judge. An explicit text selection always wins.
+     * An explicit local selection keeps the existing fail-closed local path. The api route is
+     * promoted to text only when no decision endpoint is configured and a default text model exists.
+     */
+    public boolean usesTextModel() {
+        if (properties == null) {
+            return false;
+        }
+        String selected = selectedMode();
+        String effective = selected == null || selected.isBlank() ? properties.getMode() : selected;
+        if ("text".equalsIgnoreCase(effective)) {
+            return true;
+        }
+        if ("local".equalsIgnoreCase(effective)) {
+            return false;
+        }
+        String base = selectedBaseUrl();
+        if (base != null && !base.isBlank()) {
+            return false;
+        }
+        if (autoModel() != null) {
+            return false;
+        }
+        return availability != null && availability.hasDefaultTextModel();
     }
 
     /**
@@ -238,12 +338,81 @@ public class DecisionCallClient {
         return selectionCache;
     }
 
-    /** 是否可用（总开关 + 目标端点可解析）。 */
+    /** 是否可用（判定层开关：手工开关或模型配置自动开启；且目标端点可解析）。 */
     public boolean isEnabled() {
-        if (properties == null || !properties.isEnabled()) {
+        if (properties == null) {
+            return false;
+        }
+        if (usesTextModel()) {
+            return textModelAvailable();
+        }
+        if (!effectiveEnabled()) {
             return false;
         }
         return resolveEndpoint(null) != null;
+    }
+
+    /** True when the default text model can serve the text decision route. */
+    private boolean textModelAvailable() {
+        if (availability != null) {
+            return availability.hasDefaultTextModel();
+        }
+        if (modelApiService == null || currentUserProvider == null) {
+            return false;
+        }
+        try {
+            Long uid = currentUserProvider.currentUserId();
+            if (uid == null) {
+                return false;
+            }
+            AiProviderConfig config = modelApiService.textProvider(uid, null, null);
+            return config != null && config.id() != null && config.model() != null
+                    && !config.model().isBlank();
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /**
+     * 判定层是否开启：手工开关（yml/环境变量）<b>或</b>模型配置里已配决策模型。
+     *
+     * <p>二者都要求装配了 {@link DecisionProperties}——它是适配器/超时/并发等所有参数的载体，
+     * 没有它连请求都拼不出来。</p>
+     *
+     * @return true=可以发起判定调用
+     */
+    private boolean effectiveEnabled() {
+        if (properties == null) {
+            return false;
+        }
+        if (properties.isEnabled()) {
+            return true;
+        }
+        return availability != null && availability.enabled();
+    }
+
+    /**
+     * 模型配置里那个决策模型（自动开启时的端点来源；没有则 null）。
+     *
+     * @return 决策模型配置（含解密后的 Key）
+     */
+    private AiProviderConfig autoModel() {
+        return availability == null ? null : availability.configuredModel();
+    }
+
+    private AiProviderConfig defaultTextConfig() {
+        if (availability != null) {
+            return availability.defaultTextModel();
+        }
+        if (modelApiService == null || currentUserProvider == null) {
+            return null;
+        }
+        try {
+            Long uid = currentUserProvider.currentUserId();
+            return uid == null ? null : modelApiService.textProvider(uid, null, null);
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     /** 生效 base-url（本地形态返回本地端点；不可解析返回空串）。 */
@@ -328,6 +497,23 @@ public class DecisionCallClient {
      */
     public Map<String, Object> healthCheck(Long userId, Long projectId) {
         Map<String, Object> out = new LinkedHashMap<>();
+        if (usesTextModel()) {
+            AiProviderConfig text = defaultTextConfig();
+            out.put("adapter", "");
+            out.put("protocol", "text-judge");
+            out.put("mode", "text");
+            out.put("enabled", text != null);
+            out.put("ready", text != null);
+            if (text == null) {
+                out.put("reason", "默认文本模型未配置，文本决策不可用");
+            } else {
+                out.put("auto", true);
+                out.put("model", text.model());
+                out.put("baseUrl", text.baseUrl());
+                out.put("reason", "ok（默认文本模型承接决策）");
+            }
+            return out;
+        }
         DecisionAdapter adapter = adapter();
         DecisionEndpoint endpoint = resolveEndpoint(null);
         out.put("adapter", adapter == null ? "" : adapter.id());
@@ -339,10 +525,10 @@ public class DecisionCallClient {
             out.put("reason", "决策模型适配器未装配");
             return out;
         }
-        if (properties == null || !properties.isEnabled()) {
+        if (!effectiveEnabled()) {
             out.put("ready", false);
             out.put("enabled", false);
-            out.put("reason", "决策模型未启用（enabled=false）");
+            out.put("reason", "判定层未启用（手工开关关闭，且模型配置里没有决策模型）");
             return out;
         }
         if (endpoint == null) {
@@ -350,10 +536,11 @@ public class DecisionCallClient {
             out.put("enabled", true);
             out.put("reason", "local".equalsIgnoreCase(mode())
                     ? "本地决策模型未就绪（未安装或未启动）"
-                    : "未配置决策模型 base-url");
+                    : "未配置决策模型端点（手工 base-url 与模型配置都为空）");
             return out;
         }
         out.put("enabled", true);
+        out.put("auto", endpoint.auto());
         out.put("baseUrl", endpoint.baseUrl());
         out.put("samplingMode", properties.getSampling() == null ? "sample" : properties.getSampling().getMode());
         String healthPath = adapter.protocol() == null ? null : adapter.protocol().healthPath();
@@ -364,10 +551,10 @@ public class DecisionCallClient {
         }
         try {
             Long uid = userId;
-            if (uid == null && currentUserProvider != null) {
+            if (uid == null ) {
                 uid = currentUserProvider.currentUserId();
             }
-            String key = resolveApiKey(uid, projectId, false);
+            String key = resolveApiKey(uid, projectId, endpoint);
             DecisionHttpExecutor.HttpResult r = executor.getJson(
                     endpoint.baseUrl() + healthPath, key,
                     properties.getTimeoutConnectSeconds(), properties.getTimeoutReadSeconds());
@@ -398,6 +585,9 @@ public class DecisionCallClient {
      * @return 端点；不可解析返回 null（调用方 fail-closed）
      */
     private DecisionEndpoint resolveEndpoint(String overrideBaseUrl) {
+        if (usesTextModel()) {
+            return null;
+        }
         DecisionAdapter adapter = adapter();
         if (adapter == null || properties == null) {
             return null;
@@ -423,7 +613,15 @@ public class DecisionCallClient {
         }
         String base = selectedBaseUrl();
         if (base == null || base.isBlank()) {
-            return null;
+            // 手工配置没给端点：看模型配置里有没有决策模型（配了就自动生效）
+            AiProviderConfig auto = autoModel();
+            if (auto == null || auto.baseUrl() == null || auto.baseUrl().isBlank()) {
+                return null;
+            }
+            String autoModelId = auto.model() == null || auto.model().isBlank()
+                    ? modelId : auto.model().trim();
+            return new DecisionEndpoint(adapter.id(), DecisionEndpoint.trimSlash(auto.baseUrl()),
+                    evaluatePathOf(adapter), autoModelId, false, true);
         }
         return new DecisionEndpoint(adapter.id(), DecisionEndpoint.trimSlash(base),
                 evaluatePathOf(adapter), modelId, false);
@@ -448,9 +646,23 @@ public class DecisionCallClient {
     private List<DecisionResponse> evaluateInternal(Long userId, Long projectId, Long characterId,
                                                            String scene, List<DecisionState> states,
                                                            String overrideBaseUrl) {
+        if (usesTextModel()) {
+            if (!textModelAvailable() || textDecisionClient == null) {
+                log.warn("[Decision] text decision route unavailable, fail-closed: scene={}", scene);
+                return null;
+            }
+            Long uid = userId == null ? currentUserProvider.currentUserId() : userId;
+            if (uid == null) {
+                log.warn("[Decision] cannot resolve user for text decision, fail-closed: scene={}", scene);
+                return null;
+            }
+            DecisionResponse response = textDecisionClient.evaluate(
+                    uid, projectId, characterId, scene, states);
+            return response == null ? null : List.of(response);
+        }
         DecisionAdapter adapter = adapter();
-        if (adapter == null || properties == null || !properties.isEnabled()) {
-            log.warn("[Decision] 未启用（enabled=false 或适配器未装配），判定 fail-closed 回退：scene={}", scene);
+        if (adapter == null || !effectiveEnabled()) {
+            log.warn("[Decision] 未启用（手工开关关闭且模型配置里没有决策模型，或适配器未装配），判定 fail-closed 回退：scene={}", scene);
             return null;
         }
         DecisionProtocol protocol = adapter.protocol();
@@ -467,7 +679,7 @@ public class DecisionCallClient {
             return null;
         }
         Long uid = userId;
-        if (uid == null && currentUserProvider != null) {
+        if (uid == null ) {
             uid = currentUserProvider.currentUserId();
         }
         if (uid == null) {
@@ -477,8 +689,17 @@ public class DecisionCallClient {
         AiProviderConfig keySource;
         try {
             // 本地形态/无 Key 网关：不发 Authorization，也不解析主供应商（避免连带失效）
-            keySource = isDedicatedApiKey() || endpoint.local() ? null
-                    : modelApiService.provider(uid, projectId, null);
+            if (isDedicatedApiKey() || endpoint.local()) {
+                keySource = null;
+            } else if (endpoint.auto()) {
+                // 自动开启：Key 必须取「决策模型所在供应商」的那一份，可能不是默认文本供应商
+                keySource = autoModel();
+                if (keySource == null) {
+                    keySource = modelApiService.provider(uid, projectId, null);
+                }
+            } else {
+                keySource = modelApiService.provider(uid, projectId, null);
+            }
         } catch (Exception e) {
             log.warn("[Decision] 解析文本模型供应商 Key 失败（fail-closed 回退）：scene={} 原因={}",
                     scene, e.getMessage());
@@ -564,13 +785,21 @@ public class DecisionCallClient {
             long t0 = System.currentTimeMillis();
             List<DecisionResponse> parts = new ArrayList<>();
             StringBuilder rawJoined = new StringBuilder();
+            AtomicInteger sentAttempts = new AtomicInteger();
             for (List<DecisionState> single : chunkUnits(chunk, protocol)) {
                 String body = protocol.buildBody(single);
                 if (rawJoined.length() > 0) {
                     rawJoined.append('\n');
                 }
                 rawJoined.append(body);
-                DecisionHttpExecutor.HttpResult result = postWithRetry(scene, endpoint, keySource, body);
+                IntConsumer attemptListener = ignored -> {
+                    int attemptsMade = sentAttempts.incrementAndGet();
+                    if (trace != null) {
+                        trace.setAttempt(attemptsMade);
+                    }
+                };
+                DecisionHttpExecutor.HttpResult result = postWithRetry(
+                        scene, endpoint, keySource, body, attemptListener);
                 DecisionResponse parsed = protocol.parse(result.body(), single);
                 if (parsed == null) {
                     throw new AiCallException("决策模型响应解析失败（协议 " + protocol.id()
@@ -655,74 +884,217 @@ public class DecisionCallClient {
     }
 
     /**
-     * 带并发闸门 + 熔断 + 超时不重试的 POST（fail-closed 由上层统一处置）。
+     * One guarded POST: admit the scene, run the call, and feed the per-scene timeout streak.
      *
-     * <p><b>三条护栏</b>（对应 2026-11-04 实跑事故的三层放大）：</p>
-     * <ol>
-     *   <li><b>并发闸门</b>：全局最多 {@code max-concurrent} 个在途请求，其余在客户端排队
-     *       {@code queue-wait-ms}；排不到立刻失败降级——不把请求堆进服务端队列；</li>
-     *   <li><b>超时不重试</b>：超时说明服务端已在排队/饱和，再重试等于加倍灌入；
-     *       只有连接类瞬时错误才重试（{@code max-retries}）；</li>
-     *   <li><b>熔断</b>：连续 {@code breaker-failure-threshold} 次传输失败 → 开路
-     *       {@code breaker-open-ms}，期间直接 fail-closed，给服务端恢复窗口。</li>
-     * </ol>
+     * @param scene decision scene, the unit that gets shed
+     * @param endpoint resolved endpoint
+     * @param keySource provider credentials (nullable for local/dedicated keys)
+     * @param body request body of one unit
+     * @return the HTTP result of a 200 call
+     * @throws AiCallException when the call failed, timed out, or was degraded by a guard
      */
     private DecisionHttpExecutor.HttpResult postWithRetry(String scene, DecisionEndpoint endpoint,
-                                                          AiProviderConfig keySource, String body) {
+                                                          AiProviderConfig keySource, String body,
+                                                          IntConsumer attemptListener) {
+        // Scene admission first: a scenario that keeps timing out is shed before it can take a gate
+        // slot, and the probe bookkeeping stays paired with the call no matter how it ends.
+        boolean sceneProbe = acquireSceneSlot(scene);
+        try {
+            DecisionHttpExecutor.HttpResult result = postWithRetryInner(
+                    scene, endpoint, keySource, body, attemptListener);
+            onSceneSuccess(scene);
+            return result;
+        } catch (AiCallException e) {
+            if (!(e instanceof com.holzyn.actor.shared.error.AiGateDegradedException) && isTimeout(e)) {
+                onSceneTimeout(scene);
+            }
+            throw e;
+        } finally {
+            if (sceneProbe) {
+                healthOf(scene).probeInFlight.set(false);
+            }
+        }
+    }
+
+    /**
+     * POST guarded by the concurrency gate, the breaker, and a no-retry-on-timeout rule.
+ * <p>The three guards mirror the three amplification layers of the run:</p>
+     * <ol>
+     *   <li><b>Concurrency gate</b>: at most {@code max-concurrent} requests in flight; the rest wait
+     *       {@code queue-wait-ms} on this side and then degrade instead of piling into the server queue;</li>
+     *   <li><b>No retry on timeout</b>: a timeout means the server is already queueing, so a retry only
+     *       doubles the load; only transient connection errors are retried ({@code max-retries});</li>
+     *   <li><b>Breaker</b>: {@code breaker-failure-threshold} consecutive transport failures open the
+     *       circuit for {@code breaker-open-ms}, then a single half-open probe decides whether traffic
+     *       resumes;</li>
+     *   <li><b>Adaptive ceiling</b>: the in-flight limit shrinks by a quarter on every timeout, 5xx, or
+     *       transport failure and grows one slot per {@code GROW_AFTER_SUCCESSES} successes, so a
+     *       saturated gateway sheds callers before they burn the read timeout;</li>
+     *   <li><b>5xx retry</b>: a server-side status is retried once inside the same attempt budget (the
+     *       gateway reports "loading" and transient contract rejections that way).</li>
+     * </ol>
+     */
+    private DecisionHttpExecutor.HttpResult postWithRetryInner(String scene, DecisionEndpoint endpoint,
+                                                               AiProviderConfig keySource, String body,
+                                                               IntConsumer attemptListener) {
         int attempts = 1 + Math.max(0, properties.getMaxRetries());
         long queueWaitMs = Math.max(0L, properties.getQueueWaitMs());
+        boolean probe = acquireBreakerSlot(scene);
         DecisionHttpExecutor.HttpResult result = null;
         Exception lastError = null;
-        for (int i = 0; i < attempts && result == null; i++) {
-            ensureBreakerClosed(scene);
-            Semaphore gate = concurrencyGate();
-            boolean acquired = false;
-            try {
-                acquired = gate.tryAcquire(queueWaitMs, TimeUnit.MILLISECONDS);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                throw new AiCallException("决策模型并发闸门等待被中断（fail-closed）：scene=" + scene);
-            }
-            if (!acquired) {
-                // 闸门排队超时：服务端大概率已饱和，直接降级（不重试、不堆积）。
-                // D6：这是护栏生效（一个字节都没发出去），记账口径必须是 degraded 而不是 failed。
-                throw new com.holzyn.actor.shared.error.AiGateDegradedException(
-                        "决策模型并发闸门排队超时（降级，不重试）：scene=" + scene
-                                + " 在途上限=" + gatePermits());
-            }
-            try {
-                result = executor.postJson(endpoint.evaluateUrl(), effectiveApiKey(keySource, endpoint.local()),
-                        body, properties.getTimeoutConnectSeconds(), effectiveReadSeconds());
-                consecutiveFailures.set(0);
-            } catch (Exception e) {
-                lastError = e;
-                int fails = consecutiveFailures.incrementAndGet();
-                int threshold = Math.max(1, properties.getBreakerFailureThreshold());
-                if (fails >= threshold) {
-                    breakerOpenUntilMs = System.currentTimeMillis() + Math.max(0L, properties.getBreakerOpenMs());
-                    log.warn("[Decision] 决策模型熔断打开：连续传输失败 {} 次，{} ms 内直接降级不再发请求",
-                            fails, properties.getBreakerOpenMs());
+        Integer lastStatus = null;
+        int attemptsMade = 0;
+        try {
+            for (int i = 0; i < attempts && result == null; i++) {
+                Semaphore gate = concurrencyGate();
+                boolean acquired = false;
+                boolean counted = false;
+                int ceiling = softPermits();
+                if (inFlight.get() >= ceiling) {
+                    // Adaptive ceiling: measured tail latency says the gateway is already queueing, so a
+                    // caller that would only lengthen that queue degrades now instead of burning the
+                    // whole read timeout and failing there.
+                    // D6: guard doing its job, no byte sent -> degraded, not failed.
+                    throw new com.holzyn.actor.shared.error.AiGateDegradedException(
+                            "决策模型自适应并发已满（降级，不发请求）：scene=" + scene
+                                    + " 在途=" + inFlight.get() + " 自适应上限=" + ceiling);
                 }
-                if (isTimeout(e)) {
-                    // 超时是"服务端排队"的信号，重试只会加深拥塞
-                    log.warn("[Decision] 第 {} 次调用超时（不再重试，直接降级）：scene={} 原因={}",
-                            i + 1, scene, e.getMessage());
-                    break;
+                try {
+                    acquired = gate.tryAcquire(queueWaitMs, TimeUnit.MILLISECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new AiCallException("决策模型并发闸门等待被中断（fail-closed）：scene=" + scene);
                 }
-                log.warn("[Decision] 第 {} 次调用异常（将重试/回退）：scene={} 原因={}", i + 1, scene, e.getMessage());
-            } finally {
-                gate.release();
+                try {
+                    if (!acquired) {
+                        // Gate wait exhausted: the server is most likely saturated, so degrade instead of
+                        // stacking another request on its queue.
+                        // D6: this is a guard doing its job (not a single byte was sent) -> degraded, not failed.
+                        throw new com.holzyn.actor.shared.error.AiGateDegradedException(
+                                "决策模型并发闸门排队超时（降级，不重试）：scene=" + scene
+                                        + " 在途上限=" + gatePermits());
+                    }
+                    inFlight.incrementAndGet();
+                    counted = true;
+                    attemptsMade++;
+                    attemptListener.accept(attemptsMade);
+                    result = executor.postJson(endpoint.evaluateUrl(), effectiveApiKey(keySource, endpoint.local()),
+                            body, properties.getTimeoutConnectSeconds(), effectiveReadSeconds());
+                    consecutiveFailures.set(0);
+                    if (result.status() >= 500) {
+                        // 5xx is the gateway's own hiccup (loading, contract rejection, restart): retrying
+                        // once inside the same attempt budget recovers most of them without new load.
+                        lastStatus = result.status();
+                        if (i + 1 < attempts) {
+                            log.warn("[Decision] 第 {} 次调用 HTTP {}（服务端错误，重试一次）：scene={}",
+                                    i + 1, result.status(), scene);
+                            result = null;
+                            continue;
+                        }
+                        recordSaturation();
+                    } else {
+                        recordSuccess();
+                    }
+                } catch (Exception e) {
+                    lastError = e;
+                    if (isTimeout(e)) {
+                        // A timeout means this batch hit a slow gateway, not that the server is gone: the
+                        // concurrency gate already bounds the damage, and counting it would let one burst
+                        // switch the whole layer off. A two-game-day run showed exactly that - 134 read
+                        // timeouts opened the circuit 66 times, and every scene spent 77% of the window
+                        // degraded even though 97% of the calls would have succeeded.
+                        log.warn("[Decision] 第 {} 次调用超时（不再重试，直接降级）：scene={} 原因={}",
+                                i + 1, scene, e.getMessage());
+                        recordSaturation();
+                        break;
+                    }
+                    recordTransportFailure(scene);
+                    recordSaturation();
+                    log.warn("[Decision] 第 {} 次调用异常（将重试/回退）：scene={} 原因={}", i + 1, scene, e.getMessage());
+                } finally {
+                    if (counted) {
+                        inFlight.decrementAndGet();
+                    }
+                    if (acquired) {
+                        gate.release();
+                    }
+                }
+            }
+        } finally {
+            if (probe) {
+                breakerProbeInFlight.set(false);
             }
         }
         if (result == null) {
-            throw new AiCallException("决策模型调用失败（重试 " + attempts + " 次后仍失败）："
-                    + (lastError == null ? "未知" : lastError.getMessage()));
+            throw new AiCallException("决策模型调用失败（共尝试 " + attemptsMade + " 次，重试 "
+                    + Math.max(0, attemptsMade - 1) + " 次后仍失败）："
+                    + (lastError == null
+                    ? (lastStatus == null ? "未知" : "HTTP " + lastStatus)
+                    : lastError.getMessage()));
         }
         if (result.status() != 200) {
             throw new AiCallException("决策模型调用失败：HTTP " + result.status()
                     + "（端点 " + endpoint.evaluateUrl() + "；批上限/服务未就绪/鉴权失败均可导致）");
         }
         return result;
+    }
+
+    /**
+     * Adaptive ceiling of concurrent requests, in slots; -1 until the first call.
+     *
+     * <p>The configured {@code max-concurrent} is the hard gate, but the useful number is lower
+     * whenever the gateway queues: at 12 slots a decision that averages 11 s still timed out at the
+     * 20 s cap about one call in five, because the last requests in a burst wait behind the rest.
+     * Shrinking on saturation turns those timeouts (a sent, wasted, failed call) into immediate
+     * degradations (nothing sent, same programmatic fallback, no read-timeout burn).</p>
+     */
+    private final AtomicInteger adaptivePermits = new AtomicInteger(-1);
+
+    /** Requests currently holding a gate slot; bookkeeping for the adaptive ceiling. */
+    private final AtomicInteger inFlight = new AtomicInteger();
+
+    /** Consecutive successful calls; a sustained run grows the ceiling back one slot at a time. */
+    private final AtomicInteger successStreak = new AtomicInteger();
+
+    /** Successes needed before the ceiling grows by one slot. */
+    private static final int GROW_AFTER_SUCCESSES = 12;
+
+    /** Current soft ceiling: starts at {@code max-concurrent} and never falls below a third of it. */
+    private int softPermits() {
+        int configured = gatePermits();
+        if (adaptivePermits.get() <= 0) {
+            adaptivePermits.compareAndSet(adaptivePermits.get(), configured);
+        }
+        return Math.min(Math.max(adaptivePermits.get(), 1), configured);
+    }
+
+    /**
+     * Shrink the soft ceiling after a timeout, a 5xx, or a transport failure.
+     *
+     * <p>Multiplicative decrease by a quarter, floored at a third of {@code max-concurrent}: the floor
+     * keeps enough throughput for the decision layer to matter on a slow gateway, which a collapse to
+     * a single slot would not.</p>
+     */
+    private void recordSaturation() {
+        successStreak.set(0);
+        int floor = Math.max(2, gatePermits() / 3);
+        adaptivePermits.updateAndGet(cur -> {
+            int base = cur <= 0 ? gatePermits() : cur;
+            return Math.max(floor, base - Math.max(1, base / 4));
+        });
+    }
+
+    /** Grow the soft ceiling one slot after {@link #GROW_AFTER_SUCCESSES} consecutive successes. */
+    private void recordSuccess() {
+        int streak = successStreak.incrementAndGet();
+        if (streak < GROW_AFTER_SUCCESSES) {
+            return;
+        }
+        successStreak.set(0);
+        adaptivePermits.updateAndGet(cur -> {
+            int base = cur <= 0 ? gatePermits() : cur;
+            return Math.min(gatePermits(), base + 1);
+        });
     }
 
     /** 并发闸门（首次使用时按配置许可数创建；配置为 0/负数时按 1 兜底）。 */
@@ -751,15 +1123,174 @@ public class DecisionCallClient {
         return request > 0 ? Math.min(read, request) : read;
     }
 
-    /** 熔断检查：开路期内直接 fail-closed（不发 HTTP，避免饱和时继续灌入）。 */
-    private void ensureBreakerClosed(String scene) {
+    /**
+     * Count one transport failure and open the breaker once the threshold is reached.
+     *
+     * <p>Only connection-class failures reach this method: read timeouts are shed by the caller because
+     * they describe one slow batch, not a dead model server (`postWithRetry` explains the measurement).</p>
+     *
+     * <p>Only the first failure past the threshold opens the window: requests that were already in
+     * flight keep failing after the circuit opens, and letting each of them push the deadline back
+     * stacked one burst into a window many times the configured length.</p>
+     *
+     * @param scene decision scene, for the log line only
+     */
+    private void recordTransportFailure(String scene) {
+        int fails = consecutiveFailures.incrementAndGet();
+        int threshold = Math.max(1, properties.getBreakerFailureThreshold());
+        if (fails >= threshold && breakerOpenUntilMs <= 0) {
+            breakerOpenUntilMs = System.currentTimeMillis() + Math.max(0L, properties.getBreakerOpenMs());
+            log.warn("[Decision] 决策模型熔断打开：连续传输失败 {} 次，{} ms 内直接降级不再发请求（scene={}）",
+                    fails, properties.getBreakerOpenMs(), scene);
+        }
+    }
+
+    /**
+     * Reserve a call slot for a scene, or degrade without sending anything.
+     *
+     * <p>Three states: callable (0 open window), shed (inside the window), and probing (window
+     * expired, one half-open call decides). The shed state is what turns "send, wait 20 s, fail
+     * closed" into "degrade now": the caller still falls back to the programmatic path, but the gate
+     * slot and the read timeout are not spent first.</p>
+     *
+     * @param scene decision scene
+     * @return true when this caller holds the scene's probe slot and must release it afterwards
+     * @throws com.holzyn.actor.shared.error.AiGateDegradedException while the scene is shed or probing
+     */
+    private boolean acquireSceneSlot(String scene) {
+        SceneHealth health = healthOf(scene);
+        long now = System.currentTimeMillis();
+        long openUntil = health.openUntilMs;
+        if (openUntil > now) {
+            throw new com.holzyn.actor.shared.error.AiGateDegradedException(
+                    "决策模型场景熔断中（降级，暂不发请求）：scene=" + scene
+                            + " 剩余 " + (openUntil - now) + " ms");
+        }
+        if (openUntil > 0) {
+            // Window expired: exactly one half-open probe, everyone else keeps degrading.
+            if (!health.probeInFlight.compareAndSet(false, true)) {
+                throw new com.holzyn.actor.shared.error.AiGateDegradedException(
+                        "决策模型场景半开探测中（降级，等探测结果）：scene=" + scene);
+            }
+            health.openUntilMs = 0L;
+            log.info("[Decision] 场景 {} 熔断开窗结束，放行单次探测（此前连续开路 {} 次）",
+                    scene, health.consecutiveOpens.get());
+            return true;
+        }
+        if (health.probeInFlight.get()) {
+            throw new com.holzyn.actor.shared.error.AiGateDegradedException(
+                    "决策模型场景半开探测中（降级，等探测结果）：scene=" + scene);
+        }
+        return false;
+    }
+
+    /**
+     * Count one read timeout of a scene and shed it once the streak reaches the breaker threshold.
+     *
+     * <p>The window starts at {@link #SCENE_SHED_MIN_MS} and doubles per consecutive open, capped at
+     * {@link #SCENE_SHED_MAX_MS}: a scenario that was slow for a whole run stays slow for minutes,
+     * and re-probing it every few seconds would just burn one read timeout per probe. The shed is
+     * logged once, when the window opens.</p>
+     *
+     * @param scene decision scene
+     */
+    private void onSceneTimeout(String scene) {
+        SceneHealth health = healthOf(scene);
+        int fails = health.consecutiveTimeouts.incrementAndGet();
+        int threshold = properties == null ? 5 : Math.max(1, properties.getBreakerFailureThreshold());
+        if (fails < threshold || health.openUntilMs > 0) {
+            return;
+        }
+        int opens = health.consecutiveOpens.incrementAndGet();
+        long base = properties == null ? SCENE_SHED_MIN_MS
+                : Math.max(SCENE_SHED_MIN_MS, properties.getBreakerOpenMs());
+        long window = Math.min(SCENE_SHED_MAX_MS, base << Math.min(4, opens - 1));
+        health.openUntilMs = System.currentTimeMillis() + window;
+        log.warn("[Decision] 场景 {} 连续超时 {} 次，熔断 {} ms：该场景改走程序化兜底，"
+                + "网关并发留给其他场景（scene={}）", scene, fails, window, scene);
+    }
+
+    /**
+     * Clear a scene's timeout streak after a successful call and close its shed window.
+     *
+     * @param scene decision scene
+     */
+    private void onSceneSuccess(String scene) {
+        SceneHealth health = healthOf(scene);
+        health.consecutiveTimeouts.set(0);
+        health.consecutiveOpens.set(0);
+        if (health.openUntilMs > 0) {
+            health.openUntilMs = 0L;
+            log.info("[Decision] 场景 {} 探测成功，熔断关闭", scene);
+        }
+    }
+
+    /** Per-scene health state (created on first use). */
+    private SceneHealth healthOf(String scene) {
+        String key = scene == null || scene.isBlank() ? "unknown" : scene;
+        return sceneHealth.computeIfAbsent(key, k -> new SceneHealth());
+    }
+
+    /**
+     * Read-only snapshot of the per-scene timeout streaks and shed windows.
+     *
+     * <p>Shape is flat on purpose: the debug page prints it as a table, and a nested record would
+     * need a converter for values the operator reads by eye.</p>
+     *
+     * @return scene → {consecutiveTimeouts, consecutiveOpens, shedRemainingMs}
+     */
+    public Map<String, Map<String, Object>> sceneHealthSnapshot() {
+        Map<String, Map<String, Object>> out = new LinkedHashMap<>();
+        long now = System.currentTimeMillis();
+        sceneHealth.forEach((scene, health) -> {
+            long openUntil = health.openUntilMs;
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("consecutiveTimeouts", health.consecutiveTimeouts.get());
+            row.put("consecutiveOpens", health.consecutiveOpens.get());
+            row.put("shedRemainingMs", openUntil > now ? openUntil - now : 0L);
+            out.put(scene, row);
+        });
+        return out;
+    }
+
+    /**
+     * Reserve one call slot against the breaker.
+     *
+     * <p>Open window: the caller degrades immediately and no HTTP is sent. Expired window: the first
+     * caller becomes the single half-open probe, clears the failure count and closes the breaker; the
+     * others keep degrading until the probe reports back. Without that gate a single timeout after the
+     * window re-opened the circuit for another full window, because the failure count was only cleared
+     * on success, so one burst kept every scene degraded for minutes.</p>
+     *
+     * @param scene decision scene, for the degrade message only
+     *
+     * @return true when this caller holds the probe slot and must release it afterwards
+     */
+    private boolean acquireBreakerSlot(String scene) {
         long openUntil = breakerOpenUntilMs;
-        if (openUntil > 0 && System.currentTimeMillis() < openUntil) {
-            // D6：熔断开路同样属于「护栏生效」而非供应商失败 → degraded
+        if (openUntil <= 0) {
+            if (breakerProbeInFlight.get()) {
+                // D6: the probe is a guard waiting for its verdict, not a provider failure -> degraded.
+                throw new com.holzyn.actor.shared.error.AiGateDegradedException(
+                        "决策模型熔断半开探测中（降级，等探测结果）：scene=" + scene);
+            }
+            return false;
+        }
+        long now = System.currentTimeMillis();
+        if (now < openUntil) {
+            // D6: the open breaker is a guard working as designed, not a provider failure -> degraded.
             throw new com.holzyn.actor.shared.error.AiGateDegradedException(
                     "决策模型熔断中（降级，暂不发请求）：scene=" + scene
-                            + " 剩余 " + (openUntil - System.currentTimeMillis()) + " ms");
+                            + " 剩余 " + (openUntil - now) + " ms");
         }
+        if (!breakerProbeInFlight.compareAndSet(false, true)) {
+            throw new com.holzyn.actor.shared.error.AiGateDegradedException(
+                    "决策模型熔断半开探测中（降级，等探测结果）：scene=" + scene);
+        }
+        consecutiveFailures.set(0);
+        breakerOpenUntilMs = 0L;
+        log.info("[Decision] 熔断开窗结束，放行单次半开探测：scene={}", scene);
+        return true;
     }
 
     /** 是否超时类异常（含 cause 链）：超时不重试。 */
@@ -782,9 +1313,6 @@ public class DecisionCallClient {
     /** 用量入账（0 token；失败仅告警）。 */
     private void recordUsage(Long uid, Long projectId, Long characterId, Long providerId, String scene,
                              long durationMs, String modelId) {
-        if (usageLogService == null) {
-            return;
-        }
         try {
             usageLogService.record(new AiUsageRecord(uid, projectId, characterId, providerId, modelId,
                     scene, 0, 0, 0, 0, (int) Math.min(Integer.MAX_VALUE, durationMs)));
@@ -793,16 +1321,30 @@ public class DecisionCallClient {
         }
     }
 
-    /** 解析 API Key（专用 Key 优先；否则复用当前文本模型供应商；失败由调用方 fail-closed）。 */
-    private String resolveApiKey(Long userId, Long projectId, boolean local) {
-        if (local) {
+    /**
+     * 解析 API Key（专用 Key 优先；自动开启时取决策模型所在供应商；否则复用当前文本模型供应商；
+     * 失败由调用方 fail-closed）。
+     *
+     * @param userId    归属用户
+     *
+     * @param projectId 项目 ID
+     *
+     * @param endpoint  已解析的端点（自动开启时决定 Key 来源）
+     *
+     * @return 生效 Key（本地形态返回 null）
+     */
+    private String resolveApiKey(Long userId, Long projectId, DecisionEndpoint endpoint) {
+        if (endpoint != null && endpoint.local()) {
             return null;
         }
         String dedicated = properties.getApiKey();
         if (dedicated != null && !dedicated.isBlank()) {
             return dedicated.trim();
         }
-        AiProviderConfig config = modelApiService.provider(userId, projectId, null);
+        AiProviderConfig config = endpoint != null && endpoint.auto() ? autoModel() : null;
+        if (config == null) {
+            config = modelApiService.provider(userId, projectId, null);
+        }
         if (config == null || config.apiKey() == null || config.apiKey().isBlank()) {
             throw new AiCallException("文本模型供应商未配置 API Key（决策模型与其同 Key）");
         }

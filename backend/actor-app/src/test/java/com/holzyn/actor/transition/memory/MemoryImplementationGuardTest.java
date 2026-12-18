@@ -28,11 +28,12 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 记忆实现选择的启动校验（B2）。
+ * Startup validation for the memory implementation choice.
  *
- * <p>它守的是一条「静默失效」边界：{@code @ConditionalOnProperty} 在取值拼错时只是让两个实现
- * 都不装配——不报错。如果消费方是可选注入，世界会安静地不再沉淀记忆。
- * 本测试断言那个值一旦非法，启动就必须失败并带上可读的中文诊断。</p>
+ * It guards a silent-failure boundary. When the value is misspelled, ConditionalOnProperty only stops both
+ * implementations from being wired up, without reporting an error. If the consumer injects the dependency
+ * optionally, the world quietly stops accumulating memories. This test asserts that an illegal value must make
+ * startup fail with a readable Chinese diagnostic.
  */
 class MemoryImplementationGuardTest {
 

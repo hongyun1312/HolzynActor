@@ -227,7 +227,7 @@ public record WorldMapBrief(String terrainFamily, List<Region> regions, Settleme
      * <p><b>为什么必须有这一档</b>：{@link #genericFallback(int)} 不带任何设施，机制兜底地图就只会
      * 生成「广场/民居/柴房」这类通用要素，而世界地点表里是「渡口/牌坊/小庙/县城」。两套名字对不上，
      * 角色的 {@code move_to} 到地点名就永远解析不到落点——P6 七日验收里 13.96% 的因果违反
-     * （R1 未解析目标 + R3 路径未物化）全部由此而来。</p>
+ * （未解析目标 + 路径未物化）全部由此而来。</p>
      *
      * <p>这里把每个<b>还没有坐标</b>的世界地点变成一个具名设施（名字沿用地点原名），落位器会把它
      * 放在聚落核心附近；随后 {@code backfillCentersFromMap} 按同名要素把中心坐标回填给地点表，
@@ -238,10 +238,10 @@ public record WorldMapBrief(String terrainFamily, List<Region> regions, Settleme
      * @return 兜底契约（aiGenerated=false）
      */
     public static WorldMapBrief fromLocations(int households,
-                                              List<com.holzyn.actor.shared.dto.WorldLocationView> locations) {
+                                              List<com.holzyn.actor.shared.dto.world.WorldLocationView> locations) {
         List<Facility> facilities = new ArrayList<>();
         if (locations != null) {
-            for (com.holzyn.actor.shared.dto.WorldLocationView loc : locations) {
+            for (com.holzyn.actor.shared.dto.world.WorldLocationView loc : locations) {
                 Facility f = facilityOf(loc);
                 if (f != null) {
                     facilities.add(f);
@@ -262,7 +262,7 @@ public record WorldMapBrief(String terrainFamily, List<Region> regions, Settleme
      * @param loc 世界地点（null 或没有名字时返回 null）
      * @return 设施（可空）
      */
-    public static Facility facilityOf(com.holzyn.actor.shared.dto.WorldLocationView loc) {
+    public static Facility facilityOf(com.holzyn.actor.shared.dto.world.WorldLocationView loc) {
         if (loc == null || loc.name() == null || loc.name().isBlank()) {
             return null;
         }

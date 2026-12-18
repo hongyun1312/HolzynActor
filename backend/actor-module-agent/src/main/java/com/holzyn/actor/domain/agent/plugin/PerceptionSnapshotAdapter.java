@@ -19,23 +19,31 @@
 package com.holzyn.actor.domain.agent.plugin;
 
 import com.holzyn.actor.domain.agent.perception.PerceptionService;
-import com.holzyn.actor.shared.port.PerceptionSnapshotPort;
+import com.holzyn.actor.domain.agent.runtime.StimulusLogService;
+import com.holzyn.actor.shared.dto.agent.StimulusLogView;
+import com.holzyn.actor.shared.port.agent.PerceptionSnapshotPort;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.ObjectMapper;
 
+import java.util.ArrayList;
+import java.util.List;
+
 /**
- * {@link PerceptionSnapshotPort}（P140）的过渡实现：只读 {@code buildPerception}。
+ * Read-only implementation of {@link PerceptionSnapshotPort} for the debug console (P140 + P141).
  *
- * <p><b>为什么不走 {@code buildPerceptionText}</b>：那条路径会向沙盘发布「想法气泡」
- * （{@code publishPerceptionThought}），而调试台看一眼不该在世界里留下痕迹。
- * 契约刻意只暴露无副作用的快照方法——这条边界在端口注释里写着，实现照做即可。</p>
+ * The snapshot path calls {@code buildPerception} and never {@code buildPerceptionText}: the latter
+ * publishes a sandbox thought bubble, and looking at an NPC must not leave a trace in the world.
+ *
+ * The stimulus path rebuilds every ring-buffer entry as an immutable record. Handing out the entry
+ * itself would expose a mutable bean, turning a diagnostic buffer into shared writable state.
  */
 @Component
 @RequiredArgsConstructor
 public class PerceptionSnapshotAdapter implements PerceptionSnapshotPort {
 
     private final PerceptionService perceptionService;
+    private final StimulusLogService stimulusLogService;
     private final ObjectMapper objectMapper;
 
     @Override
@@ -45,5 +53,19 @@ public class PerceptionSnapshotAdapter implements PerceptionSnapshotPort {
             return null;
         }
         return objectMapper.writeValueAsString(vo);
+    }
+
+    @Override
+    public List<StimulusLogView> recentStimuli(long projectId, int limit) {
+        List<StimulusLogService.Entry> rows = stimulusLogService.recent(projectId, limit);
+        if (rows == null) {
+            return new ArrayList<>(0);
+        }
+        List<StimulusLogView> out = new ArrayList<>(rows.size());
+        for (StimulusLogService.Entry e : rows) {
+            out.add(new StimulusLogView(e.getId(), e.getGameSecond(), e.getRealTime(), e.getType(),
+                    e.getNpcRef(), e.getStimulusText(), e.getResult(), e.getDetail()));
+        }
+        return out;
     }
 }

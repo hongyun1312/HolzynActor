@@ -20,11 +20,11 @@ package com.holzyn.actor.domain.npc.plugin;
 
 import com.holzyn.actor.domain.npc.profile.entity.ActorCharacter;
 import com.holzyn.actor.domain.npc.profile.repository.ActorCharacterRepository;
-import com.holzyn.actor.shared.dto.CharacterSeedCommand;
-import com.holzyn.actor.shared.port.CharacterSeedPort;
+import com.holzyn.actor.shared.dto.character.CharacterSeedCommand;
+import com.holzyn.actor.shared.port.character.CharacterSeedPort;
 
 /**
- * 角色落库端口的过渡实现（R7 随 npc 构件收口）。
+ * 角色落库端口的过渡实现（随 npc 构件收口）。
  *
  * <p><b>为什么直接写仓储</b>：{@code actor_profile} 目前没有「创建角色」的门面服务——
  * 既有的 {@code PersonaBootstrapService}（growth）做的是「建档」（生成人格/目标/关系），

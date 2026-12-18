@@ -83,16 +83,16 @@ class ForesightServiceTest {
 
     // ==================== 前瞻段组装 ====================
 
-    /** 段包含候选要求 + 宏观注入占位（无宏观服务=省略宏观段）。 */
+    /** Section carries the candidate requirement plus the optional macro block. */
     @Test
     void buildSectionContainsCandidatesAndOptionalMacro() {
         String section = service.buildSection(100L, "special:3", 36000L);
         assertNotNull(section);
         assertTrue(section.contains("candidates"));
-        assertTrue(section.contains("候选行动"));
+        assertTrue(section.contains("candidate actions"));
         assertTrue(section.contains("action"));
-        // 未装配 MacroStateService → 无【当下时局】段（零阻断）
-        assertFalse(section.contains("【当下时局】"));
+        // No macro port wired, so the macro block must stay absent
+        assertFalse(section.contains("【World now】"));
     }
 
     // ==================== 会话记录（open → recordIfOpen → close） ====================
@@ -107,7 +107,7 @@ class ForesightServiceTest {
                 Map.of("action", "等一会再去", "consequence", "可能错过")));
 
         service.open(100L, "special:3", "沈砚秋", 36000L, "事件重要度=5",
-                "有人在争摊位", "—— 前瞻推演（本轮要求） ——\n请先设想 3 个候选行动…");
+                "有人在争摊位", "— Foresight (this turn) —\nFirst imagine 3 candidate actions...");
         service.recordIfOpen(100L, "special:3", decision);
 
         ArgumentCaptor<ActorForesightRecord> captor = ArgumentCaptor.forClass(ActorForesightRecord.class);

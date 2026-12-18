@@ -11,7 +11,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * WorldGenSchemaValidator character 工作流校验（M4 适配轮 2026-09-29_05）单元测试。
+ * WorldGenSchemaValidator character 工作流校验（适配轮 _05）单元测试。
  * <p>职责：验证——阵容校验（包裹/裸数组归一、name/role 必填）、
  * 角色深度校验（4 段结构、skeleton.name 必填、beliefs 数组、包裹归一）、读取角色数组。</p>
  */

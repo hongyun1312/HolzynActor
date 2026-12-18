@@ -9,7 +9,7 @@ import com.holzyn.actor.domain.memory.repository.ActorCoreMemoryRepository;
 import com.holzyn.actor.domain.memory.repository.ActorMemoryArchiveRepository;
 import com.holzyn.actor.domain.memory.repository.ActorMemoryRepository;
 import com.holzyn.actor.domain.memory.repository.ActorMemoryWorkingRepository;
-import com.holzyn.actor.shared.port.ProjectPort;
+import com.holzyn.actor.shared.port.project.ProjectPort;
 import com.holzyn.actor.shared.kernel.SimClock;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -41,12 +41,12 @@ import static org.mockito.Mockito.when;
 import com.holzyn.actor.domain.memory.service.MemoryArchiveService;
 
 /**
- * 归档服务单元测试（M4，domain/memory/service，同包）。
+ * 归档服务单元测试（domain/memory/service，同包）。
  * <p>职责：验证——手动归档 L2/L3（归档行字段 + 软删）、批量分发、L2 版本链更新（新条 version+1 +
  * supersedes_id + 旧条软删 + 旧条归档 superseded）、还原（L2/L3 + 去重跳过 + 块键已占用版本链）、
  * 超龄归档判定与扫描（重要度/游戏日/低访问过滤）、保留策略（上限滚动软删 + 二次物理清理）、
  * 预算淘汰归档（默认关）、反思降级（重要度阈值过滤）、export JSON/Markdown、归档软删。</p>
- * <p>设计依据：《记忆系统分层重构 L1/L2/L3/归档 设计方案 V1.0》§6.5/§8/§13（M4）。</p>
+ * <p>设计依据：《记忆系统分层重构 L1/L2/L3/归档 设计方案 V1.0》§6.5/§8/§13。</p>
  */
 class MemoryArchiveServiceTest {
 
@@ -189,6 +189,15 @@ class MemoryArchiveServiceTest {
                         && inv.getArgument(2).equals(x.getBlockKey())
                         && Integer.valueOf(0).equals(x.getDeleted()))
                 .toList());
+        // Ports are required at the injection point, so the hand-built instance states what the caller used to
+        // infer from a missing slot: current user 1, a mounted world, and a project the caller may touch.
+        com.holzyn.actor.shared.port.IdentityPort identityPortStub =
+                org.mockito.Mockito.mock(com.holzyn.actor.shared.port.IdentityPort.class);
+        org.mockito.Mockito.when(identityPortStub.currentUserId()).thenReturn(1L);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "identityPort", identityPortStub);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "worldGate", MemoryTestPorts.worldMounted());
+        org.mockito.Mockito.when(projectPort.existsForUser(org.mockito.ArgumentMatchers.anyLong(),
+                org.mockito.ArgumentMatchers.anyLong())).thenReturn(true);
     }
 
     // ==================== 测试数据 ====================
@@ -538,7 +547,7 @@ class MemoryArchiveServiceTest {
         assertEquals(1, a.getDeleted());
     }
 
-    // ==================== O2 世界运行时门控（2026-09-16 用户需求：启动全静止，进入沙盘才运行） ====================
+    // ==================== O2 世界运行时门控（用户需求：启动全静止，进入沙盘才运行） ====================
 
     /**
      * O2 门控：定时维护只处理运行中的世界——未激活项目跳过超龄扫描/保留滚动/二次清理
@@ -551,7 +560,7 @@ class MemoryArchiveServiceTest {
         when(projectPort.allProjectIds()).thenReturn(List.of(100L, 101L));
         ReflectionTestUtils.setField(service, "maintenanceEnabled", true);
         ReflectionTestUtils.setField(service, "ageScanEnabled", true);
-        var gate = Mockito.mock(com.holzyn.actor.shared.port.DecisionActivationPort.class);
+        var gate = Mockito.mock(com.holzyn.actor.shared.port.decision.DecisionActivationPort.class);
         when(gate.isActive(100L)).thenReturn(true);
         when(gate.isActive(101L)).thenReturn(false);
         ReflectionTestUtils.setField(service, "runtimeGate", gate);

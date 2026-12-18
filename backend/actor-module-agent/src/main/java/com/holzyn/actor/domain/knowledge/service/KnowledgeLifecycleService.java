@@ -20,8 +20,8 @@ package com.holzyn.actor.domain.knowledge.service;
 
 import com.holzyn.actor.domain.knowledge.entity.ActorKnowledgeDoc;
 import com.holzyn.actor.domain.knowledge.repository.ActorKnowledgeDocRepository;
-import com.holzyn.actor.shared.port.ProjectPort;
-import com.holzyn.actor.shared.port.WorldClockReadPort;
+import com.holzyn.actor.shared.port.project.ProjectPort;
+import com.holzyn.actor.shared.port.world.WorldClockReadPort;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -58,7 +58,7 @@ import com.holzyn.actor.domain.knowledge.service.KnowledgeRetrievalService;
  * <p><b>依赖注入约定</b>：构造器=纯数据仓库（可单测直造）；worldClock 字段注入（null=未装配
  * [单测]跳过游戏日换算——不评估，对齐 MemoryArchiveService 风格）。</p>
  * <p>设计依据：《调研报告》②-2（知识文档增状态机 hot/warm/stale/archived：引用率/访问频率驱动
- * 衰减；反思/失败样本可提升知识置信度；对齐记忆层既有遗忘机制）；Evolve（R6）+ T2/T4。</p>
+ * 衰减；反思/失败样本可提升知识置信度；对齐记忆层既有遗忘机制）；Evolve+ T2/T4。</p>
  */
 @Slf4j
 @Service
@@ -111,8 +111,10 @@ public class KnowledgeLifecycleService {
     /** 项目读侧契约（全项目扫描遍历用）。 */
     private final ProjectPort projectPort;
 
-    /** 世界时钟（游戏日换算；null=未装配[单测]跳过评估）。 */
-    @Autowired(required = false)
+    /**
+     * 世界时钟（游戏日换算）。
+     */
+    @Autowired
     @Lazy
     private WorldClockReadPort worldClockService;
 
@@ -275,19 +277,14 @@ public class KnowledgeLifecycleService {
     }
 
     /**
-     * 世界闸门（V1.1.2-beta.1 M4）：世界未挂载时维护任务<b>零 DB 写入、零 AI 调用</b>（AC12）。
-     * 未装配（单测直接 {@code new}）时退化为直接执行；字段注入不改构造器（AGENTS §8.1.2）。
+ * 世界闸门（V1.1.2-beta.1）：世界未挂载时维护任务零 DB 写入、零 AI 调用（AC12）。
      */
-    @Autowired(required = false)
-    private com.holzyn.actor.shared.port.WorldGatePort worldGate;
+    @Autowired
+    private com.holzyn.actor.shared.port.project.WorldGatePort worldGate;
 
     /** 经世界闸门执行；未装配闸门（单测）时直接执行 */
     private void gated(String name, Runnable body) {
-        if (worldGate == null) {
-            body.run();
-        } else {
             worldGate.tryMaintenance(name, body);
-        }
     }
 
     /**
@@ -376,9 +373,6 @@ public class KnowledgeLifecycleService {
     /** 当前游戏日（世界时钟不可用返回 null——不评估，防误衰减）。 */
     private Long currentGameDay(Long projectId) {
         try {
-            if (worldClockService == null) {
-                return null;
-            }
             Long sec = worldClockService.currentEngineGameSecond(projectId);
             return sec == null ? null : Math.floorDiv(sec, 86400L);
         } catch (Exception e) {
@@ -398,7 +392,7 @@ public class KnowledgeLifecycleService {
      * 时钟/速率缺失或换算失败 → null（跳过该文档，不误衰减）。
      */
     private Long daysSinceAccess(Long projectId, ActorKnowledgeDoc doc, Long nowGameDay) {
-        if (nowGameDay == null || worldClockService == null) {
+        if (nowGameDay == null ) {
             return null;
         }
         try {

@@ -26,35 +26,37 @@ import org.springframework.data.repository.query.Param;
 import java.util.List;
 
 /**
- * 决策点台账仓库（actor_decision_log，P0-03 度量基座）。
- * <p>职责：落一行=一个决策点；按游戏日分组统计 AI/兜底/预算降级/缺失 各来源数量与占比
- * （审计 P0-02 验收 1「三类之和 = 该日应有的决策点总数」）。</p>
+ * Decision ledger repository (actor_decision_log, P0-03 measurement base).
+ *
+ * <p>One row per decision point, so "the three sources add up to the day's decision points" stays
+ * checkable. Counts are exposed both per game day and per game second; the second form exists
+ * because a tick window is re-derived after it closes (see DecisionLedgerService).</p>
  */
 public interface ActorDecisionLogRepository extends JpaRepository<ActorDecisionLog, Long> {
 
     /**
-     * 按项目 + 游戏日统计各决策来源数量。
+     * Decision counts per source for one game day.
      *
-     * @param projectId 项目 ID
+     * @param projectId project id
      *
-     * @param gameDay 游戏日（自纪元起）
+     * @param gameDay game day counted from the epoch
      *
-     * @return 投影列表 [decision_source, 数量]
+     * @return projection rows [decision_source, count]
      */
     @Query("select d.decisionSource as source, count(d) as cnt from ActorDecisionLog d "
             + "where d.projectId = :projectId and d.gameDay = :gameDay group by d.decisionSource")
     List<SourceCount> countBySource(@Param("projectId") Long projectId, @Param("gameDay") Long gameDay);
 
     /**
-     * 按项目 + 游戏秒窗口统计各决策来源数量（供每轮 tick 统计持久化）。
+     * Decision counts per source inside a game second window.
      *
-     * @param projectId 项目 ID
+     * @param projectId project id
      *
-     * @param fromSecond 窗口下界（含）
+     * @param fromSecond window lower bound (inclusive)
      *
-     * @param toSecond 窗口上界（不含）
+     * @param toSecond window upper bound (exclusive)
      *
-     * @return 投影列表 [decision_source, 数量]
+     * @return projection rows [decision_source, count]
      */
     @Query("select d.decisionSource as source, count(d) as cnt from ActorDecisionLog d "
             + "where d.projectId = :projectId and d.gameSecond >= :fromSecond and d.gameSecond < :toSecond "
@@ -64,35 +66,68 @@ public interface ActorDecisionLogRepository extends JpaRepository<ActorDecisionL
                                            @Param("toSecond") Long toSecond);
 
     /**
-     * 某游戏日决策点总数（三类/四类来源之和 = 该日决策点总数）。
+     * Counts per game second and source over a span.
      *
-     * @param projectId 项目 ID
+     * <p>One query covers every window that still receives late rows: a decision writes its ledger
+     * row minutes after its tick closed, so re-deriving window by window would cost one query per
+     * window. The caller buckets the rows into windows.</p>
      *
-     * @param gameDay 游戏日（自纪元起）
+     * @param projectId project id
      *
-     * @return 决策点总数
+     * @param fromSecond span lower bound (inclusive)
+     *
+     * @param toSecond span upper bound (exclusive)
+     *
+     * @return projection rows [game_second, decision_source, count]
+     */
+    @Query("select d.gameSecond as gameSecond, d.decisionSource as source, count(d) as cnt "
+            + "from ActorDecisionLog d where d.projectId = :projectId "
+            + "and d.gameSecond >= :fromSecond and d.gameSecond < :toSecond "
+            + "group by d.gameSecond, d.decisionSource")
+    List<SecondSourceCount> countBySecondAndSource(@Param("projectId") Long projectId,
+                                                   @Param("fromSecond") Long fromSecond,
+                                                   @Param("toSecond") Long toSecond);
+
+    /**
+     * Total decision points of one game day.
+     *
+     * @param projectId project id
+     *
+     * @param gameDay game day counted from the epoch
+     *
+     * @return decision point count
      */
     long countByProjectIdAndGameDay(Long projectId, Long gameDay);
 
     /**
-     * 查询某项目某游戏日的决策台账明细（按 id 升序=决策先后）。
+     * Decision ledger of one game day, oldest first.
      *
-     * @param projectId 项目 ID
+     * @param projectId project id
      *
-     * @param gameDay 游戏日（自纪元起）
+     * @param gameDay game day counted from the epoch
      *
-     * @return 明细列表
+     * @return ledger rows
      */
     List<ActorDecisionLog> findByProjectIdAndGameDayOrderByIdAsc(Long projectId, Long gameDay);
 
-    /**
-     * 来源计数投影（source=DecisionSource 枚举名，cnt=数量）。
-     */
+    /** Source count projection (source = DecisionSource name, cnt = number of rows). */
     interface SourceCount {
-        /** 决策来源枚举名（DECISION_SOURCE 列） */
+        /** Decision source name (DECISION_SOURCE column). */
         String getSource();
 
-        /** 数量 */
+        /** Row count. */
+        Long getCnt();
+    }
+
+    /** Per-second source count projection, used to re-derive tick windows after they close. */
+    interface SecondSourceCount {
+        /** Game second the decision was perceived at. */
+        Long getGameSecond();
+
+        /** Decision source name (DECISION_SOURCE column). */
+        String getSource();
+
+        /** Row count. */
         Long getCnt();
     }
 }

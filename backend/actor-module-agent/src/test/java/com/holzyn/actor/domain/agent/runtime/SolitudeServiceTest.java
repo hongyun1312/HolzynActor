@@ -1,6 +1,6 @@
 package com.holzyn.actor.domain.agent.runtime;
 
-import com.holzyn.actor.shared.dto.CharacterProfileView;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -19,7 +19,7 @@ import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.when;
 
 /**
- * 独处判定服务单元测试（实时行为决策系统 M4，domain/agent/runtime，同包）。
+ * 独处判定服务单元测试（实时行为决策系统，domain/agent/runtime，同包）。
  * <p>职责：验证独处判定（Q10 用户决策：同地点无其他特殊 NPC 且无人群 NPC 才算独处）——
  * 无人在场 / 有其他特殊 NPC / 有人群 NPC / 开关关闭 / 自身位置未知 等分支；独处段文本。</p>
  *
@@ -114,7 +114,8 @@ class SolitudeServiceTest {
     @Test
     void solitudeSegment_returnsTextWhenAlone() {
         when(characterQueryPort.profilesOfProject(eq(1L))).thenReturn(List.of(profileOf(1L, "竹林茅舍")));
-        assertEquals("【独处】此刻四周没有旁人，只有你独自一人", service.solitudeSegment(1L, "npc:1"));
+        assertEquals("【Alone】 No one else is around right now; you are on your own.",
+                service.solitudeSegment(1L, "npc:1"));
     }
 
     @Test

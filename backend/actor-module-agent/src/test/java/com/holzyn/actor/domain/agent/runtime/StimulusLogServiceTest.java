@@ -10,7 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 刺激日志服务单元测试（实时行为决策系统 M5，domain/agent/runtime，同包）。
+ * 刺激日志服务单元测试（实时行为决策系统，domain/agent/runtime，同包）。
  * <p>职责：验证——① 记录 + 最近查询（倒序/项目过滤/limit 截断）；② 护栏命中统计分组；
  * ③ 环形缓冲上限（超出丢弃最旧，防内存膨胀）。</p>
  */

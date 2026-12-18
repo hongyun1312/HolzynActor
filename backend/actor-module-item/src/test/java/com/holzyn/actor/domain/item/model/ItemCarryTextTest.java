@@ -18,7 +18,7 @@
 
 package com.holzyn.actor.domain.item.model;
 
-import com.holzyn.actor.shared.dto.ItemView;
+import com.holzyn.actor.shared.dto.item.ItemView;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 

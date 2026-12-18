@@ -1,16 +1,16 @@
 package com.holzyn.actor.domain.assistant.service;
 
-import com.holzyn.actor.shared.dto.CharacterProfileView;
-import com.holzyn.actor.shared.dto.KnowledgeHit;
-import com.holzyn.actor.shared.dto.NpcInnerStateView;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
+import com.holzyn.actor.shared.dto.memory.KnowledgeHit;
+import com.holzyn.actor.shared.dto.character.NpcInnerStateView;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
-import com.holzyn.actor.shared.port.NpcStatePort;
-import com.holzyn.actor.shared.port.CharacterKnowledgePort;
+import com.holzyn.actor.shared.port.character.NpcStatePort;
+import com.holzyn.actor.shared.port.memory.CharacterKnowledgePort;
 import com.holzyn.actor.shared.port.IdentityPort;
 import com.holzyn.actor.domain.assistant.config.AssistantProperties;
 import com.holzyn.actor.domain.assistant.vo.AssistantCardVO;
 import com.holzyn.actor.domain.assistant.vo.AssistantSourceVO;
-import com.holzyn.actor.shared.port.WorldGraphPort;
+import com.holzyn.actor.shared.port.world.WorldGraphPort;
 import com.holzyn.actor.shared.view.WorldGraphVO;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -38,8 +38,8 @@ class AssistantToolExecutorTest {
 
     private WorldGraphPort worldGraph;
     private NpcStatePort npcStatePort;
-    private com.holzyn.actor.shared.port.WorldRuntimePort worldClockService;
-    private com.holzyn.actor.shared.port.WorldPerceptionPort worldOutlookService;
+    private com.holzyn.actor.shared.port.world.WorldRuntimePort worldClockService;
+    private com.holzyn.actor.shared.port.world.WorldPerceptionPort worldOutlookService;
     private CharacterKnowledgePort knowledgeRetrievalService;
     private AssistantDocsRagService docsRagService;
     private CharacterQueryPort characterRepository;
@@ -55,8 +55,8 @@ class AssistantToolExecutorTest {
     void setUp() {
         worldGraph = Mockito.mock(WorldGraphPort.class);
         npcStatePort = Mockito.mock(NpcStatePort.class);
-        worldClockService = Mockito.mock(com.holzyn.actor.shared.port.WorldRuntimePort.class);
-        worldOutlookService = Mockito.mock(com.holzyn.actor.shared.port.WorldPerceptionPort.class);
+        worldClockService = Mockito.mock(com.holzyn.actor.shared.port.world.WorldRuntimePort.class);
+        worldOutlookService = Mockito.mock(com.holzyn.actor.shared.port.world.WorldPerceptionPort.class);
         knowledgeRetrievalService = Mockito.mock(CharacterKnowledgePort.class);
         docsRagService = Mockito.mock(AssistantDocsRagService.class);
         characterRepository = Mockito.mock(CharacterQueryPort.class);
@@ -65,7 +65,7 @@ class AssistantToolExecutorTest {
         executor = new AssistantToolExecutor(worldGraph, npcStatePort, worldClockService,
                 worldOutlookService, knowledgeRetrievalService, docsRagService, characterRepository,
                 currentUserProvider, properties);
-        // M3/M4：观测与干预服务为字段注入（不改变构造签名），测试经反射注入 mock
+        // /：观测与干预服务为字段注入（不改变构造签名），测试经反射注入 mock
         observationService = Mockito.mock(AssistantObservationService.class);
         interventionService = Mockito.mock(AssistantInterventionService.class);
         ReflectionTestUtils.setField(executor, "observationService", observationService);
@@ -241,10 +241,10 @@ class AssistantToolExecutorTest {
         assertEquals(12, specs.size());
         assertTrue(specs.stream().anyMatch(s -> s.name().equals("character_state")));
         assertTrue(specs.stream().anyMatch(s -> s.name().equals("search_project_docs")));
-        // M3：运行观测
+        // 运行观测
         assertTrue(specs.stream().anyMatch(s -> s.name().equals("trace_chain")));
         assertTrue(specs.stream().anyMatch(s -> s.name().equals("ai_call_stats")));
-        // M4：世界干预
+        // 世界干预
         assertTrue(specs.stream().anyMatch(s -> s.name().equals("world_intervene")));
     }
 

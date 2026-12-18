@@ -19,9 +19,9 @@
 package com.holzyn.actor.runtime.tick;
 
 import com.holzyn.actor.shared.kernel.EventJournal;
-import com.holzyn.actor.shared.port.WorldActionDispatchPort;
-import com.holzyn.actor.shared.port.WorldAdvancePort;
-import com.holzyn.actor.shared.port.WorldGatePort;
+import com.holzyn.actor.shared.port.world.WorldActionDispatchPort;
+import com.holzyn.actor.shared.port.world.WorldAdvancePort;
+import com.holzyn.actor.shared.port.project.WorldGatePort;
 import com.holzyn.actor.shared.view.ActionDispatchReport;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;

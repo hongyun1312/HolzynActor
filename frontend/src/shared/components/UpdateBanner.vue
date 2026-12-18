@@ -13,20 +13,25 @@
 -->
 <template>
   <!--
-    全局更新横幅（U1 更新地基）：发现新版本 → 顶部轻量提示「真实世界再进化」。
-    不打断当前对谈/沙盘操作；「查看」进入设置-更新与版本页处理，「稍后」本次会话内隐藏。
+    Global update banner: when a new version appears, a light prompt at the top of the window.
+    It never interrupts dialogue or the sandbox; View opens the update settings page and Later hides
+    it for this session only.
   -->
   <transition name="uv-banner">
     <div v-if="visible" class="uv-banner">
       <div class="uv-banner-inner">
         <span class="uv-banner-pulse" />
         <span class="uv-banner-text">
-          <template v-if="store.portable">发现新版本 v{{ store.newVersion }} · 前往下载页更新</template>
-          <template v-else-if="store.downloaded">新版 v{{ store.newVersion }} 已就绪，真实世界再进化</template>
-          <template v-else>发现新版本 v{{ store.newVersion }} · 真实世界再进化</template>
+          <template v-if="store.portable">{{
+            t('shell.updateBanner.portable', { version: store.newVersion })
+          }}</template>
+          <template v-else-if="store.downloaded">{{
+            t('shell.updateBanner.ready', { version: store.newVersion })
+          }}</template>
+          <template v-else>{{ t('shell.updateBanner.available', { version: store.newVersion }) }}</template>
         </span>
-        <el-button size="small" type="primary" @click="goUpdateSettings">查看</el-button>
-        <el-button size="small" text @click="dismiss">稍后</el-button>
+        <el-button size="small" type="primary" @click="goUpdateSettings">{{ t('common.action.view') }}</el-button>
+        <el-button size="small" text @click="dismiss">{{ t('shell.updateBanner.later') }}</el-button>
       </div>
     </div>
   </transition>
@@ -34,12 +39,14 @@
 
 <script setup>
 /**
- * 全局更新横幅：订阅 updater store，发现新版本（可用/下载中/已下载）时在窗口顶部展示。
- * <p>「稍后」仅在本次会话内隐藏（刷新/重启后重新提示）。</p>
+ * Global update banner: subscribes to the updater store and shows at the top of the window once a new
+ * version is available, downloading or downloaded. Later hides it for the current session only, so it
+ * returns after a reload or restart.
  */
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useUpdaterStore } from '@/shared/store/updater'
+import { t } from '@/i18n'
 
 const store = useUpdaterStore()
 const route = useRoute()
@@ -72,7 +79,7 @@ function goUpdateSettings() {
   max-width: min(640px, calc(100vw - 24px));
   background: var(--bg-nav, rgba(15, 23, 42, 0.92));
   border: 1px solid var(--border-l1, #22304a);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   box-shadow: var(--shadow-lv2, 0 10px 30px rgba(0, 0, 0, 0.35));
   backdrop-filter: blur(12px);
   padding: 6px 10px 6px 14px;
@@ -86,26 +93,32 @@ function goUpdateSettings() {
 .uv-banner-pulse {
   width: 8px;
   height: 8px;
-  border-radius: 50%;
+  border-radius: var(--radius-circle);
   background: var(--accent, #4f7cff);
   box-shadow: 0 0 0 0 rgba(79, 124, 255, 0.6);
-  animation: uv-pulse 1.6s infinite;
+  animation: uv-pulse var(--anim-breathe) infinite;
   flex-shrink: 0;
 }
 .uv-banner-text {
-  font-size: 13px;
+  font-size: var(--fs-body-sm);
   color: var(--text-primary, #e6ebf5);
   overflow: hidden;
   text-overflow: ellipsis;
 }
 @keyframes uv-pulse {
-  0% { box-shadow: 0 0 0 0 rgba(79, 124, 255, 0.6); }
-  70% { box-shadow: 0 0 0 8px rgba(79, 124, 255, 0); }
-  100% { box-shadow: 0 0 0 0 rgba(79, 124, 255, 0); }
+  0% {
+    box-shadow: 0 0 0 0 rgba(79, 124, 255, 0.6);
+  }
+  70% {
+    box-shadow: 0 0 0 8px rgba(79, 124, 255, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(79, 124, 255, 0);
+  }
 }
 .uv-banner-enter-active,
 .uv-banner-leave-active {
-  transition: all 0.25s ease;
+  transition: all var(--duration-panel) var(--ease-standard);
 }
 .uv-banner-enter-from,
 .uv-banner-leave-to {

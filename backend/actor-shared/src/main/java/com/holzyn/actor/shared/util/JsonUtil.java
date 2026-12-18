@@ -18,38 +18,45 @@
 
 package com.holzyn.actor.shared.util;
 
+import java.util.ArrayList;
+import java.util.List;
+
 /**
- * JSON 文本提取工具。
- * <p>职责：从模型输出中提取合法 JSON 文本（剥离 Markdown 代码块 / 首尾说明文字），
- * 供行动决策、群聊发言人评估、世界事件生成等结构化输出场景复用。</p>
+ * JSON text helpers for model output.
+ *
+ * Two jobs, both about replies that are not clean JSON. {@link #extractJson} strips code fences and
+ * surrounding prose so the payload can be parsed. {@link #completeObjects} recovers the objects that
+ * finished before a reply was cut off at the output ceiling, which is what a batch prompt hits when
+ * the model writes more per item than the request budgeted for.
+ *
+ * The class stays free of Jackson on purpose: callers already own a mapper, and keeping this pure
+ * text lets the contract module depend on nothing.
  */
 public final class JsonUtil {
 
-    /** 工具类禁止实例化 */
     private JsonUtil() {
     }
 
     /**
-     * 从模型输出中提取 JSON 对象文本。
-     * <p>处理顺序：去首尾空白 → 剥离 ```json 代码块 → 截取首个 { 到最后一个 } 之间的内容。</p>
+     * Extracts the JSON text from a model reply: trims, strips a fenced block, then cuts from the
+     * first bracket to its matching last one.
      *
-     * @param content 模型输出文本
+     * @param content model reply
      *
-     * @return 提取后的 JSON 文本（无可用 JSON 时返回 null）
+     * @return the extracted text, or null when nothing JSON-like is present
      */
     public static String extractJson(String content) {
         if (content == null) return null;
         String text = content.trim();
         if (text.isEmpty()) return null;
-        // 剥离 ```json ... ``` 代码块
         if (text.startsWith("```")) {
             int firstNewline = text.indexOf('\n');
             if (firstNewline > 0) text = text.substring(firstNewline + 1);
             if (text.endsWith("```")) text = text.substring(0, text.length() - 3);
             text = text.trim();
         }
-        // 兼容首尾有说明文字的情况：以 [ 开头按 JSON 数组处理（截取首个 [ 到最后一个 ]），
-        // 否则按 JSON 对象处理（截取首个 { 到最后一个 }）
+        // A reply that opens with an array is cut between the first '[' and the last ']'; anything
+        // else is cut between the first '{' and the last '}', falling back to the array bounds.
         if (text.startsWith("[")) {
             int start = text.indexOf('[');
             int end = text.lastIndexOf(']');
@@ -62,7 +69,6 @@ public final class JsonUtil {
             if (start >= 0 && end > start) {
                 text = text.substring(start, end + 1);
             } else {
-                // 没有 JSON 对象但可能是数组（如说明文字后跟 JSON 数组）：回退按数组截取
                 int s2 = text.indexOf('[');
                 int e2 = text.lastIndexOf(']');
                 if (s2 >= 0 && e2 > s2) {
@@ -71,5 +77,55 @@ public final class JsonUtil {
             }
         }
         return text;
+    }
+
+    /**
+     * Collects every complete top-level object in a reply, in order, ignoring a truncated tail.
+     *
+     * Brace depth is tracked outside string literals only, so braces inside prose cannot split an
+     * object and a nested object is kept inside its parent. Fragments that never close are dropped:
+     * this method recovers what the model finished writing, it never repairs half an object.
+     *
+     * @param content model reply, possibly cut off mid-object
+     *
+     * @return the complete object texts, empty when the reply carries none
+     */
+    public static List<String> completeObjects(String content) {
+        List<String> out = new ArrayList<>();
+        if (content == null || content.isBlank()) {
+            return out;
+        }
+        int depth = 0;
+        int start = -1;
+        boolean inString = false;
+        boolean escaped = false;
+        for (int i = 0; i < content.length(); i++) {
+            char c = content.charAt(i);
+            if (inString) {
+                if (escaped) {
+                    escaped = false;
+                } else if (c == '\\') {
+                    escaped = true;
+                } else if (c == '"') {
+                    inString = false;
+                }
+                continue;
+            }
+            if (c == '"') {
+                inString = true;
+            } else if (c == '{') {
+                if (depth == 0) {
+                    start = i;
+                }
+                depth++;
+            } else if (c == '}' && depth > 0) {
+                depth--;
+                if (depth == 0 && start >= 0) {
+                    out.add(content.substring(start, i + 1));
+                    start = -1;
+                }
+            }
+        }
+        return out;
     }
 }

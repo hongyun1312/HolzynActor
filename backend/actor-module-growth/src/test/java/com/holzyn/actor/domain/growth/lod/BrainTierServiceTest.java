@@ -2,10 +2,10 @@ package com.holzyn.actor.domain.growth.lod;
 
 import com.holzyn.actor.domain.growth.config.GrowthProperties;
 import com.holzyn.actor.domain.growth.stage.GrowthStage;
-import com.holzyn.actor.shared.dto.NpcDiagnosticView;
-import com.holzyn.actor.shared.port.CharacterCommandPort;
+import com.holzyn.actor.shared.dto.character.NpcDiagnosticView;
+import com.holzyn.actor.shared.port.character.CharacterCommandPort;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
-import com.holzyn.actor.shared.port.NpcDiagnosticsPort;
+import com.holzyn.actor.shared.port.character.NpcDiagnosticsPort;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -41,7 +41,7 @@ class BrainTierServiceTest {
     @Mock
     private CharacterCommandPort characterCommandPort;
     @Mock
-    private com.holzyn.actor.shared.port.WorldEventQueryPort eventRepository;
+    private com.holzyn.actor.shared.port.world.WorldEventQueryPort eventRepository;
     @Mock
     private CameraDistanceProvider cameraDistanceProvider;
 
@@ -115,7 +115,7 @@ class BrainTierServiceTest {
                 .thenReturn(List.of(ch(6L, "common", "YOUTH", 2, null, BrainTierService.TIER_AMBIENT),
                         ch(7L, "common", "YOUTH", 5, null, BrainTierService.TIER_AMBIENT)));
         // 重要度 5 短路升档；重要度 2 的 common 判定时事件/关系读面返回空（走完 ②③④ 判定）
-        when(eventRepository.query(eq(1L), any(com.holzyn.actor.shared.dto.WorldEventQuery.class)))
+        when(eventRepository.query(eq(1L), any(com.holzyn.actor.shared.dto.world.WorldEventQuery.class)))
                 .thenReturn(List.of());
         when(characterQueryPort.relationsOfProject(1L)).thenReturn(List.of());
         List<String> promotions = service.refreshProject(1L, 1_000_000L);
@@ -125,12 +125,12 @@ class BrainTierServiceTest {
         verify(characterCommandPort, never()).applyBrainTier(6L, BrainTierService.TIER_AMBIENT);
     }
 
-    // ==================== N5 注意力语义通道（2026-09-26） ====================
+    // ==================== N5 注意力语义通道 ====================
 
     /** 普通 NPC 无任何规则升档条件的判定环境（事件/关系读面空）。 */
     private void stubNoRulePromotion(NpcDiagnosticView c) {
         when(npcDiagnosticsPort.charactersOfProject(1L)).thenReturn(List.of(c));
-        when(eventRepository.query(eq(1L), any(com.holzyn.actor.shared.dto.WorldEventQuery.class)))
+        when(eventRepository.query(eq(1L), any(com.holzyn.actor.shared.dto.world.WorldEventQuery.class)))
                 .thenReturn(List.of());
         when(characterQueryPort.relationsOfProject(1L)).thenReturn(List.of());
     }

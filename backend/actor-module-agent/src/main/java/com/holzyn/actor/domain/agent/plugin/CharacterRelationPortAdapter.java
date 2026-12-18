@@ -19,7 +19,7 @@
 package com.holzyn.actor.domain.agent.plugin;
 
 import com.holzyn.actor.domain.agent.learning.service.RelationDynamicsService;
-import com.holzyn.actor.shared.port.CharacterRelationPort;
+import com.holzyn.actor.shared.port.character.CharacterRelationPort;
 
 /**
  * {@link CharacterRelationPort} 的过渡实现：世界效果层 → 关系动态学。

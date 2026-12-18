@@ -113,7 +113,7 @@
 
 <script setup>
 /**
- * 项目记忆调试页（记忆系统重构 M2/M3，2026-09-12，debug-frontend/views）。
+ * 项目记忆调试页（记忆系统重构 /，debug-frontend/views）。
  * <p>职责：调试视角浏览<b>项目记忆</b>——编年史（即时/每日/巩固补漏/手动四来源，含涉及实体/事件 id）
  * 与实体状态（三域 + Zep 式有效窗口 + 版本链 supersedes + 来源），概览卡片显示治理规模。
  * 数据来源：/api/projects/{id}/world-memory/*（chronicle / entities / overview）。</p>

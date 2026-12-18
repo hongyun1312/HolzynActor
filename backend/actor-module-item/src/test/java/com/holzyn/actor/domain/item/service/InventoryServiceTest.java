@@ -22,9 +22,9 @@ import com.holzyn.actor.domain.item.config.ItemProperties;
 import com.holzyn.actor.domain.item.entity.ActorItemDef;
 import com.holzyn.actor.domain.item.entity.ActorItemLedger;
 import com.holzyn.actor.domain.item.entity.ActorItemStack;
-import com.holzyn.actor.shared.dto.DurabilityChange;
+import com.holzyn.actor.shared.dto.item.DurabilityChange;
 import com.holzyn.actor.domain.item.model.InsufficientItemException;
-import com.holzyn.actor.shared.dto.ItemView;
+import com.holzyn.actor.shared.dto.item.ItemView;
 import com.holzyn.actor.domain.item.repository.ActorItemDefRepository;
 import com.holzyn.actor.domain.item.repository.ActorItemLedgerRepository;
 import com.holzyn.actor.domain.item.repository.ActorItemStackRepository;
@@ -463,6 +463,38 @@ class InventoryServiceTest {
         ItemView best = service.bestLayerOf(1L, "npc:1", "柴刀").orElseThrow();
 
         assertEquals(100, best.durability(), "手上那件 = 最完好的那把");
+    }
+
+    // ==================== 货币改称 ====================
+
+    @Test
+    @DisplayName("货币：种子目录是全局行（project_id=0），按项目查不到时也要改称")
+    void relabelCurrencyReachesSeededRow() {
+        ActorItemDef seeded = decaying("coin", 0);
+        seeded.setName("铜钱");
+        when(defRepository.findByProjectIdInOrderByProjectIdAscItemKeyAsc(any())).thenReturn(List.of(seeded));
+
+        service.relabelCurrency(7L, "modern");
+
+        assertEquals("元", seeded.getName(), "现代世界的钱不叫铜钱");
+        verify(defRepository).save(seeded);
+    }
+
+    @Test
+    @DisplayName("货币：本世界自己那行优先于全局行，前现代世界保持种子名")
+    void relabelCurrencyPrefersOwnRowAndSkipsPremodern() {
+        ActorItemDef shared = decaying("coin", 0);
+        shared.setName("铜钱");
+        ActorItemDef own = decaying("coin", 0);
+        own.setName("铜钱");
+        when(defRepository.findByProjectIdInOrderByProjectIdAscItemKeyAsc(any())).thenReturn(List.of(shared, own));
+
+        service.relabelCurrency(7L, "future");
+        assertEquals("信用点", own.getName());
+        assertEquals("铜钱", shared.getName(), "全局行不该被某个世界的改称带走");
+
+        service.relabelCurrency(7L, "premodern");
+        verify(defRepository, times(1)).save(any());
     }
 
     /** 造一个「会腐坏」的物品定义。 */

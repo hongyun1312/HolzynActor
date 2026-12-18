@@ -18,7 +18,7 @@
 
 package com.holzyn.actor.domain.npc.player;
 
-import com.holzyn.actor.shared.port.DialoguePort;
+import com.holzyn.actor.shared.port.dialogue.DialoguePort;
 import com.holzyn.actor.domain.npc.profile.entity.ActorCharacter;
 import com.holzyn.actor.domain.npc.profile.repository.ActorCharacterRepository;
 import lombok.extern.slf4j.Slf4j;
@@ -31,17 +31,17 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.Optional;
 
 /**
- * 玩家角色同构服务（V1.2 M0 §4.4.3 / R4 / A5）。
+ * 玩家角色同构服务（V1.2 §4.4.3 / / A5）。
  *
  * <p><b>为什么玩家必须是 {@code actor_profile} 的一行</b>：NPC 的关系、记忆、事件与在场判定
  * 全部以 {@code npc:{id}} 为主体；玩家不在表里就永远收不到「有人靠近你」，所有「他信你/他恨你」
  * 只能走对谈侧链（V1.2 §6.3）。本服务只负责<b>幂等插入</b>，不复制任何玩家专用读写路径（I9）。</p>
  *
- * <p><b>引用前缀</b>：沿用 {@code npc:{id}}，不新增 {@code player:}（R5）——通过
+ * <p><b>引用前缀</b>：沿用 {@code npc:{id}}，不新增 {@code player:}——通过
  * {@code controller='player'} 区分。</p>
  *
  * <p><b>开关</b>：{@code holzyn.actor.world-loop.enabled=false} 时直接返回 null，
- * 保证 M0 关闭态与基线逐字节一致（R22/I8）。</p>
+ * 保证 关闭态与基线逐字节一致（R22/I8）。</p>
  */
 @Slf4j
 @Service
@@ -52,6 +52,9 @@ public class PlayerCharacterService {
 
     /** 玩家默认名（档案昵称为空时兜底；设计文档 Q1 决议） */
     public static final String DEFAULT_PLAYER_NAME = "旅行者";
+
+    /** English default player name, used for English worlds. */
+    public static final String DEFAULT_PLAYER_NAME_EN = "Traveller";
 
     /** 姓名列宽（actor_profile.name varchar(50)） */
     private static final int NAME_MAX = 50;
@@ -114,7 +117,7 @@ public class PlayerCharacterService {
         player.setController(CONTROLLER_PLAYER);
         player.setPlayerUserId(String.valueOf(userId));
         player.setName(playerName(userId));
-        // 玩家固定重要度 5（设计文档 Q1/R4）；不置 is_protagonist（保持「世界内主角 NPC」原语义）
+        // 玩家固定重要度 5（设计文档 Q1）；不置 is_protagonist（保持「世界内主角 NPC」原语义）
         player.setImportance(5);
         player.setStatus(1);
         player.setDeleted(0);
@@ -195,11 +198,16 @@ public class PlayerCharacterService {
     }
 
     /**
-     * 玩家名：档案昵称优先，空则「旅行者」（设计文档 Q1）。
+     * Player name: the profile nickname wins, otherwise a language-appropriate default.
      *
-     * @param userId 玩家账号 ID
+     * <p>The default used to be the Chinese literal {@code 旅行者} regardless of world language, so an
+     * English world listed a Chinese name for the player in the cast, in dialogue signatures and in
+     * memory subjects. The language in scope is the world's own during initialisation and the
+     * interface's during a request.</p>
      *
-     * @return 1~50 字玩家名（恒非空）
+     * @param userId player account ID
+     *
+     * @return player name of 1 to 50 characters, never blank
      */
     private String playerName(Long userId) {
         String name = null;
@@ -211,8 +219,19 @@ public class PlayerCharacterService {
             log.debug("[玩家同构] 玩家档案昵称读取失败，回退默认名：userId={} : {}", userId, e.getMessage());
         }
         if (name == null || name.isBlank()) {
-            name = DEFAULT_PLAYER_NAME;
+            name = defaultPlayerName();
         }
         return name.length() > NAME_MAX ? name.substring(0, NAME_MAX) : name;
+    }
+
+    /**
+     * Default player name for the language in scope.
+     *
+     * @return the Chinese or English default
+     */
+    static String defaultPlayerName() {
+        return com.holzyn.actor.shared.i18n.LocalizedText.of(
+                com.holzyn.actor.shared.i18n.RequestLanguage.resolve(null),
+                DEFAULT_PLAYER_NAME, DEFAULT_PLAYER_NAME_EN);
     }
 }

@@ -36,33 +36,35 @@ import java.io.InputStream;
 import java.util.regex.Pattern;
 
 /**
- * 前端静态产物的缓存与壳页直出策略：**壳页永不缓存（并且绝不给 304），带 hash 的资源永久缓存**。
+ * Cache policy for the built frontend assets: the shell page is never cached and never answered
+ * with 304, while hashed assets are cached for good.
  *
- * <p><b>为什么必须显式处理</b>：Spring Boot 的默认静态资源映射（classpath:/static/）对
- * {@code index.html} 与 {@code /assets/*.js} 都<b>不写任何 Cache-Control</b>，浏览器于是按
- * 「启发式缓存」自行决定复用（通常是 Last-Modified 距今时长的 10%，重启十几分钟内都算新鲜），
- * 且会用 {@code If-Modified-Since} 换 304 继续沿用本地旧壳页。结果就是：用户升级安装包后，
- * Electron / 浏览器仍拿磁盘缓存里的**旧 index.html + 旧分片**跑整个界面——服务端已是新代码，
- * 用户看到的还是旧界面（实测：装了含「AI 读设定起名」的 1.1.3 之后，客户端缓存里仍是上一版的
- * {@code index-B3Q7AWoa.js} / {@code NewProjectView-D8gl_L1A.js}，于是创意发散生成的仍是拼接名，
- * 前端从不发 {@code /api/worlds/meta-suggest} 请求）。
+ * This has to be handled explicitly. The default Spring Boot static mapping
+ * (classpath:/static/) writes no Cache-Control for index.html or for /assets/*.js, so browsers
+ * fall back to heuristic caching on their own, typically reusing an entry for ten percent of
+ * the time elapsed since Last-Modified, and they keep that decision alive with
+ * If-Modified-Since and a 304. The consequence is that after an upgrade the Electron client or
+ * the browser keeps running the old index.html and the old chunks from disk while the server
+ * already serves new code. A measured case: after installing 1.1.3, which introduced
+ * AI-suggested names from settings, the client cache still held index-B3Q7AWoa.js and
+ * NewProjectView-D8gl_L1A.js from the previous version, so creative generation still produced
+ * concatenated names and the frontend never called /api/worlds/meta-suggest.
  *
- * <p>两条规则：
- * <ul>
- *   <li>{@code /assets/**}、{@code /debug/assets/**} 下的文件：文件名带构建 hash，内容变了 URL 就变，
- *       给 {@code max-age=31536000, immutable}；</li>
- *   <li>壳页（{@code /}、{@code /index.html}、{@code /debug}、{@code /debug/} 以及所有无扩展名的
- *       SPA 深链，如 {@code /world/1/sandbox}）：<b>由本过滤器直接写出 static/index.html</b>，
- *       带 {@code no-store}，不再交给 ResourceHttpRequestHandler——后者会回 304，而 304 不换响应体，
- *       正是「装了新版还是旧界面」的成因。</li>
- * </ul>
+ * Two rules apply. Files under /assets/** and /debug/assets/** carry a build hash in the file
+ * name, so a content change changes the URL, and they are served with max-age=31536000,
+ * immutable. The shell, namely /, /index.html, /debug, /debug/, and every extension-less SPA
+ * deep link such as /world/1/sandbox, is written directly from static/index.html by this filter
+ * with no-store and never reaches ResourceHttpRequestHandler, which would answer 304; a 304
+ * carries no body, and that is exactly how an installed upgrade kept showing the old interface.
  *
- * <p>不碰的路径：{@code /api/**}（含 SSE 流，自己带 Cache-Control）、{@code /uploads/**}（用户可替换
- * 同名模型/贴图，不能 immutable）、{@code /ws} 等长连接、以及带扩展名的静态文件（缺文件就该 404，
- * 不能被壳页吞掉）。
+ * Paths left alone: /api/** including SSE streams, which set their own Cache-Control;
+ * /uploads/** because users may replace a model or texture under the same name and those must
+ * not be immutable; long-lived connections such as /ws; and static files with an extension,
+ * because a missing file must return 404 rather than be swallowed by the shell page.
  *
- * <p><b>注意</b>：本过滤器只保证「以后不再存旧壳页」；已经存在于用户磁盘缓存里的旧条目，
- * 由 {@code desktop/main.js} 的版本变更清缓存逻辑（{@code purgeStaleHttpCache}）清掉。</p>
+ * Note that this filter only stops stale shell pages from being stored from now on. Entries
+ * already sitting in a user's disk cache are purged by the version-change logic in
+ * desktop/main.js (purgeStaleHttpCache).
  */
 @Component
 @Order(Ordered.HIGHEST_PRECEDENCE + 10)
@@ -70,21 +72,21 @@ public class StaticAssetCacheFilter extends OncePerRequestFilter {
 
     private static final Logger log = LoggerFactory.getLogger(StaticAssetCacheFilter.class);
 
-    /** 带构建 hash 的资源：一年 immutable */
+    /** Hashed assets: immutable for one year. */
     private static final String IMMUTABLE = "public, max-age=31536000, immutable";
 
-    /** 壳页：完全不落盘，升级后第一次加载就拿新壳页 */
+    /** Shell page: never stored, so the first load after an upgrade fetches the new shell. */
     private static final String NO_STORE = "no-store, no-cache, must-revalidate, max-age=0";
 
-    /** 带 hash 的静态资源（主前端 /assets、调试前端 /debug/assets） */
+    /** Hashed static assets: /assets for the main frontend and /debug/assets for the debug frontend. */
     private static final Pattern HASHED_ASSET = Pattern.compile(
             "^/(?:debug/)?assets/[^/]+\\.(?:js|mjs|css|woff2?|ttf|eot|otf|png|jpe?g|gif|svg|webp|avif|ico|map|json|txt)$",
             Pattern.CASE_INSENSITIVE);
 
-    /** 不参与本策略的路径前缀（API、上传资产、WebSocket、监控） */
+    /** Path prefixes excluded from this policy: APIs, uploaded assets, WebSocket, and monitoring. */
     private static final String[] SKIP_PREFIXES = {"/api/", "/uploads/", "/ws", "/actuator"};
 
-    /** 主壳页与调试壳页（两者都随 jar 发布，内容每次构建都会变） */
+    /** Main and debug shell pages; both ship inside the jar and change with every build. */
     private static final Resource MAIN_SHELL = new ClassPathResource("static/index.html");
     private static final Resource DEBUG_SHELL = new ClassPathResource("static/debug/index.html");
 
@@ -107,7 +109,8 @@ public class StaticAssetCacheFilter extends OncePerRequestFilter {
             chain.doFilter(request, response);
             return;
         }
-        // 带扩展名的普通静态文件（favicon.png 等）：交给默认处理器，缺文件就该 404，不能被壳页吞掉
+        // An ordinary static file with an extension, such as favicon.png, goes to the default
+        // handler: a missing file must return 404 and must not be swallowed by the shell page.
         if (!isShellPath(path)) {
             chain.doFilter(request, response);
             return;
@@ -119,12 +122,11 @@ public class StaticAssetCacheFilter extends OncePerRequestFilter {
     }
 
     /**
-     * 直接写出壳页并下 no-store 头。
+     * Writes the shell page directly and sets the no-store headers.
      *
-     * @param path     请求路径（已去 contextPath）
-     * @param headOnly true = HEAD 请求（只回头，不写体）
-     * @param response 响应
-     * @return true = 已写出（调用方不要再进过滤器链）；false = 壳页资源不存在，退回默认处理
+     * headOnly skips the body for HEAD requests. Returns true when the response has been
+     * written and the caller must stop, or false when the shell resource is absent and default
+     * handling should resume.
      */
     private boolean writeShell(String path, boolean headOnly, HttpServletResponse response) throws IOException {
         Resource shell = path.startsWith("/debug") ? DEBUG_SHELL : MAIN_SHELL;
@@ -152,7 +154,7 @@ public class StaticAssetCacheFilter extends OncePerRequestFilter {
         return true;
     }
 
-    /** 取不含 contextPath 的请求路径 */
+    /** Returns the request path without the context path. */
     private String pathOf(HttpServletRequest request) {
         String uri = request.getRequestURI();
         if (uri == null || uri.isEmpty()) {
@@ -165,7 +167,7 @@ public class StaticAssetCacheFilter extends OncePerRequestFilter {
         return uri.isEmpty() ? "/" : uri;
     }
 
-    /** /api/**、/uploads/** 等由各自处理器决定缓存语义，本过滤器不插手 */
+    /** /api/**, /uploads/**, and similar decide their own cache semantics, so this filter stays out of them. */
     private boolean isSkipped(String path) {
         for (String prefix : SKIP_PREFIXES) {
             if (path.startsWith(prefix)) {
@@ -176,8 +178,9 @@ public class StaticAssetCacheFilter extends OncePerRequestFilter {
     }
 
     /**
-     * 是否壳页路径：{@code /}、{@code /index.html}、{@code /debug}、{@code /debug/}、{@code /debug/index.html}，
-     * 以及所有<b>无扩展名</b>的路径（SPA history 深链，如 {@code /world/1/sandbox}、{@code /new-project}）。
+     * Reports whether the path addresses the shell: /, /index.html, /debug, /debug/,
+     * /debug/index.html, or any extension-less path, which covers SPA history deep links such as
+     * /world/1/sandbox and /new-project.
      */
     private boolean isShellPath(String path) {
         if ("/".equals(path) || "/index.html".equals(path)

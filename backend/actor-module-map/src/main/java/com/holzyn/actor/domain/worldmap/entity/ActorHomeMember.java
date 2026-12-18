@@ -24,7 +24,7 @@ import lombok.Data;
 import java.time.LocalDateTime;
 
 /**
- * 住户实体（位置移动与地图生成系统 · M1，表 actor_home_member）——谁住在哪间住所。
+ * 住户实体（位置移动与地图生成系统 ·，表 actor_home_member）——谁住在哪间住所。
  * <p>职责：记录「角色 → 住所」的居住关系（一间住所可住多人；每角色恰在一间住所的 members 中，
  * 唯一约束 (project_id, character_ref)）。role 表达家中身份（户主/配偶/子女/亲属/同住），
  * room_label 为个人房间（「正房东间」）。</p>
@@ -82,11 +82,11 @@ public class ActorHomeMember {
     private LocalDateTime updatedAt;
 
     /** 插入前回调：填充时间与默认值。 */
-    /** 世界时间轴（游戏秒）：R5 起由 {@code WorldTimeListener} 统一填充，读不到时钟写 0 并告警。 */
+    /** 世界时间轴（游戏秒）： 起由 {@code WorldTimeListener} 统一填充，读不到时钟写 0 并告警。 */
     @Column(name = "game_second")
     private Long gameSecond;
 
-    /** 乐观锁版本号（R5 标准列）：JPA {@code @Version} 维护，每次更新 +1。 */
+    /** 乐观锁版本号（标准列）：JPA {@code @Version} 维护，每次更新 +1。 */
     @Version
     @Column(name = "row_version", nullable = false)
     private long rowVersion;

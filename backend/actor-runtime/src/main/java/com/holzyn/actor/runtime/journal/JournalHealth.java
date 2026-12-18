@@ -26,7 +26,7 @@ import java.time.LocalDateTime;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * 账本旁路的健康位（R4a-A3）。
+ * 账本旁路的健康位。
  *
  * <p><b>为什么容器需要自己的一份</b>：账本实现（world 的 {@code EventJournalService}）知道自己
  * 落库失败；而<b>容器这一侧</b>的失败发生在更早一步——序列化域事件、判定世界是否挂载。

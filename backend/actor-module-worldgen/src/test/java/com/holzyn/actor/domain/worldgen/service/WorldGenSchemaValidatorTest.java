@@ -11,7 +11,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * WorldGenSchemaValidator（M2：维度 JSON Schema 校验 + 自动修复）单元测试。
+ * WorldGenSchemaValidator（维度 JSON Schema 校验 + 自动修复）单元测试。
  * <p>职责：验证——合法输出通过并规范化（包裹形态）、弯引号/尾随逗号自动修复、
  * 裸维度对象自动补包裹、缺字段/类型错误拒绝、essence 超长截断。</p>
  */

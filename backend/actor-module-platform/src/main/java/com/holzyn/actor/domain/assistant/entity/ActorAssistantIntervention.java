@@ -33,7 +33,7 @@ import org.hibernate.annotations.DynamicUpdate;
 import java.time.LocalDateTime;
 
 /**
- * 助手世界干预计划实体，对应表 actor_assistant_intervention（M4，能力域 F）。
+ * 助手世界干预计划实体，对应表 actor_assistant_intervention（能力域 F）。
  * <p>职责：承载一次「助手经确认的世界干预」——操作类型（talk/action/event/clock/weather）+ 参数 +
  * 人类可读详情 + 影响范围 + 风险等级 + 生命周期状态（pending 待确认 / executed 已执行 /
  * cancelled 已取消 / failed 失败），执行结果存 result_json。写操作<b>不直接落库由助手编排执行</b>，
@@ -77,7 +77,7 @@ public class ActorAssistantIntervention {
     @Column(columnDefinition = "LONGTEXT")
     private String detail;
 
-    /** 影响范围（人类可读：如「青禾村全境」/「角色 npc:1」） */
+    /** 影响范围（人类可读：如「某村全境」/「角色 npc:1」） */
     @Column(name = "impact", length = 200)
     private String impact;
 
@@ -101,11 +101,11 @@ public class ActorAssistantIntervention {
     @Column(name = "updated_at")
     private LocalDateTime updatedAt;
 
-    /** 世界时间轴（游戏秒）：R5 起由 {@code WorldTimeListener} 统一填充，读不到时钟写 0 并告警。 */
+    /** 世界时间轴（游戏秒）： 起由 {@code WorldTimeListener} 统一填充，读不到时钟写 0 并告警。 */
     @Column(name = "game_second")
     private Long gameSecond;
 
-    /** 乐观锁版本号（R5 标准列）：JPA {@code @Version} 维护，每次更新 +1。 */
+    /** 乐观锁版本号（标准列）：JPA {@code @Version} 维护，每次更新 +1。 */
     @Version
     @Column(name = "row_version", nullable = false)
     private long rowVersion;

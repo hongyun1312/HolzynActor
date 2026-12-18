@@ -20,18 +20,18 @@ package com.holzyn.actor.app.smoke;
 
 import com.holzyn.actor.domain.craft.config.CraftProperties;
 import com.holzyn.actor.domain.craft.entity.ActorCraftJob;
-import com.holzyn.actor.shared.dto.CraftJobResult;
-import com.holzyn.actor.shared.dto.CraftRecipeView;
+import com.holzyn.actor.shared.dto.item.CraftJobResult;
+import com.holzyn.actor.shared.dto.item.CraftRecipeView;
 import com.holzyn.actor.domain.craft.model.CraftRejectedException;
-import com.holzyn.actor.shared.dto.CraftStartRequest;
+import com.holzyn.actor.shared.dto.item.CraftStartRequest;
 import com.holzyn.actor.domain.craft.model.InsufficientMaterialException;
 import com.holzyn.actor.domain.craft.service.CraftService;
 import com.holzyn.actor.domain.item.config.ItemDbProviderCondition;
-import com.holzyn.actor.shared.port.InventoryPort;
+import com.holzyn.actor.shared.port.item.InventoryPort;
 import com.holzyn.actor.domain.item.service.InventoryService;
-import com.holzyn.actor.shared.dto.WorldFactView;
-import com.holzyn.actor.shared.dto.WorldFactCommand;
-import com.holzyn.actor.shared.port.WorldFactPort;
+import com.holzyn.actor.shared.dto.world.WorldFactView;
+import com.holzyn.actor.shared.dto.world.WorldFactCommand;
+import com.holzyn.actor.shared.port.world.WorldFactPort;
 import com.holzyn.actor.domain.worldstore.WorldContext;
 import com.holzyn.actor.domain.worldstore.WorldLifecycleService;
 import com.holzyn.actor.domain.worldstore.WorldRegistryService;
@@ -59,22 +59,21 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * I3 真库冒烟（仅 {@code i3-smoke} profile 启用）。
+ * I3 smoke test against a real database, enabled only by the i3-smoke profile.
  *
- * <p><b>验什么</b>：真实 H2 文件库 + 真实 Flyway 下的配方目录播种、开工扣料、到点产出、
- * 设施占用与释放、建造落事实、幂等重放、离场判废——这些都不是 Mockito 能证明的
- * （唯一索引、迁移播种、事实台账都要真库）。</p>
+ * It verifies recipe catalog seeding, material consumption when a job starts, output at the finish
+ * time, facility occupation and release, build completion recorded as a world fact, idempotent
+ * replay, and rejection of a job whose owner left the site, all under a real H2 file database and
+ * real Flyway. Mockito cannot prove any of this, because the unique indexes, the seeded migrations,
+ * and the fact ledger all need a real database.
  *
- * <p><b>安全边界</b>：只在 {@code HOLOZYN_ACTOR_DATA_DIR} 指向的副本上跑
- * （约定 {@code tmp/i3-smoke/data}），绝不碰真实存档；产物写
- * {@code target/assertion-baseline/i3/smoke-<ts>.json}。</p>
+ * Safety boundary: it runs only on the copy named by HOLOZYN_ACTOR_DATA_DIR, conventionally
+ * tmp/i3-smoke/data, and never touches a real save. Evidence is written to
+ * target/assertion-baseline/i3/smoke-<ts>.json.
  *
- * <p>启用方式：</p>
- * <pre>
- * mvn spring-boot:run -Dspring-boot.run.profiles=i3-smoke
- *   （env：HOLOZYN_ACTOR_DATA_DIR=tmp/i3-smoke/data、HOLOZYN_ACTOR_ITEM_ENABLED=true、
- *     HOLOZYN_ACTOR_CRAFT_ENABLED=true、HOLOZYN_ACTOR_SERVER_PORT=18084）
- * </pre>
+ * To enable it, run mvn spring-boot:run -Dspring-boot.run.profiles=i3-smoke with
+ * HOLOZYN_ACTOR_DATA_DIR=tmp/i3-smoke/data, HOLOZYN_ACTOR_ITEM_ENABLED=true,
+ * HOLOZYN_ACTOR_CRAFT_ENABLED=true, and HOLOZYN_ACTOR_SERVER_PORT=18084.
  */
 @Slf4j
 @Component
@@ -87,7 +86,7 @@ public class CraftSmokeRunner implements ApplicationRunner {
 
     private static final DateTimeFormatter TS = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss");
 
-    /** 冒烟用的虚拟起点（远离真实时钟，避免与真实存档的时间线混淆）。 */
+    /** Virtual starting point for the smoke run, kept far from the real clock so that its timeline is never confused with a real save. */
     private static final long GS = 200_000L;
 
     private final WorldRegistryService registry;
@@ -96,7 +95,7 @@ public class CraftSmokeRunner implements ApplicationRunner {
 
     private final InventoryService inventory;
 
-    /** 生产链路走端口（效果/裁决读的就是它），冒烟也必须走同一条 */
+    /** Production goes through the port, which is what effect resolution and adjudication read, so the smoke run must use the same path. */
     private final InventoryPort port;
 
     private final CraftService craft;
@@ -107,24 +106,17 @@ public class CraftSmokeRunner implements ApplicationRunner {
 
     private final WorldFactPort factQuery;
 
-    /** 世界引擎每游戏小时调的 sweep（用它结算建造，顺便证明 FactDecayHook 真的挂上了） */
+    /** Hourly sweep that the world engine calls, used here to settle the build and to prove that FactDecayHook is really wired. */
     private final WorldFactPort factSweepService;
 
     private final JdbcTemplate jdbc;
 
     /**
-     * 构造。
-     *
-     * @param registry        世界索引
-     * @param lifecycle       世界生命周期（打开/关闭唯一入口）
-     * @param inventory       物品唯一写入口（备料用）
-     * @param port            物品端口（数量断言用）
-     * @param craft           制作唯一写入口（开工/结算场景）
-     * @param craftProperties 制作配置（断言开关已生效）
-     * @param factService     事实唯一写入口（准备设施、断言建造产物）
-     * @param factQuery       事实查询
-     * @param factSweepService 事实小时 sweep（引擎真实调用路径）
-     * @param jdbc            路由数据源（打开世界后指向世界库）
+     * Creates the runner with the world index, the lifecycle open and close entry point, the inventory
+     * writer used to stock materials, the inventory port used for quantity assertions, the craft
+     * writer, the craft configuration, the fact writer used to prepare the facility and to assert the
+     * build output, the fact query, the hourly fact sweep that follows the engine call path, and the
+     * routed JdbcTemplate that points at the world database once the world is open.
      */
     public CraftSmokeRunner(WorldRegistryService registry, WorldLifecycleService lifecycle,
                             InventoryService inventory, InventoryPort port, CraftService craft,
@@ -163,7 +155,7 @@ public class CraftSmokeRunner implements ApplicationRunner {
         }
     }
 
-    // ==================== 场景 ====================
+    // ==================== Scenarios ====================
 
     private Map<String, Object> runScenarios(long worldId, String worldUid) {
         List<Map<String, Object>> rows = jdbc.queryForList(
@@ -189,7 +181,8 @@ public class CraftSmokeRunner implements ApplicationRunner {
 
         List<Map<String, Object>> steps = new ArrayList<>();
 
-        // ① 配方目录：V214 播种了 8 条全局模板，本项目无覆盖 → 回退全局
+        // 1. Recipe catalog: migration V214 seeds eight global templates and this project overrides
+        // none, so resolution falls back to the global rows.
         steps.add(check("全局配方目录 8 条", 8,
                 count("select count(*) from eco.item_recipe where project_id = 0")));
         CraftRecipeView dagger = craft.recipeOf(worldId, "打柴刀");
@@ -198,18 +191,20 @@ public class CraftSmokeRunner implements ApplicationRunner {
         steps.add(check("打柴刀 要铁匠炉", "铁匠炉", dagger == null ? "-" : dagger.facilityType()));
         steps.add(check("打柴刀 耗时 60 分钟", 60, dagger == null ? -1 : dagger.durationMinutes()));
 
-        // ② 准备一处铁匠铺事实（世界生成早期可能还没有设施事实）
+        // 2. Prepare one forge fact, because early world generation may not have produced any
+        // facility fact yet.
         upsertFacility(worldId, facilityRef, "铁匠炉", true, locationId, locationName);
         WorldFactView forge = factQuery.byKey(worldId, facilityRef);
         steps.add(check("铁匠铺事实已就绪", true, forge != null));
 
-        // ③ 备料：铁匠 3 铁锭 + 3 木头，另一个角色 0
+        // 3. Stock the smith with three iron ingots and three pieces of wood; the other character
+        // receives nothing.
         inventory.add(worldId, "铁锭", 3, smith, "initial", null, GS, "i3:seed:iron");
         inventory.add(worldId, "木头", 3, smith, "initial", null, GS, "i3:seed:wood");
         steps.add(check("备料：铁锭 3", 3, port.quantityOf(worldId, smith, "铁锭")));
         steps.add(check("备料：木头 3", 3, port.quantityOf(worldId, smith, "木头")));
 
-        // ④ 开工：材料在开工时就被扣掉，产物还没出现
+        // 4. Start the job: materials are deducted immediately and the output does not exist yet.
         CraftJobResult job = craft.start(new CraftStartRequest(worldId, smith, "打柴刀", 1,
                 facilityRef, locationId, siteName, null, GS, "i3:craft:1"));
         steps.add(check("开工返回作业 id", true, job.jobId() != null));
@@ -222,18 +217,20 @@ public class CraftSmokeRunner implements ApplicationRunner {
         steps.add(check("设施被占（occupied=true）", true, facilityOccupied(worldId, facilityRef)));
         steps.add(check("设施记了占用者", smith, facilityOccupant(worldId, facilityRef)));
 
-        // ⑤ 未到点：什么都不结算
+        // 5. Before the finish time nothing is settled.
         steps.add(check("未到点结算 0 件", 0, craft.finishDue(worldId, GS + 60)));
         steps.add(check("未到点仍无产物", 0, port.quantityOf(worldId, smith, "柴刀")));
 
-        // ⑥ 到点：产物入背包、作业完成、设施释放
+        // 6. At the finish time the output enters the inventory, the job completes, and the facility
+        // is released.
         steps.add(check("到点结算 1 件", 1, craft.finishDue(worldId, GS + 3600L)));
         steps.add(check("到点后柴刀 1 把", 1, port.quantityOf(worldId, smith, "柴刀")));
         steps.add(check("作业状态 done", "done", jobStatus(worldId, job.jobId())));
         steps.add(check("设施已释放（occupied=false）", false, facilityOccupied(worldId, facilityRef)));
         steps.add(check("材料没有回来（铁锭仍 2）", 2, port.quantityOf(worldId, smith, "铁锭")));
 
-        // ⑦ 幂等：同一幂等键重放不再扣料、不再开工
+        // 7. Idempotency: replaying the same key neither deducts material again nor starts a second
+        // job.
         CraftJobResult replay = craft.start(new CraftStartRequest(worldId, smith, "打柴刀", 1,
                 facilityRef, locationId, siteName, null, GS, "i3:craft:1"));
         steps.add(check("同幂等键重放标记 replay", true, replay.replay()));
@@ -242,7 +239,7 @@ public class CraftSmokeRunner implements ApplicationRunner {
                 "select count(*) from eco.craft_job where project_id = ? and idempotency_key = ?",
                 worldId, "i3:craft:1")));
 
-        // ⑧ 材料不齐：拒绝，且一份料都不扣
+        // 8. Insufficient material is rejected without deducting anything.
         boolean shortMaterial = false;
         try {
             craft.start(new CraftStartRequest(worldId, other, "打柴刀", 1, facilityRef, locationId,
@@ -253,7 +250,8 @@ public class CraftSmokeRunner implements ApplicationRunner {
         steps.add(check("没材料被拒绝（NO_MATERIAL）", true, shortMaterial));
         steps.add(check("拒绝后铁匠铁锭仍 2", 2, port.quantityOf(worldId, smith, "铁锭")));
 
-        // ⑨ 一人一件：手上还有活时再开一件被拒（BUSY）
+        // 9. One job per character: starting another while one is still in progress is rejected with
+        // BUSY.
         CraftJobResult busyJob = craft.start(new CraftStartRequest(worldId, smith, "打柴刀", 1,
                 facilityRef, locationId, siteName, null, GS + 4000L, "i3:craft:2"));
         boolean busy = false;
@@ -265,7 +263,7 @@ public class CraftSmokeRunner implements ApplicationRunner {
         }
         steps.add(check("同时开第二件被拒（BUSY）", true, busy));
 
-        // ⑩ 中途离场：人走了活就废，材料不退
+        // 10. Leaving mid-job voids the work and the materials are not refunded.
         jdbc.update("update act.profile set location = ? where project_id = ? and id = ?",
                 "别处", worldId, ((Number) rows.get(0).get("id")).longValue());
         int settled = craft.finishDue(worldId, GS + 4000L + 3600L);
@@ -273,13 +271,14 @@ public class CraftSmokeRunner implements ApplicationRunner {
         steps.add(check("离场作业 failed", "failed", jobStatus(worldId, busyJob.jobId())));
         steps.add(check("离场原因 LEFT_SITE", "LEFT_SITE", jobReason(worldId, busyJob.jobId())));
         steps.add(check("离场不产出（柴刀仍 1 把）", 1, port.quantityOf(worldId, smith, "柴刀")));
-        // 还原位置（后续建造场景要在原地）
+        // Restore the location, because the build scenario below must run in place.
         jdbc.update("update act.profile set location = ? where project_id = ? and id = ?",
                 siteName, worldId, ((Number) rows.get(0).get("id")).longValue());
 
-        // ⑪ 建造：产物不是背包里的东西，而是世界里的一处设施
-        //    地点名必须用「他本人所在地」（结算时据此判「人还在不在原地」），
-        //    地点 ID 用新工地（设施事实落在这里）——这正是裁决层传给 craft.make 的组合。
+        // 11. Building: the output is not an inventory item but a facility in the world. The location
+        // name must be where the character currently stands, since settlement uses it to decide
+        // whether he is still there, while the location id must be the new site where the facility
+        // fact lands. This is exactly the combination the adjudication layer passes to craft.make.
         inventory.add(worldId, "石头", 5, smith, "initial", null, GS, "i3:seed:stone");
         inventory.add(worldId, "铁锭", 2, smith, "initial", null, GS, "i3:seed:iron2");
         long forgeSiteId = locationId + 1000L;
@@ -288,9 +287,10 @@ public class CraftSmokeRunner implements ApplicationRunner {
         steps.add(check("建造开工后石头 5→0", 0, port.quantityOf(worldId, smith, "石头")));
         steps.add(check("建造未到点不产出设施", false,
                 factQuery.byKey(worldId, "facility:loc:" + forgeSiteId) != null));
-        // 走引擎真实路径：每游戏小时边界 factSweepService.hourly → CraftJobSweepHook → finishDue。
-        // 用 hook 结算而不是直接调 craft.finishDue，是为了证明「到点才出活」接的是世界时钟，
-        // 而不是某个只有冒烟会调的私有方法。
+        // Go through the real engine path: at every game hour boundary factSweepService.hourly
+        // calls CraftJobSweepHook, which calls finishDue. Settling through the hook rather than
+        // calling craft.finishDue directly proves that the output appears when it falls due because
+        // of the world clock, not because of a private method that only the smoke run calls.
         factSweepService.sweepHourly(worldId, GS + 9000L + 240 * 60L);
         WorldFactView built = factQuery.byKey(worldId, "facility:loc:" + forgeSiteId);
         steps.add(check("建造到点落成设施事实", true, built != null));
@@ -299,7 +299,7 @@ public class CraftSmokeRunner implements ApplicationRunner {
                         && built.getAttributesJson().contains("\"type\":\"铁匠炉\"")));
         steps.add(check("建造产物不进背包（铁匠炉 0 件）", 0, port.quantityOf(worldId, smith, "铁匠炉")));
 
-        // ⑫ 库级不变量
+        // 12. Database-level invariants.
         steps.add(check("全库无负库存", 0, count(
                 "select count(*) from eco.item_stack where project_id = ? and quantity < 0", worldId)));
         steps.add(check("作业表共 3 条（完工/判废/建造）", 3, count(
@@ -327,7 +327,7 @@ public class CraftSmokeRunner implements ApplicationRunner {
         return report;
     }
 
-    // ==================== 辅助 ====================
+    // ==================== Helpers ====================
 
     private void upsertFacility(long worldId, String factKey, String type, boolean open,
                                 long locationId, String locationName) {
@@ -370,8 +370,9 @@ public class CraftSmokeRunner implements ApplicationRunner {
     }
 
     /**
-     * 计数查询（参数由调用方按占位符顺序给，本方法不自动注入 projectId——
-     * 自动注入会让「没有占位符的查询」多出一个参数，H2 直接报 parameterIndex 非法）。
+     * Runs a counting query. Callers supply the arguments in placeholder order, because this method
+     * deliberately does not inject projectId: injecting it would add a surplus argument to queries
+     * without placeholders and H2 would then fail with an illegal parameterIndex.
      */
     private Integer count(String sql, Object... args) {
         return jdbc.queryForObject(sql, Integer.class, args);

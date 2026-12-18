@@ -18,7 +18,7 @@
 
 package com.holzyn.actor.domain.growth.space;
 
-import com.holzyn.actor.shared.dto.NpcStateDiagnosticView;
+import com.holzyn.actor.shared.dto.character.NpcStateDiagnosticView;
 
 /**
  * 空间判定用的需求快照（入边批次；growth 侧的<b>裁剪投影</b>）。

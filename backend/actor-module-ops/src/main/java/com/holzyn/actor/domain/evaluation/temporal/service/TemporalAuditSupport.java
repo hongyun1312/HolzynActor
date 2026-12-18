@@ -136,7 +136,7 @@ public final class TemporalAuditSupport {
             return "交谈";
         }
         // 移动只认「位移意图」的动词短语：裸「去/进/出」会把「睡去」「过去」「出现」误判成移动，
-        // 进而让 R1（移动决策无目标）虚高（实测 15 条里多条是「迷糊睡去」这类小动作）。
+        // 进而让 （移动决策无目标）虚高（实测 15 条里多条是「迷糊睡去」这类小动作）。
         if (containsAny(t, "前往", "走到", "赶往", "赶到", "离开", "返回", "回到", "动身", "上路",
                 "出门", "走进", "走出", "搬", "回家", "回去", "去往", "前去", "进了", "出了")) {
             return "移动";
@@ -256,7 +256,7 @@ public final class TemporalAuditSupport {
     /**
      * 置换检验：分组标签是否显著改变动作分布（JSD）。
      *
-     * <p><b>R4b-B2：随机流改为入参</b>。原来方法体里自建 {@code new Random(seed)}——
+ * <p><b>：随机流改为入参</b>。原来方法体里自建 {@code new Random(seed)}——
      * 静态方法拿不到容器随机源，只能就地造流；现在流由调用方从
      * {@link com.holzyn.actor.shared.kernel.DeterministicRandom#randomOf(long)} 派生，
      * 本方法只负责「用给定流做置换」。{@code randomOf(seed)} 与 {@code new Random(seed)}

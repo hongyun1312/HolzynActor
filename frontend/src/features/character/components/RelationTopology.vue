@@ -11,65 +11,42 @@
   limitations under the License.
   SPDX-License-Identifier: Apache-2.0
 
-  角色关系工作台（UI V3.0 重做）。
-
-  与重做前的根本差别（不是换皮，是换骨架）：
-    ① 之前：G6 力导向现场算位置 → 同一世界每次进来节点位置都变，用户找不到刚才那个人；
-       现在：deterministicLayout 用固定种子算位置并缓存 → 同一份数据永远同一张图，布局切换有位移动画。
-    ② 之前：关系为 0 时满屏孤立散点，看上去像坏了；
-       现在：先按世界内核真实归属（中观组织/血缘）分圈，图算法只在确实有关系时补充 →
-       即使 0 条关系也能看出「这个世界分成哪几拨人」。
-    ③ 之前：一圈图例 + 一圈工具栏横在画布上方，画布被挤成一条；
-       现在：画布铺满，工具条/图例/状态条浮在画布上，右侧详情栏可收起。
-    ④ 之前：点节点弹右上角小卡片，信息与操作都塞不下；
-       现在：右侧详情栏承载档案 + 关系清单（可点、可编辑、可 AI 精修、可跳转到对方）。
-    ⑤ 之前：全靠手点；现在：搜索定位、图例即筛选、点击筛选、ego 半径、影响力排行、键盘导航、
-       小地图、LOD、PNG 导出、SSE 实时关系变迁。
-
-  兼容性：组件对外接口（props/emits/defineExpose）保持不变 —— 角色页 Tab 与全局拓扑页
-  两种用法（variant=tab/page）无需改动。
-
-  R6-A4 拆分（施工图 §4.4.2，纯提取、零行为变更）：本文件只留容器与接线——
-    · 画布区（工具条/图例/状态条/空态）→ RelationTopologyCanvas.vue
-    · 右侧详情栏（含「还没有任何关系」说明）→ RelationDetailPanel.vue（复用 RelationDetailDock）
-    · 关系管理抽屉 → RelationManageDrawer.vue
-    · 新建/编辑弹窗 → RelationEditDialog.vue
-    · 右键菜单 → RelationContextMenu.vue
-    · 数据/状态/SSE/布局持久化/生成流程 → ../composables/useRelationTopology.js
-  DOM 契约：rootRef（全屏）、stageRef（右键定位坐标系，取自画布外壳的 .topo-stage）、
-  canvasRef（画布的 6 个视图方法）三者仍是同一批元素，行为未变。
+  Character relationship workbench container.
+  Owns the public contract and wires the canvas, detail panel, drawer, dialog and
+  context menu to the useRelationTopology composable. Both tab and page variants use
+  this same container; DOM references stay stable for fullscreen and context menus.
 -->
 <template>
   <div ref="rootRef" class="relation-topology" :class="[variant, { fullscreen }]" tabindex="0" @keydown="onKeydown">
-    <!-- 空态①：项目无任何角色/普通人群 -->
+    <!-- Empty state: no characters or residents -->
     <div v-if="state === 'no-characters'" class="topo-empty">
       <EmptyState
         size="page"
         icon="ic_public_contacts"
-        title="这个项目还没有角色"
-        desc="关系工作台至少需要一个角色才能画图。创建 NPC，或让 AI 依据世界观批量生成角色后回到本页。"
+        :title="t('character.topology.page.noCharactersTitle')"
+        :desc="t('character.topology.page.noCharactersDesc')"
       />
     </div>
 
-    <!-- 加载中 -->
+    <!-- Loading -->
     <div v-else-if="state === 'loading'" v-loading="true" class="topo-loading" />
 
-    <!-- 加载失败（含重试） -->
+    <!-- Load failure with retry -->
     <div v-else-if="state === 'error'" class="topo-empty">
       <EmptyState
         size="page"
         tone="warn"
         icon="ic_public_ring"
-        title="关系数据加载失败"
+        :title="t('character.topology.page.loadFailedTitle')"
         :desc="errorMsg"
-        primary-text="重试"
+        :primary-text="t('common.action.retry')"
         @primary="load"
       />
     </div>
 
     <template v-else>
       <div class="topo-work">
-        <!-- ==================== 画布区 ==================== -->
+        <!-- Canvas -->
         <RelationTopologyCanvas
           ref="canvasHostRef"
           :nodes="visibleNodes"
@@ -125,7 +102,7 @@
           @reset-filters="resetFilters"
         />
 
-        <!-- ==================== 右侧详情栏 ==================== -->
+        <!-- Detail panel -->
         <RelationDetailPanel
           :node="selectedNode"
           :cluster="selectedCluster"
@@ -156,16 +133,16 @@
       </div>
     </template>
 
-    <!-- ==================== 生成结果预览确认弹窗（保留原有能力） ==================== -->
-    <el-dialog v-model="preview.visible" title="AI 识别到的关系（预览确认后入库）" width="760px" top="6vh">
+    <!-- Generated relationship preview -->
+    <el-dialog v-model="preview.visible" :title="t('character.topology.page.previewTitle')" width="760px" top="6vh">
       <div class="preview-body">
         <div v-if="preview.items.length === 0" class="side-empty">
-          AI 未识别到任何关系，可完善世界观/角色详细信息后重试。
+          {{ t('character.topology.page.previewEmpty') }}
         </div>
         <template v-else>
           <div class="preview-ops">
-            <el-checkbox :model-value="allChecked" @change="toggleAll">全选 / 全不选</el-checkbox>
-            <span class="preview-count">已选 {{ checkedCount }}/{{ preview.items.length }} 条</span>
+            <el-checkbox :model-value="allChecked" @change="toggleAll">{{ t('character.topology.page.selectAll') }}</el-checkbox>
+            <span class="preview-count">{{ t('character.topology.page.selectedCount', { checked: checkedCount, total: preview.items.length }) }}</span>
           </div>
           <div class="preview-list">
             <div v-for="(it, i) in preview.items" :key="i" class="preview-item">
@@ -173,14 +150,14 @@
               <span
                 class="pv-from"
                 :class="{ ghost: isGhostName(it.from) }"
-                :title="isGhostName(it.from) ? '尚未创建该角色（待补充）' : ''"
+                :title="isGhostName(it.from) ? t('character.topology.page.ghostHint') : ''"
                 >{{ it.from }}</span
               >
               <span class="pv-arrow">→</span>
               <span
                 class="pv-to"
                 :class="{ ghost: isGhostName(it.to) }"
-                :title="isGhostName(it.to) ? '尚未创建该角色（待补充）' : ''"
+                :title="isGhostName(it.to) ? t('character.topology.page.ghostHint') : ''"
                 >{{ it.to }}</span
               >
               <el-tag size="small" effect="plain" class="pv-type">{{ it.relationType }}</el-tag>
@@ -190,14 +167,14 @@
         </template>
       </div>
       <template #footer>
-        <el-button @click="preview.visible = false">取消</el-button>
+        <el-button @click="preview.visible = false">{{ t('common.action.cancel') }}</el-button>
         <el-button type="primary" :loading="saving" :disabled="checkedCount === 0" @click="confirmSave">
-          确认入库（{{ checkedCount }} 条）
+          {{ t('character.topology.page.confirmSave', { count: checkedCount }) }}
         </el-button>
       </template>
     </el-dialog>
 
-    <!-- ==================== 关系管理抽屉（手工 CRUD） ==================== -->
+    <!-- Relationship management drawer -->
     <RelationManageDrawer
       v-model:visible="drawerVisible"
       :rows="drawerRows"
@@ -208,7 +185,7 @@
       @remove="handleDelete"
     />
 
-    <!-- ==================== 关系编辑弹窗 ==================== -->
+    <!-- Relationship editor dialog -->
     <RelationEditDialog
       v-model:visible="formVisible"
       :mode="formMode"
@@ -218,7 +195,7 @@
       @save="saveForm"
     />
 
-    <!-- ==================== 右键菜单 ==================== -->
+    <!-- Context menu -->
     <RelationContextMenu
       :visible="ctxMenu.visible"
       :x="ctxMenu.x"
@@ -237,48 +214,47 @@
 
 <script setup>
 /**
- * 角色关系工作台（容器）。
- *
- * <p>本文件只做三件事：① 声明对外契约（props/emits/defineExpose，逐字未变）；
- * ② 接线——把画布/详情栏/抽屉/弹窗/右键菜单的意图接到 composable 的动作上；
- * ③ 持有三个 DOM 引用（rootRef/stageRef/canvasRef），其中后两者来自画布外壳的 defineExpose。</p>
+ * Relationship workbench container: declares the public contract, wires child intents
+ * to composable actions, and holds the DOM references exposed by the canvas host.
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
-// 空态统一走 EmptyState（含失败态的重试 CTA）
+// Shared empty state, including the retry action
 import EmptyState from '@/shared/components/EmptyState.vue'
-// 工作台子组件（均由本文件拆分而来）
+// Workbench child components
 import RelationTopologyCanvas from './RelationTopologyCanvas.vue'
 import RelationDetailPanel from './RelationDetailPanel.vue'
 import RelationManageDrawer from './RelationManageDrawer.vue'
 import RelationEditDialog from './RelationEditDialog.vue'
 import RelationContextMenu from './RelationContextMenu.vue'
-// 数据/状态/SSE/布局持久化
+// Data, SSE and layout persistence
 import { useRelationTopology } from '../composables/useRelationTopology.js'
 
+const { t } = useI18n()
 const props = defineProps({
-  /** 项目 ID（数据源归属） */
+  /** Project whose relationships are shown. */
   projectId: { type: Number, required: true },
-  /** 当前选中角色 ID（tab 变体：左侧列表选中 → 高亮 + 生成目标；page 变体不用） */
+  /** Selected character id for the tab variant. */
   selectedCharacterId: { type: [Number, String], default: null },
-  /** 当前 Tab/页面是否激活（激活时重算尺寸/重建，处理隐藏容器尺寸为 0 的问题） */
+  /** Whether the tab or page is active; drives resize and live updates. */
   active: { type: Boolean, default: false },
-  /** 刷新键：角色集合变化时由父级改变该值触发重新拉取 */
+  /** Changing this key reloads the graph when the character set changes. */
   refreshKey: { type: String, default: '' },
-  /** 变体：tab=角色页 Tab（生成当前角色关系）；page=全局拓扑页（一键生成全项目） */
+  /** Variant: tab generates for the selected character; page uses the whole project. */
   variant: { type: String, default: 'tab' },
-  /** 隐藏工具条里的 AI 主按钮（整页变体把它挪到页头操作区，工具条收成一行不压画布） */
+  /** Hide the toolbar generate button when the page header owns it. */
   hideGenerate: { type: Boolean, default: false }
 })
 const emit = defineEmits(['select-character', 'navigate-supplement', 'clear-selection'])
 
-/** 根节点（requestFullscreen 用） */
+/** Root element used for fullscreen. */
 const rootRef = ref(null)
-/** 画布外壳组件（取回 stage / canvas） */
+/** Canvas host exposing the stage and canvas instances. */
 const canvasHostRef = ref(null)
-/** 右键菜单定位坐标系：画布外壳暴露的 .topo-stage 元素（同一元素，未换） */
+/** Stage element that anchors the context menu. */
 const stageRef = computed(() => canvasHostRef.value?.stage || null)
-/** 画布实例：外壳暴露的 TopologyCanvas（6 个视图方法逐字未变） */
+/** TopologyCanvas instance with its view methods. */
 const canvasRef = computed(() => canvasHostRef.value?.canvas || null)
 
 const {
@@ -377,26 +353,28 @@ const {
   liveText
 } = useRelationTopology(props, { canvasRef, stageRef, emit })
 
-// ==================== 视图操作 ====================
-/** 导出 PNG（含点位提示） */
+// View actions
+/** Export the canvas as PNG. */
 async function exportPNG() {
   const url = await canvasRef.value?.exportPNG()
   if (!url) {
-    ElMessage.warning('导出失败：画布尚未就绪')
+    ElMessage.warning(t('character.topology.page.exportNotReady'))
     return
   }
   try {
     const a = document.createElement('a')
     a.href = url
-    a.download = `关系拓扑-${Date.now()}.png`
+    a.download = t('character.topology.page.fileName', { timestamp: Date.now() })
     a.click()
-    ElMessage.success('已导出 PNG')
+    ElMessage.success(t('character.topology.page.exported'))
   } catch (e) {
-    ElMessage.error('导出失败：' + (e.message || '未知错误'))
+    ElMessage.error(
+      t('character.topology.page.exportFailed', { error: e.message || t('character.topology.page.unknownError') })
+    )
   }
 }
 
-/** 全屏切换 */
+/** Toggle fullscreen. */
 async function toggleFullscreen() {
   try {
     if (!document.fullscreenElement) {
@@ -405,17 +383,17 @@ async function toggleFullscreen() {
       await document.exitFullscreen?.()
     }
   } catch (e) {
-    ElMessage.warning('当前环境不支持全屏')
+    ElMessage.warning(t('character.topology.page.fullscreenUnsupported'))
   }
 }
 
-/** 全屏状态同步 */
+/** Keep the fullscreen flag in sync. */
 function onFullscreenChange() {
   fullscreen.value = !!document.fullscreenElement
   nextTick(() => canvasRef.value?.fitView(false))
 }
 
-/** 工具条/图例动作分发 */
+/** Dispatch toolbar and legend actions. */
 function onToolbarAction(action) {
   if (typeof action === 'object' && action) {
     if (action.name === 'toggle-cluster') {
@@ -444,7 +422,7 @@ function onToolbarAction(action) {
       legendOpen.value = !legendOpen.value
       break
     case 'fit':
-      // 「自适应视野（回到全图）」必须真的回到全图：不走默认的最小缩放下限
+      // Fit to the whole graph instead of applying the minimum zoom limit.
       canvasRef.value?.fitAll(true)
       break
     case 'export':
@@ -464,7 +442,7 @@ function onToolbarAction(action) {
   }
 }
 
-// ==================== 生命周期（DOM 监听） ====================
+// DOM listeners
 onMounted(() => {
   document.addEventListener('click', closeCtxMenu)
   document.addEventListener('scroll', closeCtxMenu, true)
@@ -477,10 +455,7 @@ onBeforeUnmount(() => {
   document.removeEventListener('fullscreenchange', onFullscreenChange)
 })
 
-/**
- * 对外暴露：整页变体把「AI 补全关系」主按钮放到页头操作区，
- * 需要读生成态（按钮 loading / 文案）并触发同一条生成链路。
- */
+/** Page variant moves the generate button into the header and reads its state here. */
 defineExpose({
   reload: load,
   selectNode,
@@ -500,9 +475,7 @@ defineExpose({
   min-height: 420px;
   outline: none;
 }
-/* page 变体：整高工作台（画布铺满，浮层压在画布上）
-   2026-10 布局审计：page 变体已收进外壳标准内容列（不再 fullbleed），
-   因此保留 .topo-work 的圆角/描边/底色——与本页之外的内容块（卡片）同材质。 */
+/* Page variant fills the height; overlays sit on top of the canvas. */
 .relation-topology.page {
   flex: 1;
   min-height: 0;
@@ -512,7 +485,7 @@ defineExpose({
   background: var(--bg-layer-1);
 }
 
-/* 加载 / 空态 */
+/* Loading and empty states */
 .topo-loading {
   height: 100%;
   min-height: 300px;
@@ -525,26 +498,24 @@ defineExpose({
   justify-content: center;
 }
 
-/* 工作台：画布 + 右侧详情栏 */
+/* Workbench: canvas plus detail panel */
 .topo-work {
   display: flex;
   flex: 1;
   min-height: 0;
   height: 100%;
   position: relative;
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   overflow: hidden;
   border: 1px solid var(--border-light);
   background: var(--bg-layer-1);
 }
 .relation-topology.page .topo-work {
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   border: 1px solid var(--border-light);
 }
 
-/* 内嵌（tab）变体：铺满可用高度——画布高度由父级（tab pane）决定，不再被 52vh 钉死；
-   详情栏（height:100% + 内部滚动）与画布同高，杜绝「画布只占顶部一小块、下方大片空白、
-   root 被详情栏撑出可视区被裁剪」的旧观感 */
+/* Tab variant fills its pane; the detail dock shares the same height. */
 .relation-topology.tab {
   height: 100%;
 }
@@ -557,12 +528,27 @@ defineExpose({
   border: none;
   border-radius: 0;
 }
-/* .topo-stage 现在住在 RelationTopologyCanvas 里：用 :deep 补齐作用域，命中的仍是同一个元素 */
+/* .topo-stage lives in RelationTopologyCanvas; :deep reaches the same element. */
 .relation-topology.tab :deep(.topo-stage) {
   min-height: 380px;
 }
 
-/* 预览确认弹窗 */
+/* Phone portrait: the detail dock is a fixed 336px column, which left the canvas about 54px wide
+   and squeezed the floating toolbar into a one-button-per-row stack. The dock floats over the
+   canvas instead, so the graph keeps the full width and its collapse rail still works as a handle. */
+html[data-viewport='phone'] .rel-dock {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: min(320px, 88%);
+  z-index: 9;
+}
+html[data-viewport='phone'] .rel-dock.collapsed {
+  width: 40px;
+}
+
+/* Preview dialog */
 .preview-body {
   min-height: 120px;
 }
@@ -573,7 +559,7 @@ defineExpose({
   margin-bottom: 8px;
 }
 .preview-count {
-  font-size: 0.75rem;
+  font-size: var(--fs-body-sm);
   color: var(--text-tertiary);
 }
 .preview-list {
@@ -589,8 +575,8 @@ defineExpose({
   gap: 8px;
   padding: 6px 8px;
   border: 1px solid var(--border-light);
-  border-radius: 8px;
-  font-size: 0.8rem;
+  border-radius: var(--radius-sm);
+  font-size: var(--fs-body);
 }
 .pv-from,
 .pv-to {
@@ -612,7 +598,7 @@ defineExpose({
 }
 .pv-desc {
   color: var(--text-secondary);
-  font-size: 0.74rem;
+  font-size: var(--fs-body-sm);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

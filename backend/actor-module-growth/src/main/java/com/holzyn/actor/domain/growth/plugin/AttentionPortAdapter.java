@@ -20,13 +20,13 @@ package com.holzyn.actor.domain.growth.plugin;
 
 import com.holzyn.actor.domain.growth.attention.AttentionLevelProvider;
 import com.holzyn.actor.domain.growth.config.GrowthProperties;
-import com.holzyn.actor.shared.dto.AttentionState;
-import com.holzyn.actor.shared.port.AttentionPort;
+import com.holzyn.actor.shared.dto.growth.AttentionState;
+import com.holzyn.actor.shared.port.growth.AttentionPort;
 
 import java.util.Map;
 
 /**
- * 认知注意力端口的过渡实现（R7 随 growth 构件收口）。
+ * 认知注意力端口的过渡实现（随 growth 构件收口）。
  *
  * <p><b>为什么「全局开关」在这里合取</b>：{@code GrowthProperties.isEnabled()} 是成长系统的总开关，
  * 关掉它时注意力档位既不该被读、也不该影响任何东西。把它留在适配器（提供方）里，

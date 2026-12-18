@@ -6,7 +6,7 @@
     <parent>
         <groupId>com.holzyn</groupId>
         <artifactId>holzyn-actor-parent</artifactId>
-        <version>1.1.4-beta.1</version>
+        <version>1.1.5-beta.1</version>
     </parent>
 
     <artifactId>actor-module-ops</artifactId>
@@ -108,7 +108,7 @@
             <optional>true</optional>
         </dependency>
 
-        <!-- 测试：本构件的单测留在 legacy（R7 再归位），这里只为将来预留同一套替身能力 -->
+        <!-- 测试：本构件的单测留在 legacy（再归位），这里只为将来预留同一套替身能力 -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-webmvc-test</artifactId>

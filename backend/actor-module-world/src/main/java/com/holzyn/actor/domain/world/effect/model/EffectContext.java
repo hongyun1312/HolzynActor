@@ -19,7 +19,7 @@
 package com.holzyn.actor.domain.world.effect.model;
 
 /**
- * 效果落地上下文（V1.2 §4.5 / M3）。
+ * 效果落地上下文（V1.2 §4.5）。
  *
  * <p>{@code eventId} 是事实日志的因果挂点，事实类效果要求非空（A17）。
  * {@code planId} 用于生成稳定的默认幂等键 {@code plan:{planId}:op:{i}}；

@@ -23,21 +23,24 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 目录库表清单与基线的一致性（7 schema / 31 张表）。
+ * Consistency between the catalog table inventory and the baseline: 20 tables after companion removal.
  *
- * <p>为什么必须真读基线文件：{@link RegistryTables} 是运行时硬编码清单（避免"启动读文件失败"
- * 多一个失败点），而 Flyway 基线是唯一建表权威。两者一旦分叉，症状是"校验器以为某表属于目录库、
- * 库里却没有"——启动时 {@code DatabaseStructureValidator} 会把它 {@code CREATE} 出来，
- * 目录库从此混进世界表。</p>
+ * The baseline files must really be read because the runtime table inventory is hard-coded to avoid adding a failure
+ * point at startup, while the Flyway baseline is the only authority that creates tables. If the two diverge, the
+ * symptom is that the validator believes a table belongs to the catalog database while the database has no such
+ * table, so at startup the structure validator creates it and world tables end up mixed into the catalog database.
  *
- * <p>所属模块：test/config（系统底层 schema 治理）</p>
+ * The class belongs to the schema governance tests of the config test module.
  */
 class RegistryTablesContractTest {
 
     private static final Pattern CREATE_TABLE = Pattern.compile(
             "(?im)^create\\s+table\\s+(?:if\\s+not\\s+exists\\s+)?([a-z0-9_]+)\\.([a-z0-9_]+)\\s*\\(");
 
-    /** 基线目录（cwd = backend/） */
+    private static final Pattern DROP_TABLE = Pattern.compile(
+            "(?im)^drop\\s+table\\s+(?:if\\s+exists\\s+)?([a-z0-9_]+)\\.([a-z0-9_]+)");
+
+    /** Baseline directory, relative to the backend working directory. */
     private static final Path REGISTRY_DIR =
             Path.of("actor-module-project/src/main/resources/db/migration/registry");
 
@@ -47,33 +50,38 @@ class RegistryTablesContractTest {
         try (Stream<Path> files = Files.walk(REGISTRY_DIR)) {
             for (Path p : files.filter(f -> f.toString().endsWith(".sql")).sorted().toList()) {
                 Matcher m = CREATE_TABLE.matcher(Files.readString(p, StandardCharsets.UTF_8));
-                while (m.find()) {
-                    out.add(m.group(1).toLowerCase(Locale.ROOT) + "." + m.group(2).toLowerCase(Locale.ROOT));
-                }
+                    while (m.find()) {
+                        out.add(m.group(1).toLowerCase(Locale.ROOT) + "." + m.group(2).toLowerCase(Locale.ROOT));
+                    }
+                    Matcher drop = DROP_TABLE.matcher(Files.readString(p, StandardCharsets.UTF_8));
+                    while (drop.find()) {
+                        out.remove(drop.group(1).toLowerCase(Locale.ROOT) + "." + drop.group(2).toLowerCase(Locale.ROOT));
+                    }
             }
         }
         return out;
     }
 
     @Test
-    @DisplayName("RegistryTables 与 7 份注册基线逐表相等（31 张，带 schema）")
+    @DisplayName("RegistryTables 与注册基线逐表相等（20 张，带 schema）")
     void registryTablesMatchBaseline() throws IOException {
         Set<String> inSql = baselineTables();
-        assertEquals(31, inSql.size(), "目录库基线应有 31 张表，实际=" + inSql);
+        assertEquals(20, inSql.size(), "目录库基线应有 20 张表，实际=" + inSql);
         assertEquals(new TreeSet<>(inSql), new TreeSet<>(RegistryTables.ALL),
                 "RegistryTables 与基线不一致（多=" + minus(RegistryTables.SET, inSql)
                         + " 少=" + minus(inSql, RegistryTables.SET) + "）");
     }
 
     @Test
-    @DisplayName("每个目录库表都在白名单 schema 内（sys/ops/soc/act/per/sct/cmp）")
+    @DisplayName("每个目录库表都在白名单 schema 内（sys/ops/soc/act/per/sct）")
     void registryTablesLiveInDeclaredSchemas() throws IOException {
         Set<String> schemas = new TreeSet<>();
         for (String table : baselineTables()) {
             schemas.add(table.substring(0, table.indexOf('.')));
         }
-        assertEquals(new TreeSet<>(RegistrySchema.SCHEMAS), schemas,
-                "目录库 schema 集合必须与 RegistrySchema.SCHEMAS 完全一致");
+        Set<String> expected = new TreeSet<>(RegistrySchema.SCHEMAS);
+        expected.remove("cmp");
+        assertEquals(expected, schemas, "有业务表的目录库 schema 集合必须与 RegistrySchema.SCHEMAS 对齐");
     }
 
     @Test
@@ -96,7 +104,7 @@ class RegistryTablesContractTest {
         return out;
     }
 
-    /** 供 IDE 提示用（列表长度变化时优先看这里） */
+    /** Kept for editor hints, so that a change in list length is noticed here first. */
     @SuppressWarnings("unused")
     private static final List<String> SCHEMA_ORDER = RegistrySchema.SCHEMAS;
 }

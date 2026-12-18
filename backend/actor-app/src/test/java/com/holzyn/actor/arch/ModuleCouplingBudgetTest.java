@@ -34,7 +34,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *
  * <p>为什么不直接用 {@code FreezingArchRule}：类级依赖快照在本仓会生成 4.6 MB 的不可读文件，
  * 每次搬包都会产生巨型 diff。这里改成「边集合预算」——一行一条 {@code A -> B}，可评审、可 diff，
- * 并且天然就是 R3 的进度表：每迁出一个模块，行数必须下降。
+ * 并且天然就是 的进度表：每迁出一个模块，行数必须下降。
  *
  * <p>三条判据：
  * <ol>

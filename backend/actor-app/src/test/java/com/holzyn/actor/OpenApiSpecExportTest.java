@@ -38,18 +38,20 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 对外契约导出与防漂移（R6-A3，L6-1；施工图 §4.3.1）。
+ * Export of the external contract and detection of drift, from the contract round and documented in section
+ * 4.3.1 of the design document.
  *
- * <p><b>为什么由测试导出而不是 maven 插件</b>：{@code springdoc-openapi-maven-plugin} 要在
- * {@code integration-test} 阶段真实启动应用（默认 8080/18080），会撞 {@code data/} 的 H2 独占锁
- * （AGENTS §8.5.1）。本测试把「启动」限制在临时 data dir + 随机端口，是唯一不违纪律的路径。</p>
+ * A test performs the export rather than a Maven plugin because the springdoc plugin would really start the
+ * application during the integration-test phase on its default port, which collides with the exclusive H2 lock
+ * on data/. This test confines startup to a temporary data directory and a random port, the only path that
+ * respects the rules.
  *
- * <p><b>为什么只改 test scope</b>：生产 jar 零新增依赖，{@code /v3/api-docs} 不对运行态暴露；
- * 契约文件本身进 git，由本测试做「代码 ↔ spec」一致性断言——这比 CI 里的 {@code git diff}
- * 更早失败（同一个 {@code mvn test} 里就红）。</p>
+ * Only the test scope changes, so the production jar gains no dependency and /v3/api-docs is never exposed at
+ * runtime. The contract file itself is committed, and this test asserts consistency between code and spec,
+ * which fails earlier than a git diff in CI because it goes red inside the same mvn test run.
  *
- * <p><b>更新方式</b>：{@code mvn test -Dtest=OpenApiSpecExportTest -Dopenapi.update=true}。
- * 只允许在「确实改了接口」时更新，并在提交说明里写明是哪几个端点。</p>
+ * The contract is updated with mvn test -Dtest=OpenApiSpecExportTest -Dopenapi.update=true, only when
+ * interfaces really changed, and the commit message must name the affected endpoints.
  */
 @SpringBootTest(
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
@@ -61,7 +63,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
                 "spring.datasource.url=jdbc:h2:file:target/smoke-openapi-data/holzyn-registry;MODE=MySQL;DATABASE_TO_LOWER=TRUE;CASE_INSENSITIVE_IDENTIFIERS=TRUE;LOCK_TIMEOUT=10000",
                 "holzyn.actor.h2.tcp-enabled=false",
                 "holzyn.actor.demo-world.seed-enabled=false",
-                // 稳定化：键排序 + 关闭 actuator 端点收录（否则每次启停时间/端口都会进 spec）
+                // Stabilisation: sort the keys and exclude actuator endpoints, otherwise every startup time and
+                // port would enter the spec.
                 "springdoc.writer-with-order-by-keys=true",
                 "springdoc.writer-with-default-pretty-printer=true",
                 "springdoc.show-actuator=false"
@@ -69,14 +72,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @Import(OpenApiContractTestConfig.class)
 class OpenApiSpecExportTest {
 
-    /** 契约文件位置（backend/architecture/contracts/openapi.yaml）。 */
+    /** Location of the contract file, backend/architecture/contracts/openapi.yaml. */
     private static final Path CONTRACT = BackendPaths.backendRoot()
             .resolve("architecture").resolve("contracts").resolve("openapi.yaml");
 
-    /** 实际导出物（漂移时留档，便于 diff；不参与提交）。 */
+    /** The actual export artifact, kept for diffing when drift occurs and not committed. */
     private static final Path ACTUAL = Path.of("target", "openapi", "openapi-actual.yaml");
 
-    /** 验收下限：实测 508 个方法级 mapping（path 会因多方法合并而更少），低于 450 说明扫描漏了模块。 */
+    /** Lower acceptance bound: a real run exports 508 method-level mappings, with fewer paths because methods merge, so falling below 450 means a module was missed. */
     private static final int MIN_OPERATIONS = 450;
 
     private static final boolean UPDATE = Boolean.getBoolean("openapi.update");
@@ -92,7 +95,8 @@ class OpenApiSpecExportTest {
     void 契约与代码一致() throws Exception {
         String yaml = normalize(fetchApiDocs());
         assertTrue(yaml.contains("openapi:"), "导出物不是 OpenAPI 文档");
-        // path 会因同一路径多方法（GET+POST）合并而少于操作数，所以数操作而不是数 path
+        // A path with several methods, such as GET and POST, merges into one entry and is therefore fewer
+        // than the operation count, so operations are counted rather than paths.
         long operations = yaml.lines()
                 .filter(line -> line.matches("^    (get|post|put|delete|patch|head|options):\\s*$"))
                 .count();
@@ -129,10 +133,11 @@ class OpenApiSpecExportTest {
     }
 
     /**
-     * 统一换行与行尾空白，并去掉 {@code servers} 段。
+     * Normalises line endings and trailing whitespace and removes the servers section.
      *
-     * <p>为什么要去 {@code servers}：springdoc 会用「本次请求的 host:port」填进去，
-     * 而测试端口是随机的——留着它，契约文件每次生成都变，等于把随机端口写进 git。</p>
+     * The servers section is removed because springdoc fills it with the host and port of the current request
+     * while the test port is random. Keeping it would change the contract file on every generation and write a
+     * random port into the repository.
      */
     private static String normalize(String text) {
         List<String> raw = text.replace("\r\n", "\n").replace('\r', '\n')

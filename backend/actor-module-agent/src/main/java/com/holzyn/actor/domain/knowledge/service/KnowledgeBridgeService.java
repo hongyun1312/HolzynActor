@@ -18,8 +18,9 @@
 
 package com.holzyn.actor.domain.knowledge.service;
 
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiChatResult;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.util.PromptSections;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
 import com.holzyn.actor.shared.port.AiGateway;
 import com.holzyn.actor.shared.util.NpcRefs;
 import com.holzyn.actor.domain.agent.prompt.PromptSpecRegistry;
@@ -29,8 +30,8 @@ import com.holzyn.actor.domain.knowledge.entity.ActorKnowledgeDoc;
 import com.holzyn.actor.domain.knowledge.entity.KnowledgeCandidate;
 import com.holzyn.actor.domain.knowledge.repository.ActorKnowledgeDocRepository;
 import com.holzyn.actor.domain.knowledge.repository.KnowledgeCandidateRepository;
-import com.holzyn.actor.shared.dto.AiUsageRecord;
-import com.holzyn.actor.shared.dto.PromptVars;
+import com.holzyn.actor.shared.dto.ai.AiUsageRecord;
+import com.holzyn.actor.shared.dto.platform.PromptVars;
 import com.holzyn.actor.shared.port.IdentityPort;
 import com.holzyn.actor.shared.port.PromptCatalog;
 import com.holzyn.actor.shared.port.UsageMeter;
@@ -102,22 +103,22 @@ public class KnowledgeBridgeService {
     private final ObjectMapper objectMapper;
 
     /** 模板渲染（AI 判定 prompt）。 */
-    @Autowired(required = false)
+    @Autowired
     @Lazy
     private PromptCatalog promptTemplateService;
 
     /** AI 网关（独立 AI 判定）。 */
-    @Autowired(required = false)
+    @Autowired
     @Lazy
     private AiGateway aiChatGateway;
 
     /** 用量记账（AI 判定）。 */
-    @Autowired(required = false)
+    @Autowired
     @Lazy
     private UsageMeter usageLogService;
 
     /** 当前用户（AI 记账归属）。 */
-    @Autowired(required = false)
+    @Autowired
     @Lazy
     private IdentityPort currentUserProvider;
 
@@ -134,7 +135,7 @@ public class KnowledgeBridgeService {
     /**
      * 统一上下文注入器（V2.0 段位装配；字段注入保持构造器不变）。
      * <p>批 6 收口（knowledge_bridge 属批4 记忆链·角色视角）：AI 判定请求前置
-     * 段1A【世界观】+段1C【角色核心卡】+段2D【当前世界动态】+段2E【当前状态】
+     * 段1A【World setting】+段1C【角色核心卡】+段2D【World now】+段2E【Current state】
      * （{@code memoryChainContext}）；null=未装配 → 原样渲染（fail-open 零阻断）。</p>
      */
     @Autowired(required = false)
@@ -226,11 +227,8 @@ public class KnowledgeBridgeService {
      */
     private List<CandidateDraft> aiJudge(Long projectId, String characterRef, Long userId,
                                          String characterInfo, List<String> insights) {
-        if (promptTemplateService == null || aiChatGateway == null || usageLogService == null) {
-            return List.of();
-        }
         Long uid = userId != null ? userId
-                : (currentUserProvider != null ? currentUserProvider.currentUserId() : 1L);
+                : (currentUserProvider.currentUserId());
         Map<String, Object> placeholders = new LinkedHashMap<>();
         placeholders.put("character_info", characterInfo == null || characterInfo.isBlank()
                 ? "（无）" : characterInfo);
@@ -247,7 +245,7 @@ public class KnowledgeBridgeService {
         }
         String system = promptTemplateService.systemMessage(uid, projectId, SCENE_KNOWLEDGE_BRIDGE, null);
         if (system == null || system.isBlank()) {
-            system = "你只输出有效 JSON，不要输出任何其他文字。DO NOT OUTPUT ANYTHING OTHER THAN VALID JSON.";
+            system = "Output valid JSON only, with no other text. DO NOT OUTPUT ANYTHING OTHER THAN VALID JSON.";
         }
         AiChatRequest req = new AiChatRequest(null, List.of(
                 new AiChatRequest.ChatMessage("system", system),
@@ -450,8 +448,10 @@ public class KnowledgeBridgeService {
         return 1;
     }
 
-    /** 「经历沉淀」文档正文引导句（含标题锚词，对齐世界设定同步的检索引导句实践）。 */
-    public static final String ANCHOR_SETTLEMENT = "【经历沉淀】以下为该角色在长期经历中沉淀的可复用事实型知识（由反思洞察经知识桥接确认写入）。";
+    /** Lead-in of the settled-knowledge document (keeps the anchor word for retrieval). */
+    public static final String ANCHOR_SETTLEMENT = PromptSections.LESSONS_KEPT
+            + " Reusable factual knowledge this character settled on over long experience"
+            + " (written after a reflection insight was confirmed through the knowledge bridge).";
 
     /**
      * 追加 + 向量化（事务外编排）：先落库（短事务），再向量化（embedding AI 在事务外）。

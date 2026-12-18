@@ -19,14 +19,14 @@
 package com.holzyn.actor.domain.dialogue.service;
 
 import com.holzyn.actor.shared.error.AiCallException;
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiUsage;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiUsage;
 import com.holzyn.actor.shared.util.TokenEstimator;
 import com.holzyn.actor.shared.port.AiGateway;
 import com.holzyn.actor.shared.util.NpcRefs;
 import com.holzyn.actor.domain.dialogue.entity.ActorDialogueMessage;
 import com.holzyn.actor.domain.dialogue.entity.ActorDialogueSession;
-import com.holzyn.actor.shared.dto.AiUsageRecord;
+import com.holzyn.actor.shared.dto.ai.AiUsageRecord;
 import com.holzyn.actor.shared.port.PromptCatalog;
 import com.holzyn.actor.shared.port.TraceContextPort;
 import com.holzyn.actor.shared.port.UsageMeter;
@@ -94,13 +94,13 @@ public class DialogueChatService {
     @Autowired(required = false)
     private DialogueContextAssembler assembler;
 
-    /** 滚动窗口自动摘要服务（M4：回复落库后触发超窗摘要） */
+    /** 滚动窗口自动摘要服务（回复落库后触发超窗摘要） */
     @Lazy
     @Autowired(required = false)
     private DialogueSummaryService summaryService;
 
-    /** 用量日志（M4：scene=dialogue_chat 记账；：不再直连 UsageLogService，改 P16 契约） */
-    @Autowired(required = false)
+    /** 用量日志（scene=dialogue_chat 记账；：不再直连 UsageLogService，改 P16 契约） */
+    @Autowired
     private UsageMeter usageLogService;
 
     /** 决策链路上下文（P25，替代静态工具 AiCallContext） */
@@ -113,11 +113,11 @@ public class DialogueChatService {
 
     /** AI 网关（流式） */
     @Lazy
-    @Autowired(required = false)
+    @Autowired
     private AiGateway aiChatGateway;
 
     /** 角色名契约（名字走 P01，不再直连 actor_profile 仓储） */
-    @Autowired(required = false)
+    @Autowired
     private com.holzyn.actor.shared.port.CharacterQueryPort characterQueryPort;
 
     /** 沉淀服务（V1.1 修 P0-2：回合末自动落 NPC 记忆/关系 delta） */
@@ -125,10 +125,31 @@ public class DialogueChatService {
     @Autowired(required = false)
     private DialogueConsolidationService consolidationService;
 
-    /** 世界回写（V1.2 M1：dialog 事件/位置/时间/批量抽取；开关关时 no-op） */
+    /** 世界回写（V1.2：dialog 事件/位置/时间/批量抽取；开关关时 no-op） */
     @Lazy
-    @Autowired(required = false)
-    private com.holzyn.actor.shared.port.WorldDialogPort dialogWorldService;
+    @Autowired
+    private com.holzyn.actor.shared.port.world.WorldDialogPort dialogWorldService;
+
+    /** World output language, deciding the bracket shapes of a stored reply; null keeps Chinese. */
+    private com.holzyn.actor.shared.port.world.WorldSettingPort worldSettingPort;
+
+    /** Required setter: the port is always wired, and a constructor change would break every construction point. */
+    @org.springframework.beans.factory.annotation.Autowired
+    public void setWorldSettingPort(com.holzyn.actor.shared.port.world.WorldSettingPort port) {
+        this.worldSettingPort = port;
+    }
+
+    /** World output language of a project, Chinese when the setting cannot be read. */
+    private com.holzyn.actor.shared.view.ContentLanguage contentLanguageOf(Long projectId) {
+        if (worldSettingPort == null || projectId == null) {
+            return com.holzyn.actor.shared.view.ContentLanguage.DEFAULT;
+        }
+        try {
+            return worldSettingPort.contentLanguage(projectId);
+        } catch (RuntimeException e) {
+            return com.holzyn.actor.shared.view.ContentLanguage.DEFAULT;
+        }
+    }
 
     /** 自动沉淀线程池（虚拟线程，不阻塞 SSE 收尾） */
     private final java.util.concurrent.ExecutorService consolidateExecutor =
@@ -153,7 +174,7 @@ public class DialogueChatService {
         // ① 玩家消息落库（短事务；标题首条自动生成）
         messageService.appendUser(projectId, sessionId, content);
         ActorDialogueSession session = sessionService.require(projectId, sessionId);
-        // ② 历史（不含本轮刚落库的发言——防「上一条」误判为自身，对齐助手域 M5 抓修）
+        // ② 历史（不含本轮刚落库的发言——防「上一条」误判为自身，对齐助手域 抓修）
         List<ActorDialogueMessage> history = messageService.listEntities(projectId, sessionId);
         if (!history.isEmpty() && "user".equals(history.get(history.size() - 1).getRole())) {
             history = history.subList(0, history.size() - 1);
@@ -223,15 +244,15 @@ public class DialogueChatService {
         } catch (Exception e) {
             log.warn("[对谈] 上下文装配失败，降级最小上下文: {}", e.getMessage());
             ctx = new DialogueContextAssembler.ComposedContext(
-                    "你是" + characterNameOf(session) + "，绝不能跳出角色。",
-                    "【本轮】" + content);
+                    com.holzyn.actor.shared.util.PromptPhrases.stayInCharacter(characterNameOf(session)),
+                    "[This turn] " + content);
         }
         sink.send("meta", Map.of("sessionId", session.getId(), "characterRef", session.getCharacterRef()));
         // ④ 流式回复
         double temperature = promptCatalog.temperatureOf(SCENE_REPLY);
         int maxOutputTokens = promptCatalog.maxOutputTokensOf(SCENE_REPLY);
         List<AiChatRequest.ChatMessage> messages = new ArrayList<>();
-        // 2026-11-04 实测：ctx.system() 是「角色锚定+护栏+世界观+身份处境+与玩家关系」这类每角色恒定的
+        // 实测：ctx.system 是「角色锚定+护栏+世界观+身份处境+与玩家关系」这类每角色恒定的
         // 内容；按 system 交给网关会被整体后置到最后一条 user 末尾（网关只保留统一 system 打头），
         // 可缓存前缀于是只剩「统一 system + 契约/名册」。改为与动态段合并成单条 user：静态在前、
         // 动态在后，角色卡进入「static 前缀 + 卡段」这条每角色一条的长前缀。
@@ -268,17 +289,20 @@ public class DialogueChatService {
             log.info("[对谈] 连接已断开（用户停止），本轮回复不落库: session={}", session.getId());
             return;
         }
-        // M4 用量记账（scene=dialogue_chat；失败仅告警不阻断）
-        recordChatUsage(userId, projectId, session, request, answer.toString(), usage[0]);
+        // Canonical form on save: one kind of content per line, in the world's bracket shapes.
+        String reply = com.holzyn.actor.shared.util.DialogueFormat.normalize(answer.toString(),
+                contentLanguageOf(projectId));
+        // 用量记账（scene=dialogue_chat；失败仅告警不阻断）
+        recordChatUsage(userId, projectId, session, request, reply, usage[0]);
         // ⑤ 回复落库 + done
         Long savedMessageId = null;
         try {
             ActorDialogueMessage saved = messageService.appendAssistant(projectId, session.getId(),
-                    session.getCharacterRef(), answer.toString(), metaJson);
+                    session.getCharacterRef(), reply, metaJson);
             savedMessageId = saved.getId();
             Map<String, Object> done = new LinkedHashMap<>();
             done.put("messageId", saved.getId());
-            done.put("content", answer.toString());
+            done.put("content", reply);
             done.put("characterRef", session.getCharacterRef());
             done.put("characterName", characterNameOf(session));
             done.put("seq", saved.getSeq());
@@ -287,7 +311,7 @@ public class DialogueChatService {
             log.warn("[对谈] 回复落库失败（回答已生成）: {}", e.getMessage());
             sink.send("done", Map.of("content", answer.toString(), "characterRef", session.getCharacterRef()));
         }
-        // M4 长对话滚动窗口自动摘要（done 已推送后触发；超窗才发起 AI 摘要，零开销）
+        // 长对话滚动窗口自动摘要（done 已推送后触发；超窗才发起 AI 摘要，零开销）
         if (summaryService != null) {
             try {
                 summaryService.maybeSummarize(projectId, userId, session.getId());
@@ -295,8 +319,8 @@ public class DialogueChatService {
                 log.warn("[对谈] 自动摘要触发失败（fail-open，不影响本轮回复）: {}", e.getMessage());
             }
         }
-        // V1.2 M1：对话回写世界（开关开）/ V1.1 沉淀（开关关，保持旧行为）
-        if (dialogWorldService != null && dialogWorldService.enabled()) {
+        // V1.2：对话回写世界（开关开）/ V1.1 沉淀（开关关，保持旧行为）
+        if (dialogWorldService.enabled()) {
             onWorldRound(projectId, userId, session, content, answer.toString(), savedMessageId);
         } else {
             maybeConsolidateAsync(projectId, userId, session);
@@ -304,7 +328,7 @@ public class DialogueChatService {
     }
 
     /**
-     * V1.2 M1：把本轮交给世界回写（事件/位置/时间/批量抽取）。
+ * V1.2：把本轮交给世界回写（事件/位置/时间/批量抽取）。
      * <p>摘要只保留玩家与本轮回复，避免把整段历史塞进事件内容。</p>
      */
     private void onWorldRound(Long projectId, Long userId, ActorDialogueSession session,
@@ -318,13 +342,14 @@ public class DialogueChatService {
             // 事、对方怎么答，都是转述，不是引用。
             String where = session.getLocationName() == null || session.getLocationName().isBlank()
                     ? "" : "在" + session.getLocationName() + "，";
+            String spoken = com.holzyn.actor.shared.util.DialogueFormat.speechOnly(reply);
             String summary = where + "玩家与" + characterNameOf(session) + "说话："
-                    + gistOf(userText) + "；" + characterNameOf(session) + "答：" + gistOf(reply);
+                    + gistOf(userText) + "；" + characterNameOf(session) + "答：" + gistOf(spoken);
             if (summary.length() > 300) {
                 summary = summary.substring(0, 300);
             }
-            com.holzyn.actor.shared.dto.WorldDialogRound round =
-                    new com.holzyn.actor.shared.dto.WorldDialogRound("dialogue", projectId, userId,
+            com.holzyn.actor.shared.dto.world.WorldDialogRound round =
+                    new com.holzyn.actor.shared.dto.world.WorldDialogRound("dialogue", projectId, userId,
                             session.getId(), "dialogue:" + session.getId(), session.getLocationId(),
                             session.getLocationName(), java.util.List.of(session.getCharacterRef()),
                             null, summary, lastMessageId, null, session.getFrozenGameSecond(), null,
@@ -364,15 +389,12 @@ public class DialogueChatService {
     }
 
     /**
-     * 用量记账（M4：复用 {@link UsageMeter}，scene=dialogue_chat）。
+ * 用量记账（复用 {@link UsageMeter}，scene=dialogue_chat）。
      * 供应商返回真实 usage 用之，否则按 {@link TokenEstimator} 本地估算兜底；
      * 记账失败仅告警，绝不影响回复主流程。
      */
     private void recordChatUsage(Long userId, Long projectId, ActorDialogueSession session,
                                  AiChatRequest request, String answer, AiUsage usage) {
-        if (usageLogService == null) {
-            return;
-        }
         try {
             Integer in = usage != null && usage.promptTokens() != null ? usage.promptTokens()
                     : TokenEstimator.estimatePromptTokens(request.messages());
@@ -427,9 +449,6 @@ public class DialogueChatService {
 
     /** 角色引用 → 角色名（主表直查；失败返回 null）。 */
     private String nameOf(String characterRef) {
-        if (characterQueryPort == null) {
-            return null;
-        }
         try {
             Long id = NpcRefs.idOf(characterRef);
             if (id == null) {

@@ -13,24 +13,30 @@
 -->
 <template>
   <div class="worldgen-panel">
-    <!-- ==================== 一、创意输入 ==================== -->
+    <!-- One: the creative input -->
     <template v-if="mode === 'form'">
       <div v-if="apiReady === false" class="wg-api">
         <div class="wg-api-text">
-          <strong>还没接入 AI</strong>
-          <span>创意发散需要文本模型，接入后即可开始。</span>
+          <strong>{{ t('gallery.worldgen.api.title') }}</strong>
+          <span>{{ t('gallery.worldgen.api.desc') }}</span>
         </div>
         <div class="wg-api-ops">
-          <el-button size="small" type="primary" @click="goConfigApi">去配置 API</el-button>
-          <el-button size="small" :loading="apiChecking" @click="checkApiReady">我已配置</el-button>
+          <el-button size="small" type="primary" @click="goConfigApi">{{
+            t('gallery.worldgen.api.configure')
+          }}</el-button>
+          <el-button size="small" :loading="apiChecking" @click="checkApiReady">{{
+            t('gallery.worldgen.api.recheck')
+          }}</el-button>
         </div>
       </div>
 
       <div class="wg-form">
         <div class="wg-field">
           <div class="wg-label">
-            <span>题材创意</span>
-            <span class="wg-label-tip">一段话说明世界与冲突</span>
+            <span>{{ t(`gallery.worldgen.field.${isDaily ? 'premiseDaily' : 'premise'}`) }}</span>
+            <span class="wg-label-tip">{{
+              t(`gallery.worldgen.field.${isDaily ? 'premiseTipDaily' : 'premiseTip'}`)
+            }}</span>
           </div>
           <el-input
             v-model="form.premise"
@@ -40,101 +46,125 @@
             maxlength="2000"
             show-word-limit
             resize="none"
-            placeholder="例：灵气循雾脉流转的架空大陆，宗门垄断修炼资源，凡人在雾海中挣扎求生。帝国与宗门维持着脆弱的同盟，而雾脉正在枯竭……"
+            :placeholder="premisePlaceholder"
           />
         </div>
 
         <div class="wg-field">
           <div class="wg-label">
-            <span>题材类型</span>
-            <span class="wg-label-tip">影响生成口径</span>
+            <span>{{ t('gallery.worldgen.field.genre') }}</span>
+            <span class="wg-label-tip">{{
+              t(`gallery.worldgen.field.${isDaily ? 'genreTipDaily' : 'genreTip'}`)
+            }}</span>
           </div>
-          <div class="wg-chips" role="radiogroup" aria-label="题材类型">
+          <div class="wg-chips" role="radiogroup" :aria-label="t('gallery.worldgen.field.genreAria')">
             <button
               v-for="c in categories"
               :key="c.code"
               type="button"
               class="wg-chip"
-              :class="{ 'is-on': form.genre === c.label }"
+              :class="{ 'is-on': form.genre === c.code }"
               role="radio"
-              :aria-checked="form.genre === c.label"
-              @click="form.genre = c.label"
+              :aria-checked="form.genre === c.code"
+              @click="form.genre = c.code"
             >
-              {{ c.label }}
+              {{ genreLabel(c.code) }}
             </button>
           </div>
         </div>
 
         <div class="wg-field">
           <div class="wg-label">
-            <span>世界名</span>
-            <span class="wg-label-tip">{{ WORLD_NAME_MAX }} 字以内</span>
+            <span>{{ t('gallery.worldgen.field.name') }}</span>
+            <span class="wg-label-tip">{{ t('gallery.worldgen.field.nameTip', { max: WORLD_NAME_MAX }) }}</span>
           </div>
           <el-input
             v-model="form.projectName"
             :maxlength="WORLD_NAME_MAX"
             show-word-limit
             clearable
-            placeholder="留空由 AI 起名"
+            :placeholder="t('gallery.worldgen.field.namePlaceholder')"
           />
         </div>
 
         <button type="button" class="wg-advanced-toggle" @click="showAdvanced = !showAdvanced">
           <HIcon :name="showAdvanced ? 'Fold' : 'Expand'" />
-          <span>高级选项</span>
-          <span class="wg-advanced-hint">{{ showAdvanced ? '收起' : '输出语言 / 工作流模板' }}</span>
+          <span>{{ t('gallery.worldgen.field.advanced') }}</span>
+          <span class="wg-advanced-hint">
+            {{ showAdvanced ? t('gallery.worldgen.field.collapse') : t('gallery.worldgen.field.advancedHint') }}
+          </span>
         </button>
         <div v-if="showAdvanced" class="wg-advanced">
           <div class="wg-field">
-            <div class="wg-label"><span>输出语言</span></div>
-            <el-input v-model="form.language" placeholder="默认中文" maxlength="20" style="width: 220px" />
+            <div class="wg-label">
+              <span>{{ t('gallery.worldgen.field.language') }}</span>
+            </div>
+            <el-input
+              v-model="form.language"
+              :placeholder="t('gallery.worldgen.field.languagePlaceholder')"
+              maxlength="20"
+              style="width: 220px"
+            />
           </div>
           <div class="wg-field">
-            <div class="wg-label"><span>工作流模板</span></div>
+            <div class="wg-label">
+              <span>{{ t('gallery.worldgen.field.workflow') }}</span>
+              <span v-if="isDaily" class="wg-label-tip">{{ t('gallery.worldgen.field.workflowTipDaily') }}</span>
+            </div>
             <el-select
               v-model="form.workflowCode"
               class="wg-workflow"
-              :disabled="workflows.length === 0"
-              placeholder="选择生成工作流"
+              :disabled="selectableWorkflows.length === 0"
+              :placeholder="t('gallery.worldgen.field.workflowPlaceholder')"
             >
               <el-option
-                v-for="w in workflows"
+                v-for="w in selectableWorkflows"
                 :key="w.code"
-                :label="`${w.name}（${w.nodeCount} 节点）`"
                 :value="w.code"
+                :label="t('gallery.worldgen.field.workflowOption', { name: w.name, count: w.nodeCount })"
               />
             </el-select>
           </div>
         </div>
       </div>
 
-      <!-- 提交入口固定放在表单末尾：嵌入向导时也保留（向导不再重复画一颗主按钮） -->
+      <!-- The submit button stays at the end of the form, and the wizard does not draw its own -->
       <div class="wg-submit">
         <el-button type="primary" size="large" :loading="submitting" :disabled="!canSubmit" @click="doSubmit">
-          <el-icon><HIcon name="MagicStick" /></el-icon>&nbsp;生成世界观
+          <el-icon><HIcon name="MagicStick" /></el-icon>&nbsp;{{
+            t(`gallery.worldgen.field.${isDaily ? 'submitDaily' : 'submit'}`)
+          }}
         </el-button>
       </div>
     </template>
 
-    <!-- ==================== 二、生成进度 ==================== -->
+    <!-- Two: generation progress -->
     <template v-else-if="mode === 'console'">
       <div class="wg-progress">
         <div class="wg-progress-head">
           <div class="wg-progress-title">
             <span class="wg-progress-dot" :class="{ 'is-live': !taskSettled }" />
-            <strong>{{ taskStatusText || '正在生成' }}</strong>
-            <span v-if="taskSettled && preview" class="wg-progress-done">世界观已生成</span>
+            <strong>{{ taskStatusText || t('gallery.worldgen.progress.generating') }}</strong>
+            <span v-if="taskSettled && preview" class="wg-progress-done">{{
+              t('gallery.worldgen.progress.generated')
+            }}</span>
           </div>
           <div class="wg-progress-meta">
-            <span v-if="task">Token {{ task.tokenIn || 0 }}/{{ task.tokenOut || 0 }}</span>
-            <span v-if="task">耗时 {{ fmtMs(task.durationMs) }}</span>
+            <span v-if="task">{{
+              t('gallery.worldgen.progress.tokens', { input: task.tokenIn || 0, output: task.tokenOut || 0 })
+            }}</span>
+            <span v-if="task">{{ t('gallery.worldgen.progress.duration', { time: fmtMs(task.durationMs) }) }}</span>
           </div>
-          <el-button v-if="!busy && taskSettled && !props.embedded" size="small" @click="backToForm">
-            返回修改
-          </el-button>
+          <el-button v-if="!busy && taskSettled && !props.embedded" size="small" @click="backToForm">{{
+            t('gallery.worldgen.progress.backToForm')
+          }}</el-button>
         </div>
 
-        <WorldgenNodeList title="生成步骤" tip="按顺序执行" :nodes="displayNodes" />
+        <WorldgenNodeList
+          :title="t('gallery.worldgen.progress.nodesTitle')"
+          :tip="t('gallery.worldgen.progress.nodesTip')"
+          :nodes="displayNodes"
+        />
 
         <WorldgenFailureCard
           v-if="failedNodes.length"
@@ -161,22 +191,22 @@
 
         <div v-if="props.embedded && taskDone" class="wg-auto">
           <span class="wg-auto-dot" />
-          <span>{{ preview ? '正在进入设定确认…' : '正在整理结果…' }}</span>
+          <span>{{ t(`gallery.worldgen.progress.${preview ? 'entering' : 'packing'}`) }}</span>
         </div>
       </div>
     </template>
 
-    <!-- ==================== 三、完整项目流水线（独立使用） ==================== -->
+    <!-- Three: the full project pipeline, used standalone -->
     <template v-else>
       <div class="wg-progress-head">
         <div class="wg-progress-title">
-          <strong>完整项目生成</strong>
+          <strong>{{ t('gallery.worldgen.progress.pipelineName') }}</strong>
           <span class="wg-progress-done">{{ pipelineStatusText }}</span>
         </div>
       </div>
       <WorldgenNodeList
-        title="生成链路"
-        tip="按顺序自动执行"
+        :title="t('gallery.worldgen.progress.pipelineTitle')"
+        :tip="t('gallery.worldgen.progress.pipelineTip')"
         variant="pipeline"
         data-fx-anchor="worldgen-pipeline"
         :nodes="pipelineSteps"
@@ -190,18 +220,19 @@
 
 <script setup>
 /**
- * 创意发散生成面板。
+ * Creative draft panel.
  *
- * <p>职责：把「一段创意」变成「可编辑的 6 维世界观」——提交时自动建一个草稿世界，
- * 再创建工作流任务，并在面板内实时展示节点进度与后端日志；生成完成后把产物交回父级
- * （新建世界向导会把分节回填到世界设定表单，让用户逐节修改后统一落库）。</p>
+ * Turns one premise into an editable six part setting: submitting creates a draft world, starts the
+ * generation workflow and streams node progress and backend logs inside the panel. When generation
+ * finishes the output goes back to the parent, and the new world wizard fills it into the setting
+ * form so the user can edit every section before it is saved.
  *
- * <p><b>交互口径</b>：嵌入模式下不出现「确认落库」——落库由父级在用户改完设定后统一触发，
- * 避免 AI 产物覆盖用户手改。生成完成后面板会自动把结果交出去（父级负责切换阶段），
- * 用户不需要再点一次「用这份世界观继续」。</p>
+ * Embedded mode has no confirm action of its own, because saving is the parent's job once the user
+ * has edited the setting; the panel hands the result over automatically and the parent moves on.
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   fetchModelApis,
@@ -216,51 +247,68 @@ import {
   WORLD_NAME_MAX
 } from '@/shared/api'
 import { ensureWorldOpen } from '@/shared/worldSession'
+import { setWorldMode } from '@/shared/store/worldMode'
+import { WORLD_GENRES, genreLabel } from '@/shared/worldGenres'
+import { deriveWorldName } from '@/shared/worldName'
+import { contentLanguageLabel } from '@/i18n/locale'
 import WorkflowConsole from './WorkflowConsole.vue'
 import WorldgenNodeList from './WorldgenNodeList.vue'
 import WorldgenFailureCard from './WorldgenFailureCard.vue'
 import WorldgenArtifactsPreview from './WorldgenArtifactsPreview.vue'
 import { useWorldgenSSE } from './useWorldgenSSE'
 
+const { t, locale } = useI18n()
 const router = useRouter()
 
 const props = defineProps({
-  /** true=由父级向导接管后续（隐藏预览确认，产出后自动交回父级） */
-  embedded: { type: Boolean, default: false }
+  /** true means the parent takes over: the preview confirm is hidden and the result is handed back */
+  embedded: { type: Boolean, default: false },
+  /** World mode, daily or normal. It selects the workflow and the wording, and a daily world may
+   *  not run the full six dimension workflow because that writes factions into a life only world */
+  worldMode: { type: String, default: 'normal' }
 })
 
 const emit = defineEmits(['open-settings', 'generated'])
 
-// ==================== 表单 ====================
+// ==================== Form ====================
 const mode = ref('form')
 const form = reactive({
   projectName: '',
   premise: '',
   genre: '',
-  language: '中文',
+  language: contentLanguageLabel(locale.value),
   workflowCode: '',
   mode: 'worldview_only'
 })
 const workflows = ref([])
 const showAdvanced = ref(false)
 
-/** 题材类型兜底清单（接口不可用时仍能选，避免下拉空白） */
-const CATEGORY_FALLBACK = [
-  { code: 'qihuan', label: '奇幻' },
-  { code: 'kehuan', label: '科幻' },
-  { code: 'dushi', label: '都市' },
-  { code: 'lishi', label: '历史' },
-  { code: 'moshi', label: '末世' },
-  { code: 'xianxia', label: '仙侠' },
-  { code: 'richang', label: '日常' },
-  { code: 'xuanyi', label: '悬疑' }
-]
-const categories = ref(CATEGORY_FALLBACK)
+/** Codes of the two world setting workflows, matching the backend WorldMode workflowCode */
+const WORLDVIEW_WORKFLOWS = ['worldgen_build_daily_v1', 'worldgen_build_v1']
+
+/** A daily world only runs the life oriented dimensions */
+const isDaily = computed(() => props.worldMode === 'daily')
+
+/** World setting workflow for the active mode */
+const modeWorkflow = computed(() => (isDaily.value ? 'worldgen_build_daily_v1' : 'worldgen_build_v1'))
+
+/** Selectable workflows: the other mode's setting workflow is hidden, character and story stay */
+const selectableWorkflows = computed(() =>
+  workflows.value.filter((w) => !WORLDVIEW_WORKFLOWS.includes(w.code) || w.code === modeWorkflow.value)
+)
+
+/** Premise guidance: a daily world asks who lives here rather than where the conflict is */
+const premisePlaceholder = computed(() =>
+  t(`gallery.worldgen.field.${isDaily.value ? 'premisePlaceholderDaily' : 'premisePlaceholder'}`)
+)
+
+/** Genre options, replaced by the backend catalog and kept local so the picker is never empty */
+const categories = ref(WORLD_GENRES)
 const apiReady = ref(null)
 const apiChecking = ref(false)
 const submitting = ref(false)
 
-// ==================== 控制台状态 ====================
+// ==================== Console state ====================
 const consoleRef = ref(null)
 const pipelineConsoleRef = ref(null)
 const {
@@ -276,6 +324,7 @@ const {
   failedNodes,
   startConsole,
   stopConsole,
+  resetRun,
   startPolling,
   subscribeStream,
   pushLog,
@@ -289,22 +338,22 @@ const preview = ref(null)
 const previewLoading = ref(false)
 const confirming = ref(false)
 
-/** 任务是否已经有终态（成功/中断/取消），用于头部文案与「已生成」徽标 */
+/** Whether the task already settled, which drives the header wording and the generated badge */
 const taskSettled = computed(() => ['succeeded', 'failed', 'canceled'].includes(task.value?.status))
-/** 已自动交回父级过一次（防止 watch 抖动重复 emit） */
+/** Guard so the automatic hand over to the parent fires only once */
 let adopted = false
 
 const canSubmit = computed(() => !!(form.premise.trim() && form.genre.trim()) && !submitting.value)
 
 const taskStatusText = computed(() => {
   const s = task.value?.status
-  if (s === 'succeeded') return '生成完成'
-  if (s === 'failed') return '生成中断'
-  if (s === 'canceled') return '已取消'
-  return '正在生成世界观'
+  if (s === 'succeeded') return t('gallery.worldgen.status.succeeded')
+  if (s === 'failed') return t('gallery.worldgen.status.failed')
+  if (s === 'canceled') return t('gallery.worldgen.status.canceled')
+  return t('gallery.worldgen.status.running')
 })
 
-// ==================== 生命周期 ====================
+// ==================== Lifecycle ====================
 onMounted(() => {
   loadWorkflows()
   checkApiReady()
@@ -320,7 +369,7 @@ async function loadWorldOptions() {
     const opt = await fetchWorldOptions()
     if (opt && Array.isArray(opt.categories) && opt.categories.length) categories.value = opt.categories
   } catch (_) {
-    /* 保留兜底清单 */
+    /* Keep the local list */
   }
 }
 
@@ -350,14 +399,15 @@ function goConfigApi() {
 
 function handleApiError(e, fallback) {
   const msg = e?.message || fallback
+  // The backend answers in Chinese, so a missing API is detected from its wording
   if (/未配置|没有可用的|请先.*API/.test(msg)) {
     apiReady.value = false
     ElMessageBox.confirm(
-      `${msg}\n\n是否现在去「设置 → API 配置」添加用户级 API？配置后可返回本页继续。`,
-      '需要配置 AI API',
+      t('gallery.worldgen.message.apiNeededBody', { message: msg }),
+      t('gallery.worldgen.message.apiNeededTitle'),
       {
-        confirmButtonText: '去配置 API',
-        cancelButtonText: '稍后再说',
+        confirmButtonText: t('gallery.worldgen.message.apiGo'),
+        cancelButtonText: t('gallery.worldgen.message.apiLater'),
         type: 'warning'
       }
     )
@@ -372,27 +422,48 @@ async function loadWorkflows() {
   try {
     const list = await fetchWorldgenWorkflows()
     workflows.value = list || []
-    if (!form.workflowCode && workflows.value.length) form.workflowCode = workflows.value[0].code
   } catch (_) {
     workflows.value = []
   }
+  // The selection must belong to this mode's setting workflow, since the other one uses different
+  // dimensions and the server rejects the mismatch
+  const available = selectableWorkflows.value
+  if (!available.some((w) => w.code === form.workflowCode)) {
+    const preferred = available.find((w) => w.code === modeWorkflow.value)
+    form.workflowCode = preferred?.code || available[0]?.code || ''
+  }
 }
 
-// ==================== 提交生成 ====================
+// The mode is chosen in step one of the wizard, so the selection has to follow when it changes
+watch(
+  () => props.worldMode,
+  () => loadWorkflows()
+)
+
+// ==================== Submit ====================
 async function doSubmit() {
-  if (!form.premise.trim()) return ElMessage.warning('请先写下这个世界的创意')
-  if (!form.genre.trim()) return ElMessage.warning('请选择题材类型')
-  if (!form.workflowCode) return ElMessage.warning('请选择工作流模板')
+  if (!form.premise.trim()) return ElMessage.warning(t('gallery.worldgen.message.premiseRequired'))
+  if (!form.genre.trim()) return ElMessage.warning(t('gallery.worldgen.message.genreRequired'))
+  if (!form.workflowCode) return ElMessage.warning(t('gallery.worldgen.message.workflowRequired'))
   submitting.value = true
+  // A new run starts from a clean console, otherwise the previous task and log look like this one
+  resetRun()
+  adopted = false
+  preview.value = null
+  previewLoading.value = false
   try {
     const name = form.projectName.trim() || deriveProjectName()
     const proj = await createProject({
       name,
       code: null,
-      summary: `由「创意发散」创建：${form.genre.trim()} · ${form.premise.trim().slice(0, 60)}`
+      // The gallery strips this generated prefix, so it stays Chinese in both languages
+      summary: `由「创意发散」创建：${genreLabel(form.genre.trim())} · ${form.premise.trim().slice(0, 60)}`,
+      // The mode is stored with the world, and every later step follows it
+      worldMode: props.worldMode
     })
     projectId.value = proj?.id
     projectName.value = proj?.name || name
+    setWorldMode(proj?.id, props.worldMode)
     await ensureWorldOpen(proj.id)
     const res = await createWorldgenTask({
       projectId: proj.id,
@@ -400,14 +471,14 @@ async function doSubmit() {
       inputs: {
         premise: form.premise.trim(),
         genre: form.genre.trim(),
-        language: form.language.trim() || '中文'
+        language: form.language.trim() || contentLanguageLabel(locale.value)
       },
       mode: 'worldview_only'
     })
     taskId.value = res.taskId
     const wf = workflows.value.find((w) => w.code === form.workflowCode)
     workflowName.value = wf?.name || form.workflowCode
-    // 节点定义用于「尚未执行的节点」占位显示真实阶段名，缺了会退化成一排「等待执行」
+    // Node definitions give the pending placeholders their real stage names
     workflowNodeCount.value = wf?.nodeCount || 0
     workflowNodes.value = wf?.nodes || []
     mode.value = 'console'
@@ -415,27 +486,31 @@ async function doSubmit() {
     startConsole()
     startAdoptWatch()
   } catch (e) {
-    handleApiError(e, '提交失败')
+    handleApiError(e, t('gallery.worldgen.message.submitFailed'))
   } finally {
     submitting.value = false
   }
 }
 
-/** 未填世界名时的临时名：{题材}·{创意前 20 字}（AI 起名后会被覆盖） */
+/** Temporary name when the user left it empty: genre plus the opening words of the premise */
 function deriveProjectName() {
-  const g = (form.genre.trim() || '世界观').slice(0, 50)
-  const p = form.premise.trim().replace(/\s+/g, '')
-  const head = Array.from(p).slice(0, 20).join('') || '创意发散'
-  return `${g}·${head}`
+  return deriveWorldName(genreLabel(form.genre.trim()), form.premise, {
+    genre: t('gallery.worldgen.field.formTitleFallback'),
+    headline: t('gallery.worldgen.field.draftFallback')
+  })
 }
 
-// ==================== 失败节点 ====================
+// ==================== Failed nodes ====================
 async function doRetry(node) {
   try {
     await ElMessageBox.confirm(
-      `确认重试「${node.label}」？\n\n将重新执行该节点及其后续节点；已生成的产物会保留。`,
-      '重试本节点',
-      { confirmButtonText: '重试', cancelButtonText: '取消', type: 'warning' }
+      t('gallery.worldgen.message.retryConfirm', { label: node.label }),
+      t('gallery.worldgen.message.retryTitle'),
+      {
+        confirmButtonText: t('gallery.worldgen.message.retryOk'),
+        cancelButtonText: t('gallery.worldgen.message.cancel'),
+        type: 'warning'
+      }
     )
   } catch (_) {
     return
@@ -445,11 +520,11 @@ async function doRetry(node) {
     task.value = await retryWorldgenNode(taskId.value, node.nodeId, node.attemptCount)
     taskDone.value = false
     preview.value = null
-    pushLog(`[世界观生成] 已发起重试：${node.label}`)
+    pushLog(t('gallery.worldgen.message.retryLog', { label: node.label }))
     startPolling()
     subscribeStream()
   } catch (e) {
-    handleApiError(e, '重试失败')
+    handleApiError(e, t('gallery.worldgen.message.retryFailed'))
   } finally {
     busy.value = false
   }
@@ -458,9 +533,13 @@ async function doRetry(node) {
 async function doSkip(node) {
   try {
     await ElMessageBox.confirm(
-      `确认跳过「${node.label}」？\n\n跳过的若是某个维度，产物将不完整，可能无法预览与落库。`,
-      '跳过节点',
-      { confirmButtonText: '跳过', cancelButtonText: '取消', type: 'warning' }
+      t('gallery.worldgen.message.skipConfirm', { label: node.label }),
+      t('gallery.worldgen.message.skipTitle'),
+      {
+        confirmButtonText: t('gallery.worldgen.message.skipOk'),
+        cancelButtonText: t('gallery.worldgen.message.cancel'),
+        type: 'warning'
+      }
     )
   } catch (_) {
     return
@@ -470,38 +549,38 @@ async function doSkip(node) {
     task.value = await skipWorldgenNode(taskId.value, node.nodeId, node.attemptCount)
     taskDone.value = false
     preview.value = null
-    pushLog(`[世界观生成] 已跳过：${node.label}`)
+    pushLog(t('gallery.worldgen.message.skipLog', { label: node.label }))
     startPolling()
     subscribeStream()
   } catch (e) {
-    handleApiError(e, '跳过失败')
+    handleApiError(e, t('gallery.worldgen.message.skipFailed'))
   } finally {
     busy.value = false
   }
 }
 
-// ==================== 预览 / 落库 ====================
+// ==================== Preview and save ====================
 async function loadPreview() {
   if (!taskId.value) return
   previewLoading.value = true
   try {
     preview.value = await fetchWorldgenPreview(taskId.value)
-    // 预览一到就尝试交回父级：不依赖「任务状态」与「预览」两个响应式源同时到位的时机
+    // Try to hand over as soon as the preview lands, independent of which of the two sources wins
     maybeAutoAdopt()
   } catch (e) {
     preview.value = null
-    // 预览失败时也要把「为什么」留给用户：通常是某维度被跳过导致不完整
-    ElMessage.warning(e.message || '预览加载失败（可能因某维度被跳过而不完整）')
+    // Tell the user why: an incomplete preview usually means a dimension was skipped
+    ElMessage.warning(e.message || t('gallery.worldgen.message.previewFailed'))
   } finally {
     previewLoading.value = false
   }
 }
 
 /**
- * 嵌入模式下自动把产物交回父级（父级负责切换到「世界观确认」阶段）。
+ * Hand the output back to the parent in embedded mode, where the parent moves to the review stage.
  *
- * <p>做成幂等函数而不是只靠 watcher：预览可能先于任务终态到达、也可能晚于它，
- * 两条时序都要能触发一次且只触发一次（`adopted` 去重）。</p>
+ * It is idempotent rather than a bare watcher because the preview may arrive before or after the
+ * terminal task state, and both orders must fire exactly once, which the adopted flag guarantees.
  */
 function maybeAutoAdopt() {
   if (!props.embedded || adopted || !preview.value || !taskDone.value) return
@@ -513,9 +592,16 @@ function maybeAutoAdopt() {
 async function doConfirm() {
   try {
     await ElMessageBox.confirm(
-      `确认把这套世界观写入项目「${projectName.value}」？\n\n会覆盖该项目现有世界观分节（保留历史版本），并合并 ${preview.value?.locations?.length || 0} 处地点。`,
-      '确认落库',
-      { confirmButtonText: '确认落库', cancelButtonText: '再想想', type: 'info' }
+      t('gallery.worldgen.message.confirmBody', {
+        name: projectName.value,
+        count: preview.value?.locations?.length || 0
+      }),
+      t('gallery.worldgen.message.confirmTitle'),
+      {
+        confirmButtonText: t('gallery.worldgen.message.confirmOk'),
+        cancelButtonText: t('gallery.worldgen.message.confirmCancel'),
+        type: 'info'
+      }
     )
   } catch (_) {
     return
@@ -523,23 +609,24 @@ async function doConfirm() {
   confirming.value = true
   try {
     const out = await confirmWorldgenTask(taskId.value)
-    ElMessage.success(`已落库：地点新增 ${out.locationAdded} 处`)
+    ElMessage.success(t('gallery.worldgen.message.confirmed', { count: out.locationAdded }))
     router.push(`/world/${projectId.value}/world`)
   } catch (e) {
-    handleApiError(e, '落库失败')
+    handleApiError(e, t('gallery.worldgen.message.confirmFailed'))
   } finally {
     confirming.value = false
   }
 }
 
 /**
- * 把已生成的 6 维产物交回父级。
+ * Hand the generated six part output back to the parent.
  *
- * <p>嵌入模式下由 watch 自动触发（见下方），独立使用时由预览卡片的「用这份世界观继续」触发。</p>
+ * Embedded mode triggers it from the watcher below; standalone use triggers it from the preview
+ * card, through the adopt action.
  */
 function emitGenerated() {
   if (!preview.value) {
-    ElMessage.warning('预览尚未就绪，请稍等')
+    ElMessage.warning(t('gallery.worldgen.message.previewNotReady'))
     return
   }
   adopted = true
@@ -547,20 +634,20 @@ function emitGenerated() {
     taskId: taskId.value,
     projectId: projectId.value,
     projectName: projectName.value,
-    // 用户手填的世界名优先：父级据此决定是否还要让 AI 起名
+    // A name typed by the user wins, and the parent decides whether the AI still names the world
     preferredName: form.projectName.trim(),
     preview: preview.value,
     sections: preview.value?.sections || {}
   })
 }
 
-// 嵌入模式：任务完成 → 拉预览 → 自动交回父级（用户不必再点一次确认）
+// Embedded mode: task done, preview loaded, handed back without a second confirmation
 watch([taskDone, preview], () => {
   maybeAutoAdopt()
 })
 
-// 兜底轮询：万一 SSE/轮询回调没有触达预览（断线重连、回调时序变化），
-// 这里每 2 秒补一次「任务成功但还没拉到预览」的情况，保证不会卡在生成界面。
+// Fallback poll: every two seconds, in case no callback reached the preview after a reconnect, so
+// the panel never stays stuck on a finished task
 let adoptTimer = null
 function startAdoptWatch() {
   stopAdoptWatch()
@@ -578,6 +665,7 @@ function stopAdoptWatch() {
 function backToForm() {
   stopConsole()
   stopAdoptWatch()
+  adopted = false
   mode.value = 'form'
   task.value = null
   taskId.value = null
@@ -594,7 +682,7 @@ function fmtMs(ms) {
   return ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`
 }
 
-/** 供父级在「重新生成」时复位面板 */
+/** Reset the panel when the parent starts a regeneration */
 defineExpose({ reset: backToForm })
 </script>
 
@@ -606,7 +694,7 @@ defineExpose({ reset: backToForm })
   width: 100%;
 }
 
-/* AI 未接入提示 */
+/* Missing AI banner */
 .wg-api {
   display: flex;
   align-items: center;
@@ -614,7 +702,7 @@ defineExpose({ reset: backToForm })
   flex-wrap: wrap;
   padding: 12px 16px;
   border: 1px solid color-mix(in srgb, var(--state-warn) 32%, transparent);
-  border-radius: var(--radius-md, 12px);
+  border-radius: var(--radius-md);
   background: color-mix(in srgb, var(--state-warn) 8%, var(--bg-layer-1));
 }
 .wg-api-text {
@@ -624,11 +712,11 @@ defineExpose({ reset: backToForm })
   min-width: 0;
 }
 .wg-api-text strong {
-  font-size: 0.86rem;
+  font-size: var(--fs-body);
   color: var(--text-primary);
 }
 .wg-api-text span {
-  font-size: 0.78rem;
+  font-size: var(--fs-body-sm);
   color: var(--text-secondary);
 }
 .wg-api-ops {
@@ -637,7 +725,7 @@ defineExpose({ reset: backToForm })
   gap: 8px;
 }
 
-/* 表单 */
+/* Form */
 .wg-form {
   display: flex;
   flex-direction: column;
@@ -655,16 +743,16 @@ defineExpose({ reset: backToForm })
   flex-wrap: wrap;
 }
 .wg-label > span:first-child {
-  font-size: 0.88rem;
+  font-size: var(--fs-body);
   font-weight: 600;
   color: var(--text-primary);
 }
 .wg-label-tip {
-  font-size: 0.76rem;
+  font-size: var(--fs-body-sm);
   color: var(--text-tertiary);
 }
 
-/* 题材胶囊：比下拉更快、更像「选项」而不是「表单字段」 */
+/* Genre chips: faster than a dropdown and they read as options rather than form fields */
 .wg-chips {
   display: flex;
   flex-wrap: wrap;
@@ -674,15 +762,15 @@ defineExpose({ reset: backToForm })
   border: 1px solid var(--border-l1);
   background: var(--bg-layer-1);
   color: var(--text-secondary);
-  font-size: 0.84rem;
+  font-size: var(--fs-body);
   padding: 6px 16px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   cursor: pointer;
   transition:
-    color 0.16s ease,
-    border-color 0.16s ease,
-    background 0.16s ease,
-    transform 0.16s ease;
+    color var(--duration-control) var(--ease-standard),
+    border-color var(--duration-control) var(--ease-standard),
+    background var(--duration-control) var(--ease-standard),
+    transform var(--duration-control) var(--ease-standard);
 }
 .wg-chip:hover {
   color: var(--text-primary);
@@ -702,7 +790,7 @@ defineExpose({ reset: backToForm })
   outline-offset: 2px;
 }
 
-/* 高级选项 */
+/* Advanced options */
 .wg-advanced-toggle {
   display: inline-flex;
   align-items: center;
@@ -712,7 +800,7 @@ defineExpose({ reset: backToForm })
   background: transparent;
   padding: 2px 0;
   color: var(--text-secondary);
-  font-size: 0.8rem;
+  font-size: var(--fs-body);
   cursor: pointer;
 }
 .wg-advanced-toggle:hover {
@@ -724,7 +812,7 @@ defineExpose({ reset: backToForm })
 }
 .wg-advanced-hint {
   color: var(--text-tertiary);
-  font-size: 0.74rem;
+  font-size: var(--fs-body-sm);
 }
 .wg-advanced {
   display: flex;
@@ -732,20 +820,21 @@ defineExpose({ reset: backToForm })
   gap: 18px;
   padding: 4px 0 2px;
 }
-/* 工作流下拉：桌面固定 320px（避免选中项长短导致跳动），窄屏吃满一行 */
+/* Workflow select: a fixed 320px on desktop so a long selection cannot shift the layout, and a
+   full row on narrow screens */
 .wg-workflow {
   width: 320px;
   max-width: 100%;
 }
 
-/* 提交条贴到面板底部：嵌在撑满的卡片里时按钮落在卡底，不悬在表单中间 */
+/* Submit bar sits at the panel bottom so the button lands on the card edge instead of floating */
 .wg-submit {
   display: flex;
   justify-content: flex-end;
   margin-top: auto;
 }
 
-/* 手机竖屏：主按钮铺满一行，拇指更好点 */
+/* Phone portrait: the primary button fills the row, which is easier to hit with a thumb */
 @media (max-width: 560px) {
   .wg-advanced {
     gap: 12px;
@@ -761,7 +850,7 @@ defineExpose({ reset: backToForm })
   }
 }
 
-/* 进度视图 */
+/* Progress view */
 .wg-progress {
   display: flex;
   flex-direction: column;
@@ -779,31 +868,31 @@ defineExpose({ reset: backToForm })
   gap: 8px;
 }
 .wg-progress-title strong {
-  font-size: 0.9rem;
+  font-size: var(--fs-subtitle);
   color: var(--text-primary);
 }
 .wg-progress-dot {
   width: 8px;
   height: 8px;
-  border-radius: 50%;
+  border-radius: var(--radius-circle);
   background: var(--text-tertiary);
 }
 .wg-progress-dot.is-live {
   background: var(--accent);
-  animation: wg-breathe 1.6s ease-out infinite;
+  animation: wg-breathe var(--anim-breathe) var(--ease-enter) infinite;
 }
 .wg-progress-done {
-  font-size: 0.72rem;
+  font-size: var(--fs-meta);
   color: var(--state-success);
   background: var(--state-success-bg);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   padding: 2px 8px;
 }
 .wg-progress-meta {
   margin-left: auto;
   display: flex;
   gap: 12px;
-  font-size: 0.74rem;
+  font-size: var(--fs-body-sm);
   color: var(--text-tertiary);
 }
 
@@ -818,15 +907,15 @@ defineExpose({ reset: backToForm })
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 0.8rem;
+  font-size: var(--fs-body);
   color: var(--text-secondary);
 }
 .wg-auto-dot {
   width: 6px;
   height: 6px;
-  border-radius: 50%;
+  border-radius: var(--radius-circle);
   background: var(--accent);
-  animation: wg-breathe 1.6s ease-out infinite;
+  animation: wg-breathe var(--anim-breathe) var(--ease-enter) infinite;
 }
 
 @keyframes wg-breathe {

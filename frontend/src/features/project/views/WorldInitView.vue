@@ -19,30 +19,30 @@
     :show-sidebar="false"
     :show-back="true"
     :back-to="`/world/${projectId}/sandbox`"
-    back-title="返回世界"
+    :back-title="t('init.page.backToWorld')"
   >
     <template #topbar-actions>
-      <el-button size="small" @click="goWorld">进入世界</el-button>
+      <el-button size="small" @click="goWorld">{{ t('init.console.enterWorld') }}</el-button>
     </template>
 
     <div class="init-view">
-      <!-- 世界不存在/无权限：给出明确出口，而不是空白页 -->
+      <!-- World missing or not permitted: give a clear way out instead of a blank page -->
       <div v-if="notFound" class="init-missing">
         <HIcon name="Warning" class="init-missing-icon" />
-        <h3>找不到这个世界</h3>
-        <p>它可能已经被删除。回世界画廊看看其它世界。</p>
-        <el-button type="primary" @click="router.replace('/')">返回世界画廊</el-button>
+        <h3>{{ t('init.page.missingTitle') }}</h3>
+        <p>{{ t('init.page.missingDesc') }}</p>
+        <el-button type="primary" @click="router.replace('/')">{{ t('init.page.backToGallery') }}</el-button>
       </div>
 
-      <!-- 初始化控制台：与新建世界的第 4 阶段是同一个组件，行为完全一致 -->
+      <!-- Init console, the very same component as stage four of the new world flow, so behaviour matches -->
       <WorldInitConsole
         v-else
         ref="consoleRef"
         :project-id="projectId"
         :world-name="worldName"
-        eyebrow="世界初始化"
-        start-label="开始初始化"
-        resume-label="继续初始化"
+        :eyebrow="t('init.page.eyebrow')"
+        :start-label="t('init.page.start')"
+        :resume-label="t('init.page.resume')"
         @enter-world="goWorld"
       />
     </div>
@@ -51,18 +51,22 @@
 
 <script setup>
 /**
- * 世界初始化页（独立入口：画廊「继续初始化」、仪表盘入口、世界详情横幅都落到这里）。
+ * World init page, the standalone entry reached from the gallery continue init action, the dashboard and the
+ * world detail banner.
  *
- * <p><b>页面职责只剩下「定位这个世界 + 渲染控制台」</b>：初始化怎么跑、怎么暂停、日志怎么显示，
- * 全部由 {@link WorldInitConsole} 与 {@code useWorldInitRun} 提供——与新建世界的收尾阶段
- * 共用同一套实现，所以两个入口的行为不会漂移（改前一版正是两处各写了一套）。</p>
+ * Its only job is locating the world and rendering the console. How the run works, how it pauses and how the
+ * log displays all come from WorldInitConsole and useWorldInitRun, the same implementation the new world wrap
+ * up uses, so the two entry points cannot drift apart.
  */
 import { computed, onMounted, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import AppShell from '@/shared/layout/AppShell.vue'
 import WorldInitConsole from '@/features/project/init/WorldInitConsole.vue'
+import { routeTitle } from '@/shared/router/titles'
 import { fetchProject } from '@/shared/api'
 
+const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
 const projectId = Number(route.params.id)
@@ -72,7 +76,7 @@ const notFound = ref(false)
 const consoleRef = ref(null)
 
 const worldName = computed(() => project.value?.name || '')
-const breadcrumb = computed(() => (route.meta?.title || '').replace(' · HolzynActor', '') || '世界初始化')
+const breadcrumb = computed(() => routeTitle(route) || t('init.page.eyebrow'))
 
 function goWorld() {
   router.push(`/world/${projectId}/sandbox`)
@@ -88,14 +92,15 @@ onMounted(async () => {
 </script>
 
 <style scoped>
-.init-view {
-  width: 100%;
-  max-width: var(--page-w-content, 1200px);
-  margin: 0 auto;
-  display: flex;
-  flex-direction: column;
+  .init-view {
+    width: 100%;
+    max-width: var(--content-max-w, 1440px);
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
   gap: 14px;
-  /* 与新建世界最后一阶段同高：卡片底边贴到可用最低处，页面不出现纵向滚动 */
+  /* Same height as the last stage of the new world flow: card bottoms reach the lowest available edge and the
+     page itself never scrolls vertically */
   height: 100%;
   min-height: 0;
 }
@@ -110,7 +115,7 @@ onMounted(async () => {
   padding: 64px 24px;
   text-align: center;
   border: 1px solid var(--border-l1);
-  border-radius: var(--radius-md, 12px);
+  border-radius: var(--radius-md);
   background: var(--bg-layer-1);
 }
 .init-missing-icon {
@@ -120,12 +125,12 @@ onMounted(async () => {
 }
 .init-missing h3 {
   margin: 0;
-  font-size: 1rem;
+  font-size: var(--fs-subtitle);
   color: var(--text-primary);
 }
 .init-missing p {
   margin: 0 0 8px;
-  font-size: 0.84rem;
+  font-size: var(--fs-body);
   color: var(--text-tertiary);
 }
 </style>

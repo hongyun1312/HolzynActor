@@ -61,7 +61,7 @@ import java.util.concurrent.ConcurrentHashMap;
 @Slf4j
 @Service
 @RequiredArgsConstructor
-public class WorldClockService implements com.holzyn.actor.shared.port.WorldClockReadPort {
+public class WorldClockService implements com.holzyn.actor.shared.port.world.WorldClockReadPort {
 
     /** 默认速率：每真实小时推进的游戏小时数（=1 真实小时推进 1 游戏日；口径在 {@link WorldTimeText}） */
     private static final int DEFAULT_RATE = WorldTimeText.DEFAULT_RATE;
@@ -115,7 +115,7 @@ public class WorldClockService implements com.holzyn.actor.shared.port.WorldCloc
     }
 
     private final ActorWorldClockRepository clockRepository;
-    private final com.holzyn.actor.shared.port.ProjectPort projectRepository;
+    private final com.holzyn.actor.shared.port.project.ProjectPort projectRepository;
     private final ActorWorldSettingRepository worldSettingRepository;
 
     /**
@@ -124,8 +124,8 @@ public class WorldClockService implements com.holzyn.actor.shared.port.WorldCloc
      * 运行时（更新时钟时）经代理取真实 Bean）
      */
     @org.springframework.context.annotation.Lazy
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.holzyn.actor.shared.port.SandboxSsePort sandboxSsePort;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.holzyn.actor.shared.port.map.SandboxSsePort sandboxSsePort;
 
     /** 世界模拟总开关（默认 true；false 时推进任务跳过） */
     @Value("${holzyn.actor.world.sim-enabled:true}")
@@ -231,6 +231,22 @@ public class WorldClockService implements com.holzyn.actor.shared.port.WorldCloc
     }
 
     /**
+     * Full calendar text in the world's own language.
+     *
+     * @param gameSecond game second counted from the epoch
+     *
+     * @param calendar calendar name
+     *
+     * @param language world content language
+     *
+     * @return calendar text in that language
+     */
+    public static String formatWorldTime(long gameSecond, String calendar,
+                                         com.holzyn.actor.shared.view.ContentLanguage language) {
+        return WorldTimeText.formatWorldTime(gameSecond, calendar, language);
+    }
+
+    /**
      * 世界历时间文本（<b>到分</b>）：「XX历 YYYY年MM月DD日 HH时MM分」（时间线节点展示用）。
      *
      * @param gameSecond 自纪元起的游戏总秒数
@@ -243,6 +259,22 @@ public class WorldClockService implements com.holzyn.actor.shared.port.WorldCloc
         return WorldTimeText.formatWorldTimeMinute(gameSecond, calendar);
     }
 
+    /**
+     * Calendar text down to the minute in the world's own language.
+     *
+     * @param gameSecond game second counted from the epoch
+     *
+     * @param calendar calendar name
+     *
+     * @param language world content language
+     *
+     * @return calendar text in that language
+     */
+    public static String formatWorldTimeMinute(long gameSecond, String calendar,
+                                               com.holzyn.actor.shared.view.ContentLanguage language) {
+        return WorldTimeText.formatWorldTimeMinute(gameSecond, calendar, language);
+    }
+
     /** 世界历格式化核心已下沉 {@link WorldTimeText#formatWorldTime} / {@link WorldTimeText#formatWorldTimeMinute}。 */
 
     /**
@@ -253,11 +285,46 @@ public class WorldClockService implements com.holzyn.actor.shared.port.WorldCloc
      * @return 历法名
      */
     public String calendarNameOf(Long projectId) {
-        ActorWorldSetting ws = worldSettingRepository.findTopByProjectIdOrderByVersionDesc(projectId).orElse(null);
+        ActorWorldSetting ws = worldSettingOf(projectId);
+        return calendarName(ws, languageOf(ws));
+    }
+
+    /**
+     * Calendar name in the world's own language.
+     *
+     * <p>The suffix is language bound: a Chinese world reads {@code 暖绒市历}, an English world reads
+     * {@code Saltmere calendar}. Without this the English clock rendered a Chinese suffix around
+     * English numbers, which was the single largest source of stray characters in an English world.</p>
+     *
+     * @param projectId project whose setting names the calendar
+     *
+     * @param language world content language
+     *
+     * @return calendar name; the world has no name yet falls back to a default per language
+     */
+    public String calendarNameOf(Long projectId, com.holzyn.actor.shared.view.ContentLanguage language) {
+        return calendarName(worldSettingOf(projectId), language);
+    }
+
+    /** Latest setting row, or null when the world has no setting yet (or the id is missing). */
+    private ActorWorldSetting worldSettingOf(Long projectId) {
+        return projectId == null
+                ? null
+                : worldSettingRepository.findTopByProjectIdOrderByVersionDesc(projectId).orElse(null);
+    }
+
+    /** Content language carried by a setting row; an absent or unknown value means the default. */
+    private static com.holzyn.actor.shared.view.ContentLanguage languageOf(ActorWorldSetting ws) {
+        return com.holzyn.actor.shared.view.ContentLanguage.ofCode(ws == null ? null : ws.getContentLanguage());
+    }
+
+    /** Joins the world name and the language-bound calendar suffix. */
+    private static String calendarName(ActorWorldSetting ws, com.holzyn.actor.shared.view.ContentLanguage language) {
+        boolean english = language == com.holzyn.actor.shared.view.ContentLanguage.EN_US;
         if (ws != null && ws.getName() != null && !ws.getName().isBlank()) {
-            return ws.getName().trim() + "历";
+            return english ? ws.getName().trim() + " calendar" : ws.getName().trim() + "历";
         }
-        return DEFAULT_CALENDAR;
+        return english ? WorldTimeText.DEFAULT_CALENDAR_EN : DEFAULT_CALENDAR;
     }
 
     /**
@@ -307,6 +374,19 @@ public class WorldClockService implements com.holzyn.actor.shared.port.WorldCloc
     }
 
     /**
+     * Day-and-period text in the world's own language.
+     *
+     * @param gameHour total game hours
+     *
+     * @param language world content language
+     *
+     * @return text such as {@code 第 3 日·午后} or {@code day 3 · afternoon}
+     */
+    public static String formatGameTime(long gameHour, com.holzyn.actor.shared.view.ContentLanguage language) {
+        return WorldTimeText.formatGameTime(gameHour, language);
+    }
+
+    /**
      * 时段描述（游戏小时 → 中文时段）。
      *
      * @param hourOfDay 当日小时（0-23）
@@ -315,6 +395,19 @@ public class WorldClockService implements com.holzyn.actor.shared.port.WorldCloc
      */
     public static String periodText(int hourOfDay) {
         return WorldTimeText.periodText(hourOfDay);
+    }
+
+    /**
+     * Time of day in the world's own language.
+     *
+     * @param hourOfDay hour of the day, 0 to 23
+     *
+     * @param language world content language
+     *
+     * @return period text in that language
+     */
+    public static String periodText(int hourOfDay, com.holzyn.actor.shared.view.ContentLanguage language) {
+        return WorldTimeText.periodText(hourOfDay, language);
     }
 
     // ==================== 星期语义（V1.1.4 时间性验证） ====================
@@ -443,6 +536,8 @@ public class WorldClockService implements com.holzyn.actor.shared.port.WorldCloc
         long dropped = clock.getDroppedGameSeconds() == null ? 0L : clock.getDroppedGameSeconds();
         clockRepository.updateEnginePosition(projectId, target, target / 3600L, now, target, dropped,
                 clock.getLastSummary());
+        // 显式拨钟：位置涨多少，运行基线就涨多少——「已运行天数」不随校准/锚定跳变
+        clockRepository.shiftOrigin(projectId, target - before);
         int rate = clock.getRate() == null || clock.getRate() <= 0 ? DEFAULT_RATE : clock.getRate();
         long remaining = target % 3600L;
         clockRepository.updateConfig(projectId, clock.getRate(), clock.getPaused(), clock.getPausedAt(),
@@ -452,6 +547,8 @@ public class WorldClockService implements com.holzyn.actor.shared.port.WorldCloc
         clockRepository.markTimeAnchored(projectId);
         clock.setLastGameSecond(target);
         clock.setLastGameHour(target / 3600L);
+        clock.setOriginGameSecond(Math.max(0L, clock.getOriginGameSecond() == null ? 0L
+                : clock.getOriginGameSecond()) + (target - before));
         clock.setLastEngineRunAt(now);
         clock.setLastSimTime(now);
         clock.setWorldStartGameHour(target / 3600L);
@@ -459,9 +556,7 @@ public class WorldClockService implements com.holzyn.actor.shared.port.WorldCloc
         log.info("[世界时钟] 世界时间校准：project={} {}→{} 游戏秒 = {}（锚点已重基，回补基准重置）",
                 projectId, before, target, formatWorldTimeMinute(target, calendarNameOf(projectId)));
         try {
-            if (sandboxSsePort != null) {
-                sandboxSsePort.publishClock(projectId, clock.getPaused());
-            }
+            sandboxSsePort.publishClock(projectId, clock.getPaused());
         } catch (Exception e) {
             log.warn("[世界时钟] 沙盘 clock 广播失败（不影响校准）: project={} : {}", projectId, e.getMessage());
         }
@@ -546,7 +641,7 @@ public class WorldClockService implements com.holzyn.actor.shared.port.WorldCloc
             }
         }
         if (dto.worldRunning() != null) {
-            // B3（世界推进引擎）：「世界持续运行」常驻开关（0/1）
+            // （世界推进引擎）：「世界持续运行」常驻开关（0/1）
             // 开启（含关→开）：重置引擎回补基准为当前真实时刻——开启前积压的历史不再补推，
             // 从开启时刻起算（与「暂停恢复锚点前移」同样的防跳变语义）；关闭则引擎完全不推进该项目。
             boolean running = Integer.valueOf(1).equals(dto.worldRunning());
@@ -574,8 +669,10 @@ public class WorldClockService implements com.holzyn.actor.shared.port.WorldCloc
         boolean hourChanged = newStartHour != null && !newStartHour.equals(clock.getWorldStartGameHour());
         LocalDateTime calibratedSimAt = null;
         Long calibratedSecond = null;
+        Long calibratedOrigin = null;
         if (hourChanged) {
             long target = Math.max(0L, newStartHour) * 3600L;
+            long beforeCalibration = clock.getLastGameSecond() == null ? 0L : clock.getLastGameSecond();
             // 校准权威世界时间（引擎位置列）： 纪律——走窄列更新（updateEnginePosition），
             // 不整实体回写（引擎每 tick 也在写本行，整实体覆盖会让双方互相覆盖旧快照）。
             calibratedSecond = target;
@@ -584,6 +681,10 @@ public class WorldClockService implements com.holzyn.actor.shared.port.WorldCloc
             long dropped = clock.getDroppedGameSeconds() == null ? 0L : clock.getDroppedGameSeconds();
             clockRepository.updateEnginePosition(projectId, target, target / 3600L, calibratedSimAt,
                     target, dropped, clock.getLastSummary());
+            // 显式校准：位置变化量与运行基线同量平移——把时间往前拨十年，运行天数不变
+            clockRepository.shiftOrigin(projectId, target - beforeCalibration);
+            long origin = clock.getOriginGameSecond() == null ? 0L : clock.getOriginGameSecond();
+            calibratedOrigin = Math.max(0L, origin + (target - beforeCalibration));
             // 锚点重基（时间口径统一）：诊断口径在重基瞬间与权威位置严格相等；
             // 回补基准同步重置为当前（不补校准前的真实流逝）——经 updateConfig 武装基准列落库。
             int r = clock.getRate() == null || clock.getRate() <= 0 ? DEFAULT_RATE : clock.getRate();
@@ -629,12 +730,13 @@ public class WorldClockService implements com.holzyn.actor.shared.port.WorldCloc
             clock.setLastGameHour(calibratedSecond / 3600L);
             clock.setLastSimTime(calibratedSimAt);
         }
+        if (calibratedOrigin != null) {
+            clock.setOriginGameSecond(calibratedOrigin);
+        }
         log.info("[世界时钟] 更新：项目={} 速率={} 暂停={}", projectId, clock.getRate(), clock.getPaused());
         // S2 沙盘 clock 广播：暂停/速率/开关变化后推送（失败不影响时钟更新）
         try {
-            if (sandboxSsePort != null) {
-                sandboxSsePort.publishClock(projectId, clock.getPaused());
-            }
+            sandboxSsePort.publishClock(projectId, clock.getPaused());
         } catch (Exception e) {
             log.warn("[世界时钟] 沙盘 clock 广播失败（不影响更新）: project={} : {}", projectId, e.getMessage());
         }
@@ -693,6 +795,9 @@ public class WorldClockService implements com.holzyn.actor.shared.port.WorldCloc
         }
         clock.setLastGameSecond(target);
         clock.setLastGameHour(target / 3600L);
+        // 显式拨钟：位置与运行基线同量前移，快进不改变「已运行天数」
+        clock.setOriginGameSecond(Math.max(0L, (clock.getOriginGameSecond() == null ? 0L
+                : clock.getOriginGameSecond()) + (target - current)));
         // 重置引擎回补基准：拨动后的世界从新位置按自然流逝接续，不补拨动跨度
         clock.setLastEngineRunAt(LocalDateTime.now());
         clock.setLastSimTime(LocalDateTime.now());
@@ -704,9 +809,7 @@ public class WorldClockService implements com.holzyn.actor.shared.port.WorldCloc
         log.info("[世界时钟] 测试快进：project={} {}→{}（游戏秒）={} 历法时间",
                 projectId, current, target, formatWorldTimeMinute(target, calendarNameOf(projectId)));
         try {
-            if (sandboxSsePort != null) {
-                sandboxSsePort.publishClock(projectId, clock.getPaused());
-            }
+            sandboxSsePort.publishClock(projectId, clock.getPaused());
         } catch (Exception e) {
             log.warn("[世界时钟] 沙盘 clock 广播失败（不影响快进）: project={} : {}", projectId, e.getMessage());
         }
@@ -714,7 +817,7 @@ public class WorldClockService implements com.holzyn.actor.shared.port.WorldCloc
     }
 
     /**
-     * 会话时间成本拨钟（V1.2 M1 R9）：世界暂停/停止时，把游戏时间前进指定秒数。
+ * 会话时间成本拨钟（V1.2 R9）：世界暂停/停止时，把游戏时间前进指定秒数。
      *
      * <p>与 {@link #fastForward} 的区别：本方法是「对话产生的世界内时间」，不要求调用方
      * 先手动暂停（但仍拒绝运行态——运行态由真实流逝推进，额外跳钟会跨过未模拟的 NPC tick）。
@@ -740,6 +843,9 @@ public class WorldClockService implements com.holzyn.actor.shared.port.WorldCloc
         long target = current + gameSeconds;
         clock.setLastGameSecond(target);
         clock.setLastGameHour(target / 3600L);
+        // 会话时间成本同样是显式拨钟：算进世界历，不算进「已运行天数」
+        clock.setOriginGameSecond(Math.max(0L, (clock.getOriginGameSecond() == null ? 0L
+                : clock.getOriginGameSecond()) + gameSeconds));
         clock.setLastEngineRunAt(LocalDateTime.now());
         clock.setLastSimTime(LocalDateTime.now());
         // 拨动即显式设为目标：授权前沿一并设为目标，避免下一轮把这段再次消费
@@ -749,9 +855,7 @@ public class WorldClockService implements com.holzyn.actor.shared.port.WorldCloc
         log.info("[世界时钟] 会话时间成本：project={} {}→{}（游戏秒，+{} 分钟）原因={}",
                 projectId, current, target, gameSeconds / 60L, reason);
         try {
-            if (sandboxSsePort != null) {
-                sandboxSsePort.publishClock(projectId, clock.getPaused());
-            }
+            sandboxSsePort.publishClock(projectId, clock.getPaused());
         } catch (Exception e) {
             log.warn("[世界时钟] 沙盘 clock 广播失败（不影响拨钟）: project={} : {}", projectId, e.getMessage());
         }
@@ -760,7 +864,9 @@ public class WorldClockService implements com.holzyn.actor.shared.port.WorldCloc
     /**
      * 内部工具：获取项目时钟行（不存在则按项目创建时刻懒创建），推进任务与 API 共用。
      * <p>返回前做 <b>last_game_second 惰性初始化</b>——存量行
-     * 该列为 NULL，按 last_game_hour×3600 补值并落库（幂等迁移；新建行 prePersist 已默认 0）。</p>
+     * 该列为 NULL，按 last_game_hour×3600 补值并落库（幂等迁移；新建行 prePersist 已默认 0）。
+     * 同一步也补 {@code origin_game_second}（运行天数基线），回填口径与迁移一致：
+     * 取「当前位置」与「起始游戏小时」的较小者。</p>
      *
      * @param projectId 项目 ID
      *
@@ -769,19 +875,49 @@ public class WorldClockService implements com.holzyn.actor.shared.port.WorldCloc
     @Transactional
     public ActorWorldClock requireClock(Long projectId) {
         ActorWorldClock clock = findClock(projectId).orElseGet(() -> createClock(projectId));
+        boolean dirty = false;
         if (clock.getLastGameSecond() == null) {
             long legacy = clock.getLastGameHour() == null ? 0L : clock.getLastGameHour();
             clock.setLastGameSecond(legacy * 3600L);
-            clockRepository.save(clock);
+            dirty = true;
             log.info("[世界时钟] last_game_second 惰性初始化：project={} = {}（原 last_game_hour={}）",
                     projectId, clock.getLastGameSecond(), legacy);
+        }
+        if (clock.getOriginGameSecond() == null) {
+            long last = clock.getLastGameSecond() == null ? 0L : clock.getLastGameSecond();
+            long start = (clock.getWorldStartGameHour() == null ? 0L : clock.getWorldStartGameHour()) * 3600L;
+            clock.setOriginGameSecond(Math.max(0L, Math.min(last, start)));
+            dirty = true;
+            log.info("[世界时钟] origin_game_second 惰性初始化：project={} = {}（已运行 {} 游戏秒）",
+                    projectId, clock.getOriginGameSecond(), elapsedSeconds(clock));
+        }
+        if (dirty) {
+            clockRepository.save(clock);
         }
         return clock;
     }
 
     /**
+     * 世界已运行的游戏秒：{@code max(0, last_game_second - origin_game_second)}。
+     *
+     * <p>「运行时长」与「世界历位置」是两件事：位置由世界观推断（可能是第 37 万天），
+     * 运行时长只统计引擎真正消费过的时间。任何显式拨钟都同量平移基线，因此本值不会被校准影响。</p>
+     *
+     * @param clock 时钟行（字段可空）
+     *
+     * @return 已运行游戏秒（&gt;= 0）
+     */
+    public static long elapsedSeconds(ActorWorldClock clock) {
+        if (clock == null || clock.getLastGameSecond() == null) {
+            return 0L;
+        }
+        long origin = clock.getOriginGameSecond() == null ? 0L : clock.getOriginGameSecond();
+        return Math.max(0L, clock.getLastGameSecond() - origin);
+    }
+
+    /**
      * 懒创建时钟行：锚点=项目创建时刻，速率=配置默认，起始游戏时刻=0。
-     * <p>B3（世界推进引擎）：新建时钟行默认「持续运行」开（worldRunning=1，
+ * <p>（世界推进引擎）：新建时钟行默认「持续运行」开（worldRunning=1，
      * 新项目默认开，存量已有时钟行保持关）且回补基准=当前真实时刻
      * （首次推进从创建时刻起算，不补推创建前的历史）。</p>
      *
@@ -803,7 +939,7 @@ public class WorldClockService implements com.holzyn.actor.shared.port.WorldCloc
             if (existing.isPresent()) {
                 return existing.get();
             }
-            com.holzyn.actor.shared.dto.ProjectView project = projectRepository.projectOf(projectId);
+            com.holzyn.actor.shared.dto.project.ProjectView project = projectRepository.projectOf(projectId);
             LocalDateTime now = LocalDateTime.now();
             LocalDateTime startAt = project == null || project.createdAt() == null
                     ? now : project.createdAt();
@@ -913,7 +1049,10 @@ public class WorldClockService implements com.holzyn.actor.shared.port.WorldCloc
         long flowingSecond = gameSecondOf(refNow, clock.getWorldStartAt(), startGameHour, rate);
         vo.setFlowingGameSecond(flowingSecond);
         vo.setFlowingGameHour(flowingSecond / 3600L);
-        vo.setClockLagGameSeconds(flowingSecond - gameSecond);
+        // Lag saturates at zero: the engine can end up ahead of the wall-clock projection when it drains
+        // a queued backlog in one tick after opening, or when world time is calibrated forward. A negative
+        // "trailing amount" has no meaning, and it used to read as -3138 right after a reopen.
+        vo.setClockLagGameSeconds(Math.max(0L, flowingSecond - gameSecond));
         // 世界时钟显示口径切换：前端「世界时钟」改为显示<b>引擎实际推进位置</b>
         // （engineGameSecond=lastGameSecond 同源）而非流动时钟换算时间——AI 生成慢/引擎停顿（网络
         // 挂起未修复前）时前端不虚快，显示世界的实际时间；engineRefRealTime 为引擎位置插值锚点，
@@ -931,11 +1070,12 @@ public class WorldClockService implements com.holzyn.actor.shared.port.WorldCloc
         // 兼容字段保留（第几天/当日小时/时段）——与权威位置同源
         vo.setDay(Math.floorDiv(gameHour, 24) + 1);
         vo.setHourOfDay((int) Math.floorMod(gameHour, 24));
-        vo.setPeriodText(periodText((int) Math.floorMod(gameHour, 24)));
+        com.holzyn.actor.shared.view.ContentLanguage language = contentLanguageOf(clock.getProjectId());
+        vo.setPeriodText(periodText((int) Math.floorMod(gameHour, 24), language));
         // 世界历完整格式（历法名 = 世界观名+历，缺省世界历）
-        String calendar = calendarNameOf(clock.getProjectId());
+        String calendar = calendarNameOf(clock.getProjectId(), language);
         vo.setCalendarName(calendar);
-        vo.setGameTimeText(formatWorldTime(gameSecond, calendar));
+        vo.setGameTimeText(formatWorldTime(gameSecond, calendar, language));
         return vo;
     }
 
@@ -1120,7 +1260,7 @@ public class WorldClockService implements com.holzyn.actor.shared.port.WorldCloc
     }
 
     /**
-     * 指定真实时刻 → 游戏小时数（R3 staleness 用：把记忆的 last_access_at/created_at 换算为游戏时刻，
+ * 指定真实时刻 → 游戏小时数（staleness 用：把记忆的 last_access_at/created_at 换算为游戏时刻，
      * 与当前游戏时刻比较游戏日差——统一时间口径，倍速推进时 staleness 语义一致）。
      * <p>换算基准改为引擎推进位置（见 {@link #gameSecondAt}）。staleness 只比较两端差值，
      * 与基准点无关（同一基准点下差值 = 真实流逝 × 速率），故语义不变；基准点统一后「现在」端与
@@ -1142,9 +1282,9 @@ public class WorldClockService implements com.holzyn.actor.shared.port.WorldCloc
      * 速率归一化：{@code null} 或非正数一律取默认 24（1 真实小时 = 1 游戏日）。
      *
      * <p><b>为什么单独提成一个静态方法</b>：本类里这条判定原本在 7 处重复
-     * （{@code rate == null || rate <= 0 ? DEFAULT_RATE : rate}）。R2 的 {@code SimClock} 适配器
+ * （{@code rate == null || rate <= 0 ? DEFAULT_RATE: rate}）。 的 {@code SimClock} 适配器
      * 需要一个「和业务完全同口径」的速率，又不能再抄第 8 份——所以把口径收在这里，新代码只调它；
-     * 旧 7 处等 R3（B5）随世界模块迁移一起合并。</p>
+ * 旧 7 处等 随世界模块迁移一起合并。</p>
      *
      * @param rate 数据库里的速率（可能为 null）
      *
@@ -1179,8 +1319,8 @@ public class WorldClockService implements com.holzyn.actor.shared.port.WorldCloc
     }
 
     /**
-     * 游戏时刻 → 项目世界时间文本（到分，B1 世界事件总线 SSE/查询展示用）。
-     * <p>秒级展示由 game_hour×3600 派生（R2 口径：不另设秒级列）。</p>
+ * 游戏时刻 → 项目世界时间文本（到分， 世界事件总线 SSE/查询展示用）。
+ * <p>秒级展示由 game_hour×3600 派生（口径：不另设秒级列）。</p>
      *
      * @param projectId 项目 ID
      *
@@ -1192,6 +1332,30 @@ public class WorldClockService implements com.holzyn.actor.shared.port.WorldCloc
         if (gameHour == null) {
             return null;
         }
-        return WorldClockService.formatWorldTimeMinute(gameHour * 3600L, calendarNameOf(projectId));
+        com.holzyn.actor.shared.view.ContentLanguage language = contentLanguageOf(projectId);
+        return WorldClockService.formatWorldTimeMinute(gameHour * 3600L, calendarNameOf(projectId, language),
+                language);
+    }
+
+    /**
+     * Content language of the world, the authority for every rendered date and period.
+     *
+     * <p>Read on demand rather than cached: a settings change must show up on the very next tick, and
+     * the read is a single indexed lookup on a row this service already touches.</p>
+     *
+     * @param projectId project whose setting is read
+     *
+     * @return resolved language; missing row or value falls back to the default
+     */
+    private com.holzyn.actor.shared.view.ContentLanguage contentLanguageOf(Long projectId) {
+        if (projectId == null) {
+            return com.holzyn.actor.shared.view.ContentLanguage.DEFAULT;
+        }
+        try {
+            ActorWorldSetting ws = worldSettingRepository.findTopByProjectIdOrderByVersionDesc(projectId).orElse(null);
+            return com.holzyn.actor.shared.view.ContentLanguage.ofCode(ws == null ? null : ws.getContentLanguage());
+        } catch (RuntimeException e) {
+            return com.holzyn.actor.shared.view.ContentLanguage.DEFAULT;
+        }
     }
 }

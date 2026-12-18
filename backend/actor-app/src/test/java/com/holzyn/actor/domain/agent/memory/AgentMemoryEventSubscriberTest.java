@@ -3,8 +3,8 @@ package com.holzyn.actor.domain.agent.memory;
 import com.holzyn.actor.domain.memory.service.AgentMemoryService;
 import com.holzyn.actor.domain.agent.event.WorldEventBus;
 import com.holzyn.actor.domain.world.entity.ActorEvent;
-import com.holzyn.actor.shared.dto.MemoryWrite;
-import com.holzyn.actor.shared.port.MemoryPort;
+import com.holzyn.actor.shared.dto.memory.MemoryWrite;
+import com.holzyn.actor.shared.port.memory.MemoryPort;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -24,13 +24,18 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
- * AgentMemoryEventSubscriber（B4 F5 事件→经历记忆 + F18 项目级大事记）单元测试
- * （与实现同包，domain/agent/memory）。
- * <p>职责：验证事件总线订阅者的两条沉淀通道——参与者经历记忆（visibility=private/location 且带
- * characterIds，按事件重要度，跳过 action/evolution 避免与直写方重复）与项目级大事记
- * （kind=world/evolution 重要度≥阈值写 characterId=null）；开关关闭不沉淀；文本格式化。</p>
- * <p>测试要点对齐闭环评估 §7.5：事件记忆去重（由 AgentMemoryService 保证，此处验证触发条件）/
- * 触发阈值/跳过直写方/大事记写入。</p>
+ * Unit tests for AgentMemoryEventSubscriber, covering F5, turning events into experience memories, and F18, the
+ * project-level chronicle, in the same package as the implementation, domain/agent/memory.
+ *
+ * It verifies both deposition channels of the event bus subscriber. The first is participant experience memories, used
+ * when visibility is private or location and characterIds are present, following the event importance and skipping
+ * action and evolution events so that the direct writers are not duplicated. The second is the project-level chronicle,
+ * where kind=world or evolution with importance at or above the threshold writes characterId=null. It also verifies
+ * that a disabled switch deposits nothing, and the text formatting.
+ *
+ * The test points follow section 7.5 of the closed-loop evaluation: event memory deduplication, which
+ * AgentMemoryService guarantees and which is checked here only for its trigger condition, the trigger threshold,
+ * skipping the direct writers, and writing the chronicle.
  */
 class AgentMemoryEventSubscriberTest {
 
@@ -42,9 +47,9 @@ class AgentMemoryEventSubscriberTest {
     void setUp() {
         worldEventBus = Mockito.mock(WorldEventBus.class);
         agentMemoryService = Mockito.mock(AgentMemoryService.class);
-        // B2 起订阅者只认 MemoryPort：这里用真实桥接包住 mock，
-        // 于是"验证落到 AgentMemoryService 的哪个方法、参数是什么"的断言全部保持原样
-        // （同时证明桥接是 1:1 转接，不是改写）。
+        // Since the subscriber only knows MemoryPort, so the real bridge wraps the mock and every assertion about
+        // which AgentMemoryService method is reached and with which arguments stays as it was, which also proves the
+        // bridge forwards one to one instead of rewriting anything.
         MemoryPort bridged = new com.holzyn.actor.app.wiring.LegacyMemoryPortAdapter(agentMemoryService);
         subscriber = new AgentMemoryEventSubscriber(worldEventBus, bridged);
         ReflectionTestUtils.setField(subscriber, "recordEvents", true);
@@ -52,10 +57,11 @@ class AgentMemoryEventSubscriberTest {
         ReflectionTestUtils.setField(subscriber, "projectEventImportanceThreshold", 4);
     }
 
-    // ==================== 参与者经历记忆（F5） ====================
+    // ==================== Participant experience memories (F5) ====================
 
     /**
-     * location 可见性 + 带参与角色 ref + 重要度达标 → 为每位当事人写 observation 经历。
+     * Location visibility, participant character refs and sufficient importance make the subscriber write an
+     * observation experience for every participant.
      */
     @Test
     void locationEventWritesParticipantExperiences() {
@@ -67,13 +73,14 @@ class AgentMemoryEventSubscriberTest {
 
         verify(agentMemoryService, times(2)).recordObservation(eq(100L), anyString(), anyString(), eq(3));
         verify(agentMemoryService).recordObservation(100L, "special:3",
-                "【事件经历】集市争执：集市争执的起因是货物价格，围观者散去后议论纷纷。", 3);
+                "【Experience】集市争执: 集市争执的起因是货物价格，围观者散去后议论纷纷。", 3);
         verify(agentMemoryService).recordObservation(100L, "crowd:12",
-                "【事件经历】集市争执：集市争执的起因是货物价格，围观者散去后议论纷纷。", 3);
+                "【Experience】集市争执: 集市争执的起因是货物价格，围观者散去后议论纷纷。", 3);
     }
 
     /**
-     * private 可见性 + 带参与角色 → 仅当事人写经历（感知不是全知，当事人私有经历）。
+     * Private visibility with participating characters writes experiences only for the participants, because perception
+     * is not omniscience and the experience stays private to them.
      */
     @Test
     void privateEventWritesOnlyParticipants() {
@@ -83,11 +90,12 @@ class AgentMemoryEventSubscriberTest {
 
         subscriber.onEvent(e.toView());
 
-        verify(agentMemoryService).recordObservation(100L, "special:7", "【事件经历】密谈：深夜密谈达成了口头约定。", 3);
+        verify(agentMemoryService).recordObservation(100L, "special:7",
+                "【Experience】密谈: 深夜密谈达成了口头约定。", 3);
     }
 
     /**
-     * global 事件不逐人写经历（由项目级大事记覆盖）。
+     * A global event writes no per-character experience, since the project-level chronicle covers it.
      */
     @Test
     void globalEventDoesNotWriteParticipantExperiences() {
@@ -97,12 +105,13 @@ class AgentMemoryEventSubscriberTest {
         subscriber.onEvent(e.toView());
 
         verify(agentMemoryService, never()).recordObservation(anyLong(), anyString(), anyString(), anyInt());
-        // global 重大世界事件仍写项目级大事记
+        // A major global world event still writes the project-level chronicle.
         verify(agentMemoryService).recordProjectMemory(eq(100L), anyString(), eq(4));
     }
 
     /**
-     * action 事件不写参与者经历（ActionEngine.execute 已直写，避免重复沉淀）。
+     * An action event writes no participant experience, because ActionEngine.execute already writes it directly and
+     * doing it again would duplicate the deposition.
      */
     @Test
     void actionEventSkippedForParticipantExperience() {
@@ -116,7 +125,8 @@ class AgentMemoryEventSubscriberTest {
     }
 
     /**
-     * evolution 事件不写参与者经历（WorldEvolutionService.finish 已直写当事人 fact），但写项目级大事记（F18）。
+     * An evolution event writes no participant experience, because WorldEvolutionService.finish already writes the
+     * fact for the affected character, but it does write the project-level chronicle (F18).
      */
     @Test
     void evolutionEventSkipsExperienceButWritesChronicle() {
@@ -128,11 +138,11 @@ class AgentMemoryEventSubscriberTest {
 
         verify(agentMemoryService, never()).recordObservation(anyLong(), anyString(), anyString(), anyInt());
         verify(agentMemoryService).recordProjectMemory(100L,
-                "深夜咖啡馆里的密谈：密谈后三人分道扬镳，各自踏上归途。", 4);
+                "深夜咖啡馆里的密谈: 密谈后三人分道扬镳，各自踏上归途。", 4);
     }
 
     /**
-     * 低重要度事件（<阈值 2）不写参与者经历。
+     * A low-importance event, below the threshold of 2, writes no participant experience.
      */
     @Test
     void lowImportanceEventSkippedForExperience() {
@@ -144,10 +154,11 @@ class AgentMemoryEventSubscriberTest {
         verify(agentMemoryService, never()).recordObservation(anyLong(), anyString(), anyString(), anyInt());
     }
 
-    // ==================== 项目级大事记（F18） ====================
+    // ==================== Project-level chronicle (F18) ====================
 
     /**
-     * 重大世界事件（kind=world，重要度≥4）→ 写项目级大事记（characterId=null，修 C-4）。
+     * A major world event, kind=world with importance at least 4, writes the project-level chronicle with
+     * characterId=null, which fixes C-4.
      */
     @Test
     void majorWorldEventWritesProjectChronicle() {
@@ -162,7 +173,7 @@ class AgentMemoryEventSubscriberTest {
     }
 
     /**
-     * 世界事件重要度不足（<4）→ 不写项目级大事记。
+     * A world event with insufficient importance, below 4, writes no project-level chronicle.
      */
     @Test
     void lowImportanceWorldEventSkipsChronicle() {
@@ -174,7 +185,8 @@ class AgentMemoryEventSubscriberTest {
     }
 
     /**
-     * 非 world/evolution 类别（即使重要度达标）不写项目级大事记（大事记只记重大世界事件）。
+     * A category other than world or evolution writes no project-level chronicle even when the importance is high
+     * enough, because the chronicle records only major world events.
      */
     @Test
     void nonWorldKindSkipsChronicle() {
@@ -185,10 +197,10 @@ class AgentMemoryEventSubscriberTest {
         verify(agentMemoryService, never()).recordProjectMemory(anyLong(), anyString(), anyInt());
     }
 
-    // ==================== 开关与容错 ====================
+    // ==================== Switch and fault tolerance ====================
 
     /**
-     * 开关 record-events=false → 事件不沉任何记忆（回到 B3 前行为）。
+ * With record-events=false no event deposits any memory, which is the behaviour before.
      */
     @Test
     void recordEventsDisabledSkipsEverything() {
@@ -202,7 +214,8 @@ class AgentMemoryEventSubscriberTest {
     }
 
     /**
-     * null 事件 / 无 projectId 事件 → 安全跳过（订阅者异常隔离）。
+     * A null event or an event without a projectId is skipped safely, which is the exception isolation of the
+     * subscriber.
      */
     @Test
     void nullEventSkippedSafely() {
@@ -215,7 +228,7 @@ class AgentMemoryEventSubscriberTest {
     }
 
     /**
-     * 无参与角色的 location 事件不写参与者经历（无当事人）。
+     * A location event without participating characters writes no participant experience, since nobody is involved.
      */
     @Test
     void eventWithoutParticipantsSkipsExperience() {
@@ -227,10 +240,12 @@ class AgentMemoryEventSubscriberTest {
         verify(agentMemoryService, never()).recordObservation(anyLong(), anyString(), anyString(), anyInt());
     }
 
-    // ==================== 文本格式化 ====================
+    // ==================== Text formatting ====================
 
     /**
-     * 经历文本：『【事件经历】标题：内容首行』；大事记文本：『标题：内容』（内容已含标题则不重复）。
+     * Experience text reads as the event experience header followed by the title and the first line of the content,
+     * while chronicle text reads as the title followed by the content, and the title is not repeated when the content
+     * already starts with it.
      */
     @Test
     void textFormatting() {
@@ -238,7 +253,7 @@ class AgentMemoryEventSubscriberTest {
         e.setTitle("异动");
         e.setContent("异动——商旅传闻四起。\n第二行");
 
-        assertEquals("【事件经历】异动：异动——商旅传闻四起。",
+        assertEquals("【Experience】异动: 异动——商旅传闻四起。",
                 AgentMemoryEventSubscriber.experienceText(e.toView()));
         assertEquals("异动——商旅传闻四起。\n第二行",
                 AgentMemoryEventSubscriber.chronicleText(e.toView()), "内容已含标题不重复拼接");
@@ -246,19 +261,20 @@ class AgentMemoryEventSubscriberTest {
         ActorEvent noTitle = event(2L, "world", "engine", "global", null, 4);
         noTitle.setTitle("");
         noTitle.setContent("只有内容");
-        assertTrue(AgentMemoryEventSubscriber.experienceText(noTitle.toView()).startsWith("【事件经历】事件："));
-        assertEquals("世界事件：只有内容", AgentMemoryEventSubscriber.chronicleText(noTitle.toView()),
-                "无标题时回退「世界事件」作前缀");
+        assertTrue(AgentMemoryEventSubscriber.experienceText(noTitle.toView()).startsWith("【Experience】Event: "));
+        assertEquals("world event: 只有内容", AgentMemoryEventSubscriber.chronicleText(noTitle.toView()),
+                "无标题时回退通用前缀");
     }
 
-    // ==================== 契约路径（R3 · B2） ====================
+    // ==================== Contract path () ====================
 
     /**
-     * B2 起：订阅者只认 {@code MemoryPort}，两条沉淀通道都必须把「契约 DTO」交给它。
+ * Since the subscriber knows only MemoryPort, and both deposition channels must hand it a contract DTO.
      *
-     * <p>这条用例钉住三件事：①经历写 {@code characterRef}、②大事记写 {@code null}（项目级，
-     * 与空串是不同分支）、③来源标记为 {@code event}。任何"顺手优化"（拼前缀、改重要度、
-     * 把项目级改成空串）都会让它红。</p>
+     * This case pins three things: the experience writes a characterRef, the chronicle writes null, which is the
+     * project-level branch and differs from an empty string, and the source is marked as event. Any casual
+     * "optimisation", such as prepending a prefix, changing the importance or turning the project level into an empty
+     * string, makes it fail.
      */
     @Test
     void 装配契约后写入走MemoryPort而不是遗留服务() {
@@ -287,7 +303,7 @@ class AgentMemoryEventSubscriberTest {
         assertEquals("special:3", experienceWrite.characterRef());
         assertEquals(3, experienceWrite.importance());
         assertEquals("event", experienceWrite.source());
-        assertTrue(experienceWrite.content().startsWith("【事件经历】集市争执"));
+        assertTrue(experienceWrite.content().startsWith("【Experience】集市争执"));
 
         assertEquals(100L, chronicleWrite.projectId());
         assertEquals(null, chronicleWrite.characterRef(), "项目级大事记必须用 null 表示（空串是另一条分支）");
@@ -297,7 +313,7 @@ class AgentMemoryEventSubscriberTest {
         verifyNoInteractions(agentMemoryService);
     }
 
-    /** 构造事件实体。 */
+    /** Builds an event entity. */
     private ActorEvent event(long id, String kind, String source, String visibility, String characterIds, int importance) {
         ActorEvent e = new ActorEvent();
         e.setId(id);

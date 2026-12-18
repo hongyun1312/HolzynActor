@@ -12,7 +12,7 @@ import com.holzyn.actor.domain.npc.relation.repository.ActorCharacterRelationRep
 import com.holzyn.actor.domain.agent.event.WorldEventBus;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
 import com.holzyn.actor.shared.port.TraceContextPort;
-import com.holzyn.actor.shared.port.WorldEventPublishPort;
+import com.holzyn.actor.shared.port.world.WorldEventPublishPort;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -34,9 +34,12 @@ import com.holzyn.actor.domain.world.service.WorldClockService;
 import com.holzyn.actor.domain.world.service.WorldMemoryService;
 
 /**
- * 世界诞生编年史记录（M4 适配轮 2026-09-29_05：source=worldgen，不进角色感知）单元测试。
- * <p>职责：验证——recordWorldGenChronicle 直插（source=worldgen/day 取当前时钟）、
- * 幂等（已存在跳过）、recentChronicleSegment 注入过滤（worldgen 条目不进【世界近闻】）。</p>
+ * Unit tests for recording the chronicle of a world's birth (adaptation round _05, where the source is
+ * worldgen and the entry never reaches character perception).
+ *
+ * Verifies that recordWorldGenChronicle inserts directly, with source worldgen and the day taken from the current
+ * clock; that it is idempotent and skips an existing entry; and that recentChronicleSegment filters worldgen entries out
+ * of the recent world news.
  */
 class WorldMemoryChronicleWorldGenTest {
 
@@ -57,7 +60,7 @@ class WorldMemoryChronicleWorldGenTest {
                 Mockito.mock(TraceContextPort.class));
         ReflectionTestUtils.setField(service, "enabled", true);
         ReflectionTestUtils.setField(service, "injectRecentCount", 3);
-        // 世界时钟：gs=348508 → day 4（第 5 日）
+        // World clock: a game second of 348508 means day 4, so the entry belongs to the fifth day
         WorldClockService clock = Mockito.mock(WorldClockService.class);
         when(clock.currentEngineGameSecond(anyLong())).thenReturn(348508L);
         ReflectionTestUtils.setField(service, "worldClockService", clock);

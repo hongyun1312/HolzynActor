@@ -25,9 +25,9 @@ import com.holzyn.actor.domain.settings.vo.ModelApiVO;
 import com.holzyn.actor.domain.settings.vo.ProviderModelVO;
 import com.holzyn.actor.domain.settings.repository.ModelProviderRepository;
 import com.holzyn.actor.shared.error.AiCallException;
-import com.holzyn.actor.shared.dto.AiProviderConfig;
-import com.holzyn.actor.shared.dto.ModelProbeResult;
-import com.holzyn.actor.shared.port.ModelProbePort;
+import com.holzyn.actor.shared.dto.ai.AiProviderConfig;
+import com.holzyn.actor.shared.dto.platform.ModelProbeResult;
+import com.holzyn.actor.shared.port.platform.ModelProbePort;
 import com.holzyn.actor.domain.settings.crypto.AesCipherService;
 import com.holzyn.actor.shared.error.BizException;
 import jakarta.persistence.EntityNotFoundException;
@@ -86,7 +86,7 @@ public class ModelApiService {
      * 这里按协议模型标识兜底，保证聊天通道永远回退到真正支持 Chat 的文本模型。</p>
      */
     private static final Set<String> NON_CHAT_DECISION_MODEL_NAMES =
-            Set.of("nanojev", "strands-decider-2b", "laya");
+            Set.of("local-eval", "strands-decider-2b", "laya");
 
     /** 归属用户默认值（演示模式兜底用户 ID） */
     private static final long DEMO_USER_ID = 1L;
@@ -587,6 +587,46 @@ public class ModelApiService {
     }
 
     /**
+     * 解析「判定层（System-One）」的决策模型端点：供应商 + 模型名 + 解密后的 Key。
+     *
+     * <p><b>与 {@link #resolveProviderConfig(Long, Long, Long, String)}（role=decision）的区别</b>：
+     * 那条路服务的是<b>聊天形状</b>的决策场景（action / npc_emotion_eval），必须跳过
+     * {@code supportsChat=false} 与 {@code local-eval} 这类只吃 {@code /evaluate} 的模型，否则每次
+     * 决策都会 500 再退回程序化；本方法服务判定层自己的 {@code /evaluate} 通道，恰恰要拿到这类
+     * 模型——两个需求相反，所以是两个入口，不能合并。</p>
+     *
+     * <p><b>为什么把 Key 也带出来</b>：判定层可能配在<b>另一个</b>供应商上（不是默认文本供应商），
+     * 这时复用文本供应商的 Key 会鉴权失败；直接把该供应商解密后的 Key 交给调用方，才是唯一的正确来源。</p>
+     *
+     * @param userId    归属用户
+     *
+     * @param projectId 项目 ID（可空=用户级）
+     *
+     * @return 决策模型运行时配置（端点 + Key + 模型名，非空）
+     *
+     * @throws AiCallException 未配置决策模型、或 Key 解不出来（按端口约定：没配置要报错，不能静默）
+     */
+    public AiProviderConfig decisionEndpointProvider(Long userId, Long projectId) {
+        ModelProvider entity = findProvider(userId, projectId,
+                p -> Integer.valueOf(1).equals(p.getEnabled())
+                        && pickModelName(effectiveModels(p), ROLE_DECISION, false) != null);
+        if (entity == null) {
+            throw new AiCallException("未配置决策模型：请先在「设置-API 配置」的供应商下添加决策模型");
+        }
+        String model = pickModelName(effectiveModels(entity), ROLE_DECISION, false);
+        if (model == null || model.isBlank()) {
+            throw new AiCallException("供应商「" + entity.getName() + "」下没有可用的决策模型");
+        }
+        String apiKey = aesCipherService.decrypt(entity.getApiKeyCipher());
+        if (apiKey == null || apiKey.isBlank()) {
+            throw new AiCallException("决策模型所在供应商「" + entity.getName()
+                    + "」的 API Key 解密失败，请编辑该 API 重新填写 Key");
+        }
+        return new AiProviderConfig(entity.getId(), entity.getBaseUrl(), apiKey, model,
+                Integer.valueOf(1).equals(entity.getSupportsStream()));
+    }
+
+    /**
      * 解析某角色的默认供应商（项目级优先、用户级回退；默认标记优先、优先级降序）。
      * <p>决策模型是"锦上添花"：一个供应商都没配决策模型时回退文本模型，绝不因此让世界跑不动。</p>
      *
@@ -623,30 +663,49 @@ public class ModelApiService {
      * @return 命中的供应商（无则 null）
      */
     private ModelProvider findDefaultProvider(Long userId, Long projectId, String role) {
+        return findProvider(userId, projectId, p -> supportsRole(p, role));
+    }
+
+    /**
+     * 找第一个满足条件的供应商：项目默认 → 项目优先 → 用户默认 → 用户优先。
+     *
+     * <p>两层筛选逻辑原先只有「按角色可用」一种，加了判定层 {@code /evaluate} 的口径之后
+     * 区别只在「什么算可用」，于是把遍历抽出来一份，避免两套几乎相同的四段式查找各自演化
+     * （历史上地图水陆判定就是这么分裂成两份、然后漏改一份的）。</p>
+     *
+     * @param userId    归属用户
+     *
+     * @param projectId 项目 ID（可空=用户级）
+     *
+     * @param accepts   供应商是否可承接该用途
+     *
+     * @return 命中的供应商（无则 null）
+     */
+    private ModelProvider findProvider(Long userId, Long projectId, java.util.function.Predicate<ModelProvider> accepts) {
         if (projectId != null) {
             ModelProvider projectDefault = repository
                     .findByUserIdAndProjectIdAndIsDefault(userId, projectId, 1).stream()
-                    .filter(p -> supportsRole(p, role))
+                    .filter(accepts)
                     .findFirst().orElse(null);
             if (projectDefault != null) {
                 return projectDefault;
             }
             ModelProvider projectTop = repository
                     .findByUserIdAndProjectIdOrderByPriorityDescIdAsc(userId, projectId).stream()
-                    .filter(p -> supportsRole(p, role))
+                    .filter(accepts)
                     .findFirst().orElse(null);
             if (projectTop != null) {
                 return projectTop;
             }
         }
         ModelProvider userDefault = repository.findByUserIdAndProjectIdAndIsDefault(userId, null, 1).stream()
-                .filter(p -> supportsRole(p, role))
+                .filter(accepts)
                 .findFirst().orElse(null);
         if (userDefault != null) {
             return userDefault;
         }
         return repository.findByUserIdAndProjectIdOrderByPriorityDescIdAsc(userId, null).stream()
-                .filter(p -> supportsRole(p, role))
+                .filter(accepts)
                 .findFirst().orElse(null);
     }
 
@@ -931,7 +990,7 @@ public class ModelApiService {
     /**
      * 选某角色的模型名（静态纯逻辑，可单测）：启用 → 默认优先 → 第一个。
      *
-     * <p><b>跳过「不支持 Chat Completions」的条目</b>：批量判定端点（{@code nanojev} 这类）
+     * <p><b>跳过「不支持 Chat Completions」的条目</b>：批量判定端点（{@code local-eval} 这类）
      * 也能被登记成 {@code role=decision}，但它只接受 {@code /evaluate}。P6 验收现场就是决策场景
      * 被路由到它，每次 {@code 500} 后退回程序化决策。这里跳过 {@code supportsChat=false} 的条目，
      * 让调用方自然回退到文本模型；声明缺省（null）视为支持，旧数据行为不变。</p>
@@ -947,6 +1006,22 @@ public class ModelApiService {
      * @return 模型名（无则 null）
      */
     public static String pickModelName(List<ProviderModelVO> models, String role) {
+        return pickModelName(models, role, true);
+    }
+
+    /**
+     * 选某角色的模型名（内部实现：可选择是否要求「支持 Chat Completions」）。
+     *
+     * @param models       模型条目
+     *
+     * @param role         角色
+     *
+     * @param requireChat  true=聊天通道口径（跳过 {@code supportsChat=false} 与只吃 evaluate 的协议模型）；
+     *                     false=判定层 {@code /evaluate} 口径（这类模型正是它要的）
+     *
+     * @return 模型名（无则 null）
+     */
+    private static String pickModelName(List<ProviderModelVO> models, String role, boolean requireChat) {
         if (models == null || models.isEmpty()) {
             return null;
         }
@@ -962,10 +1037,10 @@ public class ModelApiService {
             if (Integer.valueOf(0).equals(m.getEnabled())) {
                 continue;
             }
-            if (Boolean.FALSE.equals(m.getSupportsChat())) {
+            if (requireChat && Boolean.FALSE.equals(m.getSupportsChat())) {
                 continue;
             }
-            if (ROLE_DECISION.equals(wanted) && NON_CHAT_DECISION_MODEL_NAMES.contains(
+            if (requireChat && ROLE_DECISION.equals(wanted) && NON_CHAT_DECISION_MODEL_NAMES.contains(
                     m.getName().trim().toLowerCase(Locale.ROOT))) {
                 continue;
             }

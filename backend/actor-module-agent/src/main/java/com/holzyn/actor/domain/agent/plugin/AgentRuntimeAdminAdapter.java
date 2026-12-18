@@ -20,9 +20,9 @@ package com.holzyn.actor.domain.agent.plugin;
 
 import com.holzyn.actor.domain.action.service.ActionSseHub;
 import com.holzyn.actor.domain.agent.runtime.BudgetGuard;
-import com.holzyn.actor.shared.dto.WorldEngineConfigView;
-import com.holzyn.actor.shared.port.AgentRuntimeAdminPort;
-import com.holzyn.actor.shared.port.WorldEngineConfigPort;
+import com.holzyn.actor.shared.dto.world.WorldEngineConfigView;
+import com.holzyn.actor.shared.port.agent.AgentRuntimeAdminPort;
+import com.holzyn.actor.shared.port.world.WorldEngineConfigPort;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.ObjectMapper;

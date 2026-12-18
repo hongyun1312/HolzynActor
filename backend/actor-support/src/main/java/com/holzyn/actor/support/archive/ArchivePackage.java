@@ -44,8 +44,8 @@ import java.util.zip.ZipOutputStream;
 /**
  * {@code .holzyn} 归档包的容器读写（{@code package.json} + zip 工具）。
  *
- * <p><b>为什么容器能力在 actor-support 而不是某个业务模块</b>：{@code .holzyn} 同时被世界存档
- * （{@code actor-module-project}）与陪伴档案（{@code actor-module-companion}）使用，而插件之间
+ * <p><b>为什么容器能力在 actor-support 而不是某个业务模块</b>：{@code .holzyn} 由世界存档
+ * （{@code actor-module-project}）与其他可插拔内容块共用，而插件之间
  * 不允许互相依赖。放在 {@code actor-shared} 也不行——那里是纯契约层，只允许 JDK 与 record；
  * zip/Jackson 是技术手段，正是本构件的定位。</p>
  *
@@ -71,9 +71,6 @@ public final class ArchivePackage {
 
     /** 世界内容块类型（与 {@code WorldManifest} 的世界包对应） */
     public static final String KIND_WORLD = "world";
-
-    /** 陪伴角色档案内容块类型 */
-    public static final String KIND_COMPANION = "companion";
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 

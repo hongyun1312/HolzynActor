@@ -18,7 +18,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
- * 玩家-角色关系服务单元测试（M3，只读渲染，零 AI）。
+ * 玩家-角色关系服务单元测试（只读渲染，零 AI）。
  * <p>职责：验证——玩家名解析优先级（档案名→账户昵称→「你」）；「与{玩家}的关系」段
  * （关系设定 + 好感/信任/阶段/近况组合、无数据整段跳过 fail-open）；「关于{玩家}」段
  * （persona 六维渲染、缺数据跳过）。</p>
@@ -63,7 +63,7 @@ class DialogueRelationServiceTest {
     void playerNameFallsBackToYou() {
         when(profileRepository.findByUserId(1L)).thenReturn(Optional.empty());
         when(identityPort.nicknameOf(1L)).thenReturn(null);
-        assertEquals("你", service.playerNameOf(1L));
+        assertEquals("you", service.playerNameOf(1L));
     }
 
     // ==================== 与{玩家}的关系段 ====================
@@ -82,12 +82,12 @@ class DialogueRelationServiceTest {
 
         String seg = service.relationSegmentOf(1L, "npc:1", "阿岚");
 
-        assertTrue(seg.startsWith("【与阿岚的关系】"));
-        assertTrue(seg.contains("关系设定：过往：幼时相识，身份关系：青梅竹马，态度：亲近"));
-        assertTrue(seg.contains("关系阶段：熟络"));
-        assertTrue(seg.contains("好感66"));
-        assertTrue(seg.contains("信任58"));
-        assertTrue(seg.contains("近况：近日常一起饮茶"));
+        assertTrue(seg.startsWith("【Bond: 阿岚】"));
+        assertTrue(seg.contains("Relation so far: past: 幼时相识; existing tie: 青梅竹马; attitude: 亲近"));
+        assertTrue(seg.contains("stage: 熟络"));
+        assertTrue(seg.contains("affinity 66"));
+        assertTrue(seg.contains("trust 58"));
+        assertTrue(seg.contains("lately: 近日常一起饮茶"));
     }
 
     @Test
@@ -104,7 +104,7 @@ class DialogueRelationServiceTest {
         r.setStage("陌生");
         when(relationRepository.findByProjectIdAndCharacterRef(1L, "npc:1")).thenReturn(Optional.of(r));
         String seg = service.relationSegmentOf(1L, "npc:1", "  ");
-        assertTrue(seg.startsWith("【与你的关系】"));
+        assertTrue(seg.startsWith("【Bond: you】"));
     }
 
     // ==================== 关于{玩家}段（persona 六维） ====================
@@ -118,13 +118,13 @@ class DialogueRelationServiceTest {
 
         String seg = service.playerPersonaSegmentOf(1L, "阿岚");
 
-        assertTrue(seg.startsWith("【关于阿岚】"));
-        assertTrue(seg.contains("身份：旅行编辑"));
-        assertTrue(seg.contains("背景：走遍九州"));
-        assertTrue(seg.contains("性格：温和"));
-        assertTrue(seg.contains("说话风格：慢条斯理"));
-        assertTrue(seg.contains("目标：收集民间故事"));
-        assertTrue(seg.contains("能力：善写"));
+        assertTrue(seg.startsWith("【About: 阿岚】"));
+        assertTrue(seg.contains("identity: 旅行编辑"));
+        assertTrue(seg.contains("background: 走遍九州"));
+        assertTrue(seg.contains("personality: 温和"));
+        assertTrue(seg.contains("voice: 慢条斯理"));
+        assertTrue(seg.contains("goals: 收集民间故事"));
+        assertTrue(seg.contains("ability: 善写"));
     }
 
     @Test
@@ -143,7 +143,7 @@ class DialogueRelationServiceTest {
         p.setPersonaJson("{\"identity\":\"编辑\"}");
         when(profileRepository.findByUserId(1L)).thenReturn(Optional.of(p));
         String seg = service.playerPersonaSegmentOf(1L, null);
-        assertTrue(seg.startsWith("【关于你】"));
-        assertTrue(seg.contains("身份：编辑"));
+        assertTrue(seg.startsWith("【About: you】"));
+        assertTrue(seg.contains("identity: 编辑"));
     }
 }

@@ -41,7 +41,7 @@ export const useModeStore = defineStore('operatingMode', {
     views: {},
     /** 项目 ID → 视图拉取时刻（毫秒；用于判断是否需要刷新，避免守卫里连点重复请求） */
     fetchedAt: {},
-    /** 三模式能力矩阵（全局一份，与项目无关） */
+    /** 模式能力矩阵（全局一份，与项目无关） */
     matrix: null,
     /** 矩阵拉取时刻 */
     matrixAt: 0,
@@ -62,9 +62,9 @@ export const useModeStore = defineStore('operatingMode', {
     /**
      * 某项目当前模式 key（未加载时按世界模式渲染：模式是热路径，界面不能因为没拉到就空着）。
      *
-     * @returns {string} world / chat / companion
+     * @returns {string} world / chat
      */
-    modeOf: (state) => (projectId) => (projectId == null ? 'world' : (state.views[projectId]?.mode || 'world')),
+    modeOf: (state) => (projectId) => (projectId == null ? 'world' : state.views[projectId]?.mode || 'world'),
 
     /**
      * 某项目是否处于「开关被手动改过」状态（界面角标）。
@@ -184,7 +184,7 @@ export const useModeStore = defineStore('operatingMode', {
     /**
      * 哪一模式能让这项能力直接可用（用于把「需要切换」翻成可执行的一步）。
      *
-     * <p>顺序即矩阵里的模式顺序（世界 → 聊天 → 陪伴），因此同一能力在多个模式可用时优先返回
+     * <p>顺序即矩阵里的模式顺序（世界 → 聊天），因此同一能力在多个模式可用时优先返回
      * 世界模式——切换的代价最小。返回 `null` 表示「没有任何模式可用」或「矩阵还没拉到」，
      * 调用方据此不要引导切换。</p>
      *
@@ -203,7 +203,7 @@ export const useModeStore = defineStore('operatingMode', {
     /**
      * 记住某界面最后停留的位置（由路由 afterEach 调用）。
      *
-     * @param {string} interfaceKey 界面 key（fusheng / dialogue / companion）
+     * @param {string} interfaceKey 界面 key（fusheng / dialogue）
      * @param {string} fullPath 完整路径（含 query 之外的 path）
      */
     rememberPath(interfaceKey, fullPath) {

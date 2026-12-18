@@ -18,7 +18,9 @@
 
 package com.holzyn.actor.domain.worldgen.service;
 
+import com.holzyn.actor.domain.worldgen.model.WorldGenDimensions;
 import com.holzyn.actor.shared.error.BizException;
+import com.holzyn.actor.shared.view.WorldMode;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
@@ -41,6 +43,9 @@ import java.util.Map;
  * <li>输出 {@code data/worldgen/&lt;project&gt;/&lt;task&gt;/meta/world_foundation.md}（对齐 bishu build 落盘惯例）；</li>
  * <li>缺某维度文件 → 警告并跳过（不阻断已生成维度渲染）。</li>
  * </ul>
+ * <p>渲染 Schema 按维度档分叉：日常版第三维是「人际与营生」而不是「社会权力」，
+ * 核心法则/历史文化/存在基础的小节也随之换成生活向字段——同一个文件里不能出现
+ * "力量体系"这种日常世界根本没有的标题。</p>
  * <p>说明：维度 Schema（字段键/中文标签/表格列）为事实性结构，自写实现，不复制参考项目代码文案。</p>
  */
 @Slf4j
@@ -49,10 +54,6 @@ public class WorldGenRenderer {
 
     /** 静态 JSON 解析器（Jackson 3 / tools.jackson） */
     private static final ObjectMapper MAPPER = new ObjectMapper();
-
-    /** 维度渲染顺序（链式生成顺序） */
-    private static final List<String> DIMENSION_ORDER = List.of(
-            "core_laws", "space_time", "society", "history_culture", "existence", "information");
 
     /** 维度渲染 Schema：维度键 → 中文标题 + 字段（类型/标签/表头/列） */
     private record RenderField(String key, String label, String type, List<String> headers, List<String> cols) {
@@ -63,6 +64,9 @@ public class WorldGenRenderer {
 
     /** 渲染 Schema（字段键对齐方案 §2.4 维度字段；自写中文标签与表格结构） */
     private static final Map<String, RenderDimension> RENDER_SCHEMA = buildRenderSchema();
+
+    /** 日常版渲染 Schema（只列与正常版不同的维度；时空地理/信息传播两维共用） */
+    private static final Map<String, RenderDimension> DAILY_RENDER_SCHEMA = buildDailyRenderSchema();
 
     private static Map<String, RenderDimension> buildRenderSchema() {
         Map<String, RenderDimension> map = new LinkedHashMap<>();
@@ -110,6 +114,58 @@ public class WorldGenRenderer {
         return map;
     }
 
+    private static Map<String, RenderDimension> buildDailyRenderSchema() {
+        Map<String, RenderDimension> map = new LinkedHashMap<>();
+        map.put("core_laws", new RenderDimension("一、核心法则", List.of(
+                new RenderField("common_sense", "生活常识", "prose", null, null),
+                new RenderField("rules", "这地方认的规矩", "table",
+                        List.of("名称", "内容", "缘由"), List.of("name", "statement", "reason")),
+                new RenderField("taboos", "禁忌", "list", null, null),
+                new RenderField("rhythm", "一天的节奏", "prose", null, null))));
+        map.put("daily_life", new RenderDimension("三、人际与营生", List.of(
+                new RenderField("household", "家庭结构", "prose", null, null),
+                new RenderField("neighbors", "街坊构成", "prose", null, null),
+                new RenderField("trades", "营生", "prose", null, null),
+                new RenderField("crafts", "手艺", "table",
+                        List.of("名称", "谁在做", "在哪", "什么时候"), List.of("name", "who", "where", "when")),
+                new RenderField("daily_route", "日常动线", "prose", null, null),
+                new RenderField("manners", "待人接物的规矩", "prose", null, null))));
+        map.put("history_culture", new RenderDimension("四、历史文化", List.of(
+                new RenderField("major_events", "重大事件", "table",
+                        List.of("事件", "时代", "持久影响"), List.of("event", "era", "lasting_impact")),
+                new RenderField("customs", "风俗习惯", "prose", null, null),
+                new RenderField("festivals", "节庆", "table",
+                        List.of("名称", "时间", "怎么过"), List.of("name", "when", "what")),
+                new RenderField("food_and_talk", "口味与说话", "prose", null, null),
+                new RenderField("economy", "营生与物价", "prose", null, null))));
+        map.put("existence", new RenderDimension("五、存在基础", List.of(
+                new RenderField("calendar", "历法", "prose", null, null),
+                new RenderField("lifespan", "寿命与衰老", "prose", null, null),
+                new RenderField("death", "死亡", "prose", null, null),
+                new RenderField("disease_and_birth", "疾病与生育", "prose", null, null),
+                new RenderField("daily_supplies", "日常物资", "prose", null, null))));
+        return map;
+    }
+
+    /**
+     * 取某模式下的维度渲染 Schema。
+     *
+     * @param mode   世界模式（可空按正常）
+     *
+     * @param dimKey 维度键
+     *
+     * @return 渲染 Schema；未知维度返回 null（上层退化为纯文本渲染）
+     */
+    private static RenderDimension schemaFor(WorldMode mode, String dimKey) {
+        if (mode == WorldMode.DAILY) {
+            RenderDimension daily = DAILY_RENDER_SCHEMA.get(dimKey);
+            if (daily != null) {
+                return daily;
+            }
+        }
+        return RENDER_SCHEMA.get(dimKey);
+    }
+
     private final LocalArchiveService archiveService;
 
     public WorldGenRenderer(LocalArchiveService archiveService) {
@@ -117,7 +173,7 @@ public class WorldGenRenderer {
     }
 
     /**
-     * 渲染整个世界观：读 6 个 world/*.json → 拼接 Markdown → 写 meta/world_foundation.md。
+     * 渲染整个世界观（按正常版维度档）：读 6 个 world/*.json → 拼接 Markdown → 写 meta/world_foundation.md。
      *
      * @param workspace 任务工作区
      *
@@ -126,9 +182,24 @@ public class WorldGenRenderer {
      * @return 渲染结果（sections=已渲染维度数，markdown=完整文档，outputPath=相对输出路径）
      */
     public RenderResult render(Path workspace, String title) {
+        return render(workspace, title, WorldMode.NORMAL);
+    }
+
+    /**
+     * 渲染整个世界观：读该模式下的 6 个 world/*.json → 拼接 Markdown → 写 meta/world_foundation.md。
+     *
+     * @param workspace 任务工作区
+     *
+     * @param title 一级标题（默认「世界观基础」）
+     *
+     * @param mode 世界模式（决定读哪些维度文件、用哪套小节标题）
+     *
+     * @return 渲染结果（sections=已渲染维度数，markdown=完整文档，outputPath=相对输出路径）
+     */
+    public RenderResult render(Path workspace, String title, WorldMode mode) {
         List<String> sections = new ArrayList<>();
         int rendered = 0;
-        for (String dimKey : DIMENSION_ORDER) {
+        for (String dimKey : WorldGenDimensions.orderOf(mode)) {
             String relative = "world/" + dimKey + ".json";
             Path f = archiveService.safeResolve(workspace, relative);
             if (!Files.isRegularFile(f)) {
@@ -137,7 +208,7 @@ public class WorldGenRenderer {
             }
             try {
                 JsonNode data = MAPPER.readTree(Files.readString(f, StandardCharsets.UTF_8));
-                sections.add(renderDimension(data, dimKey));
+                sections.add(renderDimension(data, dimKey, mode));
                 rendered++;
             } catch (Exception e) {
                 log.warn("[worldgen-render] 维度渲染失败，跳过：{}：{}", relative, e.getMessage());
@@ -149,8 +220,20 @@ public class WorldGenRenderer {
         String markdown = "# " + (title == null || title.isBlank() ? "世界观基础" : title)
                 + "\n\n" + String.join("\n\n---\n\n", sections) + "\n";
         archiveService.writeText(workspace, "meta/world_foundation.md", markdown);
-        log.info("[worldgen-render] 已生成 world_foundation.md：{} 个维度，{} 字符", rendered, markdown.length());
+        log.info("[worldgen-render] 已生成 world_foundation.md：{} 个维度（{}），{} 字符",
+                rendered, mode.code(), markdown.length());
         return new RenderResult(rendered, markdown, "meta/world_foundation.md");
+    }
+
+    /**
+     * 渲染单个维度为 Markdown section（正常版维度档）。
+     *
+     * @param data 维度 JSON（{@code {"&lt;dim&gt;": {...}}} 包裹形态，与校验器输出一致）
+     *
+     * @param dimKey 维度键
+     */
+    public String renderDimension(JsonNode data, String dimKey) {
+        return renderDimension(data, dimKey, WorldMode.NORMAL);
     }
 
     /**
@@ -159,13 +242,15 @@ public class WorldGenRenderer {
      * @param data 维度 JSON（{@code {"&lt;dim&gt;": {...}}} 包裹形态，与校验器输出一致）
      *
      * @param dimKey 维度键
+     *
+     * @param mode 世界模式（决定小节标题与字段集）
      */
-    public String renderDimension(JsonNode data, String dimKey) {
+    public String renderDimension(JsonNode data, String dimKey, WorldMode mode) {
         JsonNode inner = data;
         if (data != null && data.isObject() && data.has(dimKey) && data.get(dimKey).isObject()) {
             inner = data.get(dimKey);
         }
-        RenderDimension schema = RENDER_SCHEMA.get(dimKey);
+        RenderDimension schema = schemaFor(mode, dimKey);
         if (schema == null) {
             // 退化：未知维度用简单标题
             return "## " + dimKey.replace("_", " ") + "\n\n"

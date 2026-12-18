@@ -18,11 +18,11 @@
 
 // 世界初始化 API：初始化状态（唯一判定）、单步执行（SSE）、跳过可选步、世界名与简介建议/落库。
 // 事件约定与 workflow.js 一致：log={level,message,time}、stage={name,index,total}、result=本步结果、error={message}
-// R6-A3：普通请求换成生成客户端；单步 SSE 走 streamFetch。
+// 普通请求换成生成客户端；单步 SSE 走 streamFetch。
 import { configuration, unwrap } from './client'
-import { AI_TIMEOUT } from './http'
 import { WorldInitApi } from './generated/api/world-init-api'
 import { streamFetch, SSE_EVENTS } from '@/shared/sse/sseClient'
+import { runUnaryTask } from './unaryTasks'
 
 const worldInitApi = new WorldInitApi(configuration)
 
@@ -102,8 +102,7 @@ export const skipInitStep = (projectId, stepCode) => unwrap(worldInitApi.worldin
  *
  * @return Promise<{name, summary}>
  */
-export const suggestWorldMeta = (projectId) =>
-  unwrap(worldInitApi.worldinitMetaSuggest(projectId, { timeout: AI_TIMEOUT }))
+export const suggestWorldMeta = (projectId) => runUnaryTask(`/api/v1/worlds/${projectId}/meta-suggest/runs`)
 
 /**
  * 依据「尚未落库的世界观草稿」生成世界名与世界简介（AI，不读库不写库）。
@@ -114,13 +113,12 @@ export const suggestWorldMeta = (projectId) =>
  *
  * <p>含 AI 调用，超时走 AI_TIMEOUT（300s）。</p>
  *
- * @param draft {name?, genre?, tone?, era?, geography?, factions?, magicSystem?, culture?, history?, freeText?}
+ * @param draft {name?, genre?, worldMode?, era?, geography?, factions?, magicSystem?, culture?, history?, freeText?}
  *              其中 name 留空表示「从设定里重新起名」，不要传拼接名（会变成 AI 回声）
  *
  * @return Promise<{name, summary}>
  */
-export const suggestWorldMetaFromDraft = (draft) =>
-  unwrap(worldInitApi.worldinitMetaSuggestFromDraft(draft, { timeout: AI_TIMEOUT }))
+export const suggestWorldMetaFromDraft = (draft) => runUnaryTask('/api/v1/worlds/meta-suggest/runs', draft)
 
 /**
  * 保存世界名与世界简介（同时写世界库项目、世界观名称与目录库画廊快照）。
@@ -134,12 +132,13 @@ export const suggestWorldMetaFromDraft = (draft) =>
 export const saveWorldMeta = (projectId, data) => unwrap(worldInitApi.worldinitSaveMeta(projectId, data))
 
 /**
- * 世界类别（固定八类）与世界程度（四档）的可选项。
+ * 世界类别（固定八类）与世界模式（日常/正常两档）的可选项。
  *
  * <p>取后端枚举而不是前端硬编码：类别在保存时会被 {@code WorldCategory.require()} 严格校验，
- * 前端另存一份清单迟早会与后端漂移（用户选了一个必然被 400 拒掉的值）。</p>
+ * 模式还会决定创意发散走哪套工作流、初始化有哪些步骤、页面是哪一套。前端另存一份清单
+ * 迟早会与后端漂移（用户选了一个必然被 400 拒掉的值）。</p>
  *
- * @return Promise<{categories:[{code,label}], tones:[{code,label,summary,boundary}]}>
+ * @return Promise<{categories:[{code,label}], modes:[{code,label,summary,boundary,workflowCode}]}>
  */
 export const fetchWorldOptions = () => unwrap(worldInitApi.worldinitWorldOptions())
 

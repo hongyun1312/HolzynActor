@@ -18,6 +18,8 @@
 
 // 共享 HTTP 客户端：axios 实例 + 统一响应解包（R 格式 { code, message, data }）
 import axios from 'axios'
+import { t } from '@/i18n'
+import { withLanguageHeader } from './language'
 
 /**
  * AI 生成类请求的超时（300s）。
@@ -31,12 +33,14 @@ import axios from 'axios'
 export const AI_TIMEOUT = 300000
 
 const http = axios.create({ baseURL: '/', timeout: 10000 })
+// 后端文案（工作流名 / 初始化日志 / 状态标签）按请求语言渲染，见 language.js。
+http.interceptors.request.use(withLanguageHeader)
 http.interceptors.response.use(
   (resp) => {
     const body = resp.data
     if (body && typeof body === 'object' && 'code' in body) {
       if (body.code === 200) return body.data
-      return Promise.reject(new Error(body.message || '请求失败'))
+      return Promise.reject(new Error(body.message || t('shared.api.requestFailed')))
     }
     return body
   },

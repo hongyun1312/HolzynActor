@@ -88,7 +88,7 @@ public class WorldArchiveService {
     /** 包内世界库条目名（与清单 {@code dbFile} 默认值同源） */
     public static final String DB_ENTRY = WorldManifest.DEFAULT_DB_FILE;
 
-    /** 存放密钥密文的表/列（导出前必须清空；AC5 的判据）。R5 起是 {@code sys.model_provider} */
+    /** 存放密钥密文的表/列（导出前必须清空；AC5 的判据）。 起是 {@code sys.model_provider} */
     private static final String SECRET_TABLE = "sys.model_provider";
 
     private static final String SECRET_COLUMN = "api_key_cipher";
@@ -109,6 +109,7 @@ public class WorldArchiveService {
     private final WorldRegistryService registry;
     private final WorldIndexDao indexDao;
     private final WorldManifestService manifests;
+    private final WorldSummaryReader summaryReader;
 
     /**
      * 数据库账号（打开世界库副本时用）。
@@ -134,6 +135,8 @@ public class WorldArchiveService {
      *
      * @param manifests 清单读写
      *
+     * @param summaryReader 世界摘要读取（导入后补「已运行天数 + 世界历名」快照）
+     *
      * @param username  数据库账号（{@code spring.datasource.username}，默认 {@code sa}）
      *
      * @param password  数据库密码（默认空）
@@ -142,12 +145,14 @@ public class WorldArchiveService {
                               WorldRegistryService registry,
                               WorldIndexDao indexDao,
                               WorldManifestService manifests,
+                              WorldSummaryReader summaryReader,
                               @org.springframework.beans.factory.annotation.Value("${spring.datasource.username:sa}") String username,
                               @org.springframework.beans.factory.annotation.Value("${spring.datasource.password:}") String password) {
         this.paths = paths;
         this.registry = registry;
         this.indexDao = indexDao;
         this.manifests = manifests;
+        this.summaryReader = summaryReader;
         this.username = username;
         this.password = password;
     }
@@ -163,6 +168,24 @@ public class WorldArchiveService {
      */
     private Connection openDb(Path dbFile) throws SQLException {
         return DriverManager.getConnection(WorldPaths.dbUrl(dbFile), username, password);
+    }
+
+    /**
+     * 读取已落位世界库的摘要（导入回写索引用；读不到就返回空快照，不影响导入成功）。
+     *
+     * @param dbFile    世界库文件
+     * @param projectId 该世界的本机项目 ID（归属已在上一步改写成它）
+     *
+     * @return 摘要快照（字段可空）
+     */
+    private WorldSummaryReader.Snapshot readSnapshot(Path dbFile, long projectId) {
+        try (Connection c = openDb(dbFile)) {
+            return summaryReader.read(c, projectId);
+        } catch (SQLException e) {
+            log.warn("[world-archive] 读取导入世界的运行天数失败 projectId={}（保留旧快照）：{}",
+                    projectId, e.toString());
+            return new WorldSummaryReader.Snapshot(null, null, null, null);
+        }
     }
 
     /**
@@ -359,8 +382,12 @@ public class WorldArchiveService {
             // 7) 回写索引摘要（列表卡片不打开世界库也要能显示时间/角色数/体积）
             String manifestJson = WorldManifestService.toJson(landed);
             indexDao.updateMeta(worldId, imported.name(), imported.summary(), imported.coverUrl(), now);
+            // 运行天数与世界历名随包延续：世界库里的 origin_game_second 一起进了包，
+            // 这里顺手读一次，导入后不必先打开世界才看见「第 N 天」
+            WorldSummaryReader.Snapshot snapshot = readSnapshot(targetDb, worldId);
             indexDao.markClosed(worldId, new WorldIndexDao.ClosedSummary(now, imported.gameSecond(),
-                    imported.characterCount(), dirSize(target), manifestJson, landed.schemaVersion()));
+                    imported.characterCount(), dirSize(target), manifestJson, landed.schemaVersion(),
+                    snapshot.elapsedGameSecond(), snapshot.calendarName()));
 
             long elapsed = System.currentTimeMillis() - start;
             log.info("[world-archive] 导入完成 id={} uid={} 条目={} 改写行={} uid冲突={} 耗时={}ms",
@@ -395,7 +422,7 @@ public class WorldArchiveService {
     }
 
     /**
-     * 拒绝"不是世界包"的归档（例如陪伴角色档案）。
+     * 拒绝"不是世界包"的归档（例如其他插件内容包）。
      *
      * <p>只在清单明确不含 world 块时拒绝；清单缺失或损坏时交给后面的 manifest 校验去报准确错误
      * ——那条路径能说清"缺 manifest.json"，而这里不该抢它的错误信息。</p>
@@ -565,7 +592,7 @@ public class WorldArchiveService {
      * 把世界库里所有 {@code project_id} 改成本机新 id，并清空镜像 {@code actor_project} 行。
      *
      * <p>逐列探测而不是写死 88 张表：包可能来自更老的 schema（表少几张、或某表当时还没有
-     * {@code project_id}），写死清单会在"表不存在"上失败。探测口径与 M3 迁移器一致——
+ * {@code project_id}），写死清单会在"表不存在"上失败。探测口径与 迁移器一致——
      * 以世界库自己的 {@code information_schema} 为准。</p>
      *
      * <p>镜像 {@code actor_project} 直接清空：它是"目录库自己那一行"的副本，下次挂载时
@@ -605,7 +632,7 @@ public class WorldArchiveService {
      *
      * <p>不写死 10 个 schema：目录库/世界库的 schema 集合会随批次演进，而"导入后还留着旧
      * project_id"是那种只在用户点开存档时才暴露的错误。按 {@code information_schema} 实际有什么
-     * 就改什么，才能同时覆盖 R5 的 10 schema 和更早的 {@code PUBLIC} 单库包。</p>
+ * 就改什么，才能同时覆盖 的 10 schema 和更早的 {@code PUBLIC} 单库包。</p>
      */
     private static List<String> tablesWithProjectId(Connection c) throws SQLException {
         List<String> out = new ArrayList<>();

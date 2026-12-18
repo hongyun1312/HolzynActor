@@ -4,13 +4,13 @@ import com.holzyn.actor.support.sse.SseLifecycle;
 import com.holzyn.actor.domain.sandbox.vo.SandboxOverviewVO;
 import com.holzyn.actor.domain.sandbox.vo.SandboxSceneVO;
 import com.holzyn.actor.domain.sandbox.vo.SandboxStateVO;
-import com.holzyn.actor.shared.dto.ClockView;
-import com.holzyn.actor.shared.dto.WorldEventView;
+import com.holzyn.actor.shared.dto.world.ClockView;
+import com.holzyn.actor.shared.dto.world.WorldEventView;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
-import com.holzyn.actor.shared.port.ConversationLivePort;
-import com.holzyn.actor.shared.port.DialoguePort;
-import com.holzyn.actor.shared.port.WorldEventPublishPort;
-import com.holzyn.actor.shared.port.WorldRuntimePort;
+import com.holzyn.actor.shared.port.dialogue.ConversationLivePort;
+import com.holzyn.actor.shared.port.dialogue.DialoguePort;
+import com.holzyn.actor.shared.port.world.WorldEventPublishPort;
+import com.holzyn.actor.shared.port.world.WorldRuntimePort;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
@@ -26,6 +26,8 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import com.holzyn.actor.domain.sandbox.service.WorldSandboxStateService;
 
@@ -45,10 +47,14 @@ class WorldSandboxSseHubTest {
     private DialoguePort dialoguePort;
     private CharacterQueryPort characterQueryPort;
     private WorldRuntimePort worldRuntimePort;
+    private com.holzyn.actor.shared.port.decision.DecisionActivationPort decisionActivationPort;
     private WorldSandboxSseHub hub;
 
     /** 记录发送事件（emitter, name, data） */
     private final List<Map<String, Object>> sent = new ArrayList<>();
+
+    /** 每条订阅对应的终止回调（模拟标签页被杀/心跳失败时容器触发）。 */
+    private final List<Runnable> terminations = new ArrayList<>();
 
     @BeforeEach
     @SuppressWarnings("unchecked")
@@ -62,13 +68,18 @@ class WorldSandboxSseHubTest {
         dialoguePort = Mockito.mock(DialoguePort.class);
         characterQueryPort = Mockito.mock(CharacterQueryPort.class);
         worldRuntimePort = Mockito.mock(WorldRuntimePort.class);
+        decisionActivationPort = Mockito.mock(com.holzyn.actor.shared.port.decision.DecisionActivationPort.class);
         hub = new WorldSandboxSseHub(sseLifecycle, worldEventPublishPort, conversationLivePort,
                 dialoguePort, characterQueryPort);
         // 字段注入的两个依赖（sandboxStateService / worldRuntimePort）经反射设置（避免构造循环）
         setField(hub, "sandboxStateService", sandboxStateService);
         setField(hub, "worldRuntimePort", worldRuntimePort);
+        setField(hub, "decisionActivationPort", decisionActivationPort);
 
-        when(sseLifecycle.create(anyLong(), anyLong(), any())).thenAnswer(inv -> new SseEmitter());
+        when(sseLifecycle.create(anyLong(), anyLong(), any())).thenAnswer(inv -> {
+            terminations.add(inv.getArgument(2));
+            return new SseEmitter();
+        });
         when(sseLifecycle.send(any(), anyString(), any())).thenAnswer(inv -> {
             sent.add(Map.of("emitter", inv.getArgument(0), "name", inv.getArgument(1), "data", inv.getArgument(2)));
             return true;
@@ -92,7 +103,7 @@ class WorldSandboxSseHubTest {
         overview.setStateCount(1);
         when(sandboxStateService.overview(1L)).thenReturn(overview);
 
-        // 时钟端口：init 快照里的 clock 段来自 clockView（B6 之前的 requireClock + toVO 已并入契约）
+        // 时钟端口：init 快照里的 clock 段来自 clockView（之前的 requireClock + toVO 已并入契约）
         when(worldRuntimePort.clockView(anyLong())).thenReturn(new ClockView(
                 24, 0, 1, 28800L, 28800L, 1L, 8L,
                 "青岩历 第1天 08:00", 0, 480, null, null, null,
@@ -134,6 +145,31 @@ class WorldSandboxSseHubTest {
         assertEquals(3, hub.size(), "全局活跃订阅数=3");
         assertEquals(2, hub.size(1L), "项目 1 活跃订阅=2");
         assertEquals(1, hub.size(2L), "项目 2 活跃订阅=1");
+    }
+
+    @Test
+    void lastSubscriberGone_releasesSandboxPageActivation() {
+        hub.subscribe(1L);
+        hub.subscribe(1L);
+
+        terminations.get(0).run();
+        verify(decisionActivationPort, never()).markPageClosed(anyLong(), anyString());
+        assertEquals(1, hub.size(1L), "另一条连接仍在，世界应继续运行");
+
+        terminations.get(1).run();
+        verify(decisionActivationPort).markPageClosed(1L, "sandbox");
+        assertEquals(0, hub.size(1L));
+    }
+
+    @Test
+    void lastSubscriberGone_isPerProject() {
+        hub.subscribe(1L);
+        hub.subscribe(2L);
+
+        terminations.get(0).run();
+
+        verify(decisionActivationPort).markPageClosed(1L, "sandbox");
+        verify(decisionActivationPort, never()).markPageClosed(2L, "sandbox");
     }
 
     // ==================== 广播按项目隔离 + 载荷组装 ====================

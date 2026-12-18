@@ -18,14 +18,14 @@
 
 package com.holzyn.actor.ai.spring;
 
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiChatResult;
-import com.holzyn.actor.shared.dto.AiUsage;
-import com.holzyn.actor.shared.dto.AiProviderConfig;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
+import com.holzyn.actor.shared.dto.ai.AiUsage;
+import com.holzyn.actor.shared.dto.ai.AiProviderConfig;
 import com.holzyn.actor.ai.langchain4j.DynamicEmbeddingModelFactory;
-import com.holzyn.actor.shared.port.AiProviderPort;
+import com.holzyn.actor.shared.port.platform.AiProviderPort;
 import com.holzyn.actor.shared.port.UsageMeter;
-import com.holzyn.actor.shared.dto.AiUsageRecord;
+import com.holzyn.actor.shared.dto.ai.AiUsageRecord;
 import dev.langchain4j.data.embedding.Embedding;
 import dev.langchain4j.model.embedding.EmbeddingModel;
 import dev.langchain4j.model.output.Response;

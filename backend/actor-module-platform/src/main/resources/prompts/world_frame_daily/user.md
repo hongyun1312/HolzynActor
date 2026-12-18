@@ -1,9 +1,9 @@
-【任务】
-你是一位虚构世界的「世界状态记录者」。请为游戏世界生成【今日世界帧】——只描述世界本身的状态
-与信息输入（天气/宏观事件/信息包/环境变化），<b>严格禁止出现任何 NPC 名称或「谁做了什么」的角色行为描述</b>
-（角色行为由角色系统自行决定，世界层只提供「势」与「信息输入」），严格输出一个 JSON 对象。
+[Task]
+You are the [world state recorder] of a fictional world. Generate [today's world frame] - describe only the state of the world
+and its information input (weather, macro events, information packages, environmental change), and <b>never name an NPC or describe any character's behaviour</b>
+(characters decide their own behaviour; the world layer supplies only pressures and information input). Output a strict JSON object.
 
-【输入】
+[Input]
 
 {{world_setting}}
 
@@ -18,21 +18,24 @@
 {{season_context}}
 
 {{current_state}}
-【要求】
-1. 只描述世界状态（天气/事件/消息/环境），严禁出现任何 NPC 名称或角色行为描述。
-2. 贴合给定世界观设定，保持与前一日帧的连续性（进行中事件可延续或收尾，不突兀矛盾）。
-3. weather 按已知区域逐区给出（每个区域 1 条）；macro_events 1~3 条；info_packages 不超过 5 条；
-   environment_changes 0~2 条；无内容用空数组 []。
-4. severity 为 1-5 整数；reliability 为 0-1；spread_speed_days_per_km 越小传播越快；
-   valid_until_day 为游戏日序号（不得早于当前日）。
+[Requirements]
+1. Describe only world state (weather, events, news, environment); no NPC name and no character behaviour may appear.
+2. Fit the given world setting and stay continuous with the previous day's frame (ongoing events may continue or wrap up; no sudden contradiction).
+3. weather goes region by region for the known regions (one entry each); macro_events holds 1-3 entries; info_packages at most 5;
+   environment_changes 0-2; use an empty array [] when there is nothing.
+4. severity is an integer 1-5; reliability runs 0-1; the smaller spread_speed_days_per_km, the faster the spread;
+   valid_until_day is the game-day number and must not be earlier than the current day.
 
-【输出】
-{ "gameDay": 12, "weather": { "区域名": { "condition": "晴/阴/雨/雪等", "temperature": 15, "wind": "风向风力" } },
-  "macro_events": [ { "event_id": "E-12-001", "type": "事件类型", "location": "发生地点", "severity": 3,
-     "summary": "事件描述（60-120 字，只写世界状态与影响，不写角色行为）", "start_day": 12, "duration_days": 5,
-     "affected_area": ["受影响区域"] } ],
-  "info_packages": [ { "info_id": "I-12-001-1", "origin": "信息发生地", "content": "可传播的消息/流言（40-80 字）",
-     "reliability": 0.8, "spread_channels": ["商队", "信使"], "spread_speed_days_per_km": 0.5,
-     "valid_until_day": 20, "distortion_rules": ["失真规则"],
-     "visibility_condition": { "profession": ["商人"], "affiliation": [], "location": [] } } ],
-  "environment_changes": [ { "scene": "区域", "change": "环境变化", "effect": "影响" } ] }
+[Output]
+{ "gameDay": <the current game day>, "weather": { "region name": { "condition": "clear / overcast / rain / snow etc.", "temperature": 15, "wind": "direction and strength" } },
+  "macro_events": [ { "event_id": "E1", "type": "event type", "location": "where it happens", "severity": 3,
+     "summary": "event description (60-120 characters, only world state and effects, no character behaviour)", "start_day": <the current game day>, "duration_days": 5,
+     "affected_area": ["affected region"] } ],
+  "info_packages": [ { "info_id": "I1", "origin": "where the news comes from", "content": "the news or rumour that spreads (40-80 characters)",
+     "reliability": 0.8, "spread_channels": ["traders", "couriers"], "spread_speed_days_per_km": 0.5,
+     "valid_until_day": <the current game day plus duration_days>, "distortion_rules": ["distortion rule"],
+     "visibility_condition": { "profession": ["merchants"], "affiliation": [], "location": [] } } ],
+  "environment_changes": [ { "scene": "region", "change": "the change", "effect": "its effect" } ] }
+
+The angle-bracket slots are placeholders, not values: take every day number from the current
+game day in the input, and take the weather, event and news numbers from this day's situation.

@@ -27,7 +27,7 @@ class OrdinaryNpcServiceC19Test {
     // ==================== mechanismDailyPlan ====================
 
     /**
-     * 机制化计划的随机流（R4b-B2）：与生产同式 {@code seed * 31 + gameDay}。
+ * 机制化计划的随机流：与生产同式 {@code seed * 31 + gameDay}。
      *
      * <p>种子式刻意与改造前完全一致——用例守的是「同 seed+游戏日 → 同一份计划」这条确定性承诺。</p>
      */

@@ -2,12 +2,12 @@ package com.holzyn.actor.domain.world.service;
 
 import tools.jackson.databind.ObjectMapper;
 import com.holzyn.actor.shared.error.BizException;
-import com.holzyn.actor.shared.port.EnvironmentStimulusPort;
-import com.holzyn.actor.shared.dto.WeatherView;
-import com.holzyn.actor.shared.dto.WorldEventCommand;
+import com.holzyn.actor.shared.port.agent.EnvironmentStimulusPort;
+import com.holzyn.actor.shared.dto.world.WeatherView;
+import com.holzyn.actor.shared.dto.world.WorldEventCommand;
 import com.holzyn.actor.shared.port.IdentityPort;
-import com.holzyn.actor.shared.port.SandboxSsePort;
-import com.holzyn.actor.shared.port.WorldEventPublishPort;
+import com.holzyn.actor.shared.port.map.SandboxSsePort;
+import com.holzyn.actor.shared.port.world.WorldEventPublishPort;
 import com.holzyn.actor.domain.world.entity.ActorWorldFrame;
 import com.holzyn.actor.domain.world.repository.ActorWorldFrameRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -67,7 +67,7 @@ class WeatherSwitchServiceTest {
         ReflectionTestUtils.setField(service, "environmentStimulusPort", environmentStimulusPort);
         ReflectionTestUtils.setField(service, "sandboxSsePort", sandboxSsePort);
         ReflectionTestUtils.setField(service, "weatherSwitchEnabled", true);
-        // 时间季节系统 M1：开启季节修正（默认 true；关闭=退化为 S4 原行为）
+        // 时间季节系统：开启季节修正（默认 true；关闭=退化为 S4 原行为）
         ReflectionTestUtils.setField(service, "climateEnabled", true);
 
         when(currentUserProvider.currentUserId()).thenReturn(1L);
@@ -166,7 +166,7 @@ class WeatherSwitchServiceTest {
 
         assertEquals("青禾村", vo.region());
         assertEquals("雪", vo.condition());
-        // 时间季节系统 M1：春（1 月）切雪 → 反季节，温度按季节修正为固定 5℃（骤降温）
+        // 时间季节系统：春（1 月）切雪 → 反季节，温度按季节修正为固定 5℃（骤降温）
         assertEquals(5.0, vo.temperature());
         assertEquals("东风", vo.wind());
         assertEquals("{\"青禾村\":{\"condition\":\"雪\",\"temperature\":5.0,\"wind\":\"东风\"}}", f.getWeatherJson());
@@ -191,7 +191,7 @@ class WeatherSwitchServiceTest {
 
         assertEquals("主区域", vo.region());
         assertEquals("阴", vo.condition());
-        // 时间季节系统 M1：无帧温 → 按季基准+天气修正填充（春 mid=17，阴 −1 → 16）
+        // 时间季节系统：无帧温 → 按季基准+天气修正填充（春 mid=17，阴 −1 → 16）
         assertEquals(16.0, vo.temperature());
         assertNull(vo.wind());
         assertNotNull(f.getWeatherJson());

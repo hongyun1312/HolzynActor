@@ -70,7 +70,7 @@ public class ActorEvalRun {
     @Column(name = "judge_provider", length = 60)
     private String judgeProvider;
 
-    /** judge 模型名（如 deepseek-v4-flash） */
+    /** judge 模型名（如 judge-model） */
     @Column(name = "judge_model", length = 100)
     private String judgeModel;
 
@@ -103,11 +103,11 @@ public class ActorEvalRun {
     private LocalDateTime finishedAt;
 
     /** 插入前回调：填充时间与默认值。 */
-    /** 世界时间轴（游戏秒）：R5 起由 {@code WorldTimeListener} 统一填充，读不到时钟写 0 并告警。 */
+    /** 世界时间轴（游戏秒）： 起由 {@code WorldTimeListener} 统一填充，读不到时钟写 0 并告警。 */
     @Column(name = "game_second")
     private Long gameSecond;
 
-    /** 乐观锁版本号（R5 标准列）：JPA {@code @Version} 维护，每次更新 +1。 */
+    /** 乐观锁版本号（标准列）：JPA {@code @Version} 维护，每次更新 +1。 */
     @Version
     @Column(name = "row_version", nullable = false)
     private long rowVersion;

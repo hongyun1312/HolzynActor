@@ -17,10 +17,10 @@
  */
 
 //
-// 物品与装备（M×I 对接 · M6 物品面板）
+// 物品与装备（M×I 对接 · 物品面板）
 //
 // 全部只读；唯一带副作用的是 provision（幂等补发开局供给，运维用）。
-// 后端：domain/item/controller/ItemController。R6-A3：换成生成客户端。
+// 后端：domain/item/controller/ItemController。：换成生成客户端。
 //
 import { configuration, unwrap } from './client'
 import { ItemApi } from './generated/api/item-api'

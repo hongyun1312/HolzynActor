@@ -24,18 +24,17 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.stereotype.Component;
 
 /**
- * 世界存档存储配置（{@code holzyn.actor.world-store.*}，V1.1.2-beta.1）。
+ * Storage layout of world archives ({@code holzyn.actor.world-store.*}).
  *
- * <p>为什么单独开一段而不是复用 {@code holzyn.actor.world.*}：后者是"世界模拟/时间比/调度"
- * 的既有业务配置段（{@code WorldConfigYamlTest} 在守护），本次是**存储布局**，语义不同；
- * 混在一段会让"改时间比"与"改存档目录"共用一个命名空间，排查时无法区分归属。</p>
+ * It is a separate section from {@code holzyn.actor.world.*}: the latter configures simulation and time
+ * scaling, while this one configures where data lives. Sharing one namespace would make "change the clock
+ * rate" and "change the archive directory" indistinguishable during troubleshooting.
  *
- * <p>为什么 {@code allow-multi-mount} 固定 false：分档方案的安全性建立在"同时只有一个世界库
- * 被打开"之上——路由键丢失时回落到"当前挂载世界"是安全的，因为不存在第二个可写世界。
- * 一旦允许并行挂载，这个前提失效，必须改成线程级显式路由（63 处自建线程池全部要挂
- * TaskDecorator），本版本刻意为 false 并由启动期断言兜底。</p>
+ * {@code allow-multi-mount} is false by design: the safety of the split layout rests on exactly one world
+ * database being open, so a lost routing key falls back to the mounted world and cannot hit a second writer.
+ * Allowing parallel mounts would invalidate that premise and require explicit thread-level routing.
  *
- * <p>所属模块：domain/worldstore（世界存档存储）</p>
+ * Module: domain/worldstore (world archive storage).
  */
 @Component
 @ConfigurationProperties(prefix = "holzyn.actor.world-store")
@@ -44,52 +43,40 @@ import org.springframework.stereotype.Component;
 public class WorldStoreProperties {
 
     /**
-     * 世界根目录（空 = 派生为 {@code <data-dir>/worlds}）。
-     * <p>默认派生而非写死，是为了让存档目录跟着数据目录走：写绝对路径会让整个
-     * {@code worlds/} 与某台机器绑定，"拷文件夹即带走存档"就失效。</p>
+     * World root directory (empty means {@code <data-dir>/worlds}).
+     *
+     * Deriving the default instead of hard-coding it keeps the archive next to the data directory, so
+     * copying the folder carries the worlds along.
      */
     private String rootDir = "";
 
-    /** 目录库文件名（相对 data-dir，不带 {@code .mv.db} 后缀） */
+    /** Catalog file name, relative to the data directory and without the {@code .mv.db} suffix. */
     private String registryFile = "holzyn-registry";
 
-    /** 是否允许同时挂载多个世界（单活动世界模型下必须为 false） */
+    /** Whether several worlds may be mounted at once; must stay false for the single-active-world model. */
     private boolean allowMultiMount = false;
 
-    /** 每次 open 时从目录库重建 12 张全局只读镜像表 */
+    /** Rebuild the twelve global read-only mirror tables from the catalog on every open. */
     private boolean mirrorRefreshOnOpen = true;
 
     /**
-     * 世界库连接池上限。
+     * Upper bound of a world pool.
      *
-     * <p><b>为什么从 4 提到 12（D30）</b>：4 条连接会被一个 tick 的并行事务吃干——
-     * 实测 240× 推进时出现 {@code Could not open JPA EntityManager for transaction}，
-     * 紧接着同一个世界里出现 {@code Table "profile" not found}（连接/上下文在耗尽期间
-     * 回落到目录库），日检因此漏掉角色（王媒婆停在 ANCIENT 的直接原因），观测接口
-     * 也在同一时刻成片 5xx。H2 文件库是单写多读，读并发给足即可，不需要更多写者。</p>
+     * Raised from 4 to 12 because four connections are consumed by a single tick: at 240x tick rate the
+     * engine reported {@code Could not open JPA EntityManager for transaction} and then
+     * {@code Table "profile" not found}, i.e. a connection exhausted during the tick fell back to the catalog.
+     * H2 files allow one writer and many readers, so readers are what needs headroom.
      */
     private int poolSize = 12;
 
-    /** 关世界时执行 {@code SHUTDOWN COMPACT}（H2 默认只压缩约 200ms，不显式压缩不回收空间） */
+    /** Run {@code SHUTDOWN COMPACT} on close; H2 otherwise compacts for only about 200 ms and keeps pages. */
     private boolean compactOnClose = true;
 
     /**
-     * 旧单库自动拆分开关（已退役，仅保留读取以兼容旧配置）。
+     * Archive root directory (empty means {@code <data-dir>/archive}).
      *
-     * <p><b>R5 起不再有任何代码读取它</b>：一次性拆分器（{@code LegacyWorldSplitMigrator}）
-     * 已删除，旧单库时代的世界不再支持原地升级——世界清单的 {@code worldFormat} 闸门会拒绝
-     * 打开旧世界并提示重建。保留字段只是为了让旧 {@code application.yml} 里写过的键不会
-     * 因"未知属性"导致启动失败（{@code ignore-unknown-fields} 关闭时）。</p>
-     */
-    @Deprecated(since = "1.1.4-beta.1", forRemoval = true)
-    private boolean migrateLegacy = true;
-
-    /**
-     * 归档根目录（空 = 派生为 {@code <data-dir>/archive}）。
-     *
-     * <p>归档里放两类东西：迁移前的旧单体库整份拷贝（{@code pre-worldsplit-<ts>/}）与被归档删除的
-     * 世界目录（{@code deleted-worlds/<uid>-<ts>/}）。它必须与数据目录同一个根，
-     * 否则会出现"世界在 A 盘、备份在 B 盘"，换机时只搬走了一半。</p>
+     * It holds archived world directories and pre-migration copies of the old single-file database. It has
+     * to share the root with the data directory, otherwise a machine move would only carry half of the data.
      */
     private String archiveDir = "";
 }

@@ -30,7 +30,7 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 信封方法的遮蔽守卫（R4a-A4 实测事故的回归用例）。
+ * 信封方法的遮蔽守卫（实测事故的回归用例）。
  *
  * <p><b>事故</b>：{@code MemoryRecorded} 原来有个分量叫 {@code type}（记忆类型）。record 分量的
  * 访问器优先级高于接口 {@code default} 方法，于是 {@code event.type()} 返回的是
@@ -47,10 +47,10 @@ class DomainEventEnvelopeTest {
     private static final List<String> ENVELOPE_METHODS = List.of("type");
 
     @Test
-    @DisplayName("15 个事件 record 的分量不遮蔽信封方法（type()/projectId()/gameSecond()）")
+    @DisplayName("13 个事件 record 的分量不遮蔽信封方法（type()/projectId()/gameSecond()）")
     void noRecordComponentShadowsEnvelopeMethod() {
         Class<?>[] permitted = DomainEvent.class.getPermittedSubclasses();
-        assertEquals(15, permitted.length, "事件全集必须恰好 15 个 record（sealed permits）");
+        assertEquals(13, permitted.length, "事件全集必须恰好 13 个 record（sealed permits）");
 
         List<String> problems = new ArrayList<>();
         for (Class<?> event : permitted) {

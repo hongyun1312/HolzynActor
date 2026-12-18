@@ -19,7 +19,7 @@
 package com.holzyn.actor.domain.world.effect.model;
 
 /**
- * 效果落地失败（M3）。
+ * 效果落地失败。
  *
  * <p>携带失败 op 的下标，供调用方写 {@code EFFECT_FAILED:{index}}；
  * 异常从 {@code EffectApplier.apply} 抛出后由外层事务整批回滚。</p>

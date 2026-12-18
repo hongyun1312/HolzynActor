@@ -12,7 +12,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 文化舆论引擎单元测试（宏观社会演化系统 M4，domain/world/service，同包）。
+ * 文化舆论引擎单元测试（宏观社会演化系统，domain/world/service，同包）。
  * <p>职责：验证舆论传播模型（自然衰减/入账贡献/信息扩散聚合/事件冲击）、新议题诞生、
  * 舆论转向阈值、信仰演变（漂移+事件冲击+信仰危机）、新习俗兴起与超龄消退、谣言成风。</p>
  */

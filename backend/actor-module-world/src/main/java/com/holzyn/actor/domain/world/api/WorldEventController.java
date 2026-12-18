@@ -20,14 +20,14 @@ package com.holzyn.actor.domain.world.api;
 
 import com.holzyn.actor.domain.world.event.WorldCausalityService;
 import com.holzyn.actor.domain.world.event.WorldEventSseHub;
-import com.holzyn.actor.shared.dto.WorldEventQuery;
-import com.holzyn.actor.shared.dto.WorldEventView;
+import com.holzyn.actor.shared.dto.world.WorldEventQuery;
+import com.holzyn.actor.shared.dto.world.WorldEventView;
 import com.holzyn.actor.shared.error.BizException;
 import com.holzyn.actor.shared.error.R;
 import com.holzyn.actor.shared.port.IdentityPort;
-import com.holzyn.actor.shared.port.ProjectPort;
-import com.holzyn.actor.shared.port.WorldClockReadPort;
-import com.holzyn.actor.shared.port.WorldEventQueryPort;
+import com.holzyn.actor.shared.port.project.ProjectPort;
+import com.holzyn.actor.shared.port.world.WorldClockReadPort;
+import com.holzyn.actor.shared.port.world.WorldEventQueryPort;
 import com.holzyn.actor.shared.util.WorldEventMaps;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.MediaType;
@@ -132,7 +132,7 @@ public class WorldEventController {
     }
 
     /**
-     * 单条事件的因果树（V1.2 M6 因果抽屉）：父链 + 一层直接子事件。
+ * 单条事件的因果树（V1.2 因果抽屉）：父链 + 一层直接子事件。
      *
      * @param projectId 项目 ID
      *

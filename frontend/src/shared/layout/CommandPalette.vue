@@ -13,22 +13,22 @@
 -->
 <template>
   <!--
-    命令面板（Ctrl+K）：全局唯一的「键盘驱动入口」。
-    聚合三类命令：① 骨架系统命令（导航/主题/密度/抽屉，由 AppShell 注册）；
-    ② 各业务页在 onMounted 注册的命令；③ 批次③ 接入的全局搜索结果（角色/记忆/事件）。
-    与酒馆的关系：酒馆没有命令面板（只有分散的快捷键），这是本项目为「页面多、功能深」所做的增强。
+    Command palette (Ctrl+K), the single keyboard-driven entry point.
+    Merges three sources: shell system commands registered by AppShell, commands that feature pages
+    register on mount, and global search hits (characters, memory, events). The tavern layout has no
+    palette at all, only scattered hotkeys; this exists because the app has many deep pages.
   -->
   <teleport to="body">
     <transition name="cmdk-fade">
       <div v-if="visible" class="cmdk-mask" @click.self="close">
-        <div class="cmdk" role="dialog" aria-label="命令面板">
+        <div class="cmdk" role="dialog" :aria-label="t('shell.palette.title')">
           <div class="cmdk-inputrow">
             <el-icon :size="16"><HIcon name="Search" /></el-icon>
             <input
               ref="inputRef"
               v-model="keyword"
               class="cmdk-input"
-              placeholder="输入以搜索页面、动作与命令…"
+              :placeholder="t('shell.palette.placeholder')"
               @keydown.down.prevent="move(1)"
               @keydown.up.prevent="move(-1)"
               @keydown.enter.prevent="runActive"
@@ -37,10 +37,11 @@
             <kbd class="cmdk-kbd">Esc</kbd>
           </div>
 
-          <div v-if="searching" class="cmdk-searching">正在搜索角色 / 地点 / 事件 / 知识…</div>
+          <div v-if="searching" class="cmdk-searching">{{ t('shell.palette.searching') }}</div>
 
           <div v-if="!allItems.length" class="cmdk-empty">
-            没有匹配的命令与结果。<span class="cmdk-empty-hint">试试「世界」「角色」「密度」「主题」。</span>
+            {{ t('shell.palette.empty') }}
+            <span class="cmdk-empty-hint">{{ t('shell.palette.emptyHint') }}</span>
           </div>
 
           <div v-else class="cmdk-list">
@@ -56,19 +57,25 @@
               >
                 <el-icon class="cmdk-item-icon" :size="15"><HIcon :name="item.icon || 'ic_public_file'" /></el-icon>
                 <SpotlightPill class="cmdk-item-title" :text="item.title" :keyword="keyword" />
-                <SpotlightPill v-if="item.hint" class="cmdk-item-hint" :text="item.hint" :keyword="keyword" :max-length="72" />
+                <SpotlightPill
+                  v-if="item.hint"
+                  class="cmdk-item-hint"
+                  :text="item.hint"
+                  :keyword="keyword"
+                  :max-length="72"
+                />
                 <kbd v-if="item.hotkey" class="cmdk-kbd">{{ item.hotkey }}</kbd>
               </button>
             </template>
           </div>
 
-          <div v-if="searchError" class="cmdk-search-error">搜索服务暂不可用（仍可使用上方命令）</div>
+          <div v-if="searchError" class="cmdk-search-error">{{ t('shell.palette.searchError') }}</div>
 
           <div class="cmdk-foot">
-            <span><kbd class="cmdk-kbd">↑</kbd><kbd class="cmdk-kbd">↓</kbd> 选择</span>
-            <span><kbd class="cmdk-kbd">Enter</kbd> 执行</span>
-            <span><kbd class="cmdk-kbd">Esc</kbd> 关闭</span>
-            <span class="cmdk-foot-right">{{ flat.length }} 条命令{{ searchItems.length ? ` · ${searchItems.length} 条结果` : '' }}</span>
+            <span><kbd class="cmdk-kbd">↑</kbd><kbd class="cmdk-kbd">↓</kbd> {{ t('shell.palette.move') }}</span>
+            <span><kbd class="cmdk-kbd">Enter</kbd> {{ t('shell.palette.run') }}</span>
+            <span><kbd class="cmdk-kbd">Esc</kbd> {{ t('shell.palette.close') }}</span>
+            <span class="cmdk-foot-right">{{ countLabel }}</span>
           </div>
         </div>
       </div>
@@ -78,14 +85,14 @@
 
 <script setup>
 /**
- * 命令面板组件。
+ * Command palette.
  *
- * <p>职责：读 {@link filterCommands} 的过滤结果，做分组展示与键盘导航，并把执行委托给
- * {@link executeCommand}（统一 try/catch，单条命令失败不影响面板）。</p>
+ * Renders the grouped result of filterCommands with keyboard navigation and delegates execution to
+ * executeCommand, which isolates failures so one broken command cannot take the palette down.
  *
- * <p>键盘契约：↓/↑ 移动（循环）、Enter 执行、Esc 关闭。所有按键都 `.prevent`，
- * 避免在页面其它元素上产生副作用（尤其 Esc 的分层关闭由 AppShell 统一处理，
- * 面板打开时优先被本组件消费）。</p>
+ * Keys: down and up move with wraparound, Enter runs, Escape closes. Every key is prevented so the
+ * page underneath sees nothing; AppShell owns layered Escape handling and this component consumes it
+ * first while open.
  */
 import { computed, nextTick, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -93,6 +100,7 @@ import { useLayoutStore } from '@/shared/store/layout'
 import { fetchGlobalSearch } from '@/shared/api'
 import SpotlightPill from '@/shared/components/SpotlightPill.vue'
 import { filterCommands, executeCommand } from './commandRegistry'
+import { t } from '@/i18n'
 
 const layout = useLayoutStore()
 const router = useRouter()
@@ -103,22 +111,23 @@ const keyword = ref('')
 const activeId = ref('')
 const inputRef = ref(null)
 
-/** 过滤结果（keyword 为空时展示全部，最多 40 条） */
+/** Filtered commands; an empty keyword lists everything, capped at 40 */
 const flat = computed(() => filterCommands(keyword.value, 40))
 
 /**
- * 搜索结果（服务端兜底：覆盖前端未加载的分页数据）。
- * <p>结果与命令**合并展示**：命令在前（用户多半在找入口），搜索命中在后并单独分组。
- * 键盘上下与 Enter 在合并列表上统一工作，避免「两套焦点」。</p>
+ * Server-side search results, which cover paged data the frontend has not loaded.
+ * Results are merged into one list rather than kept apart: commands first because the user is
+ * usually hunting for an entry, then search hits in their own group. Arrow keys and Enter walk the
+ * merged list so there is never a second focus.
  */
 const searchGroups = ref([])
 const searching = ref(false)
 const searchError = ref(false)
-/** 请求令牌：丢弃过期响应（快速连打时后到的旧响应不得覆盖新结果） */
+/** Request token: stale responses are dropped so a slow reply cannot overwrite a newer result */
 let searchToken = 0
 let searchTimer = null
 
-/** 搜索结果 → 面板条目（图标按类型选，均取自已注册图标名，避免空白图标） */
+/** Search hit to palette item; icons are picked from registered names so none render blank */
 const SEARCH_ICONS = {
   character: 'User',
   location: 'Location',
@@ -127,35 +136,43 @@ const SEARCH_ICONS = {
   project: 'Document'
 }
 
-const searchItems = computed(() => searchGroups.value.flatMap(g => g.items))
+const searchItems = computed(() => searchGroups.value.flatMap((g) => g.items))
 
-/** 合并列表：命令在前、搜索在后（决定键盘移动顺序） */
+/** Merged list: commands first, search hits after, which also sets the arrow key order */
 const allItems = computed(() => [...flat.value, ...searchItems.value])
 
-/** 按 group 聚类（保持打分顺序：组内顺序即相关度顺序） */
+/** Group by the group label while preserving score order, so items stay relevance-ordered inside a group */
 const grouped = computed(() => {
   const map = new Map()
   for (const c of allItems.value) {
-    const g = c.group || '其它'
+    const g = c.group || t('shell.palette.other')
     if (!map.has(g)) map.set(g, [])
     map.get(g).push(c)
   }
   return [...map.entries()].map(([name, items]) => ({ name, items }))
 })
 
-/** 当前项目 ID（无项目上下文时不做服务端搜索——接口按项目聚合） */
+/** Footer summary: command count plus result count when a search contributed hits */
+const countLabel = computed(() => {
+  const base = t('shell.palette.count', { n: flat.value.length })
+  return searchItems.value.length ? `${base} ${t('shell.palette.results', { n: searchItems.value.length })}` : base
+})
+
+/** Current project id; without one there is nothing to search because the endpoint aggregates per project */
 const projectId = computed(() => {
   const m = route.path.match(/^\/world\/(\d+)/)
   return m ? m[1] : null
 })
 
 /**
- * 触发服务端搜索（250ms 防抖；关键词为空/过短/无项目则清空结果）。
- *
- * @param {string} q 关键词
+ * Schedule a server search, debounced by 250ms. An empty or too-short keyword, or no project
+ * context, clears the results instead of querying.
  */
 function scheduleSearch(q) {
-  if (searchTimer) { clearTimeout(searchTimer); searchTimer = null }
+  if (searchTimer) {
+    clearTimeout(searchTimer)
+    searchTimer = null
+  }
   const kw = (q || '').trim()
   if (!kw || !projectId.value) {
     searchGroups.value = []
@@ -170,14 +187,14 @@ function scheduleSearch(q) {
     try {
       const res = await fetchGlobalSearch(projectId.value, { q: kw, limit: 16 })
       if (token !== searchToken) return
-      searchGroups.value = (res?.groups || []).map(g => ({
-        name: `搜索 · ${g.label}`,
-        items: (g.items || []).map(h => ({
+      searchGroups.value = (res?.groups || []).map((g) => ({
+        name: t('shell.palette.searchGroup', { label: g.label }),
+        items: (g.items || []).map((h) => ({
           id: `search:${h.type}:${h.id}`,
-          title: h.title || '(无标题)',
+          title: h.title || t('shell.palette.untitled'),
           hint: [h.meta, h.snippet].filter(Boolean).join(' · ').slice(0, 60),
           icon: SEARCH_ICONS[h.type] || 'ic_public_file',
-          group: `搜索 · ${g.label}`,
+          group: t('shell.palette.searchGroup', { label: g.label }),
           navRoute: h.route
         }))
       }))
@@ -191,7 +208,7 @@ function scheduleSearch(q) {
   }, 250)
 }
 
-/** 打开时：清空关键词、聚焦输入、默认选中第一条 */
+/** On open: clear the keyword, focus the input and highlight the first item */
 watch(visible, async (open) => {
   if (!open) return
   keyword.value = ''
@@ -204,28 +221,28 @@ watch(visible, async (open) => {
   activeId.value = allItems.value[0]?.id || ''
 })
 
-/** 关键词变化：重置高亮到首条 + 触发服务端搜索 */
+/** Keyword change: reset the highlight to the first item and restart the server search */
 watch(keyword, (q) => {
   activeId.value = allItems.value[0]?.id || ''
   scheduleSearch(q)
 })
 
-/** 上下移动（越界循环） */
+/** Move the highlight, wrapping at both ends */
 function move(delta) {
   const list = allItems.value
   if (!list.length) return
-  const idx = list.findIndex(c => c.id === activeId.value)
+  const idx = list.findIndex((c) => c.id === activeId.value)
   const next = (idx + delta + list.length) % list.length
   activeId.value = list[next].id
 }
 
-/** 执行当前高亮项 */
+/** Run the highlighted item */
 function runActive() {
-  const cmd = allItems.value.find(c => c.id === activeId.value) || allItems.value[0]
+  const cmd = allItems.value.find((c) => c.id === activeId.value) || allItems.value[0]
   if (cmd) run(cmd)
 }
 
-/** 执行：搜索命中 → 路由跳转；命令 → 命令注册表执行（执行失败也关闭，避免面板卡住） */
+/** Run an item: search hits navigate, commands go through the registry; the palette closes either way so it cannot stall */
 function run(item) {
   close()
   if (item.navRoute) {
@@ -235,101 +252,168 @@ function run(item) {
   executeCommand(item.id)
 }
 
-function close() { layout.setCommandOpen(false) }
+function close() {
+  layout.setCommandOpen(false)
+}
 </script>
 
 <style scoped>
 .cmdk-mask {
-  position: fixed; inset: 0;
+  position: fixed;
+  inset: 0;
   background: var(--bg-scrim);
   backdrop-filter: blur(2px);
   z-index: var(--z-command, 70);
-  display: flex; justify-content: center; align-items: flex-start;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
   padding-top: 12vh;
 }
 .cmdk {
   width: min(680px, 92vw);
   max-height: 66vh;
-  display: flex; flex-direction: column;
+  display: flex;
+  flex-direction: column;
   background: var(--bg-layer-1);
   border: 1px solid var(--border-l2);
-  border-radius: var(--radius-lg, 16px);
+  border-radius: var(--radius-lg);
   box-shadow: var(--shadow-lv3);
   overflow: hidden;
 }
 
 .cmdk-inputrow {
-  display: flex; align-items: center; gap: var(--space-2, 8px);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2, 8px);
   padding: 12px 14px;
   border-bottom: 1px solid var(--border-l1);
   color: var(--text-secondary);
 }
 .cmdk-input {
-  /* V2.0 a11y：不写裸 outline:none —— 命令面板是键盘主入口，焦点必须可见
-     （global.css 的 input:focus-visible 提供内缩实心焦点环） */
-  flex: 1; background: none; border: none;
+  /* No bare outline:none here: the palette is the primary keyboard entry point, so focus must stay
+     visible and global.css input:focus-visible supplies the inset focus ring. */
+  flex: 1;
+  background: none;
+  border: none;
   color: var(--text-primary);
-  font-size: 1rem;
+  font-size: var(--fs-subtitle);
 }
-.cmdk-input::placeholder { color: var(--text-placeholder); }
+.cmdk-input::placeholder {
+  color: var(--text-placeholder);
+}
 
-.cmdk-list { flex: 1; min-height: 0; overflow-y: auto; padding: 6px; }
+.cmdk-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 6px;
+}
 .cmdk-group {
   padding: 8px 10px 4px;
-  font-size: 0.72rem; font-weight: 600; letter-spacing: .04em;
+  font-size: var(--fs-meta);
+  font-weight: 600;
+  letter-spacing: 0.04em;
   color: var(--text-tertiary);
   text-transform: uppercase;
 }
 .cmdk-item {
-  display: flex; align-items: center; gap: 10px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
   width: 100%;
   padding: 8px 10px;
-  background: none; border: none;
-  border-radius: var(--radius-sm, 8px);
+  background: none;
+  border: none;
+  border-radius: var(--radius-sm);
   color: var(--text-regular);
-  font-size: var(--density-font, 0.9rem);
+  font-size: var(--fs-subtitle);
   text-align: left;
   cursor: pointer;
 }
-.cmdk-item.active { background: var(--accent-soft); color: var(--accent-text); }
-.cmdk-item-icon { flex-shrink: 0; }
-.cmdk-item-title { flex-shrink: 0; }
-.cmdk-item-hint {
-  flex: 1; min-width: 0;
-  font-size: 0.76rem; color: var(--text-tertiary);
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+.cmdk-item.active {
+  background: var(--accent-soft);
+  color: var(--accent-text);
 }
-.cmdk-item.active .cmdk-item-hint { color: var(--text-secondary); }
+.cmdk-item-icon {
+  flex-shrink: 0;
+}
+.cmdk-item-title {
+  flex-shrink: 0;
+}
+.cmdk-item-hint {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--fs-body-sm);
+  color: var(--text-tertiary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cmdk-item.active .cmdk-item-hint {
+  color: var(--text-secondary);
+}
 
-.cmdk-empty { padding: 28px 16px; text-align: center; color: var(--text-tertiary); font-size: 0.88rem; }
-.cmdk-empty-hint { display: block; margin-top: 6px; font-size: 0.78rem; }
-/* 搜索态：结果条目用左侧细条与命令条目区分 */
-.cmdk-item.is-search .cmdk-item-title { font-weight: 500; }
-.cmdk-item.is-search { border-left: 2px solid var(--accent-border); }
-.cmdk-searching { padding: 8px 16px; font-size: 0.78rem; color: var(--text-tertiary); }
-.cmdk-search-error { padding: 8px 16px; font-size: 0.76rem; color: var(--state-warn); }
+.cmdk-empty {
+  padding: 28px 16px;
+  text-align: center;
+  color: var(--text-tertiary);
+  font-size: var(--fs-body);
+}
+.cmdk-empty-hint {
+  display: block;
+  margin-top: 6px;
+  font-size: var(--fs-body-sm);
+}
+/* Search hits get a left rule so they read differently from commands */
+.cmdk-item.is-search .cmdk-item-title {
+  font-weight: 500;
+}
+.cmdk-item.is-search {
+  border-left: 2px solid var(--accent-border);
+}
+.cmdk-searching {
+  padding: 8px 16px;
+  font-size: var(--fs-body-sm);
+  color: var(--text-tertiary);
+}
+.cmdk-search-error {
+  padding: 8px 16px;
+  font-size: var(--fs-body-sm);
+  color: var(--state-warn);
+}
 
 .cmdk-foot {
-  display: flex; align-items: center; gap: var(--space-3, 12px);
+  display: flex;
+  align-items: center;
+  gap: var(--space-3, 12px);
   padding: 8px 14px;
   border-top: 1px solid var(--border-l1);
   background: var(--bg-layer-2);
-  font-size: 0.74rem; color: var(--text-tertiary);
+  font-size: var(--fs-body-sm);
+  color: var(--text-tertiary);
 }
-.cmdk-foot-right { margin-left: auto; }
+.cmdk-foot-right {
+  margin-left: auto;
+}
 
 kbd.cmdk-kbd {
   font-family: var(--dsw-font-family-code);
-  font-size: 0.7rem;
+  font-size: var(--fs-meta);
   padding: 1px 5px;
   margin-right: 3px;
   border: 1px solid var(--border-l2);
   border-bottom-width: 2px;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   color: var(--text-tertiary);
 }
 
-/* 出入场：轻微上浮 + 淡入（125ms，与酒馆的 --animation-duration 同量级） */
-.cmdk-fade-enter-active, .cmdk-fade-leave-active { transition: opacity .12s var(--dsw-ease); }
-.cmdk-fade-enter-from, .cmdk-fade-leave-to { opacity: 0; }
+/* Enter and leave: a slight lift plus fade, 125ms to match the rest of the shell */
+.cmdk-fade-enter-active,
+.cmdk-fade-leave-active {
+  transition: opacity var(--duration-hover) var(--ease-standard);
+}
+.cmdk-fade-enter-from,
+.cmdk-fade-leave-to {
+  opacity: 0;
+}
 </style>

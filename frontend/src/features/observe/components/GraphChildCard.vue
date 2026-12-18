@@ -12,18 +12,14 @@
   SPDX-License-Identifier: Apache-2.0
 -->
 <template>
-  <!--
-    并置面板内容：在「地点详情 / 角色详情」旁边再开一栏时，显示被点开的关联对象。
-    本组件**只渲染 + 用面板上下文存自己的展开态**：数据仍由页面拉取并 props 传入
-    （同一份数据不在各面板各拉一次）。
-  -->
+  <!-- Related-object pane; data is fetched by the page and passed in through props. -->
   <div class="gc" :data-child-kind="target?.kind || ''">
     <div v-loading="loading" class="gc-body">
       <div class="gc-head">
         <span class="gc-title">{{ title }}</span>
         <el-tag v-if="typeText" size="small" effect="plain">{{ typeText }}</el-tag>
       </div>
-      <div v-if="!target" class="gc-empty">点开左侧详情里的关联对象，即在此并置查看（不影响左侧选中）。</div>
+      <div v-if="!target" class="gc-empty">{{ t('observe.child.emptyHint') }}</div>
       <template v-else>
         <div v-if="metaRows.length" class="gc-meta">
           <div v-for="m in metaRows" :key="m.label" class="gc-meta-row">
@@ -47,34 +43,40 @@
         <div v-if="section === 'relations'" class="gc-list">
           <div v-for="(r, i) in relations.slice(0, 12)" :key="'r' + i" class="gc-row">
             <span class="gc-row-main">{{ r.targetName || r.sourceName || '—' }}</span>
-            <span class="gc-row-sub">好感 {{ r.favor ?? '—' }} · 信任 {{ r.trust ?? '—' }}</span>
+            <span class="gc-row-sub">{{
+              t('observe.child.relationSummary', { favor: r.favor ?? '—', trust: r.trust ?? '—' })
+            }}</span>
           </div>
-          <div v-if="!relations.length" class="gc-dim">无关系记录</div>
+          <div v-if="!relations.length" class="gc-dim">{{ t('observe.child.noRelations') }}</div>
         </div>
 
         <div v-else-if="section === 'factions'" class="gc-list">
           <div v-for="(f, i) in factions.slice(0, 12)" :key="'f' + i" class="gc-row">
-            <span class="gc-row-main">{{ f.role || '成员' }}</span>
-            <span class="gc-row-sub">{{ f.factionId != null ? '势力 #' + f.factionId : '' }}</span>
+            <span class="gc-row-main">{{ f.role || t('observe.common.member') }}</span>
+            <span class="gc-row-sub">{{
+              f.factionId != null ? t('observe.child.factionRef', { id: f.factionId }) : ''
+            }}</span>
           </div>
-          <div v-if="!factions.length" class="gc-dim">无所属组织</div>
+          <div v-if="!factions.length" class="gc-dim">{{ t('observe.child.noFactions') }}</div>
         </div>
 
         <div v-else class="gc-list">
           <div v-for="(e, i) in events.slice(0, 12)" :key="'e' + i" class="gc-row">
             <el-tag size="small" effect="plain">{{ kindText(e.kind) }}</el-tag>
             <span class="gc-row-main">{{ e.title }}</span>
-            <span class="gc-row-sub">{{ e.gameHour != null ? '第 ' + Math.floor(e.gameHour / 24) + ' 天' : '' }}</span>
+            <span class="gc-row-sub">{{
+              e.gameHour != null ? t('observe.time.dayOnly', { day: Math.floor(e.gameHour / 24) }) : ''
+            }}</span>
           </div>
-          <div v-if="!events.length" class="gc-dim">无参与事件</div>
+          <div v-if="!events.length" class="gc-dim">{{ t('observe.child.noEvents') }}</div>
         </div>
 
         <div class="gc-foot">
           <el-button v-if="target.kind === 'character'" size="small" text type="primary" @click="$emit('open-tab', 'characters', target.id)">
-            在「角色」切面打开
+            {{ t('observe.common.openInCharacterTab') }}
           </el-button>
           <el-button v-else size="small" text type="primary" @click="$emit('open-tab', 'factions', target.id)">
-            在「势力」切面打开
+            {{ t('observe.common.openInFactionTab') }}
           </el-button>
         </div>
       </template>
@@ -84,33 +86,32 @@
 
 <script setup>
 /**
- * 并置「关联对象」面板（世界图谱页的第三栏）。
+ * Related-object pane for the world graph page.
  *
- * <p>存在价值：上一版点开地点详情里的角色 chip 会**整页切到角色切面**，用户随即丢失正在看的地点；
- * 本面板让「保留左栏上下文」与「深入看关联对象」同时成立——这正是可并置多面板工作区要解决的问题。</p>
- *
- * <p>**上下文隔离的落点**：本组件用 {@link usePanelContext} 存自己「当前展开的分区」
- * （关系/组织/事件）。并置两栏时，两栏各自有一份 `state.section`，点一栏不会翻另一栏——
- * 这正是页面级 `ref` 做不到的（那是「可并置」必须先抽面板上下文的原因）。</p>
+ * The expanded section lives in the pane context so two side-by-side panes keep
+ * independent selections.
  */
 import { computed } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { usePanelContext } from '@/shared/layout/usePanelContext'
 
+const { t } = useI18n()
+
 const props = defineProps({
-  /** 被点开的目标 `{ kind: 'character'|'faction', id, name }` */
+  /** Clicked target `{ kind: 'character'|'faction', id, name }`. */
   target: { type: Object, default: null },
-  /** 角色视角数据（`/characters/{id}/view`） */
+  /** Character view data. */
   characterView: { type: Object, default: null },
-  /** 势力视角数据（`/factions/{id}/view`） */
+  /** Faction view data. */
   factionView: { type: Object, default: null },
-  /** 加载中 */
+  /** Loading state. */
   loading: { type: Boolean, default: false }
 })
 defineEmits(['open-tab'])
 
 const panel = usePanelContext({ paneKey: 'child', initial: { section: 'relations' } })
 
-/** 当前分区（存本面板上下文，不是页面级 state） */
+/** Active section, kept in the pane context. */
 const section = computed(() => panel.state.section || 'relations')
 
 function setSection(key) {
@@ -121,19 +122,21 @@ const character = computed(() => props.characterView?.character || null)
 const faction = computed(() => props.factionView?.faction || null)
 
 const title = computed(() => {
-  if (!props.target) return '关联对象'
+  if (!props.target) return t('observe.child.title')
   return props.target.kind === 'character'
-    ? (character.value?.name || props.target.name || '角色')
-    : (faction.value?.name || props.target.name || '势力')
+    ? (character.value?.name || props.target.name || t('observe.common.character'))
+    : (faction.value?.name || props.target.name || t('observe.common.faction'))
 })
 
 const typeText = computed(() => {
   if (!props.target) return ''
   if (props.target.kind === 'character') {
-    const t = character.value?.actorType
-    return t === 'special' ? '特殊 NPC' : (t === 'ordinary' ? '普通 NPC' : (t || '角色'))
+    const actorType = character.value?.actorType
+    return actorType === 'special'
+      ? t('observe.common.specialNpc')
+      : (actorType === 'ordinary' ? t('observe.common.commonNpc') : (actorType || t('observe.common.character')))
   }
-  return faction.value?.type || '势力'
+  return faction.value?.type || t('observe.common.faction')
 })
 
 const relations = computed(() => props.characterView?.relations || [])
@@ -146,17 +149,17 @@ const metaRows = computed(() => {
     const c = character.value
     const loc = props.characterView?.location
     return [
-      { label: '所在位置', value: loc?.name || '—' },
-      { label: '重要度', value: c?.importance ?? '—' },
-      { label: '关系数', value: relations.value.length },
-      { label: '所属组织', value: factions.value.length }
+      { label: t('observe.child.position'), value: loc?.name || '—' },
+      { label: t('observe.child.importance'), value: c?.importance ?? '—' },
+      { label: t('observe.child.relationCount'), value: relations.value.length },
+      { label: t('observe.child.organizations'), value: factions.value.length }
     ]
   }
   const f = faction.value
   return [
-    { label: '类型', value: f?.type || '—' },
-    { label: '成员数', value: props.factionView?.members?.length ?? 0 },
-    { label: '组织关系', value: props.factionView?.relations?.length ?? 0 }
+    { label: t('observe.common.type'), value: f?.type || '—' },
+    { label: t('observe.child.memberCount'), value: props.factionView?.members?.length ?? 0 },
+    { label: t('observe.child.orgRelations'), value: props.factionView?.relations?.length ?? 0 }
   ]
 })
 
@@ -164,18 +167,24 @@ const sections = computed(() => {
   if (!props.target) return []
   if (props.target.kind === 'character') {
     return [
-      { key: 'relations', label: '关系', count: relations.value.length },
-      { key: 'factions', label: '组织', count: factions.value.length },
-      { key: 'events', label: '事件', count: events.value.length }
+      { key: 'relations', label: t('observe.child.sections.relations'), count: relations.value.length },
+      { key: 'factions', label: t('observe.child.sections.factions'), count: factions.value.length },
+      { key: 'events', label: t('observe.child.sections.events'), count: events.value.length }
     ]
   }
   return []
 })
 
-/** 事件类型中文名（与图谱页同口径；未知类型原样显示） */
+/** Event kind label shared with the graph page; unknown kinds stay raw. */
 function kindText(kind) {
-  const map = { relation: '关系变化', roleplay: '角色扮演', action: '角色行动', event: '世界事件', world: '世界演化' }
-  return map[kind] || kind || '事件'
+  const map = {
+    relation: 'observe.filterKinds.relation',
+    roleplay: 'observe.filterKinds.roleplay',
+    action: 'observe.filterKinds.action',
+    event: 'observe.filterKinds.event',
+    world: 'observe.filterKinds.world'
+  }
+  return map[kind] ? t(map[kind]) : (kind || t('observe.kinds.fallback'))
 }
 </script>
 
@@ -198,12 +207,12 @@ function kindText(kind) {
   gap: 8px;
 }
 .gc-title {
-  font-size: 14px;
+  font-size: var(--fs-body);
   font-weight: 600;
   color: var(--text-primary);
 }
 .gc-empty {
-  font-size: 13px;
+  font-size: var(--fs-body-sm);
   color: var(--text-secondary);
   line-height: 1.7;
 }
@@ -212,14 +221,14 @@ function kindText(kind) {
   flex-direction: column;
   gap: 4px;
   padding: 8px 10px;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   background: var(--bg-layer-1);
 }
 .gc-meta-row {
   display: flex;
   justify-content: space-between;
   gap: 10px;
-  font-size: 12px;
+  font-size: var(--fs-meta);
 }
 .gc-meta-label {
   color: var(--text-secondary);
@@ -237,9 +246,9 @@ function kindText(kind) {
   border: 1px solid var(--border-l1);
   background: transparent;
   color: var(--text-regular);
-  border-radius: 6px;
+  border-radius: var(--radius-xs);
   padding: 3px 8px;
-  font-size: 12px;
+  font-size: var(--fs-meta);
   cursor: pointer;
   font-family: inherit;
 }
@@ -261,7 +270,7 @@ function kindText(kind) {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 12px;
+  font-size: var(--fs-meta);
   padding: 3px 0;
   border-bottom: 1px dashed var(--border-l1);
 }
@@ -279,7 +288,7 @@ function kindText(kind) {
   font-variant-numeric: tabular-nums;
 }
 .gc-dim {
-  font-size: 12px;
+  font-size: var(--fs-meta);
   color: var(--text-secondary);
 }
 .gc-foot {

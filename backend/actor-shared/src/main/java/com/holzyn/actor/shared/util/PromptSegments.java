@@ -37,8 +37,8 @@ import java.util.regex.Pattern;
  * </ul>
  *
  * <p><b>为什么必须「按内容」而不是「按段头」去重</b>：实跑取证发现同名段头承载不同内容的情况
- * 真实存在——{@code proactive_retrieval} 的 prompt 里 {@code 【当前状态】有点闷}（一句体感）
- * 与 {@code 【当前状态】} + 需求/心情/情绪清单（状态模块的详细段）同名不同义。只砍第二个
+ * 真实存在——{@code proactive_retrieval} 的 prompt 里 {@code 【Current state】有点闷}（一句体感）
+ * 与 {@code 【Current state】} + 需求/心情/情绪清单（状态模块的详细段）同名不同义。只砍第二个
  * 会直接删掉角色的真实状态。所以规则是：</p>
  * <ul>
  * <li>同段头 + 内容相同 → 只留一份（先出现的；若后出现的更长则留更长的那份）；</li>
@@ -61,8 +61,13 @@ public final class PromptSegments {
     private PromptSegments() {
     }
 
-    /** 行首段头：{@code 【…】}（方括号内 ≤19 字，允许同行带正文）或 {@code [世界状态版本 …]}。 */
-    private static final Pattern HEADER = Pattern.compile("^(【[^】\\n]{1,19}】|\\[世界状态版本[^\\]\\n]{0,20}\\])");
+    /**
+     * Line-leading section header: {@code 【…】} (at most 19 characters inside, body may follow on
+     * the same line) or the world-state version line. The Chinese version marker is still accepted
+     * because prompts assembled before the instruction layer was English are replayed in traces.
+     */
+    private static final Pattern HEADER = Pattern.compile(
+            "^(【[^】\\n]{1,19}】|\\[(?:世界状态版本|World state version)[^\\]\\n]{0,20}\\])");
 
     /**
      * 段落去重（同段头 + 同内容只留一份）。
@@ -137,7 +142,7 @@ public final class PromptSegments {
             return null;
         }
         String token = m.group(1);
-        return token.startsWith("[") ? "世界状态版本" : token;
+        return token.startsWith("[") ? "world-state-version" : token;
     }
 
     /**

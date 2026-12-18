@@ -20,13 +20,13 @@ package com.holzyn.actor.domain.mapgen.plugin;
 
 import com.holzyn.actor.domain.sandbox.service.SandboxInterventionService;
 import com.holzyn.actor.shared.error.BizException;
-import com.holzyn.actor.shared.port.SandboxInterventionPort;
+import com.holzyn.actor.shared.port.map.SandboxInterventionPort;
 import tools.jackson.databind.ObjectMapper;
 
 import java.util.Map;
 
 /**
- * 沙盘干预端口的过渡实现（R7 随 sandbox 收口）。
+ * 沙盘干预端口的过渡实现（随 sandbox 收口）。
  *
  * <p><b>为什么这里做 JSON ↔ Map 的来回</b>：契约禁 {@code Map}，而沙盘的干预编排服务吃的是
  * HTTP body 形状的 {@code Map}（它要兼容三端既有字段名）。这层转换是「两种形状的交界」，

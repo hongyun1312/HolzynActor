@@ -13,23 +13,35 @@
 -->
 <template>
   <header class="dlg-chat-header">
-    <button v-if="veryNarrow" type="button" class="dlg-head-toggle" title="会话列表" @click="$emit('toggle-list')">
+    <button
+      v-if="veryNarrow"
+      type="button"
+      class="dlg-head-toggle"
+      :title="t('dialogue.header.sessions')"
+      @click="$emit('toggle-list')"
+    >
       <el-icon :size="15"><HIcon name="ic_public_view_list" /></el-icon>
     </button>
-    <el-avatar class="dlg-chat-avatar" :size="32">{{ (session.characterName || '群').charAt(0) }}</el-avatar>
+    <el-avatar class="dlg-chat-avatar" :size="32">{{
+      (session.characterName || t('dialogue.common.groupInitial')).charAt(0)
+    }}</el-avatar>
     <div class="dlg-chat-head-main">
-      <div class="dlg-chat-title">{{ session.title || '未命名对话' }}</div>
+      <div class="dlg-chat-title">{{ session.title || t('dialogue.common.untitled') }}</div>
       <div class="dlg-chat-sub">
-        <span v-if="session.type === 'group'">群聊 · {{ session.locationName || '未选地点' }}</span>
-        <span v-else-if="session.characterName">与 {{ session.characterName }}</span>
-        <span class="dlg-sub-dim">共 {{ messageCount }} 条</span>
+        <span v-if="session.type === 'group'">{{
+          t('dialogue.header.groupSummary', {
+            location: session.locationName || t('dialogue.group.noLocation')
+          })
+        }}</span>
+        <span v-else-if="session.characterName">{{ t('dialogue.header.withCharacter', { name: session.characterName }) }}</span>
+        <span class="dlg-sub-dim">{{ t('dialogue.common.messageCount', { count: messageCount }) }}</span>
         <span
           v-if="session.frozenTimeText"
           class="dlg-frozen"
-          :title="'冻结游戏秒：' + (session.frozenGameSecond ?? '—')"
+          :title="t('dialogue.header.frozenTitle', { second: session.frozenGameSecond ?? '—' })"
         >
           <el-icon :size="11"><HIcon name="AlarmClock" /></el-icon>
-          世界已静止于 {{ session.frozenTimeText }}
+          {{ t('dialogue.header.frozenAt', { time: session.frozenTimeText }) }}
         </span>
       </div>
     </div>
@@ -42,33 +54,37 @@
         :loading="greetingLoading"
         @click="$emit('request-greeting')"
       >
-        <el-icon><HIcon name="ChatDotRound" /></el-icon>&nbsp;{{ session.type === 'group' ? '群聊开场' : '开场白' }}
+        <el-icon><HIcon name="ChatDotRound" /></el-icon>&nbsp;{{
+          session.type === 'group' ? t('dialogue.header.groupGreeting') : t('dialogue.common.greeting')
+        }}
       </el-button>
       <el-button
         size="small"
         text
         type="primary"
-        title="沉淀：把本次对话写成关系与角色记忆（先出确认卡片）"
+        :title="t('dialogue.header.consolidateTitle')"
         :disabled="messageCount < 2 || streaming"
         :loading="consolidating"
         @click="$emit('open-consolidate')"
       >
-        <el-icon><HIcon name="Highlight" /></el-icon>&nbsp;沉淀
+        <el-icon><HIcon name="Highlight" /></el-icon>&nbsp;{{ t('dialogue.header.consolidate') }}
       </el-button>
       <el-button size="small" text @click="$emit('rename')">
-        <el-icon><HIcon name="Edit" /></el-icon>&nbsp;重命名
+        <el-icon><HIcon name="Edit" /></el-icon>&nbsp;{{ t('common.action.rename') }}
       </el-button>
+      <!-- One-click export: reads the same message array the flow renders, so there is no second copy of it. -->
+      <DialogueExportButton :messages="messages" :title="session.title || ''" :fallback="session.characterName || ''" />
       <!-- data-tour：窄屏下右侧「对谈详情」收成这个按钮，新手引导指向它（宽屏时该按钮不渲染，引导改指面板本身） -->
       <button
         v-if="narrow"
         type="button"
         class="dlg-head-toggle is-panel"
         data-tour="dlg-context"
-        title="对谈详情（角色档案 / 关系 / 世界书）"
+        :title="t('dialogue.header.detailsTitle')"
         @click="$emit('toggle-context')"
       >
         <el-icon :size="15"><HIcon name="ic_public_file" /></el-icon>
-        <span>详情</span>
+        <span>{{ t('dialogue.header.details') }}</span>
       </button>
     </div>
   </header>
@@ -76,14 +92,21 @@
 
 <script setup>
 /**
- * 对谈会话头部（R6-A4 从 DialogueView 原样抽出）。
+ * 对谈会话头部（从 DialogueView 原样抽出）。
  * <p>职责：当前会话的标题/副信息（类型、地点、条数、冻结时刻）与操作
  * （开场白、沉淀、重命名、窄屏「详情」开关、极窄屏「会话列表」开关）。</p>
  * <p>纯展示组件：数据由父组件传入，动作只 emit 事件，不直接调接口也不持有业务状态。</p>
  */
+import DialogueExportButton from '@/shared/components/DialogueExportButton.vue'
+import { useI18n } from 'vue-i18n'
+
+const { t } = useI18n()
+
 defineProps({
   /** 当前会话（标题/类型/角色名/地点/冻结时刻） */
   session: { type: Object, required: true },
+  /** Messages of the current session, forwarded to the export button unchanged. */
+  messages: { type: Array, default: () => [] },
   /** 当前消息条数（「共 N 条」/ 空会话才给开场白按钮 / 沉淀需 ≥2 条） */
   messageCount: { type: Number, default: 0 },
   /** 内容区窄（1024~1279px）：显示右侧「详情」开关 */
@@ -112,7 +135,7 @@ defineEmits(['toggle-list', 'request-greeting', 'open-consolidate', 'rename', 't
 .dlg-chat-avatar {
   background: var(--accent-soft);
   color: var(--accent-text);
-  font-size: 0.82rem;
+  font-size: var(--fs-body);
   font-weight: 600;
   flex-shrink: 0;
 }
@@ -123,7 +146,7 @@ defineEmits(['toggle-list', 'request-greeting', 'open-consolidate', 'rename', 't
 .dlg-chat-title {
   font-weight: 700;
   color: var(--text-primary);
-  font-size: 0.94rem;
+  font-size: var(--fs-subtitle);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -133,7 +156,7 @@ defineEmits(['toggle-list', 'request-greeting', 'open-consolidate', 'rename', 't
   align-items: center;
   gap: 10px;
   margin-top: 2px;
-  font-size: 0.73rem;
+  font-size: var(--fs-meta);
   color: var(--text-secondary);
   flex-wrap: wrap;
 }
@@ -164,8 +187,8 @@ defineEmits(['toggle-list', 'request-greeting', 'open-consolidate', 'rename', 't
   cursor: pointer;
   height: 28px;
   padding: 0 8px;
-  border-radius: 8px;
-  font-size: 0.76rem;
+  border-radius: var(--radius-sm);
+  font-size: var(--fs-body-sm);
   flex-shrink: 0;
 }
 .dlg-head-toggle:hover {

@@ -19,22 +19,22 @@
 package com.holzyn.actor.ai.spring;
 
 import com.holzyn.actor.shared.error.AiCallException;
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiChatResult;
-import com.holzyn.actor.shared.dto.AiUsage;
-import com.holzyn.actor.shared.dto.AiProviderConfig;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
+import com.holzyn.actor.shared.dto.ai.AiUsage;
+import com.holzyn.actor.shared.dto.ai.AiProviderConfig;
 import com.holzyn.actor.shared.util.TokenEstimator;
 
 
 import com.holzyn.actor.ai.route.SceneRouter;
 
-import com.holzyn.actor.shared.port.AiTraceHandle;
-import com.holzyn.actor.shared.port.AiTracePort;
+import com.holzyn.actor.shared.port.ai.AiTraceHandle;
+import com.holzyn.actor.shared.port.ai.AiTracePort;
 import com.holzyn.actor.shared.util.PromptResources;
-import com.holzyn.actor.shared.port.AiGuardPort;
-import com.holzyn.actor.shared.port.AiProviderPort;
-import com.holzyn.actor.shared.port.PromptMetricsPort;
-import com.holzyn.actor.shared.port.PromptPrefixPort;
+import com.holzyn.actor.shared.port.ai.AiGuardPort;
+import com.holzyn.actor.shared.port.platform.AiProviderPort;
+import com.holzyn.actor.shared.port.platform.PromptMetricsPort;
+import com.holzyn.actor.shared.port.platform.PromptPrefixPort;
 import com.holzyn.actor.shared.port.AiGateway;
 import jakarta.annotation.PostConstruct;
 import lombok.extern.slf4j.Slf4j;
@@ -145,7 +145,7 @@ public class AiSpringChatGateway implements AiGateway {
     private final SceneRouter sceneRouter;
 
     /**
-     * 常驻稳定前缀装配器（2026-11-04 缓存事故）。
+ * 常驻稳定前缀装配器（缓存事故）。
      *
      * <p><b>为什么放在网关</b>：仓库里有一批服务自己拼 messages（对话/记忆/环境/部分决策），
      * 它们把「契约 + 世界常识」塞在自己那条 user 消息里，而对话链路前面还排着几条 assistant 台词——
@@ -169,7 +169,7 @@ public class AiSpringChatGateway implements AiGateway {
 
     // ==================== 输出 token 优化：思考模式全局开关 ====================
     //
-    // 【为什么需要】 长跑（R3-20260927）实测：1,114,785 输出 token 里 66.7%（742,592）是云端模型
+    // 【为什么需要】 长跑实测：1,114,785 输出 token 里 66.7%（742,592）是云端模型
     // 的「隐藏思考」（DeepSeek 官方 reasoning 默认开启且 effort=high，只回传 reasoning_content 不落正文），
     // 可见正文只有 375,295；同一套 prompt 在本地 llama.cpp（进程参数 --reasoning off）单次输出仅 288 token
     // （≈1/4）。结论：输出 token 的主因是「模型的思考模式」，max-tokens 分档只是失控护栏。
@@ -207,22 +207,36 @@ public class AiSpringChatGateway implements AiGateway {
     private String thinkingEffort;
 
     /**
-     * 启动自检：把生效的思考策略打一条日志。
-     * <p>为什么值得单开一段：思考开关是「配错了不会报错、只会悄悄多花钱」的静默配置—— 长跑
-     * 66.7% 的输出 token 就是隐藏思考。启动时把实际生效值写进日志，是唯一能在事后一眼看出
-     * 「这轮是不是真的关了思考」的办法（本服务无 @SpringBootTest，yml 键写错只在真实启动暴露）。</p>
+     * Which request field carries the switch. {@code deepseek} sends the top-level {@code thinking}
+     * field only; {@code template} sends {@code chat_template_kwargs.enable_thinking}, the only form
+     * llama.cpp honours; {@code both} sends both, because OpenAI-compatible runners ignore fields they
+     * do not know and llama.cpp silently ignores {@code thinking}. Null (the gateway constructed
+     * directly in tests) keeps the legacy {@code thinking}-only shape.
+     */
+    @Value("${holzyn.actor.ai.thinking.channel:both}")
+    private String thinkingChannel;
+
+    /**
+     * Startup self-check for the thinking policy. This switch fails silently when it is wrong: a
+     * misconfigured mode costs money instead of raising, and the only way to see afterwards whether
+     * thinking was really off is this one line.
      */
     @PostConstruct
     void logThinkingPolicy() {
         String mode = normalizedThinkingMode();
+        String channel = thinkingChannel == null || thinkingChannel.isBlank()
+                ? "deepseek" : thinkingChannel.trim().toLowerCase(Locale.ROOT);
         switch (mode) {
-            case "disabled" -> log.info("[AI思考模式] mode=disabled：请求体顶层下发 thinking={type:disabled}，"
-                    + "隐藏思考输出被关闭（输出 token 优化生效）");
-            case "enabled" -> log.info("[AI思考模式] mode=enabled：请求体顶层下发 thinking={type:enabled}，"
-                    + "思考强度 effort={}（空=跟随端点默认；云端思考会显著增加输出 token）",
-                    effectiveEffort().isEmpty() ? "(未指定)" : effectiveEffort());
+            case "disabled" -> log.info("[AI思考模式] mode=disabled channel={}：{}，隐藏思考输出被关闭",
+                    channel, "template".equals(channel)
+                            ? "下发 chat_template_kwargs.enable_thinking=false"
+                            : "both".equals(channel)
+                            ? "同时下发 thinking={type:disabled} 与 chat_template_kwargs.enable_thinking=false"
+                            : "下发 thinking={type:disabled}");
+            case "enabled" -> log.info("[AI思考模式] mode=enabled channel={}：思考开启，effort={}（空=跟随端点默认）",
+                    channel, effectiveEffort().isEmpty() ? "(未指定)" : effectiveEffort());
             case "auto", "" -> log.info("[AI思考模式] mode=auto：不下发思考控制字段，跟随端点默认"
-                    + "（⚠️ 云端 DeepSeek 官方默认开启思考，输出 token 会显著偏高）");
+                    + "（云端 DeepSeek 官方默认开启思考，输出 token 会显著偏高）");
             default -> log.warn("[AI思考模式] mode={} 不是合法取值（disabled/enabled/auto），已按 auto 处理："
                     + "不下发思考控制字段、跟随端点默认——请检查 holzyn.actor.ai.thinking.mode / "
                     + "HOLOZYN_ACTOR_AI_THINKING_MODE", thinkingMode);
@@ -248,31 +262,100 @@ public class AiSpringChatGateway implements AiGateway {
     }
 
     /**
-     * 解析需追加到请求体<b>顶层</b>的思考控制字段（真实请求体与 trace 的 input.raw 共用同一份数据）。
-     * <ul>
-     * <li>{@code disabled} → {@code {"thinking":{"type":"disabled"}}}（默认；DeepSeek 官方契约的关闭写法）</li>
-     * <li>{@code enabled} → {@code {"thinking":{"type":"enabled"}}}，另在 effort 非空时追加
-     * <li>{@code auto} / 空 / 非法值 → 空 Map（不下发任何字段，跟随端点默认；非法值按 auto 兜底，
-     * 避免一个拼写错误让全部 AI 调用 400）</li>
-     * </ul>
+     * Top-level fields that carry the thinking switch. The real request body and the trace's
+     * input.raw both read this one map, so the ledger can never claim a switch the endpoint never saw.
      *
-     * @return 顶层扩展字段（永不为 null；空 Map = 不加任何字段）
+     * @return extra top-level fields; never null, empty means send nothing
      */
     private Map<String, Object> resolveThinkingBody() {
         String mode = normalizedThinkingMode();
+        boolean enabled;
         if ("disabled".equals(mode)) {
-            return Map.of("thinking", Map.of("type", "disabled"));
+            enabled = false;
+        } else if ("enabled".equals(mode)) {
+            enabled = true;
+        } else {
+            return Map.of();
         }
-        if ("enabled".equals(mode)) {
-            Map<String, Object> body = new LinkedHashMap<>();
-            body.put("thinking", Map.of("type", "enabled"));
-            String effort = effectiveEffort();
-            if (!effort.isEmpty()) {
-                body.put("reasoning_effort", effort);
-            }
-            return body;
+        // A local llama.cpp endpoint answers thinking={type:disabled} with reasoning_tokens still
+        // above zero and burns 3-4x the output budget, so the switch has to ride the template kwargs
+        // there. Cloud contracts only read the thinking field. Sending both is the default: the
+        // field nobody knows is ignored, and the one that was being ignored is finally read.
+        String channel = thinkingChannel == null || thinkingChannel.isBlank()
+                ? "deepseek" : thinkingChannel.trim().toLowerCase(Locale.ROOT);
+        Map<String, Object> body = new LinkedHashMap<>();
+        if (!"template".equals(channel)) {
+            body.put("thinking", Map.of("type", enabled ? "enabled" : "disabled"));
         }
-        return Map.of();
+        if (!"deepseek".equals(channel)) {
+            body.put("chat_template_kwargs", Map.of("enable_thinking", enabled));
+        }
+        String effort = effectiveEffort();
+        if (enabled && !effort.isEmpty()) {
+            body.put("reasoning_effort", effort);
+        }
+        return body;
+    }
+
+    /**
+     * World token budget (nullable: single-call tools and unit tests run without one).
+     *
+     * <p>Injected through a setter rather than a field: ArchUnit R03 forbids {@code @Autowired}
+     * fields and the freeze store only shrinks, so a new field injection would be a new violation.
+     * A constructor parameter is not an option either - nine test classes construct this gateway
+     * directly, and widening the signature would break all of them.</p>
+     */
+    private com.holzyn.actor.ai.budget.AiBudgetGuard budgetGuard;
+
+    /**
+     * Inject the world token budget.
+     *
+     * @param budgetGuard budget guard (nullable: no budget in this deployment)
+     */
+    @Autowired(required = false)
+    public void setBudgetGuard(com.holzyn.actor.ai.budget.AiBudgetGuard budgetGuard) {
+        this.budgetGuard = budgetGuard;
+    }
+
+    /**
+     * Reject a call the world budget has shed. Called before the trace is opened: nothing is sent,
+     * nothing is payable, so there is no call to record.
+     *
+     * @param projectId project id (null = no world budget)
+     * @throws com.holzyn.actor.shared.error.AiGateDegradedException when the category is shed today
+     */
+    private void requireBudget(Long projectId) {
+        com.holzyn.actor.ai.budget.AiBudgetGuard guard = budgetGuard;
+        if (guard == null || projectId == null) {
+            return;
+        }
+        AiTraceHandle current = tracePort.current();
+        String scene = current == null ? null : current.getScene();
+        SceneRouter.Route route = routeOf();
+        String category = route == null ? null : route.category();
+        if (guard.allows(projectId, category, scene)) {
+            return;
+        }
+        throw new com.holzyn.actor.shared.error.AiGateDegradedException(
+                "AI 预算降级（当日 token 已达上限，本类调用暂停）：scene=" + scene
+                        + " category=" + category);
+    }
+
+    /**
+     * Record the input tokens a completed call actually cost.
+     *
+     * @param projectId project id
+     * @param promptTokens input tokens reported by the provider
+     */
+    private void recordBudget(Long projectId, int promptTokens) {
+        com.holzyn.actor.ai.budget.AiBudgetGuard guard = budgetGuard;
+        if (guard == null || projectId == null) {
+            return;
+        }
+        AiTraceHandle current = tracePort.current();
+        String scene = current == null ? null : current.getScene();
+        SceneRouter.Route route = routeOf();
+        guard.record(projectId, scene, route == null ? null : route.category(), promptTokens);
     }
 
     /**
@@ -415,6 +498,7 @@ public class AiSpringChatGateway implements AiGateway {
      */
     public AiChatResult chatCompletion(Long projectId, AiProviderConfig config, AiChatRequest request,
                                        Consumer<String> rawRequestSink, Consumer<String> rawResponseSink) {
+        requireBudget(projectId);
         AiTraceHandle trace = tracePort.begin(projectId);
         try {
             // （detail_json）口径对齐旧 Router：回填供应商地址/非流式标记
@@ -430,6 +514,7 @@ public class AiSpringChatGateway implements AiGateway {
             AiChatResult result = doChatCompletion(config, request, projectId, reqSink, respSink);
             // 统一护栏：空输出/输出重复检测（非流式硬拦截=视为失败，业务侧程序化兜底）
             guardCheck(trace, result.content());
+            recordBudget(projectId, result.promptTokens());
             trace.fillMessages(request);
             trace.markSuccess(result.content(), result.model(), result.promptTokens(), result.completionTokens(),
                     result.cacheHitTokens(), result.cacheMissTokens(), result.providerId());
@@ -706,6 +791,7 @@ public class AiSpringChatGateway implements AiGateway {
     public void chatCompletionStream(Long projectId, AiProviderConfig config, AiChatRequest request,
                                      Consumer<String> onToken, Consumer<AiUsage> onUsage,
                                      Consumer<String> rawRequestSink, Consumer<String> rawResponseSink) {
+        requireBudget(projectId);
         AiTraceHandle trace = tracePort.begin(projectId);
         try {
             // 口径对齐旧 Router 流式分支：回填供应商地址/流式标记/模型/配置主键
@@ -754,6 +840,7 @@ public class AiSpringChatGateway implements AiGateway {
             }
             // 统一护栏：流式仅统计+告警不硬拦截（内容已逐 token 送达客户端，否决无意义）
             guardStreamCheck(trace, outcome.text());
+            recordBudget(projectId, outcome.usage() == null ? 0 : outcome.usage().promptTokens());
             trace.fillMessages(request);
             trace.markSuccess(outcome.text(), config.model(),
                     outcome.usage().promptTokens(), outcome.usage().completionTokens(),
@@ -1440,7 +1527,7 @@ public class AiSpringChatGateway implements AiGateway {
     private static final String UNIFIED_SYSTEM = loadUnifiedSystem();
 
     /** 调用方自带 system 指令在 user 末尾的挂载标记（须逐字稳定，避免污染共享前缀）。 */
-    private static final String LEGACY_SYSTEM_MARK = "\n\n【本场景特别约定】\n";
+    private static final String LEGACY_SYSTEM_MARK = "\n\n[Scene-specific requirements]\n";
 
     /**
      * 全局共享契约（{@code prompts/_shared/contract.md}），类加载时读一次。
@@ -1451,9 +1538,6 @@ public class AiSpringChatGateway implements AiGateway {
      * <b>全部场景</b>的前若干个 token 逐字一致——实测命中量从 225 token 提升到 1200+ token。</p>
      */
     private static final String SHARED_CONTRACT = loadSharedContract();
-
-    /** 契约正文的起手片段（用于判断调用方的 user 是否已经自带契约，避免重复前置）。 */
-    private static final String CONTRACT_HEAD = "# 世界内产出通用契约";
 
     /**
      * 读共享契约（缺失时返回空串：网关不因为一个可选资源缺失而拒绝服务）。

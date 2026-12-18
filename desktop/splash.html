@@ -1,32 +1,48 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="en-US">
 <head>
 <meta charset="UTF-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; script-src 'unsafe-inline'; font-src 'none';">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; script-src 'unsafe-inline'; font-src 'self';">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>HolzynActor · 正在启动</title>
+<title>HolzynActor · Starting</title>
+<link rel="stylesheet" href="build/splash-fonts.css">
 <style>
+  /*
+   * 启动闪屏。视觉口径与主界面同一套令牌：
+   * 纯色画布（--bg-base）+ 10px 格线（--grid-line）+ 主色系方格（--accent），
+   * 进度用主界面「像素矩阵进度条」的同款形态（4 行 × 6px，逐列点亮）。
+   * 本页是独立静态页（CSP 不放行外域资源），因此令牌与像素矩阵逻辑在此内联一份，
+   * 取值与 frontend/src/shared/styles/variables.css、shared/components/PixelProgress.vue 同源。
+   */
   :root {
-    --bg-a: #0D1526;
-    --bg-b: #0A111F;
-    --brand-a: #4D7CFF;
-    --brand-b: #9D6BFF;
-    --text-hi: #EDF2FA;
-    --text-mid: #93A5BF;
-    --text-low: #5C6B82;
-    --track: rgba(148, 163, 184, 0.16);
+    --bg: #e8ebf1;
+    --grid-line: rgba(31, 35, 40, .055);
+    --surface: #ffffff;
+    --ink: #17191d;
+    --ink-2: #4c525a;
+    --ink-3: #676d76;
+    --ink-4: #9aa0a8;
+    --hair: rgba(15, 17, 21, .12);
+    --hair-soft: rgba(15, 17, 21, .07);
+    --accent: #4176e6;
+    --danger: #ef4444;
+    --radius-sm: 8px;
+    --radius-md: 12px;
+    /* 版面左右留白：像素矩阵左对齐到它，保证左边缘落在整数设备像素上 */
+    --shell-pad: 34px;
+    --shadow-lv2: 0 4px 12px rgba(15, 17, 21, .05), 0 2px 8px rgba(15, 17, 21, .07);
+    --font-sans: 'HarmonyOS Sans SC', 'HarmonyOS Sans', -apple-system, BlinkMacSystemFont,
+                 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+    --font-mono: 'SF Mono', 'JetBrains Mono', 'Fira Code', Consolas, 'Courier New', monospace;
   }
+
   * { margin: 0; padding: 0; box-sizing: border-box; }
   html, body { width: 100%; height: 100%; overflow: hidden; }
   body {
-    font-family: "Segoe UI", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", Arial, sans-serif;
-    background:
-      radial-gradient(110% 120% at 10% -12%, rgba(29, 92, 255, 0.15), transparent 55%),
-      radial-gradient(130% 120% at 92% 116%, rgba(123, 77, 255, 0.12), transparent 55%),
-      linear-gradient(180deg, var(--bg-a) 0%, var(--bg-b) 100%);
-    color: var(--text-hi);
-    display: flex;
-    flex-direction: column;
+    position: relative;
+    font-family: var(--font-sans);
+    background: var(--bg);
+    color: var(--ink);
     user-select: none;
     -webkit-user-select: none;
     cursor: default;
@@ -34,256 +50,677 @@
   }
   body.closing { opacity: 0; }
 
-  /* 极细暗角，增加质感 */
-  .vignette {
-    position: fixed; inset: 0; z-index: 0; pointer-events: none;
-    background: radial-gradient(120% 120% at 50% 42%, transparent 62%, rgba(0, 0, 0, 0.34) 100%);
-  }
-
-  /* 品牌区：大 Logo + 产品名（IDEA 式并排） */
-  .brand {
-    position: relative; z-index: 1;
-    flex: 1;
-    display: flex; align-items: center; justify-content: center;
-    gap: 24px;
-    padding: 0 48px;
-  }
-  .logo {
-    flex: none;
-    width: 88px; height: 88px;
-    border-radius: 22px; overflow: hidden; position: relative;
-    background: linear-gradient(135deg, #16233D, #0E1830);
-    box-shadow:
-      0 0 0 1px rgba(255, 255, 255, 0.09),
-      0 14px 36px rgba(0, 0, 0, 0.5),
-      0 0 0 1px rgba(255, 255, 255, 0.03) inset,
-      0 0 52px rgba(77, 124, 255, 0.22);
-    animation: logo-in .5s cubic-bezier(.2, .8, .2, 1) both;
-  }
-  .logo img { width: 100%; height: 100%; object-fit: cover; display: block; }
-  .logo svg { width: 100%; height: 100%; display: block; }
-  @keyframes logo-in {
-    from { opacity: 0; transform: scale(.92); }
-    to   { opacity: 1; transform: scale(1); }
-  }
-  .brand-text { display: flex; flex-direction: column; }
-  .product {
-    font-size: 30px; font-weight: 700; letter-spacing: 1.5px;
-    line-height: 1.1; color: var(--text-hi);
-    animation: fade-up .55s ease .08s both;
-  }
-  .sub-tag {
-    margin-top: 9px;
-    font-size: 12px; letter-spacing: 5px; color: var(--text-mid);
-    animation: fade-up .55s ease .18s both;
-  }
-  .sub-slogan {
-    margin-top: 12px;
-    font-size: 13px; font-weight: 600; letter-spacing: 1.5px;
-    background: linear-gradient(120deg, #6FA8FF, #9C7BFF);
-    -webkit-background-clip: text; background-clip: text; color: transparent;
-    animation: fade-up .55s ease .28s both;
-  }
-  @keyframes fade-up {
-    from { opacity: 0; transform: translateY(6px); }
-    to   { opacity: 1; transform: translateY(0); }
-  }
-
-  /* 底部：阶段文字 + 细进度条 + 版本/版权 */
-  .boot { position: relative; z-index: 1; padding: 0 34px 22px; }
-  .stage-row { display: flex; align-items: center; gap: 9px; height: 20px; }
-  .spinner {
-    flex: none; width: 11px; height: 11px; border-radius: 50%;
-    border: 2px solid rgba(255, 255, 255, 0.16);
-    border-top-color: #8FB4FF;
-    animation: spin .8s linear infinite;
-  }
-  .stage {
-    font-size: 11.5px; letter-spacing: .4px; color: var(--text-mid);
-    white-space: nowrap;
-  }
-  .track {
-    margin-top: 9px; height: 3px; border-radius: 999px;
-    background: var(--track); overflow: visible; position: relative;
-  }
-  .fill {
-    position: relative; height: 100%; width: 5%; border-radius: 999px;
-    /* 底色渐变 + 流光做成两个背景图层：背景按元素盒子裁切，
-       所以流光只会从进度条自身左端进入、在当前进度右端离开，
-       既不会跑到闪屏最左侧，也不会越过进度往外甩。 */
+  /* 画布底纹：10px 格线用两条渐变画，静态、零脚本成本（与主界面 GridTileBackground 同一画法） */
+  .grid {
+    position: absolute; inset: 0; z-index: 0; pointer-events: none;
     background-image:
-      linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.38), transparent),
-      linear-gradient(90deg, var(--brand-a), var(--brand-b));
-    background-repeat: no-repeat;
-    background-size: 42% 100%, 100% 100%;
-    background-position: -100% 0, 0 0;
-    animation: fill-sheen 1.5s linear infinite;
-    transition: width .38s cubic-bezier(.3, .6, .3, 1);
+      linear-gradient(to right, var(--grid-line) 1px, transparent 1px),
+      linear-gradient(to bottom, var(--grid-line) 1px, transparent 1px);
+    background-size: 10px 10px;
   }
-  /* 进度条前缘光点 */
-  .fill::after {
-    content: ''; position: absolute; right: -2px; top: 50%; transform: translateY(-50%);
-    width: 9px; height: 9px; border-radius: 50%;
-    background: rgba(255, 255, 255, 0.9);
-    box-shadow: 0 0 10px 2px rgba(140, 160, 255, 0.7);
-  }
-  .meta-row {
-    margin-top: 13px;
-    display: flex; justify-content: space-between; align-items: center;
-    font-size: 10.5px; letter-spacing: .5px; color: var(--text-low);
-  }
-  .ver { font-family: Consolas, "Courier New", monospace; }
-  @keyframes spin { to { transform: rotate(360deg); } }
-  @keyframes fill-sheen {
-    from { background-position: -100% 0, 0 0; }
-    to   { background-position: 200% 0, 0 0; }
-  }
-  body.done .spinner { display: none; }
-  body.done .fill { animation: none; }
 
-  /* 错误态：启动失败 → 弹窗内展示错误 + 操作按钮 */
+  /* 方格层：只放绝对定位的小方块，生命周期交给 CSS 关键帧。
+     主机整体压一档透明——主界面里方格只从卡片缝隙里露出来，闪屏没有卡片压着，
+     同一个不透明度会显得吵，压到 6 成才是主界面那种"透出来"的观感。 */
+  .tiles {
+    position: absolute; inset: 0; z-index: 0; overflow: hidden; pointer-events: none;
+    contain: layout style paint;
+    opacity: .58;
+  }
+  .tile {
+    position: absolute; top: 0; left: 0;
+    width: 10px; height: 10px;
+    opacity: 0;
+    will-change: transform, opacity;
+    animation-name: tile-life;
+    animation-duration: 600ms;
+    animation-timing-function: cubic-bezier(.2, .75, .3, 1);
+    animation-fill-mode: forwards;
+  }
+  .tile.is-rip { animation-name: tile-rip; animation-timing-function: cubic-bezier(.15, .7, .25, 1); }
+  @keyframes tile-life {
+    0%   { opacity: 0; transform: scale(.35); }
+    12%  { opacity: .78; transform: scale(1); }
+    58%  { opacity: .72; transform: scale(1); }
+    100% { opacity: 0; transform: scale(.55); }
+  }
+  @keyframes tile-rip {
+    0%   { opacity: 0; transform: scale(.55); }
+    14%  { opacity: var(--peak, 1); transform: scale(1); }
+    60%  { opacity: calc(var(--peak, 1) * .82); transform: scale(1); }
+    100% { opacity: 0; transform: scale(1); }
+  }
+
+  /* ==================== 版面 ==================== */
+  .shell {
+    position: relative; z-index: 1;
+    height: 100%;
+    display: flex; flex-direction: column;
+    padding: var(--shell-pad) var(--shell-pad) 26px;
+  }
+
+  .brand { display: flex; align-items: center; gap: 14px; flex: none; }
+  .logo {
+    flex: none; width: 54px; height: 54px; border-radius: 14px; overflow: hidden;
+    box-shadow: 0 0 0 1px var(--hair-soft), 0 6px 16px rgba(15, 17, 21, .12);
+    animation: rise .45s cubic-bezier(.2, .8, .2, 1) both;
+  }
+  .logo img, .logo svg { display: block; width: 100%; height: 100%; object-fit: cover; }
+  .brand-text { display: flex; flex-direction: column; gap: 3px; }
+  .product {
+    font-size: 21px; font-weight: 600; letter-spacing: .3px; line-height: 1.15; color: var(--ink);
+    animation: rise .45s cubic-bezier(.2, .8, .2, 1) .04s both;
+  }
+  .ver {
+    margin-left: auto;
+    font-family: var(--font-mono); font-size: 10.5px; letter-spacing: .2px;
+    color: var(--ink-4);
+    padding: 3px 8px; border-radius: 999px;
+    border: 1px solid var(--hair-soft);
+    /* 不透明底：背景方格会从透明胶囊里透出来，看着像徽标沾了脏点 */
+    background: var(--bg);
+  }
+
+  /*
+   * 版面节奏：品牌贴顶 → 日志区吃掉全部余量（底对齐，行数增加时向上长，进度条位置不动）
+   * → 阶段行 → 像素进度条 → 版权行贴底。
+   * 把「当前阶段」放在日志下方而不是上方：日志是从上往下读的历史，读到最底就是此刻在做什么，
+   * 紧接进度条，视线不用来回跳；空场阶段留白全在品牌与日志之间，那是背景方格的主场。
+   */
+  .status { flex: none; margin-top: 16px; display: flex; align-items: baseline; gap: 10px; }
+  .stage { font-size: 16.5px; font-weight: 600; letter-spacing: .2px; color: var(--ink); }
+  .pct {
+    margin-left: auto;
+    font-family: var(--font-mono); font-size: 12px; color: var(--ink-3);
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* 日志区：底对齐，新行从下方进入，超过可视条数时最旧的一条被顶出 */
+  .log {
+    flex: 1 1 auto; min-height: 0;
+    margin-top: 14px;
+    display: flex; flex-direction: column; justify-content: flex-end;
+    overflow: hidden;
+  }
+  .log-row {
+    display: flex; align-items: baseline; gap: 10px;
+    height: 18px; flex: none;
+    font-size: 11.5px; line-height: 18px;
+    animation: log-in .22s cubic-bezier(.2, .8, .3, 1) both;
+  }
+  .log-no {
+    flex: none; width: 16px;
+    font-family: var(--font-mono); font-size: 10px; color: var(--ink-4);
+    font-variant-numeric: tabular-nums;
+  }
+  .log-text { color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .log-dur {
+    margin-left: auto; flex: none;
+    font-family: var(--font-mono); font-size: 10.5px; color: var(--ink-4);
+    font-variant-numeric: tabular-nums;
+  }
+  /* 最新一条略提亮，视线自然落在「正在做什么」 */
+  .log-row.is-last .log-text { color: var(--ink); }
+
+  .boot { flex: none; margin-top: 18px; }
+
+  /* ==================== 像素矩阵进度条 ==================== */
+  .pixel-progress { width: 100%; padding: 2px 0; }
+  .pp-grid {
+    display: flex; flex-wrap: wrap;
+    border-radius: 3px; overflow: hidden; position: relative;
+    --pp-pixel: 6px;
+    width: calc(var(--pp-cols, 1) * var(--pp-pixel));
+    max-width: 100%;
+    /* 极淡的整条轨道（与 PixelProgress.vue 同口径）：交代进度条轮廓与长度，
+       已点亮像素不透明会盖住它；不画逐格描边与 1px 边框，前者会连成网格、后者会顶掉设备像素对齐。
+       不居中：整条按 --shell-pad 左对齐，左边缘才会落在整数设备像素上（125%/150% 缩放下
+       居中会引入 .5px 偏移，相邻像素各覆盖半个物理像素，中间透出一道 1px 亮缝） */
+    background: rgba(15, 17, 21, .055);
+  }
+  .pp-pixel {
+    display: block; flex: 0 0 auto;
+    width: var(--pp-pixel); height: var(--pp-pixel);
+    /* 未点亮 = 空白（与 PixelProgress.vue 同口径）：透明、无描边，
+       否则几百个 6px 小方格的描边会连成一片网格，进度条被读成表格 */
+    background: transparent;
+    transition: background-color .55s linear;
+  }
+  .pp-pixel.is-front { animation: pp-fill .26s cubic-bezier(.2, .8, .3, 1); }
+  @keyframes pp-fill {
+    0% { transform: scale(.55); opacity: .4; }
+    65% { transform: scale(1.18); opacity: 1; }
+    100% { transform: scale(1); opacity: 1; }
+  }
+
+  .meta {
+    display: flex; align-items: center;
+    margin-top: 11px;
+    font-size: 10.5px; color: var(--ink-4); letter-spacing: .3px;
+  }
+  .elapsed { margin-left: auto; font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+
+  @keyframes rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
+  @keyframes log-in { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: translateY(0); } }
+
+  /* ==================== 错误态 ==================== */
   .error {
-    position: absolute; inset: 0; z-index: 2;
+    position: absolute; inset: 0; z-index: 3;
     display: flex; flex-direction: column; justify-content: center;
     padding: 30px 34px;
-    background: rgba(10, 17, 31, 0.95);
-    backdrop-filter: blur(6px);
+    /* 不透明而不是半透明加模糊：半透明会让背景方格变成一层洗不掉的脏点 */
+    background: color-mix(in srgb, var(--bg) 88%, #fff);
   }
   .error[hidden] { display: none; }
-  .error h2 { font-size: 15px; font-weight: 600; color: #F87171; letter-spacing: .5px; }
+  .error h2 { font-size: 15px; font-weight: 600; color: var(--danger); letter-spacing: .2px; }
   .error pre {
     margin-top: 12px;
-    font-family: Consolas, "Courier New", monospace;
-    font-size: 11px; line-height: 1.7; color: #C7D2E0;
+    font-family: var(--font-mono); font-size: 11px; line-height: 1.7; color: var(--ink-2);
     white-space: pre-wrap; word-break: break-all;
-    max-height: 200px; overflow: auto;
+    max-height: 176px; overflow: auto;
+    padding: 12px 14px; border-radius: var(--radius-md);
+    background: var(--surface); border: 1px solid var(--hair-soft);
+    box-shadow: var(--shadow-lv2);
   }
-  .error .btns {
-    margin-top: 20px;
-    display: flex; gap: 10px; justify-content: flex-end;
-  }
+  .error .btns { margin-top: 18px; display: flex; gap: 10px; justify-content: flex-end; }
   .btn {
-    padding: 7px 16px; border-radius: 8px; font-size: 12.5px; cursor: pointer;
-    font-family: inherit; border: 1px solid transparent;
-    transition: all .15s ease; outline: none;
+    padding: 7px 16px; border-radius: var(--radius-sm);
+    font-family: inherit; font-size: 12.5px; cursor: pointer;
+    border: 1px solid transparent; outline: none;
+    transition: background-color .15s ease, border-color .15s ease, color .15s ease;
   }
-  .btn.primary {
-    background: linear-gradient(135deg, var(--brand-a), var(--brand-b));
-    color: #fff; font-weight: 600;
+  .btn.primary { background: var(--accent); color: #fff; font-weight: 600; }
+  .btn.primary:hover { background: color-mix(in srgb, var(--accent) 88%, #000); }
+  .btn.secondary { background: transparent; color: var(--ink-2); border-color: var(--hair); }
+  .btn.secondary:hover { background: rgba(15, 17, 21, .05); }
+  .btn.danger { background: transparent; color: var(--danger); border-color: color-mix(in srgb, var(--danger) 38%, transparent); }
+  .btn.danger:hover { background: color-mix(in srgb, var(--danger) 10%, transparent); }
+
+  /* 系统减少动态效果：停掉方块、逐颗变色、入场动画，只留静态进度 */
+  @media (prefers-reduced-motion: reduce) {
+    .pp-pixel { transition: none; }
+    .pp-pixel.is-front { animation: none; }
+    .log-row, .logo, .product { animation: none; }
+    .tile { display: none; }
   }
-  .btn.primary:hover { filter: brightness(1.12); }
-  .btn.secondary {
-    background: rgba(148, 163, 184, 0.12); color: #D7E3F4; border-color: rgba(148, 163, 184, 0.32);
-  }
-  .btn.secondary:hover { background: rgba(148, 163, 184, 0.2); }
-  .btn.danger {
-    background: transparent; color: #F87171; border-color: rgba(248, 113, 113, 0.36);
-  }
-  .btn.danger:hover { background: rgba(248, 113, 113, 0.12); }
 </style>
 </head>
 <body class="splash">
-  <div class="vignette" aria-hidden="true"></div>
+  <div class="grid" aria-hidden="true"></div>
+  <div class="tiles" id="tiles" aria-hidden="true"></div>
 
-  <!-- 品牌区：Logo + 产品名并排（IDEA 式） -->
-  <main class="brand">
-    <div class="logo">
-      <img id="logoImg" src="build/icon.png" alt="HolzynActor" onerror="renderLogoFallback()">
-    </div>
-    <div class="brand-text">
-      <h1 class="product">HolzynActor</h1>
-      <div class="sub-tag">全境众生 · 浮生</div>
-      <div class="sub-slogan">让世界像真人一样生活</div>
-    </div>
+  <main class="shell">
+    <header class="brand">
+      <div class="logo">
+        <img id="logoImg" src="build/icon.png" alt="HolzynActor" onerror="renderLogoFallback()">
+      </div>
+      <div class="brand-text">
+        <h1 class="product">HolzynActor</h1>
+      </div>
+      <span class="ver" id="ver">v1.1.5-beta.1</span>
+    </header>
+
+    <section class="log" id="log" aria-live="polite"></section>
+
+    <section class="status">
+      <span class="stage" id="stage">Preparing environment</span>
+      <span class="pct" id="pct">0%</span>
+    </section>
+
+    <footer class="boot">
+      <div class="pixel-progress" id="pixel" role="progressbar" aria-label="Startup progress"
+           aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+        <div class="pp-grid" id="ppGrid"></div>
+      </div>
+      <div class="meta">
+        <span>© 2026 HONGYUN</span>
+        <span class="elapsed" id="elapsed">0.0 s</span>
+      </div>
+    </footer>
   </main>
 
-  <!-- 底部：阶段文字 + 细进度条 + 版本/版权 -->
-  <footer class="boot" id="boot">
-    <div class="stage-row">
-      <span class="spinner" id="spinner"></span>
-      <span class="stage" id="stage">正在启动世界引擎…</span>
-    </div>
-    <div class="track"><div class="fill" id="fill"></div></div>
-    <div class="meta-row">
-      <span class="copy">© 2026 HONGYUN</span>
-      <span class="ver" id="ver">Version 1.1.2-beta.1</span>
-    </div>
-  </footer>
-
-  <!-- 错误态（隐藏） -->
   <section class="error" id="error" hidden>
-    <h2 id="errTitle">启动失败</h2>
+    <h2 id="errTitle">Startup failed</h2>
     <pre id="errDetail"></pre>
     <div class="btns">
-      <button class="btn secondary" id="btnLog">打开日志目录</button>
-      <button class="btn primary" id="btnRetry">重试</button>
-      <button class="btn danger" id="btnQuit">退出</button>
+      <button class="btn secondary" id="btnLog">Open log folder</button>
+      <button class="btn primary" id="btnRetry">Retry</button>
+      <button class="btn danger" id="btnQuit">Quit</button>
     </div>
   </section>
 
   <script>
     'use strict';
     var $ = function (id) { return document.getElementById(id); };
-    var verEl = $('ver'), stageEl = $('stage'), fillEl = $('fill'),
-        spinnerEl = $('spinner'), bootEl = $('boot'), errEl = $('error');
+    var SPLASH_LOCALE = /^en/i.test(new URLSearchParams(location.search).get('lang') || '') ? 'en-US' : 'zh-CN';
+    var SPLASH_TEXT = {
+      'zh-CN': {
+        title: '启动中',
+        progress: '启动进度',
+        stage: '准备运行环境',
+        errorTitle: '启动失败',
+        openLogs: '打开日志目录',
+        retry: '重试',
+        quit: '退出',
+        secondsUnit: '秒',
+      },
+      'en-US': {
+        title: 'Starting',
+        progress: 'Startup progress',
+        stage: 'Preparing environment',
+        errorTitle: 'Startup failed',
+        openLogs: 'Open log folder',
+        retry: 'Retry',
+        quit: 'Quit',
+        secondsUnit: 's',
+      },
+    };
+    var TXT = SPLASH_TEXT[SPLASH_LOCALE] || SPLASH_TEXT['en-US'];
 
-    // Logo 兜底：应用图标缺失/未打包时用品牌 SVG 占位（不依赖任何外部资源）
-    function renderLogoFallback() {
-      var img = $('logoImg');
-      if (!img) return;
-      var svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-      svg.setAttribute('viewBox', '0 0 128 128');
-      var defs = document.createElementNS('http://www.w3.org/2000/svg', 'defs');
-      var g = document.createElementNS('http://www.w3.org/2000/svg', 'linearGradient');
-      g.setAttribute('id', 'lg'); g.setAttribute('x1', '0'); g.setAttribute('y1', '0'); g.setAttribute('x2', '1'); g.setAttribute('y2', '1');
-      var s1 = document.createElementNS('http://www.w3.org/2000/svg', 'stop'); s1.setAttribute('offset', '0'); s1.setAttribute('stop-color', '#4D7CFF');
-      var s2 = document.createElementNS('http://www.w3.org/2000/svg', 'stop'); s2.setAttribute('offset', '1'); s2.setAttribute('stop-color', '#9D6BFF');
-      g.appendChild(s1); g.appendChild(s2); defs.appendChild(g); svg.appendChild(defs);
-      var bg = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
-      bg.setAttribute('width', '128'); bg.setAttribute('height', '128'); bg.setAttribute('fill', 'url(#lg)');
-      svg.appendChild(bg);
-      var circle = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
-      circle.setAttribute('cx', '64'); circle.setAttribute('cy', '58'); circle.setAttribute('r', '26');
-      circle.setAttribute('fill', 'rgba(255,255,255,0.92)');
-      svg.appendChild(circle);
-      var arc = document.createElementNS('http://www.w3.org/2000/svg', 'ellipse');
-      arc.setAttribute('cx', '64'); arc.setAttribute('cy', '104'); arc.setAttribute('rx', '40'); arc.setAttribute('ry', '13');
-      arc.setAttribute('fill', 'rgba(255,255,255,0.25)');
-      svg.appendChild(arc);
-      img.replaceWith(svg);
+    /** 主题主色（与 frontend/src/shared/theme 的 DEFAULT_ACCENT 同值） */
+    var ACCENT = '#4176e6';
+    /** 日志最多同时显示几条（多出的从最旧一条开始被顶出） */
+    var LOG_ROWS = 6;
+
+    var stageEl = $('stage'), pctEl = $('pct'), logEl = $('log'),
+        elapsedEl = $('elapsed'), ppHost = $('pixel'), ppGrid = $('ppGrid'),
+        tilesEl = $('tiles'), errEl = $('error');
+
+    var reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+    /* ==================== 色板：主色 + 邻近色 / 同色系色阶 ==================== */
+
+    /**
+     * HEX → HSL（`#rgb` / `#rrggbb`）。
+     *
+     * @param {string} hex 颜色
+     * @returns {{h:number,s:number,l:number}|null} 解析失败返回 null
+     */
+    function hexToHsl(hex) {
+      var m = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(String(hex || '').trim());
+      if (!m) return null;
+      var d = m[1];
+      if (d.length === 3) d = d.split('').map(function (c) { return c + c; }).join('');
+      var r = parseInt(d.slice(0, 2), 16) / 255,
+          g = parseInt(d.slice(2, 4), 16) / 255,
+          b = parseInt(d.slice(4, 6), 16) / 255;
+      var max = Math.max(r, g, b), min = Math.min(r, g, b), l = (max + min) / 2, delta = max - min;
+      if (!delta) return { h: 0, s: 0, l: l * 100 };
+      var s = delta / (1 - Math.abs(2 * l - 1)), h;
+      if (max === r) h = ((g - b) / delta) % 6;
+      else if (max === g) h = (b - r) / delta + 2;
+      else h = (r - g) / delta + 4;
+      h *= 60;
+      if (h < 0) h += 360;
+      return { h: h, s: s * 100, l: l * 100 };
     }
 
-    // 主进程推送的启动状态（进度/阶段文字/错误/淡出）
+    /** HSL → CSS 颜色串 */
+    function hsl(h, s, l) {
+      return 'hsl(' + Math.round(h) + ', ' + Math.round(Math.max(0, Math.min(100, s))) + '%, '
+        + Math.round(Math.max(0, Math.min(100, l))) + '%)';
+    }
+
+    function clamp(n, min, max) { return Math.min(max, Math.max(min, n)); }
+
+    /** 主色 + 5 个邻近色（色相左右散开），与主界面 buildAccentPalette 的浅色档取值一致 */
+    function buildPalette(accent) {
+      var base = hexToHsl(accent) || { h: 219, s: 76, l: 58 };
+      var hueShift = [-42, -21, 19, 38, 58],
+          satShift = [-8, 6, -6, 8, -4],
+          lightShift = [6, -6, 4, -4, 8],
+          minL = 42, maxL = 58;
+      return {
+        brush: hsl(base.h, clamp(base.s, 45, 88), clamp(base.l, minL, maxL)),
+        neighbors: hueShift.map(function (shift, i) {
+          return hsl((base.h + shift + 360) % 360,
+            clamp(base.s + satShift[i], 38, 92),
+            clamp(base.l + lightShift[i], minL - 4, maxL + 4));
+        })
+      };
+    }
+
+    /** 同色系色阶（8 档，色相 ±20° + 明暗交错），与主界面 buildAccentShades 的浅色档取值一致 */
+    function buildShades(accent, count) {
+      var base = hexToHsl(accent) || { h: 219, s: 76, l: 58 };
+      var n = Math.min(10, Math.max(7, count || 8)), out = [];
+      var minL = 46, maxL = 62, satShift = [3, -2, 0, -3, 3, -1, 2, -3, 0, 2];
+      for (var i = 0; i < n; i++) {
+        var t = n === 1 ? .5 : i / (n - 1);
+        var lightShift = (i % 2 === 0 ? 1 : -1) * (2 + (i % 3) * 1.5);
+        out.push(hsl((base.h + (t - .5) * 40 + 360) % 360,
+          clamp(base.s + satShift[i % 10], 52, 92),
+          clamp(base.l + lightShift, minL, maxL)));
+      }
+      return out;
+    }
+
+    var PALETTE = buildPalette(ACCENT);
+    var SHADES = buildShades(ACCENT, 8);
+
+    /* ==================== 背景方格（安静档） ==================== */
+
+    /*
+     * 取值来自主界面共享引擎 gridTileFx.js 的背景档，按闪屏场景下调：
+     * 散落 100 → 30 粒/秒（窗口小、停留短，满密度会显得吵）、同屏上限 420 → 120、
+     * 涟漪 3 → 0.8 滴/秒，且只取主色、峰值压到 0.42：邻近色 ±58° 会跑到青、紫，
+     * 单粒散落看不出来，连成一圈就变成一块彩色饼。
+     * 不启用指针绘制与水面涌浪（启动期间不该跟着鼠标闪）。
+     */
+    var FX = {
+      cell: 10, life: 600, jitter: .15, colorBias: .5,
+      spawnPerSec: 30, maxTiles: 120, maxPerFrame: 12,
+      ripplePerSec: .8, rings: 4, ringGap: 1, ringStagger: 170, ringLife: 480, rim: .7, ripPeak: .42
+    };
+
+    var ringCache = {};
+
+    /** 第 d 圈覆盖的格子偏移（数字圆：格心到圆心距离四舍五入等于半径） */
+    function ringCells(d) {
+      if (ringCache[d]) return ringCache[d];
+      var r = d, out = [];
+      if (d === 0) {
+        out.push({ dx: 0, dy: 0 });
+      } else {
+        for (var dx = -r; dx <= r; dx++) {
+          for (var dy = -r; dy <= r; dy++) {
+            if (Math.round(Math.sqrt(dx * dx + dy * dy)) === r) out.push({ dx: dx, dy: dy });
+          }
+        }
+      }
+      out.sort(function (a, b) { return Math.atan2(a.dy, a.dx) - Math.atan2(b.dy, b.dx); });
+      ringCache[d] = out;
+      return out;
+    }
+
+    /** 取一粒方块的颜色：colorBias 概率给主色，其余走邻近色 */
+    function pickColor() {
+      return Math.random() < FX.colorBias
+        ? PALETTE.brush
+        : PALETTE.neighbors[(Math.random() * PALETTE.neighbors.length) | 0];
+    }
+
+    /** 在格坐标处生成一粒方块；动画结束自删，超过上限先踢最早的一粒 */
+    function makeTile(cx, cy, opts) {
+      if (cx < 0 || cy < 0 || !tilesEl) return;
+      if (tilesEl.childElementCount >= FX.maxTiles) tilesEl.firstElementChild.remove();
+      var el = document.createElement('div');
+      el.className = (opts && opts.kind === 'ripple') ? 'tile is-rip' : 'tile';
+      el.style.left = (cx * FX.cell) + 'px';
+      el.style.top = (cy * FX.cell) + 'px';
+      el.style.backgroundColor = (opts && opts.color) || pickColor();
+      if (opts && opts.kind === 'ripple') {
+        el.style.setProperty('--peak', String(opts.peak == null ? 1 : opts.peak));
+        el.style.animationDuration = FX.ringLife + 'ms';
+      } else {
+        var span = FX.life * FX.jitter;
+        el.style.animationDuration = Math.round(FX.life - span + Math.random() * span * 2) + 'ms';
+      }
+      el.addEventListener('animationend', function () { el.remove(); }, { once: true });
+      tilesEl.appendChild(el);
+    }
+
+    var cols = 1, rows = 1;
+
+    function measureGrid() {
+      cols = Math.max(1, Math.floor(window.innerWidth / FX.cell));
+      rows = Math.max(1, Math.floor(window.innerHeight / FX.cell));
+    }
+
+    function spread(count) {
+      for (var i = 0; i < count; i++) {
+        makeTile((Math.random() * cols) | 0, (Math.random() * rows) | 0);
+      }
+    }
+
+    var drops = [], spawnAcc = 0, rainAcc = 0, lastT = 0, rafId = 0;
+
+    /**
+     * 发射第 n 圈波前。隔一格点亮：满圈连成一片时，在浅底上像一块洗不掉的污渍，
+     * 点阵环才读得出「水面荡开」的意思，也顺手把同屏方块数减半。
+     */
+    function spawnRing(drop, n) {
+      var d = n + FX.ringGap;
+      var cells = ringCells(d);
+      var peak = Math.max(.06, FX.ripPeak * (1 - FX.rim * (n / Math.max(1, FX.rings - 1))));
+      for (var i = 0; i < cells.length; i += 2) {
+        makeTile(drop.cx + cells[i].dx, drop.cy + cells[i].dy, {
+          kind: 'ripple', peak: peak, color: drop.color
+        });
+      }
+    }
+
+    function tick(t) {
+      if (reduced.matches) { rafId = 0; return; }
+      rafId = requestAnimationFrame(tick);
+      var dt = Math.min((t - (lastT || t)) / 1000, .1);
+      lastT = t;
+
+      spawnAcc += FX.spawnPerSec * dt;
+      var due = spawnAcc | 0;
+      if (due > 0) {
+        spawnAcc -= due;
+        spread(Math.min(due, FX.maxPerFrame));
+      }
+
+      rainAcc += FX.ripplePerSec * dt;
+      while (rainAcc >= 1) {
+        rainAcc -= 1;
+        drops.push({
+          cx: (Math.random() * cols) | 0,
+          cy: (Math.random() * rows) | 0,
+          t0: t, next: 0, color: PALETTE.brush
+        });
+      }
+
+      for (var i = drops.length - 1; i >= 0; i--) {
+        var drop = drops[i];
+        while (drop.next < FX.rings && (t - drop.t0) >= drop.next * FX.ringStagger) {
+          spawnRing(drop, drop.next);
+          drop.next++;
+        }
+        if (drop.next >= FX.rings) drops.splice(i, 1);
+      }
+    }
+
+    function startFx() {
+      measureGrid();
+      spread(26);            // 进场先撒一把，避免首帧空场
+      if (!reduced.matches) rafId = requestAnimationFrame(tick);
+    }
+
+    /* ==================== 像素矩阵进度条 ==================== */
+
+    var PX = 6, PP_ROWS = 4, ppCols = 1, ppCells = [], colorPhase = 0, colorTimer = 0, percent = 0;
+
+    /** 稳定的 0~1 伪随机（同一坐标永远同值，重渲染不闪色） */
+    function hash01(a, b) {
+      var h = ((a * 73856093) ^ (b * 19349663)) >>> 0;
+      h = (h ^ (h >>> 13)) >>> 0;
+      return (h % 1024) / 1024;
+    }
+
+    function buildPixels() {
+      var width = ppHost.clientWidth || 0;
+      ppCols = Math.max(1, Math.floor(width / PX));
+      var total = ppCols * PP_ROWS;
+      ppGrid.style.setProperty('--pp-cols', ppCols);
+      ppGrid.style.setProperty('--pp-pixel', PX + 'px');
+      ppGrid.textContent = '';
+      ppCells = new Array(total);
+      var frag = document.createDocumentFragment();
+      for (var i = 0; i < total; i++) {
+        var el = document.createElement('span');
+        el.className = 'pp-pixel';
+        ppCells[i] = el;
+        frag.appendChild(el);
+      }
+      ppGrid.appendChild(frag);
+      paintPixels();
+    }
+
+    function paintPixels() {
+      var total = ppCols * PP_ROWS;
+      var filled = percent <= 0 ? 0 : (percent >= 100 ? total : Math.max(1, Math.round(percent / 100 * total)));
+      var edge = (filled / total) * ppCols;
+      var allFilled = filled >= total;
+
+      for (var row = 0; row < PP_ROWS; row++) {
+        var end;
+        if (allFilled) end = ppCols;
+        else if (filled <= 0) end = 0;
+        else {
+          // 每行 ±0.6 列相位差：右边缘有 1~2 格参差，但不出现锯齿大斜坡
+          var phase = .6 * Math.sin(row * 2.1 + edge * 1.3);
+          end = Math.min(ppCols, Math.max(0, Math.round(edge + phase)));
+        }
+        for (var col = 0; col < ppCols; col++) {
+          var el = ppCells[row * ppCols + col];
+          if (!el) continue;
+          var on = col < end;
+          el.className = 'pp-pixel' + (on ? ' is-filled' : '') + (on && col === end - 1 && end < ppCols ? ' is-front' : '');
+          if (on) {
+            var seed = hash01(col + 11 + colorPhase * 37, row * 5 + 3 + colorPhase * 13);
+            el.style.backgroundColor = SHADES[Math.floor(seed * SHADES.length) % SHADES.length];
+          } else {
+            el.style.backgroundColor = '';
+          }
+        }
+      }
+    }
+
+    function tickColor() {
+      if (reduced.matches) return;
+      colorPhase = (colorPhase + 1) % 997;
+      paintPixels();
+    }
+
+    /* ==================== 日志与状态 ==================== */
+
+    var logRows = 0, lastAt = 0;
+
+    function renderLog(entry) {
+      var row = document.createElement('div');
+      row.className = 'log-row is-last';
+      var no = document.createElement('span');
+      no.className = 'log-no';
+      no.textContent = String(logRows + 1).padStart(2, '0');
+      var text = document.createElement('span');
+      text.className = 'log-text';
+      text.textContent = entry.text || '';
+      var dur = document.createElement('span');
+      dur.className = 'log-dur';
+      dur.textContent = formatDur(entry.dur);
+      row.appendChild(no); row.appendChild(text); row.appendChild(dur);
+
+      var prev = logEl.querySelector('.log-row.is-last');
+      if (prev) prev.classList.remove('is-last');
+      logEl.appendChild(row);
+      logRows++;
+      while (logEl.childElementCount > LOG_ROWS) logEl.firstElementChild.remove();
+
+      if (typeof entry.at === 'number') {
+        lastAt = entry.at;
+        elapsedEl.textContent = formatElapsed(lastAt);
+      }
+    }
+
+    /** 日志行耗时：统一按秒、两位小数，整列等宽可比；缺失时留空（不写成 0，避免把「没有耗时」说成「没花时间」） */
+    function formatDur(ms) {
+      if (typeof ms !== 'number' || !isFinite(ms) || ms < 0) return '';
+      return (ms / 1000).toFixed(2) + ' s';
+    }
+
+    /** 总耗时：一位小数 + 中文单位，与版权行同一语气 */
+    function formatElapsed(ms) {
+      var v = (typeof ms === 'number' && isFinite(ms) && ms > 0) ? ms : 0;
+      return (v / 1000).toFixed(1) + ' ' + TXT.secondsUnit;
+    }
+
+    function clearLog() {
+      logEl.textContent = '';
+      logRows = 0;
+      lastAt = 0;
+      elapsedEl.textContent = formatElapsed(0);
+    }
+
+    function setProgress(p) {
+      percent = Math.max(0, Math.min(100, Number(p) || 0));
+      pctEl.textContent = Math.round(percent) + '%';
+      ppHost.setAttribute('aria-valuenow', String(Math.round(percent)));
+      paintPixels();
+    }
+
+    /** 主进程推送的启动状态：loading（阶段/进度）/ done（完成）/ error（失败） */
     function setState(s) {
       if (!s) return;
+      if (s.reset) clearLog();
       if (s.state === 'error') {
-        bootEl.hidden = true;
         errEl.hidden = false;
         if (s.title) $('errTitle').textContent = s.title;
         if (s.detail) $('errDetail').textContent = s.detail;
         return;
       }
-      if (s.state === 'done') {
-        document.body.classList.add('done');
-        if (s.closing) document.body.classList.add('closing');
-      }
-      if (typeof s.progress === 'number') {
-        fillEl.style.width = Math.max(0, Math.min(100, s.progress)) + '%';
-      }
+      // 完成态直接带 closing：透明度淡出交给 CSS，主进程等淡出结束再销毁窗口
+      if (s.state === 'done' && s.closing) document.body.classList.add('closing');
+      if (typeof s.progress === 'number') setProgress(s.progress);
       if (s.label) stageEl.textContent = s.label;
+      if (typeof s.elapsed === 'number') {
+        lastAt = s.elapsed;
+        elapsedEl.textContent = formatElapsed(lastAt);
+      }
     }
+
+    /** Logo 兜底：图标缺失/未打包时用主色平涂的方块 + 白色剪影（不依赖外部资源） */
+    function renderLogoFallback() {
+      var img = $('logoImg');
+      if (!img) return;
+      var svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">'
+        + '<rect width="128" height="128" fill="' + ACCENT + '"/>'
+        + '<circle cx="64" cy="50" r="20" fill="rgba(255,255,255,.92)"/>'
+        + '<path d="M64 78c-19 0-30 11-30 26h60c0-15-11-26-30-26z" fill="rgba(255,255,255,.72)"/>'
+        + '</svg>';
+      img.outerHTML = svg;
+    }
+
+    /* ==================== 装配 ==================== */
+
+    function applyLocale() {
+      document.documentElement.lang = SPLASH_LOCALE;
+      document.title = 'HolzynActor · ' + TXT.title;
+      $('stage').textContent = TXT.stage;
+      $('pixel').setAttribute('aria-label', TXT.progress);
+      $('errTitle').textContent = TXT.errorTitle;
+      $('btnLog').textContent = TXT.openLogs;
+      $('btnRetry').textContent = TXT.retry;
+      $('btnQuit').textContent = TXT.quit;
+      elapsedEl.textContent = formatElapsed(0);
+    }
+
+    applyLocale();
 
     var api = window.holzynSplash;
     if (api) {
       api.onState(setState);
-      // 版本号以主进程 app.getVersion() 为准（打包后与 package.json 同口径）
+      api.onLog(renderLog);
       api.getVersion().then(function (v) {
-        if (v) verEl.textContent = 'Version ' + v;
+        if (v) $('ver').textContent = 'v' + v;
       }).catch(function () { /* 保持静态兜底版本号 */ });
       $('btnLog').addEventListener('click', function () { api.openLogDir(); });
-      $('btnRetry').addEventListener('click', function () { api.retry(); });
+      $('btnRetry').addEventListener('click', function () { errEl.hidden = true; api.retry(); });
       $('btnQuit').addEventListener('click', function () { api.quit(); });
     }
+
+    var resizeTimer = 0;
+    window.addEventListener('resize', function () {
+      if (resizeTimer) clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(function () { measureGrid(); buildPixels(); }, 120);
+    });
+
+    buildPixels();
+    startFx();
+    colorTimer = setInterval(tickColor, 520);
+    window.addEventListener('beforeunload', function () { if (colorTimer) clearInterval(colorTimer); });
   </script>
 </body>
 </html>

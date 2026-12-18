@@ -25,9 +25,9 @@ import com.holzyn.actor.domain.world.service.MacroContextService;
 import com.holzyn.actor.domain.world.service.MacroStateService;
 import com.holzyn.actor.domain.world.service.MesoDirectiveRouter;
 import com.holzyn.actor.domain.world.service.WorldOutlookService;
-import com.holzyn.actor.shared.dto.EnvironmentThresholds;
+import com.holzyn.actor.shared.dto.world.EnvironmentThresholds;
 import com.holzyn.actor.shared.view.EnvironmentContextVO;
-import com.holzyn.actor.shared.port.WorldPerceptionPort;
+import com.holzyn.actor.shared.port.world.WorldPerceptionPort;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -35,7 +35,7 @@ import org.slf4j.LoggerFactory;
  * {@link WorldPerceptionPort} 的过渡实现。
  *
  * <p><b>为什么住在 legacy</b>：{@code InfoPerceptionService} / {@code EnvironmentContextService}
- * 仍在 legacy 的 {@code domain.world.service} 包（B5 尚未迁出）；胶水只能暂时放这边，R7 清零。</p>
+ * 仍在 legacy 的 {@code domain.world.service} 包（尚未迁出）；胶水只能暂时放这边， 清零。</p>
  *
  * <p><b>行为等价性</b>：</p>
  * <ul>

@@ -100,7 +100,7 @@ class ModelApiRoleTest {
     /**
      * 批量判定端点（不支持 chat completions）不得被选成决策模型。
      *
-     * <p><b>失败现场（P6 七日验收）</b>：供应商把 {@code nanojev}（只接受 {@code /evaluate}）
+     * <p><b>失败现场（P6 七日验收）</b>：供应商把 {@code local-eval}（只接受 {@code /evaluate}）
      * 登记成 {@code role=decision}，场景路由于是把 {@code action} 等决策场景指向它，每次
      * {@code 500 代理请求失败}，整段窗口 AI 决策占比掉到 0、全部退回程序化。</p>
      *
@@ -109,16 +109,16 @@ class ModelApiRoleTest {
      */
     @Test
     void batchOnlyModelIsNotPickedForChatRoles() {
-        ProviderModelVO batchJudge = model("nanojev", "decision", 1, 1);
+        ProviderModelVO batchJudge = model("local-eval", "decision", 1, 1);
         batchJudge.setSupportsChat(false);
-        ProviderModelVO chat = model("deepseek-v4-flash", "text", 1, 1);
+        ProviderModelVO chat = model("chat-model", "text", 1, 1);
         // 未声明 capabilities 的决策模型：按「支持」处理（旧数据零迁移）
         ProviderModelVO legacyDecision = model("legacy-decide", "decision", 0, 1);
 
         List<ProviderModelVO> models = List.of(chat, batchJudge, legacyDecision);
         assertEquals("legacy-decide", ModelApiService.pickModelName(models, "decision"),
                 "批量端点必须被跳过，回退到可 chat 的决策模型");
-        assertEquals("deepseek-v4-flash", ModelApiService.pickModelName(models, "text"));
+        assertEquals("chat-model", ModelApiService.pickModelName(models, "text"));
 
         // 只剩批量端点：该角色视为不可用 → 调用方回退文本模型（而不是把批量端点当 chat 用）
         assertNull(ModelApiService.pickModelName(List.of(chat, batchJudge), "decision"));
@@ -127,18 +127,18 @@ class ModelApiRoleTest {
     /**
      * 历史数据未声明 {@code supportsChat} 的判定协议模型：按协议标识兜底跳过。
      *
-     * <p>现场：{@code nanojev} 登记为 {@code role=decision} 但 {@code supportsChat=null}，
+     * <p>现场：{@code local-eval} 登记为 {@code role=decision} 但 {@code supportsChat=null}，
      * 聊天通道把它当决策模型选中 → {@code action} / {@code npc_emotion_eval} 每次 500 后
      * 退回程序化。兜底后必须回退到真正的文本模型。</p>
      */
     @Test
     void protocolDecisionModelWithoutSupportsChatFlagIsNotPicked() {
-        ProviderModelVO batchJudge = model("nanojev", "decision", 1, 1);
-        ProviderModelVO chat = model("deepseek-v4-flash", "text", 1, 1);
+        ProviderModelVO batchJudge = model("local-eval", "decision", 1, 1);
+        ProviderModelVO chat = model("chat-model", "text", 1, 1);
 
         assertNull(ModelApiService.pickModelName(List.of(chat, batchJudge), "decision"),
                 "协议模型即使缺省 supportsChat 也不得被选成聊天用的决策模型");
-        assertEquals("deepseek-v4-flash", ModelApiService.pickModelName(List.of(chat, batchJudge), "text"));
+        assertEquals("chat-model", ModelApiService.pickModelName(List.of(chat, batchJudge), "text"));
     }
 
     /**

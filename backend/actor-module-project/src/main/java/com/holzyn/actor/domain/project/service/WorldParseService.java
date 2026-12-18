@@ -18,24 +18,28 @@
 
 package com.holzyn.actor.domain.project.service;
 
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiChatResult;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.util.PromptSections;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
 import com.holzyn.actor.shared.port.AiGateway;
 import com.holzyn.actor.shared.error.BizException;
 import com.holzyn.actor.shared.util.JsonUtil;
-import com.holzyn.actor.shared.dto.CharacterDraft;
-import com.holzyn.actor.shared.port.CharacterCommandPort;
-import com.holzyn.actor.shared.dto.AiUsageRecord;
-import com.holzyn.actor.shared.dto.PromptVars;
-import com.holzyn.actor.shared.port.KnowledgeIngestPort;
+import com.holzyn.actor.shared.util.PromptPhrases;
+import com.holzyn.actor.shared.dto.character.CharacterDraft;
+import com.holzyn.actor.shared.port.character.CharacterCommandPort;
+import com.holzyn.actor.shared.dto.ai.AiUsageRecord;
+import com.holzyn.actor.shared.dto.platform.PromptVars;
+import com.holzyn.actor.shared.port.memory.KnowledgeIngestPort;
 import com.holzyn.actor.shared.port.PromptCatalog;
 import com.holzyn.actor.shared.port.TraceContextPort;
 import com.holzyn.actor.shared.port.UsageMeter;
+import com.holzyn.actor.shared.view.WorldMode;
 import com.holzyn.actor.domain.project.dto.ProjectDTO;
 import com.holzyn.actor.domain.project.dto.ProjectImportDTO;
 import com.holzyn.actor.domain.project.vo.ProjectVO;
 import com.holzyn.actor.domain.project.vo.WorldParseResultVO;
 import com.holzyn.actor.domain.project.dto.WorldSettingRequest;
+import com.holzyn.actor.domain.worldstore.WorldContext;
 import com.holzyn.actor.domain.worldstore.WorldLifecycleService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -129,10 +133,10 @@ public class WorldParseService {
     /** AI 追踪（P25；：替代 AiCallContext 静态调用）。 */
     private final TraceContextPort traceContextPort;
     private final ObjectMapper objectMapper;
-    private final com.holzyn.actor.shared.port.WorldSeedPort worldSeedPort;
+    private final com.holzyn.actor.shared.port.worldgen.WorldSeedPort worldSeedPort;
 
     /**
-     * 世界存档壳（V1.1.2-beta.1 M5，字段注入而非构造器注入：AGENTS §8.1.2 禁止改既有构造器）。
+ * 世界存档壳（V1.1.2-beta.1，字段注入而非构造器注入：AGENTS §8.1.2 禁止改既有构造器）。
      *
      * <p>本服务同样走老的 {@code ProjectService.create}，插出来的行没有 {@code project_uid}，
      * 分档存储下打不开；{@link WorldLifecycleService#mountNewWorld} 补壳并挂载后再写世界观/角色/知识。
@@ -142,28 +146,35 @@ public class WorldParseService {
     private WorldLifecycleService worldLifecycleService;
 
     /**
-     * 解析工作流主入口：分段 → （可选）扩写 → 建项目落世界观表 → 知识库存储 → 角色分离入库。
+     * Parse workflow entry: split, optional expansion, create the project plus world setting,
+     * store knowledge docs, then separate characters into the cast.
      *
-     * @param userId 归属用户 ID
+     * @param userId owning user id
      *
-     * @param fileTexts 各文件文本
+     * @param fileTexts text of each uploaded file
      *
-     * @param fileNames 各文件名
+     * @param fileNames name of each uploaded file
      *
-     * @param expand true=自动 AI 扩写不足 {@link #SEGMENT_MIN} 字的分段；false=分段后原样入库（默认，由用户决定是否扩写）
+     * @param expand true to AI-expand chunks under {@link #SEGMENT_MIN} characters; false stores
+     * them as written (default, the user decides)
      *
-     * @param wf 工作流日志回调（可为 null；后端终端日志始终输出）
+     * @param worldMode mode the created world gets ('daily' keeps the daily-mode promise); blank
+     * means normal, an unknown value fails the run instead of silently creating a normal world
      *
-     * @return 解析结果 VO（项目已创建）
+     * @param wf workflow log callback (may be null; terminal logging always happens)
+     *
+     * @return parse result VO; the project already exists
      */
     public WorldParseResultVO parseAndCreate(Long userId, List<String> fileTexts, List<String> fileNames,
-                                             boolean expand, WorkflowLog wf) {
+                                             boolean expand, String worldMode, WorkflowLog wf) {
+        WorldMode mode = resolveWorldMode(worldMode);
         long taskStart = System.currentTimeMillis();
         if (fileTexts == null || fileTexts.isEmpty()) {
             throw new BizException(400, "请至少上传一个文件");
         }
         info(wf, "[文件解析] 任务开始：文件 " + (fileNames == null ? 0 : fileNames.size()) + " 个"
-                + "，自动扩写=" + (expand ? "开启" : "关闭（默认，不足 " + SEGMENT_MIN + " 字的分段原样保留）"));
+                + "，自动扩写=" + (expand ? "开启" : "关闭（默认，不足 " + SEGMENT_MIN + " 字的分段原样保留）")
+                + "，世界模式=" + mode.label());
         String filesContent = buildFilesContent(fileTexts, fileNames);
 
         // ===== ① 文件分段（严格格式原文保留 / 格式不明确 AI 总结分段） =====
@@ -207,7 +218,7 @@ public class WorldParseService {
         // ===== ③ 创建项目 + 世界观分段落库 =====
         stage(wf, "项目创建与落库", 3, 6);
         info(wf, "[项目落库] 开始：项目名=" + seg.projectName);
-        ProjectVO project = createProjectAndWorld(userId, seg);
+        ProjectVO project = createProjectAndWorld(userId, seg, mode);
         info(wf, "[项目落库] 完成：项目 ID=" + project.id() + "，世界观分段已按类别写入数据表");
 
         // ===== ④ 原始文件全文落知识库（暂不向量化） =====
@@ -302,11 +313,13 @@ public class WorldParseService {
             try {
                 String prompt = promptCatalog.render(userId, null, PromptCatalog.CODE_WORLD_SEGMENT,
                         PromptVars.fromMap(Map.of("files_content", truncate(filesContent, TOTAL_MAX))))
-                        // 题材收敛到固定八类：提示词给选项（而不是让 AI 自由发挥），落库前还会
-                        // 再走一次 WorldSeedPort.normalizeGenre 兜底；映射不到就留空由用户在下拉里补选。
-                        + "\n\n【输出约束】genre 字段只能是以下八类之一："
+                        // Genre is bounded to a fixed set: the prompt offers the choices instead of
+                        // letting the model invent one, and the write path still normalises through
+                        // WorldSeedPort; an unmapped value stays empty for the user to pick.
+                        + "\n\n" + PromptSections.OUTPUT_RULES
+                        + " The genre field must be exactly one of these eight: "
                         + String.join(" / ", worldSeedPort.genreLabels())
-                        + "，不要输出这八类之外的任何分类名。";
+                        + ". Do not output any genre name outside them.";
                 AiChatRequest req = new AiChatRequest(null, List.of(
                         new AiChatRequest.ChatMessage("system", promptCatalog.systemMessage(userId, null,
                                 PromptCatalog.CODE_WORLD_SEGMENT,
@@ -424,11 +437,13 @@ public class WorldParseService {
         for (int attempt = 1; attempt <= MAX_RETRY; attempt++) {
             try {
                 String prompt = promptCatalog.render(userId, null, PromptCatalog.CODE_PROJECT_IMPORT_FIELD,
-                        PromptVars.fromMap(Map.of("field", fieldLabel, "requirement", "不少于 " + SEGMENT_MIN + " 字，以 3000 字为佳，最多不超过 " + SEGMENT_MAX + " 字",
+                        PromptVars.fromMap(Map.of("field", fieldLabel, "requirement",
+                                "at least " + SEGMENT_MIN + " characters, around 3000 is ideal, "
+                                        + "no more than " + SEGMENT_MAX,
                                 "project_name", nvl(seg.projectName), "world_name", nvl(seg.worldName),
                                 "current", nvl(current), "files_content", resolveFieldSource(filesContent, fieldKey))));
                 AiChatRequest req = new AiChatRequest(null, List.of(
-                        new AiChatRequest.ChatMessage("system", "你只输出严格的 JSON，不输出任何其他文字。"),
+                        new AiChatRequest.ChatMessage("system", PromptPhrases.JSON_ONLY),
                         new AiChatRequest.ChatMessage("user", prompt)), 0.3, AI_MAX_TOKENS, true);
                 AiChatResult result = traceContextPort.traceAiCall("world_segment", null, () ->
                         aiChatGateway.chatCompletion(userId, null, null, req));
@@ -519,18 +534,45 @@ public class WorldParseService {
     // ==================== ③ 建项目 + 落库 ====================
 
     /**
-     * 创建项目 + 世界观分段按类别落库（补充设定 → freeText）。
+     * Resolve the requested world mode. Blank means normal so older clients keep working;
+     * anything else must match a known code, because a silent fallback would create a world
+     * whose init wizard offers macro stages the user never picked.
      *
-     * @param userId 归属用户 ID
+     * @param worldMode raw request value (may be null)
      *
-     * @param seg 分段结果
-     *
-     * @return 创建后的项目 VO
+     * @return the resolved mode
      */
-    private ProjectVO createProjectAndWorld(Long userId, Segments seg) {
-        ProjectDTO projectDto = new ProjectDTO(truncate(seg.projectName, 100), null, truncate(seg.projectSummary, 2000), null);
-        ProjectVO project = projectService.create(projectDto);
-        // 分档存储（M5）：补世界壳并挂载，否则下面的世界观/角色/知识都写不进"这个世界的库"
+    private WorldMode resolveWorldMode(String worldMode) {
+        if (worldMode == null || worldMode.isBlank()) {
+            return WorldMode.NORMAL;
+        }
+        return WorldMode.find(worldMode)
+                .orElseThrow(() -> new BizException(400, "未知的世界模式：" + worldMode));
+    }
+
+    /**
+     * Create the project and write the world segments by category (supplement goes to freeText).
+     *
+     * @param userId owning user id
+     *
+     * @param seg segmentation result
+     *
+     * @param mode world mode stored on the project; a daily import must not come back as normal
+     * because the init wizard trims its stages from this field
+     *
+     * @return the created project VO
+     */
+    private ProjectVO createProjectAndWorld(Long userId, Segments seg, WorldMode mode) {
+        ProjectDTO projectDto = new ProjectDTO(truncate(seg.projectName, 100), null,
+                truncate(seg.projectSummary, 2000), null, mode.code());
+        // The project row belongs to the catalog database. If another world happens to be mounted
+        // when the wizard runs, the routing data source would send this insert to that world's
+        // mirror copy, where the global write guard rejects it (409) - so force the catalog here.
+        ProjectVO project;
+        try (WorldContext.Scope ignored = WorldContext.global()) {
+            project = projectService.create(projectDto);
+        }
+        // 分档存储：补世界壳并挂载，否则下面的世界观/角色/知识都写不进"这个世界的库"
         if (worldLifecycleService != null) {
             worldLifecycleService.mountNewWorld(project.id());
         }
@@ -539,6 +581,9 @@ public class WorldParseService {
                 // 文件解析的题材由 AI 抽取，同样收敛到固定八类；映射不到留空由用户补选
                 worldSeedPort.normalizeGenre(seg.genre),
                 null,
+                // The setting save below rewrites the mode snapshot; leaving it null would reset a
+                // daily import back to normal, so the same mode has to travel with the setting too.
+                mode.code(),
                 truncate(seg.era, 50),
                 truncate(seg.geography, 100000), truncate(seg.factions, 100000), truncate(seg.magicSystem, 100000),
                 truncate(seg.culture, 100000), truncate(seg.history, 100000), truncate(seg.supplement, 200000));

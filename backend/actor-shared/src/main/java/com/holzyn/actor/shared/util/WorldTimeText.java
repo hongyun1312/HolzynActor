@@ -18,71 +18,68 @@
 
 package com.holzyn.actor.shared.util;
 
+import com.holzyn.actor.shared.view.ContentLanguage;
+
 /**
- * 世界历文本与星期口径（剩余次批；世界域纯静态口径的唯一落点）。
+ * World calendar text and weekday vocabulary.
  *
- * <p><b>为什么下沉到 {@code shared.util}</b>：这 12 个方法原在
- * {@code domain.world.service.WorldClockService} 里，是<b>无状态纯函数</b>——只吃
- * {@code gameSecond}/{@code gameHour}/历法名，不碰时钟行、不碰 Spring。世界域收尾前，
- * 51 个 legacy 文件为了调 {@code formatGameTime}/{@code weekdayIndex} 这类纯函数而
- * 直接 import 世界域服务，等于为了「把秒数换成中文」把整条世界时钟链路钉进消费方。
- * 口径只能有一份，所以留在原处、由 {@code WorldClockService} 委托到这里。</p>
+ * <p>These are pure functions over a game second: no clock row, no Spring. They were extracted from
+ * the world clock service because dozens of legacy classes imported a world-domain service only to
+ * turn a number into a date, which pinned the whole clock chain into every consumer.</p>
  *
- * <p><b>与 {@code WorldClockService} 的关系</b>：后者保留同名静态方法并逐条委托，
- * 世界域内部（引擎/时间线/宏观调度）与既有单测的调用点零改动；跨模块消费方改用本类。
- * 两处实现若出现第二份，就是「同一个世界历两种写法」的开始。</p>
+ * <p>Calendar constants: 24 hours a day, 30 days a month, 12 months a year. The simplified calendar
+ * is deliberate: a world calendar is not a real one.</p>
  *
- * <p><b>历法常量</b>：1 日 = 24 时、1 月 = 30 日、1 年 = 12 月 = 360 日。
- * 这条简化历法写在 {@code WorldClockService} 里已有多年，下沉时原样保留——
- * 它不是随手写的近似，而是「世界历不含真实历法」的显式裁定。</p>
- *
- * <p><b>为什么没有时区/真实时间方法</b>：本类只做「游戏秒 ↔ 文本」。真实时刻到游戏时刻的换算
- * 依赖世界时钟行（锚点/速率/暂停），那属于 {@code SimClock}（P07），不在这里。</p>
+ * <p>Two renderings exist for every text, chosen by the world's content language. The Chinese
+ * rendering is the historical one and must stay byte-identical, because it is stored in chronicles,
+ * summaries and prompt inputs of worlds that already exist.</p>
  */
 public final class WorldTimeText {
 
-    /** 世界历常量：1 日 = 24 游戏小时（秒数）。 */
+    /** Seconds in a game day. */
     public static final long SECONDS_PER_DAY = 86400L;
 
-    /** 世界历常量：1 月 = 30 日。 */
+    /** Seconds in a game month (30 days). */
     public static final long SECONDS_PER_MONTH = 30L * SECONDS_PER_DAY;
 
-    /** 世界历常量：1 年 = 12 月 = 360 日。 */
+    /** Seconds in a game year (12 months of 30 days). */
     public static final long SECONDS_PER_YEAR = 12L * SECONDS_PER_MONTH;
 
-    /** 一周天数：世界历简化为 7 日周（1=周一 … 7=周日）。 */
+    /** Days in a week; 1 = Monday through 7 = Sunday. */
     public static final int DAYS_PER_WEEK = 7;
 
-    /** 默认速率：每真实小时推进的游戏小时数（=1 真实小时推进 1 游戏日）。 */
+    /** Default rate: game hours advanced per real hour. */
     public static final int DEFAULT_RATE = 24;
 
-    /** 缺省历法名（世界观未命名时使用）。 */
+    /** Calendar name used when the world never named one. */
     public static final String DEFAULT_CALENDAR = "世界历";
 
+    /** Calendar name used for English worlds that never named one. */
+    public static final String DEFAULT_CALENDAR_EN = "World calendar";
+
     private static final String[] WEEKDAY_LABELS = {"周一", "周二", "周三", "周四", "周五", "周六", "周日"};
+
+    private static final String[] WEEKDAY_LABELS_EN = {"Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"};
 
     private WorldTimeText() {
     }
 
     /**
-     * 世界历时间点 → 游戏总秒数（世界初始化落锚点用）。
+     * Converts one calendar moment to a game second.
      *
-     * <p>规则与 {@link #formatWorldTime} 同源：1 日 = 24 时，1 月 = 30 日，1 年 = 12 月；
-     * 各分量越界时自动夹取（year 最小 1，month 1-12，day 1-30，hour 0-23，minute/second 0-59）。</p>
+     * @param year year, at least 1
      *
-     * @param year 年（≥1）
+     * @param month month, 1 to 12
      *
-     * @param month 月（1-12）
+     * @param day day, 1 to 30
      *
-     * @param day 日（1-30）
+     * @param hour hour, 0 to 23
      *
-     * @param hour 时（0-23）
+     * @param minute minute, 0 to 59
      *
-     * @param minute 分（0-59）
+     * @param second second, 0 to 59
      *
-     * @param second 秒（0-59）
-     *
-     * @return 自纪元起的游戏总秒数
+     * @return game second counted from the epoch
      */
     public static long calendarToGameSecond(int year, int month, int day, int hour, int minute, int second) {
         long y = Math.max(1, year);
@@ -100,32 +97,63 @@ public final class WorldTimeText {
     }
 
     /**
-     * 世界历时间文本（秒级 → 完整格式）：「XX历 YYYY年MM月DD日 HH时MM分SS秒」。
+     * Full world calendar text, down to the second.
      *
-     * @param gameSecond 自纪元起的游戏总秒数（负数按 0 处理）
+     * @param gameSecond game second, negatives treated as zero
      *
-     * @param calendar 历法名（如「暖绒市历」；空用「世界历」）
+     * @param calendar calendar name, blank uses the default one
      *
-     * @return 世界历完整时间文本
+     * @return Chinese calendar text
      */
     public static String formatWorldTime(long gameSecond, String calendar) {
-        return formatWorldTime0(gameSecond, calendar, true);
+        return formatWorldTime0(gameSecond, calendar, true, ContentLanguage.ZH_CN);
     }
 
     /**
-     * 世界历时间文本（<b>到分</b>）：「XX历 YYYY年MM月DD日 HH时MM分」（时间线节点展示用）。
+     * World calendar text down to the minute.
      *
-     * @param gameSecond 自纪元起的游戏总秒数（负数按 0 处理）
+     * @param gameSecond game second, negatives treated as zero
      *
-     * @param calendar 历法名（空用「世界历」）
+     * @param calendar calendar name, blank uses the default one
      *
-     * @return 世界历时间文本（到分）
+     * @return Chinese calendar text without seconds
      */
     public static String formatWorldTimeMinute(long gameSecond, String calendar) {
-        return formatWorldTime0(gameSecond, calendar, false);
+        return formatWorldTime0(gameSecond, calendar, false, ContentLanguage.ZH_CN);
     }
 
-    private static String formatWorldTime0(long gameSecond, String calendar, boolean withSecond) {
+    /**
+     * Full world calendar text in the given language.
+     *
+     * @param gameSecond game second, negatives treated as zero
+     *
+     * @param calendar calendar name, blank uses the default one
+     *
+     * @param language world content language
+     *
+     * @return calendar text in that language
+     */
+    public static String formatWorldTime(long gameSecond, String calendar, ContentLanguage language) {
+        return formatWorldTime0(gameSecond, calendar, true, language);
+    }
+
+    /**
+     * Calendar text down to the minute in the given language.
+     *
+     * @param gameSecond game second, negatives treated as zero
+     *
+     * @param calendar calendar name, blank uses the default one
+     *
+     * @param language world content language
+     *
+     * @return calendar text in that language
+     */
+    public static String formatWorldTimeMinute(long gameSecond, String calendar, ContentLanguage language) {
+        return formatWorldTime0(gameSecond, calendar, false, language);
+    }
+
+    private static String formatWorldTime0(long gameSecond, String calendar, boolean withSecond,
+                                           ContentLanguage language) {
         long normalized = Math.max(0L, gameSecond);
         long sec = normalized % 60;
         long min = (normalized / 60) % 60;
@@ -133,7 +161,17 @@ public final class WorldTimeText {
         long dayOfMonth = (normalized / SECONDS_PER_DAY) % 30 + 1;
         long month = (normalized / SECONDS_PER_MONTH) % 12 + 1;
         long year = normalized / SECONDS_PER_YEAR + 1;
-        String cal = (calendar == null || calendar.isBlank()) ? DEFAULT_CALENDAR : calendar;
+        boolean english = language == ContentLanguage.EN_US;
+        String cal = calendar == null || calendar.isBlank()
+                ? (english ? DEFAULT_CALENDAR_EN : DEFAULT_CALENDAR)
+                : calendar;
+        if (english) {
+            return withSecond
+                    ? String.format("%s, year %04d, month %02d, day %02d, %02d:%02d:%02d",
+                    cal, year, month, dayOfMonth, hour, min, sec)
+                    : String.format("%s, year %04d, month %02d, day %02d, %02d:%02d",
+                    cal, year, month, dayOfMonth, hour, min);
+        }
         if (withSecond) {
             return String.format("%s %04d年%02d月%02d日 %02d时%02d分%02d秒", cal, year, month, dayOfMonth, hour, min, sec);
         }
@@ -141,62 +179,97 @@ public final class WorldTimeText {
     }
 
     /**
-     * 游戏时刻 → 当日小时内分钟。
+     * Minute within the hour of a game moment.
      *
-     * @param gameSecond 游戏总秒数（可为负，按 floorMod 归一）
+     * @param gameSecond game second, negatives normalised by floorMod
      *
-     * @return 当日小时内分钟（0-59）
+     * @return minute of hour, 0 to 59
      */
     public static int minuteOfHour(long gameSecond) {
         return (int) Math.floorMod(gameSecond / 60L, 60L);
     }
 
     /**
-     * 游戏时刻 → 当日分钟。
+     * Minute within the day of a game moment.
      *
-     * @param gameSecond 游戏总秒数（可为负，按 floorMod 归一）
+     * @param gameSecond game second, negatives normalised by floorMod
      *
-     * @return 当日分钟（0-1439）
+     * @return minute of day, 0 to 1439
      */
     public static int dayMinuteOf(long gameSecond) {
         return (int) Math.floorMod(gameSecond / 60L, 24L * 60L);
     }
 
     /**
-     * 是否跨越游戏日边界（用于触发「每游戏日」级推进动作：角色行动/世界事件）。
+     * Whether two game hours fall on different game days.
      *
-     * @param fromHour 起始游戏小时
+     * <p>Drives everything that happens once per game day: character actions and world events.</p>
      *
-     * @param toHour 结束游戏小时
+     * @param fromHour starting game hour
      *
-     * @return true 表示跨越了至少一个游戏日
+     * @param toHour ending game hour
+     *
+     * @return true when at least one game day boundary was crossed
      */
     public static boolean crossesDay(long fromHour, long toHour) {
         return Math.floorDiv(fromHour, 24) != Math.floorDiv(toHour, 24);
     }
 
     /**
-     * 游戏时刻格式化：第 X 日 + 时段描述（如「第 3 日·午后」）。
+     * Day number and time of day, such as {@code 第 3 日·午后}.
      *
-     * @param gameHour 游戏小时数
+     * @param gameHour total game hours
      *
-     * @return 格式化文本
+     * @return Chinese day-and-period text
      */
     public static String formatGameTime(long gameHour) {
+        return formatGameTime(gameHour, ContentLanguage.ZH_CN);
+    }
+
+    /**
+     * Day number and time of day in the given language.
+     *
+     * @param gameHour total game hours
+     *
+     * @param language world content language
+     *
+     * @return day-and-period text in that language
+     */
+    public static String formatGameTime(long gameHour, ContentLanguage language) {
         long day = Math.floorDiv(gameHour, 24) + 1;
         int hourOfDay = (int) Math.floorMod(gameHour, 24);
+        if (language == ContentLanguage.EN_US) {
+            return "day " + day + " · " + periodText(hourOfDay, language);
+        }
         return "第 " + day + " 日·" + periodText(hourOfDay);
     }
 
     /**
-     * 时段描述（游戏小时 → 中文时段）。
+     * Time of day for an hour of the day.
      *
-     * @param hourOfDay 当日小时（0-23）
+     * @param hourOfDay hour, 0 to 23
      *
-     * @return 时段文本
+     * @return Chinese period text
      */
     public static String periodText(int hourOfDay) {
+        return periodText(hourOfDay, ContentLanguage.ZH_CN);
+    }
+
+    /**
+     * Time of day in the given language.
+     *
+     * @param hourOfDay hour, 0 to 23
+     *
+     * @param language world content language
+     *
+     * @return period text in that language
+     */
+    public static String periodText(int hourOfDay, ContentLanguage language) {
         int h = Math.floorMod(hourOfDay, 24);
+        return language == ContentLanguage.EN_US ? englishPeriod(h) : chinesePeriod(h);
+    }
+
+    private static String chinesePeriod(int h) {
         if (h >= 0 && h <= 5) {
             return "深夜";
         }
@@ -221,15 +294,39 @@ public final class WorldTimeText {
         return "深夜";
     }
 
+    private static String englishPeriod(int h) {
+        if (h >= 0 && h <= 5) {
+            return "deep night";
+        }
+        if (h >= 6 && h <= 7) {
+            return "early morning";
+        }
+        if (h >= 8 && h <= 11) {
+            return "morning";
+        }
+        if (h >= 12 && h <= 13) {
+            return "midday";
+        }
+        if (h >= 14 && h <= 17) {
+            return "afternoon";
+        }
+        if (h >= 18 && h <= 19) {
+            return "dusk";
+        }
+        if (h >= 20 && h <= 22) {
+            return "night";
+        }
+        return "deep night";
+    }
+
     /**
-     * 世界历星期（1=周一 … 7=周日）。
+     * Weekday index of a game moment, 1 = Monday through 7 = Sunday.
      *
-     * <p>换算：{@code floorDiv(gameSecond, 86400)} 为 0 基日序号，
-     * {@code floorMod(day, 7) + 1} 即星期；因此 gameSecond=0（0001 年 01 月 01 日）为<b>周一</b>。</p>
+     * <p>Game second zero (year 1, month 1, day 1) falls on a Monday.</p>
      *
-     * @param gameSecond 游戏总秒数（可为负，按 floorMod 归一）
+     * @param gameSecond game second, negatives normalised by floorMod
      *
-     * @return 1..7（1=周一，7=周日）
+     * @return weekday, 1 to 7
      */
     public static int weekdayIndex(long gameSecond) {
         long day = Math.floorDiv(gameSecond, SECONDS_PER_DAY);
@@ -237,22 +334,36 @@ public final class WorldTimeText {
     }
 
     /**
-     * 星期中文名。
+     * Weekday name.
      *
-     * @param weekday {@link #weekdayIndex(long)} 的返回值（越界按 7 取模归一）
+     * @param weekday value from {@link #weekdayIndex}, out-of-range values normalised
      *
-     * @return 「周一」…「周日」
+     * @return Chinese weekday name
      */
     public static String weekdayLabel(int weekday) {
         return WEEKDAY_LABELS[Math.floorMod(weekday - 1, DAYS_PER_WEEK)];
     }
 
     /**
-     * 是否周末（周六/周日）。
+     * Weekday name in the given language.
      *
-     * @param weekday {@link #weekdayIndex(long)} 的返回值
+     * @param weekday value from {@link #weekdayIndex}, out-of-range values normalised
      *
-     * @return true=周末
+     * @param language world content language
+     *
+     * @return weekday name in that language
+     */
+    public static String weekdayLabel(int weekday, ContentLanguage language) {
+        return (language == ContentLanguage.EN_US ? WEEKDAY_LABELS_EN : WEEKDAY_LABELS)[
+                Math.floorMod(weekday - 1, DAYS_PER_WEEK)];
+    }
+
+    /**
+     * Whether a weekday is part of the weekend.
+     *
+     * @param weekday value from {@link #weekdayIndex}
+     *
+     * @return true for Saturday and Sunday
      */
     public static boolean isWeekend(int weekday) {
         int w = Math.floorMod(weekday - 1, DAYS_PER_WEEK) + 1;
@@ -260,11 +371,11 @@ public final class WorldTimeText {
     }
 
     /**
-     * 速率归一化：{@code null} 或非正数一律取默认 24（1 真实小时 = 1 游戏日）。
+     * Rate normalisation: null or non-positive values become the default of 24.
      *
-     * @param rate 数据库里的速率（可能为 null）
+     * @param rate stored rate, may be null
      *
-     * @return 归一化后的速率（≥ 1）
+     * @return rate, at least 1
      */
     public static int normalizeRate(Integer rate) {
         return rate == null || rate <= 0 ? DEFAULT_RATE : rate;

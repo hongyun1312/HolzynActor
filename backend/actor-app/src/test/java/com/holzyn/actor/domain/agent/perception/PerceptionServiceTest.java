@@ -1,6 +1,6 @@
 package com.holzyn.actor.domain.agent.perception;
 
-import com.holzyn.actor.shared.dto.KnowledgeHit;
+import com.holzyn.actor.shared.dto.memory.KnowledgeHit;
 import com.holzyn.actor.domain.agent.event.EventQuery;
 import com.holzyn.actor.domain.agent.event.WorldEventBus;
 import com.holzyn.actor.domain.npc.profile.entity.ActorCharacter;
@@ -16,11 +16,11 @@ import com.holzyn.actor.domain.knowledge.service.KnowledgeRetrievalService;
 import com.holzyn.actor.domain.world.entity.ActorEvent;
 import com.holzyn.actor.domain.world.fact.service.WorldFactQuery;
 import com.holzyn.actor.domain.world.service.WorldClockService;
-import com.holzyn.actor.shared.dto.MapMovementView;
-import com.holzyn.actor.shared.dto.SandboxStateView;
-import com.holzyn.actor.shared.port.MapQueryPort;
-import com.holzyn.actor.shared.port.MovementPort;
-import com.holzyn.actor.shared.port.SpatialQueryPort;
+import com.holzyn.actor.shared.dto.map.MapMovementView;
+import com.holzyn.actor.shared.dto.map.SandboxStateView;
+import com.holzyn.actor.shared.port.map.MapQueryPort;
+import com.holzyn.actor.shared.port.map.MovementPort;
+import com.holzyn.actor.shared.port.map.SpatialQueryPort;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -44,12 +44,17 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * PerceptionService（B2 F2 感知上下文）单元测试（与实现同包，访问纯逻辑静态方法）。
- * <p>职责：验证感知上下文组装（游戏时间 / 自身状态[特殊型 current_activity、普通型 actor_state 运行态] /
- * 可见事件[经事件总线 visibility 过滤] / 关系摘要[按 id/按名]）与【当前所见】文本渲染（空态/分节跳过）。</p>
- * <p>O6 G1a 口径：统一身份引用 {@code npc:{id}}（不再编码类型，类型查 {@code actor_profile.type}）；
- * 普通型 {@code state}/{@code last_action} 的运行态唯一家是 {@code actor_state}（经
- * {@link NpcActivityStateService} 读写）。</p>
+ * Unit tests for the perception context of PerceptionService (F2), in the same package as the implementation and
+ * reaching the static pure logic directly.
+ *
+ * It verifies the assembly of the perception context, covering the game time, the own state, which for a special
+ * character is current_activity and for an ordinary one is the runtime state in actor_state, the visible events
+ * filtered by the visibility of the event bus, and the relationship summary by id or by name, together with the
+ * rendering of the currently seen text, both for the empty case and for skipping sections.
+ *
+ * The O6 G1a criterion uses the unified npc:{id} reference without encoding the type, which is read from
+ * actor_profile.type. For an ordinary character the runtime home of state and last_action is actor_state, read and
+ * written through NpcActivityStateService.
  */
 class PerceptionServiceTest {
 
@@ -67,24 +72,28 @@ class PerceptionServiceTest {
         worldClockService = Mockito.mock(WorldClockService.class);
         worldEventBus = Mockito.mock(WorldEventBus.class);
         stateRepository = Mockito.mock(ActorNpcStateRepository.class);
-        //：感知只认契约——用真实适配器包住 mock 仓储，测试仍按仓储打桩
+        // perception only knows contracts, so the real adapter wraps the mock repository and the test still stubs
+        // at the repository.
         service = new PerceptionService(
                 com.holzyn.actor.testsupport.ViewFixtures.queryPort(characterRepository, relationRepository),
                 worldClockService, worldEventBus);
         ReflectionTestUtils.setField(service, "npcActivityStateService",
                 com.holzyn.actor.testsupport.ViewFixtures.activityPort(
-                        // R4a-A4：新增事件总线/时钟两个依赖，本测试不验事件（null=不发布）
+                        // the event bus and the clock were added as dependencies, and this test does not
+                        // exercise events, so null means nothing is published.
                         new NpcActivityStateService(stateRepository, null, null)));
         when(worldClockService.currentGameHour(1L)).thenReturn(888L);
         when(worldClockService.gameTimeTextOf(eq(1L), any())).thenReturn("罗小黑战记历 0001年01月19日 20时00分");
         when(worldEventBus.query(anyLong(), any(EventQuery.class))).thenReturn(List.of());
         when(relationRepository.findByProjectId(anyLong())).thenReturn(List.of());
+        com.holzyn.actor.testsupport.PortStubs.fill(service);
     }
 
-    // ==================== 组装（special） ====================
+    // ==================== Assembly (special) ====================
 
     /**
-     * 特殊角色感知组装：游戏时间 + 自身状态（current_activity/location）+ 可见事件 + 关系摘要。
+     * Special character perception assembly: the game time, the own state with current_activity and location, the
+     * visible events and the relationship summary.
      */
     @Test
     void buildPerceptionForSpecialCharacter() {
@@ -125,7 +134,72 @@ class PerceptionServiceTest {
     }
 
     /**
-     * 普通 NPC：自身状态来自 actor_state 运行态（activity_state + last_action），关系按名称匹配。
+     * Relation learning events are engine accounting ("好感 15→24（累计 Δ9…）"), not something anyone can watch
+     * happen. The visible list keeps the action event and drops the bookkeeping one, so the thought bubble and the
+     * prompt never show raw affinity counters.
+     */
+    @Test
+    void visibleEventsDropRelationBookkeeping() {
+        ActorCharacter ch = new ActorCharacter();
+        ch.setId(3L);
+        ch.setName("罗小黑");
+        ch.setProjectId(1L);
+        ch.setCurrentActivity("巡视妖灵会馆");
+        ch.setLocation("妖灵会馆大厅");
+        when(characterRepository.findById(3L)).thenReturn(Optional.of(ch));
+
+        ActorEvent rel = new ActorEvent();
+        rel.setTitle("罗小黑 与 鹿野 往来渐密");
+        rel.setContent("好感 15→24（累计 Δ9，7 次往来），信任 0→1，状态=相识；起因：群聊互动");
+        rel.setKind("relation");
+        ActorEvent action = new ActorEvent();
+        action.setTitle("罗小黑：巡视妖灵会馆");
+        action.setContent("在会馆大厅巡视");
+        action.setKind("action");
+        when(worldEventBus.query(anyLong(), any(EventQuery.class)))
+                .thenReturn(List.of(rel.toView(), action.toView()));
+
+        PerceptionVO vo = service.buildPerception(1L, "npc:3", null);
+
+        assertEquals(1, vo.visibleEvents().size());
+        assertEquals("罗小黑：巡视妖灵会馆：在会馆大厅巡视", vo.visibleEvents().get(0));
+    }
+
+    /**
+     * The frame generator writes completion rows ("第377715日世界帧已生成（来源=ai）") that are pure engine
+     * bookkeeping. They reached the thought bubble as 「我注意到：世界帧·第377715日：…」, so the visibility
+     * filter must drop them the same way it drops relation counters.
+     */
+    @Test
+    void visibleEventsDropWorldFrameBookkeeping() {
+        ActorCharacter ch = new ActorCharacter();
+        ch.setId(4L);
+        ch.setName("陈老栓");
+        ch.setProjectId(1L);
+        ch.setCurrentActivity("在码头等水");
+        ch.setLocation("河岸码头");
+        when(characterRepository.findById(4L)).thenReturn(Optional.of(ch));
+
+        ActorEvent frame = new ActorEvent();
+        frame.setTitle("世界帧·第377715日");
+        frame.setContent("第377715日世界帧已生成（来源=ai），今日无重大宏观事件。");
+        frame.setKind("world_frame");
+        ActorEvent action = new ActorEvent();
+        action.setTitle("陈老栓：查看水位");
+        action.setContent("蹲在码头看水痕");
+        action.setKind("action");
+        when(worldEventBus.query(anyLong(), any(EventQuery.class)))
+                .thenReturn(List.of(frame.toView(), action.toView()));
+
+        PerceptionVO vo = service.buildPerception(1L, "npc:4", null);
+
+        assertEquals(1, vo.visibleEvents().size());
+        assertEquals("陈老栓：查看水位：蹲在码头看水痕", vo.visibleEvents().get(0));
+    }
+
+    /**
+     * Ordinary NPC: the own state comes from the runtime state in actor_state, holding activity_state and last_action,
+     * and relationships are matched by name.
      */
     @Test
     void buildPerceptionForCommonNpcRef() {
@@ -133,11 +207,13 @@ class PerceptionServiceTest {
         npc.setId(12L);
         npc.setName("石鳞");
         npc.setProjectId(1L);
-        // G1a：单主表下普通型必须显式 type=common（实体默认值是 special）
+        // G1a: with the single main table an ordinary character must set type=common explicitly, because the entity
+        // default is special.
         npc.setType("common");
         npc.setLocation("城东市场");
         when(characterRepository.findById(12L)).thenReturn(Optional.of(npc));
-        // G1a：state/last_action 唯一家在 actor_state（主表实体已无这两列）
+        // G1a: the only home of state and last_action is actor_state, since the main-table entity no longer has those
+        // columns.
         ActorNpcState st = new ActorNpcState();
         st.setProjectId(1L);
         st.setNpcRef("npc:12");
@@ -147,8 +223,10 @@ class PerceptionServiceTest {
         when(stateRepository.findByProjectIdAndNpcRef(1L, "npc:12")).thenReturn(Optional.of(st));
 
         ActorCharacterRelation rel = new ActorCharacterRelation();
-        // G1a：统一引用 npc:{id} 后关系摘要按 from/to 的 actor_profile.id 匹配（按名匹配仅作解析失败回退），
-        // 故普通型关系行必须携带 id（12）——这正是单表合并修好的"普通型关系行无 id 只能按名兜底"问题
+        // G1a: with the unified npc:{id} reference the relationship summary matches on actor_profile.id for from and
+        // to, falling back to name matching only when resolution fails, so an ordinary relationship row must carry the
+        // id 12. That is exactly the problem the single-table merge fixed, where an ordinary relationship row without an
+        // id could only be matched by name.
         rel.setFromCharacterId(12L);
         rel.setToCharacterId(0L);
         rel.setFromName("石鳞");
@@ -166,8 +244,11 @@ class PerceptionServiceTest {
     }
 
     /**
-     * 非法 ref / 不存在角色 → 空视图（返回空视图而非崩溃，调用方安全跳过）。
-     * <p>角色不存在时仍带游戏时间（时间始终可注入），但无自身状态/事件/关系——渲染不含状态句。</p>
+     * An illegal ref or a character that does not exist yields an empty view rather than a crash, so the caller can
+     * skip safely.
+     *
+     * When the character does not exist the game time is still present, since time can always be injected, but there is
+     * no own state, no events and no relationship, so the rendered text carries no state sentence.
      */
     @Test
     void buildPerceptionEmptyForMissingCharacter() {
@@ -184,7 +265,8 @@ class PerceptionServiceTest {
     }
 
     /**
-     * 时钟不可用（无时间）且无任何可感知内容 → 空串（调用方跳过注入，保持旧行为）。
+     * An unavailable clock, hence no time, together with nothing perceivable yields an empty string, and the caller
+     * skips the injection as before.
      */
     @Test
     void renderEmptyWhenClockUnavailable() {
@@ -195,7 +277,7 @@ class PerceptionServiceTest {
     }
 
     /**
-     * 非法 characterRef → null（调用方安全跳过）。
+     * An illegal characterRef yields null and the caller skips safely.
      */
     @Test
     void buildPerceptionNullForInvalidRef() {
@@ -203,10 +285,10 @@ class PerceptionServiceTest {
         assertNull(service.buildPerception(null, "npc:3", null));
     }
 
-    // ==================== 文本渲染（纯静态） ====================
+    // ==================== Text rendering (pure static) ====================
 
     /**
-     * 完整渲染：时间 + 地点/状态 + 事件 + 关系。
+     * Full rendering: the time, the place and state, the events and the relationships.
      */
     @Test
     void renderFullText() {
@@ -214,22 +296,22 @@ class PerceptionServiceTest {
                 "巡视妖灵会馆", List.of("城东市场发生骚乱"), List.of("与鹿野：搭档"), "【当前目标】- 修复与旧友的关系", "【今日计划】- 当前（8时）：前往城东市场采购药材",
                 List.of("世界规则：禁灵咒：本世界禁止对人类使用禁灵咒"));
         String text = PerceptionText.render(vo);
-        assertTrue(text.startsWith("【当前所见】"));
+        assertTrue(text.startsWith("【What you see】"));
         assertTrue(text.contains("现在是罗小黑战记历 0001年01月19日 20时00分"));
         assertTrue(text.contains("你在妖灵会馆大厅，正在巡视妖灵会馆"));
         assertTrue(text.contains("城东市场发生骚乱"));
         assertTrue(text.contains("与鹿野：搭档"));
-        // D2 F7：目标/计划段注入
+        // D2 F7: the goal and plan section is injected.
         assertTrue(text.contains("【当前目标】"));
         assertTrue(text.contains("【今日计划】"));
-        // D3 F8：情境知识段注入
+        // D3 F8: the situational knowledge section is injected.
         assertTrue(text.contains("你知晓的相关世界知识"));
         assertTrue(text.contains("禁灵咒"));
     }
 
-    // ==================== D3 F8 情境知识 ====================
+    // ==================== D3 F8 situational knowledge ====================
 
-    /** F8：感知附带情境知识片段（知识检索命中 → knowledgeHints + 渲染注入） */
+    /** F8: perception carries situational knowledge fragments, so a knowledge retrieval hit fills knowledgeHints and is injected into the rendered text. */
     @Test
     void buildPerceptionIncludesKnowledgeHints() throws Exception {
         ActorCharacter ch = new ActorCharacter();
@@ -259,7 +341,7 @@ class PerceptionServiceTest {
         assertTrue(text.contains("禁灵咒"));
     }
 
-    /** F8：检索未命中 → 空列表，感知正常（零成本降级） */
+    /** F8: a retrieval miss yields an empty list and perception proceeds normally, which is degradation at zero cost. */
     @Test
     void knowledgeEmptyWhenNoHits() throws Exception {
         ActorCharacter ch = new ActorCharacter();
@@ -283,7 +365,7 @@ class PerceptionServiceTest {
         assertFalse(text.contains("你知晓的相关世界知识"));
     }
 
-    /** F8：开关关闭 → 不检索不注入（行为与 D2 一致） */
+    /** F8: with the switch off nothing is retrieved and nothing is injected, matching the behaviour of D2. */
     @Test
     void knowledgeSkippedWhenDisabled() throws Exception {
         ActorCharacter ch = new ActorCharacter();
@@ -304,9 +386,9 @@ class PerceptionServiceTest {
         verify(knowledgeRetrievalService, never()).search(anyLong(), anyLong(), anyLong(), anyString(), eq(3));
     }
 
-    // ==================== D3 F10 感知在场过滤 ====================
+    // ==================== D3 F10 presence filtering in perception ====================
 
-    /** F10：感知可见事件查询传入角色归一化 location_id（location 事件仅同地点在场者可见） */
+    /** F10: the visible event query passes the normalised location_id of the character, so a location event is visible only to those present at that place. */
     @Test
     void visibleEventsPassesCharacterLocationId() {
         ActorCharacter ch = new ActorCharacter();
@@ -326,7 +408,7 @@ class PerceptionServiceTest {
         assertEquals("npc:3", captor.getValue().characterRef());
     }
 
-    /** 反射设置私有字段（测试专用；保持构造器不变，服务字段注入可独立验证） */
+    /** Sets a private field through reflection, for tests only, which keeps the constructor unchanged and lets the field injection of the service be verified separately. */
     private static void setField(Object target, String fieldName, Object value) throws Exception {
         java.lang.reflect.Field f = target.getClass().getDeclaredField(fieldName);
         f.setAccessible(true);
@@ -334,8 +416,9 @@ class PerceptionServiceTest {
     }
 
     /**
-     * M2 L1 工作记忆：感知文本构建时①写感知快照/情境知识上下文工作项（单槽写入）
-     * ②追加【当前情境】热缓冲段。
+ * L1 working memory: when the perception text is built, first the perception snapshot and the situational
+     * knowledge context are written as working items into a single slot, and then the current situation hot buffer is
+     * appended.
      */
     @Test
     void buildPerceptionTextWritesWorkingSnapshotsAndInjectsSegment() throws Exception {
@@ -354,28 +437,28 @@ class PerceptionServiceTest {
         setField(service, "knowledgeRetrievalService", knowledgeRetrievalService);
         setField(service, "knowledgeEnabled", true);
 
-        com.holzyn.actor.shared.port.WorkingMemoryPort workingService =
-                Mockito.mock(com.holzyn.actor.shared.port.WorkingMemoryPort.class);
+        com.holzyn.actor.shared.port.memory.WorkingMemoryPort workingService =
+                Mockito.mock(com.holzyn.actor.shared.port.memory.WorkingMemoryPort.class);
         setField(service, "memoryWorkingService", workingService);
         setField(service, "workingPerceptionEnabled", true);
         when(workingService.injectWorkingSegment(eq(1L), eq("npc:3")))
-                .thenReturn("【当前情境】以下是该角色当前进行中的关注项（工作记忆），回答时自然参考：\n- [任务] 当前行动：巡视会馆");
+                .thenReturn("【Working focus】以下是该角色当前进行中的关注项（工作记忆），回答时自然参考：\n- [任务] 当前行动：巡视会馆");
 
         String text = service.buildPerceptionText(1L, "npc:3", null);
 
-        // ① 感知快照 + 情境知识上下文工作项写入（单槽）
+        // The perception snapshot and the situational knowledge context are written as working items into one slot.
         verify(workingService).writePerception(eq(1L), eq("npc:3"),
                 org.mockito.ArgumentMatchers.contains("妖灵会馆大厅"), eq(2));
         verify(workingService).writeContext(eq(1L), eq("npc:3"),
                 org.mockito.ArgumentMatchers.contains("禁灵咒"), eq(2));
-        // ② 【当前情境】热缓冲段追加到感知文本
-        assertTrue(text.contains("【当前情境】"));
+        // The current situation hot buffer is appended to the perception text.
+        assertTrue(text.contains("【Working focus】"));
         assertTrue(text.contains("当前行动：巡视会馆"));
     }
 
     /**
-     * M3 L3 核心记忆：buildPerceptionText 默认注入【核心记忆】恒在段（感知注入组合首部）；
-     * includeCore=false（对话场景去重）时不注入。
+ * L3 core memory: buildPerceptionText injects the always-present core memory section by default at the head of
+     * the perception injection, and includeCore=false, used to deduplicate in dialogue scenarios, skips it.
      */
     @Test
     void buildPerceptionTextCoreSegmentIncludeControl() throws Exception {
@@ -387,23 +470,24 @@ class PerceptionServiceTest {
         ch.setLocation("妖灵会馆大厅");
         when(characterRepository.findById(3L)).thenReturn(Optional.of(ch));
 
-        com.holzyn.actor.shared.port.MemoryQueryPort coreService =
-                Mockito.mock(com.holzyn.actor.shared.port.MemoryQueryPort.class);
+        com.holzyn.actor.shared.port.memory.MemoryQueryPort coreService =
+                Mockito.mock(com.holzyn.actor.shared.port.memory.MemoryQueryPort.class);
         setField(service, "coreMemoryService", coreService);
         when(coreService.coreSegmentOf(eq(1L), eq("npc:3")))
-                .thenReturn("【核心记忆】以下是该角色恒定在上下文的核心身份信息（静态基线 + 核心块），回答时始终以此为准：\n—— 身份基线 ——\n身份：罗小黑");
+                .thenReturn("【Core memory】以下是该角色恒定在上下文的核心身份信息（静态基线 + 核心块），回答时始终以此为准：\n-- Identity baseline --\n身份：罗小黑");
 
         String withCore = service.buildPerceptionText(1L, "npc:3", null);
         String withoutCore = service.buildPerceptionText(1L, "npc:3", null, false);
 
-        assertTrue(withCore.contains("【核心记忆】"), "默认应注入 L3 核心记忆段");
-        assertTrue(withCore.indexOf("【核心记忆】") < withCore.indexOf("现在是"), "L3 段应在感知文本首部");
-        assertFalse(withoutCore.contains("【核心记忆】"), "includeCore=false 时感知段不重复注入 L3");
+        assertTrue(withCore.contains("【Core memory】"), "默认应注入 L3 核心记忆段");
+        assertTrue(withCore.indexOf("【Core memory】") < withCore.indexOf("现在是"), "L3 段应在感知文本首部");
+        assertFalse(withoutCore.contains("【Core memory】"), "includeCore=false 时感知段不重复注入 L3");
     }
 
     /**
-     * M3 【当前状态】段：buildPerceptionText 默认注入（核心后、当前所见前）；includeState=false 跳过；
-     * buildDialogPerceptionText 按对话开关注入（双轨全量，M3 决策确认）。
+ * The current state section is injected by default in buildPerceptionText, after the core section and before the
+     * currently seen section, skipped when includeState=false, and injected by buildDialogPerceptionText following the
+ * dialogue switch, since the decision confirmed a full dual track.
      */
     @Test
     void buildPerceptionTextStateSegmentIncludeControl() throws Exception {
@@ -417,11 +501,11 @@ class PerceptionServiceTest {
 
         com.holzyn.actor.domain.npc.state.service.NpcStateService stateService =
                 Mockito.mock(com.holzyn.actor.domain.npc.state.service.NpcStateService.class);
-        //：字段已换契约 NpcStatePort（提供方适配器包一层）
+        // the field now uses the NpcStatePort contract, with a provider adapter wrapping it.
         setField(service, "npcStateService", com.holzyn.actor.testsupport.ViewFixtures.npcStatePort(
                 stateService, Mockito.mock(com.holzyn.actor.domain.npc.state.repository.ActorNpcStateRepository.class)));
         when(stateService.stateSegment(eq(1L), eq("npc:3"), any()))
-                .thenReturn("【当前状态】\n- 需求：饥饿 68/100（略饿）");
+                .thenReturn("【Current state】\n- 需求：饥饿 68/100（略饿）");
         setField(service, "injectAiDecision", true);
         setField(service, "injectDialog", true);
 
@@ -429,16 +513,17 @@ class PerceptionServiceTest {
         String withoutState = service.buildPerceptionText(1L, "npc:3", null, true, false);
         String dialogText = service.buildDialogPerceptionText(1L, "npc:3", null);
 
-        assertTrue(withState.contains("【当前状态】"), "决策默认应注入【当前状态】段");
-        assertTrue(withState.indexOf("【当前状态】") < withState.indexOf("现在是"), "状态段在感知文本前（核心后、当前所见前）");
-        assertFalse(withoutState.contains("【当前状态】"), "includeState=false 跳过");
-        assertTrue(dialogText.contains("【当前状态】"), "对话注入开关开 → 对话也注入全量状态段");
+        assertTrue(withState.contains("【Current state】"), "决策默认应注入【Current state】段");
+        assertTrue(withState.indexOf("【Current state】") < withState.indexOf("现在是"), "状态段在感知文本前（核心后、当前所见前）");
+        assertFalse(withoutState.contains("【Current state】"), "includeState=false 跳过");
+        assertTrue(dialogText.contains("【Current state】"), "对话注入开关开 → 对话也注入全量状态段");
     }
 
     /**
-     * 批3 决策与感知：感知注入 = 段2D/2E/2H 对齐验证——buildPerceptionText 组合
-     * 段2D【世界动态】（InfoPerceptionService）+ 段2E【当前状态】（stateSegment）+
-     * 段2H【当前所见】（PerceptionText base）三段齐备，供决策/对话以角色视角读取。
+     * Batch 3, decision and perception: the perception injection aligns segments 2D, 2E and 2H, so buildPerceptionText
+     * combines segment 2D world dynamics from InfoPerceptionService, segment 2E current state from stateSegment and
+     * segment 2H currently seen from the PerceptionText base into three complete sections that decision and dialogue can
+     * read from the character viewpoint.
      */
     @Test
     void buildPerceptionTextAlignsSegment2D2E2H() throws Exception {
@@ -450,22 +535,22 @@ class PerceptionServiceTest {
         ch.setLocation("妖灵会馆大厅");
         when(characterRepository.findById(3L)).thenReturn(Optional.of(ch));
 
-        // 段2E：当前状态
+        // Segment 2E current state.
         com.holzyn.actor.domain.npc.state.service.NpcStateService stateService =
                 Mockito.mock(com.holzyn.actor.domain.npc.state.service.NpcStateService.class);
         setField(service, "npcStateService", com.holzyn.actor.testsupport.ViewFixtures.npcStatePort(
                 stateService, Mockito.mock(com.holzyn.actor.domain.npc.state.repository.ActorNpcStateRepository.class)));
         when(stateService.stateSegment(eq(1L), eq("npc:3"), any()))
-                .thenReturn("【当前状态】\n- 需求：饥饿 68/100（略饿）");
+                .thenReturn("【Current state】\n- 需求：饥饿 68/100（略饿）");
         setField(service, "injectAiDecision", true);
         setField(service, "injectDialog", true);
-        // 段2D：世界动态（信息感知三层过滤）
-        com.holzyn.actor.shared.port.WorldPerceptionPort infoPerception =
-                Mockito.mock(com.holzyn.actor.shared.port.WorldPerceptionPort.class);
+        // Segment 2D world dynamics, through the three-layer information perception filter.
+        com.holzyn.actor.shared.port.world.WorldPerceptionPort infoPerception =
+                Mockito.mock(com.holzyn.actor.shared.port.world.WorldPerceptionPort.class);
         setField(service, "worldPerceptionPort", infoPerception);
         when(infoPerception.worldDynamicsSegment(eq(1L), eq("npc:3"), any()))
-                .thenReturn("【世界动态】\n· 村口：米价涨了（经路人传来）");
-        // 段2H：可见事件（当前所见数据源）
+                .thenReturn("【World changes】\n· 村口：米价涨了（经路人传来）");
+        // Segment 2H visible events, the data source of the currently seen section.
         ActorEvent e = new ActorEvent();
         e.setTitle("村口粮铺米价上涨");
         e.setContent("米价上涨");
@@ -474,21 +559,23 @@ class PerceptionServiceTest {
 
         String text = service.buildPerceptionText(1L, "npc:3", null);
 
-        // 段2D（世界动态）在段2E 前、段2H 前
-        assertTrue(text.contains("【世界动态】"), "应含段2D 世界动态: " + text);
+        // Segment 2D world dynamics comes before segment 2E and before segment 2H.
+        assertTrue(text.contains("【World changes】"), "应含段2D 世界动态: " + text);
         assertTrue(text.contains("米价涨了"), "段2D 内容注入: " + text);
-        // 段2E（当前状态）
-        assertTrue(text.contains("【当前状态】"), "应含段2E 当前状态: " + text);
-        // 段2H（当前所见 = 感知文本 base，含可见事件）
-        assertTrue(text.contains("【当前所见】"), "应含段2H 当前所见: " + text);
+        // Segment 2E current state.
+        assertTrue(text.contains("【Current state】"), "应含段2E 当前状态: " + text);
+        // Segment 2H currently seen, which is the perception text base and holds the visible events.
+        assertTrue(text.contains("【What you see】"), "应含段2H 当前所见: " + text);
         assertTrue(text.contains("村口粮铺米价上涨"), "段2H 事件注入: " + text);
-        // 顺序：段2E 与段2D 都在段2H（当前所见）前（感知漏斗既有顺序：核心→状态→世界动态→当前所见）
-        assertTrue(text.indexOf("【当前状态】") < text.indexOf("【当前所见】"), "段2E 在段2H 前");
-        assertTrue(text.indexOf("【世界动态】") < text.indexOf("【当前所见】"), "段2D 在段2H 前");
+        // Order: segments 2E and 2D both come before segment 2H, following the existing perception funnel of core,
+        // state, world dynamics and currently seen.
+        assertTrue(text.indexOf("【Current state】") < text.indexOf("【What you see】"), "段2E 在段2H 前");
+        assertTrue(text.indexOf("【World changes】") < text.indexOf("【What you see】"), "段2D 在段2H 前");
     }
 
     /**
-     * M4【我所知道的事】段：有认知时注入固定 digest；零认知时仍输出 stateVersion 行（A33）。
+ * The what I know section injects a fixed digest when there is cognition, and still emits the stateVersion line
+     * when there is none, which is A33.
      */
     @Test
     void buildPerceptionTextInjectsFactSegmentAndEmptyVersion() throws Exception {
@@ -499,25 +586,25 @@ class PerceptionServiceTest {
         ch.setLocation("妖灵会馆大厅");
         when(characterRepository.findById(3L)).thenReturn(Optional.of(ch));
 
-        com.holzyn.actor.shared.port.WorldFactPort facts =
-                Mockito.mock(com.holzyn.actor.shared.port.WorldFactPort.class);
+        com.holzyn.actor.shared.port.world.WorldFactPort facts =
+                Mockito.mock(com.holzyn.actor.shared.port.world.WorldFactPort.class);
         setField(service, "worldFactQuery", facts);
         when(facts.digestForPrompt(eq(1L), eq("npc:3"), anyLong(), eq(8)))
-                .thenReturn("【我所知道的事】\n- 磨坊：门关着（我今天亲眼看见）\n[世界状态版本 gs1/v1]");
+                .thenReturn("【What I know】\n- 磨坊：门关着（我今天亲眼看见）\n[World state version gs1/v1]");
 
         String text = service.buildPerceptionText(1L, "npc:3", null);
-        assertTrue(text.contains("【我所知道的事】"), text);
+        assertTrue(text.contains("【What I know】"), text);
         assertTrue(text.contains("磨坊：门关着"), text);
-        assertTrue(text.contains("[世界状态版本 gs1/v1]"), text);
+        assertTrue(text.contains("[World state version gs1/v1]"), text);
 
         when(facts.digestForPrompt(eq(1L), eq("npc:3"), anyLong(), eq(8))).thenReturn("");
         when(facts.stateVersion(eq(1L), anyLong())).thenReturn("gs1/v0");
         String empty = service.buildPerceptionText(1L, "npc:3", null);
-        assertTrue(empty.contains("[世界状态版本 gs1/v0]"), "零认知也要有版本行: " + empty);
+        assertTrue(empty.contains("[World state version gs1/v0]"), "零认知也要有版本行: " + empty);
     }
 
     /**
-     * 空视图 → 空串（无可注入内容，调用方跳过）。
+     * An empty view yields an empty string, since there is nothing to inject, and the caller skips it.
      */
     @Test
     void renderEmptyReturnsBlank() {
@@ -526,7 +613,7 @@ class PerceptionServiceTest {
     }
 
     /**
-     * 仅时间 → 只渲染时间句。
+     * Only the time is available, so only the time sentence is rendered.
      */
     @Test
     void renderTimeOnly() {
@@ -537,7 +624,8 @@ class PerceptionServiceTest {
     }
 
     /**
-     * 事件文本：标题 + 内容首行；内容与标题相同或空内容时仅标题。
+     * Event text is the title followed by the first line of the content, and only the title when the content equals it
+     * or is empty.
      */
     @Test
     void eventTextExtractsFirstLine() {
@@ -553,9 +641,11 @@ class PerceptionServiceTest {
     }
 
     /**
-     * ref id 解析：统一 {@code npc:{id}} 单前缀（严格）；历史双前缀/非法一律返回 null。
-     * <p>G1a：{@code PerceptionService.parseId(ref, prefix)} 私有双前缀解析器已删除，
-     * 统一走 {@link NpcRefs#idOf(String)}。</p>
+     * Ref id resolution accepts only the unified single npc:{id} prefix, and a historical double prefix or anything
+     * illegal returns null.
+     *
+     * Since G1a the private double-prefix parser PerceptionService.parseId(ref, prefix) is gone and everything goes
+     * through NpcRefs.idOf(String).
      */
     @Test
     void parseRefId() {
@@ -568,11 +658,11 @@ class PerceptionServiceTest {
         assertNull(NpcRefs.idOf(null));
     }
 
-    // ==================== 时间季节系统 M3（2026-09-15）：【当前环境】段注入 ====================
+    // ==================== Time and season system: the current environment section ====================
 
     /**
-     * 决策感知：buildPerceptionText 应注入【当前环境】段且置顶（核心段之前）；
-     * 对话路径（includeCore=false）按 inject-dialogue 开关注入。
+     * Decision perception: buildPerceptionText must inject the current environment section at the very top, before the
+     * core section, while the dialogue path with includeCore=false injects it according to the inject-dialogue switch.
      */
     @Test
     void buildPerceptionTextInjectsEnvironmentSegmentAtTop() throws Exception {
@@ -584,29 +674,30 @@ class PerceptionServiceTest {
         ch.setLocation("妖灵会馆大厅");
         when(characterRepository.findById(3L)).thenReturn(Optional.of(ch));
 
-        com.holzyn.actor.shared.port.WorldPerceptionPort env =
-                Mockito.mock(com.holzyn.actor.shared.port.WorldPerceptionPort.class);
+        com.holzyn.actor.shared.port.world.WorldPerceptionPort env =
+                Mockito.mock(com.holzyn.actor.shared.port.world.WorldPerceptionPort.class);
         setField(service, "worldPerceptionPort", env);
         when(env.environmentInjectionSegment(eq(1L), any(), org.mockito.ArgumentMatchers.anyInt()))
-                .thenReturn("【当前环境】冬日的傍晚，天已经全黑了，飘着雪（体感 −9℃，日落 17:30）");
+                .thenReturn("【Environment】冬日的傍晚，天已经全黑了，飘着雪（体感 −9℃，日落 17:30）");
         setField(service, "injectEnvironmentPerception", true);
         setField(service, "injectEnvironmentDialogue", true);
 
         String decision = service.buildPerceptionText(1L, "npc:3", null);
-        assertTrue(decision.contains("【当前环境】"), "决策感知应注入环境段: " + decision);
-        assertTrue(decision.indexOf("【当前环境】") == 0, "环境段应置顶（首部）: " + decision);
+        assertTrue(decision.contains("【Environment】"), "决策感知应注入环境段: " + decision);
+        assertTrue(decision.indexOf("【Environment】") == 0, "环境段应置顶（首部）: " + decision);
 
         String dialog = service.buildDialogPerceptionText(1L, "npc:3", null);
-        assertTrue(dialog.contains("【当前环境】"), "对话应注入环境段: " + dialog);
+        assertTrue(dialog.contains("【Environment】"), "对话应注入环境段: " + dialog);
 
-        // 开关关 → 不注入（行为与 M2 前一致）
+        // With the switch off nothing is injected, matching the behaviour before.
         setField(service, "injectEnvironmentPerception", false);
         String off = service.buildPerceptionText(1L, "npc:3", null);
-        assertFalse(off.contains("【当前环境】"), "inject-perception=false 不注入");
+        assertFalse(off.contains("【Environment】"), "inject-perception=false 不注入");
     }
 
     /**
-     * 环境服务未装配（null）→ 静默降级，感知文本与既有行为一致（无环境段）。
+     * Without the environment service wired, meaning null, the code degrades silently and the perception text matches
+     * the existing behaviour with no environment section.
      */
     @Test
     void buildPerceptionTextNoEnvironmentServiceSkips() throws Exception {
@@ -621,17 +712,17 @@ class PerceptionServiceTest {
         setField(service, "injectEnvironmentDialogue", true);
 
         String text = service.buildPerceptionText(1L, "npc:3", null);
-        assertFalse(text.contains("【当前环境】"), "服务未装配跳过环境段（静默降级）");
+        assertFalse(text.contains("【Environment】"), "服务未装配跳过环境段（静默降级）");
     }
 
-    // ==================== M3 感知联动：【当前位置与方向】段 ====================
+    // ==================== perception linkage: the current position and heading section ====================
 
     /**
-     * 装配空间端口（M3 空间段测试夹具）。
+ * Wires the spatial ports, the fixture for the spatial section.
      *
-     * <p>：坐标/区域/附近/在途/沙盘行全部走契约——本类断言的是「感知怎么说话」，
-     * 与 map 内部怎么存无关，因此只 mock {@link SpatialQueryPort} / {@link MovementPort} /
-     * {@link MapQueryPort} 三个端口。</p>
+ * Since the coordinates, the area, the nearby entities, the paths in progress and the sandbox rows all go
+     * through contracts. This class asserts how perception speaks, which is independent of how the map stores things,
+     * so only the three ports SpatialQueryPort, MovementPort and MapQueryPort are mocked.
      */
     private void setupSpatial(SpatialQueryPort spatial, MovementPort movement, MapQueryPort mapQuery) {
         ReflectionTestUtils.setField(service, "npcSpatialView", spatial);
@@ -639,19 +730,20 @@ class PerceptionServiceTest {
         ReflectionTestUtils.setField(service, "sandboxStateRepository", mapQuery);
     }
 
-    /** 沙盘状态视图（只有 {@code fixOf} 为空时才会被当作坐标来源）。 */
+    /** The sandbox state view, which counts as the coordinate source only when fixOf is empty. */
     private SandboxStateView sandboxState(String ref, double x, double z) {
         return new SandboxStateView(ref, 1L, x, z, 0L, "idle");
     }
 
-    /** 沙盘在途移动视图（格制坐标 + 目标名）。 */
+    /** The sandbox movement view for a path in progress, holding grid coordinates and the target name. */
     private MapMovementView sandboxMove(double fromX, double fromZ, double toX, double toZ, String target) {
         return new MapMovementView(1L, 1L, "npc:3", fromX, fromZ, toX, toZ, 0L, 3600L, 0.05,
                 MapMovementView.STATUS_WALKING, MovementPort.REASON_DECISION, null, target);
     }
 
     /**
-     * 驻留：有沙盘坐标 + 区域反查命中 → 【当前位置与方向】在{区域口语描述}（不给精确坐标）。
+     * Staying in place with sandbox coordinates and an area lookup hit yields the current position and heading section
+     * reading as being in the colloquial description of the area, without exact coordinates.
      */
     @Test
     void buildPerceptionTextSpatial_stationary() {
@@ -674,12 +766,13 @@ class PerceptionServiceTest {
         when(spatial.nearbyRefs(1L, -40d, 180d, "npc:3", 30)).thenReturn(java.util.List.of());
 
         String text = service.buildPerceptionText(1L, "npc:3", null);
-        assertTrue(text.contains("【当前位置与方向】在村西口，进村第一景"), "驻留应注入区域口语描述: " + text);
+        assertTrue(text.contains("【Position & heading】在村西口，进村第一景"), "驻留应注入区域口语描述: " + text);
         assertFalse(text.matches(".*-?\\d+\\.?\\d*[,-].*-?\\d+\\.?\\d*.*"), "不得出现精确坐标数字: " + text);
     }
 
     /**
-     * 移动中：在途行存在 → 正走在去{目标}的路上（方位/路程口语，不给精确坐标）。
+     * Moving, with a path in progress, yields that the character is on the way to the target in colloquial direction and
+     * distance terms, without exact coordinates.
      */
     @Test
     void buildPerceptionTextSpatial_inTransit() {
@@ -710,7 +803,8 @@ class PerceptionServiceTest {
     }
 
     /**
-     * 途中遭遇（途中可见）：移动中附近有他角色 → 迎面遇到{名}，点头致意。
+     * An encounter on the way, which is visible while moving: another character nearby makes the text read as meeting
+     * that character head on and nodding in greeting.
      */
     @Test
     void buildPerceptionTextSpatial_encounter() {
@@ -744,7 +838,8 @@ class PerceptionServiceTest {
     }
 
     /**
-     * 驻留可见（途中可见的另一半）：驻留角色看到附近经过的移动者 → 看到{名}正从身旁经过。
+     * The other half of encounters, visible while staying in place: a character who is staying sees a mover passing
+     * nearby and the text reads as seeing that character go past.
      */
     @Test
     void buildPerceptionTextSpatial_stationarySeesPasserby() {
@@ -776,7 +871,8 @@ class PerceptionServiceTest {
     }
 
     /**
-     * 未装配（null）→ 静默降级，感知文本无【当前位置与方向】段（行为与 M3 前一致）。
+     * Without the ports wired, meaning null, the code degrades silently and the perception text has no current position
+ * and heading section, matching the behaviour before.
      */
     @Test
     void buildPerceptionTextSpatial_servicesAbsentSkips() {
@@ -789,6 +885,26 @@ class PerceptionServiceTest {
         when(characterRepository.findById(3L)).thenReturn(Optional.of(ch));
 
         String text = service.buildPerceptionText(1L, "npc:3", null);
-        assertFalse(text.contains("【当前位置与方向】"), "服务未装配跳过空间段（静默降级）: " + text);
+        assertFalse(text.contains("【Position & heading】"), "服务未装配跳过空间段（静默降级）: " + text);
+    }
+
+    // ==================== Removing repetition from event text ====================
+
+    /**
+     * When the body already says what the title says the character did, the prefix is not prepended again.
+     *
+     * The polluted text observed in practice was an event titled "Qian Sanjin: fetching water to wash" followed by a
+     * first body line "fetching water to wash, target: fetching water to wash", which joined into "Qian Sanjin: fetching
+     * water to wash: fetching water to wash, target: fetching water to wash" and said the same thing three times. That
+     * text reaches the thought bubble of the character and the perception injection, which makes it the most visible
+     * source of repetition for the player.
+     */
+    @Test
+    void repeatsTitleDetectsSameActionInBody() {
+        assertTrue(PerceptionService.repeatsTitle("钱三斤：寻水洗漱", "寻水洗漱（目标：寻水洗漱）"));
+        assertTrue(PerceptionService.repeatsTitle("陈景安：回陈家药铺", "回陈家药铺，拢今日账"));
+        assertFalse(PerceptionService.repeatsTitle("钱三斤：寻水洗漱", "他问了一圈，镇上并没有这个去处。"),
+                "不同的事不能误判成重复");
+        assertFalse(PerceptionService.repeatsTitle("事件", "任意正文"), "标题没有「谁：」结构时不参与判定");
     }
 }

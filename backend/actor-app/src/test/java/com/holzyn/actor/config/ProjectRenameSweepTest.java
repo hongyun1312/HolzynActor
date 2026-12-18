@@ -36,61 +36,60 @@ import java.util.stream.Stream;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 改名守卫（V1.1.2-beta.1 M5）：后端不得再出现旧前缀 {@code /api/projects} 与旧前端路由 {@code /project/}。
+ * Rename guard: the backend must no longer contain the old API prefix or the old front-end route prefix.
  *
- * <p>为什么需要源码扫描而不是"改完看一眼"：本轮是 300+ 处机械替换，漏一处不会编译失败，
- * 只会在真实请求时 404（{@code /api/projects/...} 已无映射）或把用户带进空页面（旧路由）。</p>
+ * Source scanning is needed rather than a manual review because the change replaced several hundred occurrences
+ * mechanically, and a missed one does not fail the build: it returns 404 on a real request when no mapping exists,
+ * or leads the user into an empty page when an old route survives.
  *
- * <p>白名单（必须显式列出，宁可写死也不要"模糊放过"）：</p>
- * <ul>
- *   <li>{@code scene/project/}、{@code char/project/}、{@code working/project/}：AI 日志与记忆层
- *       的斜杠分隔词组（"场景/项目/模型"），不是路由；</li>
- *   <li>{@code db/legacy/**}、{@code docs/**}：历史 SQL 与文档（设计文档要引用旧路径讲清"改了什么"）。</li>
- * </ul>
+ * The allow list is explicit, because pinning it exactly is better than a fuzzy exemption. Three directive-like
+ * phrases of the AI log and memory layers use a slash separated form that is not a route at all, and the legacy SQL
+ * and documentation trees are exempt because the design documents must quote the old paths to explain what
+ * changed.
  *
- * <p>前端 {@code frontend/src} 的同类扫描已并入本类（M5 前端批次）：{@code /api/projects} 与 {@code /project/}
- * 同样是零命中，只有 {@code features/project/} 这个<b>模块目录名</b>放行（Java 包名与前端目录名按设计 §3.13 保留旧名）。</p>
+ * The equivalent scan of the front-end sources is part of this class as well: the old API prefix and the old route
+ * prefix both have zero hits there, and only the module directory name is allowed, since the design keeps the Java
+ * package names and the front-end directory names unchanged.
  *
- * <p>所属模块：test/config（跨模块治理守卫）</p>
+ * The class belongs to the cross-module governance guards of the config test module.
  */
 class ProjectRenameSweepTest {
 
-    /** 旧 API 前缀（必须为零） */
+    /** The old API prefix, which must have zero occurrences. */
     private static final String LEGACY_API_PREFIX = "/api/projects";
 
-    /** 旧前端路由前缀（必须为零，除斜杠词组） */
+    /** The old front-end route prefix, which must have zero occurrences apart from the slash separated phrases. */
     private static final String LEGACY_ROUTE_PREFIX = "/project/";
 
-    /** 斜杠词组白名单：这些 `xxx/project/` 是日志口径，不是路由 */
+    /** Allow list of slash separated phrases, which are log wording rather than routes. */
     private static final Pattern WORD_SLASH_WHITELIST =
             Pattern.compile("(scene|char|working|core|model)/project/");
 
     /**
-     * 前端模块路径白名单：{@code @/features/project/} 是<b>目录名</b>，不是路由。
+     * Allow list of front-end module paths, since the feature directory name is a directory rather than a route.
      *
-     * <p>M5 只改"对外词汇"（HTTP 路径与前端路由），Java 包名与前端目录名一律保留旧名（设计 §3.13）。
-     * 所以 `@/features/project/ProjectLayout.vue` 这种 import 是正确的，不能要求它改成 world。</p>
+     * Only the external vocabulary changed, meaning the HTTP paths and the front-end routes, while the Java package
+     * names and the front-end directory names keep their old names by design. An import of a component inside the
+     * old module directory is therefore correct and must not be required to rename.
      */
     private static final Pattern MODULE_PATH_WHITELIST =
             Pattern.compile("features/project/");
 
-    /** 前端路由扫描的白名单：日志词组 + 模块目录名（两者都不是路由） */
+    /** Allow list of the front-end route scan, covering both the log phrases and the module directory names, since neither is a route. */
     private static final Pattern FRONTEND_ROUTE_WHITELIST =
             Pattern.compile("(scene|char|working|core|model)/project/|features/project/");
 
-    /** 前端源码根目录（surefire 的工作目录是 backend 模块，故用相对路径） */
+    /** Root directory of the front-end sources; the surefire working directory is the backend artifact, so a relative path is used. */
     private static final Path FRONTEND_SRC = Path.of("../frontend/src");
 
     /**
-     * 文件白名单：两个"故意写出旧前缀"的测试。
+     * File allow list for the two tests that deliberately contain the old prefix.
      *
-     * <ul>
-     *   <li>{@code ProjectRenameSweepTest.java}：本文件要定义"旧前缀是什么"才能扫描它；</li>
-     *   <li>{@code SpaForwardControllerTest.java}：断言"旧路由必须消失"，不写出旧路由就没法断言。</li>
-     *   <li>{@code SpaRouteWhitelistTest.java}：同上，它要断言旧 {@code /project(s)} 不在转发清单里。</li>
-     * </ul>
+     * This class has to define what the old prefix is in order to scan for it, and the forward controller test has
+     * to assert that the old routes are gone, which is impossible without writing them down. The route allow list
+     * test does the same, asserting that the old routes are absent from the forwarding list.
      *
-     * <p>除这两个之外不给任何豁免——豁免一多，扫描就退化成"什么都查不出来"。</p>
+     * No other exemption is granted, because a generous allow list degrades the scan into one that finds nothing.
      */
     private static final java.util.Set<String> SELF_WHITELIST =
             java.util.Set.of("ProjectRenameSweepTest.java", "SpaForwardControllerTest.java",
@@ -146,13 +145,10 @@ class ProjectRenameSweepTest {
     }
 
     /**
-     * 扫描若干目录下的文本文件。
+     * Scans the text files under several directories.
      *
-     * @param roots     目录（不存在则跳过）
-     * @param needle    待查字面量
-     * @param whitelist 命中行里出现即放过的词组正则（可空）
-     *
-     * @return 文件 → 命中行列表
+     * The arguments are the directories, which are skipped when missing, the literal to look for, and an optional
+     * pattern that exempts a matching hit line. The result maps a file to its matching lines.
      */
     private static Map<String, List<String>> scan(Path[] roots, String needle, Pattern whitelist) throws IOException {
         Map<String, List<String>> hits = new LinkedHashMap<>();
@@ -190,7 +186,7 @@ class ProjectRenameSweepTest {
         return hits;
     }
 
-    /** 只扫源码与配置，跳过二进制与构建产物 */
+    /** Scans only sources and configuration, skipping binaries and build output. */
     private static boolean isTextSource(Path p) {
         String s = p.toString().replace('\\', '/');
         if (s.contains("/target/") || s.contains("/node_modules/") || s.contains("/dist/") || s.contains("/static/")) {
@@ -200,7 +196,7 @@ class ProjectRenameSweepTest {
                 || s.endsWith(".vue") || s.endsWith(".ts") || s.endsWith(".json");
     }
 
-    /** 命中渲染（文件: 行号: 内容），失败信息要能直接定位 */
+    /** Renders a hit as file, line number, and content, so that a failure message points straight at the location. */
     private static String render(Map<String, List<String>> hits) {
         StringBuilder sb = new StringBuilder();
         hits.forEach((file, lines) -> {

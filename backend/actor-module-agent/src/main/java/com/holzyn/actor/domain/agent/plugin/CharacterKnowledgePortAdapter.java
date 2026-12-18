@@ -22,10 +22,10 @@ import com.holzyn.actor.domain.knowledge.entity.ActorKnowledgeDoc;
 import com.holzyn.actor.domain.knowledge.repository.ActorKnowledgeDocRepository;
 import com.holzyn.actor.domain.knowledge.service.CharacterKnowledgeCardSyncService;
 import com.holzyn.actor.domain.knowledge.service.KnowledgeRetrievalService;
-import com.holzyn.actor.shared.dto.KnowledgeDocBrief;
-import com.holzyn.actor.shared.dto.KnowledgeDocView;
-import com.holzyn.actor.shared.dto.KnowledgeHit;
-import com.holzyn.actor.shared.port.CharacterKnowledgePort;
+import com.holzyn.actor.shared.dto.memory.KnowledgeDocBrief;
+import com.holzyn.actor.shared.dto.memory.KnowledgeDocView;
+import com.holzyn.actor.shared.dto.memory.KnowledgeHit;
+import com.holzyn.actor.shared.port.memory.CharacterKnowledgePort;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.data.domain.PageRequest;
 
@@ -33,7 +33,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * {@link CharacterKnowledgePort} 的过渡实现（P119， 新增；R7 随 knowledge 构件收口）。
+ * {@link CharacterKnowledgePort} 的过渡实现（P119， 新增； 随 knowledge 构件收口）。
  *
  * <p><b>为什么按项目查全量再过滤角色</b>：知识文档表只有 {@code (project_id)} 单列索引，
  * 没有 {@code (project_id, character_id)} 复合索引；仓储只提供

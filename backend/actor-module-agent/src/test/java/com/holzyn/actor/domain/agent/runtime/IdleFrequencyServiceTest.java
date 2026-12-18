@@ -7,10 +7,10 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 空闲降频服务单元测试（实时行为决策系统 M5，domain/agent/runtime，同包）。
+ * 空闲降频服务单元测试（实时行为决策系统，domain/agent/runtime，同包）。
  * <p>职责：验证——① 最近决策过（距上次决策 &lt; 窗口）→ 本次周期决策跳过；② 窗口过后恢复；
  * ③ 从未决策过不降频（需要决策）；④ 总开关关不降频；⑤ 窗口配置非法不降频。</p>
- * <p>设计依据：主开发方案 §7 M5「空闲降频（可选）」+ 用户决策 Q6「做：行动延续期间降频」。</p>
+ * <p>设计依据：主开发方案 §7 「空闲降频（可选）」+ 用户决策 Q6「做：行动延续期间降频」。</p>
  */
 class IdleFrequencyServiceTest {
 

@@ -18,7 +18,7 @@
 
 package com.holzyn.actor.domain.agent.brain.strategy;
 
-import com.holzyn.actor.shared.port.CrowdDrivePort;
+import com.holzyn.actor.shared.port.character.CrowdDrivePort;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Lazy;
@@ -40,7 +40,7 @@ import java.util.Optional;
 public class ProbabilisticStrategy implements BrainStrategy {
 
     /** 人群驱动端口（概率化驱动委托；@Lazy 破 端口实现→agent→本策略 环） */
-    @Autowired(required = false)
+    @Autowired
     @Lazy
     private CrowdDrivePort crowdDrivePort;
 
@@ -58,12 +58,12 @@ public class ProbabilisticStrategy implements BrainStrategy {
     public boolean applies(DecisionContext ctx) {
         // 仅普通 NPC；概率化驱动未启用时链跳过（对齐调用方 isProbabilisticDriveEnabled 门控）
         return ctx != null && NpcKind.COMMON == ctx.kind()
-                && crowdDrivePort != null && crowdDrivePort.probabilisticDriveEnabled();
+                 && crowdDrivePort.probabilisticDriveEnabled();
     }
 
     @Override
     public Optional<Map<String, Object>> decide(DecisionContext ctx) {
-        if (crowdDrivePort == null || ctx.character() == null) {
+        if (ctx.character() == null) {
             return Optional.empty();
         }
         try {

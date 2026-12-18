@@ -1,7 +1,7 @@
 @echo off
 rem ============================================================
 rem  HolzynActor full build: frontend -> static -> backend jar
-rem  Run from repo root. Produces backend\actor-app\target\holzyn-actor-1.1.4-beta.1.jar
+rem  Run from repo root. Produces backend\actor-app\target\holzyn-actor-1.1.5-beta.1.jar
 rem  (唯一打包点 actor-app 产出；run it with run.bat, or java -jar directly)
 rem
 rem  Requires: JDK 21 + Maven + Node.js (npm)
@@ -40,7 +40,7 @@ call npm run build
 if errorlevel 1 goto :fail
 popd
 
-rem ---- 1b. debug-frontend build (2026-08-20 调试可视化前端) ----
+rem ---- 1b. debug-frontend build (调试可视化前端) ----
 echo [build] npm install (debug-frontend) ...
 pushd "%ROOT%debug-frontend"
 call npm install
@@ -66,7 +66,7 @@ echo [build] mvn clean package ...
 if errorlevel 1 goto :fail
 
 echo.
-echo [build] OK: backend\actor-app\target\holzyn-actor-1.1.4-beta.1.jar
+echo [build] OK: backend\actor-app\target\holzyn-actor-1.1.5-beta.1.jar
 echo [build] Tip: run it with run.bat (auto-builds the jar if missing).
 pause
 exit /b 0

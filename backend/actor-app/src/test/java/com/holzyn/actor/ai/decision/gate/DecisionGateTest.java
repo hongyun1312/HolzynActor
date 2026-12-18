@@ -402,15 +402,15 @@ class DecisionGateTest {
     @Test
     @DisplayName("上下文注入：单 state 判定自动装配 V2.0 段 1+2+3 判定输入（2026-10-08 规范化重构批1）")
     void booleanDecisionInjectsContextIntoState() {
-        com.holzyn.actor.shared.port.AgentContextPort injector =
-                mock(com.holzyn.actor.shared.port.AgentContextPort.class);
+        com.holzyn.actor.shared.port.agent.AgentContextPort injector =
+                mock(com.holzyn.actor.shared.port.agent.AgentContextPort.class);
         ReflectionTestUtils.setField(gate, "aiContextInjector", injector);
         when(injector.decisionInput(eq(1L), eq("npc:7"), any())).thenAnswer(inv -> {
             String text = inv.getArgument(2);
-            return "【世界观】\n青禾村四面环山。\n\n【系统指令】\n你是一个快速判断引擎。"
-                    + "\n\n【角色身份】\n姓名：沈砚秋（青禾村村长）\n\n【本次情境】\n" + text
-                    + "\n\n【行为护栏】\n只依据情境中明确给出的事实判断。"
-                    + "\n\n【输出契约】\n严格按每个问题的判据作答。";
+            return "【World setting】\n青禾村四面环山。\n\n【Instructions】\n你是一个快速判断引擎。"
+                    + "\n\n【Character card】\n姓名：沈砚秋（青禾村村长）\n\n【This situation】\n" + text
+                    + "\n\n【Guardrails】\n只依据情境中明确给出的事实判断。"
+                    + "\n\n【Output contract】\n严格按每个问题的判据作答。";
         });
         when(decisionClient.evaluateOnce(eq(1L), eq(1L), eq(7L),
                 eq(DecisionScenes.SOCIAL_WILLINGNESS), any(List.class)))
@@ -425,36 +425,36 @@ class DecisionGateTest {
         verify(decisionClient).evaluateOnce(eq(1L), eq(1L), eq(7L),
                 eq(DecisionScenes.SOCIAL_WILLINGNESS), captor.capture());
         String sent = captor.getValue().get(0).state().toString();
-        assertTrue(sent.contains("【世界观】"));
-        assertTrue(sent.contains("【系统指令】"));
-        assertTrue(sent.contains("【角色身份】"));
-        assertTrue(sent.contains("【本次情境】"));
-        assertTrue(sent.contains("【行为护栏】"));
-        assertTrue(sent.contains("【输出契约】"));
+        assertTrue(sent.contains("【World setting】"));
+        assertTrue(sent.contains("【Instructions】"));
+        assertTrue(sent.contains("【Character card】"));
+        assertTrue(sent.contains("【This situation】"));
+        assertTrue(sent.contains("【Guardrails】"));
+        assertTrue(sent.contains("【Output contract】"));
         assertTrue(sent.contains("沈砚秋"));
         assertTrue(sent.contains("关系从「stranger」变为「acquaintance」"));
         // 段 1 前缀在原始判定文本之前、段 3 契约在原始判定文本之后（AI 先读身份与世界观再读变化，契约在末尾高权重位）
-        assertTrue(sent.indexOf("【世界观】") < sent.indexOf("关系从"));
-        assertTrue(sent.indexOf("关系从") < sent.indexOf("【行为护栏】"));
+        assertTrue(sent.indexOf("【World setting】") < sent.indexOf("关系从"));
+        assertTrue(sent.indexOf("关系从") < sent.indexOf("【Guardrails】"));
     }
 
     @Test
     @DisplayName("上下文注入：本地打分模型走精简装配（短输入），换成文本模型仍走全量装配")
     void compactInjectionOnlyForScorerAdapter() {
-        com.holzyn.actor.shared.port.AgentContextPort injector =
-                mock(com.holzyn.actor.shared.port.AgentContextPort.class);
+        com.holzyn.actor.shared.port.agent.AgentContextPort injector =
+                mock(com.holzyn.actor.shared.port.agent.AgentContextPort.class);
         ReflectionTestUtils.setField(gate, "aiContextInjector", injector);
         when(injector.decisionCompactEnabled()).thenReturn(true);
         when(injector.decisionInputCompact(eq(1L), eq("npc:7"), any())).thenAnswer(inv ->
-                "【世界】青禾村｜2003年｜14时\n【角色】沈砚秋，58岁，村长\n【情境】\n" + inv.getArgument(2)
-                        + "\n【约束】只依据情境判断，不臆测；按判据给概率。");
-        when(injector.decisionInput(eq(1L), eq("npc:7"), any())).thenReturn("【世界观】\n青禾村四面环山。");
+                "【World】青禾村｜2003年｜14时\n【Character】沈砚秋，58岁，村长\n【Situation】\n" + inv.getArgument(2)
+                        + "\n【Constraint】只依据情境判断，不臆测；按判据给概率。");
+        when(injector.decisionInput(eq(1L), eq("npc:7"), any())).thenReturn("【World setting】\n青禾村四面环山。");
         when(decisionClient.evaluateOnce(eq(1L), eq(1L), eq(7L),
                 eq(DecisionScenes.SOCIAL_WILLINGNESS), any(List.class)))
                 .thenReturn(boolResponse("s1", "willing", 0.8));
 
-        // 场景一：本地打分模型（nanojev-batch 线协议）→ 精简
-        when(decisionClient.protocolId()).thenReturn("nanojev-batch");
+        // 场景一：本地打分模型（local-eval-batch 线协议）→ 精简
+        when(decisionClient.protocolId()).thenReturn("local-eval-batch");
         gate.booleanDecision(1L, 7L, DecisionScenes.SOCIAL_WILLINGNESS,
                 boolState("s1", "npc:7 与 npc:6 的关系变化", 0.8), "willing");
         @SuppressWarnings("unchecked")
@@ -463,10 +463,10 @@ class DecisionGateTest {
         verify(decisionClient).evaluateOnce(eq(1L), eq(1L), eq(7L),
                 eq(DecisionScenes.SOCIAL_WILLINGNESS), compactCaptor.capture());
         String compact = compactCaptor.getValue().get(0).state().toString();
-        assertTrue(compact.startsWith("【世界】"));
-        assertTrue(compact.contains("【角色】"));
-        assertTrue(compact.contains("【约束】"));
-        assertFalse(compact.contains("【世界观】"), "精简形态不应带全量世界观段");
+        assertTrue(compact.startsWith("【World】"));
+        assertTrue(compact.contains("【Character】"));
+        assertTrue(compact.contains("【Constraint】"));
+        assertFalse(compact.contains("【World setting】"), "精简形态不应带全量世界观段");
 
         // 场景二：用户把决策模型换成普通文本模型（chat 形状）→ 保持既有全量 Prompt 风格
         when(decisionClient.protocolId()).thenReturn("chat-completions");
@@ -479,18 +479,18 @@ class DecisionGateTest {
         verify(decisionClient, org.mockito.Mockito.times(2)).evaluateOnce(eq(1L), eq(1L), eq(7L),
                 eq(DecisionScenes.SOCIAL_WILLINGNESS), fullCaptor.capture());
         String full = fullCaptor.getAllValues().get(1).get(0).state().toString();
-        assertEquals("【世界观】\n青禾村四面环山。", full, "文本模型形态应走 decisionInput 全量装配");
+        assertEquals("【World setting】\n青禾村四面环山。", full, "文本模型形态应走 decisionInput 全量装配");
     }
 
     @Test
     @DisplayName("上下文注入：精简开关关闭时即使本地打分模型也走全量装配")
     void compactDisabledFallsBackToFull() {
-        com.holzyn.actor.shared.port.AgentContextPort injector =
-                mock(com.holzyn.actor.shared.port.AgentContextPort.class);
+        com.holzyn.actor.shared.port.agent.AgentContextPort injector =
+                mock(com.holzyn.actor.shared.port.agent.AgentContextPort.class);
         ReflectionTestUtils.setField(gate, "aiContextInjector", injector);
         when(injector.decisionCompactEnabled()).thenReturn(false);
-        when(injector.decisionInput(eq(1L), eq("npc:7"), any())).thenReturn("【世界观】\n青禾村四面环山。");
-        when(decisionClient.protocolId()).thenReturn("nanojev-batch");
+        when(injector.decisionInput(eq(1L), eq("npc:7"), any())).thenReturn("【World setting】\n青禾村四面环山。");
+        when(decisionClient.protocolId()).thenReturn("local-eval-batch");
         when(decisionClient.evaluateOnce(eq(1L), eq(1L), eq(7L),
                 eq(DecisionScenes.SOCIAL_WILLINGNESS), any(List.class)))
                 .thenReturn(boolResponse("s1", "willing", 0.8));
@@ -502,7 +502,7 @@ class DecisionGateTest {
                 org.mockito.ArgumentCaptor.forClass(java.util.List.class);
         verify(decisionClient).evaluateOnce(eq(1L), eq(1L), eq(7L),
                 eq(DecisionScenes.SOCIAL_WILLINGNESS), captor.capture());
-        assertEquals("【世界观】\n青禾村四面环山。", captor.getValue().get(0).state());
+        assertEquals("【World setting】\n青禾村四面环山。", captor.getValue().get(0).state());
     }
 
     @Test
@@ -524,12 +524,12 @@ class DecisionGateTest {
     @Test
     @DisplayName("上下文注入：批量判定按键（npc:{id}）逐角色注入，无法解析的键原样保留")
     void booleanDecisionsBatchInjectsPerCharacterRef() {
-        com.holzyn.actor.shared.port.AgentContextPort injector =
-                mock(com.holzyn.actor.shared.port.AgentContextPort.class);
+        com.holzyn.actor.shared.port.agent.AgentContextPort injector =
+                mock(com.holzyn.actor.shared.port.agent.AgentContextPort.class);
         ReflectionTestUtils.setField(gate, "aiContextInjector", injector);
         when(injector.decisionInput(eq(1L), eq("npc:7"), any())).thenAnswer(inv -> {
             String text = inv.getArgument(2);
-            return "【世界观】\n青禾村四面环山。\n\n【角色身份】\n姓名：沈砚秋（青禾村村长）\n\n【本次情境】\n" + text;
+            return "【World setting】\n青禾村四面环山。\n\n【Character card】\n姓名：沈砚秋（青禾村村长）\n\n【This situation】\n" + text;
         });
         // 无法解析的键（非 npc:{id}）→ 不调用注入器（enrichBatch 原样保留）
         when(injector.decisionInput(eq(1L), eq("npc:8"), any())).thenAnswer(inv -> inv.getArgument(2));
@@ -559,7 +559,7 @@ class DecisionGateTest {
         // npc:7 已注入，npc:8 原样
         String s7 = sent.stream().filter(s -> "b0".equals(s.id())).findFirst().orElseThrow().state().toString();
         String s8 = sent.stream().filter(s -> "b1".equals(s.id())).findFirst().orElseThrow().state().toString();
-        assertTrue(s7.contains("【世界观】"));
+        assertTrue(s7.contains("【World setting】"));
         assertTrue(s7.contains("沈砚秋"));
         assertEquals("角色8情境", s8);
     }
@@ -573,7 +573,7 @@ class DecisionGateTest {
     }
 
     /**
-     * R4b-B2：采样随机流来自容器随机源，按 {@code (projectId, characterId, gameSecond, qid)} 派生。
+ * 采样随机流来自容器随机源，按 {@code (projectId, characterId, gameSecond, qid)} 派生。
      *
      * <p>两个判据：① 同一世界状态（同游戏秒）重复判定 → 同一抽样（可回放，R24 的对冲）；
      * ② 未装配随机源（{@code deterministicRandom=null}）→ 退化为 argmax 而不是 {@code new Random()}，

@@ -29,6 +29,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.context.request.async.AsyncRequestTimeoutException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -37,21 +38,20 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.request.async.AsyncRequestNotUsableException;
 
 /**
- * 全局异常处理器。
- * <p>职责：捕获控制器抛出的各类异常，统一返回 R 包装的错误响应（含 ErrorResponse 详情）。</p>
- * <p>设计原则：所有外部调用必须有全局异常兜底，
- * 不向前端暴露堆栈信息。</p>
+ * Global exception handler.
+ *
+ * Translates exceptions thrown by controllers into the unified R error envelope with an
+ * ErrorResponse detail. Every externally reachable call path must end here, and no stack
+ * trace is ever exposed to the frontend.
  */
 @Slf4j
 @RestControllerAdvice
 public class GlobalExceptionHandler {
 
     /**
-     * 参数校验失败（@Valid 注解触发）。
+     * Handles parameter validation failures raised by @Valid.
      *
-     * @param e 校验异常
-     *
-     * @return 400 错误响应，error 中包含校验失败的字段名与提示
+     * Returns 400 with the offending field name and message in the error payload.
      */
     @ExceptionHandler(MethodArgumentNotValidException.class)
     @ResponseStatus(HttpStatus.BAD_REQUEST)
@@ -65,12 +65,11 @@ public class GlobalExceptionHandler {
     }
 
     /**
-     * 请求参数类型不匹配（如路径/查询参数 id 传了字符串 "null"）。
-     * 统一返回 400 而非 500，避免参数类错误刷 ERROR 日志。
+     * Handles type mismatches in request parameters, such as a path or query parameter id
+     * that arrives as the string "null".
      *
-     * @param e 类型不匹配异常
-     *
-     * @return 400 错误响应
+     * Such errors are reported as 400 instead of 500 so that parameter mistakes do not
+     * flood the ERROR log.
      */
     @ExceptionHandler(MethodArgumentTypeMismatchException.class)
     @ResponseStatus(HttpStatus.BAD_REQUEST)
@@ -83,11 +82,27 @@ public class GlobalExceptionHandler {
     }
 
     /**
-     * SSE 流式请求超时（AsyncRequestTimeoutException）。
-     * SSE 超时属正常现象（前端 EventSource 会自动重连），且请求为 text/event-stream 没有 JSON 转换器，
-     * 这里静默处理，避免落入 RuntimeException handler 尝试返回 R JSON 造成二次报错。
+     * Handles a required request parameter that never arrived.
      *
-     * @param e SSE 超时异常
+     * A missing parameter is a caller mistake, not a server fault: it is reported as 400 with the parameter name so
+ * that debug endpoints stop filing 500s and flooding the ERROR log (found when the cache-by-game-day
+     * probe omitted projectId).
+     */
+    @ExceptionHandler(MissingServletRequestParameterException.class)
+    @ResponseStatus(HttpStatus.BAD_REQUEST)
+    public R<Void> handleMissingParameter(MissingServletRequestParameterException e) {
+        String msg = "缺少必填请求参数：" + e.getParameterName();
+        log.warn("缺少必填请求参数: {}", e.getParameterName());
+        return R.fail(400, msg, ErrorResponse.of(e.getParameterName(), "参数不能为空"));
+    }
+
+    /**
+     * Handles SSE request timeouts (AsyncRequestTimeoutException).
+     *
+     * A timeout is expected here because the frontend EventSource reconnects on its own.
+     * The exchange is text/event-stream and has no JSON converter, so the error is handled
+     * silently; otherwise it would fall through to the RuntimeException handler, which
+     * would fail again while trying to write an R JSON body.
      */
     @ExceptionHandler(AsyncRequestTimeoutException.class)
     @ResponseStatus(HttpStatus.NO_CONTENT)
@@ -96,25 +111,20 @@ public class GlobalExceptionHandler {
     }
 
     /**
-     * SSE 客户端主动断开（AsyncRequestNotUsableException）。
-     * 用户停止播放/离开页面时前端关闭 EventSource，容器异步错误通知抛此异常；
-     * 连接已不可用且请求为 text/event-stream（无 JSON 转换器），这里静默处理，
-     * 避免落入 Exception handler 尝试返回 R JSON 造成「No converter for R」二次报错刷 ERROR。
+     * Handles an SSE client that disconnected (AsyncRequestNotUsableException).
      *
-     * @param e 客户端断开异常
+     * The frontend closes the EventSource when the user stops playback or leaves the page,
+     * and the container reports it through this asynchronous error. The connection is gone
+     * and the exchange is text/event-stream without a JSON converter, so the error is
+     * handled silently; routing it to the generic handler would raise a second
+     * "No converter for R" error and pollute the ERROR log.
      */
     @ExceptionHandler(AsyncRequestNotUsableException.class)
     public void handleAsyncNotUsable(AsyncRequestNotUsableException e) {
         log.info("SSE 客户端连接已断开（用户停止播放或离开页面）");
     }
 
-    /**
-     * 非法参数异常。
-     *
-     * @param e 非法参数异常
-     *
-     * @return 400 错误响应
-     */
+    /** Handles an illegal argument by returning 400. */
     @ExceptionHandler(IllegalArgumentException.class)
     @ResponseStatus(HttpStatus.BAD_REQUEST)
     public R<Void> handleIllegalArgument(IllegalArgumentException e) {
@@ -122,13 +132,7 @@ public class GlobalExceptionHandler {
         return R.fail(400, "请求参数错误", ErrorResponse.of(e.getMessage()));
     }
 
-    /**
-     * 实体未找到异常。
-     *
-     * @param e 实体未找到异常
-     *
-     * @return 404 错误响应
-     */
+    /** Handles a missing entity by returning 404. */
     @ExceptionHandler(EntityNotFoundException.class)
     @ResponseStatus(HttpStatus.NOT_FOUND)
     public R<Void> handleEntityNotFound(EntityNotFoundException e) {
@@ -139,11 +143,8 @@ public class GlobalExceptionHandler {
 
 
     /**
-     * 业务异常（BizException）：按异常携带的状态码返回（默认 400）。
-     *
-     * @param e 业务异常
-     *
-     * @return 对应状态码的 R 错误响应
+     * Handles business exceptions (BizException) with the status code carried by the
+     * exception, defaulting to 400.
      */
     @ExceptionHandler(BizException.class)
     public ResponseEntity<R<Void>> handleBiz(BizException e) {
@@ -154,11 +155,10 @@ public class GlobalExceptionHandler {
     }
 
     /**
-     * AI 调用异常（AiCallException）：返回 400 业务失败（如未配置 API / Key 无效）。
+     * Handles AI call failures (AiCallException) as a 400 business failure, covering cases
+     * such as a missing API configuration or an invalid key.
      *
-     * @param e AI 调用异常
-     *
-     * @return 400 错误响应（中文友好提示）
+     * The payload carries the exception message, which is already written for the operator.
      */
     @ExceptionHandler(AiCallException.class)
     public R<Void> handleAiCall(AiCallException e) {
@@ -168,12 +168,10 @@ public class GlobalExceptionHandler {
 
 
     /**
-     * 静态资源/路径不存在异常（如前端调用了未实现的 /api/** 占位接口）。
-     * 统一返回 404 而非 500，避免无意义的错误日志噪音。
+     * Handles a missing static resource or path, for example a frontend call to an
+     * unimplemented /api/** placeholder endpoint.
      *
-     * @param e 资源不存在异常
-     *
-     * @return 404 错误响应
+     * Rendered as 404 instead of 500 to keep the error log free of noise.
      */
     @ExceptionHandler(NoResourceFoundException.class)
     @ResponseStatus(HttpStatus.NOT_FOUND)
@@ -181,14 +179,13 @@ public class GlobalExceptionHandler {
         return R.fail(404, "接口不存在：" + e.getResourcePath(), ErrorResponse.of("NOT_FOUND"));
     }
     /**
-     * 世界库此刻不可用（请求处理中途世界被卸载）。
+     * Handles a world database that became unavailable because the world was unloaded while
+     * the request was in flight.
      *
-     * <p>必须返回 503 而不是 500：这是「等一秒再试」的语义，前端可以自动重试一次；
-     * 500 只会让用户以为世界坏了。请求过滤器在入口处也做同样判定，这里是竞态兜底。</p>
-     *
-     * @param e 世界不可用异常
-     *
-     * @return 503 错误响应
+     * The response must be 503 rather than 500, because it carries the semantics of retry in
+     * a moment and lets the frontend retry automatically, whereas 500 suggests the world
+     * itself is broken. The request filter performs the same check at the entry point and
+     * this handler covers the race in between.
      */
     @ExceptionHandler(com.holzyn.actor.domain.worldstore.WorldUnavailableException.class)
     @ResponseStatus(HttpStatus.SERVICE_UNAVAILABLE)
@@ -198,18 +195,15 @@ public class GlobalExceptionHandler {
     }
 
     /**
-     * 运行时异常兜底。
+     * Handles any other runtime exception.
      *
-     * <p>V1.1.2-beta.1：先在 cause 链里找 {@link BizException}。世界写守卫
-     * （{@code GlobalMirrorWriteGuard}）是在 Hibernate 准备语句时抛的，而那一刻通常正处在
-     * 事务提交中（脏检查 flush），Spring 会把它包成
-     * {@code TransactionSystemException("Could not commit JPA transaction")}。
-     * 不拆包的话用户只看到"500 服务器内部错误"——而这句
-     * "全局配置只能在目录库写，当前处于世界上下文"正是守卫存在的意义，丢了它就等于没装。</p>
-     *
-     * @param e 运行时异常
-     *
-     * @return 被包裹的业务异常按其状态码返回；其余 500
+     * Since V1.1.2-beta.1 the cause chain is searched for a BizException first. The world
+     * write guard (GlobalMirrorWriteGuard) throws while Hibernate prepares the statement,
+     * which normally happens during transaction commit (dirty-check flush), so Spring wraps
+     * it in TransactionSystemException("Could not commit JPA transaction"). Without
+     * unwrapping, users would only see "500 internal server error" and lose the message the
+     * guard exists to deliver: global configuration may only be written in the catalog
+     * database and the current context is a world context.
      */
     @ExceptionHandler(RuntimeException.class)
     public ResponseEntity<R<Void>> handleRuntime(RuntimeException e) {
@@ -223,11 +217,8 @@ public class GlobalExceptionHandler {
     }
 
     /**
-     * 沿 cause 链找业务异常（限 8 层，防病态自引用链）。
-     *
-     * @param t 原始异常
-     *
-     * @return 找到的业务异常；没有返回 null
+     * Walks the cause chain looking for a business exception, limited to eight levels to
+     * guard against a pathological self-referencing chain. Returns null when none is found.
      */
     private static BizException findBizException(Throwable t) {
         Throwable cur = t;
@@ -241,11 +232,7 @@ public class GlobalExceptionHandler {
     }
 
     /**
-     * 全局兜底异常。
-     *
-     * @param e 未被其他 handler 匹配的异常
-     *
-     * @return 500 错误响应
+     * Final fallback for exceptions not matched by any other handler, returning 500.
      */
     @ExceptionHandler(Exception.class)
     @ResponseStatus(HttpStatus.INTERNAL_SERVER_ERROR)

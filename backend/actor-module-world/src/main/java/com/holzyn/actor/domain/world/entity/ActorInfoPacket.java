@@ -109,7 +109,7 @@ public class ActorInfoPacket {
     @Column(name = "status", length = 20)
     private String status = "active";
 
-    /** 来源事件 ID（V1.2 M3 info.packet 效果；A20 溯源要求非空） */
+    /** 来源事件 ID（V1.2 info.packet 效果；A20 溯源要求非空） */
     @Column(name = "source_event_id")
     private Long sourceEventId;
 
@@ -130,11 +130,11 @@ public class ActorInfoPacket {
     private LocalDateTime updatedAt;
 
     /** 插入前回调：填充时间与默认值。 */
-    /** 世界时间轴（游戏秒）：R5 起由 {@code WorldTimeListener} 统一填充，读不到时钟写 0 并告警。 */
+    /** 世界时间轴（游戏秒）： 起由 {@code WorldTimeListener} 统一填充，读不到时钟写 0 并告警。 */
     @Column(name = "game_second")
     private Long gameSecond;
 
-    /** 乐观锁版本号（R5 标准列）：JPA {@code @Version} 维护，每次更新 +1。 */
+    /** 乐观锁版本号（标准列）：JPA {@code @Version} 维护，每次更新 +1。 */
     @Version
     @Column(name = "row_version", nullable = false)
     private long rowVersion;

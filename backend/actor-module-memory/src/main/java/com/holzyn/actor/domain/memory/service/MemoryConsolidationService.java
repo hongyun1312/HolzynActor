@@ -22,9 +22,9 @@ import com.holzyn.actor.domain.memory.common.ActorMemoryTypes;
 import com.holzyn.actor.shared.util.MemoryDedup;
 import com.holzyn.actor.domain.memory.entity.ActorMemory;
 import com.holzyn.actor.domain.memory.repository.ActorMemoryRepository;
-import com.holzyn.actor.shared.port.ProjectPort;
+import com.holzyn.actor.shared.port.project.ProjectPort;
 import com.holzyn.actor.shared.port.TraceContextPort;
-import com.holzyn.actor.shared.port.WorldMemoryPort;
+import com.holzyn.actor.shared.port.world.WorldMemoryPort;
 import com.holzyn.actor.shared.kernel.SimClock;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -101,7 +101,7 @@ public class MemoryConsolidationService {
     private MemoryArchiveService archiveService;
 
     /** 项目仓库（统一维护按项目遍历） */
-    @Autowired(required = false)
+    @Autowired
     private ProjectPort projectPort;
 
     /** L2 长期记忆仓库（事实合并且语义记忆查询） */
@@ -121,11 +121,10 @@ public class MemoryConsolidationService {
     private MemoryDistillService distillService;
 
     /**
-     * 世界运行时门控（用户需求：启动全静止，进入沙盘才运行；null=未装配[单测]不过滤——
-     * 未运行世界的记忆蒸馏/批量巩固/L3 核心自编辑 cron 一律跳过，世界静止=数据静止）
+     * 世界运行时门控（用户需求：启动全静止，进入沙盘才运行）。
      */
-    @Autowired(required = false)
-    private com.holzyn.actor.shared.port.DecisionActivationPort runtimeGate;
+    @Autowired
+    private com.holzyn.actor.shared.port.decision.DecisionActivationPort runtimeGate;
 
     /**
      * 决策链路上下文（P25）：本类 8 处维护批次都要写一条 {@code memory_manage} 的 step 行。
@@ -134,7 +133,7 @@ public class MemoryConsolidationService {
      * 而追踪端口是每次维护都必须写的必需依赖。AGENTS §8.1.2 的判定是「构造点 ≤ 2 → 改构造器」，
      * 这里构造点只有测试与 Spring 各一处，所以用构造器；其余字段注入保持原样，
      * 是为了不把 20 个可选依赖一次性翻新（那会把冻结库里本类原有的条目全部翻成新名字）。
-     * 一条腿在构造器、其余在字段，是这个类在 R3 过渡期的真实形状，写在这里免得后人以为是漏改。</p>
+ * 一条腿在构造器、其余在字段，是这个类在 过渡期的真实形状，写在这里免得后人以为是漏改。</p>
      */
     private final TraceContextPort traceContextPort;
 
@@ -202,7 +201,7 @@ public class MemoryConsolidationService {
         }
         // 世界运行时门控：cron 兜底路径（gameHour=null）只服务运行中的世界——
         // 未激活项目跳过（引擎记忆周期钩子路径由引擎激活闸门天然覆盖，此处防 cron 兜底越权）
-        if (gameHour == null && runtimeGate != null && !runtimeGate.isActive(projectId)) {
+        if (gameHour == null && !runtimeGate.isActive(projectId)) {
             log.debug("[记忆批量巩固] cron 兜底跳过（世界未运行）: project={}", projectId);
             return 0;
         }
@@ -380,7 +379,7 @@ public class MemoryConsolidationService {
      */
     @Scheduled(fixedDelayString = "${holzyn.actor.memory.consolidation.batch-interval-ms:21600000}")
     public void batchConsolidateCron() {
-        if (!enabled || !batchCronEnabled || projectPort == null) {
+        if (!enabled || !batchCronEnabled ) {
             return;
         }
         gated("MemoryConsolidationService.batchConsolidateCron", this::batchConsolidateNow);
@@ -398,7 +397,7 @@ public class MemoryConsolidationService {
         for (Long projectId : projects) {
             // 世界运行时门控：未运行世界跳过批量巩固（世界静止=数据静止，
             // 不为其执行记忆蒸馏/批量巩固/L3 核心自编辑）
-            if (runtimeGate != null && !runtimeGate.isActive(projectId)) {
+            if (!runtimeGate.isActive(projectId)) {
                 log.debug("[记忆批量巩固] cron 兜底跳过（世界未运行）: project={}", projectId);
                 continue;
             }
@@ -412,19 +411,14 @@ public class MemoryConsolidationService {
     }
 
     /**
-     * 世界闸门（V1.1.2-beta.1 M4）：世界未挂载时维护任务<b>零 DB 写入、零 AI 调用</b>（AC12）。
-     * 未装配（单测直接 {@code new}）时退化为直接执行；字段注入不改构造器（AGENTS §8.1.2）。
+ * 世界闸门（V1.1.2-beta.1）：世界未挂载时维护任务零 DB 写入、零 AI 调用（AC12）。
      */
-    @Autowired(required = false)
-    private com.holzyn.actor.shared.port.WorldGatePort worldGate;
+    @Autowired
+    private com.holzyn.actor.shared.port.project.WorldGatePort worldGate;
 
     /** 经世界闸门执行；未装配闸门（单测）时直接执行 */
     private void gated(String name, Runnable body) {
-        if (worldGate == null) {
-            body.run();
-        } else {
             worldGate.tryMaintenance(name, body);
-        }
     }
 
     /**
@@ -466,10 +460,10 @@ public class MemoryConsolidationService {
                 int scanned = 0;
                 int retained = 0;
                 int cleaned = 0;
-                List<Long> projects = projectPort == null ? List.of() : projectPort.allProjectIds();
+                List<Long> projects = projectPort.allProjectIds();
                 for (Long projectId : projects) {
                     // 世界运行时门控：未运行世界跳过归档维护
-                    if (runtimeGate != null && !runtimeGate.isActive(projectId)) {
+                    if (!runtimeGate.isActive(projectId)) {
                         continue;
                     }
                     try {
@@ -508,9 +502,6 @@ public class MemoryConsolidationService {
      * @return 运行中项目 ID 集合（null=不过滤）
      */
     private java.util.Collection<Long> activeProjectIds() {
-        if (runtimeGate == null || projectPort == null) {
-            return null;
-        }
         java.util.Set<Long> active = new java.util.HashSet<>();
         try {
             for (Long projectId : projectPort.allProjectIds()) {

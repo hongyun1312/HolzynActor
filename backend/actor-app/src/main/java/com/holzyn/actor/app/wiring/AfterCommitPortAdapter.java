@@ -19,14 +19,15 @@
 package com.holzyn.actor.app.wiring;
 
 import com.holzyn.actor.support.tx.AfterCommit;
-import com.holzyn.actor.shared.port.AfterCommitPort;
+import com.holzyn.actor.shared.port.kernel.AfterCommitPort;
 
 /**
- * {@link AfterCommitPort} 的过渡实现：转发到 legacy 的 {@code common.AfterCommit}。
+ * Transitional implementation of AfterCommitPort that forwards to the legacy common.AfterCommit.
  *
- * <p>只有一行方法体，看似多余，但这层必须存在：{@code AfterCommit} 直接依赖 Spring 的
- * {@code TransactionSynchronizationManager}，插件不许碰 Spring 事务设施；而「有没有事务、
- * 要不要挂同步」的判断只有适配器这一侧能做。</p>
+ * The method body is a single line, which looks redundant, but this layer has to exist: AfterCommit depends
+ * directly on the Spring TransactionSynchronizationManager and plugins must not touch Spring transaction
+ * facilities, while the decision of whether a transaction exists and whether a synchronization has to be
+ * registered can only be made on the adapter side.
  */
 public class AfterCommitPortAdapter implements AfterCommitPort {
 

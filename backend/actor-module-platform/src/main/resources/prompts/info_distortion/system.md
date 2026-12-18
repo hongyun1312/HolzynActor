@@ -1,1 +1,1 @@
-你是一位消息转述者，只输出改写后的消息文本。
+You retell a piece of news: output the rewritten message text only.

@@ -20,22 +20,22 @@ package com.holzyn.actor.domain.item.api;
 
 import com.holzyn.actor.shared.error.BizException;
 import com.holzyn.actor.shared.error.R;
-import com.holzyn.actor.shared.dto.EquipmentView;
-import com.holzyn.actor.shared.dto.WorldLocationView;
+import com.holzyn.actor.shared.dto.item.EquipmentView;
+import com.holzyn.actor.shared.dto.world.WorldLocationView;
 import com.holzyn.actor.domain.equip.service.EquipmentService;
 import com.holzyn.actor.domain.item.entity.ActorItemDef;
 import com.holzyn.actor.domain.item.entity.ActorItemLedger;
 import com.holzyn.actor.shared.util.ItemRefs;
-import com.holzyn.actor.shared.dto.ItemView;
+import com.holzyn.actor.shared.dto.item.ItemView;
 import com.holzyn.actor.domain.item.provision.service.ItemProvisionService;
 import com.holzyn.actor.domain.item.provision.ProvisionProperties;
 import com.holzyn.actor.domain.item.repository.ActorItemDefRepository;
 import com.holzyn.actor.domain.item.repository.ActorItemLedgerRepository;
 import com.holzyn.actor.domain.item.repository.ActorItemStackRepository;
 import com.holzyn.actor.domain.item.service.InventoryService;
-import com.holzyn.actor.shared.dto.CharacterProfileView;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
-import com.holzyn.actor.shared.port.LocationQueryPort;
+import com.holzyn.actor.shared.port.world.LocationQueryPort;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -51,11 +51,11 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 物品与装备只读 API（M×I 对接 · M6 欠下的「物品面板」）。
+ * 物品与装备只读 API（M×I 对接 · 欠下的「物品面板」）。
  *
  * <p><b>为什么 I1–I4 之后必须有这一层</b>：物品域做完了，但除了开发者库浏览和 SQL，
  * 没有任何地方能看见「谁身上有什么、成色多少、最近进出过什么」。玩家看不见，就等于
- * 这些东西不存在；M6 的因果/事实台账也因此缺一条腿。</p>
+ * 这些东西不存在； 的因果/事实台账也因此缺一条腿。</p>
  *
  * <p><b>只读，不新增写入口</b>：持有栈仍只由 {@code InventoryService} 写，装备行仍只由
  * {@code EquipmentService} 写。唯一带副作用的是 {@code /provision}（幂等补发），
@@ -80,7 +80,7 @@ public class ItemController {
     private final CharacterQueryPort characterRepository;
     private final LocationQueryPort locationRepository;
     /** 项目归属校验（P17 ProjectPort，替代 ActorProjectRepository） */
-    private final com.holzyn.actor.shared.port.ProjectPort projectPort;
+    private final com.holzyn.actor.shared.port.project.ProjectPort projectPort;
     /** 当前用户（P16 IdentityPort，方法名相同，调用点零改动） */
     private final com.holzyn.actor.shared.port.IdentityPort identityPort;
 

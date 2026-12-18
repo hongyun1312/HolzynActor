@@ -17,7 +17,7 @@
  */
 
 /**
- * 对谈会话数据与操作状态机（R6-A4 从 DialogueView 原样抽出，纯搬迁、零行为变更）。
+ * 对谈会话数据与操作状态机（从 DialogueView 原样抽出，纯搬迁、零行为变更）。
  *
  * <p>职责：会话列表 / 当前会话 / 消息 / 角色 / 群聊成员的数据持有，
  * 会话的增删改（新建、分支、重命名、关闭、恢复世界）、群聊场景操作（换场/拉人/移除）、
@@ -34,6 +34,7 @@
 
 import { computed, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { useI18n } from 'vue-i18n'
 import {
   fetchDialogueSessions, createDialogueSession, renameDialogueSession, closeDialogueSession,
   fetchDialogueMessages,
@@ -55,6 +56,7 @@ import { useModeSwitch } from '@/shared/layout/useModeSwitch'
  */
 export function useDialogueSession(options) {
   const { projectId, scrollBottom, selectSession } = options
+  const { t } = useI18n()
 
   /** 运行模式缓存（进入对谈会把项目切到聊天模式，顶栏与侧栏都读这一份） */
   const modeStore = useModeStore()
@@ -97,7 +99,7 @@ export function useDialogueSession(options) {
     try {
       sessions.value = await fetchDialogueSessions(projectId)
     } catch (e) {
-      ElMessage.error(e.message || '对谈会话加载失败')
+      ElMessage.error(e.message || t('dialogue.toast.sessionsLoadFailed'))
     }
   }
 
@@ -171,7 +173,7 @@ export function useDialogueSession(options) {
     await doCreate()
   }
 
-  /** 会话列表「分支 +」：按该角色（或群聊）预填新建对话框——同一角色可开多个会话（分支，M6 打磨）。 */
+  /** 会话列表「分支 +」：按该角色（或群聊）预填新建对话框——同一角色可开多个会话（分支， 打磨）。 */
   function openBranchCreate(g) {
     createDialog.type = g.type === 'group' ? 'group' : 'single'
     createDialog.characterRef = g.type === 'group' ? null : (g.characterRef || null)
@@ -203,11 +205,13 @@ export function useDialogueSession(options) {
       createDialog.title = ''
       await loadSessions()
       await selectSession(s)
-      ElMessage.success(createDialog.type === 'group'
-        ? '群聊已创建：已进入聊天模式，世界冻结于当前时刻'
-        : '对谈已创建：已进入聊天模式，世界冻结于当前时刻')
+      ElMessage.success(
+        createDialog.type === 'group'
+          ? t('dialogue.toast.createdGroup')
+          : t('dialogue.toast.createdSingle')
+      )
     } catch (e) {
-      ElMessage.error(e.message || '创建失败')
+      ElMessage.error(e.message || t('dialogue.toast.createFailed'))
     } finally {
       creating.value = false
     }
@@ -231,7 +235,7 @@ export function useDialogueSession(options) {
       renameDialog.visible = false
       await loadSessions()
     } catch (e) {
-      ElMessage.error(e.message || '重命名失败')
+      ElMessage.error(e.message || t('dialogue.toast.renameFailed'))
     } finally {
       renaming.value = false
     }
@@ -240,8 +244,8 @@ export function useDialogueSession(options) {
   async function confirmClose(s) {
     try {
       await ElMessageBox.confirm(
-        `关闭对谈「${s.title || '未命名对谈'}」？历史保留可查阅；世界保持暂停，可在本页或沙盘手动恢复。`,
-        '关闭对谈',
+        t('dialogue.close.message', { title: s.title || t('dialogue.common.untitledChat') }),
+        t('dialogue.close.title'),
         { type: 'warning' }
       )
     } catch (_) { return }
@@ -254,7 +258,7 @@ export function useDialogueSession(options) {
       }
       await loadSessions()
     } catch (e) {
-      ElMessage.error(e.message || '关闭失败')
+      ElMessage.error(e.message || t('dialogue.toast.closeFailed'))
     }
   }
 
@@ -268,9 +272,13 @@ export function useDialogueSession(options) {
   async function resumeWorld() {
     try {
       await ElMessageBox.confirm(
-        '恢复世界会切回世界模式，世界时间从冻结处继续推进（本次对谈的冻结快照不变）。',
-        '恢复世界',
-        { type: 'warning', confirmButtonText: '恢复并切回世界', cancelButtonText: '留在聊天模式' }
+        t('dialogue.resume.message'),
+        t('dialogue.resume.title'),
+        {
+          type: 'warning',
+          confirmButtonText: t('dialogue.resume.confirm'),
+          cancelButtonText: t('shell.mode.thawCancel')
+        }
       )
     } catch (_) { return }
     resuming.value = true
@@ -294,7 +302,7 @@ export function useDialogueSession(options) {
       await loadSessions()
     } catch (e) {
       messages.value[idx].content = old
-      ElMessage.error(e.message || '编辑失败')
+      ElMessage.error(e.message || t('dialogue.toast.editFailed'))
     }
   }
 
@@ -303,9 +311,9 @@ export function useDialogueSession(options) {
     try {
       await ElMessageBox.confirm(
         msg.role === 'assistant'
-          ? '删除这条回复（连同其后所有消息）？'
-          : '删除这条发言（连同其后所有消息）？',
-        '删除消息',
+          ? t('dialogue.deleteMessage.assistantPrompt')
+          : t('dialogue.deleteMessage.userPrompt'),
+        t('dialogue.deleteMessage.title'),
         { type: 'warning' }
       )
     } catch (_) { return }
@@ -316,7 +324,7 @@ export function useDialogueSession(options) {
       await deleteDialogueMessage(projectId, currentSession.value.id, msg.id)
       await loadSessions()
     } catch (e) {
-      ElMessage.error(e.message || '删除失败')
+      ElMessage.error(e.message || t('dialogue.toast.deleteFailed'))
     }
   }
 
@@ -331,7 +339,7 @@ export function useDialogueSession(options) {
         messages.value[idx].swipes = parseSwipes(vo.metaJson)
       }
     } catch (e) {
-      ElMessage.error(e.message || '换一条失败')
+      ElMessage.error(e.message || t('dialogue.toast.swipeFailed'))
     }
   }
 

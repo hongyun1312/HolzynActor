@@ -1,9 +1,9 @@
 package com.holzyn.actor.domain.memory.service;
 
-import com.holzyn.actor.shared.dto.AttentionState;
+import com.holzyn.actor.shared.dto.growth.AttentionState;
 import com.holzyn.actor.shared.port.AiGateway;
-import com.holzyn.actor.shared.port.AiIntensityPort;
-import com.holzyn.actor.shared.port.AttentionPort;
+import com.holzyn.actor.shared.port.ai.AiIntensityPort;
+import com.holzyn.actor.shared.port.growth.AttentionPort;
 import com.holzyn.actor.shared.port.PromptCatalog;
 import com.holzyn.actor.domain.memory.entity.ActorMemory;
 import com.holzyn.actor.domain.memory.entity.ActorMemoryFuzzState;
@@ -35,7 +35,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
- * N6 记忆检索注意力加权单元测试（2026-09-27，domain/memory/service 同包）。
+ * N6 记忆检索注意力加权单元测试（domain/memory/service 同包）。
  *
  * <p>职责：验证——层间优先级修正（focus→LOW 升 MID / dormant→HIGH 降 MID）、档位数量配额
  * （L1 清晰段上限 / L2 top-K 按 focus/ambient/dormant 缩放）、L1 段「[清晰]/[模糊]」标签
@@ -267,15 +267,15 @@ class MemoryAttentionWeightingTest {
     }
 
     @Test
-    @DisplayName("N6 Prompt 精简：L1 段无「[清晰]/[模糊]」标签，模糊记忆仅保留「（记不太清）」标记")
+    @DisplayName("N6 Prompt 精简：L1 段无「[清晰]/[模糊]」标签，模糊记忆仅保留「(not remembered clearly)」标记")
     void l1LabelSimplified() {
         String text = renderFor(TIER_FOCUS);
         assertFalse(text.contains("[清晰]"), "标签已精简，不应含「[清晰]」");
         assertFalse(text.contains("[模糊]"), "标签已精简，不应含「[模糊]」");
-        assertTrue(text.contains("（记不太清）"), "模糊记忆保留「（记不太清）」标记");
+        assertTrue(text.contains("(not remembered clearly)"), "模糊记忆保留显式标记");
         // 无注意力信号（档位算不出）时格式与配额同样成立（回滚路径一致）
         String noProvider = renderFor(null);
         assertFalse(noProvider.contains("[清晰]"));
-        assertTrue(noProvider.contains("（记不太清）"));
+        assertTrue(noProvider.contains("(not remembered clearly)"));
     }
 }

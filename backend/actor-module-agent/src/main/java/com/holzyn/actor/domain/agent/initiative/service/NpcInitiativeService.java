@@ -18,26 +18,26 @@
 
 package com.holzyn.actor.domain.agent.initiative.service;
 
-import com.holzyn.actor.shared.dto.WorldEventView;
+import com.holzyn.actor.shared.dto.world.WorldEventView;
 import com.holzyn.actor.shared.util.NpcRefs;
 import com.holzyn.actor.domain.agent.event.EventSpec;
 import com.holzyn.actor.domain.agent.event.WorldEventBus;
 import com.holzyn.actor.domain.agent.initiative.model.InitiativeCandidate;
-import com.holzyn.actor.shared.dto.ActionPlanView;
-import com.holzyn.actor.shared.dto.CharacterProfileView;
-import com.holzyn.actor.shared.dto.CharacterRelationView;
-import com.holzyn.actor.shared.port.ActionPlanCommandPort;
-import com.holzyn.actor.shared.port.ActionPlanPort;
+import com.holzyn.actor.shared.dto.agent.ActionPlanView;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
+import com.holzyn.actor.shared.dto.character.CharacterRelationView;
+import com.holzyn.actor.shared.port.character.ActionPlanCommandPort;
+import com.holzyn.actor.shared.port.agent.ActionPlanPort;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
-import com.holzyn.actor.shared.port.ProjectPort;
-import com.holzyn.actor.shared.port.WorldLoopPolicyPort;
-import com.holzyn.actor.shared.dto.WorldEventView;
-import com.holzyn.actor.shared.dto.WorldFactView;
-import com.holzyn.actor.shared.dto.WorldFactKnowledgeView;
-import com.holzyn.actor.shared.port.WorldFactPort;
-import com.holzyn.actor.shared.port.WorldEventQueryPort;
-import com.holzyn.actor.shared.port.WorldClockReadPort;
-import com.holzyn.actor.shared.port.ActionAdjudicationPort;
+import com.holzyn.actor.shared.port.project.ProjectPort;
+import com.holzyn.actor.shared.port.world.WorldLoopPolicyPort;
+import com.holzyn.actor.shared.dto.world.WorldEventView;
+import com.holzyn.actor.shared.dto.world.WorldFactView;
+import com.holzyn.actor.shared.dto.world.WorldFactKnowledgeView;
+import com.holzyn.actor.shared.port.world.WorldFactPort;
+import com.holzyn.actor.shared.port.world.WorldEventQueryPort;
+import com.holzyn.actor.shared.port.world.WorldClockReadPort;
+import com.holzyn.actor.shared.port.agent.ActionAdjudicationPort;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -58,7 +58,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * NPC 主动性扫描（V1.2 M5 / O10 / A23）。
+ * NPC 主动性扫描（V1.2 / O10 / A23）。
  *
  * <p>职责：每游戏小时由 {@link WorldEngine} 调用一次，按三类动机给 NPC 打分：
  * 契约到期/逾期、久未见面、传闻缠身；按项目级每小时上限发起
@@ -90,7 +90,7 @@ public class NpcInitiativeService {
     private static final int KNOWLEDGE_SCAN_LIMIT = 120;
 
     private final CharacterQueryPort characterQueryPort;
-    private final com.holzyn.actor.shared.port.ProjectPort projectPort;
+    private final com.holzyn.actor.shared.port.project.ProjectPort projectPort;
     private final ActionPlanPort actionPlanPort;
     private final ActionPlanCommandPort actionPlanCommandPort;
     private final WorldEventQueryPort worldEventQueryPort;
@@ -99,42 +99,46 @@ public class NpcInitiativeService {
     private final WorldLoopPolicyPort worldLoopPolicyPort;
 
     /** 执行链（规则裁决；@Lazy 破环：ActionAdjudication → AgentAction → Sandbox → Initiative）。 */
-    @Autowired(required = false)
+    @Autowired
     @Lazy
     private ActionAdjudicationPort actionAdjudicationService;
 
     /** 世界时钟（仅用于 authority 到达钩子未传 gameSecond 时补当前时刻；字段注入不改构造器）。 */
-    @Autowired(required = false)
+    @Autowired
     private WorldClockReadPort worldClockService;
 
     /**
      * 物品读口（M×I 对接：断粮/家伙坏了/有货要出手——这三类发起理由只有物品域知道）。
      *
-     * <p> 起「看背包」走 P18 {@code ItemQueryPort}，「够不够数」仍走 {@code InventoryPort}。
+ * <p> 起「看背包」走 P18 {@code ItemQueryPort}，「够不够数」仍走 {@code InventoryPort}。
      * 字段注入保持既有构造器不变（AGENTS §8.1.2）；未装配时整段不扫。</p>
      */
     @Autowired(required = false)
-    private com.holzyn.actor.shared.port.InventoryPort inventoryPort;
+    private com.holzyn.actor.shared.port.item.InventoryPort inventoryPort;
 
     /** 背包读口（P18；：替代直接调用 {@code ItemCarryText} 与 item 仓储）。 */
-    @Autowired(required = false)
-    private com.holzyn.actor.shared.port.ItemQueryPort itemQueryPort;
+    @Autowired
+    private com.holzyn.actor.shared.port.item.ItemQueryPort itemQueryPort;
 
     /** 物品域开关（P39；：替代 {@code ItemProperties}，清掉 {@code agent -> item} 边）。 */
-    @Autowired(required = false)
-    private com.holzyn.actor.shared.port.ItemPolicyPort itemPolicyPort;
+    @Autowired
+    private com.holzyn.actor.shared.port.item.ItemPolicyPort itemPolicyPort;
 
-    /** 生活物资判断（P104；B10 加宽 {@code wornOutOf} / {@code surplusOf}）。 */
-    @Autowired(required = false)
-    private com.holzyn.actor.shared.port.ProvisionQueryPort provisionQueryPort;
+    /** 生活物资判断（P104； 加宽 {@code wornOutOf} / {@code surplusOf}）。 */
+    @Autowired
+    private com.holzyn.actor.shared.port.project.ProvisionQueryPort provisionQueryPort;
 
-    /** 状态门面（只读饥饿值；未装配则不判「断粮」） */
-    @Autowired(required = false)
-    private com.holzyn.actor.shared.port.NpcStatePort npcStateService;
+    /**
+     * 状态门面（只读饥饿值）。
+     */
+    @Autowired
+    private com.holzyn.actor.shared.port.character.NpcStatePort npcStateService;
 
-    /** 市场端口（取货币物品键；未装配按 coin）。 */
-    @Autowired(required = false)
-    private com.holzyn.actor.shared.port.MarketPort marketPort;
+    /**
+     * 市场端口（取货币物品键）。
+     */
+    @Autowired
+    private com.holzyn.actor.shared.port.item.MarketPort marketPort;
 
     /** 单次扫描最多看多少个 NPC 的物品（防「人多世界」把每小时扫描拖成 O(N) 全表） */
     private static final int ITEM_SCAN_LIMIT = 40;
@@ -259,7 +263,7 @@ public class NpcInitiativeService {
         }
         // 时间一致性：优先用计划创建时的扫描时刻（_initiative.createdGameSecond），
         // 而不是执行瞬间的持久化时钟——引擎 tick 结束才拨钟，否则会出现
-        // 「扫描日志 16:00、到达事件显示 14:00」（2026-11-07 闭环实测 §5.6）。
+        // 「扫描日志 16:00、到达事件显示 14:00」（闭环实测 §5.6）。
         // 缺失时回退 null=notifyForPlan 从世界时钟补，旧计划行为不变。
         notifyForPlan(plan, null, planGameSecond(plan));
     }
@@ -375,10 +379,10 @@ public class NpcInitiativeService {
     /**
      * 物品驱动的三类发起理由：断粮、家伙快不能用了、手里有货想出手。
      *
-     * <p><b>为什么 M5 需要这一段</b>：主动性原本只看契约、传闻、久别——全是「社会关系」。
+ * <p><b>为什么 需要这一段</b>：主动性原本只看契约、传闻、久别——全是「社会关系」。
      * 可真实世界里，一个人主动找上门，最常见的原因其实是<b>日子过不下去了</b>：
      * 家里没粮了、吃饭的家伙快断了、手里攒了点货想换钱。这三件事全在物品域里，
-     * 不接过来，M5 就永远只会因为「关系」来找你。</p>
+ * 不接过来， 就永远只会因为「关系」来找你。</p>
      *
      * <p><b>为什么用固定 factKey 去重</b>：{@code alreadyInitiated} 靠 factKey 判「同一个人
      * 为同一件事只来一次」。物品类没有事实行，就用 {@code item:{kind}:{ref}} 当稳定键——
@@ -389,8 +393,8 @@ public class NpcInitiativeService {
      */
     private void collectItemNeeds(Long projectId, String playerRef, long gameSecond,
                                   CharacterProfileView player, List<InitiativeCandidate> out) {
-        if (inventoryPort == null || itemQueryPort == null || provisionQueryPort == null
-                || (itemPolicyPort != null && !itemPolicyPort.itemEnabled())) {
+        if (!com.holzyn.actor.shared.util.ItemAvailability.inventoryAvailable(inventoryPort, itemPolicyPort)
+                 ) {
             return;
         }
         String currency = currencyKey();
@@ -407,7 +411,7 @@ public class NpcInitiativeService {
                 continue;
             }
             try {
-                List<com.holzyn.actor.shared.dto.ItemView> items =
+                List<com.holzyn.actor.shared.dto.item.ItemView> items =
                         itemQueryPort.stacksOf(projectId, npcRef);
                 InitiativeCandidate candidate = itemCandidateOf(projectId, npc, npcRef, player,
                         items, currency);
@@ -423,7 +427,7 @@ public class NpcInitiativeService {
     /** 单个 NPC 的物品类候选（断粮 &gt; 家伙坏了 &gt; 有货要出手；都没有返回 null）。 */
     private InitiativeCandidate itemCandidateOf(Long projectId, CharacterProfileView npc, String npcRef,
                                                 CharacterProfileView player,
-                                                List<com.holzyn.actor.shared.dto.ItemView> items,
+                                                List<com.holzyn.actor.shared.dto.item.ItemView> items,
                                                 String currency) {
         // ① 断粮：饿了且身上一口吃的都没有
         Integer hunger = hungerOf(projectId, npcRef);
@@ -434,7 +438,7 @@ public class NpcInitiativeService {
                     score(projectId, npc, player, 3));
         }
         // ② 家伙快不能用了：随身某件已经卷刃/快断了
-        com.holzyn.actor.shared.dto.ItemView worn =
+        com.holzyn.actor.shared.dto.item.ItemView worn =
                 provisionQueryPort.wornOutOf(items, WORN_OUT_CONDITION);
         if (worn != null) {
             return new InitiativeCandidate(npc.characterId(), npcRef, "item", 2, null,
@@ -442,7 +446,7 @@ public class NpcInitiativeService {
                     score(projectId, npc, player, 2));
         }
         // ③ 有货要出手：攒了一批货、手里却没几个钱
-        com.holzyn.actor.shared.dto.ItemView surplus =
+        com.holzyn.actor.shared.dto.item.ItemView surplus =
                 provisionQueryPort.surplusOf(items, currency, SURPLUS_QTY);
         if (surplus != null && inventoryPort.quantityOf(projectId, npcRef, currency) < 20) {
             return new InitiativeCandidate(npc.characterId(), npcRef, "item", 2, null,
@@ -454,9 +458,6 @@ public class NpcInitiativeService {
 
     /** 饥饿值（无状态行返回 null，不臆断「断粮」）。 */
     private Integer hungerOf(Long projectId, String npcRef) {
-        if (npcStateService == null) {
-            return null;
-        }
         try {
             var state = npcStateService.innerStateOf(projectId, npcRef);
             return state == null || state.hunger() == null ? null : state.hunger();
@@ -467,7 +468,7 @@ public class NpcInitiativeService {
 
     /** 计价货币物品键（与市场同源；未装配按 coin）。 */
     private String currencyKey() {
-        String key = marketPort == null ? null : marketPort.currencyKey();
+        String key = marketPort.currencyKey();
         if (key == null || key.isBlank()) {
             return "coin";
         }
@@ -492,11 +493,7 @@ public class NpcInitiativeService {
         ActionPlanView plan = actionPlanCommandPort.createPlan(npc.characterId(), null,
                 actionJson(candidate, player, npc, destination, alreadyThere, gameSecond),
                 "initiative", null, null);
-        if (actionAdjudicationService != null) {
-            actionAdjudicationService.executeGated(plan.planId());
-        } else {
-            log.warn("[主动性] 裁决执行链未装配，计划仅落库: plan={}", plan.planId());
-        }
+        actionAdjudicationService.executeGated(plan.planId());
         // 同地点无需移动，执行即到达；跨地点由 Authority/Sandbox 到达钩子通知。
         if (alreadyThere) {
             notifyForPlan(plan, destination, gameSecond);
@@ -641,7 +638,7 @@ public class NpcInitiativeService {
 
     /** 当前引擎游戏秒（失败退 0；仅影响到达事件时间显示，不阻断通知）。 */
     private long currentGameSecond(Long projectId) {
-        if (worldClockService == null || projectId == null) {
+        if (projectId == null) {
             return 0L;
         }
         try {
@@ -822,9 +819,9 @@ public class NpcInitiativeService {
     }
 
     /** 世界循环策略（配置端口缺席时按全关闭处理，避免在没有世界循环的部署里凭空发起行动）。 */
-    private com.holzyn.actor.shared.dto.InitiativePolicy policy() {
+    private com.holzyn.actor.shared.dto.agent.InitiativePolicy policy() {
         return worldLoopPolicyPort == null
-                ? com.holzyn.actor.shared.dto.InitiativePolicy.disabled()
+                ? com.holzyn.actor.shared.dto.agent.InitiativePolicy.disabled()
                 : worldLoopPolicyPort.initiativePolicy();
     }
 

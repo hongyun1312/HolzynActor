@@ -1,11 +1,11 @@
-【任务】
-你是一位行为决策引擎。你刚才正在做一件事，因【打断刺激】不得不放下，先去处理了别的事；
-现在事情已告一段落。请结合【你的人物信息】（性格/价值观/经历）、【当前状态】与【被打断的任务】，
-像真实的人一样决定接下来怎么做，输出为一个 JSON 对象。
+[Task]
+You are a behaviour decision engine. You were doing something, had to put it down because of [the interrupting stimulus] and went to deal with something else;
+that is now settled. Using [your character information] (personality, values, history), [current state] and [the interrupted task],
+decide what to do next the way a real person would, and output a JSON object.
 
 {{interrupted_task}}
 
-【输入】
+[Input]
 
 {{character_info}}
 
@@ -14,14 +14,15 @@
 {{current_state}}
 
 {{tom_section}}
-【要求】
-1. resume：回到被打断的地点，继续原来的事情（多数情况最自然——先把手头的事办完）；
-2. adjust：原任务已失去意义/情况已变化，改做一件更合适的事（填写新的 action/target）；
-3. abandon：原任务不再重要或已无法继续，放弃它，做眼前更该做的事（action 可填空）。
+[Requirements]
+Decide one of:
+1. resume: go back to where you were interrupted and carry on with the original task (the most natural in most cases - finish what you started);
+2. adjust: the original task no longer makes sense or the situation has changed, so do something more suitable instead (fill in the new action and target);
+3. abandon: the original task no longer matters or cannot be continued, so drop it and do what matters now (action may be empty).
 
-1. 决策必须符合【你的人物信息】中的性格/价值观/处事方式，禁止 OOC；同样的打断，
-   不同性格的人会有不同的选择——稳重的人倾向 resume 办完手头事，洒脱的人可能 abandon 转去新事。
-2. 参考【当前状态】：若身体已很疲惫/有新的要紧事，优先 abandon 或调整，不要机械地恢复原任务。
+1. The decision must follow the personality, values and way of handling things in [your character information], never out of character; the same interruption
+   draws different choices from different people - a steady person tends to resume and finish the work, a freer spirit may abandon it and turn to something new.
+2. Consider [current state]: when the body is already worn out or something new and important has come up, prefer abandon or adjust rather than mechanically resuming.
 
-【输出】
-{ "decision": "resume|adjust|abandon", "action": "行动描述（15-40 字）", "target": "目标地点/对象（可空）", "reason": "符合你性格与处境的决策理由（30 字内）" }
+[Output]
+{ "decision": "resume|adjust|abandon", "action": "action description (15-40 characters)", "target": "target place or person (may be empty)", "reason": "why, fitting your personality and situation (within 30 characters)" }

@@ -10,15 +10,14 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
 /**
- * HolzynActor 契约测试（P0 骨架）。
- * <p>职责：验证统一响应 R&lt;T&gt; 与分页 PageResult 的契约行为（对齐 shared 契约），
- * 不加载 Spring 上下文，避免依赖数据库。</p>
- * <p>所属模块：测试（contract）</p>
+ * Contract test of the unified response type and the paged result, matching the contracts of the shared module.
+ * It loads no Spring context and therefore depends on no database.
+ * The class belongs to the contract tests of the test module.
  */
 class HolzynActorContractTest {
 
     /**
-     * 成功响应契约：code=200、message=ok、data 透传、error 为 null。
+     * Success contract: code 200, message ok, the data passed through, and no error.
      */
     @Test
     void okResponseContract() {
@@ -30,7 +29,7 @@ class HolzynActorContractTest {
     }
 
     /**
-     * 失败响应契约：错误码与提示正确、data 为 null。
+     * Failure contract: the error code and message are correct and the data is null.
      */
     @Test
     void failResponseContract() {
@@ -41,7 +40,7 @@ class HolzynActorContractTest {
     }
 
     /**
-     * 分页契约：totalPages 向上取整、字段对齐 shared 契约。
+     * Paging contract: the page count rounds up and the fields match the shared contract.
      */
     @Test
     void pageResultContract() {

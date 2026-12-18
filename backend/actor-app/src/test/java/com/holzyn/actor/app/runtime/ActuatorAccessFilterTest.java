@@ -33,11 +33,12 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
- * Actuator 回环限制单测（P1 扩到 {@code /actuator/engines}）。
+ * Unit test of the loopback restriction on actuator endpoints, which now also covers the engines endpoint.
  *
- * <p><b>为什么必须测 engines</b>：端点暴露配置一改，最容易被忘掉的就是访问限制。
- * {@code /actuator/modules} 有现成的回环保护，不代表新加的 {@code /actuator/engines}
- * 自动受保护——{@code PROTECTED_PATHS} 漏一个，内部结构就对局域网敞开。</p>
+ * Testing engines is mandatory because the access restriction is the first thing forgotten when the exposure
+ * configuration changes. The fact that the modules endpoint is already protected by the loopback rule does not
+ * mean a newly added engines endpoint inherits that protection, and one missing entry in the protected path set
+ * opens the internal structure to the local network.
  */
 class ActuatorAccessFilterTest {
 

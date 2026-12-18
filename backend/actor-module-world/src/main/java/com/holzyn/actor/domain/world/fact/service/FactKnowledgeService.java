@@ -49,7 +49,7 @@ public interface FactKnowledgeService {
                String sourceRef, int confidence, String distortionJson);
 
     /**
-     * 同上，并记录获知时刻（M4 感知回流；用于 digest 按新鲜度排序）。
+ * 同上，并记录获知时刻（感知回流；用于 digest 按新鲜度排序）。
      *
      * @param gameSecond 获知时的游戏秒（可空=沿用旧值/不记录）
      */
@@ -59,7 +59,7 @@ public interface FactKnowledgeService {
     /**
      * 事实变更时向同地点在场者广播（除 exceptRef）。
      *
-     * <p>M4 仍以 {@code actor_profile.location} 做同地点判定（与 M0/M3 同源、可测）；
+ * <p> 仍以 {@code actor_profile.location} 做同地点判定（与 / 同源、可测）；
      * 后续接入 {@code actor_npc_position} 坐标精度时只换内部查询，签名不变。</p>
      *
      * @param projectId    项目/世界 ID

@@ -19,15 +19,16 @@
 package com.holzyn.actor.domain.character.service;
 
 import com.holzyn.actor.shared.error.AiCallException;
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiChatResult;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
 import com.holzyn.actor.shared.port.AiGateway;
 import com.holzyn.actor.shared.error.BizException;
 import com.holzyn.actor.shared.util.JsonUtil;
 import com.holzyn.actor.shared.util.NpcRefs;
-import com.holzyn.actor.shared.dto.AiUsageRecord;
-import com.holzyn.actor.shared.dto.CharacterRelationView;
-import com.holzyn.actor.shared.dto.PromptVars;
+import com.holzyn.actor.shared.util.PromptSections;
+import com.holzyn.actor.shared.dto.ai.AiUsageRecord;
+import com.holzyn.actor.shared.dto.character.CharacterRelationView;
+import com.holzyn.actor.shared.dto.platform.PromptVars;
 import com.holzyn.actor.domain.character.dto.RelationBatchDTO;
 import com.holzyn.actor.domain.character.dto.RelationGenerateDTO;
 import com.holzyn.actor.domain.character.dto.RelationWriteDTO;
@@ -37,7 +38,7 @@ import com.holzyn.actor.domain.npc.relation.repository.ActorCharacterRelationRep
 import com.holzyn.actor.domain.npc.profile.repository.ActorCharacterRepository;
 import com.holzyn.actor.domain.character.vo.CharacterRelationVO;
 import com.holzyn.actor.domain.character.vo.RelationDraftVO;
-import com.holzyn.actor.shared.port.AgentRelationPort;
+import com.holzyn.actor.shared.port.agent.AgentRelationPort;
 import com.holzyn.actor.shared.port.IdentityPort;
 import com.holzyn.actor.shared.port.PromptCatalog;
 import com.holzyn.actor.shared.port.TraceContextPort;
@@ -51,6 +52,7 @@ import tools.jackson.databind.ObjectMapper;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -76,7 +78,7 @@ public class CharacterRelationService {
     private final ActorCharacterRelationRepository relationRepository;
     private final ActorCharacterRepository characterRepository;
     private final ActorCharacterRepository ordinaryNpcRepository;
-    private final com.holzyn.actor.shared.port.WorldSeedPort worldSettingRepository;
+    private final com.holzyn.actor.shared.port.worldgen.WorldSeedPort worldSettingRepository;
 
     /** 当前身份（类型由 {@code CurrentUserProvider} 换成 {@code IdentityPort}） */
     private final com.holzyn.actor.shared.port.IdentityPort currentUserProvider;
@@ -92,7 +94,7 @@ public class CharacterRelationService {
      * 动态关系服务（状态机/状态中文标签复用； 类型换成 {@code AgentRelationPort}，
      * 这两个方法都是 agent 侧的纯映射表，npc 只是读者）。
      */
-    private final com.holzyn.actor.shared.port.AgentRelationPort relationDynamicsService;
+    private final com.holzyn.actor.shared.port.agent.AgentRelationPort relationDynamicsService;
 
     /**
      * AI 调用追踪（类型由 {@code AiCallContext} 的静态入口换成 {@code TraceContextPort}；
@@ -159,7 +161,7 @@ public class CharacterRelationService {
                         new AiChatRequest.ChatMessage("system", promptTemplateService.systemMessage(userId, projectId,
                                 PromptCatalog.CODE_RELATION_GEN, null)),
                         new AiChatRequest.ChatMessage("user", prompt)), 0.3, RELATION_MAX_TOKENS, false);
-                // jsonMode=false：本场景顶层即 JSON 数组。deepseek-v4-flash 在 response_format=json_object
+                // jsonMode=false：本场景顶层即 JSON 数组。judge-model 在 response_format=json_object
                 // 约束下会把关系数组折叠成单个对象（只回 1 条），故关闭结构化约束、仅靠提示词约束。
                 AiChatResult result = traceContextPort.traceAiCall("relation_gen", target == null ? null : target.getId(),
                         () -> aiChatGateway.chatCompletion(userId, projectId, null, req));
@@ -192,7 +194,7 @@ public class CharacterRelationService {
 
     /**
      * 批量入库（预览确认后的写入）。
-     * <p><b>幂等（init 关系幂等根治，2026-10-02）</b>：supplement 模式按「无序端点对 + 类型」
+ * <p><b>幂等（init 关系幂等根治）</b>：supplement 模式按「无序端点对 + 类型」
      * 归一化键与库中既有行去重（含同批内去重）——同一关系重复提交/初始化重跑不产生重复行；
      * 端点=ref 优先、其次 id>0、最后名称忽略大小写；方向翻转容忍（A→B 与 B→A 同键）；
      * 不同类型允许共存（如 A-B 既是师徒又是邻居）。rebuild 模式先清空相关范围天然幂等。</p>
@@ -299,6 +301,74 @@ public class CharacterRelationService {
         result.put("skipped", skipped);
         result.put("total", items.size());
         return result;
+    }
+
+    /**
+     * Deletes relation rows by id without publishing an event.
+     *
+     * The caller is the consistency pass, which has already decided that these rows contradict the
+     * world's own rules (self-loop, duplicate, missing endpoint, over the catalog limit). It runs
+     * during world initialization, when nobody is watching the topology live, so broadcasting a
+     * removal per row would only tell the interface about a world that is not open yet.
+     *
+     * @param projectId   project id
+     *
+     * @param relationIds row ids to delete
+     *
+     * @return number of rows actually deleted
+     */
+    @Transactional
+    public int removeRows(Long projectId, Collection<Long> relationIds) {
+        if (projectId == null || relationIds == null || relationIds.isEmpty()) {
+            return 0;
+        }
+        List<ActorCharacterRelation> doomed = relationRepository.findByProjectId(projectId).stream()
+                .filter(row -> row != null && row.getId() != null && relationIds.contains(row.getId()))
+                .toList();
+        if (doomed.isEmpty()) {
+            return 0;
+        }
+        relationRepository.deleteAll(doomed);
+        log.info("[关系校验] 项目 {} 删除 {} 条不一致关系", projectId, doomed.size());
+        return doomed.size();
+    }
+
+    /**
+     * Rewrites the type of relation rows by id without publishing an event.
+     *
+     * Only the type column changes: a downgraded tie keeps its description, its affinity and its
+     * history, because the two people did meet — what the world got wrong was the word it used for
+     * the bond.
+     *
+     * @param projectId project id
+     *
+     * @param typeById  row id to new type; blank types are skipped
+     *
+     * @return number of rows actually rewritten
+     */
+    @Transactional
+    public int retypeRows(Long projectId, Map<Long, String> typeById) {
+        if (projectId == null || typeById == null || typeById.isEmpty()) {
+            return 0;
+        }
+        List<ActorCharacterRelation> changed = new ArrayList<>();
+        for (ActorCharacterRelation row : relationRepository.findByProjectId(projectId)) {
+            if (row == null || row.getId() == null) {
+                continue;
+            }
+            String type = typeById.get(row.getId());
+            if (type == null || type.isBlank() || type.equals(row.getRelationType())) {
+                continue;
+            }
+            row.setRelationType(type.length() > 50 ? type.substring(0, 50) : type);
+            changed.add(row);
+        }
+        if (changed.isEmpty()) {
+            return 0;
+        }
+        relationRepository.saveAll(changed);
+        log.info("[关系校验] 项目 {} 降级 {} 条关系类型", projectId, changed.size());
+        return changed.size();
     }
 
     // ==================== 角色关系手动 CRUD（用户：手动增删改，端点支持 characterRef） ====================
@@ -434,7 +504,7 @@ public class CharacterRelationService {
         placeholders.put("from_info", endpointInfo(rel.getFromRef(), rel.getFromCharacterId(), rel.getFromName()));
         placeholders.put("to_info", endpointInfo(rel.getToRef(), rel.getToCharacterId(), rel.getToName()));
         placeholders.put("current_relation", currentRelationText(rel));
-        com.holzyn.actor.shared.dto.WorldSettingView setting = worldSettingRepository.latestSetting(projectId);
+        com.holzyn.actor.shared.dto.world.WorldSettingView setting = worldSettingRepository.latestSetting(projectId);
         String world = setting == null ? "（项目暂无世界观设定）" : renderWorld(setting);
         placeholders.put("world_setting", world);
         String prompt = promptTemplateService.render(userId, projectId,
@@ -674,7 +744,7 @@ public class CharacterRelationService {
     }
 
     /**
-     * 幂等去重键（无序端点对 + 类型，2026-10-02 init 关系幂等根治）。
+ * 幂等去重键（无序端点对 + 类型， init 关系幂等根治）。
      * <p>端点归一化 = <b>名称优先</b>（幽灵 id=0 与正式端点同名同键=跨形态去重：
      * 同一逻辑关系先以幽灵入库、角色建档后重跑补充不重复）→ ref → id&gt;0；
      * 两端排序后拼接（A→B 与 B→A 同键=方向翻转容忍）；类型空白按空串（不同类型允许共存）。</p>
@@ -711,44 +781,49 @@ public class CharacterRelationService {
         return "";
     }
 
-    /** 端点信息段（AI 精修 Prompt 用：特殊 NPC 档案 / 普通 NPC 档案 / 幽灵提示） */
+    /** Endpoint description for the refinement prompt: special profile, common profile, or a stub. */
     private String endpointInfo(String ref, Long id, String name) {
-        String display = name == null || name.isBlank() ? "未知" : name;
-        // ：npc:{id} 不再编码类型，此处按意图 B 处理（先解析 actor_profile.id，再按行内 type 选字段口径）
+        String display = name == null || name.isBlank() ? "unknown" : name;
+        // npc:{id} carries no type, so resolve the profile row and pick the fields by its type.
         Long npcId = NpcRefs.idOf(ref);
         if (npcId == null && id != null && id > 0) {
             npcId = id;
         }
         ActorCharacter c = npcId == null ? null : characterRepository.findById(npcId).orElse(null);
         if (c != null && NpcRefs.isCommonType(c.getType())) {
-            return "姓名：" + c.getName()
-                    + "，种族：" + (c.getRace() == null || c.getRace().isBlank() ? "未知" : c.getRace())
+            return "name: " + c.getName()
+                    + ", race: " + (c.getRace() == null || c.getRace().isBlank() ? "unknown" : c.getRace())
                     + (c.getSubRace() == null || c.getSubRace().isBlank() ? "" : " / " + c.getSubRace())
-                    + "，职业：" + (c.getOccupation() == null || c.getOccupation().isBlank() ? "未知" : c.getOccupation())
-                    + "，归属：" + (c.getAffiliation() == null || c.getAffiliation().isBlank() ? "未知" : c.getAffiliation())
-                    + "，所在地：" + (c.getLocation() == null || c.getLocation().isBlank() ? "未知" : c.getLocation())
-                    + "\n详细信息：" + (c.getDetail() == null || c.getDetail().isBlank()
-                    ? "（未提供）" : c.getDetail());
+                    + ", occupation: " + (c.getOccupation() == null || c.getOccupation().isBlank()
+                    ? "unknown" : c.getOccupation())
+                    + ", affiliation: " + (c.getAffiliation() == null || c.getAffiliation().isBlank()
+                    ? "unknown" : c.getAffiliation())
+                    + ", location: " + (c.getLocation() == null || c.getLocation().isBlank()
+                    ? "unknown" : c.getLocation())
+                    + "\ndetail: " + (c.getDetail() == null || c.getDetail().isBlank()
+                    ? "(not provided)" : c.getDetail());
         }
         if (c != null) {
-            return "姓名：" + c.getName()
-                    + "，头衔：" + (c.getTitle() == null || c.getTitle().isBlank() ? "无" : c.getTitle())
-                    + "，类型：特殊NPC，重要度：" + (c.getImportance() == null ? "未标注" : c.getImportance())
-                    + "\n详细信息：" + (c.getDetail() == null || c.getDetail().isBlank()
-                    ? "（未提供）" : c.getDetail());
+            return "name: " + c.getName()
+                    + ", title: " + (c.getTitle() == null || c.getTitle().isBlank() ? "none" : c.getTitle())
+                    + ", type: special NPC, importance: " + (c.getImportance() == null
+                    ? "unmarked" : c.getImportance())
+                    + "\ndetail: " + (c.getDetail() == null || c.getDetail().isBlank()
+                    ? "(not provided)" : c.getDetail());
         }
-        return "姓名：" + display + "（待补充角色：actor_profile 无档案，仅名称）";
+        return "name: " + display + " (placeholder character: there is no profile row yet, name only)";
     }
 
-    /** 当前关系文本 */
+    /** Current relation, as one prompt line. */
     private String currentRelationText(ActorCharacterRelation rel) {
-        return (rel.getFromName() == null ? "未知" : rel.getFromName()) + " 对 "
-                + (rel.getToName() == null ? "未知" : rel.getToName())
-                + "：关系类型=" + (rel.getRelationType() == null ? "未知关系" : rel.getRelationType())
-                + "；描述=" + (rel.getDescription() == null || rel.getDescription().isBlank() ? "无" : rel.getDescription())
-                + "；好感=" + (rel.getAffinity() == null ? 0 : rel.getAffinity()) + "（-100~100）"
-                + "；信任=" + (rel.getTrust() == null ? 0 : rel.getTrust()) + "（0~100）"
-                + "；关系状态=" + stateLabel(rel.getRelationState());
+        return (rel.getFromName() == null ? "unknown" : rel.getFromName()) + " towards "
+                + (rel.getToName() == null ? "unknown" : rel.getToName())
+                + ": relation type = " + (rel.getRelationType() == null ? "未知关系" : rel.getRelationType())
+                + "; description = " + (rel.getDescription() == null || rel.getDescription().isBlank()
+                ? "none" : rel.getDescription())
+                + "; affinity = " + (rel.getAffinity() == null ? 0 : rel.getAffinity()) + " (-100..100)"
+                + "; trust = " + (rel.getTrust() == null ? 0 : rel.getTrust()) + " (0..100)"
+                + "; relation state = " + stateLabel(rel.getRelationState());
     }
 
     /** 关系类型清洗（截断 50；空回退「未知关系」） */
@@ -805,13 +880,28 @@ public class CharacterRelationService {
             JsonNode wider = parseQuiet(extractArrayOrObject(content));
             if (wider != null) node = wider;
         }
-        if (node == null) return List.of();
-        JsonNode arr = node.isArray() ? node : node.path("relations");
-        if (!arr.isArray() || arr.isEmpty()) return List.of();
+        List<JsonNode> items = new ArrayList<>();
+        if (node != null) {
+            JsonNode arr = node.isArray() ? node : node.path("relations");
+            if (arr.isArray()) {
+                for (JsonNode item : arr) {
+                    if (item != null && item.isObject()) items.add(item);
+                }
+            }
+        }
+        // A batch cut off at the output ceiling loses the whole array to the parser, so the relations
+        // that were completed are recovered individually. Their count is what decides whether the
+        // step succeeds, and a truncated reply usually still carries most of the graph.
+        if (items.isEmpty()) {
+            for (String json : JsonUtil.completeObjects(content)) {
+                JsonNode item = parseQuiet(json);
+                if (item != null && item.isObject()) items.add(item);
+            }
+        }
+        if (items.isEmpty()) return List.of();
         List<RelationDraftVO> out = new ArrayList<>();
         Set<String> seen = new HashSet<>();
-        for (JsonNode item : arr) {
-            if (item == null || !item.isObject()) continue;
+        for (JsonNode item : items) {
             String from = text(item, "from").trim();
             String to = text(item, "to").trim();
             if (from.isEmpty() || to.isEmpty() || from.equals(to)) continue;
@@ -873,113 +963,104 @@ public class CharacterRelationService {
     private String buildGeneratePrompt(Long projectId, String scope, ActorCharacter target, ActorCharacter crowdTarget) {
         Long userId = currentUserProvider.currentUserId();
         Map<String, Object> placeholders = new HashMap<>();
-        // 世界观
-        com.holzyn.actor.shared.dto.WorldSettingView setting = worldSettingRepository.latestSetting(projectId);
-        String world = setting == null ? "（项目暂无世界观设定）" : renderWorld(setting);
+        // World setting
+        com.holzyn.actor.shared.dto.world.WorldSettingView setting = worldSettingRepository.latestSetting(projectId);
+        String world = setting == null ? "(this project has no world setting yet)" : renderWorld(setting);
         placeholders.put("world_setting", world);
-        // 现有名单（NPC + 普通人群成员）
+        // Existing roster (characters plus common NPCs)
         placeholders.put("roster", buildRoster(projectId));
-        // 单角色范围：附加目标角色信息段 + 任务要求；全项目范围只给任务要求
+        // Single-target scope adds a target section; project-wide scope only carries the requirement.
         if (target != null) {
             placeholders.put("target_section", buildTargetSection(target));
-            placeholders.put("task_requirement", "【任务要求】请识别「" + target.getName()
-                    + "」与名单内外其他角色之间的所有关系（双向：该角色既可以是关系发起方 from，也可以是目标方 to），不遗漏任何明确的关系。");
+            placeholders.put("task_requirement", PromptSections.TASK_REQUIREMENTS
+                    + " Identify every relation between \"" + target.getName()
+                    + "\" and any other character inside or outside the roster (both directions: this"
+                    + " character may be the from side or the to side). Leave no explicit relation out.");
         } else if (crowdTarget != null) {
             placeholders.put("target_section", buildCrowdTargetSection(crowdTarget));
-            placeholders.put("task_requirement", "【任务要求】请识别「" + crowdTarget.getName()
-                    + "」与名单内外其他角色之间的所有关系（双向：该角色既可以是关系发起方 from，也可以是目标方 to；可关联特殊 NPC、普通型 NPC 或世界观中提到但未创建的角色），不遗漏任何明确的关系。");
+            placeholders.put("task_requirement", PromptSections.TASK_REQUIREMENTS
+                    + " Identify every relation between \"" + crowdTarget.getName()
+                    + "\" and any other character inside or outside the roster (both directions: this"
+                    + " character may be the from side or the to side; the other side may be a special"
+                    + " NPC, a common NPC, or a character named in the world setting but never created)."
+                    + " Leave no explicit relation out.");
         } else {
             placeholders.put("target_section", "");
-            placeholders.put("task_requirement", "【任务要求】请识别该世界观下所有角色之间的完整关系网络（双向、尽量全面），包括名单外但世界观中明确提到的角色。");
+            placeholders.put("task_requirement", PromptSections.TASK_REQUIREMENTS
+                    + " Identify the complete relation network among all characters of this world"
+                    + " (both directions, as thorough as you can), including characters named in the"
+                    + " world setting that are not on the roster.");
         }
         return promptTemplateService.render(userId, projectId, PromptCatalog.CODE_RELATION_GEN,
                 PromptVars.fromMap(placeholders));
     }
 
-    /**
-     * 现有角色名单（NPC + 普通型 NPC，普通人群重构后普通 NPC 以具体人名入名单）。
-     *
-     * @param projectId 项目 ID
-     *
-     * @return 名单文本（空则返回「（暂无）」）
-     */
+    /** Existing roster: characters plus common NPCs, each on one line. */
     private String buildRoster(Long projectId) {
         StringBuilder roster = new StringBuilder();
         List<ActorCharacter> npcs = characterRepository.findByProjectIdAndDeletedOrderByIdAsc(projectId, 0);
         for (ActorCharacter c : npcs) {
             roster.append("- ").append(c.getName())
-                    .append(c.getTitle() == null || c.getTitle().isBlank() ? "" : "（" + c.getTitle() + "）")
-                    .append("common".equals(c.getType()) ? " [普通NPC]" : " [特殊NPC]").append("\n");
+                    .append(c.getTitle() == null || c.getTitle().isBlank() ? "" : " (" + c.getTitle() + ")")
+                    .append("common".equals(c.getType()) ? " [common NPC]" : " [special NPC]").append("\n");
         }
         for (ActorCharacter n : ordinaryNpcRepository.findByProjectIdOrderByIdAsc(projectId)) {
             roster.append("- ").append(n.getName())
-                    .append("（普通型：")
-                    .append(n.getOccupation() == null || n.getOccupation().isBlank() ? "职业未知" : n.getOccupation())
-                    .append("）\n");
+                    .append(" (common: ")
+                    .append(n.getOccupation() == null || n.getOccupation().isBlank()
+                            ? "occupation unknown" : n.getOccupation())
+                    .append(")\n");
         }
-        return roster.length() == 0 ? "（暂无）\n" : roster.toString();
+        return roster.length() == 0 ? "(none yet)\n" : roster.toString();
     }
 
-    /**
-     * 单特殊 NPC 信息段（姓名/头衔/类型/重要度/详细信息）。
-     *
-     * @param target 目标角色
-     *
-     * @return 信息段文本
-     */
+    /** One special character, as a prompt section. */
     private String buildTargetSection(ActorCharacter target) {
         StringBuilder sb = new StringBuilder();
-        sb.append("【当前角色】\n姓名：").append(target.getName())
-                .append("，头衔：").append(target.getTitle() == null || target.getTitle().isBlank() ? "无" : target.getTitle())
-                .append("，类型：").append("common".equals(target.getType()) ? "普通NPC" : "特殊NPC")
-                .append("，重要度：").append(target.getImportance() == null ? "未标注" : target.getImportance())
-                .append("\n详细信息：").append(target.getDetail() == null || target.getDetail().isBlank()
-                        ? "（未提供）" : target.getDetail())
+        sb.append("【Current character】\nname: ").append(target.getName())
+                .append(", title: ").append(target.getTitle() == null || target.getTitle().isBlank()
+                        ? "none" : target.getTitle())
+                .append(", type: ").append("common".equals(target.getType()) ? "common NPC" : "special NPC")
+                .append(", importance: ").append(target.getImportance() == null
+                        ? "unmarked" : target.getImportance())
+                .append("\ndetail: ").append(target.getDetail() == null || target.getDetail().isBlank()
+                        ? "(not provided)" : target.getDetail())
+                .append("\n\n");
+        return sb.toString();
+    }
+
+    /** One common NPC, as a prompt section. */
+    private String buildCrowdTargetSection(ActorCharacter target) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("【Current character】\nname: ").append(target.getName())
+                .append(", race: ").append(target.getRace() == null || target.getRace().isBlank()
+                        ? "unknown" : target.getRace())
+                .append(target.getSubRace() == null || target.getSubRace().isBlank()
+                        ? "" : " / " + target.getSubRace())
+                .append(", affiliation: ").append(target.getAffiliation() == null || target.getAffiliation().isBlank()
+                        ? "unknown" : target.getAffiliation())
+                .append(", occupation: ").append(target.getOccupation() == null || target.getOccupation().isBlank()
+                        ? "unknown" : target.getOccupation())
+                .append(", location: ").append(target.getLocation() == null || target.getLocation().isBlank()
+                        ? "unknown" : target.getLocation())
+                .append("\ndetail: ").append(target.getDetail() == null || target.getDetail().isBlank()
+                        ? "(not provided)" : target.getDetail())
                 .append("\n\n");
         return sb.toString();
     }
 
     /**
-     * 单普通型 NPC 信息段（姓名/种族/次级种族/归属/职业/所在地/详情；）。
+     * World setting text for relation generation, through the shared digest.
      *
-     * @param target 目标普通型 NPC
-     *
-     * @return 信息段文本
+     * Relations are read as evidence of how people in this world live; that argument only holds if
+     * the text carries the same age and technology profile the rest of the world was built from.
      */
-    private String buildCrowdTargetSection(ActorCharacter target) {
-        StringBuilder sb = new StringBuilder();
-        sb.append("【当前角色】\n姓名：").append(target.getName())
-                .append("，种族：").append(target.getRace() == null || target.getRace().isBlank() ? "未知" : target.getRace())
-                .append(target.getSubRace() == null || target.getSubRace().isBlank() ? "" : " / " + target.getSubRace())
-                .append("，归属：").append(target.getAffiliation() == null || target.getAffiliation().isBlank() ? "未知" : target.getAffiliation())
-                .append("，职业：").append(target.getOccupation() == null || target.getOccupation().isBlank() ? "未知" : target.getOccupation())
-                .append("，所在地：").append(target.getLocation() == null || target.getLocation().isBlank() ? "未知" : target.getLocation())
-                .append("\n详细信息：").append(target.getDetail() == null || target.getDetail().isBlank()
-                        ? "（未提供）" : target.getDetail())
-                .append("\n\n");
-        return sb.toString();
+    private String renderWorld(com.holzyn.actor.shared.dto.world.WorldSettingView w) {
+        String body = com.holzyn.actor.shared.util.WorldSettingDigest.render(
+                w, com.holzyn.actor.shared.util.WorldSettingDigest.Budget.SCENE);
+        return body.isEmpty() ? "(the world setting fields are empty)" : body;
     }
 
-    /** 世界观实体 → 紧凑文本 */
-    private String renderWorld(com.holzyn.actor.shared.dto.WorldSettingView w) {
-        StringBuilder t = new StringBuilder();
-        appendIf(t, "名称", w.name());
-        appendIf(t, "题材", w.genre());
-        appendIf(t, "时代", w.era());
-        appendIf(t, "地理", w.geography());
-        appendIf(t, "势力", w.factions());
-        appendIf(t, "力量体系", w.magicSystem());
-        appendIf(t, "文化", w.culture());
-        appendIf(t, "历史", w.history());
-        appendIf(t, "补充设定", w.freeText());
-        return t.length() == 0 ? "（世界观字段为空）" : t.toString();
-    }
-
-    /** 世界观字段追加（空跳过） */
-    private void appendIf(StringBuilder sb, String label, String value) {
-        if (value == null || value.isBlank()) return;
-        sb.append(label).append("：").append(value).append("\n");
-    }
 
     /** 字符串截断（null 安全） */
     private static String truncate(String s, int max) {

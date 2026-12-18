@@ -103,7 +103,7 @@ class WorldArchiveServiceTest {
         manifests = new WorldManifestService();
         indexDao = mock(WorldIndexDao.class);
         registry = mock(WorldRegistryService.class);
-        service = new WorldArchiveService(paths, registry, indexDao, manifests, "sa", "");
+        service = new WorldArchiveService(paths, registry, indexDao, manifests, new WorldSummaryReader(), "sa", "");
 
         // 目录里先放一个"已关闭、可导出"的世界
         seedWorld(UID, SOURCE_ID);
@@ -173,7 +173,7 @@ class WorldArchiveServiceTest {
         when(indexDao.readByUid(UID)).thenReturn(Optional.of(new WorldIndexDao.WorldIndexRow(
                 SOURCE_ID, UID, "老世界", null, null, WorldStatus.CLOSED, null, null, null,
                 null, null, LocalDateTime.now(), LocalDateTime.now(), WorldManifest.SCHEMA_VERSION,
-                null, null, null, "仙侠", "standard")));
+                null, null, null, "仙侠", "standard", null, null)));
         when(indexDao.insertIndexRow(anyString(), anyString(), anyLong(), any(), anyString(), any(), any()))
                 .thenReturn(NEW_ID);
 
@@ -284,7 +284,7 @@ class WorldArchiveServiceTest {
                 mounted ? "mounted" : "closed", mounted ? "运行中" : "可继续",
                 !mounted, mounted, true, true, false, 12345L, 3L, 1024L,
                 null, null, LocalDateTime.now(), LocalDateTime.now(), WorldManifest.SCHEMA_VERSION,
-                null, null, null, "仙侠", "standard");
+                null, null, null, "仙侠", "standard", 2L * 86400L, "测试世界历");
     }
 
     private byte[] exportBytes() {

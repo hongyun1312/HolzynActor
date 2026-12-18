@@ -20,6 +20,7 @@ package com.holzyn.actor.domain.mapgen.model;
 
 import com.holzyn.actor.domain.mapgen.algo.MapSites;
 import com.holzyn.actor.domain.mapgen.algo.TerrainParams;
+import com.holzyn.actor.shared.util.WorldProfile;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -50,10 +51,14 @@ import java.util.Map;
  * @param allowedCategories 允许的建筑大类
  * @param rawJson           AI 原文（排障/回放用；兜底档案为 {@code null}）
  * @param aiGenerated       是否 AI 产出（false=确定性兜底，前端可据此标注「离线档案」）
+ * @param eraLevel          时代档（premodern / industrial / modern / future / fantasy），决定现代设施与高层是否该被拦
+ * @param sacredSites       世界自己写明的宗教场所（地点名）。非空时 S2 放行宗教类资产——禁忌要挡的是
+ *                          凭空发明的祠庙，不是世界观里本来就有的那座庙
  */
 public record MapProfile(String mapName, String genreProfile, String climate, String narrative,
                          TerrainParams params, List<Landmark> landmarks, List<String> forbidden,
-                         List<String> allowedCategories, String rawJson, boolean aiGenerated) {
+                         List<String> allowedCategories, String rawJson, boolean aiGenerated,
+                         String eraLevel, List<String> sacredSites) {
 
     /**
      * 地貌级地标（只有空间语义，没有坐标）。
@@ -66,13 +71,17 @@ public record MapProfile(String mapName, String genreProfile, String climate, St
     public record Landmark(String name, String kind, String sit, String note) {
     }
 
-    /** 兜底禁忌清单（世界观未给时使用；对齐青屿镇设定：无武器铺/监牢/赌坊/现代设施） */
-    public static final List<String> DEFAULT_FORBIDDEN =
-            List.of("现代设施", "武器铺", "监牢", "赌坊", "神殿", "摩天楼");
+    /**
+     * 兜底禁忌清单（世界观未给时使用）。
+     *
+     * <p>只留与世界时代无关的通用项：现代设施与高层建筑不在此列——它们是「时代」的结果，
+     * 由 {@link #eraLevel} 判定，写死进兜底会让任何现代世界都长不出码头吊机与电梯楼。
+     * 清单本体与「S2 硬禁闸门」同源（{@link MapAssetBans}），不再各写一份。</p>
+     */
+    public static final List<String> DEFAULT_FORBIDDEN = MapAssetBans.DEFAULT_NAMES;
 
-    /** 兜底允许大类（建筑资产模板要求覆盖的六类） */
-    public static final List<String> DEFAULT_CATEGORIES =
-            List.of("民居", "商铺", "工坊", "公共", "生产", "水工");
+    /** 兜底允许大类（与 S2 闸门白名单同源） */
+    public static final List<String> DEFAULT_CATEGORIES = MapAssetBans.CATEGORIES;
 
     /**
      * 确定性兜底档案（AI 关闭 / AI 失败时使用）：<b>只有题材级默认，不含任何具体世界</b>。
@@ -95,7 +104,49 @@ public record MapProfile(String mapName, String genreProfile, String climate, St
         marks.add(new Landmark("灯塔", "lighthouse", "岬角最东端的高处", "供归船辨认岸线"));
         marks.add(new Landmark("渡口古树", "old_tree", "河口西岸的缓坡上", "等船的人在此歇脚"));
         return new MapProfile(genreDefaultName(genre), genre, genreDefaultClimate(genre), null, p,
-                marks, DEFAULT_FORBIDDEN, DEFAULT_CATEGORIES, null, false);
+                marks, DEFAULT_FORBIDDEN, DEFAULT_CATEGORIES, null, false, WorldProfile.LEVEL_PREMODERN,
+                List.of());
+    }
+
+    /**
+     * Whether the landform has salt water to build on.
+     *
+     * The whole map pipeline used to be an island pipeline, so a landlocked city still grew wharves,
+     * fish sheds and a lighthouse. Landforms without a coast drop the sea-dependent asset group and
+     * the terrain generator starts from a river valley instead of an island.
+     */
+    public boolean coastal() {
+        return coastalOf(genreProfile);
+    }
+
+    /**
+     * The coast rule itself, usable before a profile exists.
+     *
+     * The terrain baseline has to pick island or river valley before any profile is parsed, and the
+     * placer names a wharf's bank from the same answer. One rule, three callers: a second copy is how
+     * an inland city gets a harbour while the gate believes it has no coast.
+     *
+     * @param genreProfile landform or genre code, may be null
+     * @return true when the landform has salt water
+     */
+    public static boolean coastalOf(String genreProfile) {
+        String g = genreProfile == null ? "" : genreProfile.trim().toLowerCase(java.util.Locale.ROOT);
+        if (g.isBlank()) {
+            return true;
+        }
+        return g.startsWith("island") || g.contains("coast") || g.contains("harbour")
+                || g.contains("harbor") || g.contains("archipelago") || g.contains("peninsula");
+    }
+
+    /**
+     * Whether this world declares places of worship of its own.
+     *
+     * When it does, the asset gate lifts the universal worship ban: the ban is there to stop the
+     * model inventing cult sites in a world that has none, not to delete the shrine the setting says
+     * stands on the square.
+     */
+    public boolean worshipAllowed() {
+        return sacredSites != null && !sacredSites.isEmpty();
     }
 
     /** 题材级默认地图名（不是专名：专名只能来自世界数据）。 */
@@ -156,7 +207,13 @@ public record MapProfile(String mapName, String genreProfile, String climate, St
     public String summary() {
         StringBuilder sb = new StringBuilder();
         sb.append("地图名：").append(mapName == null ? "未命名" : mapName).append('\n');
-        sb.append("题材：").append(genreProfile).append('\n');
+        sb.append("题材：").append(genreProfile).append(coastal() ? "（有海岸）" : "（内陆，没有海）").append('\n');
+        if (eraLevel != null && !eraLevel.isBlank()) {
+            sb.append("时代档：").append(eraLevel).append('\n');
+        }
+        if (worshipAllowed()) {
+            sb.append("本世界已有的宗教场所：").append(String.join("、", sacredSites)).append('\n');
+        }
         if (climate != null) {
             sb.append("气候：").append(climate).append('\n');
         }

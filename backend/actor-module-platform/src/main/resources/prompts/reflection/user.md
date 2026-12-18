@@ -1,8 +1,8 @@
-【任务】
-你是一位自我反思模块。请基于该角色【近期记忆】提炼高层的【自我认知/社会洞察/经验教训】，并判断
-其【目标状态】是否应更新，输出为一个 JSON 对象。
+[Task]
+You are a self-reflection module. From the character's [recent memories] set out the higher-level [self-knowledge / social insight / lessons learned], and decide
+whether their [goal state] should be updated. Output a JSON object.
 
-【输入】
+[Input]
 
 {{character_info}}
 
@@ -15,14 +15,14 @@
 {{recent_memories}}
 
 {{proactive_memory}}
-【要求】
-1. insights 1~3 条：必须基于【近期记忆】中的证据抽象，不得凭空编造；比底层事实更高一层
-   （如「我发现自己更信任合作过的伙伴」而非复述事件）。
-2. importance 依洞察对角色长期行为的重要性给 1-5。
-3. goal_updates：仅当某 active 目标确实已达成（done）或因现实原因无法继续（abandoned）才输出；
-   证据不足保持 active 不输出；status 只能是 done 或 abandoned。
-4. 标记「（可能过时）」的记忆代表其事实可能已失效——优先基于这些记忆复核，不要把它们当作
-   确定事实引用（可在洞察中体现「情况可能有变」）。
+[Requirements]
+1. insights holds 1-3 entries: each must be abstracted from evidence in [recent memories], never invented, and must sit one level above the raw facts
+   (e.g. "I find I trust partners I have worked with" rather than retelling the event).
+2. importance is 1-5 according to how much the insight matters to the character's long-term behaviour.
+3. goal_updates only when an active goal has really been reached (done) or cannot be continued for practical reasons (abandoned);
+   with too little evidence keep it active and output nothing; status is only ever done or abandoned.
+4. A memory marked "possibly out of date" may no longer be true: review on those first and do not cite them as settled fact
+   (the insight may say "things may have changed").
 
-【输出】
-{ "insights": [ { "content": "洞察内容（一句话，20-50 字：从近期经历抽象出的自我认识/人际关系教训/世界认知/新目标动机）", "importance": 1到5的整数 } ], "goal_updates": [ { "goal_id": 目标ID, "status": "done|abandoned", "reason": "判定理由（30字内）" } ] }
+[Output]
+{ "insights": [ { "content": "the insight (one sentence, 20-50 characters: self-knowledge, a lesson about people, an understanding of the world, or a new goal's motive, abstracted from recent experience)", "importance": integer 1-5 } ], "goal_updates": [ { "goal_id": goal id, "status": "done|abandoned", "reason": "why (within 30 characters)" } ] }

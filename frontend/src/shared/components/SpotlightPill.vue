@@ -12,39 +12,43 @@
   SPDX-License-Identifier: Apache-2.0
 -->
 <template>
-  <span class="spot" :title="title || undefined"><template
-    v-for="(seg, i) in segments"
-    :key="i"
-  ><mark v-if="seg.hit" class="spot-hit" data-hit>{{ seg.text }}</mark><template v-else>{{ seg.text }}</template></template></span>
+  <span class="spot" :title="title || undefined"
+    ><template v-for="(seg, i) in segments" :key="i"
+      ><mark v-if="seg.hit" class="spot-hit" data-hit>{{ seg.text }}</mark
+      ><template v-else>{{ seg.text }}</template></template
+    ></span
+  >
 </template>
 
 <script setup>
 /**
- * 关键词高亮片段（Spotlight）。
+ * Keyword highlight fragment.
  *
- * <p>职责单一：给定「文本 + 关键词」，把命中的部分包成 `<mark class="spot-hit">`。
- * 语义（大小写不敏感 / 多关键词 / 正则元字符安全 / 重叠取最长 / 窗口化截断）全部委托给
- * {@link module:shared/components/spotlight}，组件本身**不做字符串拼接、不用 `v-html`**——
- * 因此关键词里带 `<img onerror=...>` 也只会被当作普通文字显示，不可能注入标记。</p>
+ * Single responsibility: given text and keywords, wrap the matches in mark.spot-hit. All semantics,
+ * case insensitivity, multiple keywords, regex metacharacter safety, longest-overlap wins and windowed
+ * truncation, belong to shared/components/spotlight. The component never builds strings and never
+ * uses v-html, so a keyword containing an img onerror payload renders as plain text and cannot inject
+ * markup.
  *
- * <p>使用场景：全局搜索（命令与命中结果）、知识库文档筛选与检索预览等所有"我搜的词在哪"的界面。
- * 各页不要再自己写 `split('') + v-html` 之类的高亮。</p>
+ * Used everywhere the question is where my search term landed: global search over commands and hits,
+ * knowledge document filtering and retrieval previews. Pages must not write their own split plus
+ * v-html highlighting.
  */
 import { computed } from 'vue'
 import { spotlight } from './spotlight'
 
 const props = defineProps({
-  /** 原文本 */
+  /** Source text */
   text: { type: [String, Number], default: '' },
-  /** 关键词：字符串（按空白切分）或数组 */
+  /** Keywords, as a whitespace-separated string or an array */
   keyword: { type: [String, Array], default: '' },
-  /** 最大显示字符数（>0 时以首个命中为中心截断并加省略号；0 = 不截断） */
+  /** Maximum characters to show; above zero truncates around the first hit with an ellipsis, zero keeps everything */
   maxLength: { type: Number, default: 0 },
-  /** 原生 title 提示（常用于"全文比显示的长"的场景） */
+  /** Native title tooltip, for the case where the full text is longer than the display */
   title: { type: String, default: '' }
 })
 
-/** 渲染片段 */
+/** Rendered segments */
 const segments = computed(() => spotlight(props.text, props.keyword, props.maxLength))
 </script>
 
@@ -52,12 +56,12 @@ const segments = computed(() => spotlight(props.text, props.keyword, props.maxLe
 .spot {
   word-break: break-word;
 }
-/* 高亮色：用主题强调色而非浏览器默认的黄底黑字，暗色主题下也不刺眼 */
+/* Highlight uses the theme accent rather than the browser default yellow on black, which also avoids glare in dark themes */
 .spot-hit {
   background: transparent;
   color: var(--color-primary, var(--el-color-primary));
   font-weight: 600;
   padding: 0 1px;
-  border-radius: 2px;
+  border-radius: var(--radius-xs);
 }
 </style>

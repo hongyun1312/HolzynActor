@@ -33,42 +33,41 @@ import com.holzyn.actor.domain.project.repository.ActorProjectRepository;
 import com.holzyn.actor.domain.settings.repository.ActorSettingRepository;
 import com.holzyn.actor.domain.settings.service.PromptTemplateService;
 import com.holzyn.actor.domain.worldstore.WorldIndexDao;
-import com.holzyn.actor.shared.port.AfterCommitPort;
-import com.holzyn.actor.shared.port.ConfigInspectPort;
+import com.holzyn.actor.shared.port.kernel.AfterCommitPort;
+import com.holzyn.actor.shared.port.platform.ConfigInspectPort;
 import com.holzyn.actor.shared.port.IdentityPort;
-import com.holzyn.actor.shared.port.ProjectPort;
+import com.holzyn.actor.shared.port.project.ProjectPort;
 import com.holzyn.actor.shared.port.PromptCatalog;
-import com.holzyn.actor.shared.port.PromptScenePort;
-import com.holzyn.actor.shared.port.SettingsStorePort;
+import com.holzyn.actor.shared.port.platform.PromptScenePort;
+import com.holzyn.actor.shared.port.platform.SettingsStorePort;
 import com.holzyn.actor.shared.port.TraceContextPort;
-import com.holzyn.actor.shared.port.UsageQueryPort;
+import com.holzyn.actor.shared.port.platform.UsageQueryPort;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 /**
- * 平台/项目/追踪三侧过渡适配器的装配（前置）。
+ * Assembly of the transitional adapters for platform, project, and tracing (prerequisite of).
  *
- * <p>三个 {@code @Bean} 是 memory/unity 两个模块与 legacy 之间的新接缝：服务只认
- * {@code shared.port}，真实实现（账户域当前用户、项目仓库、调用追踪）仍住在各自领域里，由这里接线。</p>
+ * The beans here form the new seam between the memory and unity modules and legacy: those modules know only
+ * shared.port, while the real implementations, namely the current user of the account domain, the project repository,
+ * and call tracing, stay in their own domains and are wired here.
  *
- * <p><b>{@link #projectPort} 为什么不加 {@code @Transactional}</b>：端口实现禁止自己开事务（T2）。
- * {@code existsForUser} 会被 {@code @Transactional} 的调用方包住，事务边界由调用方决定；
- * 适配器自己开事务只会让「同一次业务动作里的多次查询」各自成事务。</p>
+ * projectPort carries no @Transactional because a port implementation must not open its own transaction (T2).
+ * existsForUser is called from a @Transactional caller, which owns the transaction boundary, and a transaction opened by
+ * the adapter would only split several queries of one business action into separate transactions.
  *
- * <p>全部标 {@link ConditionalOnMissingBean}：哪个模块以后自带真实实现（例如 project 构件自己实现
- * {@code ProjectPort}），本适配器自动让位，不需要改 app 装配。</p>
+ * Every bean is marked ConditionalOnMissingBean so that a module which later ships a real implementation, for example a
+ * project artifact that implements ProjectPort itself, makes this adapter step aside without any change to the app
+ * assembly.
  */
 @Configuration
 public class PlatformPortConfiguration {
 
     /**
-     * 当前身份端口。
-     *
-     * @param currentUserProvider 当前用户解析器
-     *
-     * @return 端口实现
+     * Current identity port, backed by the current user resolver and the optional local account repository and
+     * service.
      */
     @Bean
     @ConditionalOnMissingBean(IdentityPort.class)
@@ -82,17 +81,11 @@ public class PlatformPortConfiguration {
     }
 
     /**
-     * 项目查询端口。
+     * Project query port.
      *
-     * <p>{@code WorldIndexDao} 走 {@link ObjectProvider}：它依赖 registry 数据源，纯单测/未建目录库
-     * 的上下文里可能不存在，此时 {@code worldIndexOf} 返回 {@code null}，世界侧按「无快照」兜底
-     * （与 legacy 的 {@code if (worldIndexDao != null)} 一致）。</p>
-     *
-     * @param projectRepository 项目仓库
-     *
-     * @param worldIndexDaoProvider 世界目录库（可能不存在）
-     *
-     * @return 端口实现
+     * WorldIndexDao is resolved through an ObjectProvider because it depends on the registry datasource and may be
+     * absent in a pure unit test or in a context without a catalog database. worldIndexOf then returns null and the world
+     * side falls back to treating the world as having no snapshot, matching the legacy null check.
      */
     @Bean
     @ConditionalOnMissingBean(ProjectPort.class)
@@ -104,11 +97,8 @@ public class PlatformPortConfiguration {
     }
 
     /**
-     * 决策链路上下文端口。
-     *
-     * <p>无依赖：{@code AiCallContext} 是静态工具，适配器本身不需要任何 Bean。</p>
-     *
-     * @return 端口实现
+     * Decision chain context port. It has no dependency because AiCallContext is a static utility and the adapter needs
+     * no bean of its own.
      */
     @Bean
     @ConditionalOnMissingBean(TraceContextPort.class)
@@ -117,11 +107,7 @@ public class PlatformPortConfiguration {
     }
 
     /**
-     * 提示词目录端口（P15）。
-     *
-     * @param promptTemplateService 提示词模板服务
-     *
-     * @return 端口实现
+     * Prompt catalog port (P15), backed by the prompt template service.
      */
     @Bean
     @ConditionalOnMissingBean(PromptCatalog.class)
@@ -130,11 +116,8 @@ public class PlatformPortConfiguration {
     }
 
     /**
-     * 事务提交后执行端口。
-     *
-     * <p>无依赖：{@code AfterCommit} 是静态工具，事务同步由 Spring 自己管理。</p>
-     *
-     * @return 端口实现
+     * After-commit execution port. It has no dependency because AfterCommit is a static utility and Spring manages the
+     * transaction synchronization itself.
      */
     @Bean
     @ConditionalOnMissingBean(AfterCommitPort.class)
@@ -143,14 +126,11 @@ public class PlatformPortConfiguration {
     }
 
     /**
-     * 设置项读写端口（npc 状态调参面的运行时覆盖）。
+ * Settings read and write port, which provides the runtime overrides of the npc state tuning surface.
      *
-     * <p>仓储走 {@link ObjectProvider}：设置表随世界库装配，纯单测上下文里可能不存在；
-     * 缺席时读返回空、写静默 no-op，与 legacy「调参面板未装配」的降级口径一致。</p>
-     *
-     * @param repositoryProvider 设置表仓储（可能不存在）
-     *
-     * @return 端口实现
+     * The repository is resolved through an ObjectProvider because the settings table is assembled with the world
+     * database and may be absent in a pure unit test context. When it is absent reads return empty and writes are silent
+     * no-ops, matching the legacy degradation of an unassembled tuning panel.
      */
     @Bean
     @ConditionalOnMissingBean(SettingsStorePort.class)
@@ -160,11 +140,8 @@ public class PlatformPortConfiguration {
     }
 
     /**
-     * 场景提示词组装端口（agent/对话域不再直连 {@code PromptService}）。
-     *
-     * @param promptService 场景提示词组装服务
-     *
-     * @return 端口实现
+ * Scenario prompt assembly port, which keeps agent and the dialogue domain from calling PromptService
+     * directly.
      */
     @Bean
     @ConditionalOnMissingBean(PromptScenePort.class)
@@ -173,13 +150,8 @@ public class PlatformPortConfiguration {
     }
 
     /**
-     * 配置巡检端口（ops 调试台配置页只读 + 脱敏）。
-     *
-     * @param providerRepository 模型配置仓库
-     *
-     * @param templateRepository 模板仓库
-     *
-     * @return 端口实现
+ * Configuration inspection port, which serves the configuration page of the ops console read-only and
+     * redacted.
      */
     @Bean
     @ConditionalOnMissingBean(ConfigInspectPort.class)
@@ -190,11 +162,8 @@ public class PlatformPortConfiguration {
     }
 
     /**
-     * 用量明细查询端口（ops 调试用量页不再直连用量仓储）。
-     *
-     * @param logRepository 用量日志仓库
-     *
-     * @return 端口实现
+ * Usage detail query port, which keeps the usage page of the ops console from reaching into the usage
+     * repository.
      */
     @Bean
     @ConditionalOnMissingBean(UsageQueryPort.class)

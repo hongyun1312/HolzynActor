@@ -18,20 +18,24 @@
 
 package com.holzyn.actor.domain.worldgen.service;
 
-import com.holzyn.actor.shared.dto.WorldLocationCommand;
-import com.holzyn.actor.shared.dto.WorldLocationView;
-import com.holzyn.actor.shared.dto.WorldSettingCommand;
-import com.holzyn.actor.shared.dto.WorldSettingView;
+import com.holzyn.actor.shared.dto.project.WorldIndexView;
+import com.holzyn.actor.shared.dto.world.WorldLocationCommand;
+import com.holzyn.actor.shared.dto.world.WorldLocationView;
+import com.holzyn.actor.shared.dto.world.WorldSettingCommand;
+import com.holzyn.actor.shared.dto.world.WorldSettingView;
 import com.holzyn.actor.shared.error.BizException;
-import com.holzyn.actor.shared.port.ProjectPort;
+import com.holzyn.actor.shared.port.project.ProjectPort;
 import com.holzyn.actor.shared.port.TraceContextPort;
-import com.holzyn.actor.shared.port.WorldSeedPort;
+import com.holzyn.actor.shared.port.worldgen.WorldSeedPort;
+import com.holzyn.actor.shared.view.WorldMode;
+import com.holzyn.actor.shared.util.WorldProfile;
 import com.holzyn.actor.domain.worldgen.entity.ActorWorldgenNodeAttempt;
 import com.holzyn.actor.domain.worldgen.entity.ActorWorldgenTask;
 import com.holzyn.actor.domain.worldgen.entity.ActorWorldgenWorkflow;
 import com.holzyn.actor.domain.worldgen.model.WorkflowDefinition;
 import com.holzyn.actor.domain.worldgen.model.WorkflowNode;
 import com.holzyn.actor.domain.worldgen.model.WorldGenDimensions;
+import com.holzyn.actor.domain.worldgen.model.WorldGenLabels;
 import com.holzyn.actor.domain.worldgen.model.WorldGenStatus;
 import com.holzyn.actor.domain.worldgen.model.WorldGenStepType;
 import com.holzyn.actor.domain.worldgen.repository.ActorWorldgenNodeAttemptRepository;
@@ -56,32 +60,53 @@ import com.holzyn.actor.domain.worldgen.service.WorldGenRenderer;
 import com.holzyn.actor.domain.worldgen.service.WorldGenSchemaValidator;
 
 /**
- * 世界观生成 6 维映射落库服务。
- * <p>职责：把 build 工作流 6 个维度 Agent 产物映射进现有 {@code actor_world_setting} 分节
- * （core_laws→magicSystem、space_time→geography+地点表、society→factions、
- * history_culture→culture+history、existence/information→freeText 分节）与
- * {@code actor_world_location} 地点表（key_locations → 地点归一）：</p>
+ * Maps the six generated dimensions onto the stored world setting.
+ *
+ * <p>The build workflow produces six dimension payloads; this service turns them into
+ * {@code actor_world_setting} sections (core_laws to magicSystem, space_time to geography plus the
+ * location table, the third dimension to factions, history_culture to culture and history,
+ * existence and information to freeText) and into {@code actor_world_location} rows (key_locations,
+ * normalised). Three entry points:</p>
+ *
  * <ul>
- * <li><b>preview</b>：任务跑完后停留在「产物预览」态——把 6 维 JSON 解析 + 映射为
- * {@link WorldGenPreviewVO}（分节内容 + 地点候选），<b>不写库</b>；</li>
- * <li><b>confirm</b>：用户确认后落库——保存/更新世界观分节（版本化覆盖语义不变，
- * 防误覆盖：默认只经「确认」端点落库）+ 地点按名去重合并（复用 归一能力）；</li>
- * <li><b>script 节点产出</b>：persist_to_world_setting 脚本节点调用 preview 序列化为节点输出
- * （任务跑完即见「预览」），确认由用户后续触发。</li>
+ * <li><b>preview</b> — parse and map the six payloads into {@link WorldGenPreviewVO} and write
+ * nothing, so the task can stop at "review the result";</li>
+ * <li><b>confirm</b> — persist the sections (versioned overwrite, unchanged semantics) and merge the
+ * locations by name; only this path writes, so a stale preview can never silently replace a world;</li>
+ * <li><b>script node output</b> — the persist_to_world_setting node serialises preview into its node
+ * output; confirmation stays a user action.</li>
  * </ul>
+ *
+ * <p>The mapping forks on the workflow's dimension profile: the normal profile's third dimension is
+ * power in society and lands in the faction section, while the daily profile's is people and trades
+ * and lands in culture, leaving factions empty. The mode comes from the project index snapshot, never
+ * from the task inputs — the caller cannot change what kind of world this is.</p>
  */
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class WorldGenPersistService {
 
-    /** 维度顺序 + 中文标签（链式生成顺序；与真实执行器/校验器共用 {@link WorldGenDimensions} 口径） */
-    static final Map<String, String> DIMENSION_LABELS = WorldGenDimensions.LABELS;
+    /**
+     * Dimension labels of a workflow (their order is the preview and assembly order).
+     *
+     * <p>The two profiles differ: the daily profile's third dimension is people and trades, so it has
+     * no power in society and nothing to write into the faction section. These labels are Chinese on
+     * purpose — they are used for the UI and for operator-facing error messages, while the text
+     * assembled for the world goes through {@link WorldGenLabels}.</p>
+     *
+     * @param workflowCode workflow code
+     *
+     * @return dimension key to Chinese label, in stable order
+     */
+    static Map<String, String> dimensionLabelsOf(String workflowCode) {
+        return WorldGenDimensions.labelsOf(WorldGenDimensions.profileOf(workflowCode));
+    }
 
-    /** freeText 分节上限（WorldSettingDTO @Size(max=5000)，映射组装后截断） */
+    /** freeText section cap, matching WorldSettingDTO's size limit; assembly truncates to it. */
     private static final int FREE_TEXT_MAX = 5000;
 
-    /** 静态 JSON 解析器（Jackson 3 / tools.jackson） */
+    /** Static parser (Jackson 3 / tools.jackson). */
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     private final ActorWorldgenTaskRepository taskRepository;
@@ -91,15 +116,16 @@ public class WorldGenPersistService {
     private final WorldSeedPort worldSeedPort;
     private final ProjectPort projectPort;
     private final TraceContextPort traceContextPort;
+    private final com.holzyn.actor.shared.port.project.WorldLifecyclePort worldLifecyclePort;
 
-    // ==================== 预览（不落库） ====================
+    // ==================== preview (writes nothing) ====================
 
     /**
-     * 6 维产物 → 分节/地点预览（不写库，供前端展示 + 脚本节点输出）。
+     * Six dimension payloads to section and location preview; used by the UI and by the script node.
      *
-     * @param taskId 任务 ID
+     * @param taskId task id
      *
-     * @return 预览 VO（维度 + 映射分节 + 地点候选）
+     * @return preview (dimensions, mapped sections, location candidates)
      */
     public WorldGenPreviewVO preview(Long taskId) {
         ActorWorldgenTask task = requireTask(taskId);
@@ -108,14 +134,15 @@ public class WorldGenPersistService {
         return buildPreview(task, def, dims);
     }
 
-    // ==================== 确认落库 ====================
+    // ==================== confirm (persists) ====================
 
     /**
-     * 预览确认后落库：世界观分节（覆盖更新语义不变）+ 地点表按名去重合并（归一）。
+     * Persist a confirmed preview: the world-setting sections (versioned overwrite, unchanged
+     * semantics) and the renamed-merged location rows.
      *
-     * @param taskId 任务 ID
+     * @param taskId task id
      *
-     * @return 落库结果（分节各字段 + 地点新增数/候选数）
+     * @return persisted sections plus the number of locations added and candidates seen
      */
     @Transactional
     public Map<String, Object> confirm(Long taskId) {
@@ -125,13 +152,21 @@ public class WorldGenPersistService {
         WorldGenPreviewVO preview = buildPreview(task, def, dims);
 
         long start = System.currentTimeMillis();
-        // ① 世界观分节落库（版本化覆盖：内容有变化才新增版本，保留历史——对齐现有保存语义）
-        // 题材收敛到固定八类由 world 侧适配器负责（AI 说什么都行，落库只能是那八个标签之一）
-        worldSeedPort.saveSetting(new WorldSettingCommand(
+        // The sections are versioned: a new version is written only when the content changed, so the
+        // history survives. Genre is narrowed to the eight allowed labels by the world-side adapter
+        // (the model may say anything; what reaches the table must be one of them), and the world
+        // mode comes from the project index rather than the task inputs because it is a property of
+        // the world fixed at creation time — saveSetting applies "existing value wins" on top.
+        WorldIndexView index = projectPort.worldIndexOf(task.getProjectId());
+        String worldMode = index == null || index.worldMode() == null || index.worldMode().isBlank()
+                ? WorldMode.NORMAL.code()
+                : WorldMode.ofCode(index.worldMode()).code();
+        WorldSettingView saved = worldSeedPort.saveSetting(new WorldSettingCommand(
                 task.getProjectId(),
                 truncate(preview.getSections().get("name"), 100),
                 preview.getSections().get("genre"),
-                truncate(inputOf(task, "tone"), 16),
+                worldMode,
+                contentLanguageOf(task),
                 truncate(preview.getSections().get("era"), 50),
                 preview.getSections().get("geography"),
                 preview.getSections().get("factions"),
@@ -141,15 +176,24 @@ public class WorldGenPersistService {
                 truncate(preview.getSections().get("freeText"), FREE_TEXT_MAX),
                 taskId));
 
-        // ② 地点表按名去重合并（复用 归一能力：写入时归一为地点表规范引用）
+        // Locations are merged by normalised name, so re-confirming the same task adds nothing.
         int added = mergeLocations(task.getProjectId(), preview.getLocations());
 
-        // trace 贯穿：确认落库作为非 AI 环节记录（scene=worldgen，trace_id=taskId 与节点链同 trace）
+        // Confirmation is not an AI step but still joins the task's trace, so the persist cost shows
+        // up next to the node chain that produced it.
         long finalStart = start;
         traceContextPort.inTrace(String.valueOf(taskId), () ->
                 traceContextPort.recordStep(task.getProjectId(), "worldgen", "persist",
                         "6 维映射落库：分节 " + preview.getSections().size() + " 字段，地点新增 " + added + " 个",
                         System.currentTimeMillis() - finalStart));
+
+        // The saved setting carries the narrowed genre, but the world-side save cannot reach the
+        // registry: without this the gallery card of a wizard-created world has no genre at all until
+        // its first init run or a settings save. Last write of the method, so a failure above rolls
+        // the setting back without leaving a genre that points at nothing.
+        if (saved != null) {
+            worldLifecyclePort.recordClassification(task.getProjectId(), saved.genre(), saved.worldMode());
+        }
 
         log.info("[worldgen] 确认落库完成：task={}, project={}, 地点新增={}，耗时 {}ms",
                 taskId, task.getProjectId(), added, System.currentTimeMillis() - start);
@@ -162,12 +206,20 @@ public class WorldGenPersistService {
         return out;
     }
 
-    // ==================== 内部工具 ====================
+    // ==================== internals ====================
 
     /**
-     * 收集 6 个维度 Agent 节点的最新成功产物（缺失任一 → 400，预览/落库均需全量）。
+     * Latest successful payload of each of the six dimension nodes; preview and confirm both need all
+     * six, so a missing one is a 400 rather than a partial section set.
+     *
+     * @param taskId task id
+     *
+     * @param def workflow definition
+     *
+     * @return dimension key to payload
      */
     private Map<String, JsonNode> collectDimensionOutputs(Long taskId, WorkflowDefinition def) {
+        Map<String, String> labels = dimensionLabelsOf(def.getCode());
         Map<String, JsonNode> dims = new LinkedHashMap<>();
         List<ActorWorldgenNodeAttempt> attempts = attemptRepository.findByTaskIdOrderByIdAsc(taskId);
         Map<String, ActorWorldgenNodeAttempt> latestByNode = new LinkedHashMap<>();
@@ -180,38 +232,51 @@ public class WorldGenPersistService {
                 continue;
             }
             String dimKey = dimKeyOf(node);
-            if (!DIMENSION_LABELS.containsKey(dimKey)) {
+            if (!labels.containsKey(dimKey)) {
                 continue;
             }
             ActorWorldgenNodeAttempt latest = latestByNode.get(nodeId);
             if (latest == null || !WorldGenStatus.SUCCEEDED.equals(latest.getStatus())
                     || latest.getOutputJson() == null) {
-                throw new BizException(400, "维度「" + DIMENSION_LABELS.get(dimKey) + "」尚未成功生成，无法预览/落库");
+                throw new BizException(400, "维度「" + labels.get(dimKey) + "」尚未成功生成，无法预览/落库");
             }
             try {
                 dims.put(dimKey, MAPPER.readTree(latest.getOutputJson()));
             } catch (Exception e) {
-                throw new BizException(400, "维度「" + DIMENSION_LABELS.get(dimKey) + "」产物 JSON 解析失败：" + e.getMessage());
+                throw new BizException(400, "维度「" + labels.get(dimKey) + "」产物 JSON 解析失败：" + e.getMessage());
             }
         }
-        if (dims.size() != DIMENSION_LABELS.size()) {
-            throw new BizException(400, "世界观生成尚未完成：已成功 " + dims.size() + "/" + DIMENSION_LABELS.size() + " 个维度");
+        if (dims.size() != labels.size()) {
+            throw new BizException(400, "世界观生成尚未完成：已成功 " + dims.size() + "/" + labels.size() + " 个维度");
         }
         return dims;
     }
 
     /**
-     * 组装预览 VO（维度 + 分节映射 + 地点候选）。
+     * Assemble the preview: dimensions, mapped sections and location candidates.
+     *
+     * @param task generation task
+     *
+     * @param def workflow definition
+     *
+     * @param dims six dimension payloads
+     *
+     * @return preview VO
      */
     private WorldGenPreviewVO buildPreview(ActorWorldgenTask task, WorkflowDefinition def,
                                            Map<String, JsonNode> dims) {
+        Map<String, String> labels = dimensionLabelsOf(def.getCode());
+        WorldMode mode = WorldGenDimensions.profileOf(def.getCode());
+        // Headings and columns follow the language the dimensions were generated in, not the UI locale:
+        // the assembled text is world content and is read back by every later prompt.
+        WorldGenLabels text = WorldGenLabels.of(contentLanguageOf(task));
         WorldGenPreviewVO vo = new WorldGenPreviewVO();
         vo.setTaskId(task.getId());
         vo.setProjectId(task.getProjectId());
         vo.setWorkflowCode(def.getCode());
 
-        // 维度列表（顺序=标签定义顺序）
-        for (Map.Entry<String, String> e : DIMENSION_LABELS.entrySet()) {
+        // Dimensions in label order, which is the order the preview tabs and the assembly use.
+        for (Map.Entry<String, String> e : labels.entrySet()) {
             JsonNode data = dims.get(e.getKey());
             if (data == null) {
                 continue;
@@ -225,9 +290,9 @@ public class WorldGenPersistService {
             vo.getDimensions().add(d);
         }
 
-        // 分节映射（**出口即合规**：这里按落库同一套上限截断，预览 VO 与 confirm 共用这份 sections，
-        // 于是前端回填、用户手改、旧客户端都不可能出现超长 era 被 saveWorldSetting 打回 400 的情况——
-        // 实测「时代背景最长 50 字符」就是创意发散路径上第二个卡点）
+        // Section mapping. Every field is truncated to the same cap the write path enforces, because
+        // the preview and confirm share this map: a user edit or an old client must never produce a
+        // value that saveWorldSetting then rejects with a 400 (era, for one, is capped at 50 chars).
         Map<String, String> sections = new LinkedHashMap<>();
         String projectName = projectPort.nameOf(task.getProjectId());
         if (projectName == null || projectName.isBlank()) {
@@ -239,110 +304,199 @@ public class WorldGenPersistService {
         sections.put("genre", inputOf(task, "genre"));
         sections.put("era", WorldGenSchemaValidator.truncateAtSentence(
                 prose(dims, "space_time", "era"), WorldGenSchemaValidator.ERA_MAX_CHARS));
-        sections.put("magicSystem", assembleMagicSystem(dims));
-        sections.put("geography", assembleGeography(dims));
-        sections.put("factions", assembleFactions(dims));
-        sections.put("culture", assembleCulture(dims));
-        sections.put("history", assembleHistory(dims));
-        sections.put("freeText", assembleFreeText(dims));
+        sections.put("magicSystem", assembleMagicSystem(dims, mode, text));
+        sections.put("geography", assembleGeography(dims, text));
+        // A daily world has no faction section at all: leave it empty rather than writing "none".
+        // An empty value means "does not exist" to both the detail page and the prompts, while a
+        // written "none" reads as a setting the model then has to explain.
+        sections.put("factions", mode == WorldMode.DAILY ? "" : assembleFactions(dims, text));
+        sections.put("culture", assembleCulture(dims, mode, text));
+        sections.put("history", assembleHistory(dims, text));
+        sections.put("freeText", assembleFreeText(dims, labels, mode, text));
         vo.setSections(sections);
 
-        // 地点候选（key_locations → actor_world_location 形态）
-        vo.setLocations(extractLocations(dims));
+        // Location candidates in actor_world_location shape.
+        vo.setLocations(extractLocations(dims, text));
         return vo;
     }
 
-    // ==================== 分节组装（方案 §4 映射表） ====================
+    // ==================== section assembly ====================
 
-    /** core_laws → magicSystem（规则体系）：力量体系 + 公理铁律表 + 禁忌 + 力量显化 */
-    private String assembleMagicSystem(Map<String, JsonNode> dims) {
+    /**
+     * core_laws to magicSystem (the rules section).
+     *
+     * <p>The normal profile writes the power system and the axioms; a daily world has no power to
+     * write, so the same section holds common sense, rules, taboos and the rhythm of a day. The
+     * field is the same either way — only the headings inside it differ.</p>
+     *
+     * <p>The era and technology profile opens the section: what a world may contain is a rule of that
+     * world, and this section is what every later stage (characters, story engine, map, dialogue) reads
+     * as the rules, so the profile reaches all of them without a second channel.</p>
+     *
+     * @param dims six dimension outputs
+     *
+     * @param mode world mode
+     *
+     * @param text label bundle for the content language
+     *
+     * @return assembled section text
+     */
+    private String assembleMagicSystem(Map<String, JsonNode> dims, WorldMode mode, WorldGenLabels text) {
         StringBuilder sb = new StringBuilder();
-        appendProse(sb, dims, "core_laws", "power_system", "力量体系");
-        appendTable(sb, dims, "core_laws", "axioms", "公理铁律",
-                List.of("名称", "陈述", "代价", "边界", "执行"),
+        appendWorldProfile(sb, dims);
+        if (mode == WorldMode.DAILY) {
+            appendProse(sb, dims, "core_laws", "common_sense", text.label("common_sense"));
+            appendTable(sb, dims, "core_laws", "rules", text.label("rules"),
+                    columns(text, "col.name", "col.content", "col.reason"),
+                    List.of("name", "statement", "reason"));
+            appendList(sb, dims, "core_laws", "taboos", text.label("taboos"));
+            appendProse(sb, dims, "core_laws", "rhythm", text.label("rhythm"));
+            return sb.toString();
+        }
+        appendProse(sb, dims, "core_laws", "power_system", text.label("power_system"));
+        appendTable(sb, dims, "core_laws", "axioms", text.label("axioms"),
+                columns(text, "col.name", "col.statement", "col.cost", "col.boundary", "col.enforcement"),
                 List.of("name", "statement", "cost", "boundary", "enforcement"));
-        appendList(sb, dims, "core_laws", "taboos", "禁忌");
-        appendProse(sb, dims, "core_laws", "power_manifestation", "力量显化");
+        appendList(sb, dims, "core_laws", "taboos", text.label("taboos"));
+        appendProse(sb, dims, "core_laws", "power_manifestation", text.label("power_manifestation"));
         return sb.toString();
     }
 
-    /** space_time → geography（地理设定）+ era：世界格局 + 关键地点表 + 生态 + 环境质感 */
-    private String assembleGeography(Map<String, JsonNode> dims) {
+    /** space_time to geography plus era: layout, key places, ecology, how the place feels. */
+    private String assembleGeography(Map<String, JsonNode> dims, WorldGenLabels text) {
         StringBuilder sb = new StringBuilder();
-        appendProse(sb, dims, "space_time", "world_layout", "世界格局");
-        appendTable(sb, dims, "space_time", "key_locations", "关键地点",
-                List.of("名称", "地形", "特征", "风险", "控制势力"),
+        appendProse(sb, dims, "space_time", "world_layout", text.label("world_layout"));
+        appendTable(sb, dims, "space_time", "key_locations", text.label("key_locations"),
+                columns(text, "col.name", "col.terrain", "col.feature", "col.risk", "col.control"),
                 List.of("name", "terrain", "feature", "risk", "controlling_force"));
-        appendProse(sb, dims, "space_time", "ecology", "生态");
-        appendProse(sb, dims, "space_time", "environment_texture", "环境质感");
+        appendProse(sb, dims, "space_time", "ecology", text.label("ecology"));
+        appendProse(sb, dims, "space_time", "environment_texture", text.label("environment_texture"));
         return sb.toString();
     }
 
-    /** society → factions（势力阵营）：种族表 + 阶层 + 政体 + 势力表 + 势力关系表 + 权力可见性 */
-    private String assembleFactions(Map<String, JsonNode> dims) {
+    /** society to factions: peoples, classes, government, factions, their relations, visible power. */
+    private String assembleFactions(Map<String, JsonNode> dims, WorldGenLabels text) {
         StringBuilder sb = new StringBuilder();
-        appendTable(sb, dims, "society", "races", "种族",
-                List.of("名称", "特征", "人口", "社会地位"),
+        appendTable(sb, dims, "society", "races", text.label("races"),
+                columns(text, "col.name", "col.feature", "col.population", "col.status"),
                 List.of("name", "traits", "population", "social_status"));
-        appendProse(sb, dims, "society", "class_structure", "阶层结构");
-        appendProse(sb, dims, "society", "political_system", "政治制度");
-        appendTable(sb, dims, "society", "forces", "势力",
-                List.of("名称", "类型", "权力根基", "目标", "手段"),
+        appendProse(sb, dims, "society", "class_structure", text.label("class_structure"));
+        appendProse(sb, dims, "society", "political_system", text.label("political_system"));
+        appendTable(sb, dims, "society", "forces", text.label("forces"),
+                columns(text, "col.name", "col.type", "col.base", "col.goals", "col.methods"),
                 List.of("name", "type", "base_of_power", "goals", "methods"));
-        appendTable(sb, dims, "society", "force_relations", "势力关系",
-                List.of("来源", "目标", "关系", "张力点"),
+        appendTable(sb, dims, "society", "force_relations", text.label("force_relations"),
+                columns(text, "col.source", "col.target", "col.relation", "col.tension"),
                 List.of("source", "target", "relation", "tension_point"));
-        appendProse(sb, dims, "society", "power_visibility", "权力的日常可见性");
+        appendProse(sb, dims, "society", "power_visibility", text.label("power_visibility"));
         return sb.toString();
     }
 
-    /** history_culture → culture（文化风俗）：宗教表 + 风俗 + 经济 + 日常切片 */
-    private String assembleCulture(Map<String, JsonNode> dims) {
+    /**
+     * Third dimension plus history_culture to culture.
+     *
+     * <p>A daily world has no faction section, so this one opens with "people and trades": family,
+     * neighbours, trades, crafts, daily rounds, manners — exactly what a daily world needs at start.</p>
+     *
+     * @param dims six dimension outputs
+     *
+     * @param mode world mode
+     *
+     * @param text label bundle for the content language
+     *
+     * @return assembled section text
+     */
+    private String assembleCulture(Map<String, JsonNode> dims, WorldMode mode, WorldGenLabels text) {
         StringBuilder sb = new StringBuilder();
-        appendTable(sb, dims, "history_culture", "religions", "宗教",
-                List.of("名称", "核心信条", "信徒范围"),
+        if (mode == WorldMode.DAILY) {
+            appendProse(sb, dims, "daily_life", "household", text.label("household"));
+            appendProse(sb, dims, "daily_life", "neighbors", text.label("neighbors"));
+            appendProse(sb, dims, "daily_life", "trades", text.label("trades"));
+            appendTable(sb, dims, "daily_life", "crafts", text.label("crafts"),
+                    columns(text, "col.name", "col.who", "col.where", "col.since"),
+                    List.of("name", "who", "where", "when"));
+            appendProse(sb, dims, "daily_life", "daily_route", text.label("daily_route"));
+            appendProse(sb, dims, "daily_life", "manners", text.label("manners"));
+            appendProse(sb, dims, "daily_life", "comfort", text.label("comfort"));
+            appendProse(sb, dims, "history_culture", "customs", text.label("customs"));
+            appendTable(sb, dims, "history_culture", "festivals", text.label("festivals"),
+                    columns(text, "col.name", "col.when", "col.how"),
+                    List.of("name", "when", "what"));
+            appendProse(sb, dims, "history_culture", "food_and_talk", text.label("food_and_talk"));
+            appendProse(sb, dims, "history_culture", "economy", text.label("economy_daily"));
+            return sb.toString();
+        }
+        appendTable(sb, dims, "history_culture", "religions", text.label("religions"),
+                columns(text, "col.name", "col.belief", "col.followers"),
                 List.of("name", "core_belief", "follower_scope"));
-        appendProse(sb, dims, "history_culture", "customs", "风俗习惯");
-        appendProse(sb, dims, "history_culture", "economy", "经济");
-        appendProse(sb, dims, "history_culture", "daily_slice", "日常切片");
+        appendProse(sb, dims, "history_culture", "customs", text.label("customs"));
+        appendProse(sb, dims, "history_culture", "economy", text.label("economy"));
+        appendProse(sb, dims, "history_culture", "daily_slice", text.label("daily_slice"));
         return sb.toString();
     }
 
-    /** history_culture → history（历史背景）：重大事件表 */
-    private String assembleHistory(Map<String, JsonNode> dims) {
+    /** history_culture to history: the turning points table. */
+    private String assembleHistory(Map<String, JsonNode> dims, WorldGenLabels text) {
         StringBuilder sb = new StringBuilder();
-        appendTable(sb, dims, "history_culture", "major_events", "重大事件",
-                List.of("事件", "时代", "持久影响"),
+        appendTable(sb, dims, "history_culture", "major_events", text.label("major_events"),
+                columns(text, "col.event", "col.era", "col.impact"),
                 List.of("event", "era", "lasting_impact"));
         return sb.toString();
     }
 
-    /** essence 汇总 + existence/information → freeText（首期并入自由文本分节） */
-    private String assembleFreeText(Map<String, JsonNode> dims) {
+    /**
+     * Essence summary plus existence and information to freeText.
+     *
+     * @param dims six dimension outputs
+     *
+     * @param labels dimension key to label (decides which premises are listed and in what order)
+     *
+     * @param mode world mode (the daily profile adds one more material-basis section)
+     *
+     * @param text label bundle for the content language
+     *
+     * @return assembled section text
+     */
+    private String assembleFreeText(Map<String, JsonNode> dims, Map<String, String> labels, WorldMode mode,
+                                    WorldGenLabels text) {
         StringBuilder sb = new StringBuilder();
-        sb.append("## 核心定调\n\n");
-        for (Map.Entry<String, String> e : DIMENSION_LABELS.entrySet()) {
-            JsonNode inner = unwrap(dims.get(e.getKey()), e.getKey());
+        sb.append("## ").append(text.label("core_premise")).append("\n\n");
+        for (String dimKey : labels.keySet()) {
+            JsonNode inner = unwrap(dims.get(dimKey), dimKey);
             String essence = inner == null ? "" : inner.path("essence").asText("").trim();
             if (!essence.isBlank()) {
-                sb.append("- ").append(e.getValue()).append("：").append(essence).append("\n");
+                sb.append("- ").append(text.label(dimKey)).append(text.separator())
+                        .append(essence).append("\n");
             }
         }
-        sb.append("\n## 五、存在基础\n\n");
-        appendProse(sb, dims, "existence", "calendar", "历法");
-        appendProse(sb, dims, "existence", "lifespan", "寿命与衰老");
-        appendProse(sb, dims, "existence", "death", "死亡");
-        appendProse(sb, dims, "existence", "disease_and_birth", "疾病与生育");
-        sb.append("\n## 六、信息传播\n\n");
-        appendProse(sb, dims, "information", "info_speed", "信息流速");
-        appendProse(sb, dims, "information", "knowledge_medium", "知识媒介");
-        appendProse(sb, dims, "information", "info_barriers", "信息壁垒");
-        appendProse(sb, dims, "information", "rumor_and_truth", "谣言与真相");
+        sb.append("\n## ").append(text.label("free.existence")).append("\n\n");
+        appendProse(sb, dims, "existence", "calendar", text.label("calendar"));
+        appendProse(sb, dims, "existence", "lifespan", text.label("lifespan"));
+        appendProse(sb, dims, "existence", "death", text.label("death"));
+        appendProse(sb, dims, "existence", "disease_and_birth", text.label("disease_and_birth"));
+        if (mode == WorldMode.DAILY) {
+            appendProse(sb, dims, "existence", "daily_supplies", text.label("daily_supplies"));
+        }
+        sb.append("\n## ").append(text.label("free.information")).append("\n\n");
+        appendProse(sb, dims, "information", "info_speed", text.label("info_speed"));
+        appendProse(sb, dims, "information", "knowledge_medium", text.label("knowledge_medium"));
+        appendProse(sb, dims, "information", "info_barriers", text.label("info_barriers"));
+        appendProse(sb, dims, "information", "rumor_and_truth", text.label("rumor_and_truth"));
         return truncate(sb.toString(), FREE_TEXT_MAX);
     }
 
-    /** key_locations → 地点候选（type=地形归一后的类型词；intro=地形+特征+风险+控制势力） */
-    private List<WorldGenPreviewVO.PreviewLocation> extractLocations(Map<String, JsonNode> dims) {
+    /** Resolve column labels for one table, in header order. */
+    private static List<String> columns(WorldGenLabels text, String... keys) {
+        List<String> out = new ArrayList<>(keys.length);
+        for (String key : keys) {
+            out.add(text.label(key));
+        }
+        return out;
+    }
+
+    /** key_locations to location candidates (type is the normalised terrain word; intro is terrain + feature + risk + held by). */
+    private List<WorldGenPreviewVO.PreviewLocation> extractLocations(Map<String, JsonNode> dims,
+                                                                    WorldGenLabels text) {
         List<WorldGenPreviewVO.PreviewLocation> out = new ArrayList<>();
         JsonNode inner = unwrap(dims.get("space_time"), "space_time");
         if (inner == null) {
@@ -358,15 +512,16 @@ public class WorldGenPersistService {
                 }
                 WorldGenPreviewVO.PreviewLocation pl = new WorldGenPreviewVO.PreviewLocation();
                 pl.setName(name);
-                // terrain 是地形描述句（「南岸深水湾，三面环山…」），不是类型词。
-                // 直接塞进 type 会让「按类型取资产/筛选」全部失效——归一成词，描述留给简介。
+                // terrain is a description sentence ("a deep bay off the south shore, hills behind"),
+                // not a type word. Storing it in type breaks asset lookup and filtering by type, so
+                // normalise it to a word and keep the sentence for the intro.
                 pl.setType(com.holzyn.actor.shared.util.LocationTypes.normalize(
                         name, loc.path("terrain").asText("").trim()));
                 StringBuilder intro = new StringBuilder();
-                appendField(intro, loc.path("terrain"), "地形");
-                appendField(intro, loc.path("feature"), "特征");
-                appendField(intro, loc.path("risk"), "风险");
-                appendField(intro, loc.path("controlling_force"), "控制势力");
+                appendField(intro, loc.path("terrain"), text.label("col.terrain"), text);
+                appendField(intro, loc.path("feature"), text.label("col.feature"), text);
+                appendField(intro, loc.path("risk"), text.label("col.risk"), text);
+                appendField(intro, loc.path("controlling_force"), text.label("col.control"), text);
                 pl.setIntro(intro.toString());
                 out.add(pl);
             }
@@ -374,9 +529,9 @@ public class WorldGenPersistService {
         return out;
     }
 
-    // ==================== 组装小工具 ====================
+    // ==================== assembly helpers ====================
 
-    /** prose 字段（空跳过） */
+    /** prose field (skipped when blank) */
     private void appendProse(StringBuilder sb, Map<String, JsonNode> dims, String dimKey,
                              String field, String label) {
         JsonNode inner = unwrap(dims.get(dimKey), dimKey);
@@ -387,7 +542,7 @@ public class WorldGenPersistService {
         sb.append("### ").append(label).append("\n\n").append(v).append("\n\n");
     }
 
-    /** table 字段（空跳过） */
+    /** table field (skipped when empty) */
     private void appendTable(StringBuilder sb, Map<String, JsonNode> dims, String dimKey,
                              String field, String label, List<String> headers, List<String> cols) {
         JsonNode inner = unwrap(dims.get(dimKey), dimKey);
@@ -399,7 +554,7 @@ public class WorldGenPersistService {
                 .append(WorldGenRenderer.renderTable(rows, headers, cols)).append("\n\n");
     }
 
-    /** list 字段（空跳过） */
+    /** list field (skipped when empty) */
     private void appendList(StringBuilder sb, Map<String, JsonNode> dims, String dimKey,
                             String field, String label) {
         JsonNode inner = unwrap(dims.get(dimKey), dimKey);
@@ -411,24 +566,43 @@ public class WorldGenPersistService {
                 .append(WorldGenRenderer.renderList(items)).append("\n\n");
     }
 
-    /** 地点简介字段（「标签：值」形式，空跳过） */
-    private void appendField(StringBuilder sb, JsonNode v, String label) {
+    /** Location intro field in "label: value" form (skipped when empty). */
+    private void appendField(StringBuilder sb, JsonNode v, String label, WorldGenLabels text) {
         if (v == null || v.isNull() || (v.isTextual() && v.asText().isBlank())) {
             return;
         }
         if (sb.length() > 0) {
-            sb.append("；");
+            sb.append(text.pairSeparator());
         }
-        sb.append(label).append("：").append(v.isTextual() ? v.asText() : v.toString());
+        sb.append(label).append(text.separator()).append(v.isTextual() ? v.asText() : v.toString());
     }
 
-    /** 取维度 prose 字段文本（空→空串） */
+    /** Dimension prose field (blank when absent). */
     private String prose(Map<String, JsonNode> dims, String dimKey, String field) {
         JsonNode inner = unwrap(dims.get(dimKey), dimKey);
         return inner == null ? "" : inner.path(field).asText("");
     }
 
-    /** 解开维度包裹（{"dim": {...}} → {...}；兼容裸对象） */
+    /**
+     * Opens the rules section with the world's era, technology and mood profile.
+     *
+     * <p>What a world may contain is a rule of that world, and the rules section is what every later
+     * stage reads (character sheets, the story engine, the map, dialogue), so the profile travels on
+     * the existing channel instead of a second one. Nothing is written when the dimension declared
+     * none: a world generated before the profile existed keeps its section byte for byte.</p>
+     *
+     * @param sb   target builder
+     * @param dims six dimension outputs
+     */
+    private void appendWorldProfile(StringBuilder sb, Map<String, JsonNode> dims) {
+        String block = WorldProfile.block(prose(dims, "space_time", "tech_level"),
+                prose(dims, "space_time", "tone"), prose(dims, "space_time", "technology"));
+        if (!block.isBlank()) {
+            sb.append(block).append("\n\n");
+        }
+    }
+
+    /** Unwrap a dimension payload ({"dim": {...}} to {...}; bare objects also accepted). */
     private JsonNode unwrap(JsonNode data, String dimKey) {
         if (data == null || !data.isObject()) {
             return null;
@@ -439,7 +613,7 @@ public class WorldGenPersistService {
         return data;
     }
 
-    /** 任务输入字段（缺省空串） */
+    /** Task input field (blank when absent). */
     private String inputOf(ActorWorldgenTask task, String key) {
         if (task.getInputJson() == null || task.getInputJson().isBlank()) {
             return "";
@@ -451,7 +625,7 @@ public class WorldGenPersistService {
         }
     }
 
-    /** 地点合并（按名去重 + 归一：写入即归一为地点表规范引用） */
+    /** Merge locations by normalised name; every write is already in the table's reference form. */
     private int mergeLocations(Long projectId, List<WorldGenPreviewVO.PreviewLocation> candidates) {
         int added = 0;
         if (candidates == null || candidates.isEmpty()) {
@@ -467,10 +641,14 @@ public class WorldGenPersistService {
             if (pl.getName() == null || pl.getName().isBlank() || !existing.add(norm(pl.getName()))) {
                 continue;
             }
-            // 归一：命中地点表（不应发生，因已按名去重）则复用 id；未命中落自由文本名称
-            String normalizedName = worldSeedPort.normalizeLocationName(projectId, pl.getName());
+            // A freshly generated place name is stored verbatim, without the free-text location
+            // normaliser. That one exists to rescue "the model wrote an action and called it a place"
+            // and does containment and same-kind matching, which collapses distinct places into one
+            // name (a granary lane, a market square and the dock steps all folding into the salt-shop
+            // street, six places down to three, so every conversation happened in the same three
+            // spots). Reuse of an existing name is already handled by the set above.
             worldSeedPort.appendLocation(new WorldLocationCommand(projectId,
-                    truncate(normalizedName == null ? pl.getName() : normalizedName, 100),
+                    truncate(pl.getName().trim(), 100),
                     truncate(pl.getType(), 50),
                     truncate(pl.getIntro(), 2000),
                     3,
@@ -483,18 +661,45 @@ public class WorldGenPersistService {
         return added;
     }
 
-    /** 节点 → 维度键（经 {@link WorldGenDimensions} 显式映射，Agent 语义名末段无下划线不可切分推导） */
+    /** Node to dimension key (explicit mapping; an agent type's last segment is not split-able). */
     private String dimKeyOf(WorkflowNode node) {
         String dimKey = WorldGenDimensions.dimKeyOf(node.getAgentType());
         return dimKey != null ? dimKey : node.getId();
     }
 
-    /** 名称归一（去空格/大小写，用于去重） */
+    /** Name normalisation for dedupe (trim + lower case). */
     private static String norm(String s) {
         return s == null ? "" : s.trim().toLowerCase();
     }
 
-    /** 字符串截断（null 安全） */
+    /**
+     * Output language carried by the generation task, normalised to a stable code.
+     *
+     * <p>The language is chosen when the task is created and frozen into its inputs, so the value
+     * written with the world setting is the same value the generation prompts used — reading it
+     * from the project index instead would let a later settings change retroactively relabel a
+     * world whose content was generated in another language.</p>
+     *
+     * @param task generation task
+     *
+     * @return {@code zh-CN} / {@code en-US}, or null when the task predates the language input
+     */
+    private static String contentLanguageOf(ActorWorldgenTask task) {
+        if (task == null || task.getInputJson() == null || task.getInputJson().isBlank()) {
+            return null;
+        }
+        try {
+            JsonNode language = MAPPER.readTree(task.getInputJson()).get("language");
+            if (language == null || language.asText().isBlank()) {
+                return null;
+            }
+            return com.holzyn.actor.shared.view.ContentLanguage.ofCode(language.asText()).code();
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** Truncate, null-safe. */
     private String truncate(String s, int max) {
         if (s == null) {
             return null;
@@ -503,13 +708,13 @@ public class WorldGenPersistService {
         return t.length() > max ? t.substring(0, max) : t;
     }
 
-    /** 加载任务（缺失抛 404） */
+    /** Load a task, 404 when missing. */
     private ActorWorldgenTask requireTask(Long taskId) {
         return taskRepository.findById(taskId)
                 .orElseThrow(() -> new BizException(404, "任务不存在：" + taskId));
     }
 
-    /** 解析任务对应工作流定义（缺失抛 404） */
+    /** Parse the workflow definition of a task, 404 when missing. */
     private WorkflowDefinition requireDefinition(ActorWorldgenTask task) {
         ActorWorldgenWorkflow workflow = workflowRepository.findById(task.getWorkflowId())
                 .orElseThrow(() -> new BizException(404, "任务关联的工作流定义不存在：" + task.getWorkflowId()));

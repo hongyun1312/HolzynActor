@@ -8,7 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * L3 核心记忆自编辑 AI 输出解析器单元测试（M3，domain/memory/service，同包）。
+ * L3 核心记忆自编辑 AI 输出解析器单元测试（domain/memory/service，同包）。
  * <p>职责：验证 core_memory_update 模板输出解析——正常数组 / 空输出 / 非法 action /
  * 缺失 block_key / 非删除指令缺 content / Markdown 代码块兼容 / importance 钳制 / 整体非法容错。</p>
  */

@@ -18,32 +18,33 @@
 
 package com.holzyn.actor.domain.evaluation.temporal.service;
 
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiChatResult;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
 import com.holzyn.actor.shared.port.AiGateway;
 import com.holzyn.actor.shared.error.BizException;
 import com.holzyn.actor.shared.util.JsonUtil;
+import com.holzyn.actor.shared.util.PromptPhrases;
 import com.holzyn.actor.domain.ops.trace.TraceContext;
 import com.holzyn.actor.domain.evaluation.temporal.entity.ActorTemporalProbe;
 import com.holzyn.actor.domain.evaluation.temporal.repository.ActorTemporalProbeRepository;
-import com.holzyn.actor.shared.dto.MapPathView;
-import com.holzyn.actor.shared.dto.DecisionLogView;
-import com.holzyn.actor.shared.dto.MemoryEvidenceView;
-import com.holzyn.actor.shared.port.DecisionLedgerQueryPort;
-import com.holzyn.actor.shared.port.MemoryInspectionPort;
-import com.holzyn.actor.shared.port.MemoryQueryPort;
-import com.holzyn.actor.shared.port.PromptInspectionPort;
+import com.holzyn.actor.shared.dto.map.MapPathView;
+import com.holzyn.actor.shared.dto.decision.DecisionLogView;
+import com.holzyn.actor.shared.dto.memory.MemoryEvidenceView;
+import com.holzyn.actor.shared.port.decision.DecisionLedgerQueryPort;
+import com.holzyn.actor.shared.port.memory.MemoryInspectionPort;
+import com.holzyn.actor.shared.port.memory.MemoryQueryPort;
+import com.holzyn.actor.shared.port.platform.PromptInspectionPort;
 import com.holzyn.actor.shared.util.MemoryScoring;
-import com.holzyn.actor.shared.dto.AiUsageRecord;
-import com.holzyn.actor.shared.dto.PromptVars;
+import com.holzyn.actor.shared.dto.ai.AiUsageRecord;
+import com.holzyn.actor.shared.dto.platform.PromptVars;
 import com.holzyn.actor.shared.port.IdentityPort;
 import com.holzyn.actor.shared.port.PromptCatalog;
 import com.holzyn.actor.shared.port.UsageMeter;
-import com.holzyn.actor.shared.dto.NpcDiagnosticView;
-import com.holzyn.actor.shared.dto.WorldLocationView;
-import com.holzyn.actor.shared.port.LocationQueryPort;
-import com.holzyn.actor.shared.port.NpcDiagnosticsPort;
-import com.holzyn.actor.shared.port.WorldClockReadPort;
+import com.holzyn.actor.shared.dto.character.NpcDiagnosticView;
+import com.holzyn.actor.shared.dto.world.WorldLocationView;
+import com.holzyn.actor.shared.port.world.LocationQueryPort;
+import com.holzyn.actor.shared.port.character.NpcDiagnosticsPort;
+import com.holzyn.actor.shared.port.world.WorldClockReadPort;
 import com.holzyn.actor.shared.util.NpcRefs;
 import com.holzyn.actor.shared.util.WorldTimeText;
 import lombok.extern.slf4j.Slf4j;
@@ -110,43 +111,43 @@ public class TemporalAuditService {
     private ActorTemporalProbeRepository probeRepository;
 
     /**
-     * 单角色路径扫描上限（端口只给「最近 N 条」）。
+ * 单角色路径扫描上限（端口只给「最近 N 条」）。
      *
      * <p>审计要复算「他在 gs 时刻到没到」，回看窗口是一次探针覆盖的游戏日范围；200 条足以覆盖
      * 一个角色数日的移动（实测每日 10~30 次移动），再大的窗口交给分页重跑。</p>
      */
     private static final int PATH_SCAN_LIMIT = 200;
-    @Autowired(required = false)
-    private com.holzyn.actor.shared.port.SpatialQueryPort spatialQueryPort;
-    @Autowired(required = false)
-    private com.holzyn.actor.shared.port.WorldEntityPort worldEntityPort;
-    @Autowired(required = false)
+    @Autowired
+    private com.holzyn.actor.shared.port.map.SpatialQueryPort spatialQueryPort;
+    @Autowired
+    private com.holzyn.actor.shared.port.world.WorldEntityPort worldEntityPort;
+    @Autowired
     private LocationQueryPort locationRepository;
-    @Autowired(required = false)
+    @Autowired
     private NpcDiagnosticsPort npcDiagnosticsPort;
     /** 账本查询（P142，按游戏日区间；不再直连 agent 的账本仓储与实体） */
-    @Autowired(required = false)
+    @Autowired
     private DecisionLedgerQueryPort decisionLedgerQueryPort;
     /** 记忆自省（P143，衰减度量的真实数据层） */
     @Autowired(required = false)
     private MemoryInspectionPort memoryInspectionPort;
     /** 记忆读取（P116，因果链的近期情景记忆） */
-    @Autowired(required = false)
+    @Autowired
     private MemoryQueryPort memoryQueryPort;
-    @Autowired(required = false)
-    private com.holzyn.actor.shared.port.SpatialQueryPort npcSpatialView;
-    @Autowired(required = false)
+    @Autowired
+    private com.holzyn.actor.shared.port.map.SpatialQueryPort npcSpatialView;
+    @Autowired
     private PromptCatalog promptTemplateService;
-    @Autowired(required = false)
+    @Autowired
     private AiGateway aiChatGateway;
-    @Autowired(required = false)
+    @Autowired
     private UsageMeter usageLogService;
-    @Autowired(required = false)
+    @Autowired
     private WorldClockReadPort worldClockService;
     /** prompt 规格（P137，探针的温度/输出上限） */
-    @Autowired(required = false)
+    @Autowired
     private PromptInspectionPort promptInspectionPort;
-    @Autowired(required = false)
+    @Autowired
     private IdentityPort currentUserProvider;
 
     /** 测试开关（与 test.* 门控同源；关闭时探针/报告接口 403）。 */
@@ -154,7 +155,7 @@ public class TemporalAuditService {
     private boolean testEnabled;
 
     /**
-     * 确定性随机源（R4b-B2）：置换检验的随机流。
+ * 确定性随机源：置换检验的随机流。
      *
      * <p><b>为什么用 setter 注入</b>：本类 15 个依赖全是 {@code @Autowired} 字段注入，
      * 再加一个会记一条 ArchUnit R03 新增违规（冻结库只减不增）；setter 不在字段扫描口径内。
@@ -163,7 +164,7 @@ public class TemporalAuditService {
     private com.holzyn.actor.shared.kernel.DeterministicRandom deterministicRandom;
 
     /**
-     * 注入确定性随机源（R4b-B2）。
+ * 注入确定性随机源。
      *
      * @param deterministicRandom 容器随机源（可空=未装配）
      */
@@ -282,7 +283,7 @@ public class TemporalAuditService {
     private List<ActorTemporalProbe> runStaleEntity(Long projectId, String runTag, long gs,
                                                     String ref, String name) {
         long day = Math.floorDiv(gs, 86400L);
-        com.holzyn.actor.shared.dto.WorldEntityView invalid = invalidEntity(projectId, day);
+        com.holzyn.actor.shared.dto.world.WorldEntityView invalid = invalidEntity(projectId, day);
         if (invalid == null) {
             return List.of(skip(projectId, runTag, gs, ref, name, ActorTemporalProbe.TYPE_STALE_ENTITY,
                     "世界内没有 valid_to_game_day 已过的实体，无法构造否定状态"));
@@ -396,9 +397,6 @@ public class TemporalAuditService {
      */
     private List<MemoryPoint> recentMemories(Long projectId, String ref, long gs, int limit) {
         List<MemoryPoint> out = new ArrayList<>();
-        if (memoryQueryPort == null || worldClockService == null) {
-            return out;
-        }
         for (MemoryEvidenceView m : memoryQueryPort.memoriesOf(projectId, ref, TYPE_EPISODIC, limit)) {
             if (out.size() >= limit) {
                 break;
@@ -533,11 +531,6 @@ public class TemporalAuditService {
         probe.setExpectedJson(expectedJson);
         probe.setCreatedAt(LocalDateTime.now());
         try {
-            if (promptTemplateService == null || aiChatGateway == null) {
-                probe.setVerdict(ActorTemporalProbe.VERDICT_INCONCLUSIVE);
-                probe.setAssertionDetail("AI/模板未装配（单测环境）");
-                return save(probe);
-            }
             Map<String, Object> ph = new LinkedHashMap<>();
             long uid = userId();
             ph.put("character_name", name);
@@ -549,7 +542,7 @@ public class TemporalAuditService {
                     PromptVars.fromMap(ph));
             String system = promptTemplateService.systemMessage(uid, projectId, SCENE_TEMPORAL_PROBE, null);
             if (blank(system)) {
-                system = "你是世界内的角色，只输出严格 JSON，不输出任何解释。";
+                system = "You are a character inside this world. " + PromptPhrases.JSON_ONLY;
             }
             AiChatRequest request = new AiChatRequest(null, List.of(
                     new AiChatRequest.ChatMessage("system", system),
@@ -564,7 +557,7 @@ public class TemporalAuditService {
             probe.setTraceId(TraceContext.currentTraceId());
             String raw = result == null ? null : result.content();
             probe.setAnswerRaw(raw);
-            if (result != null && usageLogService != null) {
+            if (result != null ) {
                 try {
                     usageLogService.record(new AiUsageRecord(uid, projectId, probe.getCharacterId(),
                             result.providerId(), result.model(), SCENE_TEMPORAL_PROBE,
@@ -668,14 +661,14 @@ public class TemporalAuditService {
         }
     }
 
-    // ==================== 因果断言（R1-R3） ====================
+    // ==================== 因果断言 ====================
 
     /**
      * 因果蕴含断言：在真实台账上做可程序化违规检查（零 AI）。
      * <ul>
-     * <li>R1 UNRESOLVED_TARGET：移动类动作但 resolved_json 没有 targetRef；</li>
-     * <li>R2 ENTITY_INVALID：动作引用已在当日之前失效的实体；</li>
-     * <li>R3 PATH_NOT_MATERIALIZED：声称有目标与路径长度，但轨迹表没有对应到达记录。</li>
+ * <li> UNRESOLVED_TARGET：移动类动作但 resolved_json 没有 targetRef；</li>
+ * <li> ENTITY_INVALID：动作引用已在当日之前失效的实体；</li>
+ * <li> PATH_NOT_MATERIALIZED：声称有目标与路径长度，但轨迹表没有对应到达记录。</li>
      * </ul>
      *
      * @param projectId 项目 ID
@@ -690,7 +683,7 @@ public class TemporalAuditService {
         int window = Math.max(1, Math.min(30, days));
         List<DecisionLogView> decisions = new ArrayList<>(
                 decisionLedgerQueryPort.logsBetweenGameDays(projectId, today - window + 1, today));
-        // 已删除角色的历史决策不属于本次审计对象（实测 npc:6-12 已删，但台账仍被扫出 35 条 R1）
+        // 已删除角色的历史决策不属于本次审计对象（实测 npc:6-12 已删，但台账仍被扫出 35 条）
         Set<String> active = new LinkedHashSet<>(characterNames(projectId).keySet());
         if (!active.isEmpty()) {
             decisions.removeIf(d -> blank(d.getCharacterRef()) || !active.contains(d.getCharacterRef()));
@@ -698,10 +691,10 @@ public class TemporalAuditService {
         long now = gameSecondOf(projectId);
         // 同名的「旧版本实体已失效」不等于「这个名字现在不存在」：只要还有一条 validTo 未过
         // 的同名实体（或该名字就是角色名），就不能判成引用失效实体（否则会把「陈伯」「南溪茶馆」
-        // 的历史版本行当成缺陷，实测 R2 4 条全是这类误报）。
-        Map<String, com.holzyn.actor.shared.dto.WorldEntityView> invalidByName = new LinkedHashMap<>();
+        // 的历史版本行当成缺陷，实测 4 条全是这类误报）。
+        Map<String, com.holzyn.actor.shared.dto.world.WorldEntityView> invalidByName = new LinkedHashMap<>();
         Set<String> stillValidNames = new LinkedHashSet<>();
-        for (com.holzyn.actor.shared.dto.WorldEntityView e : entitiesOf(projectId)) {
+        for (com.holzyn.actor.shared.dto.world.WorldEntityView e : entitiesOf(projectId)) {
             if (blank(e.name())) {
                 continue;
             }
@@ -724,7 +717,7 @@ public class TemporalAuditService {
                 violations.add(new Assertion("R1_UNRESOLVED_TARGET", d.getCharacterRef(), d.getId(),
                         d.getGameSecond(), abbreviate(action, 60)));
             }
-            for (Map.Entry<String, com.holzyn.actor.shared.dto.WorldEntityView> e : invalidByName.entrySet()) {
+            for (Map.Entry<String, com.holzyn.actor.shared.dto.world.WorldEntityView> e : invalidByName.entrySet()) {
                 if (action.contains(e.getKey()) && d.getGameDay() != null
                         && d.getGameDay() > e.getValue().validToGameDay()) {
                     violations.add(new Assertion("R2_ENTITY_INVALID", d.getCharacterRef(), d.getId(),
@@ -1108,7 +1101,7 @@ public class TemporalAuditService {
                 refs.add(log.getCharacterRef());
             }
         }
-        if (refs.isEmpty() && npcDiagnosticsPort != null) {
+        if (refs.isEmpty() ) {
             for (NpcDiagnosticView c : npcDiagnosticsPort.charactersOfProject(projectId)) {
                 String ref = NpcRefs.of(c.characterId());
                 if (ref != null) {
@@ -1121,9 +1114,6 @@ public class TemporalAuditService {
 
     private Map<String, String> characterNames(Long projectId) {
         Map<String, String> names = new LinkedHashMap<>();
-        if (npcDiagnosticsPort == null) {
-            return names;
-        }
         for (NpcDiagnosticView c : npcDiagnosticsPort.charactersOfProject(projectId)) {
             String ref = NpcRefs.of(c.characterId());
             if (ref != null) {
@@ -1145,9 +1135,9 @@ public class TemporalAuditService {
         return out;
     }
 
-    private com.holzyn.actor.shared.dto.MapPathView latestArrivedPath(Long projectId, String ref, long gs) {
-        List<com.holzyn.actor.shared.dto.MapPathView> paths = arrivedRows(projectId, ref);
-        for (com.holzyn.actor.shared.dto.MapPathView p : paths) {
+    private com.holzyn.actor.shared.dto.map.MapPathView latestArrivedPath(Long projectId, String ref, long gs) {
+        List<com.holzyn.actor.shared.dto.map.MapPathView> paths = arrivedRows(projectId, ref);
+        for (com.holzyn.actor.shared.dto.map.MapPathView p : paths) {
             if (p.arriveGameSecond() != null && p.arriveGameSecond() <= gs
                     && !blank(p.fromRef()) && !blank(p.toRef())) {
                 return p;
@@ -1157,9 +1147,9 @@ public class TemporalAuditService {
     }
 
     /** 截至 gs 的全部已到达轨迹（按 id 倒序，即最近的在前），供否定地点探针做多跳真值。 */
-    private List<com.holzyn.actor.shared.dto.MapPathView> arrivedPaths(Long projectId, String ref, long gs) {
-        List<com.holzyn.actor.shared.dto.MapPathView> out = new ArrayList<>();
-        for (com.holzyn.actor.shared.dto.MapPathView p : arrivedRows(projectId, ref)) {
+    private List<com.holzyn.actor.shared.dto.map.MapPathView> arrivedPaths(Long projectId, String ref, long gs) {
+        List<com.holzyn.actor.shared.dto.map.MapPathView> out = new ArrayList<>();
+        for (com.holzyn.actor.shared.dto.map.MapPathView p : arrivedRows(projectId, ref)) {
             if (p.arriveGameSecond() != null && p.arriveGameSecond() <= gs && !blank(p.toRef())) {
                 out.add(p);
             }
@@ -1180,12 +1170,9 @@ public class TemporalAuditService {
      *
      * @return 已到达轨迹（最近的在前）
      */
-    private List<com.holzyn.actor.shared.dto.MapPathView> arrivedRows(Long projectId, String ref) {
-        if (spatialQueryPort == null) {
-            return List.of();
-        }
-        List<com.holzyn.actor.shared.dto.MapPathView> out = new ArrayList<>();
-        for (com.holzyn.actor.shared.dto.MapPathView p : spatialQueryPort.pathsOf(projectId, ref, PATH_SCAN_LIMIT)) {
+    private List<com.holzyn.actor.shared.dto.map.MapPathView> arrivedRows(Long projectId, String ref) {
+        List<com.holzyn.actor.shared.dto.map.MapPathView> out = new ArrayList<>();
+        for (com.holzyn.actor.shared.dto.map.MapPathView p : spatialQueryPort.pathsOf(projectId, ref, PATH_SCAN_LIMIT)) {
             if ("arrived".equals(p.status())) {
                 out.add(p);
             }
@@ -1203,12 +1190,12 @@ public class TemporalAuditService {
      *
      * @return 实体视图列表（空=端口缺席或无实体）
      */
-    private List<com.holzyn.actor.shared.dto.WorldEntityView> entitiesOf(Long projectId) {
-        if (worldEntityPort == null || projectId == null) {
+    private List<com.holzyn.actor.shared.dto.world.WorldEntityView> entitiesOf(Long projectId) {
+        if (projectId == null) {
             return List.of();
         }
         try {
-            List<com.holzyn.actor.shared.dto.WorldEntityView> list =
+            List<com.holzyn.actor.shared.dto.world.WorldEntityView> list =
                     worldEntityPort.entitiesOfProjectDesc(projectId);
             return list == null ? List.of() : list;
         } catch (Exception e) {
@@ -1218,9 +1205,9 @@ public class TemporalAuditService {
         }
     }
 
-    private com.holzyn.actor.shared.dto.WorldEntityView invalidEntity(Long projectId, long day) {
-        com.holzyn.actor.shared.dto.WorldEntityView closed = null;
-        for (com.holzyn.actor.shared.dto.WorldEntityView e : entitiesOf(projectId)) {
+    private com.holzyn.actor.shared.dto.world.WorldEntityView invalidEntity(Long projectId, long day) {
+        com.holzyn.actor.shared.dto.world.WorldEntityView closed = null;
+        for (com.holzyn.actor.shared.dto.world.WorldEntityView e : entitiesOf(projectId)) {
             if (blank(e.name()) || e.entityKey() == null
                     || !(e.entityKey().startsWith("location:") || e.entityKey().startsWith("person:"))) {
                 continue;
@@ -1252,34 +1239,28 @@ public class TemporalAuditService {
             return "";
         }
         // 权威要素码（f_home_78 之类）→ 人类可读地名，否则问题里出现裸码，测的就不是时间性
-        if (npcSpatialView != null) {
-            try {
-                String n = npcSpatialView.featureName(projectId, ref);
-                if (!blank(n)) {
-                    return n;
-                }
-            } catch (Exception ignored) {
-                // 要素表缺失时回退
+        try {
+            String n = npcSpatialView.featureName(projectId, ref);
+            if (!blank(n)) {
+                return n;
+            }
+        } catch (Exception ignored) {
+            // 要素表缺失时回退
+        }
+        for (com.holzyn.actor.shared.dto.world.WorldEntityView e : entitiesOf(projectId)) {
+            if (ref.equals(e.entityKey()) || ("location:" + e.name()).equals(ref)) {
+                return blank(e.name()) ? ref : e.name();
             }
         }
-        if (worldEntityPort != null) {
-            for (com.holzyn.actor.shared.dto.WorldEntityView e : entitiesOf(projectId)) {
-                if (ref.equals(e.entityKey()) || ("location:" + e.name()).equals(ref)) {
-                    return blank(e.name()) ? ref : e.name();
-                }
-            }
-        }
-        if (locationRepository != null) {
-            Long id = refId(ref);
-            for (WorldLocationView l : locationRepository.locationsOf(projectId)) {
-                if (!blank(l.getName()) && (ref.equals(l.getName()) || (id != null && id.equals(l.getId())))) {
-                    return l.getName();
-                }
+        Long id = refId(ref);
+        for (WorldLocationView l : locationRepository.locationsOf(projectId)) {
+            if (!blank(l.getName()) && (ref.equals(l.getName()) || (id != null && id.equals(l.getId())))) {
+                return l.getName();
             }
         }
         int i = ref.indexOf(':');
         String tail = i >= 0 && i + 1 < ref.length() ? ref.substring(i + 1) : ref;
-        if (!tail.equals(ref) && npcSpatialView != null) {
+        if (!tail.equals(ref) ) {
             try {
                 String n = npcSpatialView.featureName(projectId, tail);
                 if (!blank(n)) {
@@ -1297,7 +1278,7 @@ public class TemporalAuditService {
      * 同次数取更长的名字（「南溪茶馆」优先于「南溪镇」），再同则取最后一次出现的。
      */
     private String placeInText(Long projectId, String text) {
-        if (blank(text) || locationRepository == null) {
+        if (blank(text) ) {
             return "";
         }
         String best = "";
@@ -1331,9 +1312,6 @@ public class TemporalAuditService {
 
     private List<String> locationNames(Long projectId) {
         List<String> out = new ArrayList<>();
-        if (locationRepository == null) {
-            return out;
-        }
         for (WorldLocationView l : locationRepository.locationsOf(projectId)) {
             if (!blank(l.getName())) {
                 out.add(l.getName());
@@ -1364,7 +1342,7 @@ public class TemporalAuditService {
      * 用来区分「轨迹从未建立」与「建立了但没走完」。
      */
     /**
-     * 决策时刻附近「同目标」的轨迹行（任意状态）；用于 R3 归因。
+ * 决策时刻附近「同目标」的轨迹行（任意状态）；用于 归因。
      * 同一决策可能留下多行（打断重算），返回出发时刻最近的一行。
      */
     private MapPathView matchingPath(Long projectId, String ref, String targetRef, String featureCode,
@@ -1498,17 +1476,15 @@ public class TemporalAuditService {
 
     private String persona(String ref, String name, Long projectId) {
         StringBuilder sb = new StringBuilder("你是「").append(name).append("」。");
-        if (npcDiagnosticsPort != null) {
-            Long id = parseRef(ref);
-            if (id != null) {
-                NpcDiagnosticView c = npcDiagnosticsPort.characterOf(id);
-                if (c != null) {
-                    if (!blank(c.occupation())) {
-                        sb.append("你的营生是").append(c.occupation()).append("。");
-                    }
-                    if (!blank(c.title())) {
-                        sb.append("身份：").append(c.title()).append("。");
-                    }
+        Long id = parseRef(ref);
+        if (id != null) {
+            NpcDiagnosticView c = npcDiagnosticsPort.characterOf(id);
+            if (c != null) {
+                if (!blank(c.occupation())) {
+                    sb.append("你的营生是").append(c.occupation()).append("。");
+                }
+                if (!blank(c.title())) {
+                    sb.append("身份：").append(c.title()).append("。");
                 }
             }
         }
@@ -1617,7 +1593,7 @@ public class TemporalAuditService {
     }
 
     private long gameSecondOf(Long projectId) {
-        Long gs = worldClockService == null ? null : worldClockService.currentEngineGameSecond(projectId);
+        Long gs = worldClockService.currentEngineGameSecond(projectId);
         if (gs == null) {
             throw new BizException(409, "世界时钟不可用，无法定位探针时刻");
         }
@@ -1633,7 +1609,7 @@ public class TemporalAuditService {
 
     private long userId() {
         try {
-            return currentUserProvider == null ? 0L : currentUserProvider.currentUserId();
+            return currentUserProvider.currentUserId();
         } catch (Exception e) {
             return 0L;
         }

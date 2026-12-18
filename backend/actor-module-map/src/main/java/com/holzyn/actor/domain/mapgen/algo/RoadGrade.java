@@ -62,6 +62,20 @@ public final class RoadGrade {
         };
     }
 
+    /**
+     * Legend label for one grade in the words of a given age.
+     *
+     * The grade itself is age-neutral (width, surface and who maintains it do not change with the
+     * calendar), but the words used to name it do. See {@link MapEraNaming#roadLabel(int, String)}.
+     *
+     * @param grade    road grade
+     * @param eraLevel declared world level (may be null: premodern words are used)
+     * @return legend label
+     */
+    public static String label(int grade, String eraLevel) {
+        return MapEraNaming.roadLabel(grade, eraLevel);
+    }
+
     /** 语义标签（落库到 {@code level} 列，便于按语义检索）。 */
     public static String level(int grade) {
         return switch (clamp(grade)) {

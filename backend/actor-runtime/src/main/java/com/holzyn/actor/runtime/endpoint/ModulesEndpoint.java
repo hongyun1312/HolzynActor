@@ -25,7 +25,7 @@ import org.springframework.boot.actuate.endpoint.annotation.ReadOperation;
 import org.springframework.stereotype.Component;
 
 /**
- * {@code GET /actuator/modules}（R4a；施工图 §4.5 / §6.6）。
+ * {@code GET /actuator/modules}（施工图 §4.5 / §6.6）。
  *
  * <p><b>为什么用 Actuator 自定义端点而不是普通 {@code @RestController}</b>：
  * {@code /actuator/**} 是运维面的既定前缀，未来接 Prometheus / 健康探针不会与业务 API 抢路径；

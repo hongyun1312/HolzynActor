@@ -30,7 +30,7 @@ import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * 域事件投递计数（R4a；施工图 §5.1 {@code bus/EventCounters}、§7.1 A4「订阅计数」）。
+ * 域事件投递计数（施工图 §5.1 {@code bus/EventCounters}、§7.1 A4「订阅计数」）。
  *
  * <p><b>为什么计数要单独成类而不是塞进总线</b>：计数是「观测」而不是「投递」。混在一起后，
  * 任何一次排障都得分清「总线逻辑错了」还是「计数逻辑把状态带歪了」；分开之后计数只增不减、

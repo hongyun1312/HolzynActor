@@ -8,7 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 统一护栏策略对象单元测试（O3 评估与工程 P2-4，2026-09-21）。
+ * 统一护栏策略对象单元测试（O3 评估与工程 P2-4）。
  * <p>职责：验证——①默认参数解析；②yml 场景覆盖生效；③运行时覆盖优先级最高；
  * ④空输出判定；⑤输出重复检测（窗口/阈值/跨链路隔离）；⑥失败分类；⑦生效参数合并。</p>
  */

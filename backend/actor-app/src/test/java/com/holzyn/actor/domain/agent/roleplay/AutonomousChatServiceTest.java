@@ -1,7 +1,7 @@
 package com.holzyn.actor.domain.agent.roleplay;
 
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiChatResult;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
 import com.holzyn.actor.ai.spring.AiSpringChatGateway;
 import com.holzyn.actor.domain.agent.event.EventSpec;
 import com.holzyn.actor.domain.agent.event.WorldEventBus;
@@ -52,25 +52,29 @@ import static org.mockito.Mockito.when;
 import com.holzyn.actor.domain.agent.roleplay.service.RoleplayService;
 
 /**
- * AutonomousChatService（D4 F12 NPC 间自主对话）单元测试（与实现同包，domain/agent/roleplay）。
- * <p>职责：验证无玩家群聊轮核心编排——NPC 内群惰性建/复用、同地点成员刷新合并、
- * 不足 2 人跳过、概率闲聊每日每地点上限（A 层 2026-09-24 可配，默认 3）、多节拍推进
- * （预算门控 + AI 退场编排/规则离场）、收尾归档（status=archived + 总括事件）。</p>
+ * Unit tests for AutonomousChatService, the D4 F12 autonomous dialogue between NPCs, in the same package as the
+ * implementation, domain/agent/roleplay.
+ *
+ * It verifies the core orchestration of a group chat round without a player: the lazy creation or reuse of an internal
+ * NPC group, the refresh and merging of members at the same location, the skip when fewer than two people are present,
+ * the daily per-location cap on probabilistic small talk, configurable since layer A of and defaulting to 3,
+ * the multi-beat advancement with its budget gate and its AI exit orchestration or rule-based departure, and the closing
+ * archive with status=archived and a summary event.
  */
 class AutonomousChatServiceTest {
 
     private ActorConversationRepository conversationRepository;
     private ActorConversationMemberRepository memberRepository;
     private ActorMessageRepository messageRepository;
-    private com.holzyn.actor.shared.port.ConversationPort conversationPort;
-    /** 会话表（适配器按 ID 回读——建会话后要能查回投影） */
+    private com.holzyn.actor.shared.port.dialogue.ConversationPort conversationPort;
+    /** The conversation table; since the adapter reads back by ID, so a created conversation must be findable as a view. */
     private final java.util.Map<Long, ActorConversation> conversationStore = new java.util.LinkedHashMap<>();
-    /** 消息表（占位→收尾两步走，finishTurn/failTurn 按 ID 回读） */
+    /** The message table; since the placeholder and the wrap-up are two steps, and finishTurn and failTurn read back by ID. */
     private final java.util.Map<Long, com.holzyn.actor.domain.dialogue.entity.ActorMessage> messageStore =
             new java.util.LinkedHashMap<>();
     private ActorCharacterRepository characterRepository;
     private ActorCharacterRepository npcRepository;
-    private com.holzyn.actor.shared.port.LocationQueryPort locationRepository;
+    private com.holzyn.actor.shared.port.world.LocationQueryPort locationRepository;
     private WorldEventBus worldEventBus;
     private BudgetGuard budgetGuard;
     private AiSpringChatGateway aiChatGateway;
@@ -87,7 +91,7 @@ class AutonomousChatServiceTest {
         messageRepository = Mockito.mock(ActorMessageRepository.class);
         characterRepository = Mockito.mock(ActorCharacterRepository.class);
         npcRepository = Mockito.mock(ActorCharacterRepository.class);
-        locationRepository = Mockito.mock(com.holzyn.actor.shared.port.LocationQueryPort.class);
+        locationRepository = Mockito.mock(com.holzyn.actor.shared.port.world.LocationQueryPort.class);
         worldEventBus = Mockito.mock(WorldEventBus.class);
         budgetGuard = new BudgetGuard();
         aiChatGateway = Mockito.mock(AiSpringChatGateway.class);
@@ -95,9 +99,10 @@ class AutonomousChatServiceTest {
         usageLogService = Mockito.mock(UsageMeter.class);
         worldClockService = Mockito.mock(WorldClockService.class);
         roleplayService = Mockito.mock(RoleplayService.class);
-        //：服务改走 P125 契约——用<b>真适配器</b>包住同一批仓储 mock，
-        // 这样既有的仓储打桩（save 生成主键、findActiveByConversationId 等）逐条继续生效，
-        // 又不必在测试里重写一遍端口行为（否则测的就不是生产语义了）。
+        // the service now goes through the P125 contract, with the real adapter wrapping the same repository mocks.
+        // The existing repository stubs therefore keep working one by one, generating keys on save and answering
+        // findActiveByConversationId, without restating the port behaviour in the test, which would stop testing
+        // production semantics.
         conversationPort = new com.holzyn.actor.domain.dialogue.plugin.ConversationPortAdapter(
                 provider(conversationRepository), provider(messageRepository), provider(memberRepository),
                 provider(Mockito.mock(com.holzyn.actor.domain.conversation.service.GroupChatConfigService.class)));
@@ -107,7 +112,8 @@ class AutonomousChatServiceTest {
                 locationRepository, worldEventBus, budgetGuard,
                 aiChatGateway, promptTemplateService, usageLogService, worldClockService,
                 roleplayService, new ObjectMapper());
-        // 会话/消息表语义桩（端口适配器会回读 findById/按会话删除，用真表语义打桩）
+        // The conversation and message tables behave like real ones; since the port adapter reads back through
+        // findById and deletes by conversation.
         when(conversationRepository.save(any(ActorConversation.class))).thenAnswer(inv -> {
             ActorConversation c = inv.getArgument(0);
             if (c.getId() == null) {
@@ -129,45 +135,49 @@ class AutonomousChatServiceTest {
                 });
         when(messageRepository.findById(anyLong()))
                 .thenAnswer(inv -> Optional.ofNullable(messageStore.get((Long) inv.getArgument(0))));
-        // @Value 字段在单元测试中不注入，统一回填生产默认值
+        // @Value fields are not injected in unit tests, so the production defaults are filled in explicitly.
         ReflectionTestUtils.setField(service, "enabled", true);
         ReflectionTestUtils.setField(service, "probability", 1.0);
         ReflectionTestUtils.setField(service, "dailyCapPerLocation", 3);
-        ReflectionTestUtils.setField(service, "maxBeats", 20);
+        ReflectionTestUtils.setField(service, "maxBeats", 12);
         ReflectionTestUtils.setField(service, "orchestrateInterval", 3);
         ReflectionTestUtils.setField(service, "eventResponseEnabled", true);
-        // 2026-09-25 长跑第 3 轮抓修适配：建会话前的清醒预检默认放行（RoleplayService 为 mock，
-        // boolean 默认 false 会让所有剧集用例在预检处被跳过）；个别测试按需覆盖为 false。
-        lenient().when(roleplayService.isAwakeCharacter(any(com.holzyn.actor.shared.dto.CharacterProfileView.class),
+        // Adapting to the fixes from of the long run: the awake pre-check before creating a
+        // conversation passes by default, because RoleplayService is a mock and a boolean default of false would make
+        // every episode case be skipped at the pre-check; individual tests override it to false when needed.
+        lenient().when(roleplayService.isAwakeCharacter(any(com.holzyn.actor.shared.dto.character.CharacterProfileView.class),
                         any()))
                 .thenReturn(true);
-        // 本轮新增的「像一群人聊天」默认值（线程保留 / 空拍容忍 / 最少 4 拍 / 人群补足到 4 人）
-        // 会改变「每场几次会话保存、收尾是什么状态」；本类锁的是旧行为基线（每日上限、跳过不烧额度），
-        // 故统一回填为「关闭」口径。新默认由 chatEpisodeKeepsThreadInsteadOfArchiving 单独覆盖。
+        // The new "reads like a group of people talking" defaults, which keep the thread, tolerate empty beats, require
+        // at least four beats and fill the crowd up to four people, change how many times a scene saves its conversation
+        // and in which state it ends. This class locks the old behaviour baseline of the daily cap and of skipping
+        // without spending quota, so those defaults are switched off here. The new defaults are covered separately by
+        // chatEpisodeKeepsThreadInsteadOfArchiving.
         ReflectionTestUtils.setField(service, "keepEpisodeThread", false);
         ReflectionTestUtils.setField(service, "emptyBeatTolerance", 1);
         ReflectionTestUtils.setField(service, "minBeats", 1);
         ReflectionTestUtils.setField(service, "targetParticipants", 0);
         ReflectionTestUtils.setField(service, "summonMaxPerEpisode", 0);
         ReflectionTestUtils.setField(service, "summonCooldownHours", 0);
+        com.holzyn.actor.testsupport.PortStubs.fill(service);
     }
 
-    /** 构造项目视图（id=1，owner=1； 起概率闲聊只吃 id + owner） */
-    private com.holzyn.actor.shared.dto.ProjectView project() {
-        return new com.holzyn.actor.shared.dto.ProjectView(1L, 1L, null, null);
+    /** Builds a project view with id=1 and owner=1; since probabilistic small talk needs only the id and the owner. */
+    private com.holzyn.actor.shared.dto.project.ProjectView project() {
+        return new com.holzyn.actor.shared.dto.project.ProjectView(1L, 1L, null, null);
     }
 
-    /** 构造地点（id=1） */
-    private com.holzyn.actor.shared.dto.WorldLocationView location() {
+    /** Builds a location with id=1. */
+    private com.holzyn.actor.shared.dto.world.WorldLocationView location() {
         return location(1L, "城东市场");
     }
 
-    private com.holzyn.actor.shared.dto.WorldLocationView location(long id, String name) {
-        return new com.holzyn.actor.shared.dto.WorldLocationView(id, name, null, null, null, null,
+    private com.holzyn.actor.shared.dto.world.WorldLocationView location(long id, String name) {
+        return new com.holzyn.actor.shared.dto.world.WorldLocationView(id, name, null, null, null, null,
                 null, null, null, null);
     }
 
-    /** 构造同地点特殊角色（locationId=1） */
+    /** Builds a special character at the same location, locationId=1. */
     private ActorCharacter character(long id, String name, int importance) {
         ActorCharacter ch = new ActorCharacter();
         ch.setId(id);
@@ -180,7 +190,7 @@ class AutonomousChatServiceTest {
         return ch;
     }
 
-    /** 构造同地点普通 NPC（locationId=1） */
+    /** Builds an ordinary NPC at the same location, locationId=1. */
     private ActorCharacter npc(long id, String name) {
         ActorCharacter n = new ActorCharacter();
         n.setId(id);
@@ -188,12 +198,13 @@ class AutonomousChatServiceTest {
         n.setName(name);
         n.setLocationId(1L);
         n.setLocation("城东市场");
-        // G1a：单主表下普通型必须显式 setType("common")（实体默认值是 special）
+        // G1a: under the single main table an ordinary character must set type=common explicitly, because the entity
+        // default is special.
         n.setType("common");
         return n;
     }
 
-    /** 构造成员（special/common；历史 crowd 由 NpcRefs.normalizeType 兼容） */
+    /** Builds a member of type special or common; the historical crowd value is handled by NpcRefs.normalizeType. */
     private ActorConversationMember member(long id, String type, long characterId) {
         ActorConversationMember m = new ActorConversationMember();
         m.setId(id);
@@ -204,20 +215,20 @@ class AutonomousChatServiceTest {
         return m;
     }
 
-    /** 成员投影（P125 契约的成员视图；与 {@link #member} 同字段口径） */
-    private com.holzyn.actor.shared.dto.ConversationMemberView memberView(long id, String type, long characterId) {
-        return new com.holzyn.actor.shared.dto.ConversationMemberView(id, 9L, characterId, type,
+    /** The member view; since it is the member view of the P125 contract and carries the same fields as member. */
+    private com.holzyn.actor.shared.dto.dialogue.ConversationMemberView memberView(long id, String type, long characterId) {
+        return new com.holzyn.actor.shared.dto.dialogue.ConversationMemberView(id, 9L, characterId, type,
                 com.holzyn.actor.shared.util.NpcRefs.isCommonType(type) ? "居民" + characterId : null, null);
     }
 
-    /** 会话投影（P125 契约的会话视图；只填服务实际读到的字段） */
-    private com.holzyn.actor.shared.dto.ConversationView convView(long id, long projectId) {
-        return new com.holzyn.actor.shared.dto.ConversationView(id, projectId, 1L, "group",
+    /** The conversation view; since it is the conversation view of the P125 contract and fills only the fields the service really reads. */
+    private com.holzyn.actor.shared.dto.dialogue.ConversationView convView(long id, long projectId) {
+        return new com.holzyn.actor.shared.dto.dialogue.ConversationView(id, projectId, 1L, "group",
                 "城东市场 · NPC 内群", "城东市场", 1L, null, 0, "npc_group", "active",
                 null, null, null, null);
     }
 
-    /** 最小 ObjectProvider（真适配器的构造入参） */
+    /** The minimal ObjectProvider, which is a constructor argument of the real adapter. */
     @SuppressWarnings("unchecked")
     private static <T> org.springframework.beans.factory.ObjectProvider<T> provider(T bean) {
         org.springframework.beans.factory.ObjectProvider<T> p =
@@ -227,14 +238,16 @@ class AutonomousChatServiceTest {
     }
 
     /**
-     * 通用前置 mock：同地点 2 名特殊角色 + 1 名普通 NPC；成员刷新后返回 2 名成员（特殊×2）。
+     * The general pre-stub: two special characters and one ordinary NPC at the same location, and, after the member
+     * refresh, two members, both special.
      */
     private void stubTwoMembers() {
         when(characterRepository.findByProjectIdAndTypeAndDeletedOrderByIdAsc(1L, "special", 0))
                 .thenReturn(List.of(character(1, "罗小黑", 4), character(2, "鹿野", 3)));
         when(npcRepository.findByProjectIdAndTypeOrderByIdAsc(1L, "common"))
                 .thenReturn(List.of(npc(10, "摊贩甲")));
-        // 初始会话无成员 → 刷新后补入特殊×2 + 普通×1（均同地点）；findByConversationId 稳定返回 3 名
+        // The initial conversation has no members, so the refresh adds two special and one ordinary, all at the same
+        // location, and findByConversationId then returns three members consistently.
         when(memberRepository.findActiveByConversationId(anyLong())).thenReturn(List.of(
                 member(1L, "special", 1L), member(2L, "special", 2L), member(3L, "common", 10L)));
         when(memberRepository.save(any(ActorConversationMember.class)))
@@ -243,15 +256,18 @@ class AutonomousChatServiceTest {
         when(conversationRepository.findByProjectIdAndConversationTypeAndStatus(eq(1L), anyString(), anyString()))
                 .thenReturn(List.of());
         when(roleplayService.runAutonomousGroupRound(any(), any(), any(), any())).thenReturn(2);
-        // 2026-09-17 P0 修复适配：清醒成员过滤默认放行全部（同地点 3 名均清醒）
+        // Adapting to the P0 fix: the awake-member filter passes everyone by default, since all three at the
+        // location are awake.
         when(roleplayService.filterAwakeMembers(anyLong(), any(), any()))
                 .thenReturn(List.of(memberView(1L, "special", 1L), memberView(2L, "special", 2L), memberView(3L, "common", 10L)));
-        // 2026-09-17 P0 修复适配：深夜判定默认非深夜（个别测试按需覆盖为 true）
+        // Adapting to the P0 fix: the late-night check is false by default, and individual tests override it
+        // to true when needed.
         when(roleplayService.isDeepNightHour(anyLong())).thenReturn(false);
     }
 
     /**
-     * 不足 2 名同地点 NPC → 跳过（status=skipped/insufficient-members），不推进群聊轮。
+     * Fewer than two NPCs at the same location means the round is skipped with status=skipped and reason
+     * insufficient-members, and no group chat round is advanced.
      */
     @Test
     void runEpisodeSkipsWhenInsufficientMembers() {
@@ -268,13 +284,15 @@ class AutonomousChatServiceTest {
         assertEquals("skipped", r.get("status"));
         assertEquals("insufficient-members", r.get("skipReason"));
         verify(roleplayService, never()).runAutonomousGroupRound(any(), any(), any(), any());
-        // 冒烟抓修：不足 2 名不得创建空 NPC 内群会话（预检在惰性建会话之前）
+        // A smoke run fix: fewer than two NPCs must not create an empty internal NPC conversation, so the pre-check
+        // runs before the lazy creation.
         verify(conversationRepository, never()).save(any(ActorConversation.class));
     }
 
     /**
-     * 多节拍推进（无 AI 编排依赖，预算耗尽后自然收尾）：
-     * 每节拍群聊轮 + 逐轮 roleplay 事件；收尾归档会话 status=archived + 总括事件。
+     * Multi-beat advancement without any AI orchestration dependency, closing naturally once the budget runs out: every
+     * beat runs a group chat round and publishes a roleplay event per round, and the wrap-up archives the conversation
+     * with status=archived and publishes a summary event.
      */
     @Test
     void runEpisodeRoundsThenArchives() {
@@ -284,15 +302,15 @@ class AutonomousChatServiceTest {
 
         assertEquals("finished", r.get("status"));
         assertTrue((Integer) r.get("beats") >= 1, "至少推进 1 个节拍");
-        // 逐轮事件（每节拍 ≥1 条）+ 收尾总括事件
+        // One event per round, at least one per beat, plus the summary event of the wrap-up.
         verify(worldEventBus, atLeastOnce()).publish(anyLong(), eq(1L), any(EventSpec.class));
         ArgumentCaptor<EventSpec> specCap = ArgumentCaptor.forClass(EventSpec.class);
         verify(worldEventBus, atLeastOnce()).publish(anyLong(), eq(1L), specCap.capture());
         assertTrue(specCap.getAllValues().stream().anyMatch(s -> "roleplay".equals(s.getKind())),
                 "逐轮/收尾事件均为 kind=roleplay");
-        // 群聊轮推进 ≥1 次
+        // The group chat round is advanced at least once.
         verify(roleplayService, atLeastOnce()).runAutonomousGroupRound(any(), any(), any(), any());
-        // 归档：最后一次保存的会话 status=archived
+        // Archiving: the last saved conversation carries status=archived.
         ArgumentCaptor<ActorConversation> cap = ArgumentCaptor.forClass(ActorConversation.class);
         verify(conversationRepository, atLeastOnce()).save(cap.capture());
         List<ActorConversation> saved = cap.getAllValues();
@@ -301,9 +319,9 @@ class AutonomousChatServiceTest {
     }
 
     /**
-     * 默认口径（线程保留）：一场剧集收尾后会话保持 {@code active}，不再「一场一会话」——
-     * 下一场在同一地点再聚时接着上次聊，历史自然带上文（对照 {@link #runEpisodeRoundsThenArchives}
-     * 的旧口径 {@code archived}）。
+     * The default rule, which keeps the thread: once an episode ends the conversation stays active instead of following
+     * the old one conversation per scene rule, so the next gathering at the same location continues where the last one
+     * stopped and the history carries its own context. Compare the old rule, archived, in runEpisodeRoundsThenArchives.
      */
     @Test
     void chatEpisodeKeepsThreadInsteadOfArchiving() {
@@ -320,8 +338,9 @@ class AutonomousChatServiceTest {
     }
 
     /**
-     * AI 退场/收尾编排（预算充足，每 orchestrate-interval 节拍编排一次）：
-     * AI 返回 shouldFinish=true → 本场收尾；退场成员被移除并写系统消息。
+     * The AI exit and wrap-up orchestration with a sufficient budget, orchestrated once every orchestrate-interval
+     * beats: the AI returns shouldFinish=true, so the scene wraps up, and the departing member is removed and a system
+     * message is written.
      */
     @Test
     void runEpisodeAiOrchestrationFinishes() {
@@ -340,9 +359,9 @@ class AutonomousChatServiceTest {
 
         assertEquals("finished", r.get("status"));
         assertEquals("天色已晚", r.get("finishReason"));
-        // AI 退场：成员 2（鹿野）被移除（memberRepository.delete 至少一次）
+        // The AI exit removes member 2, Luye, with at least one call to memberRepository.delete.
         verify(memberRepository, atLeastOnce()).deleteById(anyLong());
-        // 收尾归档
+        // The wrap-up archives the conversation.
         ArgumentCaptor<ActorConversation> cap = ArgumentCaptor.forClass(ActorConversation.class);
         verify(conversationRepository, atLeastOnce()).save(cap.capture());
         List<ActorConversation> saved = cap.getAllValues();
@@ -350,51 +369,146 @@ class AutonomousChatServiceTest {
     }
 
     /**
-     * 概率闲聊每日每地点上限（社会对话层修复 A 层 2026-09-24：1→{@code daily-cap-per-location} 可配）：
-     * 上限 3 → 同日第 1/2/3 次触发各推进一轮（每次 建会话+归档 = 2 次 save），被上限跳过。
-     * （触发小时 130/131/132/133 → 第 5 游戏日白天，深夜时段概率闲聊整体跳过）
+     * A fixed dice result, so the roll always hits.
+     *
+     * The probability of the service is clamped to 0.95 inside rollByCrowd, so even when a test fills probability with
+     * 1.0 there is still about a five percent chance that the dice miss. Every case that asserts the number of opened
+     * rounds, or the advancement after opening one, is independent of the dice, so the random source is pinned to avoid
+     * occasional false failures in the full regression, which happened once in a real full run.
+     */
+    private void alwaysRollHit() {
+        ReflectionTestUtils.setField(service, "random", ThreadLocal.withInitial(() -> new java.util.Random() {
+            @Override
+            public double nextDouble() {
+                return 0.0;
+            }
+        }));
+    }
+
+    /**
+     * A member who already left must not be pulled back by the same-location refill: leaving deletes only the member row,
+     * while actor_profile.location still names that place, so a refill that ignores the per-episode departure set
+     * produces "said goodbye, spoke again" - 39 such cases across five live sessions.
+     */
+    @Test
+    void departedMemberIsNotPulledBackInSameEpisode() {
+        ReflectionTestUtils.setField(service, "orchestrateInterval", 1);
+        ReflectionTestUtils.setField(service, "maxBeats", 2);
+        ReflectionTestUtils.setField(service, "minBeats", 1);
+        when(characterRepository.findByProjectIdAndTypeAndDeletedOrderByIdAsc(1L, "special", 0))
+                .thenReturn(List.of(character(1, "罗小黑", 4), character(2, "鹿野", 3)));
+        when(npcRepository.findByProjectIdAndTypeOrderByIdAsc(1L, "common"))
+                .thenReturn(List.of(npc(10, "摊贩甲")));
+        // In-memory member table: a deleted row stops coming back from findActive, which matches the real "leaving deletes
+        // the row" semantics; otherwise the refill cannot see that the member is gone.
+        List<ActorConversationMember> rows = new java.util.ArrayList<>(List.of(
+                member(1L, "special", 1L), member(2L, "special", 2L), member(3L, "common", 10L)));
+        when(memberRepository.findActiveByConversationId(anyLong()))
+                .thenAnswer(inv -> new java.util.ArrayList<>(rows));
+        when(memberRepository.save(any(ActorConversationMember.class))).thenAnswer(inv -> {
+            ActorConversationMember m = inv.getArgument(0);
+            if (m.getId() == null) {
+                m.setId(100L + rows.size());
+            }
+            rows.add(m);
+            return m;
+        });
+        org.mockito.Mockito.doAnswer(inv -> {
+            Long id = inv.getArgument(0);
+            rows.removeIf(r -> id.equals(r.getId()));
+            return null;
+        }).when(memberRepository).deleteById(anyLong());
+        // Awake filtering projects the live member table, so a departed member drops out of the awake list.
+        when(roleplayService.filterAwakeMembers(anyLong(), any(), any())).thenAnswer(inv -> {
+            List<com.holzyn.actor.shared.dto.dialogue.ConversationMemberView> views = new java.util.ArrayList<>();
+            for (ActorConversationMember r : rows) {
+                views.add(memberView(r.getId(), r.getMemberType(), r.getCharacterId()));
+            }
+            return views;
+        });
+        when(roleplayService.runAutonomousGroupRound(any(), any(), any(), any())).thenReturn(2);
+        when(messageRepository.findByConversationIdOrderByIdAsc(anyLong())).thenReturn(List.of());
+        when(conversationRepository.findByProjectIdAndConversationTypeAndStatus(eq(1L), anyString(), anyString()))
+                .thenReturn(List.of());
+        when(promptTemplateService.render(anyLong(), anyLong(), anyString(), any())).thenReturn("编排 prompt");
+        when(promptTemplateService.systemMessage(anyLong(), anyLong(), anyString(), any())).thenReturn("system");
+        // Beat 1: member 1 says goodbye without finishing the episode, so beat 2 refreshes members once more; nobody leaves
+        // afterwards, which keeps a later departure from masking the "not pulled back" assertion.
+        java.util.concurrent.atomic.AtomicInteger orchestrateCalls =
+                new java.util.concurrent.atomic.AtomicInteger();
+        when(aiChatGateway.chatCompletion(anyLong(), anyLong(), any(), any(AiChatRequest.class)))
+                .thenAnswer(inv -> {
+                    String json = orchestrateCalls.incrementAndGet() == 1
+                            ? "{\"leaves\":[{\"memberIndex\":1,\"reason\":\"家里还有活\"}],"
+                            + "\"shouldFinish\":false,\"finishReason\":\"\"}"
+                            : "{\"leaves\":[],\"shouldFinish\":false,\"finishReason\":\"\"}";
+                    return new AiChatResult(json, "test-model", 10, 20, 30, 1L);
+                });
+
+        Map<String, Object> r = service.runEpisode(1L, 1L, 1L, "城东市场", 100L, "probability", null);
+
+        assertEquals("finished", r.get("status"));
+        assertTrue((Integer) r.get("beats") >= 2, "第 1 拍告辞后仍应推进到第 2 拍");
+        assertTrue(rows.stream().noneMatch(m -> Long.valueOf(1L).equals(m.getCharacterId())),
+                "已告辞的成员不得在同一场闲聊里被重新加回成员表");
+        assertTrue(rows.stream().anyMatch(m -> Long.valueOf(2L).equals(m.getCharacterId())),
+                "其他在场成员不受影响");
+    }
+
+    /**
+     * The daily per-location cap on probabilistic small talk, configurable since layer A of the social dialogue fix on
+ * with a cap of 3, the first, second and third triggers of the day each advance one round, with two saves
+     * per trigger for creating and archiving the conversation, and the fourth is skipped by the cap. The trigger hours are
+     * 130, 131, 132 and 133, which fall in the daytime of game day 5, since probabilistic small talk is skipped entirely
+     * during the late-night window.
      */
     @Test
     void probabilityCappedPerGameDayPerLocation() {
         ReflectionTestUtils.setField(service, "dailyCapPerLocation", 3);
         stubTwoMembers();
         when(locationRepository.locationsOf(1L)).thenReturn(List.of(location()));
+        alwaysRollHit();
 
         service.maybeTriggerProbability(project(), 130L);
         service.maybeTriggerProbability(project(), 131L);
         service.maybeTriggerProbability(project(), 132L);
-        service.maybeTriggerProbability(project(), 133L); // 第 4 次 → 当日上限（3）跳过
+        service.maybeTriggerProbability(project(), 133L); // The fourth call is skipped by the daily cap of 3.
 
-        // 3 轮 × 3 次 save（建会话 + 收尾叙述刷新 + 归档）= 9；调用不再建会话（当日上限 3）
+        // Three rounds with three saves each, one for creating the conversation, one for refreshing the closing narrative
+        // and one for archiving, give nine, and the fourth call creates no conversation because the daily cap of 3 is
+        // reached.
         verify(conversationRepository, times(9)).save(any(ActorConversation.class));
     }
 
     /**
-     * 上限=1 时保持修复前「每日每地点限 1 轮」语义（回归锁定：可配化不改变小上限行为）。
+     * A cap of 1 keeps the pre-fix semantics of one round per location per day, locking the regression that making the
+     * cap configurable does not change the behaviour of a small cap.
      */
     @Test
     void probabilityCapOneKeepsSingleRoundPerDay() {
         ReflectionTestUtils.setField(service, "dailyCapPerLocation", 1);
         stubTwoMembers();
         when(locationRepository.locationsOf(1L)).thenReturn(List.of(location()));
+        alwaysRollHit();
 
-        service.maybeTriggerProbability(project(), 130L); // 第 1 轮成功
-        service.maybeTriggerProbability(project(), 131L); // 同日第 2 次 → 上限 1 跳过
+        service.maybeTriggerProbability(project(), 130L); // The first round succeeds.
+        service.maybeTriggerProbability(project(), 131L); // The second call of the day is skipped by the cap of 1.
 
-        // 仅 1 轮开轮（3 次 save）；调用未建会话
+        // Only one round opens, with three saves, and the second call creates no conversation.
         verify(conversationRepository, times(3)).save(any(ActorConversation.class));
     }
 
     /**
-     * 跳过（不足 2 名同地点 NPC）的剧集不占用当日上限：
-     * 上午空地点跳过 → 下午补齐 2 人后仍可正常开轮（A 层「仅成功开轮计数」设计锁定）。
+     * An episode skipped for having fewer than two NPCs at the same location does not consume the daily cap: a morning
+     * skip at an empty location still allows a normal round in the afternoon once two people are present, which locks the
+     * layer A design that only successful openings are counted.
      */
     @Test
     void skippedEpisodeDoesNotConsumeDailyCap() {
         ReflectionTestUtils.setField(service, "dailyCapPerLocation", 1);
         stubTwoMembers();
         when(locationRepository.locationsOf(1L)).thenReturn(List.of(location()));
-        // 第一次：同地点仅 1 名特殊角色 → skipped（insufficient-members）
+        // The first call has only one special character at the location, so it is skipped with insufficient-members.
         when(characterRepository.findByProjectIdAndTypeAndDeletedOrderByIdAsc(1L, "special", 0))
                 .thenReturn(List.of(character(1, "罗小黑", 4)));
         when(npcRepository.findByProjectIdAndTypeOrderByIdAsc(1L, "common")).thenReturn(List.of());
@@ -404,43 +518,51 @@ class AutonomousChatServiceTest {
         service.maybeTriggerProbability(project(), 130L);
         verify(conversationRepository, never()).save(any(ActorConversation.class));
 
-        // 第二次：补齐第 2 人 → 上限未被空地点烧掉，仍可开轮
+        // The second call has a second person, and the cap was not wasted by the empty location, so a round can open.
         stubTwoMembers();
+        alwaysRollHit();
         service.maybeTriggerProbability(project(), 131L);
 
         verify(conversationRepository, times(3)).save(any(ActorConversation.class));
     }
 
     /**
-     * 2026-09-17 P0 修复适配：概率闲聊不再受引擎 tick 预算门控——
-     * 引擎预算耗尽（剩余 1）时概率闲聊仍以<b>独立剧集预算窗口</b>正常推进（不饿死群聊）。
+ * Adapting to the P0 fix: probabilistic small talk is no longer gated by the engine tick budget, so 
+     * the engine budget exhausted and one unit left, probabilistic small talk still advances through its own episode
+     * budget window and never starves the group chat.
      */
     @Test
     void probabilityProceedsWithIndependentBudgetWhenEngineBudgetLow() {
         stubTwoMembers();
         when(locationRepository.locationsOf(1L)).thenReturn(List.of(location()));
-        // 引擎 tick 预算窗口仅剩 1（已被引擎决策耗尽）——不应拦截概率闲聊
+        // Only one unit is left in the engine tick budget window, already consumed by the engine decisions, and it must
+        // not block probabilistic small talk.
         budgetGuard.beginTick(1L, 1);
+        // This case verifies that exhausted budgets do not starve probabilistic small talk, not the dice result, so the
+        // roll is pinned.
+        alwaysRollHit();
 
         service.maybeTriggerProbability(project(), 130L);
 
-        // 概率闲聊正常推进：创建 1 次 + 收尾叙述刷新 1 次 + 归档 1 次 = 3 次 save
+        // Probabilistic small talk advances normally: one save to create, one to refresh the closing narrative and one to
+        // archive, three in total.
         verify(conversationRepository, times(3)).save(any(ActorConversation.class));
     }
 
-    // ==================== 2026-09-17 长跑 P0 修复新增 ====================
+    // ==================== Added by the long-run P0 fix ====================
 
     /**
-     * 深夜时段（23-6 点）：概率闲聊整体跳过（居民入睡）——不查地点、不建会话、不推进。
+     * During the late-night window from 23 to 6 o'clock probabilistic small talk is skipped entirely because the
+     * residents are asleep: no location is queried, no conversation is created and nothing advances.
      */
     @Test
     void probabilitySkippedInDeepNight() {
         stubTwoMembers();
         when(locationRepository.locationsOf(1L)).thenReturn(List.of(location()));
         budgetGuard.beginTick(1L, 5);
-        when(roleplayService.isDeepNightHour(anyLong())).thenReturn(true); // 深夜时段（后注册者胜出）
+        when(roleplayService.isDeepNightHour(anyLong())).thenReturn(true); // The late-night window, since the later registration wins.
 
-        service.maybeTriggerProbability(project(), 25L); // 第 1 游戏日 1 时（深夜）
+        service.maybeTriggerProbability(project(), 25L); // One o'clock on game day 1, which is late at night.
 
         verify(conversationRepository, never()).save(any(ActorConversation.class));
         verify(roleplayService, never()).runAutonomousGroupRound(any(), any(), any(), any());
@@ -448,12 +570,13 @@ class AutonomousChatServiceTest {
     }
 
     /**
-     * 清醒成员不足 2 名（入睡/深夜）：剧集跳过开轮，不推进群聊轮、不发布事件。
+     * With fewer than two awake members, whether because they are asleep or it is late at night, the episode skips the
+     * opening, advances no group chat round and publishes no event.
      */
     @Test
     void runEpisodeSkipsWhenAwakeMembersInsufficient() {
         stubTwoMembers();
-        // 清醒仅 1 名（模拟其余入睡）
+        // Only one member is awake, which simulates the others being asleep.
         when(roleplayService.filterAwakeMembers(anyLong(), any(), any()))
                 .thenReturn(List.of(memberView(1L, "special", 1L)));
 
@@ -465,15 +588,17 @@ class AutonomousChatServiceTest {
     }
 
     /**
-     * 2026-09-25 长跑第 3 轮抓修（空转会话泄漏，验收项⑤）：同地点清醒 NPC 不足 2 名时
-     * <b>在建会话之前</b>跳过——深夜事件回应不再留下 0 消息会话（长跑实证：云来茶馆/青禾集市/
-     * 后山竹林 3 场会话全 0 消息，全部来自「先建会话 → 后判清醒跳过」路径）。
+ * The fix from of the long run, covering the leaked idle conversations of acceptance item 5: 
+     * fewer than two awake NPCs at a location the round is skipped before the conversation is created, so a late-night
+     * event response no longer leaves a conversation with zero messages. The long run proved this with three
+     * conversations at Yunlai teahouse, the Qinghe market and the bamboo grove behind the hill, all with zero messages,
+     * every one of them produced by the path that created the conversation first and judged the awake members afterwards.
      */
     @Test
     void awakePrecheckSkipsWithoutCreatingConversation() {
         stubTwoMembers();
-        // 同地点 3 名 NPC 全部入睡/深夜（清醒预检不放行）
-        when(roleplayService.isAwakeCharacter(any(com.holzyn.actor.shared.dto.CharacterProfileView.class), any()))
+        // All three NPCs at the location are asleep or it is late at night, so the awake pre-check does not pass.
+        when(roleplayService.isAwakeCharacter(any(com.holzyn.actor.shared.dto.character.CharacterProfileView.class), any()))
                 .thenReturn(false);
 
         Map<String, Object> r = service.runEpisode(1L, 1L, 1L, "城东市场", 130L, "event", "事件");
@@ -485,8 +610,9 @@ class AutonomousChatServiceTest {
     }
 
     /**
-     * 2026-09-25 长跑第 3 轮抓修（兜底口径）：预检通过、会话已建之后成员清醒不足 → 跳过并
-     * **回收**这个 0 消息会话（与 D 层同一删除口径；成员关系 + 会话行）。
+ * The fallback rule of the same fix: when the pre-check passes and the conversation is already created but
+     * too few members are awake, the round is skipped and the zero-message conversation is reclaimed, deleting both the
+     * member relationships and the conversation row, which is the same rule as layer D.
      */
     @Test
     void asleepSkipAfterCreationRecyclesEmptyConversation() {
@@ -504,8 +630,9 @@ class AutonomousChatServiceTest {
     }
 
     /**
-     * 2026-09-25 长跑第 3 轮抓修（数据丢失风险回归锁定）：清醒不足跳过 + 会话**已有历史消息**
-     * （跨剧集复用）时绝不删除——只有 0 消息的空会话才回收。
+ * The data-loss regression locked by the same fix: when the awake check skips the round but the conversation
+     * already holds historical messages, because internal NPC groups are reused across episodes, the conversation must
+     * never be deleted, and only an empty conversation with zero messages is reclaimed.
      */
     @Test
     void asleepSkipKeepsConversationWithHistory() {
@@ -530,7 +657,8 @@ class AutonomousChatServiceTest {
     }
 
     /**
-     * 剧集现实时长上限：超限即收尾（与轮级上限构成双重护栏，防长剧集独占线程阻塞世界）。
+     * The real-time duration cap for an episode: exceeding it wraps the scene up, which together with the per-round cap
+     * forms a double guardrail that keeps a long episode from occupying the thread and blocking the world.
      */
     @Test
     void runEpisodeFinishesOnWallClockCap() throws Exception {
@@ -549,7 +677,8 @@ class AutonomousChatServiceTest {
     }
 
     /**
-     * 世界停止（沙盘关闭/手动关闭/未激活）：在途剧集随之收束（群聊实时随世界运行）。
+     * When the world stops, whether the sandbox is closed, the world is stopped manually or it was never active, the
+     * episode in progress winds down, since group chat in real time follows the running world.
      */
     @Test
     void runEpisodeFinishesWhenWorldStopped() {
@@ -566,7 +695,8 @@ class AutonomousChatServiceTest {
     }
 
     /**
-     * 一轮无人想接话/零回复 → 剧集自然收束（不再无限续轮）。
+     * A round where nobody wants to take up the conversation, or which produces zero replies, closes the episode
+     * naturally instead of extending rounds without end.
      */
     @Test
     void runEpisodeFinishesWhenNoRepliesInRound() {
@@ -581,9 +711,11 @@ class AutonomousChatServiceTest {
     }
 
     /**
-     * 2026-09-25 说话意愿修复 D 层：空转剧集（全场 0 条发言）<b>不归档</b>——回收会话
-     * （成员关系 + 会话行），不发布收尾 roleplay 事件，避免 0 消息的 npc_group 会话堆在会话列表里
-     * （冒烟实证 conv 1/65/67/68/69 均为此类：占列表且无任何信息量）。
+ * Layer D of the speaking willingness fix: an idle episode with zero speech in the whole scene is not
+     * archived but reclaimed, deleting the member relationships and the conversation row, and no closing roleplay event is
+     * published. This keeps conversations of type npc_group with zero messages from piling up in the conversation list, as
+     * seen in smoke runs where conversations 1, 65, 67, 68 and 69 were all of that kind, occupying the list and carrying
+     * no information at all.
      */
     @Test
     void emptyEpisodeIsRecycledNotArchived() {
@@ -595,7 +727,7 @@ class AutonomousChatServiceTest {
         assertEquals("finished", r.get("status"));
         assertEquals("no-messages", r.get("skipReason"), "空转剧集以 no-messages 收尾");
         assertNull(r.get("eventId"), "空转剧集不发布收尾事件");
-        // 会话被回收（delete），且从未以 archived 状态保存
+        // The conversation is reclaimed through delete and was never saved with status archived.
         verify(conversationRepository, atLeastOnce()).delete(any(ActorConversation.class));
         ArgumentCaptor<ActorConversation> cap = ArgumentCaptor.forClass(ActorConversation.class);
         verify(conversationRepository, atLeastOnce()).save(cap.capture());
@@ -606,14 +738,16 @@ class AutonomousChatServiceTest {
     }
 
     /**
-     * 2026-09-25 说话意愿修复 D 层（自审抓出的数据丢失风险回归锁定）：同地点 NPC 内群会**跨剧集复用**——
-     * 本场 0 回复但会话已有历史消息时，**必须照常归档，绝不回收删除**（否则复用会话的历史对话被抹掉）。
+     * The data-loss regression that the same layer D fix locked after a self-review: an internal NPC group at one
+     * location is reused across episodes, so when the scene produces no reply but the conversation already holds
+     * historical messages it must be archived as usual and never reclaimed or deleted, which would wipe the history of
+     * the reused conversation.
      */
     @Test
     void reusedConversationWithHistoryIsNotRecycled() {
         stubTwoMembers();
         when(roleplayService.runAutonomousGroupRound(any(), any(), any(), any())).thenReturn(0);
-        // 会话已有历史消息（复用场景）：0 回复 ≠ 空会话
+        // The conversation already holds historical messages because it is reused, so zero replies do not make it empty.
         com.holzyn.actor.domain.dialogue.entity.ActorMessage history =
                 new com.holzyn.actor.domain.dialogue.entity.ActorMessage();
         history.setId(50L);
@@ -636,26 +770,27 @@ class AutonomousChatServiceTest {
     }
 
     /**
-     * 剧集预算独立命名空间：异步剧集自开窗口，不覆盖、不消耗引擎 tick 预算——
-     * 异步剧集与引擎并发推进时，引擎 AI 决策不被饿死（覆盖式 beginTick 的回归锁定）。
+     * The episode budget has its own namespace: an asynchronous episode opens its own window and neither overwrites nor
+     * consumes the engine tick budget, so when an episode and the engine advance concurrently the AI decisions of the
+     * engine are not starved, which locks the regression of an overwriting beginTick.
      */
     @Test
     void episodeBudgetIsolatedFromEngineTickWindow() {
         stubTwoMembers();
-        // 引擎 tick 窗口开启（预算 5）
+        // The engine tick window is opened with a budget of 5.
         budgetGuard.beginTick(1L, 5);
 
         service.runEpisode(1L, 1L, 1L, "城东市场", 130L, "probability", null);
 
-        // 引擎窗口未被覆盖/删除：剩余仍为 5
+        // The engine window was neither overwritten nor removed, so 5 units remain.
         assertEquals(5, budgetGuard.remaining(1L), "引擎 tick 预算不受剧集影响");
-        // 剧集窗口已关闭（finally endEpisode）
+        // The episode window is closed in the finally block through endEpisode.
         assertEquals(0, budgetGuard.remainingEpisode(1L), "剧集窗口应已关闭");
     }
 
     /**
-     * 事件回应轮（triggerEventResponse）：预算充足且同地点 ≥2 NPC → 推进一轮并归档；
-     * 总开关关闭 → 跳过（不发布事件）。
+     * The event response round through triggerEventResponse: with a sufficient budget and at least two NPCs at the same
+     * location it advances one round and archives, while with the master switch off it is skipped and publishes no event.
      */
     @Test
     void eventResponseTriggeredOrDisabled() {
@@ -669,7 +804,7 @@ class AutonomousChatServiceTest {
         assertTrue(cap.getAllValues().stream().anyMatch(s -> "roleplay".equals(s.getKind())),
                 "逐轮/收尾事件均为 kind=roleplay");
 
-        // 总开关关闭 → 跳过（不建会话、不发布）
+        // With the master switch off the round is skipped: no conversation is created and nothing is published.
         Mockito.clearInvocations(worldEventBus);
         ReflectionTestUtils.setField(service, "enabled", false);
         service.triggerEventResponse(1L, 1L, 1L, "城东市场", 100L, "x");
@@ -677,14 +812,16 @@ class AutonomousChatServiceTest {
     }
 
     /**
-     * 事件回应轮（独立异步路径，无预算窗口）不因「无窗口 remaining=0」被预检拦截：
-     * 手动注入事件（HTTP 线程外异步）没有引擎 tick 窗口，预检应放行，
-     * 由 runEpisode 自行开启 ASYNC_EPISODE_BUDGET 小窗口推进（冒烟抓修的真实缺陷）。
+     * The event response round follows an independent asynchronous path without a budget window, so it is not blocked by
+     * the pre-check reading a remaining budget of 0 because no window exists. A manually injected event runs
+     * asynchronously outside the HTTP thread and has no engine tick window, so the pre-check must pass and runEpisode
+     * opens its own small ASYNC_EPISODE_BUDGET window, which is the real defect found in the smoke run.
      */
     @Test
     void eventResponseWithoutBudgetWindowProceeds() {
         stubTwoMembers();
-        // 不 beginTick：模拟手动注入事件的独立异步路径（无引擎 tick 窗口）
+        // beginTick is not called, which simulates the independent asynchronous path of a manually injected event with no
+        // engine tick window.
 
         service.triggerEventResponse(1L, 1L, 1L, "城东市场", 100L, "异动");
 
@@ -693,12 +830,13 @@ class AutonomousChatServiceTest {
         assertTrue(cap.getAllValues().stream().anyMatch(s -> "roleplay".equals(s.getKind())),
                 "无窗口异步路径应正常推进并发布 roleplay 事件");
         verify(roleplayService, atLeastOnce()).runAutonomousGroupRound(any(), any(), any(), any());
-        // 自开窗口的预算最终被清空（endTick 移除）
+        // The budget of the self-opened window is finally cleared, since endTick removes it.
         assertEquals(-1, budgetGuard.budgetTotal(1L), "runEpisode 结束后应关闭自开窗口");
     }
 
     /**
-     * 会话复用：同地点已有 active 的 NPC 内群 → 不再新建（惰性复用），仅归档时保存一次。
+     * Conversation reuse: when an active internal NPC group already exists at the location no new one is created, only
+     * reused lazily, and it is saved once at archiving.
      */
     @Test
     void runEpisodeReusesExistingNpcGroupConversation() {
@@ -712,7 +850,7 @@ class AutonomousChatServiceTest {
         when(roleplayService.runAutonomousGroupRound(any(), any(), any(), any())).thenReturn(2);
         when(roleplayService.filterAwakeMembers(anyLong(), any(), any()))
                 .thenReturn(List.of(memberView(1L, "special", 1L), memberView(2L, "special", 2L)));
-        // 已存在 active NPC 内群（同地点 id=1）
+        // An active internal NPC group already exists at the same location, id=1.
         ActorConversation existing = new ActorConversation();
         existing.setId(9L);
         existing.setProjectId(1L);
@@ -724,13 +862,15 @@ class AutonomousChatServiceTest {
         existing.setLocation("城东市场");
         when(conversationRepository.findByProjectIdAndConversationTypeAndStatus(eq(1L), anyString(), anyString()))
                 .thenReturn(List.of(existing));
-        // 适配器按 ID 回读（归档走 findById+save）：把既有会话放进表里
+        // The adapter reads back by ID, since archiving goes through findById and save, so the existing conversation is
+        // put into the table.
         conversationStore.put(9L, existing);
 
         Map<String, Object> r = service.runEpisode(1L, 1L, 1L, "城东市场", 100L, "event", "事件");
 
         assertEquals(9L, r.get("conversationId"), "复用既有 NPC 内群");
-        // 创建不重复：无新建 save（归档 + 系统消息刷新各一次 save，均为同一既有会话）
+        // Creation is not repeated, so there is no save for a new conversation; archiving and the system message refresh
+        // each save once, both on the same existing conversation.
         ArgumentCaptor<ActorConversation> cap = ArgumentCaptor.forClass(ActorConversation.class);
         verify(conversationRepository, atLeastOnce()).save(cap.capture());
         assertEquals(9L, cap.getAllValues().get(0).getId(), "复用的既有会话（未新建 id=99）");
@@ -739,38 +879,43 @@ class AutonomousChatServiceTest {
     }
 
     /**
-     * B 层 2026-09-25 冒烟修复：事件回应轮前置检查（只读、不建会话、不扣额度）——
-     * 同地点合格 NPC ≥2 → true；仅 1 名 / 开关关闭 → false。
+ * The smoke fix of layer B: the pre-check of an event response round is read only and creates no
+     * conversation and spends no quota. It returns true with at least two eligible NPCs at the location and false with
+     * only one, or with the switch off.
      */
     @Test
     void canTriggerEventResponseChecksSwitchesAndHeadcount() {
-        // ① 同地点 2 名特殊角色 → 可开轮
+        // Two special characters at the location allow a round to open.
         when(characterRepository.findByProjectIdAndTypeAndDeletedOrderByIdAsc(1L, "special", 0))
                 .thenReturn(List.of(character(1, "罗小黑", 4), character(2, "鹿野", 3)));
         when(npcRepository.findByProjectIdAndTypeOrderByIdAsc(1L, "common")).thenReturn(List.of());
         assertTrue(service.canTriggerEventResponse(1L, 1L, "城东市场"), "同地点 2 名合格 NPC 可开轮");
 
-        // ② 仅 1 名同行 → 不可开轮（本轮本就不会开，订阅者据此不扣当日额度）
+        // Only one character is present, so no round can open; this round would not have opened anyway, and the
+        // subscriber therefore spends no daily quota.
         when(characterRepository.findByProjectIdAndTypeAndDeletedOrderByIdAsc(1L, "special", 0))
                 .thenReturn(List.of(character(1, "罗小黑", 4)));
         assertFalse(service.canTriggerEventResponse(1L, 1L, "城东市场"), "同地点仅 1 名不可开轮");
 
-        // ③ 事件回应轮开关关闭 → 不可开轮
+        // The event response switch is off, so no round can open.
         ReflectionTestUtils.setField(service, "eventResponseEnabled", false);
         assertFalse(service.canTriggerEventResponse(1L, 1L, "城东市场"), "开关关闭不可开轮");
 
-        // 只读语义：全程不得创建/保存任何会话
+        // Read-only semantics: no conversation may be created or saved at any point.
         verify(conversationRepository, never()).save(any(ActorConversation.class));
     }
 
     /**
-     * A 层 2026-09-25 冒烟调序：概率闲聊先判「同地点合格 NPC ≥2」再掷骰——
-     * 空地点（仅 1 人）不消耗随机数、不建会话（修复前先掷骰后跳过，日志刷「触发→跳过」噪音）。
-     * 断言口径：两个地点中仅有人地点被掷骰（nextDouble 调用次数=1）。
+ * The smoke-run reordering of layer A: probabilistic small talk first checks that at least two eligible
+     * NPCs are at the location and only then rolls the dice, so an empty location with a single person consumes no random
+     * number and creates no conversation. Before the fix the dice were rolled first and the skip came after, which filled
+     * the log with trigger followed by skip noise. The assertion is that only the populated location is rolled, so
+     * nextDouble is called once.
      */
     @Test
     void probabilityRollsOnlyForLocationsWithEnoughNpcs() {
-        // 地点 1=城东市场（仅 1 名 NPC，应先被跳过、不掷骰）；地点 2=城西茶棚（2 名同地点 NPC，应掷骰）
+        // Location 1 is the east market with a single NPC, which must be skipped without rolling, and location 2 is the
+        // west tea shed with two NPCs at the same place, which must roll.
         var empty = location(1L, "城东市场");
         var busy = location(2L, "城西茶棚");
         when(locationRepository.locationsOf(1L)).thenReturn(List.of(empty, busy));
@@ -787,52 +932,56 @@ class AutonomousChatServiceTest {
         when(memberRepository.save(any(ActorConversationMember.class))).thenAnswer(inv -> inv.getArgument(0));
         when(conversationRepository.findByProjectIdAndConversationTypeAndStatus(eq(1L), anyString(), anyString()))
                 .thenReturn(List.of());
-        // 掷骰计数源（probability=1.0 时 nextDouble 必被调用）
+        // The roll counter, since nextDouble is always called when probability is 1.0.
         java.util.concurrent.atomic.AtomicInteger rolls = new java.util.concurrent.atomic.AtomicInteger();
         java.util.Random counting = new java.util.Random() {
             @Override
             public double nextDouble() {
                 rolls.incrementAndGet();
-                return 0.0; // < probability(1.0) → 必触发
+                return 0.0; // Below a probability of 1.0, so the roll always triggers.
             }
         };
         ReflectionTestUtils.setField(service, "random", ThreadLocal.withInitial(() -> counting));
-        // 有人地点开轮后即因清醒成员不足 2 名收束（避免进入规则离场再消耗随机数）
+        // The populated location opens a round and then winds down because fewer than two members are awake, which avoids
+        // reaching the rule-based departure and consuming more random numbers.
         when(roleplayService.filterAwakeMembers(anyLong(), any(), any()))
                 .thenReturn(List.of(memberView(1L, "special", 1L)));
 
         service.maybeTriggerProbability(project(), 100L);
 
         assertEquals(1, rolls.get(), "只有同地点 ≥2 名 NPC 的地点才掷骰（空地点不掷、不刷日志）");
-        // 空地点不得建 NPC 内群（地点名快照=城东市场）
+        // The empty location must not create an internal NPC group, whose location name snapshot would be the east market.
         ArgumentCaptor<ActorConversation> cap = ArgumentCaptor.forClass(ActorConversation.class);
         verify(conversationRepository, atLeastOnce()).save(cap.capture());
         assertTrue(cap.getAllValues().stream().noneMatch(c -> "城东市场".equals(c.getLocation())),
                 "同地点仅 1 名的地点不得创建空 NPC 内群");
     }
 
-    // ==================== 2026-10 长跑修复：自然收尾 / 空占位清理 ====================
+    // ==================== 2026-10 long-run fixes: natural wrap-up and cleanup of empty placeholders ====================
 
     /**
-     * 结尾不自然修复：本场有实质对话 → 收尾时在聊天内写入「自然收尾叙述」
-     * （系统消息，以「（」开头，技术性收尾理由不外露）；收尾总括事件内容同样用自然叙述
-     * （时间线不再出现「AI 预算用尽，本场闲聊就此收束」之类的技术文案）。
+     * The fix for unnatural endings: when the scene holds substantive dialogue, the wrap-up writes a natural closing
+     * narrative inside the chat as a system message starting with an opening parenthesis, so no technical reason for the
+     * close is exposed. The content of the summary event uses natural narration as well, so the timeline no longer shows
+     * technical wording such as the AI budget running out and the chat closing there.
      */
     @Test
     void runEpisodeWritesNaturalClosingMessage() {
         stubTwoMembers();
-        // mock 轮每节拍返回 2 条回复 → 跑满 maxBeats=20 达「剧情上限」收尾（预算 mock 不消耗）
+        // The mocked round returns two replies per beat, so it runs the full maxBeats of 20 and wraps up at the story
+        // limit, while the mocked budget is never consumed.
         Map<String, Object> r = service.runEpisode(1L, 1L, 1L, "城东市场", 100L, "probability", null);
 
         assertEquals("finished", r.get("status"));
-        // 聊天内出现自然收尾叙述（系统消息，以「（」开头，不含技术性理由）
+        // A natural closing narrative appears in the chat as a system message starting with an opening parenthesis and
+        // carrying no technical reason.
         verify(messageRepository, atLeastOnce()).save(argThat(
                 (com.holzyn.actor.domain.dialogue.entity.ActorMessage m) ->
                         "system".equals(m.getRole()) && m.getContent() != null
                                 && m.getContent().startsWith("（")
                                 && !m.getContent().contains("AI 预算")
                                 && !m.getContent().contains("现实时长上限")));
-        // 收尾总括事件内容同样为世界内自然叙述
+        // The content of the summary event is in-world natural narration as well.
         ArgumentCaptor<EventSpec> specCap = ArgumentCaptor.forClass(EventSpec.class);
         verify(worldEventBus, atLeastOnce()).publish(anyLong(), eq(1L), specCap.capture());
         boolean hasFinishEvent = specCap.getAllValues().stream()
@@ -846,16 +995,19 @@ class AutonomousChatServiceTest {
     }
 
     /**
-     * 突然离开/突兀叙述修复：规则性离场（预算不足兜底）时——
-     * <b>未发言成员静默离场</b>（不写「【X】有事离开现场。」类系统消息，背景板自然消失）。
+     * The fix for abrupt departures and jarring narration: on a rule-based departure, which is the fallback when the
+     * budget is short, a member that never spoke leaves silently, without a system message saying that someone had
+     * business and left the scene, so the background figure simply disappears.
      */
     @Test
     void ruleBasedLeaveSilentForNeverSpokenMember() {
-        stubTwoMembers(); // 成员：special1(罗小黑) / special2(鹿野) / common10(摊贩甲)
-        // 控制重要度：罗小黑 imp2、鹿野 imp1 → 最低重要度 = 鹿野(special2)
+        stubTwoMembers(); // The members are special1 Luo Xiaohei, special2 Luye and common10, a stall vendor.
+        // Controlling the importance: Luo Xiaohei has importance 2 and Luye importance 1, so the lowest importance belongs
+        // to Luye, special2.
         when(characterRepository.findById(1L)).thenReturn(Optional.of(character(1, "罗小黑", 2)));
         when(characterRepository.findById(2L)).thenReturn(Optional.of(character(2, "鹿野", 1)));
-        // 消息史只有成员 1（罗小黑）发过言 → 被移除的鹿野（未发言）应静默离场
+        // The message history holds speech only from member 1, Luo Xiaohei, so the removed Luye, who never spoke, must
+        // leave silently.
         com.holzyn.actor.domain.dialogue.entity.ActorMessage spoke =
                 new com.holzyn.actor.domain.dialogue.entity.ActorMessage();
         spoke.setCharacterId(1L);
@@ -863,33 +1015,36 @@ class AutonomousChatServiceTest {
         spoke.setStatus("done");
         spoke.setContent("我说过话");
         when(messageRepository.findByConversationIdOrderByIdAsc(anyLong())).thenReturn(List.of(spoke));
-        com.holzyn.actor.shared.dto.ConversationView conv = convView(9L, 1L);
+        com.holzyn.actor.shared.dto.dialogue.ConversationView conv = convView(9L, 1L);
         java.util.Random rng = new java.util.Random() {
             @Override
             public double nextDouble() {
-                return 0.1; // 触发 50% 离场分支
+                return 0.1; // Triggers the branch where 50 percent of the members leave.
             }
         };
 
-        ReflectionTestUtils.invokeMethod(service, "ruleBasedLeave", conv, rng);
+        java.util.Set<String> departed = new java.util.HashSet<>();
+        ReflectionTestUtils.invokeMethod(service, "ruleBasedLeave", conv, rng, departed);
 
-        // 未发言成员静默离场：不新增任何系统消息
+        // The member that never spoke leaves silently, so no new system message is added.
         verify(messageRepository, never()).save(argThat(
                 (com.holzyn.actor.domain.dialogue.entity.ActorMessage m) -> "system".equals(m.getRole())));
-        // 但成员确实被移除
+        // The member really was removed, though.
         verify(memberRepository, atLeastOnce()).deleteById(anyLong());
+        // The departed member joins the per-episode departure set, so a later refill cannot pull it back.
+        assertTrue(departed.contains("npc:2"), "离场的鹿野应记入本场离场集合");
     }
 
     /**
-     * 突然离开/突兀叙述修复（对照）：<b>已发言</b>成员离场仍写自然措辞的系统消息
-     * （不再是千篇一律的「有事离开现场」）。
+     * The counterpart of the departure fix: a member that has spoken still gets a system message with natural wording
+     * when it leaves, instead of the uniform line saying it had business and left the scene.
      */
     @Test
     void ruleBasedLeaveWritesMessageForSpokenMember() {
         stubTwoMembers();
         when(characterRepository.findById(1L)).thenReturn(Optional.of(character(1, "罗小黑", 2)));
         when(characterRepository.findById(2L)).thenReturn(Optional.of(character(2, "鹿野", 1)));
-        // 消息史：鹿野(special2) 也发过言 → 离场应写系统叙述
+        // The message history holds speech from Luye, special2, as well, so the departure must write a system narrative.
         com.holzyn.actor.domain.dialogue.entity.ActorMessage spoke =
                 new com.holzyn.actor.domain.dialogue.entity.ActorMessage();
         spoke.setCharacterId(2L);
@@ -897,7 +1052,7 @@ class AutonomousChatServiceTest {
         spoke.setStatus("done");
         spoke.setContent("鹿野也说了两句");
         when(messageRepository.findByConversationIdOrderByIdAsc(anyLong())).thenReturn(List.of(spoke));
-        com.holzyn.actor.shared.dto.ConversationView conv = convView(9L, 1L);
+        com.holzyn.actor.shared.dto.dialogue.ConversationView conv = convView(9L, 1L);
         java.util.Random rng = new java.util.Random() {
             @Override
             public double nextDouble() {
@@ -905,21 +1060,24 @@ class AutonomousChatServiceTest {
             }
         };
 
-        ReflectionTestUtils.invokeMethod(service, "ruleBasedLeave", conv, rng);
+        java.util.Set<String> departed = new java.util.HashSet<>();
+        ReflectionTestUtils.invokeMethod(service, "ruleBasedLeave", conv, rng, departed);
 
-        // 已发言成员离场 → 有系统叙述（不再「有事离开现场」千篇一律）
+        // A member that has spoken leaves with a system narrative, instead of the uniform business-and-left line.
         verify(messageRepository, atLeastOnce()).save(argThat(
                 (com.holzyn.actor.domain.dialogue.entity.ActorMessage m) ->
                         "system".equals(m.getRole()) && m.getContent() != null
                                 && m.getContent().contains("【鹿野】")
                                 && !m.getContent().contains("有事离开现场")));
         verify(memberRepository, atLeastOnce()).deleteById(anyLong());
+        assertTrue(departed.contains("npc:2"), "离场的鹿野应记入本场离场集合");
     }
 
     /**
-     * 空转回收口径修复：会话只有 failed/streaming <b>空占位行</b>（content 为空）时
-     * 视为「空转」→ 回收会话并清理占位行（此前空占位行也算「有消息」，空会话堆在列表 +
-     * 前端显示「只有角色名没有内容」）。
+     * Fixing the rule for reclaiming idle conversations: when a conversation holds only failed or streaming placeholder
+     * rows with empty content it counts as idle, so the conversation is reclaimed and the placeholder rows are cleaned
+     * up. Previously such rows counted as messages, so empty conversations piled up in the list and the front end showed
+     * only a character name with no content.
      */
     @Test
     void emptyEpisodeWithOnlyBlankRowsIsRecycled() {
@@ -945,14 +1103,15 @@ class AutonomousChatServiceTest {
         assertEquals("finished", r.get("status"));
         assertEquals("no-messages", r.get("skipReason"), "仅含空占位行的会话应回收而非归档");
         verify(conversationRepository, atLeastOnce()).delete(any(ActorConversation.class));
-        // 空占位行随会话一并清理（契约 deleteConversation 按会话删消息）
+        // The empty placeholder rows are cleaned up together with the conversation; since the deleteConversation
+        // contract deletes messages by conversation.
         verify(messageRepository, atLeastOnce()).deleteByConversationId(anyLong());
         verify(worldEventBus, never()).publish(anyLong(), eq(1L), any(EventSpec.class));
     }
 
-    // ==================== 编排注入上下文（2026-10-07 根治） ====================
+    // ==================== Orchestration injection context (fixed at the root) ====================
 
-    /** 编排注入段 = 世界观简报 + 各成员角色核心卡（≤3 人）。 */
+    /** The orchestration injection holds the worldview brief plus the character core card of each member, at most three people. */
     @Test
     void buildOrchestrateInjectedContext_combinesWorldAndMemberCards() throws Exception {
         com.holzyn.actor.domain.agent.context.AiContextInjector injector =
@@ -962,22 +1121,22 @@ class AutonomousChatServiceTest {
         when(injector.characterCard(eq(1L), eq("npc:11"))).thenReturn("姓名：钱串子（集市商人）");
         when(injector.characterCard(eq(1L), eq("npc:12"))).thenReturn("姓名：沈砚秋（青禾村村长）");
 
-        com.holzyn.actor.shared.dto.ConversationView conv = convView(1L, 1L);
-        com.holzyn.actor.shared.dto.ConversationMemberView m1 = memberView(1L, "special", 11L);
-        com.holzyn.actor.shared.dto.ConversationMemberView m2 = memberView(2L, "special", 12L);
+        com.holzyn.actor.shared.dto.dialogue.ConversationView conv = convView(1L, 1L);
+        com.holzyn.actor.shared.dto.dialogue.ConversationMemberView m1 = memberView(1L, "special", 11L);
+        com.holzyn.actor.shared.dto.dialogue.ConversationMemberView m2 = memberView(2L, "special", 12L);
 
         String ctx = invokeBuildOrchestrateInjectedContext(conv, List.of(m1, m2));
-        assertTrue(ctx.contains("【世界观】"));
+        assertTrue(ctx.contains("[World setting]"));
         assertTrue(ctx.contains("青禾村四面环山"));
-        assertTrue(ctx.contains("【成员1】"));
+        assertTrue(ctx.contains("【Member 1】"));
         assertTrue(ctx.contains("钱串子"));
-        assertTrue(ctx.contains("【成员2】"));
+        assertTrue(ctx.contains("【Member 2】"));
         assertTrue(ctx.contains("沈砚秋"));
-        // 世界观在成员卡之前
-        assertTrue(ctx.indexOf("【世界观】") < ctx.indexOf("【成员1】"));
+        // The worldview comes before the member cards.
+        assertTrue(ctx.indexOf("[World setting]") < ctx.indexOf("【Member 1】"));
     }
 
-    /** 批 2 对话链（2026-10-08）：收尾编排注入段 2D 当前世界动态（退场/收尾判断有世界时刻依据）。 */
+    /** Batch 2 of the dialogue chain, the wrap-up orchestration injects segment 2D current world dynamics, so the departure and wrap-up decisions rest on the world instant. */
     @Test
     void buildOrchestrateInjectedContext_injectsWorldDynamics() throws Exception {
         com.holzyn.actor.domain.agent.context.AiContextInjector injector =
@@ -987,40 +1146,40 @@ class AutonomousChatServiceTest {
         when(injector.worldDynamicsLine(1L)).thenReturn("青禾村历 0420年05月15日 22时00分 · 夏季");
         when(injector.characterCard(eq(1L), eq("npc:11"))).thenReturn("姓名：钱串子（集市商人）");
 
-        com.holzyn.actor.shared.dto.ConversationView conv = convView(1L, 1L);
-        com.holzyn.actor.shared.dto.ConversationMemberView m1 = memberView(1L, "special", 11L);
+        com.holzyn.actor.shared.dto.dialogue.ConversationView conv = convView(1L, 1L);
+        com.holzyn.actor.shared.dto.dialogue.ConversationMemberView m1 = memberView(1L, "special", 11L);
 
         String ctx = invokeBuildOrchestrateInjectedContext(conv, List.of(m1));
-        assertTrue(ctx.contains("【当前世界动态】"));
+        assertTrue(ctx.contains("[World now]"));
         assertTrue(ctx.contains("青禾村历 0420年05月15日 22时00分"), "收尾编排应注入世界历时刻（退场/收尾依据）");
-        // 世界动态在成员卡之前、世界观之后
-        assertTrue(ctx.indexOf("【当前世界动态】") > ctx.indexOf("【世界观】"));
+        // World dynamics come before the member cards and after the worldview.
+        assertTrue(ctx.indexOf("[World now]") > ctx.indexOf("[World setting]"));
     }
 
-    /** 注入器未装配 → 空串（零阻断，保既有行为）。 */
+    /** Without the injector wired up the result is empty, which blocks nothing and keeps the existing behaviour. */
     @Test
     void buildOrchestrateInjectedContext_emptyWhenInjectorMissing() throws Exception {
-        ReflectionTestUtils.setField(service, "aiContextInjector", null);
-        com.holzyn.actor.shared.dto.ConversationView conv = convView(1L, 1L);
-        com.holzyn.actor.shared.dto.ConversationMemberView m1 = memberView(1L, "special", 11L);
+        ReflectionTestUtils.setField(service, "aiContextInjector", com.holzyn.actor.testsupport.PortStubs.stub(com.holzyn.actor.domain.agent.context.AiContextInjector.class));
+        com.holzyn.actor.shared.dto.dialogue.ConversationView conv = convView(1L, 1L);
+        com.holzyn.actor.shared.dto.dialogue.ConversationMemberView m1 = memberView(1L, "special", 11L);
         assertEquals("", invokeBuildOrchestrateInjectedContext(conv, List.of(m1)));
     }
 
-    /** 无成员/空项目 → 空串。 */
+    /** Without members, or with an empty project, the result is empty. */
     @Test
     void buildOrchestrateInjectedContext_emptyWhenNoMembers() throws Exception {
         com.holzyn.actor.domain.agent.context.AiContextInjector injector =
                 Mockito.mock(com.holzyn.actor.domain.agent.context.AiContextInjector.class);
         ReflectionTestUtils.setField(service, "aiContextInjector", injector);
-        com.holzyn.actor.shared.dto.ConversationView conv = convView(1L, 1L);
+        com.holzyn.actor.shared.dto.dialogue.ConversationView conv = convView(1L, 1L);
         assertEquals("", invokeBuildOrchestrateInjectedContext(conv, List.of()));
     }
 
-    private String invokeBuildOrchestrateInjectedContext(com.holzyn.actor.shared.dto.ConversationView conv,
-                                                         List<com.holzyn.actor.shared.dto.ConversationMemberView> members)
+    private String invokeBuildOrchestrateInjectedContext(com.holzyn.actor.shared.dto.dialogue.ConversationView conv,
+                                                         List<com.holzyn.actor.shared.dto.dialogue.ConversationMemberView> members)
             throws Exception {
         java.lang.reflect.Method m = AutonomousChatService.class.getDeclaredMethod(
-                "buildOrchestrateInjectedContext", com.holzyn.actor.shared.dto.ConversationView.class, List.class);
+                "buildOrchestrateInjectedContext", com.holzyn.actor.shared.dto.dialogue.ConversationView.class, List.class);
         m.setAccessible(true);
         return (String) m.invoke(service, conv, members);
     }

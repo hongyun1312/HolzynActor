@@ -19,7 +19,7 @@
 package com.holzyn.actor.domain.mapgen.plugin;
 
 import com.holzyn.actor.domain.sandbox.service.WorldSandboxStateService;
-import com.holzyn.actor.shared.port.SandboxStatePort;
+import com.holzyn.actor.shared.port.map.SandboxStatePort;
 
 /**
  * {@link SandboxStatePort} 的实现（P68）。

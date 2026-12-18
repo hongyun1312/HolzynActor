@@ -1,11 +1,12 @@
-【任务】
-为清单里的每个角色判定性别与年龄。
-【输入】
+[Task]
+Decide the gender and age of every character in the list.
+[Input]
 
-角色清单：{{people}}
-【要求】
-1. 性别只写「男」或「女」；依据称谓、身份词、姓名用字与档案事实，证据不足时按文化习惯合理推定，不留空。
-2. 年龄给 0–90 的整数；依据职业与身份推断（学徒十几岁、掌柜或大夫四十上下、老汉与族长六七十），档案写明年龄的按档案。
-3. 每个角色只出现一次，姓名与清单逐字一致。
-【输出】
-{"people":[{"name":"姓名","gender":"男","age":34}]}
+Characters: {{people}}
+[Requirements]
+1. gender is either "male" or "female"; decide from the appellation, the role word, the given-name characters and the facts on file, fall back on a reasonable cultural inference when the evidence is thin, and never leave it blank.
+2. age is an integer from 0 to 90, inferred from occupation and standing (an apprentice, a hired hand or a new arrival is in their late teens to twenties, a shopkeeper or a physician in their thirties to forties, an old man or a clan elder in their sixties or seventies); when the record states an age, use the record. Most people in a settlement are young adults, so do not default the whole list to forty.
+3. Each character appears once and the name is copied character for character from the list.
+4. Fill in what is missing only: never invent, rename or rewrite a kinship, a spouse or a family tie. Relations are designed elsewhere and this answer must not contradict them.
+[Output]
+{"people":[{"name":"...","gender":"male","age":34}]}

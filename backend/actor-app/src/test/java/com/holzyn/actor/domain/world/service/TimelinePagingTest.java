@@ -30,18 +30,18 @@ import com.holzyn.actor.domain.world.entity.ActorEvent;
 import com.holzyn.actor.domain.world.repository.ActorEventRepository;
 import com.holzyn.actor.domain.world.repository.ActorWorldClockRepository;
 import com.holzyn.actor.domain.world.repository.ActorWorldSettingRepository;
-import com.holzyn.actor.shared.port.DialoguePort;
-import com.holzyn.actor.shared.port.MemoryPort;
-import com.holzyn.actor.shared.port.ActionLogPort;
-import com.holzyn.actor.shared.port.ActionPlanPort;
+import com.holzyn.actor.shared.port.dialogue.DialoguePort;
+import com.holzyn.actor.shared.port.memory.MemoryPort;
+import com.holzyn.actor.shared.port.character.ActionLogPort;
+import com.holzyn.actor.shared.port.agent.ActionPlanPort;
 import com.holzyn.actor.shared.port.AiGateway;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
 import com.holzyn.actor.shared.port.IdentityPort;
-import com.holzyn.actor.shared.port.ProjectPort;
+import com.holzyn.actor.shared.port.project.ProjectPort;
 import com.holzyn.actor.shared.port.PromptCatalog;
 import com.holzyn.actor.shared.port.TraceContextPort;
 import com.holzyn.actor.shared.port.UsageMeter;
-import com.holzyn.actor.shared.port.WorldEventPublishPort;
+import com.holzyn.actor.shared.port.world.WorldEventPublishPort;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -61,11 +61,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.holzyn.actor.domain.world.service.TimelineService;
 
 /**
- * 时间线分页断言（首屏 100 条 / 滚到底续加载的契约）。
+ * Timeline paging assertions, covering the contract of a hundred items on first paint and continued loading at the
+ * bottom.
  *
- * <p>钉住三件容易写错的事：①默认与上限条数（25 条这种「一批太少」的取值不能被悄悄写回来）；
- * ②{@code total} 是过滤后总条数而不是本批条数（前端「已显示 X / 共 Y」靠它）；
- * ③{@code hasMore} 在最后一页必须为 false（否则前端会无限空转请求）。</p>
+ * Three easy mistakes are pinned down: the default and the cap on item count, so a value like 25 that loads too little
+ * per batch cannot quietly come back; total is the count after filtering rather than the size of this batch, which the
+ * frontend relies on for its shown X of Y label; and hasMore has to be false on the last page, otherwise the frontend
+ * keeps requesting empty pages forever.
  */
 class TimelinePagingTest {
 
@@ -100,7 +102,7 @@ class TimelinePagingTest {
                 new ObjectMapper());
     }
 
-    /** 造 5 条事件（id 越大越新，时间也越新） */
+    /** Builds five events where a larger id is newer and also later in time. */
     private void stubEvents(int count) {
         List<ActorEvent> events = new ArrayList<>();
         LocalDateTime base = LocalDateTime.of(2026, 1, 1, 8, 0);
@@ -115,7 +117,7 @@ class TimelinePagingTest {
             e.setCreatedAt(base.plusMinutes(i));
             events.add(e);
         }
-        // 仓库按 id 倒序返回（与 ActorEventRepository.findByProjectIdOrderByIdDesc 一致）
+        // The repository returns rows in descending id order, matching ActorEventRepository.findByProjectIdOrderByIdDesc
         List<ActorEvent> desc = new ArrayList<>(events);
         desc.sort((a, b) -> Long.compare(b.getId(), a.getId()));
         Mockito.when(eventRepository.findByProjectIdOrderByIdDesc(PROJECT_ID)).thenReturn(desc);
@@ -134,7 +136,7 @@ class TimelinePagingTest {
         List<?> nodes = (List<?>) page.get("nodes");
         assertNotNull(nodes);
         assertEquals(2, nodes.size());
-        // 新→旧：第一条必须是 id=5 的「事件5」
+        // Newest first, so the first item has to be event 5 with id 5
         assertEquals("事件5", ((Map<?, ?>) nodes.get(0)).get("title"));
     }
 

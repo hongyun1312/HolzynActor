@@ -41,11 +41,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
 /**
- * 契约守卫（R2）：把「shared 是纯的」从纪律变成构建事实。
+ * 契约守卫：把「shared 是纯的」从纪律变成构建事实。
  *
  * <p>为什么这段守卫必须住在 {@code actor-shared} 自己的测试里，而不是 legacy 的 ArchUnit 套件里：
  * 契约的消费者是 18 个构件，任何一个人 {@code mvn -pl actor-shared test} 都该得到同一个答案；
- * 放在 legacy 里，R7 删掉 legacy 的那一天守卫会跟着消失。</p>
+ * 放在 legacy 里， 删掉 legacy 的那一天守卫会跟着消失。</p>
  *
  * <p>为什么用字节码而不是读源码文本：源码文本能骗过正则（换行、别名、全限定名），
  * 字节码里的依赖是编译器写下的，没有第二种写法。</p>
@@ -105,12 +105,15 @@ class ContractGuardTest {
     }
 
     private static List<JavaClass> inPackage(JavaClasses classes, String suffix) {
+        String root = BASE + "." + suffix;
         List<JavaClass> out = new ArrayList<>();
         for (JavaClass javaClass : classes) {
             if (isPackageInfo(javaClass)) {
                 continue;
             }
-            if (javaClass.getPackageName().equals(BASE + "." + suffix)) {
+            // 子包也算：契约按能力域再分包之后，只按 equals 判会把整个守卫静默变成空集。
+            String packageName = javaClass.getPackageName();
+            if (packageName.equals(root) || packageName.startsWith(root + ".")) {
                 out.add(javaClass);
             }
         }
@@ -159,7 +162,7 @@ class ContractGuardTest {
             assertTrue(allowed, "kernel 只允许接口 / record / 异常：" + kernel.getName());
         }
 
-        // R4a（施工图 §5.5）：spi 是「插件自述」的形状层，只允许注解与 record。
+        // （施工图 §5.5）：spi 是「插件自述」的形状层，只允许注解与 record。
         // 为什么单独定形状：spi 里一旦出现普通类/枚举，就说明有人把实现塞进了契约层
         // （例如给描述符加个静态工厂缓存），而 shared 的零第三方依赖规则拦不住这种「自研工具类」。
         List<JavaClass> spiTypes = inPackage(classes, "spi");
@@ -178,14 +181,14 @@ class ContractGuardTest {
         for (JavaClass javaClass : inPackage(classes, "port")) {
             contracts.add(javaClass);
         }
-        // R4a（施工图 §5.5）：kernel 从「只扫接口」扩到「接口 + record」——DomainEventBus
+        // （施工图 §5.5）：kernel 从「只扫接口」扩到「接口 + record」——DomainEventBus
         // 之外还有 JournalEntry / JournalStats 这类数据契约，漏扫等于给它们开了不冻结的后门。
         for (JavaClass javaClass : inPackage(classes, "kernel")) {
             if (javaClass.isInterface() || javaClass.isRecord()) {
                 contracts.add(javaClass);
             }
         }
-        // R4a（施工图 §5.5）：spi 全量（注解 + record）也必须带 @FrozenApi，
+        // （施工图 §5.5）：spi 全量（注解 + record）也必须带 @FrozenApi，
         // 否则新的插件契约可以绕过冻结状态机直接进 shared。
         contracts.addAll(inPackage(classes, "spi"));
         assertFalse(contracts.isEmpty(), "没有找到任何契约接口");
@@ -260,8 +263,8 @@ class ContractGuardTest {
             }
         }
         assertTrue(problems.isEmpty(), "事件集合形状不合格：\n  " + String.join("\n  ", problems));
-        assertEquals(15, permitted.length,
-                "域事件数量应为 15（E01–E14，其中 E11 拆成 PluginLoaded + PluginFailed）："
+        assertEquals(13, permitted.length,
+                "域事件数量应为 13（E01–E12，其中 E11 拆成 PluginLoaded + PluginFailed）："
                         + Arrays.toString(permitted));
     }
 

@@ -21,12 +21,17 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * 学习组件骨架（C2：接口 + 空实现占位）单元测试（domain/agent/learning，同包）。
- * <p>职责：验证 C2 骨架五方法全部可调用且不抛异常（空实现 + trace 记录）；
- * 真实实现留阶段 D（D1 F6 动态关系 / D2 F7 反思）。
- * <b>P0-2 遗留根治①（2026-09-29）</b>：scheduleConsolidation 守卫修正——gameHour=null
- * （AgentRuntime 决策链占位调用）必须早退，不再触发全员反思尝试；周期调用（真实 gameHour）
- * 前后开/关反思独立预算窗口（根治②）。</p>
+ * Unit tests for the learning component skeleton, which is the C2 interface plus an empty implementation, in the same
+ * package domain/agent/learning.
+ *
+ * It verifies that all five methods of the C2 skeleton can be called without throwing, since the implementation is
+ * empty and only records a trace; the real implementation was left to stage D (D1 F6 dynamic relationships and D2 F7
+ * reflection).
+ *
+ * P0-2 leftover fix 1 of corrected the scheduleConsolidation guard: gameHour=null, which is the placeholder
+ * call from the AgentRuntime decision chain, must return early and no longer trigger a reflection attempt for every
+ * character, while a periodic call with a real gameHour opens and closes a separate reflection budget window around the
+ * work, which is fix 2.
  */
 class LearningServiceSkeletonTest {
 
@@ -37,13 +42,13 @@ class LearningServiceSkeletonTest {
         service = new LearningServiceSkeleton();
     }
 
-    /** C2 骨架：反思/关系/偏好/生态/周期巩固均可调用（空实现不抛异常，D 阶段填充）。 */
+    /** C2 skeleton: reflection, relationships, preference, ecology and periodic consolidation are all callable; the empty implementation throws nothing and stage D fills it in. */
     @Test
     void skeletonMethodsAreCallableWithoutException() {
         List<AiCallTrace> traces = new ArrayList<>();
         AiCallContext.setSink(traces::add);
-        // R7：骨架的 recordStep 走 AgentCallContext → TraceContextPort；未绑定即空操作，
-        // 绑定真实适配器后 sink 捕获链路才生效
+        // the recordStep of the skeleton goes through AgentCallContext and TraceContextPort, and an unbound port is
+        // a no-op; the sink capture only works once the real adapter is bound.
         com.holzyn.actor.domain.agent.context.AgentCallContext.bind(
                 com.holzyn.actor.testsupport.ViewFixtures.traceContext());
         try {
@@ -52,7 +57,8 @@ class LearningServiceSkeletonTest {
             assertDoesNotThrow(() -> service.updatePreference("special:1", "move", 1));
             assertDoesNotThrow(() -> service.snapshotEcosystem(100L, 100L));
             assertDoesNotThrow(() -> service.scheduleConsolidation(100L, 100L));
-            // 骨架各方法经 AgentCallContext.recordStep 记 trace（决策链路可见性，F19）
+            // Every skeleton method records a trace through AgentCallContext.recordStep, which gives decision-chain
+            // visibility (F19).
             assertEquals(5, traces.size(), "五个骨架调用各记一条 learning trace");
         } finally {
             AiCallContext.setSink(null);
@@ -61,9 +67,11 @@ class LearningServiceSkeletonTest {
     }
 
     /**
-     * P0-2 遗留根治①（2026-09-29）：决策链占位调用（gameHour=null）必须早退——
-     * 不查角色仓库、不开预算窗口、不触发任何反思。这是「每轮决策链都触发全员反思尝试
-     * → 反思预算被 tick 饿死」的直接回归守护（旧守卫查 projectId==null 挡不住占位调用）。
+ * P0-2 leftover fix 1 of the placeholder call from the decision chain, gameHour=null, must return
+     * early, with no character repository lookup, no budget window and no reflection triggered. This guards directly
+     * against the defect where every round of the decision chain triggered a reflection attempt for every character and
+     * the reflection budget was starved by the tick; the older guard, which only checked projectId==null, could not stop
+     * the placeholder call.
      */
     @Test
     void scheduleConsolidationSkipsWhenGameHourNull() {
@@ -82,8 +90,9 @@ class LearningServiceSkeletonTest {
     }
 
     /**
-     * P0-2 遗留根治①②（2026-09-29）：周期调用（真实 gameHour）前后必须开/关
-     * 反思独立预算窗口（浮动预算由 ReflectionService 计算），循环内逐特殊 NPC 反思。
+ * P0-2 leftover fixes 1 and 2 of a periodic call with a real gameHour must open and close a separate
+     * reflection budget window around the work, with the floating budget computed by ReflectionService, and reflect on
+     * each special NPC inside the loop.
      */
     @Test
     void scheduleConsolidationWithGameHourOpensAndClosesCycleBudget() {
@@ -91,9 +100,9 @@ class LearningServiceSkeletonTest {
         ReflectionService reflection = Mockito.mock(ReflectionService.class);
         com.holzyn.actor.shared.port.CharacterQueryPort characterQueryPort =
                 Mockito.mock(com.holzyn.actor.shared.port.CharacterQueryPort.class);
-        com.holzyn.actor.shared.dto.CharacterProfileView special =
+        com.holzyn.actor.shared.dto.character.CharacterProfileView special =
                 com.holzyn.actor.testsupport.ViewFixtures.npc(1L, "特殊角色");
-        com.holzyn.actor.shared.dto.CharacterProfileView common =
+        com.holzyn.actor.shared.dto.character.CharacterProfileView common =
                 com.holzyn.actor.testsupport.ViewFixtures.commonNpc(2L, "普通居民");
         when(characterQueryPort.profilesOfProject(100L)).thenReturn(List.of(special, common));
         when(reflection.reflect(100L, "npc:1", 50L)).thenReturn(true);
@@ -105,7 +114,7 @@ class LearningServiceSkeletonTest {
         verify(reflection).openCycleBudget(100L);
         verify(reflection).closeCycleBudget(100L);
         verify(reflection).reflect(100L, "npc:1", 50L);
-        verify(reflection, never()).reflect(100L, "npc:2", 50L); // 普通型跳过
+        verify(reflection, never()).reflect(100L, "npc:2", 50L); // Ordinary characters are skipped.
     }
 }
 

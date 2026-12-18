@@ -21,34 +21,35 @@ package com.holzyn.actor.domain.growth.plugin;
 import com.holzyn.actor.domain.growth.lineage.ActorGrowthLineage;
 import com.holzyn.actor.domain.growth.lineage.ActorGrowthLineageRepository;
 import com.holzyn.actor.domain.growth.lineage.FamilyGenesisService;
-import com.holzyn.actor.shared.dto.FamilyGenesisView;
-import com.holzyn.actor.shared.dto.LineageEdgeView;
-import com.holzyn.actor.shared.port.GrowthLineagePort;
+import com.holzyn.actor.shared.dto.growth.FamilyGenesisView;
+import com.holzyn.actor.shared.dto.growth.LineageEdgeView;
+import com.holzyn.actor.shared.port.growth.GrowthLineagePort;
 import org.springframework.beans.factory.ObjectProvider;
 
 import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 谱系边读面的过渡实现（R7 随 growth 构件收口）。
+ * Read side of the lineage edges, transitional shape (closes it with the growth artifact).
  *
- * <p><b>为什么异常吞成空列表</b>：调用方（关系拓扑的家族维）已经把「谱系读失败」定义为
- * 「家族维降级为空」——一张人物关系图不该因为谱系表查询失败整页 500。这与 legacy 里
- * {@code try { ... } catch { return Map.of(); }} 同口径。</p>
+ * A failed read degrades to an empty list. The consumer (the family dimension of the relation topology) has
+ * already defined "lineage unreadable" as "that dimension is empty": one character graph must not answer 500
+ * because a lineage query failed. This matches the legacy behaviour of returning an empty map from a catch
+ * block.
  */
 public class GrowthLineagePortAdapter implements GrowthLineagePort {
 
     private final ObjectProvider<ActorGrowthLineageRepository> repositoryProvider;
 
-    /** 家族建档服务（可空：裁剪装配下建档退化为空结果） */
+    /** Archive service, may be absent: a trimmed assembly degrades the pass to an empty result. */
     private final ObjectProvider<FamilyGenesisService> familyGenesisProvider;
 
     /**
-     * 构造器。
+     * Constructor.
      *
-     * @param repositoryProvider 谱系仓储（可能不存在）
+     * @param repositoryProvider lineage repository, may be absent
      *
-     * @param familyGenesisProvider 家族建档服务（可能不存在）
+     * @param familyGenesisProvider archive service, may be absent
      */
     public GrowthLineagePortAdapter(ObjectProvider<ActorGrowthLineageRepository> repositoryProvider,
                                     ObjectProvider<FamilyGenesisService> familyGenesisProvider) {
@@ -82,20 +83,20 @@ public class GrowthLineagePortAdapter implements GrowthLineagePort {
     }
 
     @Override
-    public FamilyGenesisView ensureFamily(Long userId, long projectId, Long gameSecond) {
+    public FamilyGenesisView ensureFamilyArchive(Long userId, long projectId, Long gameSecond) {
         FamilyGenesisService service = familyGenesisProvider.getIfAvailable();
         if (service == null) {
             return FamilyGenesisView.EMPTY;
         }
         try {
-            FamilyGenesisService.Result r = service.ensure(userId, projectId, gameSecond);
+            FamilyGenesisService.Result r = service.ensureProfileAndGenome(userId, projectId, gameSecond);
             if (r == null) {
                 return FamilyGenesisView.EMPTY;
             }
             return new FamilyGenesisView(r.profilesFixed(), r.families(), r.marriages(),
                     r.parentEdges(), r.genomes());
         } catch (Exception e) {
-            // 初始化流程把「建档失败」定义为「该步骤降级继续」，不是整轮失败
+            // The initialisation flow defines a failed archive as "this step degrades", not as a failed world
             return FamilyGenesisView.EMPTY;
         }
     }

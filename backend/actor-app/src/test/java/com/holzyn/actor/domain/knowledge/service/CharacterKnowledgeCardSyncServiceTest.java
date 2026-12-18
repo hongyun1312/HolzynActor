@@ -24,10 +24,12 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
- * CharacterKnowledgeCardSyncService 单元测试（知识检索质量深化，2026-09-29_04）。
- * <p>职责：验证人物知识卡——①卡片组装（actor_profile 列 + persona_json 各维 + 角色级知识文档
- * 全字段映射 / 空字段跳过 / 全空返回空串）；②同步（新建+向量化 / 幂等零向量化 / 内容变化更新 /
- * 角色不存在零操作 / 空卡不建）。</p>
+ * Unit tests of CharacterKnowledgeCardSyncService, part of the deepening of knowledge retrieval quality.
+ *
+ * They verify the character knowledge card on two fronts. Assembly maps the actor_profile columns, every persona_json
+ * dimension and every field of the character-level knowledge documents, skips empty fields and returns an empty string when
+ * everything is empty. Synchronisation creates and vectorises a new card, skips idempotently with no vectorisation,
+ * updates a changed card, does nothing for a missing character and refuses to create an empty card.
  */
 class CharacterKnowledgeCardSyncServiceTest {
 
@@ -39,8 +41,8 @@ class CharacterKnowledgeCardSyncServiceTest {
             com.holzyn.actor.testsupport.ViewFixtures.queryPort(characterRepository, null),
             docRepository, vectorizerService);
 
-    /** 角色实体 → 契约视图（卡片组装收 {@code CharacterProfileView}）。 */
-    private static com.holzyn.actor.shared.dto.CharacterProfileView viewOf(ActorCharacter c) {
+    /** Projects the character entity into the contract view, since card assembly takes a CharacterProfileView. */
+    private static com.holzyn.actor.shared.dto.character.CharacterProfileView viewOf(ActorCharacter c) {
         return com.holzyn.actor.testsupport.ViewFixtures.profile()
                 .id(c.getId()).projectId(c.getProjectId()).name(c.getName()).title(c.getTitle())
                 .gender(c.getGender()).race(c.getRace()).subRace(c.getSubRace()).age(c.getAge())
@@ -50,12 +52,12 @@ class CharacterKnowledgeCardSyncServiceTest {
                 .build();
     }
 
-    /** 新建文档 id 分配计数器（saveAndFlush mock 回填主键） */
+    /** Counter that hands out IDs to newly created documents, with saveAndFlush stubbed to fill the primary key. */
     private int counter = 500;
 
     private ActorCharacter ch;
 
-    /** 完整 persona_json（身份/经历/性格/技能/目标各维） */
+    /** A complete persona_json, covering the identity, experience, personality, skill and goal dimensions. */
     private static final String PERSONA_JSON = """
             {
               "dims": {
@@ -106,15 +108,15 @@ class CharacterKnowledgeCardSyncServiceTest {
         return d;
     }
 
-    // ==================== 纯逻辑：卡片组装 ====================
+    // ==================== Pure logic: card assembly ====================
 
-    /** 全字段组装：actor_profile 结构列 + persona_json 各维 + 角色级知识文档全部映射。 */
+    /** Full-field assembly: the actor_profile structural columns, every persona_json dimension and every field of the character-level knowledge documents are all mapped. */
     @Test
     void buildCardAssemblesAllSections() {
         List<ActorKnowledgeDoc> docs = List.of(
                 doc(1L, 7L, "知识领域", "草药、农事"),
                 doc(2L, 7L, "知识盲区", "机关术"),
-                doc(3L, 8L, "知识领域", "他人领域")); // 其他角色文档不串扰
+                doc(3L, 8L, "知识领域", "他人领域")); // documents of other characters do not interfere
         String card = CharacterKnowledgeCardSyncService.buildCard(viewOf(ch), docs);
 
         assertTrue(card.contains("【身份】沈氏族长沈砚秋（男·人族·沈氏宗族·族长）"), card);
@@ -131,7 +133,7 @@ class CharacterKnowledgeCardSyncServiceTest {
         assertFalse(card.contains("他人领域"), "其他角色的知识文档不得进入本卡");
     }
 
-    /** persona_json 为空 → 回退 actor_profile 基础字段（身份/年龄/背景=detail/常去地点），persona 段缺失。 */
+    /** With an empty persona_json the card falls back to the basic actor_profile fields, namely identity, age, the background taken from detail and the frequented locations, so the persona section is absent. */
     @Test
     void buildCardFallsBackToProfileWhenNoPersona() {
         ch.setPersonaJson(null);
@@ -146,7 +148,7 @@ class CharacterKnowledgeCardSyncServiceTest {
         assertFalse(card.contains("【技能】"), "无 persona 技能维 → 段缺失");
     }
 
-    /** 角色全空 → 空串（不建空卡）。 */
+    /** A character with nothing to card yields an empty string, so no empty card is created. */
     @Test
     void buildCardAllBlankReturnsEmpty() {
         ActorCharacter empty = new ActorCharacter();
@@ -155,7 +157,7 @@ class CharacterKnowledgeCardSyncServiceTest {
         assertEquals("", CharacterKnowledgeCardSyncService.buildCard(viewOf(empty), List.of()));
     }
 
-    /** persona_json 非法 JSON → 零阻断：仅基础字段段。 */
+    /** Illegal JSON in persona_json blocks nothing, so only the basic-field section remains. */
     @Test
     void buildCardToleratesInvalidPersonaJson() {
         ch.setPersonaJson("{broken json");
@@ -164,9 +166,9 @@ class CharacterKnowledgeCardSyncServiceTest {
         assertFalse(card.contains("【性格】"), "非法 persona 段缺失且不抛异常");
     }
 
-    // ==================== 同步（新建/幂等/更新） ====================
+    // ==================== Synchronisation: create, skip, update ====================
 
-    /** 无既有卡 → 新建 + 向量化（角色级 characterId 传入向量库元数据）。 */
+    /** With no existing card, a new one is created and vectorised, passing the character-level characterId into the vector store metadata. */
     @Test
     void syncCreatesCardAndVectorizes() {
         when(docRepository.findByProjectIdOrderByIdAsc(1L)).thenReturn(List.of());
@@ -179,7 +181,7 @@ class CharacterKnowledgeCardSyncServiceTest {
                 eq(CharacterKnowledgeCardSyncService.TITLE_CARD), eq(7L), anyString());
     }
 
-    /** 内容未变 → 幂等跳过（零向量化、零保存）。 */
+    /** Unchanged content is skipped idempotently, so nothing is vectorised and nothing is saved. */
     @Test
     void syncIdempotentSkipsUnchangedContent() {
         String expected = CharacterKnowledgeCardSyncService.buildCard(viewOf(ch), List.of());
@@ -192,7 +194,7 @@ class CharacterKnowledgeCardSyncServiceTest {
         verifyNoInteractions(vectorizerService);
     }
 
-    /** 内容变化 → 更新正文 + 重新向量化。 */
+    /** Changed content updates the body and vectorises again. */
     @Test
     void syncUpdatesChangedCard() {
         when(docRepository.findByProjectIdOrderByIdAsc(1L))
@@ -206,7 +208,7 @@ class CharacterKnowledgeCardSyncServiceTest {
                 eq(CharacterKnowledgeCardSyncService.TITLE_CARD), eq(7L), anyString());
     }
 
-    /** 角色不存在 / 项目不匹配 / 已删除 → 零操作。 */
+    /** A missing character, a project mismatch or a deleted character all lead to no operation. */
     @Test
     void syncSkipsMissingOrForeignCharacter() {
         when(characterRepository.findById(7L)).thenReturn(Optional.empty());
@@ -224,7 +226,7 @@ class CharacterKnowledgeCardSyncServiceTest {
         verifyNoInteractions(vectorizerService);
     }
 
-    /** 空卡（角色无任何可卡内容）→ 不建空文档。 */
+    /** An empty card, from a character with nothing to card, creates no empty document. */
     @Test
     void syncBlankCardSkips() {
         ActorCharacter empty = new ActorCharacter();
@@ -239,7 +241,7 @@ class CharacterKnowledgeCardSyncServiceTest {
         verifyNoInteractions(vectorizerService);
     }
 
-    /** syncAllCards：全角色同步，单角色失败不阻断其余。 */
+    /** syncAllCards synchronises every character, and a failure on one of them does not block the rest. */
     @Test
     void syncAllCardsIteratesAllCharacters() {
         when(docRepository.findByProjectIdOrderByIdAsc(1L)).thenReturn(List.of());

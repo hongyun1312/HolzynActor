@@ -19,15 +19,17 @@
 package com.holzyn.actor.domain.worldgen.service;
 
 import com.holzyn.actor.shared.error.BizException;
-import com.holzyn.actor.shared.dto.CharacterRefView;
-import com.holzyn.actor.shared.dto.CharacterSeedCommand;
-import com.holzyn.actor.shared.dto.WorldSettingView;
+import com.holzyn.actor.shared.dto.character.CharacterRefView;
+import com.holzyn.actor.shared.dto.character.CharacterSeedCommand;
+import com.holzyn.actor.shared.dto.world.WorldSettingView;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
-import com.holzyn.actor.shared.port.CharacterSeedPort;
-import com.holzyn.actor.shared.port.WorldSeedPort;
+import com.holzyn.actor.shared.port.character.CharacterSeedPort;
+import com.holzyn.actor.shared.port.worldgen.WorldSeedPort;
+import com.holzyn.actor.shared.util.WorldSettingDigest;
 import com.holzyn.actor.domain.worldgen.entity.ActorWorldgenNodeAttempt;
 import com.holzyn.actor.domain.worldgen.entity.ActorWorldgenTask;
 import com.holzyn.actor.domain.worldgen.entity.ActorWorldgenWorkflow;
+import com.holzyn.actor.domain.worldgen.model.CharacterArchiveText;
 import com.holzyn.actor.domain.worldgen.model.WorkflowDefinition;
 import com.holzyn.actor.domain.worldgen.model.WorldGenStatus;
 import com.holzyn.actor.domain.worldgen.repository.ActorWorldgenNodeAttemptRepository;
@@ -109,48 +111,28 @@ public class WorldGenCharacterService {
         if (ws != null) {
             inputs.put("worldSetting", worldSettingText(ws));
             if (ws.genre() != null && !ws.genre().isBlank()) {
-                inputs.put("genre", ws.genre());
+                inputs.put("genre", com.holzyn.actor.shared.view.WorldCategory.labelOf(
+                        ws.genre(), ws.language()));
             }
         }
         inputs.putIfAbsent("genre", "");
-        inputs.putIfAbsent("language", "中文");
+        // 语言由世界设定派生（同一权威）：设定还没落库时按默认语言，与存量世界行为一致
+        inputs.putIfAbsent("language", ws == null
+                ? com.holzyn.actor.shared.view.ContentLanguage.DEFAULT.promptLabel()
+                : ws.language().promptLabel());
         return inputs;
     }
 
     /**
-     * 世界设定 → 角色生成锚定文本（9 分节摘要，防整段超长截断提示词）。
+     * World setting text handed to the character and story-plan workflows.
      *
-     * @param ws 世界设定实体（最新版本）
-     *
-     * @return 摘要文本（各分节非空才拼接）
+     * Delegates to the shared digest so the character anchor cannot say something the map and the
+     * dialogue path do not: same order, same headers, and the declared era profile always present.
+     * Returns an empty string when the project has no world setting, never null.
      */
     public static String worldSettingText(WorldSettingView ws) {
-        if (ws == null) {
-            return "";
-        }
-        StringBuilder sb = new StringBuilder();
-        appendSection(sb, "世界名称", ws.name(), 100);
-        appendSection(sb, "题材类型", ws.genre(), 50);
-        appendSection(sb, "时代背景", ws.era(), 500);
-        appendSection(sb, "地理设定", ws.geography(), 2000);
-        appendSection(sb, "势力阵营", ws.factions(), 2000);
-        appendSection(sb, "规则体系", ws.magicSystem(), 2000);
-        appendSection(sb, "文化风俗", ws.culture(), 2000);
-        appendSection(sb, "历史背景", ws.history(), 2000);
-        appendSection(sb, "自由文本", ws.freeText(), 2000);
-        return sb.toString().trim();
-    }
-
-    /** 分节（非空 + 截断）。 */
-    private static void appendSection(StringBuilder sb, String label, String text, int max) {
-        if (text == null || text.isBlank()) {
-            return;
-        }
-        String t = text.trim();
-        if (t.length() > max) {
-            t = t.substring(0, max);
-        }
-        sb.append("【").append(label).append("】\n").append(t).append("\n\n");
+        String body = WorldSettingDigest.render(ws, WorldSettingDigest.Budget.NARRATIVE);
+        return body.isEmpty() ? "" : "[World setting]\n" + body;
     }
 
     // ==================== 脚本节点：阵容检查点 ====================
@@ -219,6 +201,9 @@ public class WorldGenCharacterService {
         for (CharacterRefView c : characterQueryPort.refsOfProject(task.getProjectId())) {
             existing.put(normName(c.name()), c);
         }
+        // Archive labels follow the language frozen into the task inputs, the same value the
+        // generation prompts used.
+        com.holzyn.actor.shared.view.ContentLanguage language = languageOf(task);
 
         int created = 0;
         int skipped = 0;
@@ -241,7 +226,10 @@ public class WorldGenCharacterService {
                     task.getProjectId(),
                     truncate(name, 50),
                     truncate(rosterText(rosterInfo, "role"), 50),
-                    truncate(rosterText(rosterInfo, "gender"), 20),
+                    // The prompt asks for male/female; the column stores 男/女 because marriage,
+                    // pregnancy and the family graph compare against those literals.
+                    truncate(com.holzyn.actor.shared.util.GenderTexts.normalize(
+                            rosterText(rosterInfo, "gender")), 20),
                     truncate(rosterText(rosterInfo, "race"), 50),
                     null,
                     truncate(rosterText(rosterInfo, "affiliation"), 100),
@@ -250,7 +238,7 @@ public class WorldGenCharacterService {
                     resolveImportance(importance),
                     "主角".equals(importance),
                     1,
-                    renderDepthDetail(name, rosterInfo, depth)));
+                    renderDepthDetail(name, rosterInfo, depth, language)));
             characters.add(Map.of("name", name, "created", true, "characterId", characterId));
             created++;
             log.info("[worldgen-character] 角色落库：task={}, name={}, id={}", taskId, name, characterId);
@@ -266,72 +254,90 @@ public class WorldGenCharacterService {
     // ==================== 内部工具 ====================
 
     /**
-     * depth 深度对象 → 建档锚定文本（detail）：结构信息 + 4 维深度逐段渲染。
+     * Latest successful output of one node, addressed by its output variable.
      *
-     * @param name 角色名
-     *
-     * @param rosterInfo roster 信息节点（可 null）
-     *
-     * @param depth depth 对象（{"character_depth": {...}} 或裸深度对象）
-     *
-     * @return 锚定文本
+     * Shared with the relation web persist step: both read what an earlier node of the same task
+     * produced, and a second lookup would be a second opinion about which attempt counts as "the"
+     * output.
      */
-    static String renderDepthDetail(String name, JsonNode rosterInfo, JsonNode depth) {
+    public String latestOutput(ActorWorldgenTask task, String outputVariable) {
+        return latestSuccessOutputOf(task, outputVariable);
+    }
+
+    /**
+     * Turns one character's four depth dimensions into the archive text stored as {@code detail}.
+     *
+     * <p>Labels follow the world's content language: the values are model output in that language, so
+     * Chinese labels around English values would leave a half-translated archive in the profile page
+     * and in every prompt that injects it.</p>
+     *
+     * @param name character name
+     *
+     * @param rosterInfo roster node of this character, may be null
+     *
+     * @param depth depth product, either the bare depth object or one wrapped in {@code character_depth}
+     *
+     * @param language world content language
+     *
+     * @return archive text, trimmed
+     */
+    static String renderDepthDetail(String name, JsonNode rosterInfo, JsonNode depth,
+                                    com.holzyn.actor.shared.view.ContentLanguage language) {
         JsonNode d = depth.path(WorldGenSchemaValidator.DEPTH_KEY);
         if (!d.isObject()) {
             d = depth;
         }
+        com.holzyn.actor.shared.view.ContentLanguage lang =
+                com.holzyn.actor.shared.i18n.LocalizedText.resolve(language);
         StringBuilder sb = new StringBuilder();
-        sb.append("【角色档案锚定】").append(name);
-        String role = rosterText(rosterInfo, "role");
-        if (!role.isBlank()) {
-            sb.append("（").append(role).append("）");
-        }
+        sb.append(CharacterArchiveText.heading(lang, name, rosterText(rosterInfo, "role")));
         sb.append("\n\n");
         JsonNode skeleton = d.path("skeleton");
         if (skeleton.isObject()) {
-            appendField(sb, "身份", skeleton.path("title"));
-            appendField(sb, "性别", skeleton.path("gender"));
-            appendField(sb, "种族", skeleton.path("race"));
-            appendField(sb, "年龄", skeleton.path("age"));
-            appendField(sb, "出身", skeleton.path("origin"));
-            appendField(sb, "背景", skeleton.path("background"));
-            appendField(sb, "外貌", skeleton.path("appearance"));
+            appendField(sb, lang, "identity", skeleton.path("title"));
+            appendField(sb, lang, "gender", skeleton.path("gender"));
+            appendField(sb, lang, "race", skeleton.path("race"));
+            appendField(sb, lang, "age", skeleton.path("age"));
+            appendField(sb, lang, "origin", skeleton.path("origin"));
+            appendField(sb, lang, "background", skeleton.path("background"));
+            appendField(sb, lang, "appearance", skeleton.path("appearance"));
         }
         JsonNode beliefs = d.path("beliefs");
         if (beliefs.isObject()) {
-            appendArrayField(sb, "核心价值", beliefs.path("core_values"));
-            appendArrayField(sb, "欲望", beliefs.path("desires"));
-            appendArrayField(sb, "恐惧", beliefs.path("fears"));
-            appendArrayField(sb, "处世信条", beliefs.path("beliefs"));
+            appendArrayField(sb, lang, "core_values", beliefs.path("core_values"));
+            appendArrayField(sb, lang, "desires", beliefs.path("desires"));
+            appendArrayField(sb, lang, "fears", beliefs.path("fears"));
+            appendArrayField(sb, lang, "creed", beliefs.path("beliefs"));
         }
         JsonNode deep = d.path("deep");
         if (deep.isObject()) {
-            appendField(sb, "秘密", deep.path("secret"));
-            appendField(sb, "创伤", deep.path("trauma"));
-            appendField(sb, "道德边界", deep.path("moral_boundary"));
-            appendField(sb, "成长弧线", deep.path("growth_arc"));
+            appendField(sb, lang, "secret", deep.path("secret"));
+            appendField(sb, lang, "trauma", deep.path("trauma"));
+            appendField(sb, lang, "moral_boundary", deep.path("moral_boundary"));
+            appendField(sb, lang, "growth_arc", deep.path("growth_arc"));
         }
         JsonNode voice = d.path("voice");
         if (voice.isObject()) {
-            appendField(sb, "说话风格", voice.path("speech_style"));
-            appendArrayField(sb, "口头禅", voice.path("catchphrases"));
-            appendField(sb, "语气基调", voice.path("tone"));
-            appendField(sb, "用词习惯", voice.path("language_habits"));
+            appendField(sb, lang, "speech_style", voice.path("speech_style"));
+            appendArrayField(sb, lang, "catchphrases", voice.path("catchphrases"));
+            appendField(sb, lang, "tone", voice.path("tone"));
+            appendField(sb, lang, "language_habits", voice.path("language_habits"));
         }
         return sb.toString().trim();
     }
 
-    /** 单值字段（「标签：值」行）。 */
-    private static void appendField(StringBuilder sb, String label, JsonNode v) {
+    /** Single value line, skipped when the value is missing or blank. */
+    private static void appendField(StringBuilder sb, com.holzyn.actor.shared.view.ContentLanguage language,
+                                    String key, JsonNode v) {
         if (v == null || v.isNull() || (v.isTextual() && v.asText().isBlank())) {
             return;
         }
-        sb.append(label).append("：").append(v.isTextual() ? v.asText() : v.toString()).append("\n");
+        sb.append(CharacterArchiveText.field(language, key, v.isTextual() ? v.asText() : v.toString()));
     }
 
-    /** 数组字段（「标签：a、b、c」行）。 */
-    private static void appendArrayField(StringBuilder sb, String label, JsonNode v) {
+    /** List value line, skipped when no item carries text. */
+    private static void appendArrayField(StringBuilder sb, com.holzyn.actor.shared.view.ContentLanguage language,
+                                         String key, JsonNode v) {
         if (v == null || !v.isArray() || v.isEmpty()) {
             return;
         }
@@ -344,7 +350,7 @@ public class WorldGenCharacterService {
         if (items.isEmpty()) {
             return;
         }
-        sb.append(label).append("：").append(String.join("、", items)).append("\n");
+        sb.append(CharacterArchiveText.listField(language, key, items));
     }
 
     /** 取 roster 节点文本字段（缺失/空 → 空串）。 */
@@ -353,6 +359,30 @@ public class WorldGenCharacterService {
             return "";
         }
         return rosterInfo.path(key).asText("").trim();
+    }
+
+    /**
+     * World content language frozen into the task inputs.
+     *
+     * <p>Read from the task rather than from the project on purpose: a later settings change must not
+     * relabel an archive whose values were generated in the earlier language.</p>
+     *
+     * @param task generation task, may be null
+     *
+     * @return the language, or the default when the task predates the language input
+     */
+    private static com.holzyn.actor.shared.view.ContentLanguage languageOf(ActorWorldgenTask task) {
+        if (task == null || task.getInputJson() == null || task.getInputJson().isBlank()) {
+            return com.holzyn.actor.shared.view.ContentLanguage.DEFAULT;
+        }
+        try {
+            JsonNode language = MAPPER.readTree(task.getInputJson()).get("language");
+            return language == null || language.asText().isBlank()
+                    ? com.holzyn.actor.shared.view.ContentLanguage.DEFAULT
+                    : com.holzyn.actor.shared.view.ContentLanguage.ofCode(language.asText());
+        } catch (RuntimeException e) {
+            return com.holzyn.actor.shared.view.ContentLanguage.DEFAULT;
+        }
     }
 
     /** 重要度映射：主角→4 / 重要→3 / 次要→2（对齐 actor_profile.importance 语义 1-5）。 */
@@ -373,10 +403,12 @@ public class WorldGenCharacterService {
         if (age == null || age.isBlank()) {
             return null;
         }
-        String digits = age.replaceAll("[^0-9]", "");
-        if (digits.isBlank()) {
+        // 区间必须取第一个数字：「40~50」拼起来是 4050，按前三位取会落成 405 岁
+        java.util.regex.Matcher matcher = java.util.regex.Pattern.compile("\\d+").matcher(age);
+        if (!matcher.find()) {
             return null;
         }
+        String digits = matcher.group();
         try {
             int v = Integer.parseInt(digits.substring(0, Math.min(3, digits.length())));
             return Math.max(0, Math.min(999, v));

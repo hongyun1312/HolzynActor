@@ -18,8 +18,8 @@
 
 package com.holzyn.actor.domain.growth.romance;
 
-import com.holzyn.actor.shared.dto.ChoiceVerdictView;
-import com.holzyn.actor.shared.port.DecisionGatePort;
+import com.holzyn.actor.shared.dto.decision.ChoiceVerdictView;
+import com.holzyn.actor.shared.port.decision.DecisionGatePort;
 import com.holzyn.actor.shared.util.NpcRefs;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -44,8 +44,10 @@ public class ProposalJudge {
     /** choice 候选键：放弃 */
     public static final String CHOICE_GIVE_UP = "give_up";
 
-    /** 判定层端口（字段注入保持构造器不变；null=未装配直接回退 Qwen） */
-    @Autowired(required = false)
+    /**
+     * 判定层端口（）。
+     */
+    @Autowired
     private DecisionGatePort decisionGate;
 
     /**
@@ -56,7 +58,7 @@ public class ProposalJudge {
      * @return 判定结果（采纳时）；null=未启用/升级/失败（调用方回退 Qwen）
      */
     public RomanceDecisions.ProposalDecision decide(RomanceDecisions.ProposalContext ctx) {
-        if (ctx == null || ctx.npcRef() == null || decisionGate == null) {
+        if (ctx == null || ctx.npcRef() == null ) {
             return null;
         }
         try {

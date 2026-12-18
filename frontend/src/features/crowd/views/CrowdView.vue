@@ -13,49 +13,50 @@
 -->
 <template>
   <div class="crowd-view">
-    <!-- 页头 -->
-    <PageHeader title="普通型人群" desc="普通居民名单与调度">
+    <!-- Page header -->
+    <PageHeader :title="t('crowd.view.title')" :desc="t('crowd.view.desc')">
       <template #actions>
         <el-button :loading="relationAllLoading" @click="openAllRelations">
-          <el-icon><HIcon name="Connection" /></el-icon>&nbsp;为全部普通 NPC 生成关系
+          <el-icon><HIcon name="Connection" /></el-icon>&nbsp;{{ t('crowd.view.generateRelations') }}
         </el-button>
         <el-button @click="openFieldDict">
-          <el-icon><HIcon name="FolderOpened" /></el-icon>&nbsp;字段字典
+          <el-icon><HIcon name="FolderOpened" /></el-icon>&nbsp;{{ t('crowd.view.fieldDict') }}
         </el-button>
         <el-button type="primary" @click="openGen">
-          <el-icon><HIcon name="Highlight" /></el-icon>&nbsp;AI 生成居民
+          <el-icon><HIcon name="Highlight" /></el-icon>&nbsp;{{ t('crowd.view.aiGenerate') }}
         </el-button>
       </template>
     </PageHeader>
 
-    <!-- 环境摘要 -->
+    <!-- Environment summary -->
     <el-alert v-if="envSummary" class="env-alert" type="success" :closable="false" show-icon>
       <template #title>
-        <div class="env-title">当前居民环境</div>
+        <div class="env-title">{{ t('crowd.view.environmentTitle') }}</div>
         <div class="env-body">{{ envSummary }}</div>
       </template>
     </el-alert>
 
-    <!-- 统计条（主/次分类字段分布） -->
+    <!-- Stats bar (primary and secondary field distributions) -->
     <CrowdStatsBar :stats="stats" :top-affiliations="topAffiliations" />
 
-    <!-- 主面板：调度条（状态）+ 筛选条 + 表格 + 分页，整块吃掉剩余高度。
-         改前三者各自占一整行、表格再往下排，页面只能整体滚动，1440×960 下分页永远落在折叠线之外。 -->
+    <!-- Main panel: schedule bar, filter bar, table and pager share the remaining height. -->
     <div class="crowd-panel">
       <div class="schedule-bar">
         <el-switch v-model="scheduleEnabled" :loading="scheduleSaving" @change="toggleSchedule" />
-        <span class="muted">定时调度（每 5 分钟程序化推进全部居民状态）</span>
-        <span v-if="runtime.lastScheduleAt" class="muted">· 最近 {{ formatTime(runtime.lastScheduleAt) }}</span>
+        <span class="muted">{{ t('crowd.view.scheduleHint') }}</span>
+        <span v-if="runtime.lastScheduleAt" class="muted">{{
+          t('crowd.view.lastSchedule', { time: formatTime(runtime.lastScheduleAt) })
+        }}</span>
         <span class="bar-spacer"></span>
         <el-button :loading="scheduling" @click="doSchedule(false)">
-          <el-icon><HIcon name="VideoPlay" /></el-icon>&nbsp;程序化调度
+          <el-icon><HIcon name="VideoPlay" /></el-icon>&nbsp;{{ t('crowd.view.scheduleRun') }}
         </el-button>
         <el-button type="warning" :loading="schedulingAi" @click="doSchedule(true)">
-          <el-icon><HIcon name="Highlight" /></el-icon>&nbsp;AI 两级调度
+          <el-icon><HIcon name="Highlight" /></el-icon>&nbsp;{{ t('crowd.view.scheduleAi') }}
         </el-button>
       </div>
 
-      <!-- 筛选条（全部字段可筛：性别/种族/次级种族/归属/职业/所在地/年龄区间/关键词） -->
+      <!-- Filter bar (every field plus age range and keyword) -->
       <CrowdFilterBar
         :filters="filters"
         :race-entries="raceEntries"
@@ -70,7 +71,7 @@
         @update:filters="updateFilters"
       />
 
-      <!-- 居民表格（新字段列，全部字段可排序：后端排序白名单） -->
+      <!-- Resident table; every column sorts through the backend whitelist -->
       <CrowdResidentTable
         :list="list"
         :loading="loading"
@@ -88,7 +89,7 @@
       />
     </div>
 
-    <!-- /编辑居民对话框（含次级种族，字段取自字段字典可手动补充） -->
+    <!-- Resident editor; fields come from the field dictionary and can be extended -->
     <CrowdResidentDialog
       v-model="editDialog.visible"
       :mode="editDialog.mode"
@@ -101,7 +102,7 @@
       @save="saveEdit"
     />
 
-    <!-- 字段字典管理对话框（AI 一次性拟定 → 预览确认 → 整体保存；手动增删） -->
+    <!-- Field dictionary dialog (AI draft, preview, save; manual rows) -->
     <CrowdFieldDictDialog
       v-model="dictDialog.visible"
       :seed="dictDialog.seed"
@@ -111,7 +112,7 @@
       @save="saveFieldDictAll"
     />
 
-    <!-- AI 生成居民对话框（SSE 进度）+ 生成结果预览确认对话框 -->
+    <!-- AI resident generation (SSE progress) and preview confirmation -->
     <CrowdAiGenerateDialog
       v-model="gen.visible"
       v-model:count="gen.count"
@@ -130,7 +131,7 @@
       @confirm="confirmGen"
     />
 
-    <!-- 关系管理对话框（查看现有关系 + AI 生成 + 手动增删 + 批量入库）+ 全部普通 NPC 关系预览确认 -->
+    <!-- Relation dialog plus the project-wide relation preview -->
     <CrowdRelationDialog
       v-model="relationDialog.visible"
       v-model:mode="relationDialog.mode"
@@ -154,20 +155,14 @@
 
 <script setup>
 /**
- * 普通型人群页（项目级， 分类体系重构后）。
- * <p>职责：普通型 NPC 的表格化管理——新字段列（名称/性别/种族/次级种族/年龄/归属/职业/所在地/详情/关系/操作），
- * 全部字段可筛选可排序（走后端 NpcQuery + sortBy/sortDir 白名单）+ 关键词 + 分页；
- * 标准字段数据（字段字典）管理（AI 一次性拟定 → 预览确认【字段树含出处 + 主次分类字段选择】→ 整体保存；
- * 手动增删行）；统计按主/次分类字段分布 + 归属分布；AI 分批生成（SSE 逐条 + 前置校验字段字典）；
- * 普通 NPC 关系单独生成（复用角色关系生成流程，写 actor_character_relation，可查看/手动增删）；
- * 两级 AI 调度（项目级按主次分类字段分组 + 归属下发指令 → 归属级合并执行）/ 程序化调度 / 定时开关 / 环境摘要。</p>
- * <p>数据来源：/api/worlds/{id}/ordinary-npcs 系列接口 + /api/worlds/{id}/character-relations。</p>
- * <p>拆分注（纯提取）：页面只剩「页头 + 环境摘要 + 调度条」与子组件的装配；列表/筛选/统计/增删改在
- * useCrowdResidents，调度在 useCrowdSchedule，字段字典在 useCrowdFieldDict，AI 生成在 useCrowdGeneration
- * （SSE 留在 composable），关系在 useCrowdRelations；展示拆到 components/ 下的 7 个组件，
- * 子组件只有 props/emits，不发请求。节点顺序、class 名、文案与拆分前一致。</p>
+ * Ordinary character page.
+ *
+ * This file assembles the header, environment summary, schedule bar and dialog components.
+ * Data and actions live in the crowd composables; child components only render props and
+ * emit actions.
  */
 import { onMounted } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { useRoute } from 'vue-router'
 import PageHeader from '@/shared/layout/PageHeader.vue'
 import CrowdStatsBar from '../components/CrowdStatsBar.vue'
@@ -183,11 +178,13 @@ import { useCrowdFieldDict } from '../composables/useCrowdFieldDict'
 import { useCrowdGeneration } from '../composables/useCrowdGeneration'
 import { useCrowdRelations } from '../composables/useCrowdRelations'
 
+const { t } = useI18n()
+
 const props = defineProps({ projectId: { type: [String, Number], default: null } })
 const route = useRoute()
 const projectId = props.projectId || route.params.id
 
-// ===== 数据与动作（依赖按「取数 → 调度 → 字段字典 → 生成」顺序显式接线；请求全在 composable 内） =====
+// ===== Data and actions; dependencies load, schedule, dictionary, then generation =====
 const residents = useCrowdResidents(projectId)
 const schedule = useCrowdSchedule(projectId, { loadPage: residents.loadPage, loadEnv: residents.loadEnv })
 const fieldDict = useCrowdFieldDict(projectId, {
@@ -286,8 +283,7 @@ onMounted(() => {
 </script>
 
 <style scoped>
-/* 整页：页头 → 环境摘要 → 统计条 → 主面板（吃掉剩余高度）。
-   页面不滚动，表格在面板内滚动、分页贴面板底（改前整页滚动，分页永远在折叠线以下）。 */
+/* Page: header, environment summary, stats bar, then the main panel takes the rest. */
 .crowd-view {
   width: 100%;
   max-width: var(--content-max-w, 1440px);
@@ -302,7 +298,7 @@ onMounted(() => {
   margin-bottom: 0;
   flex: none;
 }
-/* 页头样式由全局类 .page-header/.page-title/.page-desc/.page-actions 提供 */
+/* Header styles come from the global page-header classes. */
 .env-alert {
   margin: 0;
   flex: none;
@@ -312,7 +308,7 @@ onMounted(() => {
   margin-bottom: 2px;
 }
 .env-body {
-  font-size: 0.85rem;
+  font-size: var(--fs-body);
   color: var(--text-secondary);
   line-height: 1.6;
   white-space: pre-wrap;
@@ -330,7 +326,7 @@ onMounted(() => {
   padding: 12px 14px 14px;
   background: var(--surface-content, var(--bg-layer-1));
   border: 1px solid var(--border-l1);
-  border-radius: var(--radius-md, 12px);
+  border-radius: var(--radius-lg);
 }
 .schedule-bar {
   display: flex;
@@ -356,10 +352,10 @@ onMounted(() => {
 
 .muted {
   color: var(--text-secondary);
-  font-size: 0.8rem;
+  font-size: var(--fs-body);
 }
 
-/* 窄屏：主面板不再强行整高，表格给最小高度（避免手机上只剩两行） */
+/* Narrow screens: the main panel stops filling the height and the table keeps a minimum. */
 @media (max-width: 900px) {
   .crowd-view {
     height: auto;

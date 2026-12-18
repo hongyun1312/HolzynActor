@@ -8,7 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * NPC 情绪 AI 评估输出解析器单元测试（状态模块 M2，EmotionEvalParse，纯逻辑）。
+ * NPC 情绪 AI 评估输出解析器单元测试（状态模块，EmotionEvalParse，纯逻辑）。
  * <p>职责：验证——完整 JSON 解析/字段缺失兜底/强度与 PAD/OCC 刻度钳制/显式标签与 padDelta 分离/
  * Markdown 代码块容错/全空返回 null。</p>
  * <p>设计依据：《NPC状态模块_主开发方案_V1.0》§7.2（AI 评估写回输出契约）。</p>

@@ -18,7 +18,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * 关键行为验证：HTTP/1.1 下从另一线程 call.cancel() 是否能打断阻塞中的 read
  * （RealCall.cancel → Http1ExchangeCodec.cancel → RealConnection.cancel → closeQuietly(rawSocket)）。
- * <p>生产实证 2026-09-08：人群 AI 调用悬挂 readResponseHeaders 240s+，看门狗 schedule 已调度但
+ * <p>生产实证 人群 AI 调用悬挂 readResponseHeaders 240s+，看门狗 schedule 已调度但
  * 未打断——需要判定是「看门狗任务未执行」还是「cancel 关 socket 无法打断 SSL read」。本测试直接
  * 用另一个线程 cancel 悬挂调用，观察 execute 是否返回异常。</p>
  */

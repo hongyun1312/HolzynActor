@@ -30,11 +30,11 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * {@link PerceptionTextPortAdapter}（P152）单元测试。
+ * Unit tests for PerceptionTextPortAdapter (P152).
  *
- * <p>适配器只做直委托：参数原样传给 {@code buildPerceptionText}，返回值与异常都不加工。
- * 这里特意断言 null 透传——世界引擎自己决定兜底文案，适配器提前造一段文本会让
- * 「感知为空」这一事实消失。</p>
+ * The adapter only delegates directly: arguments go to buildPerceptionText unchanged, and neither the return value nor
+ * exceptions are transformed. A null pass-through is asserted on purpose, because the world engine decides the fallback
+ * text itself, and an adapter inventing text early would erase the fact that the perception is empty.
  */
 class PerceptionTextPortAdapterTest {
 

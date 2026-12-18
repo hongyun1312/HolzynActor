@@ -19,6 +19,7 @@
 package com.holzyn.actor.domain.dialogue.service;
 
 import com.holzyn.actor.shared.error.BizException;
+import com.holzyn.actor.shared.util.PromptSections;
 import com.holzyn.actor.domain.dialogue.entity.ActorDialogueSession;
 import com.holzyn.actor.domain.dialogue.entity.ActorTalkWorldbook;
 import com.holzyn.actor.domain.dialogue.repository.ActorDialogueSessionRepository;
@@ -38,7 +39,7 @@ import com.holzyn.actor.domain.dialogue.service.DialogueContextAssembler;
 
 /**
  * 对谈世界书服务（零 AI，纯本地 DB 短事务）。
- * <p>职责：<b>会话级世界书条目</b>（M4 记忆/世界书等价物——关键词触发，对齐 SillyTavern
+ * <p>职责：<b>会话级世界书条目</b>（记忆/世界书等价物——关键词触发，对齐 SillyTavern
  * Lorebook 关键词激活的轻量版）的 CRUD 与命中扫描：关键词命中最近 N 条消息正文 →
  * 对应条目以【世界书片段】注入对谈上下文 L1 动态段（标注触发关键词〔来源〕）。
  * 与「检索式世界书」（{@code KnowledgeRetrievalService} RAG 多路召回，项目级知识）互补——
@@ -203,26 +204,21 @@ public class DialogueWorldbookService {
     }
 
     /**
-     * 渲染【世界书片段】段（只读，装配用）：命中条目按「〔关键词「X」〕片段」注入。
-     *
-     * @param sessionId   会话 ID
-     * @param recentTexts 最近 N 条消息正文（含本轮发言）
-     * @param limit       命中上限
-     *
-     * @return 世界书段文本（无命中返回空串）
+     * Render the worldbook segment: each hit becomes a line tagged with the keyword that
+     * triggered it.
      */
     public String worldbookContext(Long sessionId, List<String> recentTexts, Integer limit) {
         List<ActorTalkWorldbook> hits = keywordHits(sessionId, recentTexts, limit);
         if (hits.isEmpty()) {
             return "";
         }
-        StringBuilder sb = new StringBuilder("【世界书片段】");
+        StringBuilder sb = new StringBuilder(PromptSections.WORLDBOOK);
         for (ActorTalkWorldbook h : hits) {
-            sb.append("\n- 〔关键词「").append(h.getKeyword().trim()).append("」〕");
+            sb.append("\n- [keyword \"").append(h.getKeyword().trim()).append("\"] ");
             if (h.getContent() != null && !h.getContent().isBlank()) {
                 sb.append(h.getContent().trim());
             } else {
-                sb.append("（空片段）");
+                sb.append("(empty entry)");
             }
         }
         return sb.toString();

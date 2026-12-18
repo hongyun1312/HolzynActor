@@ -9,13 +9,13 @@ import com.holzyn.actor.domain.agent.runtime.AgentTrigger;
 import com.holzyn.actor.domain.agent.runtime.BudgetGuard;
 import com.holzyn.actor.domain.agent.runtime.DecisionContext;
 import com.holzyn.actor.support.tick.TickBarrier;
-import com.holzyn.actor.shared.dto.WorldEventCommand;
-import com.holzyn.actor.shared.port.AiIntensityPort;
-import com.holzyn.actor.shared.port.AutonomousChatPort;
-import com.holzyn.actor.shared.port.DecisionActivationPort;
-import com.holzyn.actor.shared.port.WorldEngineEventPort;
-import com.holzyn.actor.shared.port.WorldEnginePlanningPort;
-import com.holzyn.actor.shared.port.WorldEventPublishPort;
+import com.holzyn.actor.shared.dto.world.WorldEventCommand;
+import com.holzyn.actor.shared.port.ai.AiIntensityPort;
+import com.holzyn.actor.shared.port.dialogue.AutonomousChatPort;
+import com.holzyn.actor.shared.port.decision.DecisionActivationPort;
+import com.holzyn.actor.shared.port.world.WorldEngineEventPort;
+import com.holzyn.actor.shared.port.world.WorldEngineMindPort;
+import com.holzyn.actor.shared.port.world.WorldEventPublishPort;
 import com.holzyn.actor.domain.agent.runtime.entity.ActorDecisionRetry;
 import com.holzyn.actor.domain.npc.profile.entity.ActorAgentProfile;
 import com.holzyn.actor.domain.npc.profile.entity.ActorCharacter;
@@ -25,7 +25,7 @@ import com.holzyn.actor.domain.dialogue.entity.ActorConversation;
 import com.holzyn.actor.domain.crowd.service.OrdinaryNpcService;
 import com.holzyn.actor.domain.growth.config.GrowthProperties;
 import com.holzyn.actor.domain.growth.space.GrowthSpaceService;
-import com.holzyn.actor.shared.port.ProjectPort;
+import com.holzyn.actor.shared.port.project.ProjectPort;
 import com.holzyn.actor.domain.world.entity.ActorWorldClock;
 import com.holzyn.actor.domain.world.entity.ActorWorldLocation;
 import com.holzyn.actor.domain.world.repository.ActorWorldClockRepository;
@@ -70,7 +70,7 @@ import static org.mockito.Mockito.when;
 import com.holzyn.actor.domain.agent.runtime.service.DecisionRetryService;
 
 /**
- * WorldEngine（B3 F3 世界推进引擎）单元测试（与实现同包，domain/agent/runtime）。
+ * WorldEngine（F3 世界推进引擎）单元测试（与实现同包，domain/agent/runtime）。
  * <p>职责：验证纯逻辑（持续运行开关判定/回补换算/步长封顶/程序化活动/机制事件草稿/标题提取）
  * 与推进编排（暂停全停/未运行不推进/逐时人群/封顶回补/预算耗尽降级程序化/事件仅跨日生成/
  * 跨日事件双通道发布+预算内注入/首次基准 idle/旧库 lastSimTime 兼容回补/感知用引擎游戏时刻）。</p>
@@ -79,40 +79,45 @@ import com.holzyn.actor.domain.agent.runtime.service.DecisionRetryService;
  */
 class WorldEngineTest {
 
-    private com.holzyn.actor.shared.port.WorldRuntimePort clockRepository;
-    private com.holzyn.actor.shared.port.ProjectPort projectPort;
-    private com.holzyn.actor.shared.port.ConversationPort conversationPort;
+    private com.holzyn.actor.shared.port.world.WorldRuntimePort clockRepository;
+    private com.holzyn.actor.shared.port.project.ProjectPort projectPort;
+    private com.holzyn.actor.shared.port.dialogue.ConversationPort conversationPort;
     private ActorCharacterRepository characterRepository;
     private ActorWorldEngineRepository engineRepository;
-    private com.holzyn.actor.shared.port.LocationQueryPort locationRepository;
+    private com.holzyn.actor.shared.port.world.LocationQueryPort locationRepository;
     private WorldClockService worldClockService;
     private OrdinaryNpcService ordinaryNpcService;
     private WorldEngineEventPort worldEventService;
     private AgentRuntime agentRuntime;
     private PerceptionService perceptionService;
     /** P2a-1：WorldEngine 已改依赖端口；测试用真适配器包住原 mock，存量 verify/打桩零改动。 */
-    private com.holzyn.actor.shared.port.AgentDecisionPort agentDecisionPort;
-    private com.holzyn.actor.shared.port.PerceptionTextPort perceptionTextPort;
+    private com.holzyn.actor.shared.port.agent.AgentDecisionPort agentDecisionPort;
+    private com.holzyn.actor.shared.port.agent.PerceptionTextPort perceptionTextPort;
     private WorldEventPublishPort worldEventBus;
     private BudgetGuard budgetGuard;
     /** P2a-2：WorldEngine 的预算调用已改走 AgentRuntimePort；适配到真 BudgetGuard，存量状态断言零改动。 */
-    private com.holzyn.actor.shared.port.AgentRuntimePort agentRuntimePort;
+    private com.holzyn.actor.shared.port.agent.AgentRuntimePort agentRuntimePort;
     private AutonomousChatPort autonomousChatService;
-    private com.holzyn.actor.shared.port.NpcStatePort npcStateService;
-    private com.holzyn.actor.shared.port.WorldTickPort worldTickPort;
+    private com.holzyn.actor.shared.port.character.NpcStatePort npcStateService;
+    private com.holzyn.actor.shared.port.world.WorldTickPort worldTickPort;
     /** 治理批次 0 · 卡4-A：作息运行态访问器（actor_state 同步断言；mock 在 setUp 创建，
      *  注入在 G-ENGINE-ACT-01 测试内做——修复前 WorldEngine 无此字段，避免破坏其他测试） */
-    private com.holzyn.actor.shared.port.NpcActivityPort npcActivityStateService;
+    private com.holzyn.actor.shared.port.character.NpcActivityPort npcActivityStateService;
+    /**
+     * Language source for the persisted summary. A bare mock answers null, so the engine renders the
+     * default language and every pre-existing Chinese assertion keeps its exact wording.
+     */
+    private com.holzyn.actor.shared.port.world.WorldSettingPort worldSettingPort;
     private WorldEngine engine;
 
     @BeforeEach
     void setUp() {
-        clockRepository = Mockito.mock(com.holzyn.actor.shared.port.WorldRuntimePort.class);
-        projectPort = Mockito.mock(com.holzyn.actor.shared.port.ProjectPort.class);
-        conversationPort = Mockito.mock(com.holzyn.actor.shared.port.ConversationPort.class);
+        clockRepository = Mockito.mock(com.holzyn.actor.shared.port.world.WorldRuntimePort.class);
+        projectPort = Mockito.mock(com.holzyn.actor.shared.port.project.ProjectPort.class);
+        conversationPort = Mockito.mock(com.holzyn.actor.shared.port.dialogue.ConversationPort.class);
         characterRepository = Mockito.mock(ActorCharacterRepository.class);
         engineRepository = Mockito.mock(ActorWorldEngineRepository.class);
-        locationRepository = Mockito.mock(com.holzyn.actor.shared.port.LocationQueryPort.class);
+        locationRepository = Mockito.mock(com.holzyn.actor.shared.port.world.LocationQueryPort.class);
         worldClockService = Mockito.mock(WorldClockService.class);
         ordinaryNpcService = Mockito.mock(OrdinaryNpcService.class);
         worldEventService = Mockito.mock(WorldEngineEventPort.class);
@@ -122,7 +127,7 @@ class WorldEngineTest {
         perceptionTextPort = new com.holzyn.actor.domain.agent.plugin.PerceptionTextPortAdapter(perceptionService);
         worldEventBus = Mockito.mock(WorldEventPublishPort.class);
         budgetGuard = new BudgetGuard();
-        agentRuntimePort = Mockito.mock(com.holzyn.actor.shared.port.AgentRuntimePort.class);
+        agentRuntimePort = Mockito.mock(com.holzyn.actor.shared.port.agent.AgentRuntimePort.class);
         doAnswer(inv -> {
             budgetGuard.beginTick(inv.getArgument(0), inv.getArgument(1));
             return null;
@@ -146,37 +151,39 @@ class WorldEngineTest {
         // P5：批次预算的消费入口（跨日事件异步任务内先扣批次、后扣 tick）
         when(agentRuntimePort.tryConsumeAiBatchBudget(anyLong()))
                 .thenAnswer(inv -> budgetGuard.tryConsumeBatch(inv.getArgument(0)));
-        //：引擎的「普通 NPC 调度」经 CrowdRuntimePort —— 真适配器把调用转回 mock 服务，
+        // 引擎的「普通 NPC 调度」经 CrowdRuntimePort —— 真适配器把调用转回 mock 服务，
         // 存量 verify(ordinaryNpcService.…) 零改动
+        worldSettingPort = Mockito.mock(com.holzyn.actor.shared.port.world.WorldSettingPort.class);
         engine = new WorldEngine(projectPort, conversationPort,
                 com.holzyn.actor.testsupport.ViewFixtures.queryPort(characterRepository, null),
                 engineRepository, locationRepository, clockRepository,
                 new com.holzyn.actor.domain.npc.plugin.CrowdRuntimePortAdapter(
                         Mockito.mock(com.holzyn.actor.domain.crowd.repository.ActorCrowdRuntimeRepository.class),
                         com.holzyn.actor.testsupport.ViewFixtures.provider(ordinaryNpcService)),
-                worldEventService, agentDecisionPort, perceptionTextPort, worldEventBus, agentRuntimePort);
+                worldEventService, agentDecisionPort, perceptionTextPort, worldEventBus, agentRuntimePort,
+                worldSettingPort);
         // @Value 字段在单元测试中不注入，统一回填生产默认值
         ReflectionTestUtils.setField(engine, "simEnabled", true);
         ReflectionTestUtils.setField(engine, "aiPolishEnabled", true);
         ReflectionTestUtils.setField(engine, "maxAiCalls", 5);
         ReflectionTestUtils.setField(engine, "maxCatchUpSeconds", 86400);
-        // M1（2026-09-03）：感知周期 tick 粒度（默认 5 游戏分钟=300 游戏秒）
+        // 感知周期 tick 粒度（默认 5 游戏分钟=300 游戏秒）
         ReflectionTestUtils.setField(engine, "tickGameMinutes", 5);
-        // R1（2026-09-28）：前瞻预热默认值（生产默认 true/15 游戏分钟）
+        // 前瞻预热默认值（生产默认 true/15 游戏分钟）
         ReflectionTestUtils.setField(engine, "lookaheadEnabled", true);
         ReflectionTestUtils.setField(engine, "lookaheadGameMinutes", 15);
         // D4 F12 无玩家群聊（字段注入）：默认注入 mock + 开关开，由各测试按需断言
         autonomousChatService = Mockito.mock(AutonomousChatPort.class);
         ReflectionTestUtils.setField(engine, "autonomousChatPort", autonomousChatService);
         ReflectionTestUtils.setField(engine, "autonomousChatEnabled", true);
-        // M1 感知周期挂钩（字段注入）：默认注入 mock，由各测试按需断言（advance 每 tick 调用）
-        npcStateService = Mockito.mock(com.holzyn.actor.shared.port.NpcStatePort.class);
+        // 感知周期挂钩（字段注入）：默认注入 mock，由各测试按需断言（advance 每 tick 调用）
+        npcStateService = Mockito.mock(com.holzyn.actor.shared.port.character.NpcStatePort.class);
         ReflectionTestUtils.setField(engine, "npcStateService", npcStateService);
-        // M5 信息包扩散挂钩（字段注入）：默认注入 mock，由各测试按需断言（每游戏小时边界调用）
-        worldTickPort = Mockito.mock(com.holzyn.actor.shared.port.WorldTickPort.class);
+        // 信息包扩散挂钩（字段注入）：默认注入 mock，由各测试按需断言（每游戏小时边界调用）
+        worldTickPort = Mockito.mock(com.holzyn.actor.shared.port.world.WorldTickPort.class);
         ReflectionTestUtils.setField(engine, "worldTickPort", worldTickPort);
         // 治理批次 0 · 卡4-A：作息运行态访问器 mock（字段注入在 G-ENGINE-ACT-01 测试内做）
-        npcActivityStateService = Mockito.mock(com.holzyn.actor.shared.port.NpcActivityPort.class);
+        npcActivityStateService = Mockito.mock(com.holzyn.actor.shared.port.character.NpcActivityPort.class);
     }
 
     // ==================== 静态纯逻辑 ====================
@@ -193,14 +200,14 @@ class WorldEngineTest {
     }
 
     /** 只填 worldRunning 的时钟视图（其余列按「缺省即 unknown」留 null）。 */
-    private static com.holzyn.actor.shared.dto.ClockView clockView(Integer worldRunning) {
-        return new com.holzyn.actor.shared.dto.ClockView(null, null, worldRunning, null, null, null,
+    private static com.holzyn.actor.shared.dto.world.ClockView clockView(Integer worldRunning) {
+        return new com.holzyn.actor.shared.dto.world.ClockView(null, null, worldRunning, null, null, null,
                 null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null);
     }
 
     /**
-     * 回补换算（M1 秒级）：自 lastEngineRunAt 的真实流逝 × 速率 → 游戏秒（秒级精度，无小时截断）。
-     * <p>⚠️ M1 关键验证：12.5 真实秒 × rate=24 = 300 游戏秒 = 5 游戏分钟——原「游戏小时」换算
+ * 回补换算（秒级）：自 lastEngineRunAt 的真实流逝 × 速率 → 游戏秒（秒级精度，无小时截断）。
+ * <p>⚠️ 关键验证：12.5 真实秒 × rate=24 = 300 游戏秒 = 5 游戏分钟——原「游戏小时」换算
      * （300/3600 floor=0）在 12.5s 扫描下恒为 0 导致引擎永远 idle，秒级换算后引擎能推进。</p>
      */
     @Test
@@ -212,7 +219,7 @@ class WorldEngineTest {
         assertEquals(0L, WorldEngine.engineElapsedGameSeconds(base, base.minusMinutes(1), 24), "now 早于基准=0");
         assertEquals(0L, WorldEngine.engineElapsedGameSeconds(null, now, 24), "无基准=0");
         assertEquals(0L, WorldEngine.engineElapsedGameSeconds(base, now, 0), "rate<=0=0");
-        // M1 核心：12.5s 扫描 × rate=24 = 300 游戏秒（5 游戏分钟），引擎不再 idle
+        // 核心：12.5s 扫描 × rate=24 = 300 游戏秒（5 游戏分钟），引擎不再 idle
         assertEquals(300L, WorldEngine.engineElapsedGameSeconds(now.minusSeconds(12).minusNanos(500_000_000L), now, 24),
                 "12.5 真实秒×24=300 游戏秒（floor 后非 0，引擎可推进）");
         assertEquals(30L, WorldEngine.engineElapsedGameSeconds(now.minusSeconds(30), now, 1),
@@ -220,7 +227,7 @@ class WorldEngineTest {
     }
 
     /**
-     * 单次步长封顶（M1 单位=游戏秒）：超上限截断、未超原样、无流逝 0、封顶<=0 不封顶。
+ * 单次步长封顶（单位=游戏秒）：超上限截断、未超原样、无流逝 0、封顶<=0 不封顶。
      */
     @Test
     void stepOfCapsCatchUp() {
@@ -231,7 +238,7 @@ class WorldEngineTest {
     }
 
     /**
-     * 程序化角色状态（B3 从 WorldSimulationJob 收编迁入）：深夜歇息、白天按位置忙日常、无位置回退驻地。
+ * 程序化角色状态（从 WorldSimulationJob 收编迁入）：深夜歇息、白天按位置忙日常、无位置回退驻地。
      */
     @Test
     void programmaticActivityByPeriod() {
@@ -261,11 +268,11 @@ class WorldEngineTest {
      */
     @Test
     void mechanismLocationPicksDeterministically() {
-        var east = new com.holzyn.actor.shared.dto.WorldLocationView(1L, "城东市场", null, null, null,
+        var east = new com.holzyn.actor.shared.dto.world.WorldLocationView(1L, "城东市场", null, null, null,
                 null, null, null, null, null);
-        var tavern = new com.holzyn.actor.shared.dto.WorldLocationView(2L, "王都酒馆", null, null, null,
+        var tavern = new com.holzyn.actor.shared.dto.world.WorldLocationView(2L, "王都酒馆", null, null, null,
                 null, null, null, null, null);
-        List<com.holzyn.actor.shared.dto.WorldLocationView> locations = List.of(east, tavern);
+        List<com.holzyn.actor.shared.dto.world.WorldLocationView> locations = List.of(east, tavern);
 
         assertEquals(1L, WorldEngine.mechanismLocation(1, locations).id(), "第 1 日选中首个地点");
         assertEquals(2L, WorldEngine.mechanismLocation(2, locations).id(), "第 2 日轮换到下一个地点");
@@ -287,11 +294,11 @@ class WorldEngineTest {
     // ==================== 推进编排 ====================
 
     /** 构造未删除项目视图（id=1，owner=1； 起引擎只吃 id + owner） */
-    private com.holzyn.actor.shared.dto.ProjectView project() {
-        return new com.holzyn.actor.shared.dto.ProjectView(1L, 1L, null, null);
+    private com.holzyn.actor.shared.dto.project.ProjectView project() {
+        return new com.holzyn.actor.shared.dto.project.ProjectView(1L, 1L, null, null);
     }
 
-    /** 构造世界时钟行（M1：last_game_second 同步初始化 = last_game_hour×3600，模拟 requireClock 惰性迁移后状态） */
+    /** 构造世界时钟行（last_game_second 同步初始化 = last_game_hour×3600，模拟 requireClock 惰性迁移后状态） */
     private ActorWorldClock clock(long lastGameHour, int paused, Integer worldRunning, LocalDateTime lastEngineRunAt) {
         ActorWorldClock c = new ActorWorldClock();
         c.setProjectId(1L);
@@ -317,8 +324,8 @@ class WorldEngineTest {
     }
 
     /** 时钟实体 → 契约视图（收口：引擎只读 ClockView，写走窄列端口）。 */
-    private static com.holzyn.actor.shared.dto.ClockView view(ActorWorldClock c) {
-        return new com.holzyn.actor.shared.dto.ClockView(
+    private static com.holzyn.actor.shared.dto.world.ClockView view(ActorWorldClock c) {
+        return new com.holzyn.actor.shared.dto.world.ClockView(
                 c.getRate(), c.getPaused(), c.getWorldRunning(), c.getLastGameSecond(),
                 null, null, c.getLastGameHour(), null, null, null, null,
                 null, null, c.getLastGameHour(), null,
@@ -444,7 +451,7 @@ class WorldEngineTest {
     }
 
     /**
-     * 旧库兼容（B3 前活跃窗口时代只有 lastSimTime）→ 以 lastSimTime 为回补基准补推。
+ * 旧库兼容（前活跃窗口时代只有 lastSimTime）→ 以 lastSimTime 为回补基准补推。
      */
     @Test
     void legacyClockUsesLastSimTimeAsBaseline() {
@@ -487,6 +494,45 @@ class WorldEngineTest {
     }
 
     /**
+ * 实跑抓修（D-01）：tick 网格必须按<b>绝对游戏时间</b>对齐。
+     * <p>实测故障：批次停在 00:00 之后几十秒，但最后一个 tick 仍在 23:59:xx；下一轮把
+     * {@code last_game_second} 所在小时当成「已处理」，00:00 这一小时的钩子（世界事件 / 叙事节拍 /
+     * 世界帧 / 编年史槽）从此永久静默——A 段 16 游戏小时 0 条 world 事件、叙事导演零调用即此故障。</p>
+     */
+    @Test
+    void dayCrossingSurvivesBatchThatStopsJustPastMidnight() {
+        LocalDateTime now = LocalDateTime.of(2026, 8, 21, 12, 0);
+        // 已消费 85700（23:48:20）、授权前沿 86450（00:00:50）：旧网格 tick=86000/86300 全在 23 点内
+        ActorWorldClock c = clockWithQueue(85700, 86450, 0L, now);
+        stubBase(now, c);
+        when(locationRepository.locationsOf(1L)).thenReturn(List.of(location("城东市场")));
+
+        Map<String, Object> r = engine.advanceProject(1L, now);
+        assertEquals("advanced", r.get("status"));
+        engine.awaitDailyIdle(3000);
+
+        verify(worldEventBus, times(1)).publish(anyLong(), eq(1L), any(WorldEventCommand.class));
+        verify(ordinaryNpcService, times(1)).scheduleProgrammaticByGameHour(eq(1L), anyInt(), any());
+    }
+
+    /**
+     * tick 网格对齐与补正（D-01 配套纯函数）：网格取绝对倍数，tick 长度必须整除 3600——
+     * 否则小时边界可能落在两个 tick 之间，跨日钩子仍会丢。
+     */
+    @Test
+    void tickGridAlignsToAbsoluteGameTimeAndHourDivisors() {
+        assertEquals(300L, WorldEngine.firstAlignedTick(0L, 300), "0 的下一个网格点是 300");
+        assertEquals(900L, WorldEngine.firstAlignedTick(870L, 300), "网格不随批次起点漂移");
+        assertEquals(86400L, WorldEngine.firstAlignedTick(86390L, 300), "跨日边界点必在网格上");
+
+        assertEquals(300, WorldEngine.alignedTickSeconds(300));
+        assertEquals(720, WorldEngine.alignedTickSeconds(780), "13 游戏分钟非 3600 约数 → 落到 720");
+        assertEquals(300, WorldEngine.alignedTickSeconds(310), "非整分钟先归整，再回落 300");
+        assertEquals(300, WorldEngine.alignedTickSeconds(0), "非法配置回落 5 游戏分钟");
+        assertEquals(0, Math.floorMod(3600, WorldEngine.alignedTickSeconds(780)), "补正后必整除 1 游戏小时");
+    }
+
+    /**
      * 未跨游戏日不生成世界事件（事件仅跨日生成，T-4）。
      */
     @Test
@@ -502,7 +548,7 @@ class WorldEngineTest {
     }
 
     /**
-     * 封顶回补（M1 秒级）：长时间离线后单次推进封顶 max_step（DB 列 max_step_hours=24 → ×3600
+ * 封顶回补（秒级）：长时间离线后单次推进封顶 max_step（DB 列 max_step_hours=24 → ×3600
      * = 86400 游戏秒），防雪崩；last_game_second 落 86400、last_game_hour 派生 24。
      */
     @Test
@@ -514,7 +560,7 @@ class WorldEngineTest {
         Map<String, Object> r = engine.advanceProject(1L, now);
         assertEquals("advanced", r.get("status"));
         assertEquals(24L, r.get("advancedHours"), "封顶 24，不补 1152");
-        // P0-6（2026-09-27）：推进位置改走窄列更新 updateEnginePosition（不再整实体 save）
+        // P0-6：推进位置改走窄列更新 updateEnginePosition（不再整实体 save）
         ArgumentCaptor<Long> posCap = ArgumentCaptor.forClass(Long.class);
         ArgumentCaptor<Long> hourCap = ArgumentCaptor.forClass(Long.class);
         verify(clockRepository).updateEnginePosition(eq(1L), posCap.capture(), hourCap.capture(), any(), anyLong(), anyLong(), any());
@@ -522,10 +568,10 @@ class WorldEngineTest {
         assertEquals(Long.valueOf(24L), hourCap.getValue(), "last_game_hour 兼容派生");
     }
 
-    // ==================== M1 感知周期 tick 步进（世界演化与游戏时间系统，2026-09-03） ====================
+    // ==================== 感知周期 tick 步进（世界演化与游戏时间系统） ====================
 
     /**
-     * M1 核心：12.5 真实秒扫描（rate=24）→ 流逝 300 游戏秒（5 游戏分钟）→ 引擎能推进（不再 idle）。
+ * 核心：12.5 真实秒扫描（rate=24）→ 流逝 300 游戏秒（5 游戏分钟）→ 引擎能推进（不再 idle）。
      * 状态惰性衰减每 tick 调用（NpcStateService.advance(projectId, 游戏秒)）；<1 游戏小时不触发
      * 小时级钩子（人群/特殊 NPC 都不动）。
      */
@@ -553,7 +599,7 @@ class WorldEngineTest {
 
     /**
      * 1 游戏小时回补（1 真实小时×24）：288 个 5 分钟 tick 内跨 24 个游戏小时边界——
-     * 小时级钩子仍按小时触发 24 次（M1 保持原小时语义）；秒级位置与小时派生一致落库。
+ * 小时级钩子仍按小时触发 24 次（保持原小时语义）；秒级位置与小时派生一致落库。
      */
     @Test
     void hourlyHooksStillFireOnHourBoundariesAtFineGranularity() {
@@ -581,7 +627,7 @@ class WorldEngineTest {
     }
 
     /**
-     * 2026-09-25 长跑第 3 轮抓修（吞吐，验收项⑨）：可发生空间定期兜底**不得跑在引擎线程上**。
+ * 长跑第 3 轮抓修（吞吐，验收项⑨）：可发生空间定期兜底**不得跑在引擎线程上**。
      * <p>长跑实测：该调用原为引擎线程串行执行，`growth_space_generate` 103 次/34 分钟、均值 31.5 s
      * ⇒ 每引擎小时约 10.5 真实分钟（rate=24 下 1 游戏小时仅 2.5 真实分钟）⇒ 世界只能推进到标称速率
      * 的 ~22%，流动历法时钟与引擎位置持续发散（jstack 实证 scheduling-1 阻塞在 okhttp HTTPS 读）。
@@ -596,8 +642,8 @@ class WorldEngineTest {
         gp.setEnabled(true);
         ReflectionTestUtils.setField(engine, "growthProperties",
                 com.holzyn.actor.testsupport.ViewFixtures.growthRuntimePort(gp));
-        com.holzyn.actor.shared.port.GrowthSpacePort space =
-                Mockito.mock(com.holzyn.actor.shared.port.GrowthSpacePort.class);
+        com.holzyn.actor.shared.port.growth.GrowthSpacePort space =
+                Mockito.mock(com.holzyn.actor.shared.port.growth.GrowthSpacePort.class);
         ReflectionTestUtils.setField(engine, "growthSpacePort", space);
         CountDownLatch done = new CountDownLatch(1);
         AtomicReference<String> workerThread = new AtomicReference<>();
@@ -616,7 +662,7 @@ class WorldEngineTest {
     }
 
     /**
-     * 2026-09-25 长跑第 3 轮抓修：上一轮空间兜底未跑完时不得重复堆叠触发（单飞标记）——
+ * 长跑第 3 轮抓修：上一轮空间兜底未跑完时不得重复堆叠触发（单飞标记）——
      * 慢生成（均值 31.5 s）若按小时边界堆叠，会同时占满虚拟线程与网关。
      */
     @Test
@@ -628,8 +674,8 @@ class WorldEngineTest {
         gp.setEnabled(true);
         ReflectionTestUtils.setField(engine, "growthProperties",
                 com.holzyn.actor.testsupport.ViewFixtures.growthRuntimePort(gp));
-        com.holzyn.actor.shared.port.GrowthSpacePort space =
-                Mockito.mock(com.holzyn.actor.shared.port.GrowthSpacePort.class);
+        com.holzyn.actor.shared.port.growth.GrowthSpacePort space =
+                Mockito.mock(com.holzyn.actor.shared.port.growth.GrowthSpacePort.class);
         ReflectionTestUtils.setField(engine, "growthSpacePort", space);
         CountDownLatch started = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
@@ -675,7 +721,7 @@ class WorldEngineTest {
     }
 
     /**
-     * M2 三周期分层（世界演化与游戏时间系统，2026-09-06）：特殊 NPC 决策机会从「仅跨日边界 +
+ * 三周期分层（世界演化与游戏时间系统）：特殊 NPC 决策机会从「仅跨日边界 +
      * 重要度≥3」提升为「<b>每游戏小时全部角色</b>」——24 游戏小时回补 × 2 角色 = 48 次
      * AgentRuntime 决策循环（预算在门面内部门控——AI 预算用尽走程序化兜底不冻结，世界不因预算
      * 耗尽而冻结）；重要度仅决定预算内优先级（降序：高重要度角色先进入决策循环）。
@@ -708,7 +754,7 @@ class WorldEngineTest {
     }
 
     /**
-     * M5（世界演化与游戏时间系统 2026-09-07）：信息包扩散挂钩——每游戏小时边界调用
+ * （世界演化与游戏时间系统）：信息包扩散挂钩——每游戏小时边界调用
      * InfoDiffusionService.diffuseProject（含长离线回补逐小时物化，Q1 用户决策）——
      * 24 游戏小时回补 → 24 次扩散调用，游戏时刻从 1×3600 递进到 24×3600。
      */
@@ -745,21 +791,21 @@ class WorldEngineTest {
         when(characterRepository.findByProjectIdAndDeletedOrderByIdAsc(1L, 0)).thenReturn(List.of(a));
         when(perceptionService.buildPerceptionText(anyLong(), anyString(), any())).thenReturn("【当前所见】测试感知");
         when(agentRuntime.trigger(any(), any(), any())).thenThrow(new RuntimeException("AI 不可用"));
-        com.holzyn.actor.shared.port.DecisionLedgerPort ledger =
-                Mockito.mock(com.holzyn.actor.shared.port.DecisionLedgerPort.class);
+        com.holzyn.actor.shared.port.decision.DecisionLedgerPort ledger =
+                Mockito.mock(com.holzyn.actor.shared.port.decision.DecisionLedgerPort.class);
         ReflectionTestUtils.setField(engine, "decisionLedgerPort", ledger);
 
         Map<String, Object> r = engine.advanceProject(1L, now);
         assertEquals("advanced", r.get("status"), "决策失败不阻断推进");
         // 24 游戏小时 × 1 角色：24 次决策机会全部决策缺失
         verify(agentRuntime, times(24)).trigger(eq(AgentTrigger.ENGINE_TICK), eq("npc:1"), any(DecisionContext.class));
-        verify(ledger, times(24)).recordMissing(eq(1L), any(com.holzyn.actor.shared.dto.CharacterProfileView.class),
+        verify(ledger, times(24)).recordMissing(eq(1L), any(com.holzyn.actor.shared.dto.character.CharacterProfileView.class),
                 anyLong(), anyString());
         // 不可污染性：不伪造新活动文本（不写 current_activity / actor_state / 角色实体）
         verify(characterRepository, never()).save(any(ActorCharacter.class));
         assertNull(a.getCurrentActivity(), "current_activity 保持上一小时值（初始为空）不变，不伪造");
         // 显式缺失留痕：台账来源为 DECISION_MISSING（编年史由 DecisionLedgerService 内部写）
-        verify(ledger, times(24)).recordMissing(eq(1L), any(com.holzyn.actor.shared.dto.CharacterProfileView.class),
+        verify(ledger, times(24)).recordMissing(eq(1L), any(com.holzyn.actor.shared.dto.character.CharacterProfileView.class),
                 anyLong(), contains("AI 不可用"));
     }
 
@@ -778,8 +824,8 @@ class WorldEngineTest {
         when(characterRepository.findByProjectIdAndDeletedOrderByIdAsc(1L, 0)).thenReturn(List.of(a));
         when(perceptionService.buildPerceptionText(anyLong(), anyString(), any())).thenReturn("【当前所见】测试感知");
         when(agentRuntime.trigger(any(), any(), any())).thenThrow(new RuntimeException("AI 不可用"));
-        com.holzyn.actor.shared.port.DecisionLedgerPort ledger =
-                Mockito.mock(com.holzyn.actor.shared.port.DecisionLedgerPort.class);
+        com.holzyn.actor.shared.port.decision.DecisionLedgerPort ledger =
+                Mockito.mock(com.holzyn.actor.shared.port.decision.DecisionLedgerPort.class);
         ReflectionTestUtils.setField(engine, "decisionLedgerPort", ledger);
         ReflectionTestUtils.setField(engine, "npcActivityStateService", npcActivityStateService);
 
@@ -787,7 +833,7 @@ class WorldEngineTest {
 
         // 决策缺失 → 不伪造 → actor_state 零写入（读方保留旧值，不出现假活动）
         verify(npcActivityStateService, never()).setActivity(anyLong(), anyString(), anyString(), anyString());
-        verify(ledger, times(24)).recordMissing(eq(1L), any(com.holzyn.actor.shared.dto.CharacterProfileView.class),
+        verify(ledger, times(24)).recordMissing(eq(1L), any(com.holzyn.actor.shared.dto.character.CharacterProfileView.class),
                 anyLong(), anyString());
         assertNull(a.getCurrentActivity(), "common NPC 决策失败同样不伪造活动文本");
     }
@@ -804,8 +850,8 @@ class WorldEngineTest {
         ActorWorldClock c = clock(0, 0, 1, now.minusHours(1));
         stubBase(now, c);
         when(characterRepository.findByProjectIdAndDeletedOrderByIdAsc(1L, 0)).thenReturn(List.of());
-        com.holzyn.actor.shared.port.DecisionLedgerPort ledger =
-                Mockito.mock(com.holzyn.actor.shared.port.DecisionLedgerPort.class);
+        com.holzyn.actor.shared.port.decision.DecisionLedgerPort ledger =
+                Mockito.mock(com.holzyn.actor.shared.port.decision.DecisionLedgerPort.class);
         ReflectionTestUtils.setField(engine, "decisionLedgerPort", ledger);
 
         Map<String, Object> r = engine.advanceProject(1L, now);
@@ -826,8 +872,8 @@ class WorldEngineTest {
         stubBase(now, c);
         when(worldEventService.polishEventByAi(anyLong(), eq(1L), anyString(), anyString()))
                 .thenReturn("润色标题\n润色内容");
-        com.holzyn.actor.shared.dto.ConversationView conv =
-                new com.holzyn.actor.shared.dto.ConversationView(9L, 1L, 1L, "group", null, null, null, null, 0,
+        com.holzyn.actor.shared.dto.dialogue.ConversationView conv =
+                new com.holzyn.actor.shared.dto.dialogue.ConversationView(9L, 1L, 1L, "group", null, null, null, null, 0,
                         null, "active", null, null, null, null);
         when(conversationPort.conversationsOfProjectAndUser(1L, 1L)).thenReturn(List.of(conv));
         when(worldEventService.findEventTarget(1L, 1L, 1L, "城东市场")).thenReturn(9L);
@@ -841,7 +887,7 @@ class WorldEngineTest {
 
         // AI 润色以机制草稿为基础被调用
         verify(worldEventService, times(1)).polishEventByAi(eq(1L), eq(1L), contains("第1日"), anyString());
-        // publish kind=world source=engine，幂等键按游戏日唯一，重要度 4（B4 F18 进【世界大事记】）
+        // publish kind=world source=engine，幂等键按游戏日唯一，重要度 4（F18 进【世界大事记】）
         ArgumentCaptor<WorldEventCommand> specCap = ArgumentCaptor.forClass(WorldEventCommand.class);
         verify(worldEventBus, times(1)).publish(anyLong(), eq(1L), specCap.capture());
         assertEquals("world", specCap.getValue().kind());
@@ -894,10 +940,10 @@ class WorldEngineTest {
     }
 
     /**
-     * 2026-09-29 冒烟抓修守护：跨日边界的目标/日计划生成（advanceDayPlanning）与跨日事件已改
+ * 冒烟抓修守护：跨日边界的目标/日计划生成（advanceDayPlanning）与跨日事件已改
      * {@code runDailyTaskAsync} 异步——planningService.ensurePlanDay 阻塞时引擎仍立即返回推进
      * （修复前同步执行：plan_day 每角色 40~120s 串行，网关慢时实测引擎冻结 10+ 分钟，
-     * 反思/世界帧等日级任务全部延后；R1「引擎线程同步 AI 钩子清理」同族补漏）。
+ * 反思/世界帧等日级任务全部延后；「引擎线程同步 AI 钩子清理」同族补漏）。
      */
     @Test
     void dayCrossingPlanningRunsAsyncNotBlockingEngine() throws Exception {
@@ -907,20 +953,20 @@ class WorldEngineTest {
         // 两个特殊角色（planning_enabled=1 且非 programmatic → advanceDayPlanning 会生成日计划）
         when(characterRepository.findByProjectIdAndDeletedOrderByIdAsc(1L, 0))
                 .thenReturn(List.of(character(1, 4), character(2, 4)));
-        com.holzyn.actor.shared.dto.AgentProfileView prof = com.holzyn.actor.testsupport.ViewFixtures.agent()
+        com.holzyn.actor.shared.dto.character.AgentProfileView prof = com.holzyn.actor.testsupport.ViewFixtures.agent()
                 .profileId(10L).agentType("special").agentRefId(1L)
                 .planningEnabled(1).brainLevel("full").build();
         // planningPort.ensurePlanDay 阻塞（模拟网关慢：40~120s/次）——同步执行会卡死引擎
         java.util.concurrent.CountDownLatch started = new java.util.concurrent.CountDownLatch(1);
         java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
-        WorldEnginePlanningPort planning = Mockito.mock(WorldEnginePlanningPort.class);
+        WorldEngineMindPort planning = Mockito.mock(WorldEngineMindPort.class);
         Mockito.doAnswer(inv -> {
             started.countDown();
             release.await(10, java.util.concurrent.TimeUnit.SECONDS);
             return null;
         }).when(planning).ensurePlanDay(anyLong(), anyString(), anyLong());
-        ReflectionTestUtils.setField(engine, "worldEnginePlanningPort", planning);
-        //：日计划遍历改走 CharacterQueryPort（原 findByProjectIdAndDeletedOrderByIdAsc 已不再是数据源），
+        ReflectionTestUtils.setField(engine, "worldEngineMindPort", planning);
+        // 日计划遍历改走 CharacterQueryPort（原 findByProjectIdAndDeletedOrderByIdAsc 已不再是数据源），
         // 不桩这条端口 → profilesOfProject 返回 null → 日计划整体降级为空（测试断言不到 ensurePlanDay）
         com.holzyn.actor.shared.port.CharacterQueryPort cqp =
                 Mockito.mock(com.holzyn.actor.shared.port.CharacterQueryPort.class);
@@ -928,8 +974,8 @@ class WorldEngineTest {
                 com.holzyn.actor.testsupport.ViewFixtures.npc(1L, "甲"),
                 com.holzyn.actor.testsupport.ViewFixtures.npc(2L, "乙")));
         // 规划开关的权威读面也已换到端口（brainOf），不再经 brainProfileService.resolveByRef
-        com.holzyn.actor.shared.dto.CharacterBrainView brain =
-                new com.holzyn.actor.shared.dto.CharacterBrainView("full", "default", true, null, false);
+        com.holzyn.actor.shared.dto.character.CharacterBrainView brain =
+                new com.holzyn.actor.shared.dto.character.CharacterBrainView("full", "default", true, null, false);
         when(cqp.brainOf(1L)).thenReturn(brain);
         when(cqp.brainOf(2L)).thenReturn(brain);
         ReflectionTestUtils.setField(engine, "characterQueryPort", cqp);
@@ -989,8 +1035,8 @@ class WorldEngineTest {
 
     /**
      * 特殊角色 AI 行动的感知用引擎推进到的游戏时刻（统一时间口径，修 L-07/C-2）。
-     * <p>M2（2026-09-06）：每游戏小时一次决策机会——24 游戏小时回补 → 24 次 ENGINE_TICK。
-     * <p>R1（2026-09-28）预热口径（B1）：每小时的决策在「下一小时边界 − 提前量 15 游戏分钟」的
+ * <p>：每游戏小时一次决策机会——24 游戏小时回补 → 24 次 ENGINE_TICK。
+ * <p>预热口径：每小时的决策在「下一小时边界 − 提前量 15 游戏分钟」的
      * tick 触发预热（感知=预热触发 tick 时刻）——hour 24 档的决策在 23:45（=85500 游戏秒）预热，
      * 感知/决策上下文 gameSecond = 85500（而非旧口径的 24×3600=86400 整点）。</p>
      */
@@ -1005,23 +1051,23 @@ class WorldEngineTest {
 
         engine.advanceProject(1L, now);
 
-        // M2：每游戏小时一次决策机会（24 小时 → 24 次 ENGINE_TICK，预热去重后每角色每小时恰好 1 次）
+        // 每游戏小时一次决策机会（24 小时 → 24 次 ENGINE_TICK，预热去重后每角色每小时恰好 1 次）
         ArgumentCaptor<DecisionContext> ctxCap = ArgumentCaptor.forClass(DecisionContext.class);
         verify(agentRuntime, times(24)).trigger(eq(AgentTrigger.ENGINE_TICK), eq("npc:1"), ctxCap.capture());
         List<DecisionContext> ctxs = ctxCap.getAllValues();
-        // R1 预热口径：hour 24 档决策在 23:45（=85500 游戏秒）预热触发 → gameSecond=85500
+        // 预热口径：hour 24 档决策在 23:45（=85500 游戏秒）预热触发 → gameSecond=85500
         assertEquals(Long.valueOf(85500L), ctxs.get(23).gameSecond(),
                 "R1 预热口径：hour 24 档决策的感知时刻 = 预热触发 tick（23:45=85500），非整点 86400");
         assertEquals("【当前所见】测试感知", ctxs.get(23).situation());
-        // 感知构建 24 次，最后一次 gameSecond=85500（统一时间口径 + R1 预热口径）
+        // 感知构建 24 次，最后一次 gameSecond=85500（统一时间口径 + 预热口径）
         ArgumentCaptor<Long> gs = ArgumentCaptor.forClass(Long.class);
         verify(perceptionService, times(24)).buildPerceptionText(eq(1L), eq("npc:1"), gs.capture());
         assertEquals(Long.valueOf(85500L), gs.getAllValues().get(23));
     }
 
     /** 构造地点实体 */
-    private com.holzyn.actor.shared.dto.WorldLocationView location(String name) {
-        return new com.holzyn.actor.shared.dto.WorldLocationView(1L, name, null, null, null, null,
+    private com.holzyn.actor.shared.dto.world.WorldLocationView location(String name) {
+        return new com.holzyn.actor.shared.dto.world.WorldLocationView(1L, name, null, null, null, null,
                 null, null, null, null);
     }
 
@@ -1064,11 +1110,34 @@ class WorldEngineTest {
                 && r.containsKey("aiCalls"));
     }
 
+    /**
+     * The advance summary is persisted in the clock row and shown to the user, so it follows the
+     * world's content language. Chinese worlds keep the historical wording untouched.
+     */
+    @Test
+    void advanceSummaryFollowsWorldLanguage() {
+        LocalDateTime now = LocalDateTime.of(2026, 8, 21, 12, 0);
+        stubBase(now, clock(0, 0, 1, now.minusMinutes(30)));
+
+        when(worldSettingPort.contentLanguage(anyLong()))
+                .thenReturn(com.holzyn.actor.shared.view.ContentLanguage.EN_US);
+        String english = String.valueOf(engine.advanceProject(1L, now).get("summary"));
+
+        when(worldSettingPort.contentLanguage(anyLong()))
+                .thenReturn(com.holzyn.actor.shared.view.ContentLanguage.ZH_CN);
+        String chinese = String.valueOf(engine.advanceProject(1L, now).get("summary"));
+
+        assertTrue(english.startsWith("World advanced to "), "英文世界的推进摘要用英文：" + english);
+        assertFalse(english.contains("角色行动"), "英文摘要不得混入中文：" + english);
+        assertTrue(chinese.startsWith("游戏推进至"), "中文世界的推进摘要保持原样：" + chinese);
+        assertFalse(chinese.contains("World advanced"), "中文摘要不得混入英文：" + chinese);
+    }
+
     // ==================== D4 F12 无玩家群聊接线 ====================
 
     /**
      * F12 概率闲聊：standard 模式每游戏小时触发概率检查（预算门控在服务内部）；
-     * 跨日世界事件照常发布——事件回应轮自 B 层（2026-09-24）起由 AutonomousChatEventSubscriber
+ * 跨日世界事件照常发布——事件回应轮自 B 层起由 AutonomousChatEventSubscriber
      * 订阅事件总线统一触发，引擎不再直挂（防同事件双触发），故此处只锁定「事件已进总线」。
      */
     @Test
@@ -1080,9 +1149,9 @@ class WorldEngineTest {
 
         engine.advanceProject(1L, now);
 
-        // 逐游戏小时概率检查（24 小时 → 24 次调用，mock 至少验证调用过；2026-09-17 改异步入口）
+        // 逐游戏小时概率检查（24 小时 → 24 次调用，mock 至少验证调用过； 改异步入口）
         verify(autonomousChatService, atLeastOnce()).triggerProbabilityAsync(
-                any(com.holzyn.actor.shared.dto.ProjectView.class), anyLong());
+                any(com.holzyn.actor.shared.dto.project.ProjectView.class), anyLong());
         // P5：跨日事件改屏障外异步 → 等异步任务落地
         engine.awaitDailyIdle(3000);
         // 跨日世界事件已发布（kind=world）——供 AutonomousChatEventSubscriber 触发所在地点回应轮
@@ -1107,7 +1176,7 @@ class WorldEngineTest {
         engine.advanceProject(1L, now);
 
         verify(autonomousChatService, never()).triggerProbabilityAsync(
-                any(com.holzyn.actor.shared.dto.ProjectView.class), anyLong());
+                any(com.holzyn.actor.shared.dto.project.ProjectView.class), anyLong());
         // P5：跨日事件改屏障外异步 → 等异步任务落地
         engine.awaitDailyIdle(3000);
         // 跨日事件照常发布（minimal 不拦事件；回应轮由订阅者按自身配置处理）
@@ -1141,7 +1210,7 @@ class WorldEngineTest {
         return e;
     }
 
-    // ==================== M6 实时决策激活闸门（默认关；未激活世界暂停） ====================
+    // ==================== 实时决策激活闸门（默认关；未激活世界暂停） ====================
 
     /**
      * 实时决策未激活（默认关）→ 引擎跳过推进（等同 world_running=0 语义，不耗 AI）；
@@ -1197,12 +1266,12 @@ class WorldEngineTest {
         assertEquals("advanced", r.get("status"), "手动强制推进绕过激活闸门");
     }
 
-    // ==================== M5.5 微层接线：AI 强度档位预算折算（静态纯逻辑） ====================
+    // ====================.5 微层接线：AI 强度档位预算折算（静态纯逻辑） ====================
 
     /** 构造档位闸门（mock 引擎行）。 */
-    private com.holzyn.actor.shared.port.AiIntensityPort gateOf(String level) {
-        com.holzyn.actor.shared.port.AiIntensityPort port =
-                Mockito.mock(com.holzyn.actor.shared.port.AiIntensityPort.class);
+    private com.holzyn.actor.shared.port.ai.AiIntensityPort gateOf(String level) {
+        com.holzyn.actor.shared.port.ai.AiIntensityPort port =
+                Mockito.mock(com.holzyn.actor.shared.port.ai.AiIntensityPort.class);
         when(port.intensityOf(1L)).thenReturn(AiIntensityPort.normalize(level));
         when(port.isMax(1L)).thenAnswer(inv -> AiIntensityPort.MAX.equals(port.intensityOf(1L)));
         when(port.isLight(1L)).thenAnswer(inv -> AiIntensityPort.LIGHT.equals(port.intensityOf(1L)));
@@ -1229,7 +1298,7 @@ class WorldEngineTest {
     }
 
     /**
-     * M6 冒烟抓修（2026-09-16 真实生产缺陷）：推进结束后预算窗口必须关闭（endTick）——
+ * 冒烟抓修（真实生产缺陷）：推进结束后预算窗口必须关闭（endTick）——
      * 原实现窗口泄漏导致暂停期手动/干预行动恒程序化兜底；修复后推进结束 budgetTotal=-1（无窗口）。
      */
     @Test
@@ -1252,7 +1321,7 @@ class WorldEngineTest {
         assertEquals(-1, budgetGuard.budgetTotal(1L), "idle 路径同样关闭窗口");
     }
 
-    // ==================== tick 屏障接线（2026-09-21，O6 G1a 阶段⑤） ====================
+    // ==================== tick 屏障接线（O6 G1a 阶段⑤） ====================
 
     /**
      * 屏障必须完整包住每个感知 tick：beginTick →（派发排队刺激）→ awaitQuiescence → endTick，
@@ -1680,7 +1749,7 @@ class WorldEngineTest {
 
     /**
      * 小时级决策异步派发：并行度&gt;1（屏障开启）时，同一目标小时的决策在线程池异步执行——
-     * 引擎在预热/边界补发提交后立即返回（不等待 AI），世界不被自己的决策拖慢（R1 2026-09-28：
+ * 引擎在预热/边界补发提交后立即返回（不等待 AI），世界不被自己的决策拖慢（
      * 小时边界零阻塞，替代旧「同步扇出等待」语义）。
      */
     @Test
@@ -1704,7 +1773,7 @@ class WorldEngineTest {
 
         Map<String, Object> r = engine.advanceProject(1L, now);
         assertEquals("advanced", r.get("status"));
-        // R1：异步派发——advance 立即返回（不等待 AI），等任务落地后断言 2 次决策（预热去重后恰好 1 次/角色）
+        // 异步派发——advance 立即返回（不等待 AI），等任务落地后断言 2 次决策（预热去重后恰好 1 次/角色）
         assertTrue(done.await(5, java.util.concurrent.TimeUnit.SECONDS), "异步派发的 2 次决策应在批次内完成");
         verify(agentRuntime, times(2)).trigger(eq(AgentTrigger.ENGINE_TICK), anyString(), any(DecisionContext.class));
         assertTrue(threads.stream().anyMatch(n -> n.startsWith("world-dispatch-")),
@@ -1774,11 +1843,11 @@ class WorldEngineTest {
     }
 
     /**
-     * ⚠️ R1 回归（2026-09-28 重写）：单次 AI 调用悬挂（对端连接半死：不返回也不关闭）不得冻结世界。
+ * ⚠️ 回归（重写）：单次 AI 调用悬挂（对端连接半死：不返回也不关闭）不得冻结世界。
      *
-     * <p>R1 前语义（2026-09-21 jstack 抓修）：小时边界同步扇出等待，用无上限 {@code Future.get()}
+ * <p> 前语义（jstack 抓修）：小时边界同步扇出等待，用无上限 {@code Future.get}
      * 收集结果会把世界推进线程的生死交给单次 AI 调用——改为有界等待预算（dispatch-wait-seconds）。
-     * R1 后语义：小时边界<b>不再有任何同步等待</b>（预热 + 异步补发），悬挂的 AI 调用在池线程里
+ * 后语义：小时边界<b>不再有任何同步等待</b>（预热 + 异步补发），悬挂的 AI 调用在池线程里
      * 继续跑、写库照常落地，引擎立即返回推进——dispatchTimeouts 恒 0（无等待即无放弃），
      * 且悬挂任务不被取消（放弃等待 ≠ 取消任务，已付费 AI 结果不丢）。</p>
      *
@@ -1827,14 +1896,14 @@ class WorldEngineTest {
         verify(agentRuntime, times(2)).trigger(eq(AgentTrigger.ENGINE_TICK), anyString(), any(DecisionContext.class));
     }
 
-    // ==================== R1 引擎 AI 异步化/前瞻缓冲（2026-09-28） ====================
+    // ==================== 引擎 AI 异步化/前瞻缓冲 ====================
 
     /**
-     * R1 核心验收①：前瞻预热——小时中段（整点前 15 游戏分钟=2700 游戏秒）预热触发下一小时全体
+ * 核心验收①：前瞻预热——小时中段（整点前 15 游戏分钟=2700 游戏秒）预热触发下一小时全体
      * 角色决策（异步、引擎立即返回），边界到达时去重跳过（每角色每游戏小时恰好 1 次决策入口）。
      *
      * <p>断言：①advance 立即返回（异步派发不等待 AI）；②恰好 2 次触发（预热 1 次/角色，边界跳过）；
-     * ③决策感知时刻=预热触发 tick（2700，B1 口径，非整点 3600）；④摘要含「前瞻预热/边界跳过」。</p>
+ * ③决策感知时刻=预热触发 tick（2700， 口径，非整点 3600）；④摘要含「前瞻预热/边界跳过」。</p>
      */
     @Test
     void lookaheadPrefiresBeforeBoundaryAndDedupsAtBoundary() throws Exception {
@@ -1862,7 +1931,7 @@ class WorldEngineTest {
         // 恰好 2 次触发（预热 1 次/角色；边界去重跳过，不重复触发）
         ArgumentCaptor<DecisionContext> ctxCap = ArgumentCaptor.forClass(DecisionContext.class);
         verify(agentRuntime, times(2)).trigger(eq(AgentTrigger.ENGINE_TICK), anyString(), ctxCap.capture());
-        // B1 口径：感知时刻 = 预热触发 tick（2700=10:45），非边界整点（3600=11:00）
+        // 口径：感知时刻 = 预热触发 tick（2700=10:45），非边界整点（3600=11:00）
         for (DecisionContext ctx : ctxCap.getAllValues()) {
             assertEquals(Long.valueOf(2700L), ctx.gameSecond(),
                     "预热决策的感知时刻 = 预热触发 tick（2700），非边界整点：" + ctx);
@@ -1876,7 +1945,7 @@ class WorldEngineTest {
     }
 
     /**
-     * R1 核心验收②：边界异步兜底——lookahead 关闭（或冷启动未预热）时，边界对全部角色异步补发
+ * 核心验收②：边界异步兜底——lookahead 关闭（或冷启动未预热）时，边界对全部角色异步补发
      * 不等待（引擎零阻塞），感知时刻=边界整点（保持旧「整点决策」语义）。
      */
     @Test
@@ -1914,7 +1983,7 @@ class WorldEngineTest {
     }
 
     /**
-     * R1 去重记账：预热命中后，边界对同一目标小时不再重复触发（内存 preparedHour 记账）。
+ * 去重记账：预热命中后，边界对同一目标小时不再重复触发（内存 preparedHour 记账）。
      * 跨两个推进调用验证：调用 1 预热小时 1（感知 2700）；调用 2 从 3600 推进到 7200——
      * 小时 2 的预热在 6300 触发（感知 6300）、边界 7200 跳过 → 每角色每游戏小时恰好 1 次。
      */
@@ -1957,7 +2026,7 @@ class WorldEngineTest {
     }
 
     /**
-     * R1 串行路径（并行度=1/屏障未装配）：预热在引擎线程同步触发（逐行等价改造前行为），
+ * 串行路径（并行度=1/屏障未装配）：预热在引擎线程同步触发（逐行等价改造前行为），
      * 感知时刻=预热触发 tick，边界去重跳过——单测/回退开关语义保证。
      */
     @Test
@@ -1983,7 +2052,7 @@ class WorldEngineTest {
     }
 
     /**
-     * R1 批次预算窗口生命周期：异步派发批次开启独立预算命名空间（BudgetGuard batch 窗口），
+ * 批次预算窗口生命周期：异步派发批次开启独立预算命名空间（BudgetGuard batch 窗口），
      * 批次全部任务完成后窗口关闭（begin/end 成对，无泄漏）。
      */
     @Test
@@ -2032,11 +2101,11 @@ class WorldEngineTest {
         when(characterRepository.findByProjectIdAndDeletedOrderByIdAsc(1L, 0)).thenReturn(List.of(a));
         when(perceptionService.buildPerceptionText(anyLong(), anyString(), any())).thenReturn("【当前所见】测试感知");
         when(agentRuntime.trigger(any(), any(), any())).thenThrow(new RuntimeException("AI 不可用"));
-        com.holzyn.actor.shared.port.DecisionLedgerPort ledger =
-                Mockito.mock(com.holzyn.actor.shared.port.DecisionLedgerPort.class);
+        com.holzyn.actor.shared.port.decision.DecisionLedgerPort ledger =
+                Mockito.mock(com.holzyn.actor.shared.port.decision.DecisionLedgerPort.class);
         ReflectionTestUtils.setField(engine, "decisionLedgerPort", ledger);
-        com.holzyn.actor.shared.port.DecisionRetryPort retryService =
-                Mockito.mock(com.holzyn.actor.shared.port.DecisionRetryPort.class);
+        com.holzyn.actor.shared.port.decision.DecisionRetryPort retryService =
+                Mockito.mock(com.holzyn.actor.shared.port.decision.DecisionRetryPort.class);
         when(retryService.enqueue(anyLong(), anyLong(), anyString(), any(), anyLong(), anyString()))
                 .thenReturn(true);
         ReflectionTestUtils.setField(engine, "decisionRetryPort", retryService);
@@ -2047,7 +2116,7 @@ class WorldEngineTest {
         // 24 游戏小时 × 1 角色：24 次失败全部入队重试（含原定时刻）
         verify(retryService, times(24)).enqueue(eq(1L), eq(1L), eq("npc:1"), any(), anyLong(), anyString());
         // 不可污染性：入队成功期间不落缺失、不伪造活动文本
-        verify(ledger, never()).recordMissing(anyLong(), any(com.holzyn.actor.shared.dto.CharacterProfileView.class), anyLong(), anyString());
+        verify(ledger, never()).recordMissing(anyLong(), any(com.holzyn.actor.shared.dto.character.CharacterProfileView.class), anyLong(), anyString());
         verify(characterRepository, never()).save(any(ActorCharacter.class));
         assertNull(a.getCurrentActivity(), "current_activity 保持上一小时值不变，不伪造");
     }
@@ -2066,11 +2135,11 @@ class WorldEngineTest {
         when(characterRepository.findByProjectIdAndDeletedOrderByIdAsc(1L, 0)).thenReturn(List.of(a));
         when(perceptionService.buildPerceptionText(anyLong(), anyString(), any())).thenReturn("【当前所见】测试感知");
         when(agentRuntime.trigger(any(), any(), any())).thenThrow(new RuntimeException("AI 不可用"));
-        com.holzyn.actor.shared.port.DecisionLedgerPort ledger =
-                Mockito.mock(com.holzyn.actor.shared.port.DecisionLedgerPort.class);
+        com.holzyn.actor.shared.port.decision.DecisionLedgerPort ledger =
+                Mockito.mock(com.holzyn.actor.shared.port.decision.DecisionLedgerPort.class);
         ReflectionTestUtils.setField(engine, "decisionLedgerPort", ledger);
-        com.holzyn.actor.shared.port.DecisionRetryPort retryService =
-                Mockito.mock(com.holzyn.actor.shared.port.DecisionRetryPort.class);
+        com.holzyn.actor.shared.port.decision.DecisionRetryPort retryService =
+                Mockito.mock(com.holzyn.actor.shared.port.decision.DecisionRetryPort.class);
         when(retryService.enqueue(anyLong(), anyLong(), anyString(), any(), anyLong(), anyString()))
                 .thenReturn(false);
         ReflectionTestUtils.setField(engine, "decisionRetryPort", retryService);
@@ -2078,7 +2147,7 @@ class WorldEngineTest {
         engine.advanceProject(1L, now);
 
         // 入队被拒 → 24 次决策缺失留痕（底线保持）
-        verify(ledger, times(24)).recordMissing(eq(1L), any(com.holzyn.actor.shared.dto.CharacterProfileView.class),
+        verify(ledger, times(24)).recordMissing(eq(1L), any(com.holzyn.actor.shared.dto.character.CharacterProfileView.class),
                 anyLong(), contains("AI 不可用"));
         verify(characterRepository, never()).save(any(ActorCharacter.class));
         assertNull(a.getCurrentActivity(), "回退路径同样不伪造活动文本");
@@ -2107,8 +2176,8 @@ class WorldEngineTest {
         when(agentRuntime.trigger(any(), any(), any()))
                 .thenThrow(new RuntimeException("AI 不可用"))
                 .thenReturn(AgentResult.success(AgentTrigger.ENGINE_TICK, "npc:1", null, List.of("thinking"), "ok"));
-        com.holzyn.actor.shared.port.DecisionLedgerPort ledger =
-                Mockito.mock(com.holzyn.actor.shared.port.DecisionLedgerPort.class);
+        com.holzyn.actor.shared.port.decision.DecisionLedgerPort ledger =
+                Mockito.mock(com.holzyn.actor.shared.port.decision.DecisionLedgerPort.class);
         ReflectionTestUtils.setField(engine, "decisionLedgerPort", ledger);
 
         // 真实 DecisionRetryService + mock 仓库（内存态保存，供到点扫描回读）
@@ -2134,7 +2203,7 @@ class WorldEngineTest {
         DecisionRetryService retryService = new DecisionRetryService(retryRepo);
         ReflectionTestUtils.setField(retryService, "retryEnabled", true);
         ReflectionTestUtils.setField(retryService, "initialBackoffMs", 0L); // 立即到点，便于确定性排空
-        com.holzyn.actor.shared.port.DecisionRetryPort retryPort =
+        com.holzyn.actor.shared.port.decision.DecisionRetryPort retryPort =
                 new com.holzyn.actor.domain.agent.plugin.DecisionRetryPortAdapter(
                         com.holzyn.actor.testsupport.ViewFixtures.provider(retryService));
         ReflectionTestUtils.setField(engine, "decisionRetryPort", retryPort);
@@ -2142,7 +2211,7 @@ class WorldEngineTest {
         // 第一轮：小时边界决策失败 → 入队（不落缺失）
         Map<String, Object> r1 = engine.advanceProject(1L, now);
         assertEquals("advanced", r1.get("status"));
-        verify(ledger, never()).recordMissing(anyLong(), any(com.holzyn.actor.shared.dto.CharacterProfileView.class), anyLong(), anyString());
+        verify(ledger, never()).recordMissing(anyLong(), any(com.holzyn.actor.shared.dto.character.CharacterProfileView.class), anyLong(), anyString());
         assertEquals(1, saved.size(), "1 个决策点入队 1 个重试作业");
         assertEquals(Long.valueOf(3600L), saved.get(0).getGameSecond(), "入队保存原定时刻");
 
@@ -2156,7 +2225,7 @@ class WorldEngineTest {
         assertNotNull(retryCtx, "重试重跑应带 retry 标记（决策循环据此打标 AI_RETRY）");
         assertEquals(Long.valueOf(3600L), retryCtx.gameSecond(), "重试回填到原定 gameSecond（验收 3）");
         assertEquals(Long.valueOf(1L), retryCtx.projectId());
-        verify(ledger, never()).recordMissing(anyLong(), any(com.holzyn.actor.shared.dto.CharacterProfileView.class), anyLong(), anyString());
+        verify(ledger, never()).recordMissing(anyLong(), any(com.holzyn.actor.shared.dto.character.CharacterProfileView.class), anyLong(), anyString());
         assertTrue(saved.stream().anyMatch(j -> "SUCCEEDED".equals(j.getStatus())
                         && j.getGameSecond() == 3600L),
                 "重试成功作业收口 SUCCEEDED（决策点最终以 AI/AI_RETRY 落台账）");
@@ -2180,8 +2249,8 @@ class WorldEngineTest {
         when(characterRepository.findById(1L)).thenReturn(Optional.of(a));
         when(perceptionService.buildPerceptionText(anyLong(), anyString(), any())).thenReturn("【当前所见】测试感知");
         when(agentRuntime.trigger(any(), any(), any())).thenThrow(new RuntimeException("AI 不可用"));
-        com.holzyn.actor.shared.port.DecisionLedgerPort ledger =
-                Mockito.mock(com.holzyn.actor.shared.port.DecisionLedgerPort.class);
+        com.holzyn.actor.shared.port.decision.DecisionLedgerPort ledger =
+                Mockito.mock(com.holzyn.actor.shared.port.decision.DecisionLedgerPort.class);
         ReflectionTestUtils.setField(engine, "decisionLedgerPort", ledger);
 
         ActorDecisionRetryRepository retryRepo = Mockito.mock(ActorDecisionRetryRepository.class);
@@ -2207,20 +2276,20 @@ class WorldEngineTest {
         ReflectionTestUtils.setField(retryService, "retryEnabled", true);
         ReflectionTestUtils.setField(retryService, "maxAttempts", 0); // 首次重试即耗尽
         ReflectionTestUtils.setField(retryService, "initialBackoffMs", 0L);
-        com.holzyn.actor.shared.port.DecisionRetryPort retryPort =
+        com.holzyn.actor.shared.port.decision.DecisionRetryPort retryPort =
                 new com.holzyn.actor.domain.agent.plugin.DecisionRetryPortAdapter(
                         com.holzyn.actor.testsupport.ViewFixtures.provider(retryService));
         ReflectionTestUtils.setField(engine, "decisionRetryPort", retryPort);
 
         // 第一轮：失败入队（不落缺失）
         engine.advanceProject(1L, now);
-        verify(ledger, never()).recordMissing(anyLong(), any(com.holzyn.actor.shared.dto.CharacterProfileView.class), anyLong(), anyString());
+        verify(ledger, never()).recordMissing(anyLong(), any(com.holzyn.actor.shared.dto.character.CharacterProfileView.class), anyLong(), anyString());
         assertEquals(1, saved.size());
 
         // 第二轮：排空 → 重跑仍失败 → 重试耗尽 → ABANDONED + 显式缺失留痕（原定时刻）
         engine.advanceProject(1L, now);
         verify(ledger, times(1)).recordMissing(eq(1L),
-                any(com.holzyn.actor.shared.dto.CharacterProfileView.class), eq(3600L),
+                any(com.holzyn.actor.shared.dto.character.CharacterProfileView.class), eq(3600L),
                 contains("决策重试耗尽"));
         assertTrue(saved.stream().anyMatch(j -> "ABANDONED".equals(j.getStatus())
                         && j.getGameSecond() == 3600L),

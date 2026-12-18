@@ -35,9 +35,23 @@ package com.holzyn.actor.ai.decision;
  * @param modelId 记账/健康检查用的模型名
  *
  * @param local 是否为本机托管进程（true=本地部署，false=远端/自托管网关）
+ *
+ * @param auto 端点是否来自「模型配置里的决策模型」（true=设置页配了就自动生效，没走
+ *             {@code holzyn.actor.ai.decision.base-url} 这条手工配置）
  */
 public record DecisionEndpoint(String adapterId, String baseUrl, String evaluatePath,
-                               String modelId, boolean local) {
+                               String modelId, boolean local, boolean auto) {
+
+    /**
+     * 兼容构造（5 参数）：手工配置/本地托管端点一律 {@code auto=false}。
+     *
+     * <p>保留这个重载是为了不打断既有构造点（单测里直接 {@code new DecisionEndpoint(...)} 构造了
+     * 二十多处）；新代码按需用全参构造显式标注「这个端点来自模型配置」。</p>
+     */
+    public DecisionEndpoint(String adapterId, String baseUrl, String evaluatePath,
+                            String modelId, boolean local) {
+        this(adapterId, baseUrl, evaluatePath, modelId, local, false);
+    }
 
     /** 完整 evaluate URL。 */
     public String evaluateUrl() {

@@ -30,11 +30,14 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * BrainProfileService（阶段 C C1 脑力配置）单元测试（与实现同包，domain/agent/brain/service）。
- * <p>职责：验证——默认值解析（special/ordinary/非法回退）、ensureProfile 幂等（已有不重建/
- * 缺失按默认补行/非法入参不触碰仓库）、getProfile 缺失返回 null（语义分离不自动建）、
- * resolveByRef（{@code npc:{id}} 经 {@code actor_profile.type} 定 special/ordinary + 非法引用返回 null）、
- * backfill 遍历与失败隔离。</p>
+ * Unit tests for BrainProfileService, the brain configuration of stage C, C1, in the same package
+ * domain/agent/brain/service.
+ *
+ * It verifies default value resolution (special, ordinary, and the fallback for illegal input), the idempotence of
+ * ensureProfile (an existing row is not rebuilt, a missing one is added from the defaults, and an illegal argument
+ * does not touch the repository), getProfile returning null when the row is missing (separated semantics, so a query
+ * never creates a row), resolveByRef (npc:{id} resolves special or ordinary through actor_profile.type, and an
+ * illegal reference returns null), plus the backfill traversal and its failure isolation.
  */
 class BrainProfileServiceTest {
 
@@ -46,17 +49,19 @@ class BrainProfileServiceTest {
     void setUp() {
         profileRepository = Mockito.mock(ActorAgentProfileRepository.class);
         characterRepository = Mockito.mock(ActorCharacterRepository.class);
-        //：档案读写只经 AgentProfilePort —— 真适配器包住 mock 仓储；类型判定经 CharacterQueryPort
+        // profiles are read and written only through AgentProfilePort, with the real adapter wrapping a mock
+        // repository; the type decision goes through CharacterQueryPort.
         service = new BrainProfileService(
                 com.holzyn.actor.testsupport.ViewFixtures.agentProfilePort(profileRepository));
         ReflectionTestUtils.setField(service, "characterQueryPort",
                 com.holzyn.actor.testsupport.ViewFixtures.queryPort(characterRepository, null));
     }
 
-    // ==================== 默认值解析（静态纯逻辑） ====================
+    // ==================== Default resolution (static pure logic) ====================
 
     /**
-     * 特殊智能体默认值：full/auto(premium)/realtime + planning/reflection 开（权威=系统框架 V2.0 §2.4）。
+     * Defaults for a special agent: full tier, auto premium mode, realtime pacing, with planning and reflection on;
+     * the authority is section 2.4 of the system framework V2.0.
      */
     @Test
     void defaultsForSpecial() {
@@ -70,7 +75,8 @@ class BrainProfileServiceTest {
     }
 
     /**
-     * 普通智能体默认值：light/auto(standard)/per_interval + planning/reflection 关。
+     * Defaults for an ordinary agent: light tier, auto standard mode, per_interval pacing, with planning and
+     * reflection off.
      */
     @Test
     void defaultsForOrdinary() {
@@ -84,7 +90,8 @@ class BrainProfileServiceTest {
     }
 
     /**
-     * 非法/未知类型回退：programmatic（纯程序化，AI 0 成本）+ 全部组件开关关。
+     * Fallback for an illegal or unknown type: programmatic, meaning fully procedural at zero AI cost, with every
+     * component switch off.
      */
     @Test
     void defaultsForUnknownFallsBackProgrammatic() {
@@ -99,10 +106,11 @@ class BrainProfileServiceTest {
         }
     }
 
-    // ==================== ensureProfile（幂等建行） ====================
+    // ==================== ensureProfile (idempotent row creation) ====================
 
     /**
-     * 缺失时按默认值补行（special→full 等），save 入参字段与 defaultsFor 一致。
+     * A missing row is added from the defaults, special to full and so on, and the fields handed to save match
+     * defaultsFor.
      */
     @Test
     void ensureProfileCreatesWithDefaultsWhenMissing() {
@@ -110,7 +118,7 @@ class BrainProfileServiceTest {
         when(profileRepository.save(any(ActorAgentProfile.class)))
                 .thenAnswer(inv -> inv.getArgument(0));
 
-        com.holzyn.actor.shared.dto.AgentProfileView p = service.ensureProfile("special", 3L);
+        com.holzyn.actor.shared.dto.character.AgentProfileView p = service.ensureProfile("special", 3L);
 
         assertNotNull(p);
         assertEquals("special", p.agentType());
@@ -127,7 +135,7 @@ class BrainProfileServiceTest {
     }
 
     /**
-     * 幂等：已有行直接返回（映射成视图），不重建（save 不被调用）。
+     * Idempotence: an existing row is returned directly, mapped to a view, and never rebuilt, so save is not called.
      */
     @Test
     void ensureProfileIdempotentReturnsExisting() {
@@ -138,7 +146,7 @@ class BrainProfileServiceTest {
         when(profileRepository.findByAgentTypeAndAgentRefId("ordinary", 5L))
                 .thenReturn(Optional.of(existing));
 
-        com.holzyn.actor.shared.dto.AgentProfileView p = service.ensureProfile("ordinary", 5L);
+        com.holzyn.actor.shared.dto.character.AgentProfileView p = service.ensureProfile("ordinary", 5L);
 
         assertEquals(Long.valueOf(10L), p.profileId(), "返回的正是既有那一行（不新建）");
         assertEquals("ordinary", p.agentType());
@@ -146,7 +154,7 @@ class BrainProfileServiceTest {
     }
 
     /**
-     * 非法入参（空类型/空 ID）：返回 null，不触碰仓库。
+     * An illegal argument, an empty type or an empty ID, returns null and does not touch the repository.
      */
     @Test
     void ensureProfileInvalidArgsReturnsNull() {
@@ -157,10 +165,10 @@ class BrainProfileServiceTest {
         verify(profileRepository, never()).save(any(ActorAgentProfile.class));
     }
 
-    // ==================== getProfile（只读，缺失不自动建） ====================
+    // ==================== getProfile (read only, never creates a missing row) ====================
 
     /**
-     * getProfile 缺失返回 null（语义分离：查询不建行）。
+     * getProfile returns null when the row is missing; the semantics are separated, so a query never creates a row.
      */
     @Test
     void getProfileMissingReturnsNull() {
@@ -170,7 +178,7 @@ class BrainProfileServiceTest {
     }
 
     /**
-     * getProfile 命中返回视图。
+     * getProfile returns the view when the row is found.
      */
     @Test
     void getProfilePresentReturnsEntity() {
@@ -180,29 +188,31 @@ class BrainProfileServiceTest {
         assertEquals(Long.valueOf(1L), service.getProfile("special", 1L).profileId());
     }
 
-    // ==================== resolveByRef（统一角色引用解析） ====================
+    // ==================== resolveByRef (unified character reference resolution) ====================
 
     /**
-     * {@code npc:{id}} → 类型查 {@code actor_profile.type}：type=special → ("special", id)；
-     * type=common → ("ordinary", id)；解析后 ensureProfile。
-     * <p>G1a：类型不再由引用前缀编码（{@code special:}/{@code crowd:} 已废弃）。</p>
+     * npc:{id} resolves through actor_profile.type: type=special yields ("special", id) and type=common yields
+     * ("ordinary", id), and ensureProfile then runs.
+     *
+     * Since G1a the type is no longer encoded in the reference prefix, so the special: and crowd: forms are
+     * deprecated.
      */
     @Test
     void resolveByRefResolvesTypeFromProfile() {
         when(profileRepository.findByAgentTypeAndAgentRefId(anyString(), any())).thenReturn(Optional.empty());
         when(profileRepository.save(any(ActorAgentProfile.class)))
                 .thenAnswer(inv -> inv.getArgument(0));
-        // 3=特殊型（实体默认 type=special）、12=普通型（显式 common）
+        // 3 is the special type, the entity default of type=special; 12 is the ordinary type, set explicitly to common.
         when(characterRepository.findById(3L)).thenReturn(Optional.of(character(3L)));
         when(characterRepository.findById(12L)).thenReturn(Optional.of(npc(12L)));
 
-        com.holzyn.actor.shared.dto.AgentProfileView sp = service.resolveByRef("npc:3");
+        com.holzyn.actor.shared.dto.character.AgentProfileView sp = service.resolveByRef("npc:3");
         assertNotNull(sp);
         assertEquals("special", sp.agentType());
         assertEquals(Long.valueOf(3L), sp.agentRefId());
         assertEquals("full", sp.brainLevel(), "special 解析后按默认 full");
 
-        com.holzyn.actor.shared.dto.AgentProfileView cr = service.resolveByRef("npc:12");
+        com.holzyn.actor.shared.dto.character.AgentProfileView cr = service.resolveByRef("npc:12");
         assertNotNull(cr);
         assertEquals("ordinary", cr.agentType());
         assertEquals(Long.valueOf(12L), cr.agentRefId());
@@ -210,7 +220,8 @@ class BrainProfileServiceTest {
     }
 
     /**
-     * 非法引用（非 {@code npc:} 前缀 / 历史双前缀 / 空 / 数字非法）：返回 null，不触碰仓库。
+     * An illegal reference returns null and does not touch the repository: a missing npc: prefix, the historical
+     * double prefix, an empty reference, or a non-numeric id.
      */
     @Test
     void resolveByRefInvalidReturnsNull() {
@@ -225,8 +236,8 @@ class BrainProfileServiceTest {
     }
 
     /**
-     * parseRef 解析（G1a 起为实例方法：需 NpcTypeResolver 查 {@code actor_profile.type}）：
-     * {@code npc:{id}} → ("special"/"ordinary", id)；非法回退 null。
+     * parseRef resolution, an instance method since G1a because it needs NpcTypeResolver to read actor_profile.type:
+     * npc:{id} yields ("special" or "ordinary", id), and an illegal reference falls back to null.
      */
     @Test
     void parseRefResolvesTypeFromProfile() {
@@ -247,11 +258,12 @@ class BrainProfileServiceTest {
         assertNull(service.parseRef(null));
     }
 
-    // ==================== backfillExisting（启动补行 + 失败隔离） ====================
+    // ==================== backfillExisting (startup backfill plus failure isolation) ====================
 
     /**
-     * backfill：遍历未删除特殊角色（deleted=0）→ ensureProfile("special")；遍历全部普通 NPC →
-     * ensureProfile("ordinary")；返回已确保数。
+     * Backfill walks the special characters that are not deleted, meaning deleted=0, and calls
+     * ensureProfile("special"), then walks all ordinary NPCs and calls ensureProfile("ordinary"), and returns the
+     * number of rows ensured.
      */
     @Test
     void backfillExistingIteratesCharactersAndNpcs() {
@@ -275,7 +287,8 @@ class BrainProfileServiceTest {
     }
 
     /**
-     * backfill 失败隔离：单条补行抛异常不阻断后续（其余照常补行），启动不被中断。
+     * Backfill failure isolation: an exception thrown while adding one row does not stop the rest, which are added
+     * as usual, and startup is not interrupted.
      */
     @Test
     void backfillExistingIsolatesFailures() {
@@ -284,7 +297,7 @@ class BrainProfileServiceTest {
         ActorCharacter n1 = npc(5L);
         when(characterRepository.findByDeletedOrderByIdAsc(0)).thenReturn(List.of(c1, c2, n1));
         when(profileRepository.findByAgentTypeAndAgentRefId(anyString(), any())).thenReturn(Optional.empty());
-        // 特殊角色 1 补行失败（模拟 SQL 异常），其余成功
+        // Adding the row for special character 1 fails with a simulated SQL exception, and the rest succeed.
         when(profileRepository.save(any(ActorAgentProfile.class))).thenAnswer(inv -> {
             ActorAgentProfile p = inv.getArgument(0);
             if ("special".equals(p.getAgentType()) && p.getAgentRefId() == 1L) {
@@ -297,14 +310,15 @@ class BrainProfileServiceTest {
 
         assertEquals(2, ensured, "失败的 1 条不计入，其余 2 条成功");
         ArgumentCaptor<ActorAgentProfile> captor = ArgumentCaptor.forClass(ActorAgentProfile.class);
-        // 3 次 save 尝试（含抛异常的 1 次，Mockito 记录抛异常的调用）；成功落库的是其余 2 条
+        // Three save attempts were made, including the one that threw; Mockito records the throwing call, and the
+        // other two rows are persisted.
         verify(profileRepository, times(3)).save(captor.capture());
         List<ActorAgentProfile> saved = captor.getAllValues();
         assertTrue(saved.stream().anyMatch(p -> "special".equals(p.getAgentType()) && p.getAgentRefId() == 2L));
         assertTrue(saved.stream().anyMatch(p -> "ordinary".equals(p.getAgentType()) && p.getAgentRefId() == 5L));
     }
 
-    // ==================== 工具 ====================
+    // ==================== Helpers ====================
 
     private ActorCharacter character(Long id) {
         ActorCharacter c = new ActorCharacter();
@@ -315,7 +329,8 @@ class BrainProfileServiceTest {
     private ActorCharacter npc(Long id) {
         ActorCharacter n = new ActorCharacter();
         n.setId(id);
-        // G1a：单主表下普通型必须显式 setType("common")，实体默认值是 special
+        // G1a: in the single main table an ordinary character must set type to common explicitly, because the entity
+        // default is special.
         n.setType("common");
         return n;
     }

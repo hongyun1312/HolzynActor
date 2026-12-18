@@ -1,8 +1,8 @@
 package com.holzyn.actor.ai.spring;
 
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiChatRequest.ChatMessage;
-import com.holzyn.actor.shared.dto.AiProviderConfig;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest.ChatMessage;
+import com.holzyn.actor.shared.dto.ai.AiProviderConfig;
 import com.holzyn.actor.domain.debug.entity.ActorAiCallLog;
 import com.holzyn.actor.domain.debug.repository.ActorAiCallLogRepository;
 import com.holzyn.actor.domain.debug.service.AiCallContext;
@@ -38,9 +38,9 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * AiSpringChatGateway 思考模式全局开关单测（2026-09-27 输出 token 优化轮）。
+ * AiSpringChatGateway 思考模式全局开关单测（输出 token 优化轮）。
  *
- * <p><b>背景</b>：第 3 轮长跑（R3-20260927）实测 1,114,785 输出 token 中 66.7%（742,592）是云端模型的
+ * <p><b>背景</b>：第 3 轮长跑实测 1,114,785 输出 token 中 66.7%（742,592）是云端模型的
  * 隐藏思考（DeepSeek 官方 reasoning 默认开启、effort=high，思考只回传 reasoning_content 不进正文），
  * 可见正文仅 375,295；同 prompt 在本地 llama.cpp（--reasoning off）单次输出仅 288 token。也就是说
  * 输出 token 的主因是「模型思考模式」，不是 max-tokens 分档。本轮把「是否思考」从「依赖端点默认值/
@@ -77,6 +77,9 @@ class AiSpringChatGatewayThinkingTest {
     void setUp() {
         repository = Mockito.mock(ActorAiCallLogRepository.class);
         traceService = new AiCallTraceService(repository);
+        // A directly constructed service keeps the off default of the full-payload switch (@Value-injected only),
+        // but this test asserts detail_json, so turn it on explicitly.
+        ReflectionTestUtils.setField(traceService, "fullPayloadEnabled", true);
         factory = Mockito.mock(DynamicChatModelFactory.class);
         chatModel = Mockito.mock(OpenAiChatModel.class);
         ModelApiService modelApiService = Mockito.mock(ModelApiService.class);
@@ -288,7 +291,58 @@ class AiSpringChatGatewayThinkingTest {
                 "流式 trace 也应记录顶层 thinking 字段");
     }
 
-    // ==================== ③ 启动期可观测性 ====================
+    // ==================== ③ 下发通道（本地 llama.cpp 只认模板级开关） ====================
+
+    /**
+     * Channel both, the default deployment. A local runner ignores the thinking field and answers it
+     * with reasoning tokens anyway, so the template switch rides along; a cloud runner ignores the
+     * field it does not know. Both go out, and the trace records exactly that body.
+     */
+    @Test
+    void bothChannelSendsThinkingAndTemplateSwitch() {
+        setThinking("disabled", "");
+        setChannel("both");
+        when(chatModel.call(any(Prompt.class))).thenReturn(buildResponse("ok", usage(10, 5)));
+        AiChatRequest request = new AiChatRequest(null,
+                java.util.List.of(new ChatMessage("user", "hi")), null, null, false);
+
+        AiCallContext.run("card_gen", 5L, () -> gateway.chatCompletion(9L, CONFIG, request));
+
+        ArgumentCaptor<Prompt> promptCaptor = ArgumentCaptor.forClass(Prompt.class);
+        verify(chatModel).call(promptCaptor.capture());
+        OpenAiChatOptions opts = (OpenAiChatOptions) promptCaptor.getValue().getOptions();
+        assertEquals(Map.of(
+                "thinking", Map.of("type", "disabled"),
+                "chat_template_kwargs", Map.of("enable_thinking", false)), opts.getExtraBody());
+
+        traceService.awaitIdle(2000);
+        ArgumentCaptor<ActorAiCallLog> captor = ArgumentCaptor.forClass(ActorAiCallLog.class);
+        verify(repository).save(captor.capture());
+        assertTrue(captor.getValue().getDetailJson().contains("\"chat_template_kwargs\":{\"enable_thinking\":false}"),
+                "trace should record the template switch the endpoint really received");
+    }
+
+    /**
+     * Channel template: for a provider that rejects the unknown thinking field but still needs the
+     * switch, only chat_template_kwargs goes out.
+     */
+    @Test
+    void templateChannelSendsOnlyTemplateSwitch() {
+        setThinking("disabled", "");
+        setChannel("template");
+        when(chatModel.call(any(Prompt.class))).thenReturn(buildResponse("ok", usage(10, 5)));
+        AiChatRequest request = new AiChatRequest(null,
+                java.util.List.of(new ChatMessage("user", "hi")), null, null, false);
+
+        gateway.chatCompletion(9L, CONFIG, request);
+
+        ArgumentCaptor<Prompt> promptCaptor = ArgumentCaptor.forClass(Prompt.class);
+        verify(chatModel).call(promptCaptor.capture());
+        OpenAiChatOptions opts = (OpenAiChatOptions) promptCaptor.getValue().getOptions();
+        assertEquals(Map.of("chat_template_kwargs", Map.of("enable_thinking", false)), opts.getExtraBody());
+    }
+
+    // ==================== ④ 启动期可观测性 ====================
 
     /**
      * {@code @PostConstruct logThinkingPolicy()} 必须对 null/空串/大小写混乱/非法值全部安全：
@@ -316,6 +370,11 @@ class AiSpringChatGatewayThinkingTest {
     private void setThinking(String mode, String effort) {
         ReflectionTestUtils.setField(gateway, "thinkingMode", mode);
         ReflectionTestUtils.setField(gateway, "thinkingEffort", effort);
+    }
+
+    /** Channel under test; null keeps the legacy thinking-only body, which every older case assumes. */
+    private void setChannel(String channel) {
+        ReflectionTestUtils.setField(gateway, "thinkingChannel", channel);
     }
 
     /** 构造带用量/模型元数据的响应 */

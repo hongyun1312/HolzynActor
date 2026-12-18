@@ -39,7 +39,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
- * 示例世界自动注入器单元测试（M6 改走 v3 存档导入）。
+ * 示例世界自动注入器单元测试（改走 v3 存档导入）。
  *
  * <p>覆盖五态：开关关 / 已有世界 / 资源缺失 / 全新库正常注入 / 导入失败降级不抛。
  * 注入路径用 mock（{@code WorldArchiveService.importPackage} 不真跑），成功态以测试 classpath 资源

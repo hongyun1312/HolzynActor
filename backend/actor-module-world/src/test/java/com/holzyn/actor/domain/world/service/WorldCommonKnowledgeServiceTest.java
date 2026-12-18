@@ -1,14 +1,16 @@
 package com.holzyn.actor.domain.world.service;
 
-import com.holzyn.actor.shared.dto.AiChatResult;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
 import com.holzyn.actor.domain.world.entity.ActorWorldSetting;
 import com.holzyn.actor.domain.world.repository.ActorWorldSettingRepository;
 import com.holzyn.actor.shared.port.AiGateway;
 import com.holzyn.actor.shared.port.PromptCatalog;
 import com.holzyn.actor.shared.port.TraceContextPort;
+import com.holzyn.actor.shared.port.project.WorldGatePort;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.LocalDateTime;
 import java.util.Optional;
@@ -31,7 +33,7 @@ import static org.mockito.Mockito.when;
  * <p>职责：① AI 生成 300-500 字精炼常识并写库（含 commonKnowledgeAt 时间戳）；
  * ② 幂等（世界观未变跳过）；③ AI 输出过短/空 → 保留旧值 fail-open；④ 输出清洗
  * （markdown 围栏剥除/超长截断 500/过短 null）；⑤ 定期扫描按最新版本分组补生成。</p>
- * <p>背景：2026-10-08 外网冒烟发现 AiContextInjector.worldBrief 硬截断世界观原文
+ * <p>背景： 外网冒烟发现 AiContextInjector.worldBrief 硬截断世界观原文
  * （停在「农业工具改」句中）→ 新增本服务：依最新世界观 AI 生成 300-500 字精炼
  * 「该世界角色都知道的常识」，注入器优先使用（完整返回不截断）。</p>
  */
@@ -63,9 +65,16 @@ class WorldCommonKnowledgeServiceTest {
         traceContextPort = mock(TraceContextPort.class);
         service = new WorldCommonKnowledgeService(worldSettingRepository, templateService, aiChatGateway,
                 traceContextPort);
+        // The gate is bound in every Spring context; a hand-built instance only needs the pass-through shape.
+        WorldGatePort gate = mock(WorldGatePort.class);
+        Mockito.doAnswer(inv -> {
+            ((Runnable) inv.getArgument(1)).run();
+            return null;
+        }).when(gate).tryMaintenance(anyString(), any());
+        ReflectionTestUtils.setField(service, "worldGate", gate);
         // trace 端口默认返回 null（未打桩），会把 AI 结果吞掉——按既有范式透传执行 Supplier
         when(traceContextPort.traceAiCall(anyString(), any(),
-                org.mockito.ArgumentMatchers.<java.util.function.Supplier<com.holzyn.actor.shared.dto.AiChatResult>>any()))
+                org.mockito.ArgumentMatchers.<java.util.function.Supplier<com.holzyn.actor.shared.dto.ai.AiChatResult>>any()))
                 .thenAnswer(inv -> ((java.util.function.Supplier<?>) inv.getArgument(2)).get());
         when(templateService.render(anyLong(), anyLong(), eq("world_common_knowledge"), any()))
                 .thenReturn("渲染后的常识提炼提示词");

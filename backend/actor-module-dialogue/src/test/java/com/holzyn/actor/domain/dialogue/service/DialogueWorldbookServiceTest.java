@@ -157,8 +157,8 @@ class DialogueWorldbookServiceTest {
         when(worldbookRepository.findBySessionIdAndEnabledTrueOrderByPriorityAscIdAsc(7L))
                 .thenReturn(List.of(entry(1L, "灵脉", "灵脉是青禾村的灵气源头", true, 0)));
         String ctx = service.worldbookContext(7L, List.of("灵脉在哪里"), null);
-        assertTrue(ctx.contains("【世界书片段】"));
-        assertTrue(ctx.contains("〔关键词「灵脉」〕"));
+        assertTrue(ctx.contains("【Worldbook entry】"));
+        assertTrue(ctx.contains("[keyword \"灵脉\"]"));
         assertTrue(ctx.contains("灵脉是青禾村的灵气源头"));
     }
 

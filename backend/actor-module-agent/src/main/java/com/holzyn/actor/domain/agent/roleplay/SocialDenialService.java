@@ -19,11 +19,11 @@
 package com.holzyn.actor.domain.agent.roleplay;
 
 import com.holzyn.actor.shared.util.NpcRefs;
-import com.holzyn.actor.shared.port.MemoryPort;
+import com.holzyn.actor.shared.port.memory.MemoryPort;
 import com.holzyn.actor.domain.agent.learning.service.RelationDynamicsService;
-import com.holzyn.actor.shared.port.NpcStatePort;
-import com.holzyn.actor.shared.port.SandboxStatePort;
-import com.holzyn.actor.shared.port.WorldClockReadPort;
+import com.holzyn.actor.shared.port.character.NpcStatePort;
+import com.holzyn.actor.shared.port.map.SandboxStatePort;
+import com.holzyn.actor.shared.port.world.WorldClockReadPort;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
@@ -45,19 +45,19 @@ public class SocialDenialService {
     /** 拒绝后对搭话者好感降低量 */
     public static final int AFFINITY_DROP = -2;
 
-    @Autowired(required = false)
+    @Autowired
     private MemoryPort agentMemoryService;
 
     @Autowired(required = false)
     private RelationDynamicsService relationDynamicsService;
 
-    @Autowired(required = false)
-    private com.holzyn.actor.shared.port.NpcStatePort npcStateService;
+    @Autowired
+    private com.holzyn.actor.shared.port.character.NpcStatePort npcStateService;
 
-    @Autowired(required = false)
+    @Autowired
     private SandboxStatePort sandboxSseHub;
 
-    @Autowired(required = false)
+    @Autowired
     private WorldClockReadPort worldClockService;
 
     /**
@@ -84,7 +84,7 @@ public class SocialDenialService {
             return;
         }
         Long gs = gameSecond;
-        if (gs == null && worldClockService != null) {
+        if (gs == null ) {
             try {
                 gs = worldClockService.currentEngineGameSecond(projectId);
             } catch (Exception e) {
@@ -105,9 +105,6 @@ public class SocialDenialService {
 
     /** ① 记忆 L1：被搭话没理会（importance 3=值得记住的日常事件；写入失败静默）。 */
     private void writeMemory(Long projectId, String npcRef, String partnerName, Long gs) {
-        if (agentMemoryService == null) {
-            return;
-        }
         try {
             String who = partnerName == null || partnerName.isBlank() ? "有人" : partnerName;
             agentMemoryService.recordObservation(projectId, npcRef, denialMemoryText(npcRef, who, gs), 3);
@@ -165,7 +162,7 @@ public class SocialDenialService {
 
     /** ③ 情绪异步评估一次（拒绝是轻微负面社交事件；冷却/门控在服务内）。 */
     private void evaluateEmotion(Long projectId, String npcRef, String npcType, Long gs) {
-        if (npcStateService == null || npcRef == null) {
+        if (npcRef == null) {
             return;
         }
         try {
@@ -178,9 +175,6 @@ public class SocialDenialService {
 
     /** ④ 沙盘想法气泡（拒绝理由；失败静默）。 */
     private void publishThought(Long projectId, String npcRef, String denialText, Long gs) {
-        if (sandboxSseHub == null) {
-            return;
-        }
         try {
             String thought = denialText == null || denialText.isBlank()
                     ? "（正忙，没顾上理会。）" : "（" + stripBrackets(denialText) + "）";

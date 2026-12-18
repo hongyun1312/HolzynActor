@@ -35,7 +35,7 @@ import com.holzyn.actor.domain.project.service.ProjectService;
 /**
  * 首次建库时注入内置示例世界（成品存档，用户一打开就能看见完整世界）。
  *
- * <p><b>V1.1.2-beta.1 M6 变更</b>：以前是"把一个 v2 逐表 JSON 包灌进单库"，分档存储之后那条链路
+ * <p><b>V1.1.2-beta.1 变更</b>：以前是"把一个 v2 逐表 JSON 包灌进单库"，分档存储之后那条链路
  * 已经被删除（设计 §3.11 Q4：不再保留 v2 导入）。现在内置资源是<b>一个 v3 存档包</b>
  * （{@code .holzyn} = 世界目录 zip），直接走 {@link WorldArchiveService#importPackage}——
  * 与用户手动"导入存档"是同一条代码路径，因此导入正确性（uid 冲突改写、{@code project_id} 改写、
@@ -44,7 +44,7 @@ import com.holzyn.actor.domain.project.service.ProjectService;
  * <p>准入：只在目录库"一行世界都没有"时执行。已有任何世界（用户的真实存档）时一律跳过——
  * 示例世界是引导，不是"每次启动补一个"。</p>
  *
- * <p><b>内置包默认不随仓库分发（M6）</b>：v2 的 {@code demo-world/qingyu-town.holzyn}（0.11 MB 逐表 JSON）
+ * <p><b>内置包默认不随仓库分发</b>：v2 的 {@code demo-world/qingyu-town.holzyn}（0.11 MB 逐表 JSON）
  * 已经无法被本版本导入，而 v3 包 = 整个世界目录，实测同一个世界是 ~12 MB（世界库本身已压缩，
  * 再 zip 也压不动），放进仓库会让历史体积翻倍。<b>行为</b>：资源缺失时打一条 WARN 并跳过
  * （不阻断启动），用户可用存档选单的「导入存档」导入任意 {@code .holzyn}。

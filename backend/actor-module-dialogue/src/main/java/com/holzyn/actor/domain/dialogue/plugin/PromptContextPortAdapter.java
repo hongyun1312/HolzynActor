@@ -19,13 +19,13 @@
 package com.holzyn.actor.domain.dialogue.plugin;
 
 import com.holzyn.actor.domain.conversation.service.ConversationContextService;
-import com.holzyn.actor.shared.port.PromptContextPort;
+import com.holzyn.actor.shared.port.platform.PromptContextPort;
 import org.springframework.beans.factory.ObjectProvider;
 
 import java.util.List;
 
 /**
- * {@link PromptContextPort} 的过渡实现（P126，；R7 随 dialogue 构件收口）。
+ * {@link PromptContextPort} 的过渡实现（P126， 随 dialogue 构件收口）。
  *
  * <p><b>为什么委托而不是把逻辑搬过来</b>：这段组装（记忆 + RAG + 人群环境）在 dialogue 侧还有
  * 第二个消费者（{@code DialogueContextAssembler} 的冻结快照组装）。把逻辑复制一份到适配器，

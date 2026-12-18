@@ -20,17 +20,17 @@ package com.holzyn.actor.domain.item.plugin;
 
 import com.holzyn.actor.domain.item.entity.ActorItemDef;
 import com.holzyn.actor.domain.item.service.InventoryService;
-import com.holzyn.actor.shared.dto.ItemDefView;
-import com.holzyn.actor.shared.dto.ItemTransferCommand;
-import com.holzyn.actor.shared.dto.ItemView;
-import com.holzyn.actor.shared.port.ItemQueryPort;
+import com.holzyn.actor.shared.dto.item.ItemDefView;
+import com.holzyn.actor.shared.dto.item.ItemTransferCommand;
+import com.holzyn.actor.shared.dto.item.ItemView;
+import com.holzyn.actor.shared.port.item.ItemQueryPort;
 import org.springframework.beans.factory.ObjectProvider;
 
 import java.util.List;
 import java.util.Optional;
 
 /**
- * 物品查询与转移的过渡实现（R7 随 item 构件收口）。
+ * 物品查询与转移的过渡实现（随 item 构件收口）。
  *
  * <p><b>为什么走 {@link ObjectProvider}</b>：{@code InventoryService} 只在
  * {@code holzyn.actor.item.enabled=true} 时装配；端口在关闭时给空结果、拒绝转移，

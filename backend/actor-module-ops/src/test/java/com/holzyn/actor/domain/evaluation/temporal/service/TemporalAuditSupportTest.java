@@ -90,7 +90,7 @@ class TemporalAuditSupportTest {
     @Test
     void classifyActionCoversFiveTypes() {
         assertEquals("移动", TemporalAuditSupport.classifyAction("前往镇口查看动静"));
-        // 「睡去」不是位移：裸「去」曾把这类小动作误判成移动，连带 R1 虚高
+        // 「睡去」不是位移：裸「去」曾把这类小动作误判成移动，连带 虚高
         assertEquals("等待", TemporalAuditSupport.classifyAction("夜半醒来，听着屋外风声又迷糊睡去"));
         assertEquals("交谈", TemporalAuditSupport.classifyAction("和铁匠说了几句"));
         assertEquals("劳作", TemporalAuditSupport.classifyAction("修补屋顶"));

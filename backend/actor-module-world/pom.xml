@@ -6,7 +6,7 @@
     <parent>
         <groupId>com.holzyn</groupId>
         <artifactId>holzyn-actor-parent</artifactId>
-        <version>1.1.4-beta.1</version>
+        <version>1.1.5-beta.1</version>
     </parent>
 
     <artifactId>actor-module-world</artifactId>
@@ -23,7 +23,7 @@
       共 64 个主源码。选它们的唯一依据是**依赖闭合**：这四个包对本域其它包的依赖为 0
       （repository 只 import entity），因此可以整包搬走而不带动任何服务。
       service(49) / fact(22) / vo(18) / controller(12) / adjudicate(11) / config(11) /
-      authority(10) / dialog(8) / effect(8) 仍在 legacy，待 B5 次批把跨域引用换成契约后再迁。
+ authority(10) / dialog(8) / effect(8) 仍在 legacy，待 次批把跨域引用换成契约后再迁。
     -->
 
     <dependencies>
@@ -42,7 +42,7 @@
         </dependency>
 
         <!--
-          世界侧的 12 个 Controller（B5 第二批随主源码迁入）：@RestController / ResponseEntity / SseEmitter。
+ 世界侧的 12 个 Controller（第二批随主源码迁入）：@RestController / ResponseEntity / SseEmitter。
           与 actor-module-worldgen 同口径——带 HTTP 面的领域构件直接引 webmvc starter，
           而不是把 Controller 留在 legacy（那样「世界模块的对外契约」会散在两个构件里）。
         -->
@@ -97,7 +97,7 @@
             <artifactId>mockito-core</artifactId>
             <scope>test</scope>
         </dependency>
-        <!-- R4a-A3：账本「同事务」是必须证明的语义，而它只能靠真库证明（回滚后行必须消失）。
+        <!-- 账本「同事务」是必须证明的语义，而它只能靠真库证明（回滚后行必须消失）。
              与 legacy 的 WorldScheduledGateTest 同一手法：内存 H2 + 真事务管理器，不启动 Spring 上下文。 -->
         <dependency>
             <groupId>com.h2database</groupId>

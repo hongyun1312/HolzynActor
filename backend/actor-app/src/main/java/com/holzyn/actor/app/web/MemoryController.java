@@ -51,56 +51,46 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 长期记忆控制器。
- * <p>职责：提供记忆列表（项目级+角色级）、删除（软删）与手动触发抽取接口；
- * 归属以当前登录用户为准（服务层校验）；统一返回 R&lt;T&gt;。</p>
+ * Long-term memory controller.
+ *
+ * Exposes the memory list at project and character scope, soft deletion, and manual extraction. Ownership
+ * is resolved from the current user by the service layer, and every response uses the R envelope.
  */
 @RestController
 @RequestMapping("/api")
 @RequiredArgsConstructor
 public class MemoryController {
 
-    /** 记忆组件（接线：旧 MemoryService 已删，直连 AgentMemoryService） */
+    /** Memory component. The previous MemoryService was removed and AgentMemoryService is used directly. */
     private final AgentMemoryService memoryService;
 
-    /** L3 核心记忆组件 */
+    /** L3 core memory component. */
     private final CoreMemoryService coreMemoryService;
 
-    /** 归档 */
+    /** Archive component. */
     private final MemoryArchiveService archiveService;
 
-    /** 记忆巩固编排 */
+    /** Memory consolidation orchestration. */
     private final MemoryConsolidationService consolidationService;
 
-    /** 记忆治理健康度 */
+    /** Memory governance health. */
     private final MemoryHealthService healthService;
 
-    /** L1 模糊引擎（模糊状态列表/详情/手动触发；字段注入保持构造器不变） */
+    /** L1 fuzzification engine for fuzz state listing, detail, and manual triggering; field-injected to keep the constructor unchanged. */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.holzyn.actor.domain.memory.service.L1FuzzificationService fuzzService;
 
-    /** 跨层蒸馏服务（记忆谱系反向链） */
+    /** Cross-tier distillation service that builds the reverse memory lineage chain. */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.holzyn.actor.domain.memory.service.MemoryDistillService distillService;
 
-    /** 预算化注入路由（注入路由预览 + trace 回放） */
+    /** Budgeted injection router used for injection route previews and trace replay. */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.holzyn.actor.domain.memory.service.MemoryInjectionRouter injectionRouter;
 
     /**
-     * 记忆列表（归属校验）。
-     *
-     * @param projectId 项目 ID
-     *
-     * @param characterId 角色 ID（可空：空=项目全部记忆；非空=该特殊角色记忆）
-     *
-     * @param characterRef 统一角色引用（B5：crowd:{id} 普通 NPC 记忆；与 characterId 二选一，优先）
-     *
-     * @param page 页码（从 1 起，默认 1）
-     *
-     * @param size 每页条数（默认 20）
-     *
-     * @return 分页记忆 VO
+     * Lists memories with ownership validation. characterRef takes precedence over characterId, and an empty
+     * character filter means every memory of the project. The page starts at 1 and the size defaults to 20.
      */
     @GetMapping("/worlds/{projectId}/memories")
     public R<PageResult<MemoryVO>> list(@PathVariable("projectId") Long projectId,
@@ -112,21 +102,9 @@ public class MemoryController {
     }
 
     /**
-     * 工作记忆（L1）列表。
-     *
-     * @param projectId 项目 ID
-     *
-     * @param characterId 角色 ID（可空：空=项目级工作项；非空=该特殊角色工作项）
-     *
-     * @param characterRef 统一角色引用（crowd:{id} 普通 NPC；与 characterId 二选一，优先）
-     *
-     * @param status 状态过滤（active/consolidated/expired，可空=全部）
-     *
-     * @param page 页码（从 1 起，默认 1）
-     *
-     * @param size 每页条数（默认 20）
-     *
-     * @return 分页工作记忆 VO
+     * Lists working memories, meaning L1 items, filtered by status active, consolidated, or expired, where
+     * an empty status means all of them. characterRef takes precedence over characterId, and an empty
+     * character filter means project-level items.
      */
     @GetMapping("/worlds/{projectId}/working-memories")
     public R<PageResult<MemoryWorkingVO>> listWorking(@PathVariable("projectId") Long projectId,
@@ -139,15 +117,8 @@ public class MemoryController {
     }
 
     /**
-     * 核心记忆（L3）详情：静态基线只读渲染 + 动态核心块列表（重要度 desc）。
-     *
-     * @param projectId 项目 ID
-     *
-     * @param characterId 角色 ID（可空：空=项目级核心块；非空=该特殊角色核心块）
-     *
-     * @param characterRef 统一角色引用（crowd:{id} 普通 NPC；与 characterId 二选一，优先）
-     *
-     * @return 核心记忆详情 VO（baselineText + blocks）
+     * Returns the L3 core memory detail, namely the read-only static baseline plus the dynamic core blocks
+     * ordered by descending importance.
      */
     @GetMapping("/worlds/{projectId}/core-memories")
     public R<CoreMemoryVO> coreDetail(@PathVariable("projectId") Long projectId,
@@ -158,11 +129,8 @@ public class MemoryController {
     }
 
     /**
-     * 新建核心块：校验块键合法/内容有界/每角色 ≤8 块。
-     *
-     * @param projectId 项目 ID
-     *
-     * @return 新建的块 VO
+     * Creates a core block after checking that the block key is legal, the content is bounded, and the
+     * character holds at most eight blocks.
      */
     @PostMapping("/worlds/{projectId}/core-memories")
     public R<CoreBlockVO> createCoreBlock(@PathVariable("projectId") Long projectId,
@@ -178,13 +146,7 @@ public class MemoryController {
     }
 
     /**
-     * 核心块。
-     *
-     * @param projectId 项目 ID
-     *
-     * @param blockId 核心块主键
-     *
-     * @return 新版本的块 VO
+     * Updates a core block and returns the new version.
      */
     @PutMapping("/worlds/{projectId}/core-memories/{blockId}")
     public R<CoreBlockVO> updateCoreBlock(@PathVariable("projectId") Long projectId,
@@ -199,13 +161,7 @@ public class MemoryController {
     }
 
     /**
-     * 删除核心块。
-     *
-     * @param projectId 项目 ID
-     *
-     * @param blockId 核心块主键
-     *
-     * @return 删除确认
+     * Deletes a core block.
      */
     @DeleteMapping("/worlds/{projectId}/core-memories/{blockId}")
     public R<Map<String, Object>> deleteCoreBlock(@PathVariable("projectId") Long projectId,
@@ -215,7 +171,8 @@ public class MemoryController {
     }
 
     /**
-     * 解析归属角色引用（对齐 listWorking 口径）：characterRef 优先；characterId → special:{id}；否则 null=项目级。
+     * Resolves the owning character reference with the same rule as listWorking: characterRef wins, then
+     * characterId mapped through special:{id}, and otherwise null for project scope.
      */
     private String resolveRef(Long projectId, Long characterId, String characterRef) {
         if (characterRef != null && !characterRef.isBlank()) {
@@ -227,26 +184,10 @@ public class MemoryController {
         return null;
     }
 
-    // ==================== 归档（设计 §8：触发/版本链/还原/检索/导出/超龄扫描） ====================
+    // ==================== Archiving (design section 8: triggering, version chain, restore, search, export, age scan) ====================
 
     /**
-     * 归档列表（按项目 + 可选 角色/类型/原因/关键词 过滤分页）。
-     *
-     * @param projectId 项目 ID
-     *
-     * @param characterRef 归属角色（可空=全部；special:{id}/crowd:{id}）
-     *
-     * @param type 归档类型（semantic/episodic/reflection/plan/core/working，可空）
-     *
-     * @param reason 归档原因（age/superseded/downgraded/evicted/manual，可空）
-     *
-     * @param keyword 内容关键词（可空）
-     *
-     * @param page 页码（1 起）
-     *
-     * @param size 每页条数
-     *
-     * @return 分页归档 VO
+     * Lists archives for a project with optional filters on character, type, reason, and keyword.
      */
     @GetMapping("/worlds/{projectId}/archives")
     public R<PageResult<ArchiveVO>> listArchives(@PathVariable("projectId") Long projectId,
@@ -260,13 +201,10 @@ public class MemoryController {
     }
 
     /**
-     * 批量手动归档：按来源表分发——memory=长期记忆 / core=核心块。逐条写归档 + 软删。
-     *
-     * @param projectId 项目 ID
-     *
-     * @param body 入参：{sourceTable: "actor_memory"|"actor_memory_core", ids: [...]}（九模块规范化重构 core 表名 actor_core_memory → actor_memory_core）
-     *
-     * @return 实际归档条数
+     * Archives entries manually in a batch, dispatching on the source table, where memory means long-term
+     * memory and core means core blocks, and writing one archive entry plus a soft delete per row. The body
+     * carries sourceTable as actor_memory or actor_memory_core and ids as a list; the core table was renamed
+     * from actor_core_memory to actor_memory_core by the nine-module normalization.
      */
     @PostMapping("/worlds/{projectId}/archives/manual")
     public R<Map<String, Object>> manualArchive(@PathVariable("projectId") Long projectId,
@@ -278,9 +216,8 @@ public class MemoryController {
     }
 
     /**
-     * 还原归档条目：按 source_table 新建回来源表 + 标记 restored + 去重跳过。
-     *
-     * @param archiveId 归档主键
+     * Restores an archive entry by recreating the row in its source table, marking it restored, and
+     * skipping duplicates.
      */
     @PostMapping("/archives/{archiveId}/restore")
     public R<Map<String, Object>> restoreArchive(@PathVariable("archiveId") Long archiveId) {
@@ -288,11 +225,7 @@ public class MemoryController {
     }
 
     /**
-     * 手动触发超龄归档扫描。
-     *
-     * @param projectId 项目 ID
-     *
-     * @return 归档条数
+     * Triggers the age-based archive scan manually.
      */
     @PostMapping("/worlds/{projectId}/archives/scan-age")
     public R<Map<String, Object>> scanAge(@PathVariable("projectId") Long projectId) {
@@ -301,15 +234,8 @@ public class MemoryController {
     }
 
     /**
-     * 归档导出下载。
-     *
-     * @param projectId 项目 ID
-     *
-     * @param characterRef 归属角色（可空=全项目）
-     *
-     * @param format json / markdown（默认 json）
-     *
-     * @return 文本文件流（Content-Disposition 下载）
+     * Downloads the archive export as json or markdown, json by default, with a Content-Disposition
+     * attachment header.
      */
     @GetMapping("/worlds/{projectId}/archives/export")
     public ResponseEntity<byte[]> exportArchives(@PathVariable("projectId") Long projectId,
@@ -322,7 +248,7 @@ public class MemoryController {
         try {
             filename = URLEncoder.encode(filename, StandardCharsets.UTF_8);
         } catch (Exception ignored) {
-            // 编码失败使用默认名
+            // Encoding failure keeps the default name.
         }
         return ResponseEntity.ok()
                 .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename*=UTF-8''" + filename)
@@ -331,11 +257,7 @@ public class MemoryController {
     }
 
     /**
-     * 归档条目软删。
-     *
-     * @param archiveId 归档主键
-     *
-     * @return 删除确认
+     * Soft-deletes an archive entry.
      */
     @DeleteMapping("/archives/{archiveId}")
     public R<Map<String, Object>> deleteArchive(@PathVariable("archiveId") Long archiveId) {
@@ -344,14 +266,11 @@ public class MemoryController {
     }
 
     /**
-     * L2 记忆更新。
-     * <p>用于修正/演进同一条事实，读取命中旧版本后代时以最新版本为准（缓解「自信地错」）。</p>
+     * Updates an L2 memory.
      *
-     * @param memoryId 记忆主键
-     *
-     * @param body 入参：{content 必填, importance?}
-     *
-     * @return 新版本记忆 VO
+     * The endpoint corrects or evolves a single fact, so a later read that hits the old version resolves to
+     * the newest one, which mitigates confident errors. The body carries content, which is required, and an
+     * optional importance.
      */
     @PutMapping("/memories/{memoryId}")
     public R<MemoryVO> updateMemory(@PathVariable("memoryId") Long memoryId,
@@ -366,21 +285,12 @@ public class MemoryController {
         return R.ok(MemoryVO.of(next));
     }
 
-    // ==================== 检索注入与巩固收尾（设计 §9/§10/§11.3） ====================
+    // ==================== Retrieval injection and consolidation (design sections 9, 10, and 11.3) ====================
 
     /**
-     * 分场景注入预览：按场景（dialog/decision/perception/reflection）组装注入组合，
-     * 返回结构化结果（各段文本 + 命中记忆得分 + token 预算），供调试前端注入预览页 + 主前端预览弹窗。
-     *
-     * @param projectId 项目 ID
-     *
-     * @param characterRef 统一角色引用（special:{id}/crowd:{id}）
-     *
-     * @param scenario 场景（dialog/decision/perception/reflection，默认 dialog）
-     *
-     * @param query 检索 query（可空）
-     *
-     * @return 注入结果 Map
+     * Previews the injection composition for a scenario, one of dialog, decision, perception, or reflection,
+     * and returns the structured result with each segment text, the scores of the matched memories, and the
+     * token budget, for the debug frontend injection page and the main frontend preview dialog.
      */
     @GetMapping("/worlds/{projectId}/memory-injection/preview")
     public R<Map<String, Object>> injectionPreview(@PathVariable("projectId") Long projectId,
@@ -412,13 +322,8 @@ public class MemoryController {
     }
 
     /**
-     * 记忆治理健康度：归档量（总数/按原因/按来源/已还原）+ 版本链数（L2/L3）+ 分层分布（L1/L2/L3）。
-     *
-     * @param projectId 项目 ID
-     *
-     * @param characterRef 归属角色（可空=全项目）
-     *
-     * @return 健康度 Map
+     * Reports memory governance health: archive volume by total, reason, source, and restored count, the
+     * version chain counts for L2 and L3, and the tier distribution across L1, L2, and L3.
      */
     @GetMapping("/worlds/{projectId}/memory-health")
     public R<Map<String, Object>> memoryHealth(@PathVariable("projectId") Long projectId,
@@ -427,10 +332,10 @@ public class MemoryController {
     }
 
     /**
-     * 手动触发统一巩固编排（调试/API 兜底）：会话巩固 + 统一维护（L1 维护 + 归档维护），
-     * scene=memory_manage trace 贯穿。
-     *
-     * @param body 入参：{sessionKey? 会话 key 巩固；maintenance: true? 统一维护}
+     * Triggers the unified consolidation orchestration manually, for debugging and as an API fallback. It
+     * consolidates a conversation and runs unified maintenance that covers L1 maintenance and archiving
+     * maintenance, with the scene=memory_manage trace carried through. The body carries an optional
+     * sessionKey to consolidate and an optional maintenance flag.
      */
     @PostMapping("/memory/consolidate")
     public R<Map<String, Object>> consolidate(@RequestBody(required = false) Map<String, Object> body) {
@@ -459,7 +364,7 @@ public class MemoryController {
             try {
                 out.add(Long.parseLong(o.toString().trim()));
             } catch (Exception ignored) {
-                // 非法 id 跳过
+                // Skip an illegal id.
             }
         }
         return out;
@@ -474,7 +379,7 @@ public class MemoryController {
         } catch (Exception e) {
             return null;
         }
-    }    /** 必填字符串（缺失/空白抛 400）。 */
+    }    /** Required string; a missing or blank value raises 400. */
     private static String requireString(Map<String, Object> body, String key) {
         Object v = body == null ? null : body.get(key);
         if (v == null || v.toString().isBlank()) {
@@ -483,12 +388,12 @@ public class MemoryController {
         return v.toString().trim();
     }
 
-    /** 可选字符串（null → null）。 */
+    /** Optional string, where null stays null. */
     private static String asString(Object v) {
         return v == null ? null : v.toString().trim();
     }
 
-    /** 可选整数（null/非法 → null）。 */
+    /** Optional integer, where a null or illegal value yields null. */
     private static Integer asInt(Object v) {
         if (v == null) {
             return null;
@@ -502,11 +407,7 @@ public class MemoryController {
 
 
     /**
-     * 删除单条记忆（软删，归属校验）。
-     *
-     * @param id 记忆主键
-     *
-     * @return 删除确认
+     * Deletes a single memory as a soft delete with ownership validation.
      */
     @DeleteMapping("/memories/{id}")
     public R<Map<String, Object>> delete(@PathVariable("id") Long id) {
@@ -515,11 +416,8 @@ public class MemoryController {
     }
 
     /**
-     * 手动触发抽取（调试/补抽）：对指定角色参与的最近会话抽取一次新事实。
-     *
-     * @param id 角色主键
-     *
-     * @return 本次新增事实条数
+     * Triggers extraction manually for debugging or backfilling by pulling new facts once from the recent
+     * conversations the character took part in.
      */
     @PostMapping("/characters/{id}/memories/extract")
     public R<Map<String, Object>> extract(@PathVariable("id") Long id) {
@@ -527,16 +425,11 @@ public class MemoryController {
         return R.ok(Map.of("characterId", id, "added", added));
     }
 
-    // ==================== 记忆内核扩展 接口 ====================
+    // ==================== Memory core extension endpoints ====================
 
     /**
-     * L1 模糊状态列表。
-     *
-     * @param projectId 项目 ID
-     *
-     * @param characterRef 角色引用（可空=项目全部）
-     *
-     * @param status 状态（active/distilled/archived，可空=全部）
+     * Lists L1 fuzz states, optionally filtered by character reference or by status active, distilled, or
+     * archived.
      */
     @GetMapping("/worlds/{projectId}/memories/fuzz")
     public R<List<Map<String, Object>>> listFuzz(@PathVariable("projectId") Long projectId,
@@ -550,7 +443,7 @@ public class MemoryController {
     }
 
     /**
-     * 单条模糊详情。
+     * Returns a single fuzz state detail.
      */
     @GetMapping("/worlds/{projectId}/memories/fuzz/{workingId}")
     public R<Map<String, Object>> fuzzDetail(@PathVariable("projectId") Long projectId,
@@ -563,7 +456,7 @@ public class MemoryController {
     }
 
     /**
-     * 手动触发单条模糊。
+     * Triggers fuzzification for a single working memory.
      */
     @PostMapping("/worlds/{projectId}/memories/fuzz/trigger")
     public R<Map<String, Object>> triggerFuzz(@PathVariable("projectId") Long projectId,
@@ -580,7 +473,7 @@ public class MemoryController {
     }
 
     /**
-     * 记忆谱系。
+     * Returns the memory lineage.
      */
     @GetMapping("/worlds/{projectId}/memories/lineage")
     public R<List<Map<String, Object>>> lineage(@PathVariable("projectId") Long projectId,
@@ -606,7 +499,7 @@ public class MemoryController {
     }
 
     /**
-     * 注入路由预览。
+     * Previews the injection route.
      */
     @GetMapping("/worlds/{projectId}/memories/inject-route")
     public R<Map<String, Object>> injectRoutePreview(@PathVariable("projectId") Long projectId,
@@ -624,7 +517,7 @@ public class MemoryController {
     }
 
     /**
-     * 注入路由 trace 回放。
+     * Replays the recorded injection route traces.
      */
     @GetMapping("/worlds/{projectId}/memories/inject-route/trace")
     public R<List<Map<String, Object>>> injectRouteTrace(@PathVariable("projectId") Long projectId,
@@ -654,7 +547,7 @@ public class MemoryController {
                 }).toList());
     }
 
-    /** 模糊状态 VO → Map（JSON 序列化友好）。 */
+    /** Converts a fuzz state VO into a map that serializes cleanly to JSON. */
     private Map<String, Object> fuzzVo(com.holzyn.actor.domain.memory.service.L1FuzzificationService.FuzzStateVO vo) {
         Map<String, Object> m = new java.util.LinkedHashMap<>();
         m.put("id", vo.id());

@@ -6,12 +6,12 @@ import com.holzyn.actor.domain.dialogue.entity.ActorTalkGroupMember;
 import com.holzyn.actor.domain.dialogue.repository.ActorTalkGroupMemberRepository;
 import com.holzyn.actor.domain.dialogue.vo.DialogueGroupMemberVO;
 import com.holzyn.actor.domain.dialogue.vo.DialogueSessionVO;
-import com.holzyn.actor.shared.dto.CharacterProfileView;
-import com.holzyn.actor.shared.dto.NpcInnerStateView;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
+import com.holzyn.actor.shared.dto.character.NpcInnerStateView;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
-import com.holzyn.actor.shared.port.NpcStatePort;
-import com.holzyn.actor.shared.dto.WorldLocationView;
-import com.holzyn.actor.shared.port.LocationQueryPort;
+import com.holzyn.actor.shared.port.character.NpcStatePort;
+import com.holzyn.actor.shared.dto.world.WorldLocationView;
+import com.holzyn.actor.shared.port.world.LocationQueryPort;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -36,10 +36,11 @@ import com.holzyn.actor.domain.dialogue.service.DialogueGroupService;
 import com.holzyn.actor.domain.dialogue.service.DialogueSessionService;
 
 /**
- * 对谈群聊场景化成员服务单元测试（零 AI mock）。
- * <p>职责：验证——群聊创建在场成员初始化（显式地点/自动选在场最多地点）、换场重算在场
- * （manual 拉人保留）、拉人（manual 标记/重复 400/跨项目 404）、移除成员、成员列表
- * （present 在前 manual 在后）、清醒过滤（睡着跳过/无状态服务不过滤）、非群聊会话拒绝。</p>
+ * Unit tests for the group chat roster, with no AI involved.
+ *
+ * Covers member seeding on creation (explicit scene and busiest scene), roster recomputation on a
+ * scene switch with invites preserved, inviting (manual flag, duplicate 400, other project 404),
+ * removal, member ordering (present before invites), the awake filter and non-group rejection.
  */
 class DialogueGroupServiceTest {
 
@@ -60,21 +61,28 @@ class DialogueGroupServiceTest {
         ReflectionTestUtils.setField(service, "memberRepository", memberRepository);
         ReflectionTestUtils.setField(service, "characterQueryPort", characterQueryPort);
         ReflectionTestUtils.setField(service, "npcStatePort", npcStatePort);
-        // 默认：成员行指向的角色都存在且未软删（幽灵过滤放行；针对性用例再各自覆盖）
-        when(characterQueryPort.existsActive(anyLong(), anyLong())).thenReturn(true);
-        // 项目角色：np1/np2 在村口(10)，np3/np4 在学堂(20)
+        // Default: every roster ref resolves to a live non-player character; ghost cases override this.
+        when(characterQueryPort.profileInProject(anyLong(), anyLong()))
+                .thenAnswer(inv -> ch(inv.getArgument(0), "成员", 10L, "村口"));
+        // Project characters: np1/np2 at the village gate, np3/np4 at the school.
         when(characterQueryPort.profilesOfProject(1L))
                 .thenReturn(List.of(ch(1L, "沈守拙", 10L, "村口"), ch(2L, "林听竹", 10L, "村口"),
                         ch(3L, "陈墨", 20L, "学堂"), ch(4L, "柳三娘", 20L, "学堂")));
     }
 
-    /** 角色档案投影夹具（只填 id/name/locationId/location）。 */
+    /** Character profile fixture, filling only id, name and location. */
     private CharacterProfileView ch(Long id, String name, Long locationId, String location) {
         return new CharacterProfileView(id, name, null, null, null, null, null, null, null,
                 false, null, null, null, location, locationId, null, null, null, false, false, 1L);
     }
 
-    /** 状态投影夹具（只填作息状态机；null=无状态行）。 */
+    /** Player avatar fixture. */
+    private static CharacterProfileView player(Long id, String name, Long locationId, String location) {
+        return new CharacterProfileView(id, name, null, null, null, null, null, null, null,
+                false, null, null, "special", location, locationId, null, null, null, false, true, 1L, null);
+    }
+
+    /** State fixture, filling only the activity state; null means no state row exists. */
     private static NpcInnerStateView innerState(String activityState) {
         return new NpcInnerStateView(null, null, null, null, null, null, null, null,
                 null, null, null, null, null, null, activityState);
@@ -106,7 +114,7 @@ class DialogueGroupServiceTest {
         return m;
     }
 
-    // ==================== 群聊创建 ====================
+    // ==================== creation ====================
 
     @Test
     @SuppressWarnings("unchecked")
@@ -119,9 +127,9 @@ class DialogueGroupServiceTest {
         DialogueSessionVO created = service.createGroup(1L, 1L, 10L, "群聊");
 
         assertEquals(7L, created.id());
-        // 会话行写入口：updateLocation 携带解析出的地点（10=村口）
+        // Session write path: updateLocation receives the resolved scene.
         verify(sessionService).updateLocation(1L, 7L, 10L, "村口");
-        // 在场成员：np1/np2 落 present 行（np3/np4 在学堂不在此地点）
+        // Presence rows: np1/np2 are at this scene, np3/np4 are at the school and stay out.
         @SuppressWarnings("unchecked")
         ArgumentCaptor<List<ActorTalkGroupMember>> captor = ArgumentCaptor.forClass(List.class);
         verify(memberRepository).saveAll(captor.capture());
@@ -134,6 +142,41 @@ class DialogueGroupServiceTest {
 
     @Test
     @SuppressWarnings("unchecked")
+    void createGroupSkipsPlayerAvatar() {
+        when(sessionService.create(1L, 1L, "group", null, "群聊")).thenReturn(vo());
+        when(sessionService.get(1L, 7L)).thenReturn(vo());
+        when(sessionService.require(1L, 7L)).thenReturn(groupSession());
+        when(memberRepository.findBySessionIdAndCharacterRef(eq(7L), any())).thenReturn(Optional.empty());
+        when(characterQueryPort.profilesOfProject(1L)).thenReturn(List.of(
+                ch(1L, "沈守拙", 10L, "村口"),
+                player(9L, "旅行者", 10L, "村口")));
+
+        service.createGroup(1L, 1L, 10L, "群聊");
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<ActorTalkGroupMember>> captor = ArgumentCaptor.forClass(List.class);
+        verify(memberRepository).saveAll(captor.capture());
+        assertTrue(captor.getValue().stream().noneMatch(r -> "npc:9".equals(r.getCharacterRef())),
+                "player avatar must never join the group as an NPC member");
+        assertTrue(captor.getValue().stream().anyMatch(r -> "npc:1".equals(r.getCharacterRef())));
+    }
+
+    @Test
+    void membersHideLegacyPlayerRows() {
+        when(sessionService.require(1L, 7L)).thenReturn(groupSession());
+        when(memberRepository.findBySessionIdOrderByIdAsc(7L)).thenReturn(List.of(
+                member(1L, "npc:1", "沈守拙", DialogueGroupService.SOURCE_PRESENT),
+                member(2L, "npc:9", "旅行者", DialogueGroupService.SOURCE_PRESENT)));
+        when(characterQueryPort.profileInProject(eq(9L), eq(1L))).thenReturn(player(9L, "旅行者", 10L, "村口"));
+
+        List<DialogueGroupMemberVO> list = service.members(1L, 7L);
+
+        assertEquals(1, list.size());
+        assertEquals("npc:1", list.get(0).characterRef());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
     void createGroupAutoPicksMostPopulatedLocation() {
         when(sessionService.create(1L, 1L, "group", null, null)).thenReturn(vo());
         when(sessionService.get(1L, 7L)).thenReturn(vo());
@@ -142,17 +185,17 @@ class DialogueGroupServiceTest {
 
         service.createGroup(1L, 1L, null, null);
 
-        // 自动选在场最多的地点：村口(10) 2 人 > 学堂(20) 2 人 → 平局取角色 id 较小者所在 → 村口
+        // Busiest scene wins; a tie goes to the smaller character id, so the gate (10) beats the school.
         verify(sessionService).updateLocation(1L, 7L, 10L, "村口");
         verify(memberRepository).saveAll(anyList());
     }
 
-    // ==================== 换场 ====================
+    // ==================== scene switch ====================
 
     @Test
     @SuppressWarnings("unchecked")
     void changeLocationRecomputesPresentKeepsManual() {
-        // 会话对象可变：updateLocation 写入口按实际语义更新其地点（换场后在场按新地点重算）
+        // The session object is mutable: updateLocation applies the new scene to it.
         ActorDialogueSession gs = groupSession();
         when(sessionService.require(1L, 7L)).thenReturn(gs);
         when(sessionService.get(1L, 7L)).thenReturn(vo());
@@ -161,7 +204,7 @@ class DialogueGroupServiceTest {
             gs.setLocationName(inv.getArgument(3));
             return null;
         }).when(sessionService).updateLocation(1L, 7L, 20L, "学堂");
-        // 既有成员：present npc:1 + manual npc:3
+        // Existing roster: one present member plus one invite.
         when(memberRepository.findBySessionIdOrderByIdAsc(7L))
                 .thenReturn(List.of(member(1L, "npc:1", "沈守拙", DialogueGroupService.SOURCE_PRESENT),
                         member(2L, "npc:3", "陈墨", DialogueGroupService.SOURCE_MANUAL)));
@@ -171,11 +214,11 @@ class DialogueGroupServiceTest {
 
         service.changeLocation(1L, 7L, 20L);
 
-        // 会话 location 更新为学堂(20)
+        // Session location moves to the school.
         verify(sessionService).updateLocation(1L, 7L, 20L, "学堂");
-        // 既有 present 删除，manual 保留
+        // Present rows are dropped, the invite survives.
         verify(memberRepository).deleteBySessionIdAndSource(7L, DialogueGroupService.SOURCE_PRESENT);
-        // 新地点在场 = np3（已是 manual 不重复）+ np4（新增 present）
+        // Scene members: np3 is already invited and is not duplicated, np4 is added as present.
         @SuppressWarnings("unchecked")
         ArgumentCaptor<List<ActorTalkGroupMember>> captor = ArgumentCaptor.forClass(List.class);
         verify(memberRepository).saveAll(captor.capture());
@@ -200,8 +243,9 @@ class DialogueGroupServiceTest {
 
     @Test
     void changeLocationResolvesNameFromWorldLocationTableWhenLocationEmpty() {
-        // 第 61 轮冒烟抓修★：换场到「无角色在场」的地点（如青禾村古井）时，旧实现只靠角色 location
-        // 字符串解析名字 → null → 会话 location_name 丢失、按地点名搜索失效；修复=地点表主源。
+        // A scene with nobody in it has no character location to borrow a name from, so the world
+        // location catalog is the primary source; otherwise the session name is lost and search by
+        // location name stops working.
         LocationQueryPort wlr = mock(LocationQueryPort.class);
         ReflectionTestUtils.setField(service, "worldLocationRepository", wlr);
         when(wlr.findById(99L)).thenReturn(new WorldLocationView(99L, "青禾村古井", null, null,
@@ -217,21 +261,21 @@ class DialogueGroupServiceTest {
         verify(sessionService).updateLocation(1L, 7L, 99L, "青禾村古井");
     }
 
-    // ==================== 拉人 / 移除 ====================
+    // ==================== invite and remove ====================
 
     @Test
     void inviteAddsManualMember() {
         when(sessionService.require(1L, 7L)).thenReturn(groupSession());
         when(characterQueryPort.profileInProject(5L, 1L)).thenReturn(ch(5L, "赵铁柱", null, "铁匠铺"));
         when(memberRepository.findBySessionIdAndCharacterRef(7L, "npc:5")).thenReturn(Optional.empty());
-        // 拉人后成员列表 = 既有在场 + 新增 manual（服务保存后重读仓库）
+        // After inviting, the roster is the present members plus the new invite.
         when(memberRepository.findBySessionIdOrderByIdAsc(7L))
                 .thenReturn(List.of(member(1L, "npc:1", "沈守拙", DialogueGroupService.SOURCE_PRESENT),
                         member(3L, "npc:5", "赵铁柱", DialogueGroupService.SOURCE_MANUAL)));
 
         List<DialogueGroupMemberVO> after = service.invite(1L, 7L, "npc:5");
 
-        // 拉人成员行：manual 标记 + 角色名冗余
+        // The invited row carries the manual source and the character name copied in.
         org.mockito.ArgumentCaptor<ActorTalkGroupMember> captor =
                 org.mockito.ArgumentCaptor.forClass(ActorTalkGroupMember.class);
         verify(memberRepository).save(captor.capture());
@@ -286,12 +330,12 @@ class DialogueGroupServiceTest {
         assertTrue(e.getMessage().contains("不在群聊中"));
     }
 
-    // ==================== 成员列表 / 清醒过滤 ====================
+    // ==================== roster and awake filter ====================
 
     @Test
     void membersOrderedPresentFirstThenManual() {
         when(sessionService.require(1L, 7L)).thenReturn(groupSession());
-        // 仓库按 id 序返回 manual(先加入) + present(后重算) → 服务应稳定重排 present 在前
+        // The repository returns invites first and present rows after, so the service must reorder them.
         when(memberRepository.findBySessionIdOrderByIdAsc(7L))
                 .thenReturn(List.of(member(2L, "npc:3", "陈墨", DialogueGroupService.SOURCE_MANUAL),
                         member(1L, "npc:1", "沈守拙", DialogueGroupService.SOURCE_PRESENT)));
@@ -319,7 +363,7 @@ class DialogueGroupServiceTest {
         assertEquals(1, awake.size());
         assertEquals("npc:1", awake.get(0).characterRef());
 
-        // 状态服务未装配 → 全部成员视为清醒（fail-open）
+        // Without a state service every member counts as awake.
         ReflectionTestUtils.setField(service, "npcStatePort", null);
         List<DialogueGroupMemberVO> all = service.awakeMembers(1L, 7L);
         assertEquals(2, all.size());

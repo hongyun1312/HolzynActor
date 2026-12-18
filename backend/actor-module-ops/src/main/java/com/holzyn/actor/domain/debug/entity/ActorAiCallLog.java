@@ -31,11 +31,11 @@ import lombok.Data;
 import java.time.LocalDateTime;
 
 /**
- * AI 调用全量 trace 实体，对应表 actor_ai_call_log（调试可视化前端专用， + B5 扩展）。
+ * AI 调用全量 trace 实体，对应表 actor_ai_call_log（调试可视化前端专用， + 扩展）。
  * <p>职责：记录每次 AI 调用的完整调用链（场景/项目/角色/供应商/模型 + 完整 system/user Prompt
  * + 模型输出 + 状态[success/failed/degraded] + 错误 + 重试 + token 用量 + 耗时），
  * 供调试前端「AI Trace」页回溯"AI 到底看到了什么、输出了什么、为何失败/降级"（决策链路追踪的数据基础）。</p>
- * <p><b>B5（决策链路立基，）</b>：新增 trace_id（业务动作级决策链路贯穿——一次
+ * <p><b>（决策链路立基）</b>：新增 trace_id（业务动作级决策链路贯穿——一次
  * 行动决策/对话回复/跨日事件润色内的全部 AI 调用共享同一 trace_id，经 {@code AiCallContext.withTrace}
  * 包裹）、attempt、
  * step_type（环节类型：ai_call 缺省 / perception 感知组装 / action 行动执行 / event 事件发布等非 AI 环节
@@ -73,7 +73,7 @@ public class ActorAiCallLog {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    /** 决策链路 trace_id（B5：一次业务动作内全部 AI 调用/非 AI 环节共享，可空=未包裹的业务动作） */
+    /** 决策链路 trace_id（一次业务动作内全部 AI 调用/非 AI 环节共享，可空=未包裹的业务动作） */
     @Column(name = "trace_id", length = 64)
     private String traceId;
 
@@ -82,7 +82,7 @@ public class ActorAiCallLog {
     private Integer attempt = 1;
 
     /**
-     * 环节类型（B5：ai_call 缺省 / perception 感知 / action 行动执行 / event 事件发布 等非 AI 环节）
+ * 环节类型（ai_call 缺省 / perception 感知 / action 行动执行 / event 事件发布 等非 AI 环节）
      * <p><b>阶段④ 加宽</b>：20 → 30。原 20 已是全仓库最紧的编码列——
      * 现存最长值 {@code archive_maintenance} / {@code working_maintenance}（各 19 字符，
      * MemoryConsolidationService）只剩 1 字符余量；且本列写入失败是<b>静默</b>的
@@ -198,7 +198,7 @@ public class ActorAiCallLog {
     /**
      * 插入前回调：填充时间与默认值。
      */
-    /** 乐观锁版本号（R5 标准列）：JPA {@code @Version} 维护，每次更新 +1。 */
+    /** 乐观锁版本号（标准列）：JPA {@code @Version} 维护，每次更新 +1。 */
     @Version
     @Column(name = "row_version", nullable = false)
     private long rowVersion;

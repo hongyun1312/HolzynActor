@@ -19,7 +19,7 @@
 package com.holzyn.actor.domain.agent.event;
 
 import com.holzyn.actor.shared.util.NpcRefs;
-import com.holzyn.actor.shared.dto.CharacterProfileView;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -49,9 +49,9 @@ import java.util.List;
 public class EventRoutingService {
 
     /** 旧对话读写面（P125 契约，会话与成员不再直连仓储） */
-    private final com.holzyn.actor.shared.port.ConversationPort conversationPort;
+    private final com.holzyn.actor.shared.port.dialogue.ConversationPort conversationPort;
     /**
-     * 角色档案只读面（原 {@code characterRepository} + {@code npcRepository} 两个 npc 依赖，
+ * 角色档案只读面（原 {@code characterRepository} + {@code npcRepository} 两个 npc 依赖，
      * 同一张 {@code actor_profile} 只需一个入口）。
      */
     private final com.holzyn.actor.shared.port.CharacterQueryPort characterQueryPort;
@@ -101,14 +101,14 @@ public class EventRoutingService {
             return null;
         }
         try {
-            List<com.holzyn.actor.shared.dto.ConversationView> conversations =
+            List<com.holzyn.actor.shared.dto.dialogue.ConversationView> conversations =
                     conversationPort.conversationsOfProjectAndUser(projectId, userId);
             if (conversations.isEmpty()) {
                 return null;
             }
             // ① 角色路由（当事人 → 含该角色的会话）
             if (characterIds != null && !characterIds.isEmpty()) {
-                for (com.holzyn.actor.shared.dto.ConversationView conv : conversations) {
+                for (com.holzyn.actor.shared.dto.dialogue.ConversationView conv : conversations) {
                     if (excluded(conv, excludeConversationId)) {
                         continue;
                     }
@@ -119,7 +119,7 @@ public class EventRoutingService {
             }
             // ② 地点路由（location_id：会话所在地或任一成员所在地=该地点）
             if (locationId != null) {
-                for (com.holzyn.actor.shared.dto.ConversationView conv : conversations) {
+                for (com.holzyn.actor.shared.dto.dialogue.ConversationView conv : conversations) {
                     if (excluded(conv, excludeConversationId)) {
                         continue;
                     }
@@ -134,7 +134,7 @@ public class EventRoutingService {
             // ③ 地点名兜底（无 location_id 时按名称匹配会话所在地）
             if (locationId == null && locationName != null && !locationName.isBlank()) {
                 String name = locationName.trim();
-                for (com.holzyn.actor.shared.dto.ConversationView conv : conversations) {
+                for (com.holzyn.actor.shared.dto.dialogue.ConversationView conv : conversations) {
                     if (excluded(conv, excludeConversationId)) {
                         continue;
                     }
@@ -152,16 +152,16 @@ public class EventRoutingService {
     }
 
     /** 会话是否被排除（id 相等即排除） */
-    private boolean excluded(com.holzyn.actor.shared.dto.ConversationView conv, Long excludeConversationId) {
+    private boolean excluded(com.holzyn.actor.shared.dto.dialogue.ConversationView conv, Long excludeConversationId) {
         return excludeConversationId != null && conv != null
                 && Long.valueOf(excludeConversationId).equals(conv.id());
     }
 
     /** 会话是否含任一给定角色引用（统一 npc:{id} 成员） */
     private boolean conversationContainsRef(Long conversationId, List<String> refs) {
-        List<com.holzyn.actor.shared.dto.ConversationMemberView> members =
+        List<com.holzyn.actor.shared.dto.dialogue.ConversationMemberView> members =
                 conversationPort.activeMembersOf(conversationId);
-        for (com.holzyn.actor.shared.dto.ConversationMemberView m : members) {
+        for (com.holzyn.actor.shared.dto.dialogue.ConversationMemberView m : members) {
             String ref = memberRef(m);
             if (ref != null && refs.contains(ref)) {
                 return true;
@@ -172,9 +172,9 @@ public class EventRoutingService {
 
     /** 会话是否含任一「当前所在地（归一 location_id）= 目标地点」的成员 */
     private boolean conversationHasMemberAtLocation(Long conversationId, Long locationId) {
-        List<com.holzyn.actor.shared.dto.ConversationMemberView> members =
+        List<com.holzyn.actor.shared.dto.dialogue.ConversationMemberView> members =
                 conversationPort.activeMembersOf(conversationId);
-        for (com.holzyn.actor.shared.dto.ConversationMemberView m : members) {
+        for (com.holzyn.actor.shared.dto.dialogue.ConversationMemberView m : members) {
             Long locId = memberLocationId(m);
             if (locId != null && Long.valueOf(locationId).equals(locId)) {
                 return true;
@@ -184,7 +184,7 @@ public class EventRoutingService {
     }
 
     /** 成员 → 统一引用 */
-    private String memberRef(com.holzyn.actor.shared.dto.ConversationMemberView m) {
+    private String memberRef(com.holzyn.actor.shared.dto.dialogue.ConversationMemberView m) {
         if (m == null || m.characterId() == null) {
             return null;
         }
@@ -193,7 +193,7 @@ public class EventRoutingService {
     }
 
     /** 成员 → 当前所在地归一 location_id */
-    private Long memberLocationId(com.holzyn.actor.shared.dto.ConversationMemberView m) {
+    private Long memberLocationId(com.holzyn.actor.shared.dto.dialogue.ConversationMemberView m) {
         if (m == null || m.characterId() == null) {
             return null;
         }

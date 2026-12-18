@@ -5,8 +5,8 @@ import com.holzyn.actor.domain.npc.profile.entity.ActorCharacter;
 import com.holzyn.actor.domain.npc.profile.repository.ActorCharacterRepository;
 import com.holzyn.actor.domain.npc.state.service.NpcStateService;
 import com.holzyn.actor.domain.world.entity.ActorEvent;
-import com.holzyn.actor.shared.dto.WorldFrameSnapshot;
-import com.holzyn.actor.shared.port.WorldFramePort;
+import com.holzyn.actor.shared.dto.world.WorldFrameSnapshot;
+import com.holzyn.actor.shared.port.world.WorldFramePort;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
@@ -29,11 +29,17 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * 环境刺激服务单元测试（实时行为决策系统 M5，domain/agent/runtime，同包）。
- * <p>职责：验证——① 帧 diff 纯逻辑（天气变化/新增区域/温度变化/环境变化新增/未变跳过/宏观事件
- * 不做 diff/条数上限护栏②）；② 区域匹配；③ 实例链路（全局天气→全部特殊 NPC 即时决策、
- * 区域变化→区域 NPC、帧指纹幂等护栏③④、每日 AI 预算护栏⑤、扩散到达事件特判、人群轻量 AI 预算门控）。</p>
- * <p>设计依据：《HolzynActor_实时行为决策系统_开发路径_V1.0》§7 M5 + 用户决策 Q2/Q3/Q4/Q5。</p>
+ * Unit tests for the environmental stimulus service, of the real-time behavioural decision system, in the same package
+ * domain/agent/runtime.
+ *
+ * It verifies the pure frame diff logic, covering weather changes, new areas, temperature changes, added environmental
+ * changes, skips when nothing changed, macro events excluded from the diff and the guardrail on the number of entries; the
+ * area matching; and the instance chain, where a global weather change drives an immediate decision for every special NPC
+ * and an area change drives the NPCs of that area, with frame fingerprints keeping the work idempotent, the daily AI
+ * budget guardrail, the special handling of diffusion arrival events and the light AI budget gate of the crowd.
+ *
+ * The design reference is section 7 of the development path V1.0 for the real-time behavioural decision system, plus
+ * user decisions Q2, Q3, Q4 and Q5.
  */
 class EnvironmentStimulusServiceTest {
 
@@ -55,15 +61,16 @@ class EnvironmentStimulusServiceTest {
         budgetGuard = Mockito.mock(BudgetGuard.class);
         when(budgetGuard.tryConsume(any())).thenReturn(true);
 
-        //：目标角色只经 CharacterQueryPort 读——真适配器包住 mock 仓储
+        // the target characters are read only through CharacterQueryPort, with the real adapter wrapping the mock
+        // repository.
         service = new EnvironmentStimulusService(props, worldEventBus, realTimeDecisionService,
                 com.holzyn.actor.testsupport.ViewFixtures.queryPort(characterRepository, null),
                 worldFramePort, budgetGuard);
-        // 默认无特殊 NPC/人群（避免 mock 默认 null）
+        // No special NPCs and no crowd by default, which avoids the mock returning null.
         when(characterRepository.findByProjectIdAndDeletedOrderByIdAsc(any(), any())).thenReturn(List.of());
     }
 
-    // ==================== 帧 diff 纯逻辑（静态） ====================
+    // ==================== Pure frame diff logic (static) ====================
 
     private static WorldFrameSnapshot frame(Map<String, WorldFrameSnapshot.WeatherEntry> weather,
                                                     List<WorldFrameSnapshot.EnvChange> env) {
@@ -156,7 +163,8 @@ class EnvironmentStimulusServiceTest {
 
     @Test
     void diffFrames_macroEventsNotDiffed() {
-        // 宏观事件差异不做帧 diff（M1 事件通道已覆盖 severity≥3 全局触发，避免双触发）
+        // Differences from macro events are not diffed per frame, because the event channel already triggers globally
+        // at severity 3 and above, and doing both would trigger twice.
         WorldFrameSnapshot prev = new WorldFrameSnapshot(1L, Map.of(),
                 List.of(new WorldFrameSnapshot.MacroEvent("E1", "异动", "集市", 2, "旧摘要", 1L, 3L, List.of("集市"))),
                 List.of(), List.of(), null, new ArrayList<>());
@@ -176,7 +184,7 @@ class EnvironmentStimulusServiceTest {
         assertFalse(EnvironmentStimulusService.matchesRegion("集市", null), "空区域不匹配");
     }
 
-    // ==================== 实例链路 ====================
+    // ==================== Instance chain ====================
 
     private ActorCharacter newChar(Long id, String name, String location) {
         ActorCharacter c = new ActorCharacter();
@@ -246,8 +254,9 @@ class EnvironmentStimulusServiceTest {
         currW.put("青禾村", new WorldFrameSnapshot.WeatherEntry("暴雨", 15d, null));
         WorldFrameSnapshot prev = weatherFrame(prevW);
         WorldFrameSnapshot curr = weatherFrame(currW);
-        service.onFrameChanged(1L, prev, curr, 100000L); // 消耗当日预算 1 → 触发
-        // 第二次（新指纹：天气再变 雾）→ 当日预算耗尽 → 跳过
+        service.onFrameChanged(1L, prev, curr, 100000L); // Consumes one unit of the daily budget, so it triggers.
+        // The second call carries a new fingerprint, with the weather turning foggy, but the daily budget is exhausted,
+        // so it is skipped.
         Map<String, WorldFrameSnapshot.WeatherEntry> currW2 = new LinkedHashMap<>();
         currW2.put("青禾村", new WorldFrameSnapshot.WeatherEntry("雾", 15d, null));
         service.onFrameChanged(1L, curr, weatherFrame(currW2), 106000L);
@@ -298,15 +307,19 @@ class EnvironmentStimulusServiceTest {
 
     @Test
     void onFrameChanged_crowdReactionBudgetGated() throws Exception {
-        // 装配人群轻量 AI 依赖（用户决策 Q4：特殊全量 + 人群轻量 AI[预算门控]）
+        // Wires the light AI dependency of the crowd, per user decision Q4: special characters in full and the crowd
+        // through a light AI behind a budget gate.
         NpcStateService npcStateService = Mockito.mock(NpcStateService.class);
         java.lang.reflect.Field f = EnvironmentStimulusService.class.getDeclaredField("npcStateService");
         f.setAccessible(true);
-        //：字段类型已由 NpcStateService 换成契约 CrowdDrivePort（提供方适配器包一层）
+        // the field type changed from NpcStateService to the CrowdDrivePort contract, with a provider adapter
+        // wrapping it.
         f.set(service, com.holzyn.actor.testsupport.ViewFixtures.crowdDrivePort(npcStateService, characterRepository));
-        // 人群门控按引用判：只有普通型 NPC（39）可走人群轻量 AI（特殊型在 npc 侧门控里恒 false）
+        // The crowd gate decides by reference: only the ordinary NPC 39 may take the light crowd AI, since the npc-side
+        // gate always answers false for a special character.
         when(npcStateService.isCrowdAiEligible(any(), eq("npc:39"))).thenReturn(true);
-        // R1 异步化：人群决策在虚拟线程执行，用 latch 等其落地再断言
+        // made this asynchronous: the crowd decision runs on a virtual thread, so a latch waits for it to land before
+        // the assertions.
         java.util.concurrent.CountDownLatch decided = new java.util.concurrent.CountDownLatch(1);
         java.util.concurrent.atomic.AtomicReference<String> decideThread =
                 new java.util.concurrent.atomic.AtomicReference<>();
@@ -316,8 +329,10 @@ class EnvironmentStimulusServiceTest {
             return new com.holzyn.actor.domain.npc.state.service.CrowdDecisionParse.CrowdAction(
                     "收摊避雨", "custom", "屋檐下", "环境反应");
         });
-        // 抓修（2026-09-30）：仅等 decide 未等 apply → 全量套件负载下虚拟线程在 countDown 后被调度走，
-        // verify(applyCrowdAction) 落空（异步竞态，非注释规范化引入）。补 apply latch 同步后再断言。
+        // Fix of waiting only for decide and not for apply meant that, under the load of the full suite, the
+        // virtual thread was scheduled away after countDown and verify(applyCrowdAction) found nothing, which is an
+        // asynchronous race rather than something the comment normalisation introduced. A second latch now waits for apply
+        // before the assertions run.
         java.util.concurrent.CountDownLatch applied = new java.util.concurrent.CountDownLatch(1);
         doAnswer(inv -> {
             applied.countDown();
@@ -329,7 +344,7 @@ class EnvironmentStimulusServiceTest {
         n.setName("铁匠");
         n.setLocation("集市");
         n.setType("common");
-        //：适配器按 (characterId, projectId) 取实体再交给 npc 侧 drive
+        // the adapter fetches the entity by characterId and projectId and hands it to the npc-side drive.
         when(characterRepository.findByIdAndProjectId(eq(39L), eq(1L))).thenReturn(java.util.Optional.of(n));
         when(characterRepository.findByProjectIdAndDeletedOrderByIdAsc(eq(1L), eq(0)))
                 .thenReturn(List.of(newChar(1L, "甲", "集市"), n));
@@ -342,7 +357,8 @@ class EnvironmentStimulusServiceTest {
                 "人群反应应在异步执行器内完成（R1 引擎线程不跑同步 AI）");
         assertTrue(applied.await(5, java.util.concurrent.TimeUnit.SECONDS),
                 "人群反应 apply 也应在异步执行器内完成（避免 decide/apply 间竞态）");
-        // R1 关键断言：预算在调用线程预扣（保持 tick 窗口记账语义）+ 决策在异线程执行（引擎不阻塞）
+        // The key assertion: the budget is deducted on the calling thread, which keeps the accounting semantics of the
+        // tick window, while the decision runs on another thread so the engine never blocks.
         verify(budgetGuard).tryConsume(1L);
         assertFalse("main".equals(decideThread.get()) || decideThread.get() == null,
                 "人群决策不得在调用线程（引擎线程）同步执行，实际线程=" + decideThread.get());

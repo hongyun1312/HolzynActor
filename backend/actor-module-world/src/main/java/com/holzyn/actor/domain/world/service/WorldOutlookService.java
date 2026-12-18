@@ -18,10 +18,11 @@
 
 package com.holzyn.actor.domain.world.service;
 
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiChatResult;
-import com.holzyn.actor.shared.dto.AiUsageRecord;
-import com.holzyn.actor.shared.dto.PromptVars;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.util.PromptSections;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
+import com.holzyn.actor.shared.dto.ai.AiUsageRecord;
+import com.holzyn.actor.shared.dto.platform.PromptVars;
 import com.holzyn.actor.shared.port.AiGateway;
 import com.holzyn.actor.shared.port.IdentityPort;
 import com.holzyn.actor.shared.port.PromptCatalog;
@@ -87,8 +88,8 @@ public class WorldOutlookService {
     /** 趋势摘要最大长度（字符）。 */
     private static final int TREND_MAX_LEN = 200;
 
-    /** 预测段装配标题（决策 Prompt 内可读标识）。 */
-    private static final String OUTLOOK_HEADER = "【未来一天世界走向】";
+    /** Header of the outlook section (a readable marker inside the decision prompt). */
+    private static final String OUTLOOK_HEADER = PromptSections.WORLD_OUTLOOK;
 
     /** 总开关。 */
     @Value("${holzyn.actor.world-outlook.enabled:true}")
@@ -111,32 +112,30 @@ public class WorldOutlookService {
     private WorldClockService worldClockService;
 
     /** 模板渲染（AI 预测 prompt）。 */
-    @Autowired(required = false)
+    @Autowired
     @Lazy
     private PromptCatalog promptTemplateService;
 
     /**
-     * 统一上下文注入器（V2.0 段位装配；字段注入保持构造器不变）。
-     * <p>批 6 收口（world_outlook 属「世界视角」）：AI 预测请求前置 段1A【世界观】+ 段2D
-     * 【当前世界动态】（`worldContextPrefix`，世界历时刻/季节/天气），预演贴合世界设定与
-     * 当下世界；null=未装配 → 原样渲染（fail-open 零阻断）。</p>
+     * 统一上下文注入器（V2.0 段位装配；字段注入保持构造器不变）。批 6 收口（world_outlook 属「世界视角」）：AI 预测请求前置 段1A【World setting】+ 段2D 【World
+     * now】（`worldContextPrefix`，世界历时刻/季节/天气），预演贴合世界设定与 当下世界。
      */
-    @Autowired(required = false)
+    @Autowired
     @Lazy
-    private com.holzyn.actor.shared.port.AgentContextPort agentContextPort;
+    private com.holzyn.actor.shared.port.agent.AgentContextPort agentContextPort;
 
     /** AI 网关（AI 预测）。 */
-    @Autowired(required = false)
+    @Autowired
     @Lazy
     private AiGateway aiChatGateway;
 
     /** 用量记账（AI 预测）。 */
-    @Autowired(required = false)
+    @Autowired
     @Lazy
     private UsageMeter usageLogService;
 
     /** 当前用户（AI 记账归属）。 */
-    @Autowired(required = false)
+    @Autowired
     @Lazy
     private IdentityPort currentUserProvider;
 
@@ -488,23 +487,20 @@ public class WorldOutlookService {
      * 失败/超时/异常 → null（fail-open 回退趋势）。
      */
     private String aiOutlook(Long projectId, String trend, String macro) {
-        if (promptTemplateService == null || aiChatGateway == null || usageLogService == null) {
-            return null;
-        }
         try {
-            Long userId = currentUserProvider != null ? currentUserProvider.currentUserId() : 1L;
+            Long userId = currentUserProvider.currentUserId();
             Map<String, Object> placeholders = new LinkedHashMap<>();
             placeholders.put("trend_summary", trend == null || trend.isBlank() ? "（无）" : trend);
             placeholders.put("macro_summary", macro == null || macro.isBlank() ? "（无）" : macro);
             String prompt = promptTemplateService.render(userId, projectId, SCENE_WORLD_OUTLOOK,
                     PromptVars.fromMap(placeholders));
-            // 批6 收口（world_outlook 属「世界视角」）：前置 段1A【世界观】+ 段2D【当前世界动态】——
+            // 批6 收口（world_outlook 属「世界视角」）：前置 段1A【World setting】+ 段2D【World now】——
             // 预演「明天世界会怎样」先知道世界的基本设定与此刻世界历时刻/季节/天气；未装配/无数据 → 原样（fail-open）
-            String prefix = agentContextPort == null ? "" : agentContextPort.worldContextPrefix(projectId, null);
+            String prefix = agentContextPort.worldContextPrefix(projectId, null);
             String finalPrompt = prefix.isBlank() ? prompt : prefix + "\n\n" + prompt;
             String system = promptTemplateService.systemMessage(userId, projectId, SCENE_WORLD_OUTLOOK, null);
             if (system == null || system.isBlank()) {
-                system = "你只输出一句不超过 80 字的世界走向预判，不输出任何其他文字。";
+                system = "Output one sentence of at most 80 characters saying where the world is heading, and nothing else.";
             }
             AiChatRequest req = new AiChatRequest(null, List.of(
                     new AiChatRequest.ChatMessage("system", system),

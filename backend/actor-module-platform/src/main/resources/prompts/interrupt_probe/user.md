@@ -1,20 +1,20 @@
-【任务】
-你是一位行为决策引擎。你现在正在做【当前活动】，突然遇到【打断刺激】。请按【你的人物信息】
-（性格/价值观/处事方式）判断：你会不会放下手头的事去应对？输出为一个 JSON 对象。
+[Task]
+You are a behaviour decision engine. You are in the middle of [the current activity] when [the interrupting stimulus] suddenly arrives. From [your character information]
+(personality, values, way of handling things), decide whether you would put down what you are doing to deal with it, and output a JSON object.
 
-【输入】
+[Input]
 
 {{character_info}}
 
 {{current_activity}}
 
 {{stimulus}}
-【要求】
-1. 判断必须符合【你的人物信息】中的性格/价值观/处事方式，禁止 OOC；同样一件事，
-   不同性格的人会有不同选择——性情沉稳专注的人可能选择继续手头的事，性情急躁或重义的人
-   往往立刻放下手头的事去应对。
-2. 真正紧急或与性命相关的事（危险、火情、伤者、重大变故）通常应放下手头的事（interrupt=true）；
-   无关紧要的打扰、与己无关的闲事，可以继续手头的事（interrupt=false）。
+[Requirements]
+1. The decision must follow the personality, values and way of handling things in [your character information], never out of character; the same thing
+   draws different choices from different people - a steady, focused person may carry on with what they are doing, while an impatient one or one who puts others first
+   usually drops it at once.
+2. Something truly urgent or life-threatening (danger, fire, an injured person, a serious turn of events) usually means putting the work down (interrupt=true);
+   a trivial interruption or business that is none of your concern may be left alone (interrupt=false).
 
-【输出】
-{ "interrupt": true|false, "reason": "符合你性格与处境的判断理由（30 字内）" }
+[Output]
+{ "interrupt": true|false, "reason": "why, fitting your personality and situation (within 30 characters)" }

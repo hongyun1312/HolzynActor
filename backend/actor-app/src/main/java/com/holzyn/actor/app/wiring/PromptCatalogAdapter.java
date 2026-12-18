@@ -20,31 +20,31 @@ package com.holzyn.actor.app.wiring;
 
 import com.holzyn.actor.domain.agent.prompt.PromptSpecRegistry;
 import com.holzyn.actor.domain.settings.service.PromptTemplateService;
-import com.holzyn.actor.shared.dto.PromptVar;
-import com.holzyn.actor.shared.dto.PromptVars;
+import com.holzyn.actor.shared.dto.platform.PromptVar;
+import com.holzyn.actor.shared.dto.platform.PromptVars;
 import com.holzyn.actor.shared.port.PromptCatalog;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * {@link PromptCatalog} 的过渡实现：转发到 legacy 的 {@code PromptTemplateService}。
+ * Transitional implementation of PromptCatalog that forwards to the legacy PromptTemplateService.
  *
- * <p><b>{@code null} 变量必须保持 {@code null}</b>：legacy 的 {@code systemMessage(..., null)}
- * 语义是「不替换任何占位符」，而空 Map 会走另一条分支（逐键替换一遍、一个都不命中）。
- * 结果通常一样，但「通常」不是契约——这里按原样透传，行为零变化是迁移的第一要求。</p>
+ * A null variable set must stay null. The legacy systemMessage(..., null) means "replace no placeholder",
+ * while an empty map takes another branch that walks every key and matches none. The result is usually the
+ * same, but "usually" is not a contract, so the value is passed through unchanged; zero behavioural change is
+ * the first requirement of a migration.
  *
- * <p><b>为什么不在这里做模板渲染</b>：三层回退（用户级 → 项目级 → 内置）依赖设置域的表与缓存，
- * 把它抄到适配器里就是第二份实现。适配器只翻译类型，不翻译语义。</p>
+ * Template rendering is deliberately not implemented here. The three-level fallback from user to project to
+ * built-in depends on the tables and caches of the settings domain, and copying it into the adapter would
+ * create a second implementation. The adapter translates types, not semantics.
  */
 public class PromptCatalogAdapter implements PromptCatalog {
 
     private final PromptTemplateService promptTemplateService;
 
     /**
-     * 构造。
-     *
-     * @param promptTemplateService 提示词模板服务
+     * Creates the adapter with the prompt template service.
      */
     public PromptCatalogAdapter(PromptTemplateService promptTemplateService) {
         this.promptTemplateService = promptTemplateService;
@@ -86,11 +86,8 @@ public class PromptCatalogAdapter implements PromptCatalog {
     }
 
     /**
-     * 有序键值对 → legacy 的 {@code Map<String,Object>}；{@code null} 原样返回 {@code null}。
-     *
-     * @param vars 变量集合（可空）
-     *
-     * @return 映射（可空）
+     * Converts the ordered key-value pairs into the legacy Map<String, Object>, passing null through
+     * unchanged.
      */
     private static Map<String, Object> toMap(PromptVars vars) {
         if (vars == null) {

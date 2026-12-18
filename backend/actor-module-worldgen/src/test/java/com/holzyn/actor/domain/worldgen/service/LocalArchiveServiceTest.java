@@ -15,7 +15,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * LocalArchiveService（M2：检查点存档语义，移植 local_archive.py prepare/checkpoint）单元测试。
+ * LocalArchiveService（检查点存档语义，移植 local_archive.py prepare/checkpoint）单元测试。
  * <p>职责：验证——工作区路径解析（data/worldgen/&lt;project&gt;/&lt;task&gt;）、相对路径安全
  * （拒绝绝对路径/.. 越权）、JSON 写盘合法化、checkpoint 校验（存在且非空 / 缺失 / 空文件）。</p>
  */

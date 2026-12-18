@@ -18,10 +18,11 @@
 
 package com.holzyn.actor.domain.growth.evolution;
 
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiChatResult;
-import com.holzyn.actor.shared.dto.PersonaShiftVerdictView;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
+import com.holzyn.actor.shared.dto.decision.PersonaShiftVerdictView;
 import com.holzyn.actor.shared.port.AiGateway;
+import com.holzyn.actor.shared.util.PromptPhrases;
 import com.holzyn.actor.shared.util.NpcRefs;
 import com.holzyn.actor.domain.growth.config.GrowthProperties;
 import com.holzyn.actor.domain.growth.mask.MaskService;
@@ -31,17 +32,17 @@ import com.holzyn.actor.domain.growth.persona.PersonaJson;
 import com.holzyn.actor.domain.growth.persona.PersonaProfile;
 import com.holzyn.actor.domain.growth.persona.service.PersonaRevisionService;
 import com.holzyn.actor.domain.growth.stage.GrowthStage;
-import com.holzyn.actor.shared.dto.NpcDiagnosticView;
-import com.holzyn.actor.shared.port.CharacterCommandPort;
-import com.holzyn.actor.shared.port.NpcDiagnosticsPort;
-import com.holzyn.actor.shared.port.SandboxSsePort;
-import com.holzyn.actor.shared.dto.AiUsageRecord;
-import com.holzyn.actor.shared.dto.PromptVars;
+import com.holzyn.actor.shared.dto.character.NpcDiagnosticView;
+import com.holzyn.actor.shared.port.character.CharacterCommandPort;
+import com.holzyn.actor.shared.port.character.NpcDiagnosticsPort;
+import com.holzyn.actor.shared.port.map.SandboxSsePort;
+import com.holzyn.actor.shared.dto.ai.AiUsageRecord;
+import com.holzyn.actor.shared.dto.platform.PromptVars;
 import com.holzyn.actor.shared.port.IdentityPort;
 import com.holzyn.actor.shared.port.PromptCatalog;
 import com.holzyn.actor.shared.port.TraceContextPort;
 import com.holzyn.actor.shared.port.UsageMeter;
-import com.holzyn.actor.shared.port.WorldClockReadPort;
+import com.holzyn.actor.shared.port.world.WorldClockReadPort;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -101,34 +102,29 @@ public class PersonalityShiftService {
     private final SandboxSsePort sandboxSseHub;
 
     /**
-     * AI 调用埋点（原 {@code AiCallContext.run(..)}，ops 域不属本构件）。
-     * <p>null=未装配（裁剪装配/单测）→ 直接执行，语义与 legacy 的「无上下文」一致。</p>
+ * AI 调用埋点（原 {@code AiCallContext.run(..)}，ops 域不属本构件）。
      */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @org.springframework.beans.factory.annotation.Autowired
     private TraceContextPort traceContextPort;
 
     /** AI 调用埋点包装（null=未装配直接执行）。 */
     private AiChatResult traceCall(String scene, Long characterId, int attempt,
                                    java.util.function.Supplier<AiChatResult> call) {
-        return traceContextPort == null ? call.get()
-                : traceContextPort.traceAiCall(scene, characterId, attempt, call);
+        return traceContextPort.traceAiCall(scene, characterId, attempt, call);
     }
 
     /**
-     * 人格偏移判定门（persona_shift 场景——决策模型 初判[证据强度 score +
-     * 偏移方向 choice，分布尖锐才采纳否则升 Qwen]；字段注入保持构造器不变，null=未装配走 Qwen 现状）
+     * 人格偏移判定门（persona_shift 场景——决策模型 初判[证据强度 score + 偏移方向 choice，分布尖锐才采纳否则升 Qwen]）。
      */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.holzyn.actor.shared.port.DecisionGatePort decisionGate;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.holzyn.actor.shared.port.decision.DecisionGatePort decisionGate;
 
     /**
-     * 统一上下文注入器（V2.0 段位装配；字段注入保持构造器不变）。
-     * <p>批 6 收口（growth_persona_shift_eval 属批4 记忆链·角色视角）：Qwen 深度偏移判定请求
-     * 前置 段1A【世界观】+段1C【角色核心卡】+段2D【当前世界动态】+段2E【当前状态】
-     * （{@code memoryChainContext}）；null=未装配 → 原样渲染（fail-open 零阻断）。</p>
+     * 统一上下文注入器（V2.0 段位装配；字段注入保持构造器不变）。批 6 收口（growth_persona_shift_eval 属批4 记忆链·角色视角）：Qwen 深度偏移判定请求 前置 段1A【World
+     * setting】+段1C【角色核心卡】+段2D【World now】+段2E【Current state】 （{@code memoryChainContext}）。
      */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.holzyn.actor.shared.port.AgentContextPort agentContext;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.holzyn.actor.shared.port.agent.AgentContextPort agentContext;
 
     /** persona_shift 采纳后偏移幅度：证据强度「中」=0.03 /「强」=0.05（低于单次上限 0.10，高于噪声 0.005） */
     private static final double SHIFT_MAG_LEVEL2 = 0.03;
@@ -288,15 +284,14 @@ public class PersonalityShiftService {
         String prompt = promptTemplateService.render(uid, projectId, SCENE_SHIFT_EVAL, PromptVars.fromMap(ph));
         // 批6 收口（growth_persona_shift_eval 属批4 记忆链·角色视角）：前置 段1A+1C+2D+2E——
         // 「人格该不该偏移」先知道世界/身份/此刻处境；未装配 → 原样（fail-open）
-        if (agentContext != null) {
-            String cctx = agentContext.memoryChainContext(projectId, NpcRefs.of(ch.characterId()), gameSecond);
-            if (cctx != null && !cctx.isBlank()) {
-                prompt = cctx + "\n\n" + prompt;
-            }
+        String cctx = agentContext.memoryChainContext(projectId, NpcRefs.of(ch.characterId()), gameSecond);
+        if (cctx != null && !cctx.isBlank()) {
+            prompt = cctx + "\n\n" + prompt;
         }
         String system = promptTemplateService.systemMessage(uid, projectId, SCENE_SHIFT_EVAL, null);
         if (system.isBlank()) {
-            system = "你是严谨的人格演化评估员：只输出严格 JSON；依据证据判定偏移，宁缺毋滥。";
+            system = "You assess personality drift strictly from the evidence. When the evidence is thin, "
+                    + "report no shift. " + PromptPhrases.JSON_ONLY;
         }
         AiChatRequest req = new AiChatRequest(null, List.of(
                 new AiChatRequest.ChatMessage("system", system),
@@ -332,9 +327,6 @@ public class PersonalityShiftService {
     private DecisionShiftResult decisionShiftAssess(Long projectId, NpcDiagnosticView ch,
                                                   ShiftEvidenceCollector.CollectResult collect,
                                                   Long gameSecond) {
-        if (decisionGate == null) {
-            return null;
-        }
         PersonaShiftVerdictView verdict = decisionGate.judgePersonaShift(projectId, ch.characterId(),
                 buildShiftStateText(ch, collect));
         if (verdict == null || !verdict.adopted()) {

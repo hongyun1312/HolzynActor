@@ -25,7 +25,7 @@ import java.util.List;
 /**
  * 会话创建请求 DTO。
  * <p>职责：承载单聊/群聊会话的创建入参（mode 必填，成员可空）。
- * <b>B5（成员类型化）</b>：新增 memberRefs 统一成员引用（special:{id} / crowd:{id}，
+ * <b>（成员类型化）</b>：新增 memberRefs 统一成员引用（special:{id} / crowd:{id}，
  * 普通 NPC 用 crowd:{id} 进会话）；与 characterIds 二选一（memberRefs 优先，characterIds 兼容旧调用=special）。</p>
  *
  * @param mode 模式：single 单聊 / group 群聊
@@ -34,7 +34,7 @@ import java.util.List;
  *
  * @param characterIds 参与特殊角色 ID 列表（兼容旧调用；单聊传 1 个，群聊可多个）
  *
- * @param memberRefs 成员引用列表（special:{id} / crowd:{id}，B5；为空时用 characterIds）
+ * @param memberRefs 成员引用列表（special:{id} / crowd:{id}，为空时用 characterIds）
  *
  * @param location 对话所在地（场景地点；可选，空=通过手机等远程通讯软件对话，直接影响 NPC 回答）
  *

@@ -45,7 +45,7 @@ public interface ActorCrowdRuntimeRepository extends JpaRepository<ActorCrowdRun
 
     /**
      * 查询全部启用定时调度项目的运行时行。
-     * <p>B3（双推进线收敛）：原 CrowdScheduledJob 真实钟 5 分钟推进已停用删除，
+ * <p>（双推进线收敛）：原 CrowdScheduledJob 真实钟 5 分钟推进已停用删除，
      * 人群逐时推进由 WorldEngine 按游戏小时驱动；本方法保留供手动/将来触发路径使用。</p>
      *
      * @param enabled 启用标记（1=启用）

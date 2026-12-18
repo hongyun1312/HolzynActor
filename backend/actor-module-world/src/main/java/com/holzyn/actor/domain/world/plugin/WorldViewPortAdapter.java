@@ -19,7 +19,7 @@
 package com.holzyn.actor.domain.world.plugin;
 
 import com.holzyn.actor.domain.world.view.WorldViewService;
-import com.holzyn.actor.shared.port.WorldViewPort;
+import com.holzyn.actor.shared.port.world.WorldViewPort;
 import com.holzyn.actor.shared.view.WorldViewSnapshot;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;

@@ -29,14 +29,16 @@ import jakarta.validation.constraints.Size;
  * 改一处动两端。收尾把请求体裁剪到项目模块，转成 {@code shared.dto.WorldSettingCommand}
  * 再交给 {@code WorldSeedPort}：字段校验留在入口（HTTP 400 在这里产生），落库语义留在 world。</p>
  *
- * <p><b>字段与校验与旧 DTO 完全一致</b>：名称必填 ≤100、题材 ≤50、程度 ≤16、时代 ≤50、
+ * <p><b>字段与校验与旧 DTO 完全一致</b>：名称必填 ≤100、题材 ≤50、模式 ≤16、时代 ≤50、
  * 自由文本 ≤5000——校验规则是接口契约的一部分，迁移不改判据。</p>
  *
  * @param name 世界观名称
  *
  * @param genre 题材（固定八类之一）
  *
- * @param tone 世界程度（casual/light/standard/hard；空=standard）
+ * @param worldMode 世界模式（daily/normal；空=正常；创建后不可更改）
+ *
+ * @param contentLanguage 世界输出语言（zh-CN/en-US；空=沿用已存值，非法值 400）
  *
  * @param era 时代背景
  *
@@ -55,7 +57,8 @@ import jakarta.validation.constraints.Size;
 public record WorldSettingRequest(
         @NotBlank(message = "世界观名称不能为空") @Size(max = 100, message = "世界观名称最长 100 字符") String name,
         @Size(max = 50, message = "题材最长 50 字符") String genre,
-        @Size(max = 16, message = "世界程度取值非法") String tone,
+        @Size(max = 16, message = "世界模式取值非法") String worldMode,
+        @Size(max = 16, message = "世界输出语言取值非法") String contentLanguage,
         @Size(max = 50, message = "时代背景最长 50 字符") String era,
         String geography,
         String factions,

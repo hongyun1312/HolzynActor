@@ -32,7 +32,7 @@ import java.time.LocalDateTime;
 
 /**
  * 决策模型 A/B 质量评估 · 单条样本表。
- * <p>职责：承载一次 A/B 批跑内的<b>单条判定样本</b>——从青禾村真实运行记录
+ * <p>职责：承载一次 A/B 批跑内的<b>单条判定样本</b>——从真实世界运行记录
  * （actor_ai_call_log）抽取真实情境，按目标场景构造 决策模型 三题型判定题
  * （choice/boolean/score），然后分别记录 决策模型 判定（完整概率分布 + argmax + 熵）、
  * Qwen 同题型重问（选中项）、两者 top-1 是否一致（match）、Judge 四维合理性评分。</p>
@@ -136,11 +136,11 @@ public class ActorDecisionAbSample {
     private LocalDateTime createdAt;
 
     /** 插入前回调：填充时间与默认值。 */
-    /** 世界时间轴（游戏秒）：R5 起由 {@code WorldTimeListener} 统一填充，读不到时钟写 0 并告警。 */
+    /** 世界时间轴（游戏秒）： 起由 {@code WorldTimeListener} 统一填充，读不到时钟写 0 并告警。 */
     @Column(name = "game_second")
     private Long gameSecond;
 
-    /** 乐观锁版本号（R5 标准列）：JPA {@code @Version} 维护，每次更新 +1。 */
+    /** 乐观锁版本号（标准列）：JPA {@code @Version} 维护，每次更新 +1。 */
     @Version
     @Column(name = "row_version", nullable = false)
     private long rowVersion;

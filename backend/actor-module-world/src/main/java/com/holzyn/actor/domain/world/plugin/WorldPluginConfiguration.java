@@ -54,31 +54,31 @@ import com.holzyn.actor.domain.world.service.WorldGraphQueryService;
 import com.holzyn.actor.domain.world.service.WorldLocationService;
 import com.holzyn.actor.domain.world.service.WorldMemoryService;
 import com.holzyn.actor.domain.world.service.WorldOutlookService;
-import com.holzyn.actor.domain.world.service.WorldToneService;
+import com.holzyn.actor.domain.world.service.WorldModeService;
 import com.holzyn.actor.domain.world.view.WorldViewService;
-import com.holzyn.actor.shared.port.ActionAdjudicationPort;
-import com.holzyn.actor.shared.port.EventLogPort;
-import com.holzyn.actor.shared.port.LocationQueryPort;
-import com.holzyn.actor.shared.port.WorldActionDispatchPort;
-import com.holzyn.actor.shared.port.WorldAdvancePort;
-import com.holzyn.actor.shared.port.WorldChroniclePort;
-import com.holzyn.actor.shared.port.WorldDialogPort;
-import com.holzyn.actor.shared.port.WorldEnvironmentPort;
-import com.holzyn.actor.shared.port.WorldEntityPort;
-import com.holzyn.actor.shared.port.WorldEvolutionPort;
-import com.holzyn.actor.shared.port.WorldFramePort;
-import com.holzyn.actor.shared.port.WorldGraphPort;
-import com.holzyn.actor.shared.port.WorldMacroLedgerPort;
-import com.holzyn.actor.shared.port.WorldLoopPolicyPort;
-import com.holzyn.actor.shared.port.WorldMemoryPort;
-import com.holzyn.actor.shared.port.WorldMesoPort;
-import com.holzyn.actor.shared.port.WorldPerceptionPort;
-import com.holzyn.actor.shared.port.WorldRuntimePort;
-import com.holzyn.actor.shared.port.WorldSeedPort;
-import com.holzyn.actor.shared.port.WorldSettingPort;
-import com.holzyn.actor.shared.port.WorldTimelinePort;
-import com.holzyn.actor.shared.port.WorldTickPort;
-import com.holzyn.actor.shared.port.WorldViewPort;
+import com.holzyn.actor.shared.port.agent.ActionAdjudicationPort;
+import com.holzyn.actor.shared.port.world.EventLogPort;
+import com.holzyn.actor.shared.port.world.LocationQueryPort;
+import com.holzyn.actor.shared.port.world.WorldActionDispatchPort;
+import com.holzyn.actor.shared.port.world.WorldAdvancePort;
+import com.holzyn.actor.shared.port.world.WorldChroniclePort;
+import com.holzyn.actor.shared.port.world.WorldDialogPort;
+import com.holzyn.actor.shared.port.world.WorldEnvironmentPort;
+import com.holzyn.actor.shared.port.world.WorldEntityPort;
+import com.holzyn.actor.shared.port.world.WorldEvolutionPort;
+import com.holzyn.actor.shared.port.world.WorldFramePort;
+import com.holzyn.actor.shared.port.world.WorldGraphPort;
+import com.holzyn.actor.shared.port.world.WorldMacroLedgerPort;
+import com.holzyn.actor.shared.port.world.WorldLoopPolicyPort;
+import com.holzyn.actor.shared.port.world.WorldMemoryPort;
+import com.holzyn.actor.shared.port.world.WorldMesoPort;
+import com.holzyn.actor.shared.port.world.WorldPerceptionPort;
+import com.holzyn.actor.shared.port.world.WorldRuntimePort;
+import com.holzyn.actor.shared.port.worldgen.WorldSeedPort;
+import com.holzyn.actor.shared.port.world.WorldSettingPort;
+import com.holzyn.actor.shared.port.world.WorldTimelinePort;
+import com.holzyn.actor.shared.port.world.WorldTickPort;
+import com.holzyn.actor.shared.port.world.WorldViewPort;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.context.annotation.Bean;
@@ -271,7 +271,7 @@ public class WorldPluginConfiguration {
     /**
      * 世界设定域门面端口（剩余次批：project 的世界初始化/失效联动不再直连三个世界服务）。
      *
-     * @param worldToneServiceProvider 世界程度服务（可能不存在）
+     * @param worldModeServiceProvider 世界模式服务（可能不存在）
      *
      * @param macroStateServiceProvider 宏观状态服务（可能不存在）
      *
@@ -281,10 +281,10 @@ public class WorldPluginConfiguration {
      */
     @Bean
     @ConditionalOnMissingBean(WorldSettingPort.class)
-    public WorldSettingPort worldSettingPort(ObjectProvider<WorldToneService> worldToneServiceProvider,
+    public WorldSettingPort worldSettingPort(ObjectProvider<WorldModeService> worldModeServiceProvider,
                                              ObjectProvider<MacroStateService> macroStateServiceProvider,
                                              ObjectProvider<WorldCommonKnowledgeService> commonKnowledgeServiceProvider) {
-        return new WorldSettingPortAdapter(worldToneServiceProvider.getIfAvailable(),
+        return new WorldSettingPortAdapter(worldModeServiceProvider.getIfAvailable(),
                 macroStateServiceProvider.getIfAvailable(),
                 commonKnowledgeServiceProvider.getIfAvailable());
     }

@@ -17,7 +17,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * PAD 基础情绪锚点启动种子单元测试（状态模块 M2，EmotionAnchorSeeder）。
+ * PAD 基础情绪锚点启动种子单元测试（状态模块，EmotionAnchorSeeder）。
  * <p>职责：验证——7 锚点内置定义（数值对齐主开发方案 §7.1）/缺失插入/数值不一致同步更新/一致跳过幂等。</p>
  * <p>设计依据：《NPC状态模块_主开发方案_V1.0》§7.1（PAD 空间与基础情绪锚点表）。</p>
  */

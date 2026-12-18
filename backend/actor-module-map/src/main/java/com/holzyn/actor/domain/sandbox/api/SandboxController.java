@@ -20,7 +20,7 @@ package com.holzyn.actor.domain.sandbox.api;
 
 import com.holzyn.actor.shared.error.BizException;
 import com.holzyn.actor.shared.error.R;
-import com.holzyn.actor.shared.port.ProjectPort;
+import com.holzyn.actor.shared.port.project.ProjectPort;
 import com.holzyn.actor.shared.util.ModeCapabilities;
 import com.holzyn.actor.support.web.RequiresModeCapability;
 import com.holzyn.actor.domain.sandbox.service.SandboxInterventionService;
@@ -37,7 +37,7 @@ import com.holzyn.actor.domain.sandbox.vo.SceneAssetVO;
 import com.holzyn.actor.domain.sandbox.vo.ScenePackVO;
 import com.holzyn.actor.domain.sandbox.vo.ScenePlacementVO;
 import com.holzyn.actor.domain.sandbox.vo.ScenePresetApplyVO;
-import com.holzyn.actor.shared.dto.WeatherView;
+import com.holzyn.actor.shared.dto.world.WeatherView;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -65,7 +65,7 @@ import java.util.Map;
  * 违规（2 个构造器参数 + 2 个字段 + 2 处方法调用，全靠冻结库兜着）。项目存在性改走
  * {@link ProjectPort}（契约面，不是仓库），场景查询下沉进
  * {@link WorldSandboxStateService#listScenes}。债单清偿后本类与 {@code *.repository} 零接触，
- * 这是 B6 map/sandbox 整域迁出时唯一不需要返工的部分。</p>
+ * 这是 map/sandbox 整域迁出时唯一不需要返工的部分。</p>
  *
  * <p><b>端点分组</b>：</p>
  * <ul>
@@ -284,7 +284,7 @@ public class SandboxController {
         requireProject(projectId);
         String presetName = str(body, "presetName");
         if (presetName == null) {
-            throw new BizException(400, "presetName 不能为空（如 qinghe-village-v1）");
+            throw new BizException(400, "presetName 不能为空（可用 GET /presets 查看内置预设名）");
         }
         return R.ok(scenePresetService.applyPreset(projectId, sceneId, presetName));
     }
@@ -359,7 +359,7 @@ public class SandboxController {
      */
     @PostMapping("/intervene/clock")
     @RequiresModeCapability(value = ModeCapabilities.WORLD_ADVANCE,
-            reason = "聊天/陪伴模式下世界不推进，沙盘干预时钟需先切回世界模式")
+            reason = "聊天模式下世界不推进，沙盘干预时钟需先切回世界模式")
     public R<Map<String, Object>> interveneClock(@PathVariable Long projectId,
                                                  @RequestBody(required = false) Map<String, Object> body) {
         return R.ok(sandboxInterventionService.clock(projectId, body));

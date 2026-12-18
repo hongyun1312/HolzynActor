@@ -21,7 +21,7 @@ package com.holzyn.actor.domain.agent.plugin;
 import com.holzyn.actor.domain.agent.runtime.AgentRuntime;
 import com.holzyn.actor.domain.agent.runtime.AgentTrigger;
 import com.holzyn.actor.domain.agent.runtime.DecisionContext;
-import com.holzyn.actor.shared.dto.EngineDecisionCommand;
+import com.holzyn.actor.shared.dto.agent.EngineDecisionCommand;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -39,11 +39,12 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 
 /**
- * {@link AgentDecisionPortAdapter}（P151）单元测试。
+ * Unit tests for AgentDecisionPortAdapter (P151).
  *
- * <p>覆盖三件事：命令 → {@code DecisionContext} 的字段映射（含固定 trigger/reason）、
- * 异常原样透传、thread-local 批次标记的委托与清除。批次标记必须在 finally 清理，
- * 否则一个用例的标记会污染同线程后续用例。</p>
+ * Three things are covered: the field mapping from the command to DecisionContext, including the fixed trigger and
+ * reason, exceptions passing through unchanged, and the delegation and clearing of the thread-local batch marker. The
+ * batch marker must be cleared in a finally block, otherwise the marker of one case pollutes later cases on the same
+ * thread.
  */
 class AgentDecisionPortAdapterTest {
 

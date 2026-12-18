@@ -21,8 +21,8 @@ package com.holzyn.actor.domain.growth.plugin;
 import com.holzyn.actor.domain.growth.genetic.OffspringGenerator;
 import com.holzyn.actor.domain.growth.legacy.LegacyService;
 import com.holzyn.actor.domain.growth.romance.MarriageService;
-import com.holzyn.actor.shared.dto.OffspringBrief;
-import com.holzyn.actor.shared.port.GrowthDebugPort;
+import com.holzyn.actor.shared.dto.growth.OffspringBrief;
+import com.holzyn.actor.shared.port.growth.GrowthDebugPort;
 import com.holzyn.actor.shared.util.NpcRefs;
 
 /**
@@ -44,7 +44,7 @@ import com.holzyn.actor.shared.util.NpcRefs;
  * （{@code GlobalExceptionHandler} 映射成 400 + 原话），换成 BizException 会改掉既有状态码与文案。
  * 契约只规定「人找不到要拒绝」，具体异常类型是提供方的实现细节。</p>
  *
- * <p><b>R7 迁移</b>：本类随 growth 主源码搬进 {@code actor-module-growth} 的 {@code plugin/}，
+ * <p><b> 迁移</b>：本类随 growth 主源码搬进 {@code actor-module-growth} 的 {@code plugin/}，
  * 届时三个门面的参数若已改成引用/ID，这里可以退化成直接委托。</p>
  */
 public class GrowthDebugPortAdapter implements GrowthDebugPort {
@@ -53,7 +53,7 @@ public class GrowthDebugPortAdapter implements GrowthDebugPort {
     private final LegacyService legacyService;
     private final OffspringGenerator offspringGenerator;
     /** 档案投影只读面（起婚礼入口传视图，不再传实体） */
-    private final com.holzyn.actor.shared.port.NpcDiagnosticsPort diagnosticsPort;
+    private final com.holzyn.actor.shared.port.character.NpcDiagnosticsPort diagnosticsPort;
 
     /**
      * 构造适配器。
@@ -69,7 +69,7 @@ public class GrowthDebugPortAdapter implements GrowthDebugPort {
     public GrowthDebugPortAdapter(MarriageService marriageService,
                                   LegacyService legacyService,
                                   OffspringGenerator offspringGenerator,
-                                  com.holzyn.actor.shared.port.NpcDiagnosticsPort diagnosticsPort) {
+                                  com.holzyn.actor.shared.port.character.NpcDiagnosticsPort diagnosticsPort) {
         this.marriageService = marriageService;
         this.legacyService = legacyService;
         this.offspringGenerator = offspringGenerator;
@@ -78,9 +78,9 @@ public class GrowthDebugPortAdapter implements GrowthDebugPort {
 
     @Override
     public void performWedding(long projectId, String firstRef, String secondRef, Long gameSecond) {
-        //：performWedding 只认档案投影（npc 侧视图），适配层负责「引用 → 行 → 视图」的换算
-        com.holzyn.actor.shared.dto.NpcDiagnosticView first = requireView(firstRef);
-        com.holzyn.actor.shared.dto.NpcDiagnosticView second = requireView(secondRef);
+        // performWedding 只认档案投影（npc 侧视图），适配层负责「引用 → 行 → 视图」的换算
+        com.holzyn.actor.shared.dto.character.NpcDiagnosticView first = requireView(firstRef);
+        com.holzyn.actor.shared.dto.character.NpcDiagnosticView second = requireView(secondRef);
         marriageService.performWedding(projectId, first, second, gameSecond);
     }
 
@@ -91,16 +91,16 @@ public class GrowthDebugPortAdapter implements GrowthDebugPort {
 
     @Override
     public OffspringBrief createOffspring(long projectId, String motherRef, String fatherRef, Long gameSecond) {
-        com.holzyn.actor.shared.dto.NpcDiagnosticView child =
+        com.holzyn.actor.shared.dto.character.NpcDiagnosticView child =
                 offspringGenerator.createOffspring(projectId, motherRef, fatherRef, gameSecond);
         return child == null ? null
                 : new OffspringBrief(NpcRefs.of(child.characterId()), child.name());
     }
 
     /** 按引用取档案投影（不存在则拒绝）。 */
-    private com.holzyn.actor.shared.dto.NpcDiagnosticView requireView(String ref) {
+    private com.holzyn.actor.shared.dto.character.NpcDiagnosticView requireView(String ref) {
         Long id = NpcRefs.parseLenient(ref);
-        com.holzyn.actor.shared.dto.NpcDiagnosticView view =
+        com.holzyn.actor.shared.dto.character.NpcDiagnosticView view =
                 id == null ? null : diagnosticsPort.characterOf(id);
         if (view == null) {
             throw new IllegalArgumentException("角色不存在或不属于该项目：" + ref);

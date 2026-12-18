@@ -25,12 +25,12 @@ import com.holzyn.actor.domain.world.repository.ActorEventArchiveRepository;
 import com.holzyn.actor.domain.world.repository.ActorEventRepository;
 import com.holzyn.actor.domain.world.service.TimelineService;
 import com.holzyn.actor.domain.world.service.WorldClockService;
-import com.holzyn.actor.shared.dto.WorldEventCommand;
-import com.holzyn.actor.shared.dto.WorldEventQuery;
-import com.holzyn.actor.shared.dto.WorldEventView;
-import com.holzyn.actor.shared.port.WorldEventPublishPort;
-import com.holzyn.actor.shared.port.WorldEventQueryPort;
-import com.holzyn.actor.shared.port.WorldEventListener;
+import com.holzyn.actor.shared.dto.world.WorldEventCommand;
+import com.holzyn.actor.shared.dto.world.WorldEventQuery;
+import com.holzyn.actor.shared.dto.world.WorldEventView;
+import com.holzyn.actor.shared.port.world.WorldEventPublishPort;
+import com.holzyn.actor.shared.port.world.WorldEventQueryPort;
+import com.holzyn.actor.shared.port.world.WorldEventListener;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -143,7 +143,7 @@ public class WorldEventService implements WorldEventPublishPort, WorldEventQuery
     private final org.springframework.beans.factory.ObjectProvider<WorldEventListener> listenerProvider;
 
     /**
-     * 模拟账本（R4a-A3：世界事件双写；施工图 §6.3）。
+ * 模拟账本（世界事件双写；施工图 §6.3）。
      *
      * <p><b>为什么是构造依赖而不是 {@code @Autowired(required=false)} 字段</b>：本类构造点只有
      * 一个（本构件的 {@code WorldEventServiceTest}），AGENTS §8.1.2 的判定顺序是「构造点 ≤ 2 个
@@ -185,7 +185,7 @@ public class WorldEventService implements WorldEventPublishPort, WorldEventQuery
     /** 订阅者集合（旁路消费，并发安全） */
     private final List<WorldEventListener> subscribers = new CopyOnWriteArrayList<>();
 
-    /** 事件发布总开关（默认 true；false=回到 B1 前行为） */
+    /** 事件发布总开关（默认 true；false=回到 前行为） */
     @Value("${holzyn.actor.agent.events-enabled:true}")
     private boolean eventsEnabled;
 
@@ -360,10 +360,13 @@ public class WorldEventService implements WorldEventPublishPort, WorldEventQuery
         event.setPayloadJson(command.payloadJson());
         event.setImportance(normalizeImportance(command.importance()));
         event.setGameHour(resolveGameHour(projectId, command.gameHour()));
+        // 事件时刻（秒级）：与 game_hour 一并落库。时间线/直播/编年史若各自按真实时刻回推，
+        // 同一个事件会在不同页面显示成不同时刻，且排序会随查询时刻抖动——落库才是唯一事实。
+        event.setGameSecond(resolveGameSecond(projectId, command.gameHour()));
         // P0-03 决策源可追溯：行动事件透传决策来源（白名单校验由调用方完成，见 WorldEventCommand）
         event.setDecisionSource(truncate(command.decisionSource(), 32));
         event.setSourceKey(truncate(sourceKey, 100));
-        // 因果链（V1.2 M0）：根事件 depth=0、correlation 由落库后的自身 id 回填；
+        // 因果链（V1.2）：根事件 depth=0、correlation 由落库后的自身 id 回填；
         // 子事件从父事件继承 correlation 并 depth+1。
         applyCausality(projectId, event, command);
         event.setCreatedAt(LocalDateTime.now());
@@ -376,7 +379,7 @@ public class WorldEventService implements WorldEventPublishPort, WorldEventQuery
             event = eventRepository.save(event);
         }
 
-        // ③ 账本双写（R4a-A3）：与业务同事务的追加式事实行（一次事实一行；幂等分支已在 ① 返回）
+        // ③ 账本双写：与业务同事务的追加式事实行（一次事实一行；幂等分支已在 ① 返回）
         appendJournal(event);
 
         // ④ 滚动保护：每项目事件数超限清理最旧（路线图风险表「每项目最近 5000 条」保护）
@@ -387,7 +390,7 @@ public class WorldEventService implements WorldEventPublishPort, WorldEventQuery
         return event;
     }
 
-    // ==================== 账本双写（R4a-A3） ====================
+    // ==================== 账本双写 ====================
 
     /**
      * 把已落库的世界事件追加进账本（同事务；一次事实一行）。
@@ -729,7 +732,7 @@ public class WorldEventService implements WorldEventPublishPort, WorldEventQuery
     }
 
     /**
-     * 计算并写入因果字段（V1.2 M0）。
+ * 计算并写入因果字段（V1.2）。
      *
      * <p>根事件（无 causeEventId）：depth=0，correlation 由 publish 在落库后回填自身 id。</p>
      * <p>子事件：读父事件的 depth 与 correlation，深度 +1、链标识继承；父事件不存在时降级为根事件
@@ -806,6 +809,31 @@ public class WorldEventService implements WorldEventPublishPort, WorldEventQuery
             return engine;
         }
         return worldClockService.currentGameHour(projectId);
+    }
+
+    /**
+     * 事件时刻解析（秒级）：显式 gameHour 优先（对齐为整点），缺省取引擎推进位置。
+     *
+     * <p><b>为什么要落秒</b>：{@code game_hour} 只有整点精度，时间线要显示到分就只能按真实时刻
+     * 反推——而反推依赖「查询这一刻的时钟状态」，同一个事件在两次查询里会算出不同分钟
+     * （实测同一节点先显示 12:43、后显示 12:30），翻页时还会看起来倒序。落库的秒是唯一事实。</p>
+     *
+     * @param projectId 项目 ID
+     *
+     * @param gameHour 显式游戏小时（可空；非空时表示调用方已确定时段，按整点对齐不猜分钟）
+     *
+     * @return 事件游戏秒（可空）
+     */
+    private Long resolveGameSecond(Long projectId, Long gameHour) {
+        if (gameHour != null) {
+            return gameHour * 3600L;
+        }
+        Long second = worldClockService.currentEngineGameSecond(projectId);
+        if (second != null) {
+            return second;
+        }
+        Long hour = resolveGameHour(projectId, null);
+        return hour == null ? null : hour * 3600L;
     }
 
     /**

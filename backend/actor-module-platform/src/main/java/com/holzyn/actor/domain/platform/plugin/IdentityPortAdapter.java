@@ -25,7 +25,7 @@ import com.holzyn.actor.shared.port.IdentityPort;
  * {@link IdentityPort} 的遗留实现桥接（前置）。
  *
  * <p><b>为什么它住在 legacy</b>：{@code CurrentUserProvider} 属 {@code platform} 构件的账户域。
- * R7 删 legacy 后，本类由 {@code actor-module-platform} 里的真实实现取代。</p>
+ * 删 legacy 后，本类由 {@code actor-module-platform} 里的真实实现取代。</p>
  *
  * <p><b>{@code currentUser()} 不进端口</b>：它返回 {@code SysUser} 实体（JPA 映射 + 密码字段），
  * 进契约面等于把账户表钉进冻结集合。业务侧真正需要的只有 ID，昵称/管理员位等真有第二个调用方再加。</p>

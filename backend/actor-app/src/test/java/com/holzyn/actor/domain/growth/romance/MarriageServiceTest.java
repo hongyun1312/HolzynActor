@@ -1,7 +1,7 @@
 package com.holzyn.actor.domain.growth.romance;
 
 import com.holzyn.actor.shared.port.IdentityPort;
-import com.holzyn.actor.shared.port.WorldEventPublishPort;
+import com.holzyn.actor.shared.port.world.WorldEventPublishPort;
 import com.holzyn.actor.domain.memory.service.AgentMemoryService;
 import com.holzyn.actor.domain.growth.config.GrowthProperties;
 import com.holzyn.actor.domain.growth.lineage.ActorGrowthLineage;
@@ -11,13 +11,13 @@ import com.holzyn.actor.domain.growth.milestone.GrowthMilestoneRepository;
 import com.holzyn.actor.domain.growth.stage.GrowthStage;
 import com.holzyn.actor.shared.port.PromptCatalog;
 import com.holzyn.actor.shared.port.UsageMeter;
-import com.holzyn.actor.shared.dto.CharacterEdgeDraft;
-import com.holzyn.actor.shared.dto.CharacterRelationView;
-import com.holzyn.actor.shared.dto.NpcDiagnosticView;
-import com.holzyn.actor.shared.dto.NpcStateDiagnosticView;
-import com.holzyn.actor.shared.port.CharacterEdgePort;
+import com.holzyn.actor.shared.dto.character.CharacterEdgeDraft;
+import com.holzyn.actor.shared.dto.character.CharacterRelationView;
+import com.holzyn.actor.shared.dto.character.NpcDiagnosticView;
+import com.holzyn.actor.shared.dto.character.NpcStateDiagnosticView;
+import com.holzyn.actor.shared.port.character.CharacterEdgePort;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
-import com.holzyn.actor.shared.port.NpcDiagnosticsPort;
+import com.holzyn.actor.shared.port.character.NpcDiagnosticsPort;
 import com.holzyn.actor.testsupport.ViewFixtures;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -41,15 +41,18 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * 婚育流程编排单元测试（O6 G4：Q1 混合引擎 / Q6 三插拔点编排）。
+ * Unit tests of the mating and procreation orchestration for O6 G4, covering the hybrid engine of Q1 and the three
+ * pluggable points of Q6.
  *
- * <p>覆盖：① 心动检查（AI 判定 → ROMANTIC 边）；② 双向恋爱；③ 求婚检查（恋爱满 30 游戏日 →
- * 婚礼：谱系婚姻边 + 关系升格）；④ 生育意愿检查（门控 + AI 判定 → 受孕）；⑤ 冷却与周期门控。</p>
+ * They cover the attraction check, where an AI decision creates a ROMANTIC edge, mutual romance, the proposal check
+ * where 30 game days of romance lead to a wedding through a lineage marriage edge and a relation promotion, the wish for
+ * a child where a gate plus an AI decision lead to conception, and the cooldown and period gates.
  *
- * <p><b>改写（growth 入边清零）</b>：{@code MarriageService} 的读面已迁到
- * {@link NpcDiagnosticsPort}/{@link CharacterQueryPort}、写面迁到 {@link CharacterEdgePort}，
- * 本类因此不再 mock 实体仓储：角色表/状态表用投影桩，关系表用「视图列表 + 内存写面」
- * （端口写的是不可变视图草稿，所以断言看的是列表里的替换结果，而不是实体 setter）。</p>
+ * The growth round, which cleared the growth inbound edges, moved the reading side of MarriageService to
+ * NpcDiagnosticsPort and CharacterQueryPort and its writing side to CharacterEdgePort, so this class no longer mocks
+ * entity repositories: the character and state tables use projection stubs and the relation table uses a view list with
+ * an in-memory writing side, where the port writes an immutable draft and the assertions therefore inspect the replaced
+ * entry of the list rather than an entity setter.
  */
 @ExtendWith(MockitoExtension.class)
 class MarriageServiceTest {
@@ -72,12 +75,12 @@ class MarriageServiceTest {
     @Mock private PromptCatalog promptTemplateService;
     @Mock private UsageMeter usageLogService;
     @Mock private AiDecisionSourceSupport aiSupport;
-    @Mock private com.holzyn.actor.shared.port.ProjectPort projectRepository;
+    @Mock private com.holzyn.actor.shared.port.project.ProjectPort projectRepository;
 
     private MarriageService service;
-    /** 关系表（内存；写面草稿落到这里，读面从这里查）。 */
+    /** The relation table, held in memory, where the writing side drops its drafts and the reading side looks them up. */
     private final List<CharacterRelationView> relations = new ArrayList<>();
-    /** 角色表（内存；投影桩从这里取行）。 */
+    /** The character table, held in memory, from which the projection stub takes its rows. */
     private final List<NpcDiagnosticView> characters = new ArrayList<>();
     private final List<ActorGrowthLineage> lineageEdges = new ArrayList<>();
 
@@ -99,14 +102,14 @@ class MarriageServiceTest {
         characters.add(male);
         characters.add(female);
         lineageEdges.clear();
-        // ===== 读面（投影桩）=====
+        // ===== The reading side, a projection stub =====
         lenient().when(npcDiagnosticsPort.charactersOfProject(1L)).thenReturn(characters);
         lenient().when(npcDiagnosticsPort.characterOf(anyLong())).thenAnswer(inv -> byId(inv.getArgument(0)));
         lenient().when(npcDiagnosticsPort.stateOf(anyLong(), anyString())).thenReturn(null);
         lenient().when(npcDiagnosticsPort.stateOf(1L, "npc:2")).thenReturn(state("npc:2", null));
         lenient().when(characterQueryPort.relationsOfProject(1L)).thenReturn(relations);
         lenient().when(characterQueryPort.profileInProject(anyLong(), anyLong())).thenReturn(null);
-        // ===== 写面（内存关系表）=====
+        // ===== The writing side, an in-memory relation table =====
         lenient().doAnswer(inv -> {
             writeEdge(inv.getArgument(0), false);
             return null;
@@ -122,7 +125,7 @@ class MarriageServiceTest {
                     && (ref.equals(r.fromRef()) || ref.equals(r.toRef())));
             return null;
         }).when(characterEdgePort).removeEdgesOf(anyLong(), any(), any());
-        // ===== 谱系（mock）=====
+        // ===== Lineage, mocked =====
         lenient().when(lineageRepository.findByProjectIdOrderByIdAsc(1L)).thenReturn(lineageEdges);
         lenient().when(lineageService.isMarried(anyLong(), anyString())).thenReturn(false);
         lenient().when(lineageService.isBloodRelated(anyLong(), anyString(), anyString())).thenReturn(false);
@@ -145,17 +148,17 @@ class MarriageServiceTest {
     }
 
     //
-    // 夹具
+    // Fixtures
     //
 
-    /** 角色投影（27 列；只填本链路会读的列，其余留空）。 */
+    /** The character projection with 27 columns, filling only the ones this chain reads and leaving the rest empty. */
     private static NpcDiagnosticView npc(Long id, String name, String gender, Integer age, String stage) {
         return new NpcDiagnosticView(id, 1L, name, "special", null, null, null, gender, null, null,
                 null, null, age, null, stage, null, null, null, null, null, null, null, null, null,
                 null, null, 0);
     }
 
-    /** 状态投影（39 列；只填引用 + 最近分娩时刻，索引 37）。 */
+    /** The state projection with 39 columns, filling only the reference and the latest delivery moment at index 37. */
     private static NpcStateDiagnosticView state(String npcRef, Long lastBirthGameSecond) {
         return new NpcStateDiagnosticView(npcRef, "common", "idle", null,
                 /* hunger */ null, /* thirst */ null, /* energy */ null, /* bladder */ null,
@@ -172,7 +175,7 @@ class MarriageServiceTest {
                 /* deleted */ null);
     }
 
-    /** 关系视图（12 列）。 */
+    /** The relation view with 12 columns. */
     private static CharacterRelationView relation(NpcDiagnosticView from, NpcDiagnosticView to, int affinity,
                                                  String type, String description) {
         return new CharacterRelationView(from.characterId(), to.characterId(),
@@ -190,11 +193,10 @@ class MarriageServiceTest {
     }
 
     /**
-     * 关系边写面的内存实现（模拟 {@code actor_character_relation} 一行）。
+     * An in-memory implementation of the relation edge writing side, standing for one row of actor_character_relation.
      *
-     * @param draft 草稿
-     * @param retype true=按 {@code (from,to)} 定位并改写类型（{@code promoteEdge}）；
-     *               false=按 {@code (from,to,type)} 定位（{@code upsertEdge}）
+     * The draft is the incoming draft. With retype true the row is located by from and to and its type rewritten, which is
+     * promoteEdge, and with retype false it is located by from, to and type, which is upsertEdge.
      */
     private void writeEdge(CharacterEdgeDraft draft, boolean retype) {
         long fromId = draft.fromCharacterId();
@@ -230,7 +232,7 @@ class MarriageServiceTest {
         }
     }
 
-    /** 谱系婚姻边夹具（生育链路的前提）。 */
+    /** Fixture of the lineage marriage edge, a precondition of the procreation chain. */
     private void marryInLineage() {
         ActorGrowthLineage marriage = new ActorGrowthLineage();
         marriage.setId(1L);
@@ -244,7 +246,7 @@ class MarriageServiceTest {
     }
 
     //
-    // 用例
+    // Cases
     //
 
     @Test
@@ -272,7 +274,7 @@ class MarriageServiceTest {
     @DisplayName("① 心动门控：三代内血亲 → 无 AI 判定（禁婚硬门控，双向对称）")
     void attractionSkipsBloodRelative() {
         relations.add(relation(male, female, 80, null, null));
-        // 血亲判定对称（男方视角与女方视角都拦）
+        // The blood-relation check is symmetric, blocking from both the man's and the woman's side
         when(lineageService.isBloodRelated(1L, "npc:1", "npc:2")).thenReturn(true);
         when(lineageService.isBloodRelated(1L, "npc:2", "npc:1")).thenReturn(true);
         service.dailyCheck(1L, 10_000 * DAY);
@@ -282,13 +284,14 @@ class MarriageServiceTest {
     @Test
     @DisplayName("① 心动冷却：7 游戏日内已判定过 → 跳过（不重复判定）")
     void attractionCooldown() {
-        // 上次判定 = 100,000 游戏日；在 100,000+5 游戏日检查 → 5 < 7 冷却 → 跳过
+        // The previous check was on game day 100000, so checking on day 100005 leaves 5 days, below the 7-day cooldown,
+        // and the check is skipped
         String meta = "{\"romance_state\":\"courting\",\"state_game_second\":0,"
                 + "\"last_check_game_second\":" + (100_000 * DAY) + "}";
         relations.add(relation(male, female, 80, null, meta));
         service.dailyCheck(1L, 100_000 * DAY + 5 * DAY);
         verify(romanceDecisionSource, never()).decide(any());
-        // 冷却过后（+10 游戏日）→ 恢复判定
+        // Once the cooldown has passed, ten days later, checking resumes
         service.dailyCheck(1L, 100_000 * DAY + 10 * DAY);
         verify(romanceDecisionSource, org.mockito.Mockito.atLeastOnce()).decide(any());
     }
@@ -297,22 +300,23 @@ class MarriageServiceTest {
     @DisplayName("②③ 双向恋爱满 30 游戏日 + 求婚成功 → 婚礼（谱系婚姻边 + MARRIAGE 关系）")
     void proposalAndWedding() {
         String meta = "{\"romance_state\":\"courting\",\"state_game_second\":0,\"last_check_game_second\":0}";
-        // 双向 ROMANTIC（恋爱 40 游戏日）
+        // ROMANTIC in both directions after 40 game days of romance
         relations.add(relation(male, female, 80, "ROMANTIC", meta));
         relations.add(relation(female, male, 80, "ROMANTIC", meta));
         when(proposalDecisionSource.decide(any())).thenReturn(
                 RomanceDecisions.ProposalDecision.of(true, "npc:2", "感情深厚", "ai"));
         service.dailyCheck(1L, 40 * DAY);
-        // 谱系婚姻边
+        // The lineage marriage edge
         assertEquals(1, lineageEdges.size());
         assertEquals("npc:1", lineageEdges.get(0).getFromRef());
         assertEquals("npc:2", lineageEdges.get(0).getToRef());
-        // 关系升格 MARRIAGE（双向）
+        // The relation is promoted to MARRIAGE in both directions
         assertTrue(relations.stream().anyMatch(r -> "MARRIAGE".equals(r.relationType())
                 && "npc:1".equals(r.fromRef())), "男方视角 MARRIAGE 边");
         assertTrue(relations.stream().anyMatch(r -> "MARRIAGE".equals(r.relationType())
                 && "npc:2".equals(r.fromRef())), "女方视角 MARRIAGE 边");
-        // 同一对角色之间仍只有两条边（升格不是新建，正是 promoteEdge 的语义）
+        // The same pair of characters still has only two edges, since a promotion rewrites rather than adds, which is
+        // exactly the semantics of promoteEdge
         assertEquals(2, relations.size(), "升格不应新增边");
     }
 
@@ -322,7 +326,7 @@ class MarriageServiceTest {
         String meta = "{\"romance_state\":\"courting\",\"state_game_second\":0,\"last_check_game_second\":null}";
         relations.add(relation(male, female, 80, "ROMANTIC", meta));
         relations.add(relation(female, male, 80, "ROMANTIC", meta));
-        service.dailyCheck(1L, 10 * DAY); // 仅恋爱 10 游戏日
+        service.dailyCheck(1L, 10 * DAY); // only 10 game days of romance
         verify(proposalDecisionSource, never()).decide(any());
         assertTrue(lineageEdges.isEmpty());
     }
@@ -343,7 +347,7 @@ class MarriageServiceTest {
     void fertilityCooldown() {
         marryInLineage();
         when(lineageService.spouseOf(1L, "npc:2")).thenReturn(Optional.of("npc:1"));
-        when(npcDiagnosticsPort.stateOf(1L, "npc:2")).thenReturn(state("npc:2", 20 * DAY)); // 20 游戏日前刚分娩
+        when(npcDiagnosticsPort.stateOf(1L, "npc:2")).thenReturn(state("npc:2", 20 * DAY)); // delivered 20 game days ago
         service.dailyCheck(1L, 40 * DAY);
         verify(fertilityDecisionSource, never()).decide(any());
     }
@@ -353,7 +357,7 @@ class MarriageServiceTest {
     void fertilityPopulationCap() {
         marryInLineage();
         when(lineageService.spouseOf(1L, "npc:2")).thenReturn(Optional.of("npc:1"));
-        // 造 50 个在世村民 + 这对夫妇（人口上限 50）→ 52 人，超限
+        // Build 50 living villagers plus the couple, which against a population cap of 50 gives 52 and exceeds it
         characters.clear();
         for (long i = 100; i < 150; i++) {
             characters.add(npc(i, "村民" + i, "男", 30, GrowthStage.PRIME.name()));
@@ -362,7 +366,8 @@ class MarriageServiceTest {
         characters.add(female);
         service.dailyCheck(1L, 40 * DAY);
         verify(fertilityDecisionSource, never()).decide(any());
-        // 超限在周期判定之前就返回：一轮之后仍可判定（未写基准），此后降回上限内立刻放开
+        // Over the cap the check returns before the period check, so a round later it may still run because no baseline
+        // was written, and once the population drops back under the cap it is released at once
         assertEquals(0, lineageEdges.stream().filter(e -> e.getActive() == 0).count(), "婚姻边仍存续");
     }
 }

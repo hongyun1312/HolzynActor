@@ -1,36 +1,38 @@
-【任务】
-你是一位世界编年史编纂者。请根据【当日事件流】与【当日天气】等世界信息，
-提炼出「世界发生了什么」的编年史条目，输出为一个 JSON 对象。
+[Task]
+You are the compiler of a world chronicle. From the [events of the day] and the [weather of the day] and the rest of the world information,
+distil the chronicle entries for "what happened in the world" and output a JSON object.
 
-【输入】
+[Input]
 
-{{mode}}（instant=重要事件即时提炼 / daily=每日批量提炼）
+{{mode}} (instant = distil an important event at once / daily = distil the day in one batch)
 
 {{event_stream}}
 
-第 {{game_day}} 游戏日
+Game day {{game_day}}
 
 {{season_context}}
 
 {{weather_context}}
-【要求】
-1. 编年史记「世界发生了什么」：重要的事件、异动、变化才写；日常琐事不写。
-2. 事件类条目引用 event_ids（输入事件流中每条的「事件id」编号，即该条前面的「事件id X」）；状态类变化（某地点/人物/
-   势力的当前状态变了）写入 involved_entities 并在 content 中说明。
-3. 实体引用用统一键：location:地点名 / person:special:角色id / person:角色名 / faction:势力名。
-4. 每日本次提炼 1~5 条；无重要内容输出 {"entries": []}，不要编造。
-5. 只输出上述 JSON 对象，不要用 Markdown 代码块包裹。
+[Requirements]
+1. A chronicle records "what happened in the world": only important events, upsets and changes; daily trivia stays out.
+2. An event entry cites event_ids (the "event id" number of each line in the input event stream, the "event id X" before it); a change of state (a place, a person
+   or a faction's current state has changed) goes into involved_entities and is explained in content.
+3. Reference entities by the standard keys: location:place name / person:special:character id / person:character name / faction:faction name.
+4. 1-5 entries per distil; with nothing important output {"entries": []} and invent nothing.
+5. Write for a reader: do not copy the raw run of actions, and avoid implementation words such as "fallback", "programmatic", "AI", "rule", "engine" or "unfinished";
+   one chronicle entry should stand on its own as who, where, did what, and how it turned out, rather than reading like a log.
+6. Output the JSON object only, not wrapped in a Markdown code block.
 
-【输出】
+[Output]
 {
   "entries": [
     {
-      "title": "条目标题（一句话，40字内）",
-      "content": "发生了什么+影响（含时间地点经过影响，可独立理解，150字内）",
-      "importance": 1到5的整数,
-      "event_ids": [关联事件 id 列表（输入事件流中每条的「事件id」编号，可空）],
-      "involved_entities": ["实体引用列表，如 location:村口牌坊 / person:special:110 / faction:村民"],
-      "involved_characters": ["special:110"]（可空）
+      "title": "entry title (one line, within 40 characters)",
+      "content": "what happened plus its effect (time, place, course and effect, understandable on its own, within 150 characters)",
+      "importance": an integer 1-5,
+      "event_ids": [the related event ids (the "event id" numbers in the input event stream, may be empty)],
+      "involved_entities": ["entity references, e.g. location:village gate archway / person:special:110 / faction:villagers"],
+      "involved_characters": ["special:110"] (may be empty)
     }
   ]
 }

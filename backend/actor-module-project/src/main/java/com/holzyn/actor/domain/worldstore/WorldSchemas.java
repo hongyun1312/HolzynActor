@@ -21,9 +21,9 @@ package com.holzyn.actor.domain.worldstore;
 import java.util.List;
 
 /**
- * 世界库的 10 个 schema 与迁移位置（R5 施工图 §5.1、ADR-0006）。
+ * 世界库的 10 个 schema 与迁移位置（施工图 §5.1、ADR-0006）。
  *
- * <p><b>为什么集中成常量</b>：R5 起世界库不再是一个 Flyway 实例扫一个目录，而是
+ * <p><b>为什么集中成常量</b>： 起世界库不再是一个 Flyway 实例扫一个目录，而是
  * <b>每个 schema 一个实例</b>（各自 {@code flyway_history_<schema>} 历史表）。schema 名、
  * 迁移目录、历史表名必须三处一致，散在代码里改一处漏两处就会得到「表建在 PUBLIC、
  * 迁移记在 act」这种只在真实启动时炸的错。这里定义一次，工厂、守卫测试、诊断端点都读它。</p>
@@ -39,7 +39,7 @@ public final class WorldSchemas {
     /** 世界库全部 schema（10 个，见 ADR-0006） */
     public static final List<String> ALL = List.of("act", "eco", "mnd", "ops", "per", "sct", "soc", "spc", "sys", "wld");
 
-    /** 世界格式版本：R5 基线 v2 的世界才是可挂载世界（manifest.worldFormat） */
+    /** 世界格式版本： 基线 v2 的世界才是可挂载世界（manifest.worldFormat） */
     public static final String CURRENT_WORLD_FORMAT = "2";
 
     private WorldSchemas() {

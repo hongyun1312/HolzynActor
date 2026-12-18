@@ -13,7 +13,7 @@
 -->
 <template>
   <div class="world-setting-form">
-    <!-- 表头：一句话说明 + 填写完整度（后端「世界观就绪」判据 = 名称 + 至少 3 个分节有内容） -->
+    <!-- Header: one line of guidance plus completeness, since the backend needs a name and 3 sections -->
     <div class="wsf-head">
       <div class="wsf-head-text">
         <span class="wsf-title">{{ title }}</span>
@@ -21,128 +21,164 @@
       </div>
       <div class="wsf-head-tags">
         <el-tag size="small" :type="filledSections >= 3 ? 'success' : 'info'" effect="plain">
-          分节已填 {{ filledSections }}/6
+          {{ t('gallery.settingForm.sectionsFilled', { filled: filledSections }) }}
         </el-tag>
-        <el-tag v-if="!named" size="small" type="warning" effect="plain">缺世界观名称</el-tag>
+        <el-tag v-if="!named" size="small" type="warning" effect="plain">
+          {{ t('gallery.settingForm.missingName') }}
+        </el-tag>
       </div>
     </div>
 
     <el-tabs v-model="activeTab" tab-position="left" class="wsf-tabs">
-      <el-tab-pane label="基本信息" name="basic" lazy>
+      <el-tab-pane :label="t('gallery.settingForm.tab.basic')" name="basic" lazy>
         <div class="wsf-pane">
           <div class="wsf-field">
-            <div class="wsf-label">世界观名称 <span class="wsf-req">*</span></div>
-            <el-input v-model="model.name" placeholder="如：星陨之都" maxlength="100" show-word-limit clearable />
-            <div class="wsf-hint">世界观标题，也是世界观详情页的标题（世界画廊卡片上的名字以「世界名」为准，保存时两者同步）</div>
+            <div class="wsf-label">{{ t('gallery.settingForm.name') }} <span class="wsf-req">*</span></div>
+            <el-input
+              v-model="model.name"
+              :placeholder="t('gallery.settingForm.namePlaceholder')"
+              maxlength="100"
+              show-word-limit
+              clearable
+            />
+            <div class="wsf-hint">{{ t('gallery.settingForm.nameHint') }}</div>
           </div>
           <div class="wsf-row">
             <div class="wsf-field">
-              <div class="wsf-label">世界类别 <span class="wsf-req">*</span></div>
-              <el-select v-model="model.genre" placeholder="从固定八类中选择" clearable class="wsf-select">
-                <el-option v-for="c in categories" :key="c.code" :label="c.label" :value="c.label" />
+              <div class="wsf-label">{{ t('gallery.settingForm.genre') }} <span class="wsf-req">*</span></div>
+              <el-select
+                v-model="model.genre"
+                :placeholder="t('gallery.settingForm.genrePlaceholder')"
+                clearable
+                class="wsf-select"
+              >
+                <el-option v-for="c in categories" :key="c.code" :label="genreLabel(c.code)" :value="c.code" />
               </el-select>
-              <div class="wsf-hint">
-                类别是固定枚举（八类），决定世界观生成、角色卡与判定的口径；旧世界的自由文本题材需重新选一次
-              </div>
+              <div class="wsf-hint">{{ t('gallery.settingForm.genreHint') }}</div>
             </div>
             <div class="wsf-field">
-              <div class="wsf-label">时代背景</div>
-              <el-input v-model="model.era" placeholder="如：上古诸神时代 / 近未来" maxlength="50" clearable />
+              <div class="wsf-label">{{ t('gallery.settingForm.era') }}</div>
+              <el-input
+                v-model="model.era"
+                :placeholder="t('gallery.settingForm.eraPlaceholder')"
+                maxlength="50"
+                clearable
+              />
             </div>
           </div>
           <div class="wsf-field">
-            <div class="wsf-label">世界程度</div>
-            <el-select v-model="model.tone" placeholder="选择这个世界的严肃程度" class="wsf-select">
-              <el-option v-for="t in tones" :key="t.code" :label="t.label" :value="t.code">
-                <div class="wsf-opt">
-                  <span class="wsf-opt-label">{{ t.label }}</span>
-                  <span class="wsf-opt-desc">{{ t.summary }}</span>
-                </div>
-              </el-option>
-            </el-select>
-            <div class="wsf-hint">{{ toneHint }}</div>
+            <div class="wsf-label">{{ t('gallery.settingForm.mode') }}</div>
+            <div class="wsf-mode">
+              <span class="wsf-mode-chip" :class="`is-${modeCode}`">{{ tBackend('worldMode', modeCode) }}</span>
+              <span class="wsf-mode-text">{{ t(`gallery.settingForm.modeSummary.${modeCode}`) }}</span>
+            </div>
+            <div class="wsf-hint">{{ t('gallery.settingForm.modeHint') }}</div>
           </div>
         </div>
       </el-tab-pane>
 
-      <el-tab-pane label="地理设定" name="geography" lazy>
+      <el-tab-pane :label="t('gallery.settingForm.tab.geography')" name="geography" lazy>
         <div class="wsf-pane">
           <div class="wsf-field">
-            <div class="wsf-label">地理设定</div>
+            <div class="wsf-label">{{ t('gallery.settingForm.geography.label') }}</div>
             <el-input
-              v-model="model.geography" type="textarea" :rows="12" maxlength="5000" show-word-limit
-              placeholder="地理/地图/地貌/生态/版图…（初始化第 2 步会从这里提取「世界观地点」）"
+              v-model="model.geography"
+              type="textarea"
+              :rows="12"
+              maxlength="5000"
+              show-word-limit
+              :placeholder="t('gallery.settingForm.geography.placeholder')"
             />
-            <div class="wsf-hint">越具体，初始化时提取出的地点越可信（地点是后续地图、角色驻留、行动的底座）</div>
+            <div class="wsf-hint">{{ t('gallery.settingForm.geography.hint') }}</div>
           </div>
         </div>
       </el-tab-pane>
 
-      <el-tab-pane label="势力格局" name="factions" lazy>
+      <el-tab-pane :label="t('gallery.settingForm.tab.factions')" name="factions" lazy>
         <div class="wsf-pane">
           <div class="wsf-field">
-            <div class="wsf-label">势力格局</div>
+            <div class="wsf-label">{{ t('gallery.settingForm.factions.label') }}</div>
             <el-input
-              v-model="model.factions" type="textarea" :rows="12" maxlength="5000" show-word-limit
-              placeholder="势力/阵营/组织/政治格局…"
-            />
-          </div>
-        </div>
-      </el-tab-pane>
-
-      <el-tab-pane label="规则体系" name="magic" lazy>
-        <div class="wsf-pane">
-          <div class="wsf-field">
-            <div class="wsf-label">规则体系</div>
-            <el-input
-              v-model="model.magicSystem" type="textarea" :rows="12" maxlength="5000" show-word-limit
-              placeholder="规则/体系/能力/法则/魔法/科技…"
+              v-model="model.factions"
+              type="textarea"
+              :rows="12"
+              maxlength="5000"
+              show-word-limit
+              :placeholder="t('gallery.settingForm.factions.placeholder')"
             />
           </div>
         </div>
       </el-tab-pane>
 
-      <el-tab-pane label="社会文化" name="culture" lazy>
+      <el-tab-pane :label="t('gallery.settingForm.tab.magic')" name="magic" lazy>
         <div class="wsf-pane">
           <div class="wsf-field">
-            <div class="wsf-label">社会文化</div>
+            <div class="wsf-label">{{ t('gallery.settingForm.magic.label') }}</div>
             <el-input
-              v-model="model.culture" type="textarea" :rows="12" maxlength="5000" show-word-limit
-              placeholder="文化/风俗/民俗/社会/传统/信仰…"
+              v-model="model.magicSystem"
+              type="textarea"
+              :rows="12"
+              maxlength="5000"
+              show-word-limit
+              :placeholder="t('gallery.settingForm.magic.placeholder')"
             />
           </div>
         </div>
       </el-tab-pane>
 
-      <el-tab-pane label="历史脉络" name="history" lazy>
+      <el-tab-pane :label="t('gallery.settingForm.tab.culture')" name="culture" lazy>
         <div class="wsf-pane">
           <div class="wsf-field">
-            <div class="wsf-label">历史脉络</div>
+            <div class="wsf-label">{{ t('gallery.settingForm.culture.label') }}</div>
             <el-input
-              v-model="model.history" type="textarea" :rows="12" maxlength="5000" show-word-limit
-              placeholder="历史/脉络/纪元/大事/时间线…"
+              v-model="model.culture"
+              type="textarea"
+              :rows="12"
+              maxlength="5000"
+              show-word-limit
+              :placeholder="t('gallery.settingForm.culture.placeholder')"
             />
           </div>
         </div>
       </el-tab-pane>
 
-      <el-tab-pane label="补充设定" name="supplement" lazy>
+      <el-tab-pane :label="t('gallery.settingForm.tab.history')" name="history" lazy>
         <div class="wsf-pane">
           <div class="wsf-field">
-            <div class="wsf-label">补充设定 / 完整世界观</div>
+            <div class="wsf-label">{{ t('gallery.settingForm.history.label') }}</div>
             <el-input
-              v-model="model.freeText" type="textarea" :rows="12" maxlength="5000" show-word-limit
-              placeholder="上述分类之外的其他设定；也是角色卡生成的知识库注入源，越详细角色卡越贴合"
+              v-model="model.history"
+              type="textarea"
+              :rows="12"
+              maxlength="5000"
+              show-word-limit
+              :placeholder="t('gallery.settingForm.history.placeholder')"
             />
           </div>
         </div>
       </el-tab-pane>
 
-      <el-tab-pane v-if="projectId" label="地点详情" name="locations" lazy>
+      <el-tab-pane :label="t('gallery.settingForm.tab.supplement')" name="supplement" lazy>
+        <div class="wsf-pane">
+          <div class="wsf-field">
+            <div class="wsf-label">{{ t('gallery.settingForm.supplement.label') }}</div>
+            <el-input
+              v-model="model.freeText"
+              type="textarea"
+              :rows="12"
+              maxlength="5000"
+              show-word-limit
+              :placeholder="t('gallery.settingForm.supplement.placeholder')"
+            />
+          </div>
+        </div>
+      </el-tab-pane>
+
+      <el-tab-pane v-if="projectId" :label="t('gallery.settingForm.tab.locations')" name="locations" lazy>
         <div class="wsf-pane">
           <div class="wsf-loc-head">
-            <span class="wsf-label">世界观地点表</span>
-            <el-tag size="small" type="info" effect="plain">AI 提取 · 增删改查</el-tag>
+            <span class="wsf-label">{{ t('gallery.settingForm.locations.label') }}</span>
+            <el-tag size="small" type="info" effect="plain">{{ t('gallery.settingForm.locations.tag') }}</el-tag>
           </div>
           <WorldLocationTable :project-id="projectId" editable extractable />
         </div>
@@ -153,62 +189,51 @@
 
 <script setup>
 /**
- * 世界设定表单（共享组件：新建世界向导 / 创意发散回填 / 世界修改页共用同一份）。
+ * World setting form, shared by the new world wizard, the creative draft fill back and the world
+ * edit page.
  *
- * <p><b>为什么要抽这一个组件</b>：改前「手动添加」面板与「世界修改」页各写了一套九字段表单，
- * 布局、文案、字数上限各不相同；创意发散生成完世界观后只能看只读预览，用户想改一个字都没入口。
- * 抽成一份后：生成完成 → 同一个表单就地回填可编辑；保存口径也只剩一处。</p>
+ * One form replaced two near duplicate versions whose layout, wording and length limits differed,
+ * and the generated setting can now be edited in place instead of being read only.
  *
- * <p><b>字段约束对齐后端</b>：name ≤100、genre/era ≤50、五个分节文本 ≤5000（与 WorldSettingDTO 一致）。
- * 后端「世界观就绪」的判据是「名称 + 至少 3 个分节有内容」，所以表头常驻显示分节填写完整度。</p>
- *
- * <p>所属模块：shared/components（跨 features 复用）</p>
+ * Field limits match the backend: name 100, genre and era 50, five section texts 5000. A setting
+ * counts as ready when it has a name and at least three sections, so the header always shows the
+ * completeness.
  */
 import { computed, onMounted, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import WorldLocationTable from '@/shared/components/WorldLocationTable.vue'
 import { fetchWorldOptions } from '@/shared/api/worldInit'
+import { worldModeOf } from '@/shared/store/worldMode'
+import { WORLD_GENRES, genreLabel } from '@/shared/worldGenres'
+import { tBackend } from '@/i18n/resolve'
+
+const { t } = useI18n()
 
 const props = defineProps({
-  /** 表单数据（父级持有的 reactive 对象，九字段：name/genre/era/geography/factions/magicSystem/culture/history/freeText） */
+  /** Form data owned by the parent, with name, genre, era and the five section texts */
   model: { type: Object, required: true },
-  /** 标题 */
-  title: { type: String, default: '世界观设定' },
-  /** 说明 */
-  desc: { type: String, default: '九个字段都可留空稍后补；初始化前至少要填「世界观名称 + 3 个分节」。' },
-  /** 已存在项目 ID（传了才显示「地点详情」表；新建流程中还没建项目时不显示） */
+  /** Title */
+  title: { type: String, default: '' },
+  /** Description */
+  desc: { type: String, default: '' },
+  /** Existing project id, which is what makes the places tab appear */
   projectId: { type: [Number, String], default: null }
 })
 
 const activeTab = ref('basic')
 
 /**
- * 固定八类（后端枚举的兜底副本）：接口挂了也要能选，不能因为一个下拉的数据源失败就
- * 让用户连世界观都填不了。真实的 code/label 以接口返回为准。
+ * Fixed genre list, a local copy of the backend enum so a failed request cannot leave the picker
+ * empty. The real codes and labels come from the API when it answers.
  */
-const CATEGORY_FALLBACK = [
-  { code: 'qihuan', label: '奇幻' }, { code: 'kehuan', label: '科幻' },
-  { code: 'dushi', label: '都市' }, { code: 'lishi', label: '历史' },
-  { code: 'moshi', label: '末世' }, { code: 'xianxia', label: '仙侠' },
-  { code: 'richang', label: '日常' }, { code: 'xuanyi', label: '悬疑' }
-]
+const categories = ref(WORLD_GENRES)
 
-/** 世界程度四档（兜底副本） */
-const TONE_FALLBACK = [
-  { code: 'casual', label: '休闲', summary: '生活向：不出现势力斗争、战争与宏观推演' },
-  { code: 'light', label: '轻度', summary: '允许小摩擦：不出现战争与政权更替' },
-  { code: 'standard', label: '标准', summary: '按题材本身的世界尺度正常推进' },
-  { code: 'hard', label: '硬核', summary: '势力博弈、战争与灾变全开' }
-]
-
-const categories = ref(CATEGORY_FALLBACK)
-const tones = ref(TONE_FALLBACK)
-
-/** 当前档位的说明（下拉被收起时也要能读到边界，避免用户只看到两个字就选） */
-const toneHint = computed(() => {
-  const code = props.model && props.model.tone ? props.model.tone : 'standard'
-  const hit = tones.value.find((t) => t.code === code)
-  const base = hit ? hit.summary : '按题材本身的世界尺度正常推进'
-  return `${base}。程度决定世界运行时的边界：休闲/轻度档不会调度宏观社会演化，也不会生成宏观模板。`
+/** World mode, read only, because the mode is fixed when the world is created. The model value
+ *  wins, then the shared cache keyed by project id, so the form and the sidebar cannot disagree */
+const modeCode = computed(() => {
+  const fromModel = props.model && props.model.worldMode
+  const code = fromModel || (props.projectId ? worldModeOf(props.projectId) : 'normal')
+  return code === 'daily' ? 'daily' : 'normal'
 })
 
 onMounted(async () => {
@@ -217,46 +242,150 @@ onMounted(async () => {
     if (opt && Array.isArray(opt.categories) && opt.categories.length) {
       categories.value = opt.categories
     }
-    if (opt && Array.isArray(opt.tones) && opt.tones.length) {
-      tones.value = opt.tones
-    }
   } catch (_) {
-    // 接口不可用时保留兜底清单（八个类别是硬约束，前端不能因此空白）
+    /* Keep the local list, because the eight genres are a hard constraint */
   }
 })
 
-/** 六个分节里有内容的数量（与后端 settingReady 同一口径） */
+/** Number of sections with content, matching the backend readiness rule */
 const filledSections = computed(() => {
   const m = props.model || {}
-  return [m.geography, m.factions, m.magicSystem, m.culture, m.history, m.freeText]
-    .filter((v) => v && String(v).trim()).length
+  return [m.geography, m.factions, m.magicSystem, m.culture, m.history, m.freeText].filter((v) => v && String(v).trim())
+    .length
 })
 
-/** 是否有世界观名称 */
+/** Whether the setting has a name */
 const named = computed(() => !!(props.model && props.model.name && String(props.model.name).trim()))
 </script>
 
 <style scoped>
-.world-setting-form { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
-.wsf-head { display: flex; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
-.wsf-head-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 320px; }
-.wsf-title { font-weight: 700; color: var(--text-primary); font-size: 0.94rem; }
-.wsf-desc { font-size: 0.82rem; color: var(--text-regular); line-height: 1.5; }
-.wsf-head-tags { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-/* 左置标签固定 132px 宽，避免标签文字换行把内容区挤歪 */
-.wsf-tabs { min-height: 0; }
-.wsf-tabs :deep(.el-tabs__header.is-left) { margin-right: 16px; }
-.wsf-tabs :deep(.el-tabs__item) { height: 40px; font-size: 0.86rem; padding: 0 16px; }
-.wsf-pane { display: flex; flex-direction: column; gap: 14px; padding: 2px 2px 6px; min-width: 0; }
-.wsf-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; }
-.wsf-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-.wsf-field :deep(.el-input__inner), .wsf-field :deep(.el-textarea__inner) { font-size: 0.90rem; line-height: 1.6; }
-.wsf-label { font-size: 0.86rem; font-weight: 600; color: var(--text-regular, var(--text-primary)); }
-.wsf-req { color: var(--el-color-danger, #f56c6c); }
-.wsf-hint { font-size: 0.78rem; color: var(--text-regular); line-height: 1.55; }
-.wsf-select { width: 100%; }
-.wsf-opt { display: flex; align-items: baseline; gap: 8px; }
-.wsf-opt-label { font-weight: 600; }
-.wsf-opt-desc { font-size: 0.78rem; color: var(--text-secondary); }
-.wsf-loc-head { display: flex; align-items: center; gap: 10px; }
+.world-setting-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.wsf-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.wsf-head-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 320px;
+}
+.wsf-title {
+  font-weight: 700;
+  color: var(--text-primary);
+  font-size: var(--fs-subtitle);
+}
+.wsf-desc {
+  font-size: var(--fs-body);
+  color: var(--text-regular);
+  line-height: 1.5;
+}
+.wsf-head-tags {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+/* Left side tabs keep a fixed 132px width so a wrapping label cannot skew the content column */
+.wsf-tabs {
+  min-height: 0;
+}
+.wsf-tabs :deep(.el-tabs__header.is-left) {
+  margin-right: 16px;
+}
+.wsf-tabs :deep(.el-tabs__item) {
+  height: 40px;
+  font-size: var(--fs-body);
+  padding: 0 16px;
+}
+.wsf-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 2px 2px 6px;
+  min-width: 0;
+}
+.wsf-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 14px;
+}
+.wsf-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.wsf-field :deep(.el-input__inner),
+.wsf-field :deep(.el-textarea__inner) {
+  font-size: var(--fs-subtitle);
+  line-height: 1.6;
+}
+.wsf-label {
+  font-size: var(--fs-body);
+  font-weight: 600;
+  color: var(--text-regular, var(--text-primary));
+}
+.wsf-req {
+  color: var(--el-color-danger, #f56c6c);
+}
+.wsf-hint {
+  font-size: var(--fs-body-sm);
+  color: var(--text-regular);
+  line-height: 1.55;
+}
+.wsf-select {
+  width: 100%;
+}
+.wsf-opt {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.wsf-opt-label {
+  font-weight: 600;
+}
+.wsf-opt-desc {
+  font-size: var(--fs-body-sm);
+  color: var(--text-secondary);
+}
+.wsf-mode {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.wsf-mode-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 10px;
+  border-radius: var(--radius-pill);
+  font-size: var(--fs-body);
+  font-weight: 600;
+  border: 1px solid var(--border-color, rgba(120, 120, 140, 0.24));
+  color: var(--text-primary);
+  background: var(--fill-quaternary, rgba(120, 120, 140, 0.08));
+}
+.wsf-mode-chip.is-daily {
+  color: var(--el-color-success, #67c23a);
+  border-color: currentColor;
+}
+.wsf-mode-text {
+  font-size: var(--fs-body);
+  color: var(--text-regular);
+}
+.wsf-loc-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
 </style>

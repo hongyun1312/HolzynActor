@@ -13,54 +13,69 @@
 -->
 <template>
   <div class="chat-body" ref="bodyRef">
-    <!-- Hero 空态：未选择会话 -->
+    <!-- Empty state: no conversation selected -->
     <div v-if="!currentConv" class="chat-hero">
-      <h2 class="hero-title">与你的角色对话</h2>
-      <p class="hero-sub">选择一个会话，或从下方角色快捷开始</p>
+      <h2 class="hero-title">{{ t('chat.messages.heroTitle') }}</h2>
+      <p class="hero-sub">{{ t('chat.messages.heroSub') }}</p>
       <div v-if="characters.length" class="hero-chars">
         <button v-for="ch in characters.slice(0, 6)" :key="ch.id" class="hero-char" @click="$emit('quick-chat', ch)">
           <el-avatar :size="26" class="hero-char-avatar">{{ ch.name?.charAt(0) }}</el-avatar>
           <span>{{ ch.name }}</span>
         </button>
       </div>
-      <el-button type="primary" round @click="$emit('create-conversation')">新建会话</el-button>
+      <el-button type="primary" round @click="$emit('create-conversation')">{{ t('chat.messages.newConversation') }}</el-button>
     </div>
-    <!-- Hero 空态：有会话无消息 -->
+    <!-- Empty state: conversation selected, no messages yet -->
     <div v-else-if="messages.length === 0" class="chat-hero compact">
-      <p class="hero-sub">开始和 {{ currentRole?.name || '角色' }} 对话吧</p>
+      <p class="hero-sub">{{ t('chat.messages.startWith', { name: currentRole?.name || t('chat.messages.characterFallback') }) }}</p>
       <div v-if="currentConv" class="hero-scene">
-        <span>📍 {{ currentConv.location || '远程通讯' }}</span>
+        <span>📍 {{ currentConv.location || t('chat.side.remote') }}</span>
         <span v-if="liveGameTimeText">🕐 {{ liveGameTimeText }}</span>
-        <el-button size="small" text type="primary" @click="$emit('edit-scene')">编辑场景</el-button>
+        <el-button size="small" text type="primary" @click="$emit('edit-scene')">{{ t('chat.header.editScene') }}</el-button>
       </div>
     </div>
-    <!-- 消息流（居中 748px 列） -->
+    <!-- Message flow in a centred column -->
     <div v-else class="chat-flow">
       <template v-for="m in messages" :key="m.id || m._key">
-        <!-- 世界事件卡片：居中特殊样式 -->
-        <div v-if="m.type === 'event'" class="event-row">
-          <div class="event-card">
-            <div class="event-label">📣 世界事件</div>
+        <!-- Scenario of an auto-play performance: the situation the player set up, centred like a stage cue -->
+        <div v-if="m.type === 'scene'" class="event-row">
+          <div class="event-card scene-card">
+            <div class="event-label">🎬 {{ t('chat.messages.scene') }}</div>
             <div class="event-content">{{ m.content }}</div>
           </div>
         </div>
-        <!-- 系统消息（NPC 内群退场/收尾叙述）：居中弱化 -->
+        <!-- World event card, centred -->
+        <div v-else-if="m.type === 'event'" class="event-row">
+          <div class="event-card">
+            <div class="event-label">📣 {{ t('chat.messages.event') }}</div>
+            <div class="event-content">{{ m.content }}</div>
+          </div>
+        </div>
+        <!-- System note (leaving the scene, closing narration), centred and muted -->
         <div v-else-if="m.role === 'system'" class="system-row">
           <div class="system-note">{{ m.content }}</div>
         </div>
-        <!-- 普通消息：用户右气泡 / AI 左气泡（Markdown） -->
+        <!-- Ordinary message: the player on the right, the character on the left -->
         <div v-else :class="['msg-row', m.role]">
           <div class="msg-bubble" :class="m.role">
             <div v-if="m.role === 'assistant' && m.characterName" class="msg-name">{{ m.characterName }}</div>
-            <div v-if="m.role === 'assistant'" class="markdown-body" v-html="renderMarkdown(m.content)"></div>
+            <DialogueReplyBody v-if="m.role === 'assistant'" :content="m.content" :streaming="m.streaming" />
             <span v-else class="msg-text">{{ m.content }}</span>
             <span v-if="m.streaming" class="cursor">▍</span>
+            <!-- Interrupted turn: a stored fragment is labelled, never presented as a complete reply -->
+            <div v-else-if="m.role === 'assistant' && m.status === 'failed'" class="msg-interrupted">
+              {{ t('chat.messages.interrupted') }}
+            </div>
+            <!-- Stopped turn: the player ended this line on purpose, so it reads as stopped, not as a defect -->
+            <div v-else-if="m.role === 'assistant' && m.status === 'stopped'" class="msg-interrupted is-stopped">
+              {{ t('chat.messages.stopped') }}
+            </div>
           </div>
         </div>
       </template>
-      <!-- 生成中状态（DSH TurnStatus：流光 + 15s 后计时） -->
+      <!-- Generating: shimmer text, then a timer after 15s -->
       <div v-if="streaming" class="turn-status" role="status" aria-live="polite">
-        <span class="ts-shimmer">正在回应…</span>
+        <span class="ts-shimmer">{{ t('chat.messages.generating') }}</span>
         <span v-if="elapsedSec >= 15" class="ts-clock">{{ fmtElapsed() }}</span>
       </div>
     </div>
@@ -69,44 +84,47 @@
 
 <script setup>
 /**
- * 对话页消息流（R6-A4 施工图 §4.4.2，从 ChatView.vue 纯提取）。
- * <p>职责：消息流容器（滚动宿主）+ 三种渲染分支——世界事件卡（m.type === 'event'，居中）、
- * 系统消息（m.role === 'system'，居中弱化）、普通消息（用户右气泡 / AI 左气泡 Markdown），
- * 以及两种 Hero 空态与生成中状态（DSH TurnStatus）。分支条件与 class 名逐字保留。</p>
- * <p>滚动归属：模板 ref bodyRef + scrollTop/scrollHeight 全在本组件，父组件/useChatStream
- * 通过 defineExpose 的 scrollToBottom() 触发（nextTick 也在本组件内），不再持有 DOM ref。</p>
+ * Message flow of the chat page: the scroll host plus three render branches — a world event card,
+ * a muted system note, and an ordinary message (the player on the right, the character on the left
+ * as segmented blocks). It also owns both empty states and the generating status.
+ *
+ * Scrolling belongs here: the template ref and the scrollTop/scrollHeight reads stay in this
+ * component, and the parent triggers scrollToBottom() through defineExpose after nextTick.
  */
 import { nextTick, ref } from 'vue'
-import { renderMarkdown } from '@/shared/markdown'
+import { useI18n } from 'vue-i18n'
+import DialogueReplyBody from '@/shared/components/DialogueReplyBody.vue'
+
+const { t } = useI18n()
 
 const props = defineProps({
-  /** 当前会话（空 = 未选会话 Hero） */
+  /** Current conversation (null = nothing selected, shows the empty state) */
   currentConv: { type: Object, default: null },
-  /** 消息列表（含世界事件卡/系统消息/普通消息） */
+  /** Messages, including event cards and system notes */
   messages: { type: Array, default: () => [] },
-  /** 项目角色列表（未选会话空态的快捷入口） */
+  /** Project characters, offered as shortcuts in the empty state */
   characters: { type: Array, default: () => [] },
-  /** 当前查看角色（有会话无消息空态用） */
+  /** Character being viewed, used by the empty state of a conversation without messages */
   currentRole: { type: Object, default: null },
-  /** 实时世界时间文本（空态场景胶囊） */
+  /** Live world time, shown as a capsule in the empty state */
   liveGameTimeText: { type: String, default: '' },
-  /** 生成中（TurnStatus） */
+  /** True while a reply is being generated */
   streaming: { type: Boolean, default: false },
-  /** 生成已耗时秒数（15s 后显示计时） */
+  /** Seconds already spent generating, shown only after 15s */
   elapsedSec: { type: Number, default: 0 }
 })
 defineEmits(['quick-chat', 'create-conversation', 'edit-scene'])
 
 const bodyRef = ref(null)
 
-/** 滚动到底部 */
+/** Scrolls to the newest message. */
 function scrollToBottom() {
   nextTick(() => {
     bodyRef.value?.scrollTo({ top: bodyRef.value.scrollHeight })
   })
 }
 
-/** 生成耗时格式化 mm:ss */
+/** Elapsed time as mm:ss. */
 function fmtElapsed() {
   const s = Math.max(0, props.elapsedSec)
   const mm = String(Math.floor(s / 60)).padStart(2, '0')
@@ -123,7 +141,7 @@ defineExpose({ scrollToBottom })
   overflow-y: auto;
   min-height: 0;
 }
-/* DSH 居中内容列 */
+/* Centred content column */
 .chat-flow {
   max-width: var(--chat-content-width);
   margin: 0 auto;
@@ -133,7 +151,7 @@ defineExpose({ scrollToBottom })
   gap: 16px;
 }
 
-/* --- 消息：用户右气泡 / AI 左气泡 --- */
+/* --- Messages: the player on the right, the character on the left --- */
 .msg-row {
   display: flex;
   min-width: 0;
@@ -146,9 +164,9 @@ defineExpose({ scrollToBottom })
 }
 .msg-bubble {
   max-width: min(525px, 82%);
-  border-radius: 22px;
+  border-radius: var(--radius-md);
   padding: 10px 16px;
-  font-size: 16px;
+  font-size: var(--fs-subtitle);
   line-height: 24px;
   word-break: break-word;
   white-space: pre-wrap;
@@ -171,14 +189,35 @@ defineExpose({ scrollToBottom })
   white-space: pre-wrap;
 }
 .msg-name {
-  font-size: 12px;
+  font-size: var(--fs-meta);
   color: var(--text-tertiary);
   margin-bottom: 3px;
   font-weight: 500;
 }
 .cursor {
-  animation: blink 1s infinite;
+  animation: blink var(--anim-quick) infinite;
   color: var(--accent);
+}
+/* Interrupted turn marker: the stored fragment is labelled so it is never read as a complete reply */
+.msg-interrupted {
+  margin-top: 6px;
+  font-size: var(--fs-meta);
+  color: var(--text-tertiary);
+  font-style: italic;
+}
+/* A stop is not a failure: neutral wording, a small stop glyph, no "retry" invitation */
+.msg-interrupted.is-stopped {
+  font-style: normal;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.msg-interrupted.is-stopped::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: var(--radius-xs);
+  background: var(--text-placeholder);
 }
 @keyframes blink {
   0%,
@@ -190,7 +229,7 @@ defineExpose({ scrollToBottom })
   }
 }
 
-/* --- 世界事件卡片（居中） --- */
+/* --- World event card, centred --- */
 .event-row {
   display: flex;
   justify-content: center;
@@ -198,36 +237,45 @@ defineExpose({ scrollToBottom })
 .event-card {
   background: var(--accent-softer);
   border: 1px solid var(--accent-border);
-  border-radius: 14px;
+  border-radius: var(--radius-md);
   padding: 10px 16px;
   max-width: min(560px, 90%);
 }
 .event-label {
-  font-size: 12px;
+  font-size: var(--fs-meta);
   color: var(--accent-text);
   font-weight: 600;
   margin-bottom: 4px;
 }
 .event-content {
-  font-size: 14px;
+  font-size: var(--fs-body);
   color: var(--text-secondary);
   white-space: pre-wrap;
   word-break: break-word;
   line-height: 1.6;
 }
+/* Scenario card: same geometry as a world event, tinted as a stage direction rather than a world happening */
+.scene-card {
+  background: var(--bg-layer-2);
+  border-style: dashed;
+  border-color: var(--border-l2);
+}
+.scene-card .event-label {
+  color: var(--text-secondary);
+}
 
-/* --- 系统消息（退场/收尾叙述，居中弱化） --- */
+/* --- System note (leaving the scene, closing narration), centred and muted --- */
 .system-row {
   display: flex;
   justify-content: center;
 }
 .system-note {
-  font-size: 0.78rem;
+  font-size: var(--fs-body-sm);
   color: var(--text-tertiary);
   line-height: 1.6;
   background: var(--bg-layer-2);
   border-left: 3px solid var(--border-l2);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   padding: 6px 14px;
   max-width: min(520px, 88%);
   white-space: pre-wrap;
@@ -235,10 +283,10 @@ defineExpose({ scrollToBottom })
   text-align: center;
 }
 
-/* --- 生成中状态（DSH TurnStatus：流光文字 + 计时） --- */
+/* --- Generating status: shimmer text plus a timer --- */
 .turn-status {
   height: 26px;
-  font-size: 14px;
+  font-size: var(--fs-body);
   font-weight: 500;
   line-height: 24px;
   align-self: flex-start;
@@ -260,7 +308,7 @@ defineExpose({ scrollToBottom })
   background-clip: text;
   background-position: 100% 0;
   background-size: 250% 100%;
-  animation: ts-shimmer 1.8s linear infinite;
+  animation: ts-shimmer var(--anim-breathe) linear infinite;
   white-space: nowrap;
 }
 @keyframes ts-shimmer {
@@ -269,7 +317,7 @@ defineExpose({ scrollToBottom })
   }
 }
 .ts-clock {
-  font-size: 12px;
+  font-size: var(--fs-meta);
   font-variant-numeric: tabular-nums;
   color: var(--text-tertiary);
   margin-left: 8px;
@@ -283,7 +331,7 @@ defineExpose({ scrollToBottom })
   }
 }
 
-/* --- Hero 空态（DSH 风格） --- */
+/* --- Empty state --- */
 .chat-hero {
   height: 100%;
   display: flex;
@@ -298,27 +346,27 @@ defineExpose({ scrollToBottom })
   height: 100%;
 }
 .hero-title {
-  font-size: 26px;
+  font-size: var(--fs-headline);
   font-weight: 500;
   line-height: 32px;
   color: var(--text-primary);
 }
 .hero-sub {
-  font-size: 14px;
+  font-size: var(--fs-body);
   color: var(--text-tertiary);
 }
-/* 空态场景胶囊：所在地 + 世界时间 + 编辑入口 */
+/* Scene capsule in the empty state: location, world time and the edit entry */
 .hero-scene {
   display: inline-flex;
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
   justify-content: center;
-  font-size: 0.85rem;
+  font-size: var(--fs-body);
   color: var(--text-secondary);
   background: var(--bg-layer-2);
   border: 1px solid var(--border-l1);
-  border-radius: 14px;
+  border-radius: var(--radius-md);
   padding: 8px 16px;
 }
 .hero-chars {
@@ -336,11 +384,11 @@ defineExpose({ scrollToBottom })
   background: var(--bg-layer-2);
   border: 1px solid var(--border-l1);
   color: var(--text-secondary);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   padding: 4px 12px 4px 4px;
   cursor: pointer;
-  font-size: 13px;
-  transition: all 0.15s var(--dsw-ease);
+  font-size: var(--fs-body-sm);
+  transition: all var(--duration-hover) var(--ease-standard);
 }
 .hero-char:hover {
   border-color: var(--accent-border);

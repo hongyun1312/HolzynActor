@@ -13,18 +13,18 @@
 -->
 <template>
   <div class="wf-console">
-    <!-- 控制台头部：标题 + 复制/清空 -->
+    <!-- Console header: title plus copy and clear -->
     <div class="wf-console-head">
-      <span class="wf-console-title">运行日志</span>
-      <span class="wf-console-sub" v-if="running">（实时输出后端日志…）</span>
+      <span class="wf-console-title">{{ t('gallery.console.title') }}</span>
+      <span class="wf-console-sub" v-if="running">{{ t('gallery.console.live') }}</span>
       <div class="wf-console-ops">
-        <el-button size="small" text @click="copyLogs">复制</el-button>
-        <el-button size="small" text type="danger" @click="clear">清空</el-button>
+        <el-button size="small" text @click="copyLogs">{{ t('gallery.console.copy') }}</el-button>
+        <el-button size="small" text type="danger" @click="clear">{{ t('gallery.console.clear') }}</el-button>
       </div>
     </div>
-    <!-- 控制台日志区（深色底，自动滚动到底部） -->
+    <!-- Log body: dark surface, auto scrolls to the newest line -->
     <div class="wf-console-body" ref="bodyRef">
-      <div v-if="lines.length === 0" class="wf-console-empty">等待后端输出日志…</div>
+      <div v-if="lines.length === 0" class="wf-console-empty">{{ t('gallery.console.empty') }}</div>
       <div v-for="(line, i) in lines" :key="i" class="wf-console-line">
         <span class="wf-line-time">{{ line.time || '' }}</span>
         <span class="wf-line-msg" :class="'wf-' + (line.level || 'info')">{{ line.message }}</span>
@@ -35,25 +35,27 @@
 
 <script setup>
 /**
- * 工作流控制台日志组件（新建项目解析 / 世界初始化）。
- * <p>职责：以「深色终端」风格实时展示后端工作流日志（SSE log 事件逐行追加，
- * 自动滚动到底部），支持复制 / 清空；供「文件解析」「世界初始化」两个页面复用。</p>
- * <p>事件约定：line={level: 'info'|'warn'|'error'|'success', message, time}。</p>
+ * Workflow console log, shared by file parsing and world setup.
+ *
+ * It renders backend workflow logs as a dark terminal: SSE log events are appended line by line and
+ * the view scrolls to the bottom. A line is {level, message, time}.
  */
 import { ref, nextTick } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 
-const lines = ref([]) // 日志行列表
-const bodyRef = ref(null) // 日志区容器（自动滚动）
-const running = ref(false) // 是否正在输出（头部小字提示）
+const { t } = useI18n()
+const lines = ref([])
+const bodyRef = ref(null)
+const running = ref(false)
 
-/** 一行日志并自动滚动到底部 */
+/** Append one line and scroll to the bottom */
 function push(line) {
   lines.value.push(line)
   autoScroll()
 }
 
-/** 多行（批量）并自动滚动 */
+/** Append a batch and scroll to the bottom */
 function pushAll(items) {
   if (items && items.length) {
     lines.value.push(...items)
@@ -61,31 +63,31 @@ function pushAll(items) {
   }
 }
 
-/** 设置运行状态（影响头部提示文案） */
+/** Toggle the running state, which drives the header hint */
 function setRunning(v) {
   running.value = !!v
 }
 
-/** 清空日志 */
+/** Drop every line */
 function clear() {
   lines.value = []
 }
 
-/** 复制全部日志到剪贴板 */
+/** Copy the whole log to the clipboard */
 function copyLogs() {
   const text = lines.value.map((l) => `${l.time || ''} ${l.message}`).join('\n')
-  if (!text) return ElMessage.info('暂无日志可复制')
+  if (!text) return ElMessage.info(t('gallery.console.nothing'))
   if (navigator.clipboard?.writeText) {
     navigator.clipboard
       .writeText(text)
-      .then(() => ElMessage.success('已复制'))
-      .catch(() => ElMessage.error('复制失败'))
+      .then(() => ElMessage.success(t('gallery.console.copied')))
+      .catch(() => ElMessage.error(t('gallery.console.copyFailed')))
   } else {
-    ElMessage.info('当前环境不支持剪贴板')
+    ElMessage.info(t('gallery.console.noClipboard'))
   }
 }
 
-/** 滚动到底部（下一帧执行，确保 DOM 已更新） */
+/** Scroll to the bottom on the next frame so the DOM already has the new line */
 function autoScroll() {
   nextTick(() => {
     const el = bodyRef.value
@@ -103,7 +105,7 @@ defineExpose({ push, pushAll, setRunning, clear, lines })
   height: 100%;
   background: var(--bg-layer-2);
   border: 1px solid var(--border-l2);
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   overflow: hidden;
 }
 .wf-console-head {
@@ -116,12 +118,12 @@ defineExpose({ push, pushAll, setRunning, clear, lines })
   flex-shrink: 0;
 }
 .wf-console-title {
-  font-size: 0.85rem;
+  font-size: var(--fs-body);
   font-weight: 600;
   color: var(--text-primary);
 }
 .wf-console-sub {
-  font-size: 0.72rem;
+  font-size: var(--fs-meta);
   color: var(--text-tertiary);
 }
 .wf-console-ops {
@@ -139,7 +141,7 @@ defineExpose({ push, pushAll, setRunning, clear, lines })
   overflow-y: auto;
   padding: 10px 14px;
   font-family: 'JetBrains Mono', 'HarmonyOS Sans SC', Consolas, monospace;
-  font-size: 12px;
+  font-size: var(--fs-meta);
   line-height: 1.7;
   color: var(--text-regular);
 }
@@ -176,6 +178,6 @@ defineExpose({ push, pushAll, setRunning, clear, lines })
 }
 .wf-console-body::-webkit-scrollbar-thumb {
   background: var(--border-l2);
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
 }
 </style>

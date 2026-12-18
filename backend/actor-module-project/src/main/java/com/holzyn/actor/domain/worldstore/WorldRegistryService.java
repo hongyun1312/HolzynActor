@@ -156,13 +156,15 @@ public class WorldRegistryService {
         }
         return new WorldSummaryVO(
                 row.id(), uid, row.name(), row.summary(), coverUrl,
-                status.code(), status.label(),
+                status.code(), status.label(com.holzyn.actor.shared.i18n.RequestLanguage.resolve(
+                        com.holzyn.actor.shared.view.ContentLanguage.DEFAULT)),
                 status.mountable() && !mounted, mounted,
                 dirPresent, dbPresent, lockPresent,
                 row.gameSecond(), row.characterCount(), sizeBytes,
                 row.lastOpenedAt(), row.lastClosedAt(), row.createdAt(), row.updatedAt(),
                 row.schemaVersion(), row.initStatus(), row.initDone(), row.initTotal(),
-                row.genre(), row.tone());
+                row.genre() == null ? null : com.holzyn.actor.shared.view.WorldCategory.codeOf(row.genre()),
+                row.worldMode(), row.elapsedGameSecond(), row.calendarName());
     }
 
     /**

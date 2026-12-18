@@ -29,21 +29,28 @@ import java.sql.Connection;
 import java.sql.Statement;
 
 /**
- * 废弃旧表/旧列清理（普通型人群重构的启动迁移）。
- * <p>职责：应用启动时（Hibernate ddl-auto=update 已建好新表之后）幂等清理已废弃的
- * 旧人群结构与旧分类字段——</p>
- * <ul>
- * <li>重构一：废弃 <code>actor_crowd</code>/ <code>actor_crowd_member</code>（人群组+程序化池子）；
- * 新结构为单表 <code>actor_ordinary_npc</code>。</li>
- * <li>重构二（分类体系重构）：废弃「AI 职业分类」——删表 <code>actor_crowd_category</code>、
- * 删除 <code>actor_ordinary_npc</code>的 category_l1/category_l2 旧列；
- * 分类改为由 AI 从 归属/职业/种族 中选 2 个字段聚合，字段标准数据存
- * <code>actor_npc_field_dict</code>，主/次分类字段存 <code>actor_crowd_runtime</code>。</li>
- * <li>（角色档案统一重构）：<code>actor_profile_ordinary</code>与
- * <code>actor_profile_card</code>物理废弃——普通型由 <code>actor_profile.type='common'</code>表达，
- * 档案并入 <code>actor_profile.persona_json</code>。这两张旧表不再清理/改写，仅在残留时告警一次。</li>
- * </ul>
- * <p>幂等：<code>DROP ... IF EXISTS</code>，首次执行清理，后续为空操作；失败不阻断启动（告警放行）。</p>
+ * Startup migration that removes obsolete tables and columns left by the ordinary NPC
+ * restructuring.
+ *
+ * The cleanup runs at startup, after Hibernate has created the current tables, and is
+ * idempotent. Three steps are involved.
+ *
+ * Step one replaced the actor_crowd and actor_crowd_member tables, the crowd group plus
+ * programmatic pool design, with the single actor_ordinary_npc table.
+ *
+ * Step two replaced the AI profession taxonomy: it drops actor_crowd_category and removes
+ * the category_l1 and category_l2 columns from actor_ordinary_npc. A category is now
+ * aggregated by the AI from two fields chosen among affiliation, profession, and race, with
+ * the field dictionary stored in actor_npc_field_dict and the primary and secondary fields
+ * stored in actor_crowd_runtime.
+ *
+ * The character profile unification physically retired actor_profile_ordinary and
+ * actor_profile_card: an ordinary NPC is now expressed by actor_profile.type='common' and
+ * the profile content merged into actor_profile.persona_json. Those two tables are no longer
+ * cleaned or rewritten and only raise a warning when leftovers remain.
+ *
+ * Every statement uses DROP ... IF EXISTS, so the first run performs the cleanup and later
+ * runs are no-ops. A failure never blocks startup and only logs a warning.
  */
 @Slf4j
 @Component
@@ -53,41 +60,40 @@ public class OldCrowdTableCleaner implements ApplicationRunner {
     private final DataSource dataSource;
 
     /**
-     * 启动时清理废弃旧表与旧列。
-     *
-     * @param args 启动参数（未使用）
+     * Removes the obsolete tables and columns at startup.
      */
     @Override
     public void run(ApplicationArguments args) {
         try (Connection conn = dataSource.getConnection(); Statement st = conn.createStatement()) {
-            // 重构一：废弃人群组 + 程序化池子旧表
+            // Step one: retire the crowd group and programmatic pool tables.
             st.execute("DROP TABLE IF EXISTS actor_crowd_member");
             st.execute("DROP TABLE IF EXISTS actor_crowd");
-            // 重构二：废弃「AI 职业分类字典」表
+            // Step two: retire the AI profession taxonomy table.
             st.execute("DROP TABLE IF EXISTS actor_crowd_category");
-            // ：actor_profile_ordinary（普通型 NPC 表）与 actor_profile_card（角色卡表）
-            // 已随「角色档案统一重构」物理废弃——普通型改由 actor_profile.type='common' 表达，档案并入
-            // actor_profile.persona_json。新基线库里这两张表不存在，故此处不再对它们执行 ALTER
-            // （旧代码在此 ALTER 一张不存在的表，导致每次启动输出一条误导性 WARN）。
-            // 仅做存在性探测：老库 仍带着这两张表残留，提示一次即可，不自动删除
-            // （旧数据是"另一套 id 口径"的历史快照，静默 DROP 会连带丢掉唯一的旧人群副本）。
+            // The character profile unification physically retired actor_profile_ordinary, the
+            // ordinary NPC table, and actor_profile_card, the character card table. An ordinary
+            // NPC is now expressed by actor_profile.type='common' and the profile content merged
+            // into actor_profile.persona_json. Neither table exists in the current baseline
+            // database, so no ALTER is issued against them here; the previous code altered a
+            // missing table and printed a misleading WARN on every startup.
+            // Only a presence probe remains: a legacy database may still carry these tables, and
+            // one warning is enough. They are never dropped automatically, because their rows are
+            // a historical snapshot in a different id space and a silent DROP would destroy the
+            // only remaining copy of the legacy crowd.
             warnIfLegacyTablePresent(conn, "actor_profile_ordinary", "普通型 NPC（G1a 前）");
             warnIfLegacyTablePresent(conn, "actor_profile_card", "角色卡（G1a 前）");
-            // 不再输出清理成功 INFO（数据库结构统一由 DatabaseStructureValidator 校验并输出日志）
+            // No success INFO is logged here: DatabaseStructureValidator validates the schema
+            // and writes that log entry.
         } catch (Exception e) {
-            // 清理失败不阻断启动（幂等，下次启动重试；仅记录）
+            // A cleanup failure never blocks startup: the statements are idempotent, the next
+            // start retries, and the failure is only recorded.
             log.warn("[迁移] 清理废弃旧表失败（不影响启动，下次启动重试）: {}", e.getMessage());
         }
     }
 
     /**
-     * 探测 之前的旧表是否残留（仅告警，不删除）。
-     *
-     * @param conn 数据库连接
-     *
-     * @param table 旧表名
-     *
-     * @param label 中文说明（日志可读性）
+     * Probes whether a legacy table from before the G1a restructuring still exists and warns
+     * when it does, without deleting it.
      */
     private void warnIfLegacyTablePresent(Connection conn, String table, String label) {
         try (java.sql.ResultSet rs = conn.getMetaData().getTables(null, null, table, new String[]{"TABLE"})) {
@@ -96,7 +102,7 @@ public class OldCrowdTableCleaner implements ApplicationRunner {
                         + "如确认无需保留历史数据，可手工 DROP TABLE {}", table, label, table);
             }
         } catch (Exception e) {
-            // 探测失败不影响启动
+            // A failed probe does not affect startup.
             log.debug("[迁移] 旧表探测失败（忽略）: {}", e.getMessage());
         }
     }

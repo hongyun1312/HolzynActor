@@ -25,7 +25,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * 预算守卫（B3 世界推进引擎，domain/agent/runtime；阶段 C AgentRuntime 复用的预算组件）。
+ * 预算守卫（世界推进引擎，domain/agent/runtime；阶段 C AgentRuntime 复用的预算组件）。
  * <p>职责：把「每 tick AI 预算」做成成本控制而非冻结（修 /L-02）——
  * 每个项目每个 tick 有一个 AI 调用预算（缺省 5，来自 actor_world_engine.budget_per_tick），
  * 预算用尽后推进继续但全部走程序化兜底（世界不冻结）；预算消耗写 actor_ai_call_log（trace
@@ -133,7 +133,7 @@ public class BudgetGuard {
         episodeUsed.remove(projectId);
     }
 
-    // ==================== R1 引擎 AI 异步化/前瞻缓冲：异步决策批次预算命名空间 ====================
+    // ==================== 引擎 AI 异步化/前瞻缓冲：异步决策批次预算命名空间 ====================
     // 小时边界不再同步等待全体角色 AI 决策 ——改为异步派发：预热/补发批次在
     // 引擎 tick 窗口之外运行（虚拟/池线程），若复用引擎 tick 窗口（beginTick 是覆盖式 put + endTick
     // 会随推进结束关闭），会饿死批次内角色决策（预算被关窗重置或与刺激决策互抢）。因此为引擎异步

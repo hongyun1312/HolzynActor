@@ -54,6 +54,13 @@ public class ActorWorldChronicle {
      * 仅作「世界视角背景存档」，<b>不进任何角色感知注入</b>——防角色 OOC 感知「世界被创建」）
      */
     public static final String SOURCE_WORLDGEN = "worldgen";
+    /**
+     * Written from the narrative director's story of the day.
+     *
+     * Unlike daily, which the chronicle refiner batches out, NarrativeRenderer overwrites one row
+     * per day: re-running a day keeps only the latest version.
+     */
+    public static final String SOURCE_NARRATIVE = "narrative";
     /** 标签：宏观社会演化来源 */
     public static final String TAG_MACRO = "macro";
 
@@ -132,11 +139,11 @@ public class ActorWorldChronicle {
     private LocalDateTime updatedAt;
 
     /** 插入前回调：填充时间与默认值。 */
-    /** 世界时间轴（游戏秒）：R5 起由 {@code WorldTimeListener} 统一填充，读不到时钟写 0 并告警。 */
+    /** 世界时间轴（游戏秒）： 起由 {@code WorldTimeListener} 统一填充，读不到时钟写 0 并告警。 */
     @Column(name = "game_second")
     private Long gameSecond;
 
-    /** 乐观锁版本号（R5 标准列）：JPA {@code @Version} 维护，每次更新 +1。 */
+    /** 乐观锁版本号（标准列）：JPA {@code @Version} 维护，每次更新 +1。 */
     @Version
     @Column(name = "row_version", nullable = false)
     private long rowVersion;

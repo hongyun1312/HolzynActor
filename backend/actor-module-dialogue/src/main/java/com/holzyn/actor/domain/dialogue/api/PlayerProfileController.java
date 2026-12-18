@@ -37,7 +37,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * 玩家档案接口（M3：用户级，独立于具体项目）。
+ * 玩家档案接口（用户级，独立于具体项目）。
  * <p>职责：玩家档案（persona 六维）读取/保存 + 每角色「与我的关系」设定（过往/身份关系/态度）
  * 读取/保存——对谈上下文的关系段/玩家 persona 段由此驱动。</p>
  * <p>架构纪律：本控制器的<b>读取/保存</b>为<b>零 AI 短事务</b>（服务层 {@link PlayerProfileService} 无 AI 调用）；
@@ -57,7 +57,7 @@ public class PlayerProfileController {
     private PlayerProfileGenService playerProfileGenService;
 
     /** 当前用户（P16 身份契约） */
-    @Autowired(required = false)
+    @Autowired
     private IdentityPort currentUserProvider;
 
     /**

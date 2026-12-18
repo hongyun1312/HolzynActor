@@ -24,7 +24,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import java.util.Optional;
 
 /**
- * 世界引擎运行时仓库（actor_world_engine，B3）。
+ * 世界引擎运行时仓库（actor_world_engine）。
  * <p>职责：按项目查询/懒创建世界引擎配置行（每项目唯一）。</p>
  */
 public interface ActorWorldEngineRepository extends JpaRepository<ActorWorldEngine, Long> {

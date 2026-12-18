@@ -19,14 +19,14 @@
 package com.holzyn.actor.domain.project.plugin;
 
 import com.holzyn.actor.domain.worldstore.WorldGate;
-import com.holzyn.actor.shared.port.WorldGatePort;
+import com.holzyn.actor.shared.port.project.WorldGatePort;
 
 /**
  * {@link WorldGatePort} 的遗留实现桥接（P26）。
  *
  * <p><b>为什么它住在 legacy</b>：{@code WorldGate} 属 {@code project} 构件（{@code domain.worldstore}），
  * 它自己依赖 {@code WorldSessionService} 与目录库/世界库的路由判定。插件不允许依赖 legacy，
- * 这段胶水只能放这边，随 B5 project 构件落地真实实现后删除。</p>
+ * 这段胶水只能放这边，随 project 构件落地真实实现后删除。</p>
  *
  * <p><b>行为等价性</b>：1:1 直调，返回它的布尔结果（「因无世界而跳过」必须能让调用方看见）。</p>
  */

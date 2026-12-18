@@ -18,71 +18,82 @@
 
 import { computed, ref, watchEffect } from 'vue'
 import { storeToRefs } from 'pinia'
-import {
-  useLayoutStore,
-  SIDEBAR_COLLAPSED_WIDTH,
-  SIDEBAR_MIN_WIDTH,
-  SIDEBAR_MAX_WIDTH
-} from '@/shared/store/layout'
+import { useLayoutStore, SIDEBAR_COLLAPSED_WIDTH, SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH } from '@/shared/store/layout'
 
 /**
- * 外壳断点（**唯一事实来源在 CSS 令牌**：`variables.css` 的
- * `--bp-shell-rail` / `--bp-shell-overlay`；本文件的两个常量必须与之保持同值——
- * 改一处必须同时改另一处，别处不得再定义断点）。
+ * Shell breakpoints. The authoritative values are the CSS tokens --bp-shell-rail and
+ * --bp-shell-overlay in variables.css, and the two constants here must match them; change both
+ * together and define breakpoints nowhere else.
  *
- * <p>取值依据：桌面端窗口**每次打开都是 16:9、基准逻辑尺寸 1280×720**（见
- * `docs/设计文档/HolzynActor_桌面端16比9沉浸式窗口与UI基准_设计_V1.0.md`）。
- * 基准 1280 下侧栏必须**默认常驻展开**，所以「自动收回」的门槛压到 1120：
- * 只有把窗口拖得明显小于基准（「当前界面特别小」）才收成图标栏，而不是一开窗就收
- * （旧值 1440 会在基准尺寸直接收栏，与「默认展开」冲突）。</p>
+ * The desktop window always opens at 16:9 with a 1280x720 logical baseline, and at that baseline the
+ * sidebar must stay expanded by default, so the auto-collapse threshold sits at 1120: the sidebar
+ * only folds into an icon rail once the window is dragged clearly below the baseline. The previous
+ * value of 1440 collapsed it at the baseline itself, contradicting that default.
  */
-export const BREAKPOINT_MEDIUM = 1120 // = --bp-shell-rail：低于此值侧栏自动收回为图标栏
-export const BREAKPOINT_SMALL = 960 // = --bp-shell-overlay：低于此值侧栏改覆盖式滑入
+export const BREAKPOINT_MEDIUM = 1120 // = --bp-shell-rail: below this the sidebar folds to an icon rail
+export const BREAKPOINT_SMALL = 960 // = --bp-shell-overlay: below this the sidebar becomes a slide-in overlay
 
 /**
- * 内容区「窄」门槛（= CSS 令牌 `--bp-content-narrow`）。
+ * Phone tier, equal to the --bp-phone token.
  *
- * <p>为什么页面不能直接用视口宽度判定窄屏：侧栏在 1280 基准下常驻展开要吃掉 288px，
- * 视口 1280 时内容区只有约 992px。取 1152 = 旧版 1440 视口扣掉侧栏与留白后的内容区宽度，
- * 这样「内容窄不窄」在历史各档位上的结论与改造前一致，同时不再与外壳形态耦合
- * （用户手动收起侧栏 → 内容变宽 → 页面自动回到宽布局）。</p>
+ * Calibrated on the two portrait canvases this product targets, 19.5:9 (390x844) and sqrt(2):1
+ * (390x552 and 596x844): the widest edge is 596, so 700 leaves a margin and still sits far below the
+ * desktop baseline of 1280 and the shell's own 960/1120 thresholds. The tier is written to
+ * <html data-viewport="phone"> so tokens and pages switch from one attribute instead of a per-file
+ * media query, which is how six different wild breakpoints appeared in the first place.
+ */
+export const BREAKPOINT_PHONE = 700
+
+/**
+ * Content narrowness threshold, equal to the --bp-content-narrow token.
+ *
+ * Pages cannot judge narrowness from the viewport: at the 1280 baseline the expanded sidebar takes
+ * 288px, leaving about 992px of content. 1152 is the content width the old 1440 viewport produced
+ * after the sidebar and margins, so pages reach the same conclusion they used to at every tier while
+ * no longer depending on the shell shape: collapsing the sidebar widens the content and the page
+ * returns to its wide layout by itself.
  */
 export const BREAKPOINT_CONTENT = 1152
 
-/** 侧栏与内容区之间的留白（悬浮岛**左右各一份**；沙盘 3D 向左延伸需用同一数值） */
+/** Gap between sidebar and content, one on each side; the sandbox 3D view needs the same value to extend left */
 export const SIDEBAR_MARGIN = 12
 
-/** 视口宽度（模块级单例：整个应用只挂一份监听，避免每个组件各挂一套） */
+/** Viewport width, a module-level singleton so the app binds one listener instead of one per component */
 const viewportWidth = ref(typeof window === 'undefined' ? BREAKPOINT_MEDIUM : window.innerWidth)
 let mediaBound = false
 
 function bindViewport() {
   if (mediaBound || typeof window === 'undefined') return
   mediaBound = true
-  window.addEventListener('resize', () => { viewportWidth.value = window.innerWidth }, { passive: true })
+  window.addEventListener(
+    'resize',
+    () => {
+      viewportWidth.value = window.innerWidth
+    },
+    { passive: true }
+  )
 }
 
 /**
- * 外壳布局组合式函数。
+ * Shell layout composable.
  *
- * <p>职责：把「视口断点 → 侧栏形态 → CSS 变量」这条链路收敛到一处，让所有页面与组件
- * 只读令牌、不各自算尺寸。同时提供抽屉开关的语义化封装（互斥 / Esc 分层）。</p>
+ * Collapses the chain from viewport breakpoint to sidebar shape to CSS variables into one place, so
+ * pages and components read tokens instead of computing sizes. It also wraps drawer toggling with the
+ * mutual exclusion and layered Escape rules.
  *
- * <p>三种形态（对齐设计规格 §3.3；门槛按 16:9 基准 1280×720 重新校准）：</p>
- * <ul>
- *   <li>`wide`（≥1120）：侧栏按用户记忆宽度**常驻展开**——基准 1280 落在这里，
- *       也就是「每次打开窗口侧栏都是展开的」；</li>
- *   <li>`medium`（960–1119）：窗口被拖到明显小于基准（「界面特别小」）时，侧栏自动收窄为
- *       56px 图标栏（用户手动展开可覆盖该自动行为）；</li>
- *   <li>`overlay`（&lt;960）：侧栏改为覆盖式滑入，内容区占满。</li>
- * </ul>
+ * Three shapes, per design spec §3.3, with thresholds recalibrated for the 16:9 1280x720 baseline:
+ * - wide (1120 and up): the sidebar stays expanded at the remembered width, which is where the 1280
+ *   baseline lands, so every window opens with an expanded sidebar.
+ * - medium (960 to 1119): once the window is dragged clearly below the baseline the sidebar narrows
+ *   to the 56px icon rail, and a manual expand overrides that.
+ * - overlay (below 960): the sidebar slides in over the content, which then takes the full width.
  *
- * <p>关键职责之二：**动态写入 `--shell-side-w` 与 `--sb-inset-left`**。
- * 上一版把 `--sb-inset-left: 264px` 硬编码在 CSS 里（= 248 侧栏 + 16 留白），
- * 一旦侧栏宽度变化，世界沙盘的 3D 画布就会错位——本轮改为实测值注入，彻底解耦。</p>
+ * Second key job: writing --shell-side-w and --sb-inset-left dynamically. The previous version
+ * hard-coded --sb-inset-left: 264px in CSS, so any width change shifted the sandbox 3D canvas; the
+ * values are now injected from measurement, which decouples the two.
  *
- * <p>用法：在需要跟随布局的组件里调用一次即可；CSS 变量的写入是通过 `watchEffect`
- * 自动跟随的，无需手动触发。</p>
+ * Call it once in any component that must follow the layout. The CSS variables update through a
+ * watchEffect, so nothing needs to trigger them by hand.
  */
 export function useShellLayout() {
   const layout = useLayoutStore()
@@ -90,7 +101,7 @@ export function useShellLayout() {
 
   bindViewport()
 
-  /** 当前断点形态：wide | medium | overlay */
+  /** Current shape: wide, medium or overlay */
   const shellMode = computed(() => {
     if (viewportWidth.value < BREAKPOINT_SMALL) return 'overlay'
     if (viewportWidth.value < BREAKPOINT_MEDIUM) return 'medium'
@@ -98,9 +109,10 @@ export function useShellLayout() {
   })
 
   /**
-   * 实际生效的侧栏宽度（px）。
-   * <p>覆盖式（<1024）下：只有「滑入打开」时才按记忆值渲染，收起时为 0——
-   * 旧实现恒返回记忆宽度，导致窄屏侧栏始终占位、内容区被挤窄，且遮罩出现侧栏却不动。</p>
+   * Effective sidebar width in px.
+   * In overlay mode it only takes the remembered width while slid open and is 0 when closed; the old
+   * implementation always returned the remembered width, so on narrow screens the sidebar kept its
+   * slot, the content stayed squeezed and the scrim appeared over a sidebar that never moved.
    */
   const effectiveSidebarWidth = computed(() => {
     if (shellMode.value === 'overlay') return layout.overlaySidebarOpen ? sidebarWidth.value : 0
@@ -108,55 +120,74 @@ export function useShellLayout() {
     return sidebarCollapsed.value ? SIDEBAR_COLLAPSED_WIDTH : sidebarWidth.value
   })
 
-  /** 侧栏是否处于「窄图标栏」形态（用于隐藏文字、改为 tooltip） */
-  const sidebarIsIconOnly = computed(() =>
-    shellMode.value !== 'overlay' && effectiveSidebarWidth.value <= SIDEBAR_COLLAPSED_WIDTH + 4
+  /** Whether the sidebar is in the narrow icon rail, which hides labels and switches to tooltips */
+  const sidebarIsIconOnly = computed(
+    () => shellMode.value !== 'overlay' && effectiveSidebarWidth.value <= SIDEBAR_COLLAPSED_WIDTH + 4
   )
 
-  /** 内容区可用宽度（给需要自适应绘图的页面参考，如关系拓扑/图表） */
+  /** Usable content width, for pages that draw adaptively such as the relation topology */
   const contentAreaWidth = computed(() => {
     const sb = shellMode.value === 'overlay' ? 0 : effectiveSidebarWidth.value + SIDEBAR_MARGIN * 2
     return Math.max(320, viewportWidth.value - sb)
   })
 
-  /**
-   * 内容区是否「窄」（页面布局降级判定）。
+  /** Whether the content area is narrow, the page-side signal for degrading a layout.
    *
-   * <p>页面若直接用 `shellMode !== 'wide'` 当窄屏，在基准 1280 上会误判为宽屏：
-   * 外壳认为「侧栏该展开了」不等于「页面还有地方摆三栏」。这里按**内容区实际宽度**
-   * 判定，与侧栏宽度、用户是否手动收起侧栏联动，是页面侧唯一正确的降级依据。</p>
+   * Testing shellMode !== 'wide' would misjudge the 1280 baseline as wide, because the shell deciding
+   * the sidebar should be expanded does not mean the page has room for three columns. This measures
+   * the real content width and follows both the sidebar width and a manual collapse, which makes it
+   * the only correct degradation signal on the page side.
    */
   const contentIsNarrow = computed(() => contentAreaWidth.value < BREAKPOINT_CONTENT)
 
-  /** 把布局数值同步到 CSS 变量（样式层唯一事实来源）；返回值便于测试断言 */
+  /**
+   * Phone tier: portrait phones, where a page has no room for a side column at all.
+   *
+   * It is a separate signal rather than a fourth shellMode because the shell shape on a phone is
+   * still "overlay"; what changes is that pages must stop drawing side columns and side-by-side
+   * panels. Kept apart from contentIsNarrow as well: that one is measured on the content area and
+   * stays true from 1152 down, so it cannot distinguish a squeezed desktop window from a phone.
+   */
+  const isPhone = computed(() => viewportWidth.value < BREAKPOINT_PHONE)
+
+  /** Write layout values into CSS variables, the single source for styling; returns them for test assertions */
   function applyCssVars() {
     if (typeof document === 'undefined') return
     const root = document.documentElement
     root.style.setProperty('--shell-side-w', `${effectiveSidebarWidth.value}px`)
     root.style.setProperty('--shell-side-margin', `${SIDEBAR_MARGIN}px`)
-    // 世界沙盘 3D 画布向左延伸量 = 内容区左边缘距视口左边的距离
-    // = 侧栏左留白 + 侧栏宽度 + 侧栏右留白（两侧留白一致，所以这里必须乘 2；
-    //   旧实现只有左留白，是因为侧栏右缘直接贴内容区）
+    // How far the sandbox 3D canvas extends left equals the content's left edge distance from the
+    // viewport edge: left margin plus sidebar plus right margin. Both margins count, so multiply by
+    // two; the old version counted one only because the sidebar's right edge touched the content.
     root.style.setProperty('--sb-inset-left', `${effectiveSidebarWidth.value + SIDEBAR_MARGIN * 2}px`)
     root.setAttribute('data-density', density.value)
     root.setAttribute('data-content-mode', contentMode.value)
     root.setAttribute('data-shell-mode', shellMode.value)
+    // Phone tier: a single attribute the tokens and pages hang off, so no component needs its own
+    // breakpoint literal (which is how the six stray media queries in the pages came about).
+    root.setAttribute('data-viewport', isPhone.value ? 'phone' : 'desktop')
   }
 
-  // 响应式同步：任一布局数值变化 → 立即写 CSS 变量（无需手动调用）
-  watchEffect(() => { applyCssVars() })
+  // Reactive sync: any layout value change writes the CSS variables immediately
+  watchEffect(() => {
+    applyCssVars()
+  })
 
-  /** 拖拽改宽（PointerEvent；dragEnabled 关闭时不响应） */
+  /** Drag to resize on PointerEvent; ignored while dragEnabled is off */
   function startResize(ev) {
     if (!layout.dragEnabled || typeof window === 'undefined') return
     const startX = ev.clientX
     const startW = effectiveSidebarWidth.value
-    try { ev.currentTarget?.setPointerCapture?.(ev.pointerId) } catch (_) { /* 环境不支持则忽略 */ }
+    try {
+      ev.currentTarget?.setPointerCapture?.(ev.pointerId)
+    } catch (_) {
+      /* Ignored where pointer capture is unsupported */
+    }
 
     const onMove = (e) => {
       const next = Math.min(SIDEBAR_MAX_WIDTH, Math.max(SIDEBAR_MIN_WIDTH, startW + (e.clientX - startX)))
       layout.setSidebarWidth(next)
-      // 拖拽期间若处于自动收窄形态，视为用户主动展开；若已折叠则先展开
+      // Dragging while auto-collapsed counts as a deliberate expand, and a collapsed sidebar opens first
       if (shellMode.value === 'medium') layout.setSidebarManualExpand(true)
       if (shellMode.value !== 'overlay' && sidebarCollapsed.value) layout.toggleSidebar(false)
     }
@@ -172,22 +203,22 @@ export function useShellLayout() {
     window.addEventListener('pointercancel', onUp)
   }
 
-  /** 双击手柄恢复默认宽度与自动行为 */
+  /** Double-clicking the handle restores the default width and automatic behaviour */
   function resetWidth() {
     layout.resetSidebarWidth()
     layout.setSidebarManualExpand(false)
   }
 
-  /** 开关侧栏（按当前形态决定是折叠还是覆盖式滑入） */
+  /** Toggle the sidebar, folding it or sliding it in depending on the current shape */
   function toggleSidebar() {
     if (shellMode.value === 'overlay') {
       layout.setOverlaySidebar(!layout.overlaySidebarOpen)
       return
     }
     if (shellMode.value === 'medium') {
-      // 中屏（1024–1439）自动收窄为图标栏；用户手动展开可覆盖该行为。
-      // 旧实现只翻转 sidebarCollapsed，而中屏自动态下宽度由 sidebarManualExpand 决定，
-      // 于是「展开侧栏」点了毫无反应——这里改管 manualExpand：展开⇄回到自动收窄。
+      // In medium the sidebar auto-collapses to the icon rail and a manual expand overrides that.
+      // Flipping sidebarCollapsed alone did nothing here because medium width is driven by
+      // sidebarManualExpand, so the toggle now drives that flag: expanded toggles back to auto.
       const expanded = layout.sidebarManualExpand && !layout.sidebarCollapsed
       layout.setSidebarManualExpand(!expanded)
       layout.toggleSidebar(false)
@@ -196,21 +227,22 @@ export function useShellLayout() {
     layout.toggleSidebar()
   }
 
-  /** 点击导航后关闭覆盖式侧栏（窄屏体验） */
+  /** Close the overlay sidebar after a navigation, for the narrow-screen flow */
   function afterNavigate() {
     if (shellMode.value === 'overlay') layout.setOverlaySidebar(false)
   }
 
   return {
-    // 状态
+    // State
     shellMode,
+    isPhone,
     effectiveSidebarWidth,
     sidebarIsIconOnly,
     contentAreaWidth,
     contentIsNarrow,
     sidebarWidth,
     sidebarCollapsed,
-    // 动作
+    // Actions
     applyCssVars,
     startResize,
     resetWidth,

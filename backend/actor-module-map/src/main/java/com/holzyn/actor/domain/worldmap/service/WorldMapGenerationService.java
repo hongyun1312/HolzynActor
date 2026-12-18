@@ -18,22 +18,21 @@
 
 package com.holzyn.actor.domain.worldmap.service;
 
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiChatResult;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
 import com.holzyn.actor.shared.port.AiGateway;
 import com.holzyn.actor.shared.util.NpcRefs;
-import com.holzyn.actor.shared.dto.AiUsageRecord;
-import com.holzyn.actor.shared.dto.CharacterProfileView;
-import com.holzyn.actor.shared.dto.CharacterRelationView;
-import com.holzyn.actor.shared.dto.PromptVars;
-import com.holzyn.actor.shared.dto.WorldLocationView;
-import com.holzyn.actor.shared.dto.WorldSettingView;
+import com.holzyn.actor.shared.dto.ai.AiUsageRecord;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
+import com.holzyn.actor.shared.dto.platform.PromptVars;
+import com.holzyn.actor.shared.dto.world.WorldLocationView;
+import com.holzyn.actor.shared.dto.world.WorldSettingView;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
-import com.holzyn.actor.shared.port.LocationQueryPort;
+import com.holzyn.actor.shared.port.world.LocationQueryPort;
 import com.holzyn.actor.shared.port.PromptCatalog;
 import com.holzyn.actor.shared.port.TraceContextPort;
 import com.holzyn.actor.shared.port.UsageMeter;
-import com.holzyn.actor.shared.port.WorldSeedPort;
+import com.holzyn.actor.shared.port.worldgen.WorldSeedPort;
 import com.holzyn.actor.domain.sandbox.entity.ActorSandboxScene;
 import com.holzyn.actor.domain.sandbox.repository.ActorSandboxSceneRepository;
 import com.holzyn.actor.domain.worldmap.config.WorldMapProperties;
@@ -54,11 +53,11 @@ import java.util.Map;
 import com.holzyn.actor.domain.worldmap.service.WorldMapPersistService;
 
 /**
- * 世界地图生成服务（位置移动与地图生成系统 · M1）——编排器：AI 主通道 + 规则校验 + 机制兜底。
- * <p>流程：构建上下文（地点/世界观/角色/关系/既有布局种子）→ <b>AI 生成</b>
+ * 世界地图生成服务（位置移动与地图生成系统）——编排器：AI 主通道 + 规则校验 + 机制兜底。
+ * <p>流程：构建上下文（地点/世界观/角色/既有布局种子）→ <b>AI 生成</b>
  * （scene=world_map_generate，SCHEMA_JSON）→ 解析 → 校验（{@link WorldMapValidator}，
  * 非法行丢弃归一）→ 校验通过 → 落库（AI 来源）；<b>AI 失败/校验失败/未装配</b> →
- * 机制兜底（{@link WorldMapMechanismGenerator}，现实聚落分布规律 + 同居共宅）→ 落库（机制来源）。
+ * 机制兜底（{@link WorldMapMechanismGenerator}，现实聚落分布规律 + 一人一屋）→ 落库（机制来源）。
  * 世界永不中断（fail-open）。</p>
  * <p>⚠️ 架构不变量：本类含 AI 调用，<b>无 @Transactional</b>；落库由
  * {@link WorldMapPersistService#persist} 短事务承担（AiCallOutsideTransactionTest 守护）。</p>
@@ -171,7 +170,7 @@ public class WorldMapGenerationService {
 
         // ===== 机制兜底 =====
         WorldMapLayout mechLayout = mechanismGenerator.generate(ctx.locations(), ctx.characters(),
-                ctx.relations(), ctx.sceneSize(), seed, ctx.style(), properties, ctx.rivers());
+                ctx.sceneSize(), seed, ctx.style(), properties, ctx.rivers(), ctx.language());
         log.info("[世界地图] 机制兜底生成：project={} regions={} homes={}",
                 projectId, mechLayout.getRegions().size(), mechLayout.getHomes().size());
         return toVO(projectId, mechLayout,
@@ -221,7 +220,6 @@ public class WorldMapGenerationService {
     private Context loadContext(Long projectId, String styleOverride) {
         List<WorldLocationView> locations = locationQueryPort.locationsOf(projectId);
         List<CharacterProfileView> chars = characterQueryPort.profilesOfProject(projectId);
-        List<CharacterRelationView> relations = characterQueryPort.relationsOfProject(projectId);
         ActorSandboxScene scene = sceneRepository.findFirstByProjectIdOrderByIdAsc(projectId).orElse(null);
 
         int sceneSize = scene != null && scene.getSceneSize() != null && scene.getSceneSize() > 0
@@ -230,7 +228,7 @@ public class WorldMapGenerationService {
                 ? styleOverride
                 : (scene != null && scene.getStyleCode() != null ? scene.getStyleCode() : "village");
 
-        // 角色上下文（特殊 + 普通全量，供同居分组/住所归属）
+        // 角色上下文（特殊 + 普通全量，供一人一屋的住所归属）
         List<MapCharacter> characters = new ArrayList<>();
         Map<String, MapCharacter> characterByRef = new LinkedHashMap<>();
         for (CharacterProfileView ch : chars) {
@@ -264,26 +262,21 @@ public class WorldMapGenerationService {
         List<List<double[]>> rivers = extractRiverPolylines(scene);
 
         return new Context(sceneSize, style, worldSettingText, buildLocationsText(locations),
-                buildCharactersText(characters), presetText, locations, characters, relations,
-                locationById, characterByRef, rivers);
+                buildCharactersText(characters), presetText, locations, characters,
+                locationById, characterByRef, rivers,
+                ws == null ? com.holzyn.actor.shared.view.ContentLanguage.DEFAULT : ws.language());
     }
 
+    /**
+     * World setting text for the legacy map prompt.
+     *
+     * Uses the shared digest like the newer pipeline, so the two map paths cannot disagree about the
+     * world's age and technology while both feed the same world's locations.
+     */
     private String buildWorldSettingText(WorldSettingView ws) {
-        if (ws == null) {
-            return "（无世界观设定）";
-        }
-        StringBuilder sb = new StringBuilder();
-        sb.append("名称：").append(nvl(ws.name())).append("\n");
-        sb.append("题材：").append(nvl(ws.genre())).append("\n");
-        sb.append("时代：").append(nvl(ws.era())).append("\n");
-        String body = nvl(ws.history());
-        if (body.isBlank()) {
-            body = nvl(ws.freeText());
-        }
-        if (!body.isBlank()) {
-            sb.append("概要：").append(body.replace('\n', ' '));
-        }
-        return sb.toString();
+        String body = com.holzyn.actor.shared.util.WorldSettingDigest.render(
+                ws, com.holzyn.actor.shared.util.WorldSettingDigest.Budget.FULL);
+        return body.isEmpty() ? "（无世界观设定）" : body;
     }
 
     private String buildLocationsText(List<WorldLocationView> locations) {
@@ -414,9 +407,10 @@ public class WorldMapGenerationService {
     /** 生成上下文（不可变快照）。 */
     private record Context(int sceneSize, String style, String worldSettingText, String locationsText,
                            String charactersText, String presetText, List<WorldLocationView> locations,
-                           List<MapCharacter> characters, List<CharacterRelationView> relations,
+                           List<MapCharacter> characters,
                            Map<Long, WorldLocationView> locationById,
                            Map<String, MapCharacter> characterByRef,
-                           List<List<double[]>> rivers) {
+                           List<List<double[]>> rivers,
+                           com.holzyn.actor.shared.view.ContentLanguage language) {
     }
 }

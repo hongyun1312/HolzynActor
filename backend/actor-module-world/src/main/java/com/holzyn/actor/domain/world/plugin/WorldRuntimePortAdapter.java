@@ -23,9 +23,9 @@ import com.holzyn.actor.domain.world.entity.ActorWorldClock;
 import com.holzyn.actor.domain.world.service.MacroScheduler;
 import com.holzyn.actor.domain.world.service.WorldClockService;
 import com.holzyn.actor.domain.world.vo.WorldClockVO;
-import com.holzyn.actor.shared.dto.ClockView;
-import com.holzyn.actor.shared.port.WorldAdvancePort;
-import com.holzyn.actor.shared.port.WorldRuntimePort;
+import com.holzyn.actor.shared.dto.world.ClockView;
+import com.holzyn.actor.shared.port.world.WorldAdvancePort;
+import com.holzyn.actor.shared.port.world.WorldRuntimePort;
 import org.springframework.beans.factory.ObjectProvider;
 
 import java.time.LocalDateTime;
@@ -38,7 +38,7 @@ import java.time.LocalDateTime;
  * 「world 的运行时端口实现住在 agent 域」这条入边永久存在——正好是本轮要清零的东西。</p>
  *
  * <p><b>为什么引擎走 {@link WorldAdvancePort} 而不是直接注入 {@code WorldEngine}</b>：
- * 引擎横跨 npc/growth/agent 三域，B7 之后才可能整体收口；本构件只能通过契约看见它。
+ * 引擎横跨 npc/growth/agent 三域， 之后才可能整体收口；本构件只能通过契约看见它。
  * 端口实现由 legacy 的 {@code WorldAdvancePortAdapter} 提供，缺席时 {@code advanceTo}
  * 退化为 {@code skipped}（极简部署没有引擎，绝不能因此把 500 抛给客户端）。</p>
  *

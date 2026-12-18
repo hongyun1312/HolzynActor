@@ -29,15 +29,15 @@ import com.holzyn.actor.domain.mapgen.model.MapProfile;
 import com.holzyn.actor.domain.mapgen.model.WorldMapBrief;
 import com.holzyn.actor.domain.worldmap.entity.ActorNpcHome;
 import com.holzyn.actor.domain.worldmap.repository.ActorNpcHomeRepository;
-import com.holzyn.actor.shared.dto.WorldLocationView;
+import com.holzyn.actor.shared.dto.world.WorldLocationView;
 import com.holzyn.actor.shared.port.AiGateway;
 import com.holzyn.actor.shared.port.IdentityPort;
-import com.holzyn.actor.shared.port.LocationQueryPort;
+import com.holzyn.actor.shared.port.world.LocationQueryPort;
 import com.holzyn.actor.shared.port.PromptCatalog;
 import com.holzyn.actor.shared.port.TraceContextPort;
 import com.holzyn.actor.shared.port.UsageMeter;
-import com.holzyn.actor.shared.port.WorldRuntimePort;
-import com.holzyn.actor.shared.port.WorldSeedPort;
+import com.holzyn.actor.shared.port.world.WorldRuntimePort;
+import com.holzyn.actor.shared.port.worldgen.WorldSeedPort;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -172,7 +172,7 @@ class MapGenPipelineOfflineTest {
     }
 
     /**
-     * 地点兜底：AI 关闭时，世界地点必须变成<b>具名</b>地图要素（P6-B1 根因回归）。
+ * 地点兜底：AI 关闭时，世界地点必须变成<b>具名</b>地图要素（P6- 根因回归）。
      *
      * <p><b>失败现场</b>：旧兜底契约只有户数、没有任何设施，机制兜底地图产出「广场/民居/柴房」，
      * 而世界地点表是「南溪渡口/镇口牌坊/小庙/县城」。名字对不上，{@code TargetResolver} 就永远

@@ -26,7 +26,7 @@ import java.util.List;
 import java.util.Optional;
 
 /**
- * 助手世界干预计划仓库（actor_assistant_intervention，M4）。
+ * 助手世界干预计划仓库（actor_assistant_intervention）。
  * <p>职责：待确认/已执行干预的存取；按会话查询最近计划（ChatService 组装 confirm SSE 载荷）。</p>
  */
 @Repository

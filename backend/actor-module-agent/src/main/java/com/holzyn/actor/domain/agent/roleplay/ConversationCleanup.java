@@ -1,6 +1,6 @@
 package com.holzyn.actor.domain.agent.roleplay;
 
-import com.holzyn.actor.shared.port.ConversationPort;
+import com.holzyn.actor.shared.port.dialogue.ConversationPort;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;

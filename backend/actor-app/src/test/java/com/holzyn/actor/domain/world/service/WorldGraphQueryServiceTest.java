@@ -1,8 +1,8 @@
 package com.holzyn.actor.domain.world.service;
 
 import com.holzyn.actor.shared.error.BizException;
-import com.holzyn.actor.shared.dto.CharacterProfileView;
-import com.holzyn.actor.shared.dto.CharacterRelationView;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
+import com.holzyn.actor.shared.dto.character.CharacterRelationView;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
 import com.holzyn.actor.domain.npc.relation.entity.ActorCharacterRelation;
 import com.holzyn.actor.domain.world.entity.ActorEvent;
@@ -78,6 +78,9 @@ class WorldGraphQueryServiceTest {
         ReflectionTestUtils.setField(service, "worldClockService", worldClockService);
         ReflectionTestUtils.setField(service, "macroStateService", macroStateService);
         ReflectionTestUtils.setField(service, "entityRepository", entityRepository);
+        // 宏观可见性门禁：mock 的 boolean 默认 false 会被当成日常世界（宏观/势力切面直接返回空），
+        // 而这批用例验的是正常世界的切面投影（Mockito 陷阱：未打桩的 boolean 默认 false）
+        when(macroStateService.macroVisible(anyLong())).thenReturn(true);
     }
 
     // ==================== 六维单域 ====================
@@ -192,6 +195,21 @@ class WorldGraphQueryServiceTest {
         List<WorldGraphVO.EventNode> out = service.events(100L, "action", null, 1);
         assertEquals(1, out.size());
         assertEquals("a", out.get(0).title());
+    }
+
+    /** Relation slice: one undirected relation keeps one edge; a second type and a directed edge stay. */
+    @Test
+    void relationsCollapseMirroredPairs() {
+        CharacterRelationView forward = relation(1L, "npc:1", "沈砚秋", "npc:2", "王二", "旧识", 50, 60, "friend");
+        CharacterRelationView backward = relation(2L, "npc:2", "王二", "npc:1", "沈砚秋", "旧识", 50, 60, "friend");
+        CharacterRelationView otherType = relation(3L, "npc:1", "沈砚秋", "npc:2", "王二", "师徒", 50, 60, "friend");
+        CharacterRelationView directed = relation(4L, "npc:3", "张三", "npc:4", "李四", "敌对", -30, 10, "rival");
+        when(characterQueryPort.relationsOfProject(100L))
+                .thenReturn(List.of(forward, backward, otherType, directed));
+
+        List<WorldGraphVO.RelationEdge> out = service.relations(100L, null);
+
+        assertEquals(3, out.size(), "无向对去重，另一段同对关系与单向关系都保留");
     }
 
     /** 关系单域：characterId 过滤（from/to 任一端点命中）。 */
@@ -388,8 +406,10 @@ class WorldGraphQueryServiceTest {
         when(locationRepository.countByProjectId(100L)).thenReturn(5L);
         when(characterQueryPort.countOfProject(100L)).thenReturn(20L);
         when(eventRepository.countByProjectId(100L)).thenReturn(300L);
-        when(characterQueryPort.relationsOfProject(100L)).thenReturn(List.of(relation(
-                1L, "npc:1", "沈砚秋", "npc:2", "王二", "师徒", 50, 60, "friend")));
+        // One undirected relation stored as two rows, one per direction: the overview counts one.
+        when(characterQueryPort.relationsOfProject(100L)).thenReturn(List.of(
+                relation(1L, "npc:1", "沈砚秋", "npc:2", "王二", "师徒", 50, 60, "friend"),
+                relation(2L, "npc:2", "王二", "npc:1", "沈砚秋", "师徒", 50, 60, "friend")));
         when(groupRepository.countByProjectIdAndTypeNot(100L, "adhoc")).thenReturn(3L);
         MacroState st = new MacroState();
         st.getPopulation().setTotal(300L);

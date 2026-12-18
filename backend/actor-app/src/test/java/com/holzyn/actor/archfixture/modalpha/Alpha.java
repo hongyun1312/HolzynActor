@@ -4,10 +4,11 @@ import com.holzyn.actor.archfixture.modbeta.Beta;
 import com.holzyn.actor.shared.util.NpcRefs;
 
 /**
- * 元测试 fixture：alpha 构件故意依赖 beta 构件（越界），同时依赖 shared（合法）。
+ * Meta-test fixture: the alpha artifact deliberately depends on the beta artifact, which crosses a boundary, and at
+ * the same time depends on shared, which is legal.
  *
- * <p>只被 {@code ArchGuardMetaTest} 使用，证明 {@code ModuleBoundaryTest} 的「构件级边」
- * 判定真的会在跨构件 import 上失败——只写规则不做元测试，等于给自己发了一张安全证书。
+ * Only ArchGuardMetaTest uses it, to prove that the artifact-level edge check in ModuleBoundaryTest really fails on a
+ * cross-artifact import. Writing a rule without a meta-test is like issuing yourself a safety certificate.
  */
 public class Alpha {
 

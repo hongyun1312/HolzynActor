@@ -18,7 +18,7 @@
 
 package com.holzyn.actor.domain.agent.context;
 
-import com.holzyn.actor.shared.dto.AiCallStamp;
+import com.holzyn.actor.shared.dto.ai.AiCallStamp;
 import com.holzyn.actor.shared.port.TraceContextPort;
 
 import java.util.Deque;

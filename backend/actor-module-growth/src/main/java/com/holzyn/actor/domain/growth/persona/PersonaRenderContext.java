@@ -64,14 +64,14 @@ public class PersonaRenderContext {
     private String currentActivity;
     /** 年龄（游戏年；由出生时刻派生，展示用） */
     private Integer ageYears;
-    /** 出生标签（如「青禾历前 62 年 3 月 11 日（今 62 岁）」；日历服务派生） */
+    /** 出生标签（如「世界历前 62 年 3 月 11 日（今 62 岁）」；日历服务派生） */
     private String birthLabel;
 
     // ---------- ⑩ 发育·遗传·谱系 · 主表列 + actor_relation + DER ----------
 
     /** 阶段中文名（如「老年期（ELDER）」； DevelopmentalStageService 派生） */
     private String stageLabel;
-    /** 阶段进入时刻标签（如「青禾历 53 年 1 月（60 岁）」） */
+    /** 阶段进入时刻标签（如「世界历 53 年 1 月（60 岁）」） */
     private String stageEnteredLabel;
     /** 当前机能比 0-1（DER：机能曲线） */
     private Double capacityRatio;

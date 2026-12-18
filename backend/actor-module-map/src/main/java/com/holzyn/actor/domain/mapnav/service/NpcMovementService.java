@@ -99,14 +99,14 @@ public class NpcMovementService {
     private final MapNavProperties props;
 
     /**
-     * AI 意图驻留锁（2026-11-05）：窗口内日程不抢人。字段注入保持构造器不变；
+ * AI 意图驻留锁：窗口内日程不抢人。字段注入保持构造器不变；
      * null=未装配[单测]时行为与旧版一致（日程照常推进）。
      */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private NpcIntentLock intentLock;
 
     /**
-     * 途中遭遇（2026-11-05 迁移到权威坐标）：沙盘移动不再承载权威世界，遭遇检测必须在
+ * 途中遭遇（迁移到权威坐标）：沙盘移动不再承载权威世界，遭遇检测必须在
      * 权威轨迹上做，否则「单一移动引擎」等于把途中交互一起删掉。
      * {@code @Lazy}：MoveEncounterService → 沙盘 Hub → MovementService，避免 Bean 环。
      */
@@ -186,12 +186,12 @@ public class NpcMovementService {
                 ActorNpcPath path = walking.get(ref);
                 if (path != null) {
                     advance(map, pos, path, gameSecond, seg, target, dirty);
-                    // 2026-11-05（单一移动引擎）：权威轨迹上的途中遭遇。沙盘那条路已不再由
+                    // （单一移动引擎）：权威轨迹上的途中遭遇。沙盘那条路已不再由
                     // AI 行动发起，遭遇检测必须跟着权威走，否则「统一移动」会把途中交互一并弄丢。
                     maybeEncounterAuthority(projectId, ref, pos, positions, gameSecond);
                     continue;
                 }
-                // 2026-11-05（意图 vs 日程）：AI 让人去哪、到站后留一个驻留窗口。
+                // （意图 vs 日程）：AI 让人去哪、到站后留一个驻留窗口。
                 // 窗口内日程不抢人——否则「他为什么来这儿」这件事在世界上根本留不下痕迹。
                 if (intentLock != null) {
                     NpcIntentLock.Hold hold = intentLock.holding(projectId, ref, gameSecond);
@@ -521,7 +521,7 @@ public class NpcMovementService {
     }
 
     /**
-     * 权威轨迹上的途中遭遇（2026-11-05）。
+ * 权威轨迹上的途中遭遇。
      *
      * <p>沙盘移动不再由 AI 行动发起，遭遇检测必须跟着权威轨迹走；否则「统一移动引擎」的
      * 代价是把途中交互整条能力删掉。半径按米给（沙盘旧口径 30 格 ≈ 6 米）。</p>
@@ -561,7 +561,7 @@ public class NpcMovementService {
 
     /**
      * AI 意图驻留窗口（游戏分钟）。{@code AgentActionService} 用它算「到站后还能待多久」；
-     * 0 = 关闭驻留（日程立刻可以抢人，退回 2026-11-05 之前的旧口径）。
+ * 0 = 关闭驻留（日程立刻可以抢人，退回 之前的旧口径）。
      */
     public long intentDwellGameMinutes() {
         return Math.max(0, props.getIntentDwellGameMinutes());

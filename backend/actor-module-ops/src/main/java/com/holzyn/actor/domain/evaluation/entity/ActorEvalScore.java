@@ -38,7 +38,7 @@ import java.time.LocalDateTime;
  * （回放/审计用）。五维定义见 {@code behavior_judge} 内置模板与报告聚合。</p>
  * <p>偏见规避协议：绝对评分（非成对比较）+ 固定 rubric 锚点描述 +
  * 样本长度上限截断 + 逐维 chain-of-thought（先逐维评再汇总），judge 与生成模型不同家族
- * （云端 deepseek-v4-flash vs 本地 qwen3.6）规避 self-preference 偏见。</p>
+ * （云端 judge-model vs 本地 qwen3.6）规避 self-preference 偏见。</p>
  */
 @Data
 @Entity
@@ -87,11 +87,11 @@ public class ActorEvalScore {
     private LocalDateTime createdAt;
 
     /** 插入前回调：填充时间。 */
-    /** 世界时间轴（游戏秒）：R5 起由 {@code WorldTimeListener} 统一填充，读不到时钟写 0 并告警。 */
+    /** 世界时间轴（游戏秒）： 起由 {@code WorldTimeListener} 统一填充，读不到时钟写 0 并告警。 */
     @Column(name = "game_second")
     private Long gameSecond;
 
-    /** 乐观锁版本号（R5 标准列）：JPA {@code @Version} 维护，每次更新 +1。 */
+    /** 乐观锁版本号（标准列）：JPA {@code @Version} 维护，每次更新 +1。 */
     @Version
     @Column(name = "row_version", nullable = false)
     private long rowVersion;

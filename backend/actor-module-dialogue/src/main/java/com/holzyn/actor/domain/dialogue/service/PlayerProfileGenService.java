@@ -19,14 +19,14 @@
 package com.holzyn.actor.domain.dialogue.service;
 
 import com.holzyn.actor.shared.error.AiCallException;
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiChatResult;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
 import com.holzyn.actor.shared.util.TokenEstimator;
 import com.holzyn.actor.shared.port.AiGateway;
 import com.holzyn.actor.shared.port.PromptCatalog;
 import com.holzyn.actor.shared.port.TraceContextPort;
 import com.holzyn.actor.shared.port.UsageMeter;
-import com.holzyn.actor.shared.dto.AiUsageRecord;
+import com.holzyn.actor.shared.dto.ai.AiUsageRecord;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Lazy;
@@ -70,11 +70,11 @@ public class PlayerProfileGenService {
 
     /** AI 网关（非流式） */
     @Lazy
-    @Autowired(required = false)
+    @Autowired
     private AiGateway aiChatGateway;
 
     /** 用量日志（scene=player_profile_gen 记账；：P16 契约） */
-    @Autowired(required = false)
+    @Autowired
     private UsageMeter usageLogService;
 
     /** 决策链路上下文（P25） */
@@ -127,14 +127,16 @@ public class PlayerProfileGenService {
         return persona;
     }
 
-    /** 系统提示（与 PromptTemplateService.CODE_PLAYER_PROFILE_GEN 内置模板文本一致）。 */
+    /** System prompt, kept in step with the built-in CODE_PLAYER_PROFILE_GEN template. */
     private String systemPrompt() {
         return """
-                你是「角色设定师」：根据用户写下的一段自我介绍，帮他/她补全一份真实、有质感的玩家 persona。
-                【自我介绍】{{self_intro}}
-                请只输出一个 JSON 对象，键严格为 identity / background / personality / voice / goals / ability
-                （各自为一段中文文本，1~2 句，具体到可感知的细节，不要泛泛而谈；不要输出 JSON 以外的任何内容）：
-                {"identity":"身份（如：云游四方的旅行编辑）","background":"背景经历（一两句）","personality":"性格（如：温和慢热，重承诺）","voice":"说话风格（如：慢条斯理，爱引经据典）","goals":"目标（如：收集九州民间故事）","ability":"能力（如：善写、善辨音）"}
+                You are a character designer. From the self-introduction the user wrote, fill in a real,
+                textured player persona.
+                [Self-introduction] {{self_intro}}
+                Output one JSON object only, with exactly these keys: identity / background / personality /
+                voice / goals / ability. Each is one or two sentences of plain prose, in the language the
+                user wrote in, concrete enough to picture, never generic. Output nothing but the JSON:
+                {"identity":"who they are (e.g. a travelling editor)","background":"what shaped them (one or two sentences)","personality":"temperament (e.g. mild, slow to warm, keeps their word)","voice":"how they speak (e.g. unhurried, fond of quoting the classics)","goals":"what they want (e.g. collect folk tales from the nine provinces)","ability":"what they are good at (e.g. writing, telling sounds apart)"}
                 """;
     }
 
@@ -181,9 +183,6 @@ public class PlayerProfileGenService {
 
     /** 用量记账（scene=player_profile_gen；失败仅告警不阻断）。 */
     private void recordUsage(Long userId, AiChatResult result, AiChatRequest request, String text) {
-        if (usageLogService == null) {
-            return;
-        }
         try {
             Integer in = result.promptTokens() != null ? result.promptTokens()
                     : TokenEstimator.estimatePromptTokens(request.messages());

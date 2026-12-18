@@ -18,24 +18,24 @@
 
 package com.holzyn.actor.domain.agent.event;
 
-import com.holzyn.actor.shared.dto.WorldEventView;
-import com.holzyn.actor.shared.port.WorldEventListener;
+import com.holzyn.actor.shared.dto.world.WorldEventView;
+import com.holzyn.actor.shared.port.world.WorldEventListener;
 
 import java.util.List;
 
 /**
- * 世界事件总线门面（B1 起源； 剩余次批降为纯翻译层）。
+ * 世界事件总线门面（起源； 剩余次批降为纯翻译层）。
  *
  * <p><b>职责只剩「把 legacy 的 {@link EventSpec}/{@link EventQuery} 翻译成契约命令/查询」</b>：
  * 落库、幂等、因果链推导、滚动归档、SSE 广播、订阅回调全部搬进了世界域的
  * {@code WorldEventService}（它实现 {@code WorldEventPublishPort} 与 {@code WorldEventQueryPort}）。
  * 保留这层门面的唯一理由是 legacy 里 15 个发布点用 {@code EventSpec.builder()} 描述事件，
- * 一次性改成 17 字段的 record 构造会让 diff 全是噪声；B13 把 agent 域迁出时本接口随之删除。</p>
+ * 一次性改成 17 字段的 record 构造会让 diff 全是噪声； 把 agent 域迁出时本接口随之删除。</p>
  *
  * <p><b>为什么签名改成返回视图</b>：实体 {@code ActorEvent} 住在世界构件里，legacy 不该再看见它
  * （这正是本轮要清零的入边）。视图是只读快照，调用方需要的字段一个不少。</p>
  *
- * <p><b>依赖方向（R1 修正后）</b>：本接口只依赖 {@code shared}；世界域不再反向依赖 agent。
+ * <p><b>依赖方向（修正后）</b>：本接口只依赖 {@code shared}；世界域不再反向依赖 agent。
  * 事件发布与订阅的唯一实现都在 world 构件内。</p>
  */
 public interface WorldEventBus {

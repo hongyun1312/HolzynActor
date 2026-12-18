@@ -7,7 +7,7 @@
    - 世界题材联动 / 个性化配色：JS 修改 --accent 即全局生效
    ============================================================ */
 
-/* ===== HarmonyOS Sans SC 字体（2026-08-18 接入，华为鸿蒙字体）
+/* ===== HarmonyOS Sans SC 字体（接入，华为鸿蒙字体）
    来源：docs/public/HarmonyOS-Sans.zip（HarmonyOS Sans Fonts License Agreement：
    可随软件打包使用，需保留版权声明，不可修改字体、不可单独转售）。
 
@@ -28,11 +28,46 @@
     "Hiragino Sans GB", "Microsoft YaHei", "Helvetica Neue", Helvetica, Arial, sans-serif;
   --dsw-font-family-code: "SF Mono", "JetBrains Mono", "Fira Code", Consolas,
     "Liberation Mono", Menlo, Courier, "PingFang SC", "Microsoft YaHei";
-  --dsw-ease: cubic-bezier(.4, 0, .2, 1);
+  /* ===== Motion tokens =====
+     Two axes, both tokenized, so retiming the product is one edit here.
+     Transition (interaction feedback) follows spec §5.2: press 90, hover 140, control 180,
+     panel 260, page 300, with the three curves the same section prescribes.
+     Animation (loops and element lifetimes) is a deliberately separate axis: a 1.2s status pulse
+     is not a slow hover, and folding it into the 90-300ms band makes every indicator frantic. */
+  --duration-press: 90ms;
+  --duration-hover: 140ms;
+  --duration-control: 180ms;
+  --duration-panel: 260ms;
+  --duration-page: 300ms;
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --ease-enter: cubic-bezier(0.05, 0.7, 0.1, 1);
+  --ease-exit: cubic-bezier(0.3, 0, 1, 1);
+  /* Animation periods: 600 element lifetime, 900 quick loop (spinner, caret, splash fade),
+     1200 status pulse, 1600 ambient breathe, 3000 slow drift (first-run backdrop, live glow). */
+  --anim-life: 600ms;
+  --anim-quick: 900ms;
+  --anim-pulse: 1200ms;
+  --anim-breathe: 1600ms;
+  --anim-drift: 3000ms;
+  /* Element Plus ships .3s / .2s transitions with its own two curves. Pinned so its dialogs,
+     drawers and popovers age on the same clock as the rest of the product. */
+  --el-transition-duration: var(--duration-page);
+  --el-transition-duration-fast: var(--duration-control);
+  --el-transition-function-ease-in-out-bezier: var(--ease-standard);
+  --el-transition-function-fast-bezier: var(--ease-enter);
   /* Element Plus 控件（按钮/输入框/表格/标签/表单等）默认字体栈是 Helvetica Neue 系，
      与全站 HarmonyOS 正文不一致 → 设置等表单密集页尤其明显（按钮、输入框全变 Helvetica）。
      这里把 --el-font-family 指到全站字体，EP 控件与页面正文统一。 */
   --el-font-family: var(--dsw-font-family);
+  /* Element Plus ships its own six-step scale (12/13/14/16/18/20). Left alone it renders an
+     eighteenth size at runtime that no static scan can see, so every step is pinned to a tier.
+     Only its large step moves: 18px to 16px. */
+  --el-font-size-extra-large: var(--fs-title);
+  --el-font-size-large: var(--fs-subtitle);
+  --el-font-size-medium: var(--fs-subtitle);
+  --el-font-size-base: var(--fs-body);
+  --el-font-size-small: var(--fs-body-sm);
+  --el-font-size-extra-small: var(--fs-meta);
 
   /* ===== 主色（accent，可换肤）===== */
   --accent: #4176e6;                                  /* 默认：DeepSeek 蓝 */
@@ -71,7 +106,7 @@
   --border-l3: rgba(15, 17, 21, .34);
 
   /* ===== 文本 =====
-     2026-10-30 用户反馈「字不够醒目」：二级/三级灰在浅色玻璃底上对比不足
+ 用户反馈「字不够醒目」：二级/三级灰在浅色玻璃底上对比不足
      （#8b9098 on #fff = 3.1:1，低于 WCAG AA 4.5:1）。整体压深一档，
      仍保持"三级递进"的层次，但每一级都能直接读。 */
   --text-primary: #17191d;
@@ -87,11 +122,20 @@
   --shadow-lv2: 0 4px 12px 0 rgba(15, 17, 21, .05), 0 2px 8px 0 rgba(15, 17, 21, .07);
   --shadow-lv3: 0 0 1px 0 rgba(15, 17, 21, .2), 0 0 4px 0 rgba(15, 17, 21, .02), 0 12px 32px 0 rgba(15, 17, 21, .10);
 
-  /* ===== 圆角 ===== */
+  /* ===== 圆角（4 档 + 2 种几何）=====
+     Spec §4.3: controls 6, menus and inline blocks 8, cards 12, dialogs 16. A pill and a circle
+     are shapes rather than steps of that ladder, so they carry their own two names.
+     Anything smaller than 6px in the old code was either a scrollbar thumb or a bar whose radius
+     the browser clamps to half its height, so rounding those up changed nothing on screen. */
+  --radius-xs: 6px;
   --radius-sm: 8px;
   --radius-md: 12px;
   --radius-lg: 16px;
-  --radius-xl: 22px;
+  --radius-pill: 999px;
+  --radius-circle: 50%;
+  /* EP controls (button, input, select, tag) default to a 4px radius; spec §4.3 asks controls for 6 */
+  --el-border-radius-base: var(--radius-xs);
+  --el-border-radius-round: var(--radius-pill);
 
   /* ===== 对话专用（对齐 DeepSeek Harness）===== */
   --chat-content-width: 748px;
@@ -151,7 +195,7 @@
 
   /* ============================================================
      新首页（世界地图 · 双主角并置）专用令牌（P0-3 主题贯通）
-     背景：M4 新首页原是「地图仪表盘」式深色定制皮肤（#0b1220 深蓝黑）——
+ 背景： 新首页原是「地图仪表盘」式深色定制皮肤（#0b1220 深蓝黑）——
      浅色主题下核心首页仍是深色，Ctrl+Shift+L 主题切换在最关键页面无效。
      现改为令牌驱动：浅/深主题各自取值，主色沿用 --accent 体系。
      用法：首页各组件一律引用 --hm-*，不再硬编码 hex。
@@ -232,7 +276,7 @@
      说明：--shell-side-w / --sb-inset-left 由 useShellLayout() 运行时写入实测值，
      此处默认值仅用于「JS 尚未执行」的首帧兜底，保证不闪错位。
      ============================================================ */
-  --shell-topbar-h: 52px;              /* 顶部图标抽屉栏高度（与旧顶栏一致） */
+  --shell-topbar-h: 48px;              /* Topbar height: Windows title bar and the 40-48 toolbar range of the UI spec */
   --shell-side-w: 232px;               /* 域侧栏宽度（JS 写入实测值；默认 232 = 容得下「名称 + 副标签」不提前省略） */
   --shell-side-margin: 12px;           /* 悬浮岛侧栏留白（左右各一份，DomainSidebar 用 margin 简写一次吃满） */
   --shell-side-w-min: 208px;           /* 拖拽下限 */
@@ -263,6 +307,17 @@
   --bp-md: 1024px;                     /* < 此值 → 单栏（页面最紧档） */
   --bp-lg: 1440px;                     /* < 此值 → 紧凑内容布局（基准 1280 落在这档内） */
   --bp-xl: 1920px;                     /* 宽屏：内容列不再随之变宽（居中留白） */
+  /* —— 手机档（竖屏）：与 useShellLayout.js 的 BREAKPOINT_PHONE 同值 ——
+     标定口径：目标画布 19.5:9（390×844）与 √2:1（390×552 / 596×844）的最宽边 596，
+     取 700 留出余量；桌面基准 1280 与外壳断开点（960/1120）都不受影响。
+     手机档不新增一套配色或栅格，只覆盖下面同一批令牌：JS 在 <html> 上写 data-viewport="phone"，
+     页面据此整档切换，避免每个组件各写一个 @media 野值。 */
+  --bp-phone: 700px;
+  /* —— 安全区（刘海/圆角屏；非全屏浏览器下 env() 为 0，不影响桌面）—— */
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
   /* 内容区「窄」判定（JS 消费）：内容区宽度 < 1152 = 旧版 1440 视口扣掉侧栏(264)与留白后的宽度。
      页面据此决定「右栏内联还是转抽屉」（见 useShellLayout.contentIsNarrow 与 DialogueView）。
      ⚠ 与 useShellLayout.js 的 BREAKPOINT_CONTENT 同值，改一处必须同时改另一处。 */
@@ -280,14 +335,12 @@
   --content-gap: 16px;
   --page-header-gap: 16px;             /* 页头标题与右侧操作区的最小间距 */
 
-  /* ===== V2.0 页面栅格：四档预置（见方案 §5.2）=====
-     用法：页面用 <PageShell width="form|content|wide|fullbleed">；PageShell 只需把
-     --content-max-w 本地覆写为下列某一档，历史页面里已有的 var(--content-max-w) 即自动生效。
-     「页面级内联 max-width」在 V2.0 中归零，统一由本组令牌与 PageShell 承载。 */
-  --page-w-form: 720px;                /* 表单/向导/账户/设置单页 */
-  --page-w-content: 1200px;            /* 正文/详情/列表（默认档） */
-  --page-w-wide: 1440px;               /* 数据/图谱/表格/画布容器 */
-  /* 默认档：未使用 PageShell 的历史页面仍取 1440，行为与 V1.0 一致（零回归） */
+  /* ===== 内容列：全站一档 =====
+     宽度只有一个值，切换页面时左右边界不动。页面与组件只引用 --content-max-w，
+     不得自带另一个限宽；需要更窄的表单列时用 --page-w-form 作为「列内子列」，
+     那是内容宽度，不是页面宽度。 */
+  --page-w-wide: 1440px;               /* 唯一的内容列宽 */
+  --page-w-form: 720px;                /* 列内表单子列宽（不是页面宽） */
   --content-max-w: var(--page-w-wide);
   /* 页面左右留白：唯一来源指向内容区内边距（随密度档 18/24/28 变化） */
   --page-gutter: var(--content-pad-x, 24px);
@@ -330,11 +383,23 @@
   --space-6: 24px;
   --space-8: 32px;
 
+  /* ===== 字号阶梯（8 档，规范 §7.5；取值由 `check-tokens.mjs` 逐档断言）=====
+     One value per role is the whole point: the app once carried 57 distinct sizes, and a
+     reviewer could not tell 12.5px from 13px without measuring. Units are px rather than rem
+     because the root was raised to 17px for a readability fix, which silently renders every
+     rem declaration 6.25% larger than its written value; `0.78rem` is really 13.26px. */
+  --fs-caption: 11px;                  /* 极小：徽标、计数、角标 */
+  --fs-meta: 12px;                     /* 辅助：元信息、时间戳、表格次级 */
+  --fs-body-sm: 13px;                  /* 辅助大：密集列表正文、次要说明 */
+  --fs-body: 14px;                     /* 正文：段落、列表、表单值 */
+  --fs-subtitle: 16px;                 /* 小标题：卡片标题、侧栏行名 */
+  --fs-title: 20px;                    /* 标题：区块、弹窗、面板主标题 */
+  --fs-headline: 24px;                 /* 大标题：指标数值、空态标题 */
+  --fs-display: 32px;                  /* 展示：页面标题、启动页、巨型数字 */
+
   /* ===== 信息密度（html[data-density] 切换三档）===== */
   --density-row-h: 34px;               /* 表格行高 / 列表项高 */
   --density-gap: 10px;                 /* 元素间距 */
-  --density-font: 0.9rem;              /* 正文基准字号 */
-  --density-font-sm: 0.82rem;          /* 次要文字字号 */
   --density-pad-y: 8px;                /* 控件纵向内边距 */
   --density-card-pad: 16px;            /* 卡片内边距 */
 
@@ -342,26 +407,27 @@
      为什么单独成组而不直接复用 --density-*：侧栏是「行列表」，与表格/正文共用一个行高，
      改表格就会顺手改坏导航；但「切密度侧栏要跟着变」的需求仍要满足，所以值按 html[data-density]
      分档覆盖，不新增第二个密度开关。
+     Density scales spacing only, never type: a third switchable type size would mean verifying
+     eight tiers three times over, and the spec forbids the type ladder moving with density.
      规约（改数值前先读这条）：
      ① **间距一律落在 4pt 栅格上**（4/8/12/16/20/24…，与 --space-* 同一刻度）；
-        紧凑档允许 2px 半格用于「组内极紧」；字号与图标不属于间距，不在此约束内；
+         紧凑档允许 2px 半格用于「组内极紧」；字号与图标不属于间距，不在此约束内；
      ② 行内只有一条图文间距 --side-gap，图标与文字、行内元素都用它，不得再写第二种内间距；
      ③ 组内 --side-item-gap < 组间 --side-group-gap，且两者不得相等（否则分组边界消失）；
-     ④ 图标 = 同行文字 - 1px（「图标略小于文字」）；组头图标 = 组头文字 - 1px；
+     ④ type comes from --fs-* and is fixed across densities, so icons carry their own three sizes
+        (--side-icon / --side-icon-head / --side-icon-rail) instead of deriving from a row font size;
      ⑤ --side-inset / --side-radius / --side-indent / --side-head-h 三档恒定：
-        侧栏外圆角 16 − 内留白 8 = 行圆角 8，保持同心，不随密度漂移。 */
+         侧栏外圆角 16 − 内留白 8 = 行圆角 8，保持同心，不随密度漂移。 */
   --side-row-h: 40px;                  /* 行高（= 点击热区高度，≥40 才够「好点」） */
-  --side-font: 15px;                   /* 行字号（名称）——14px 在 1440 下偏小，实测阅读吃力；15px 仍落在 40 行高内 */
-  --side-font-head: 13px;              /* 分组头字号（比行名小一档，层级靠字号而非居中） */
-  --side-font-sub: 12px;               /* 副标签字号（如「世界运行中」） */
-  --side-icon: 14px;                   /* 行图标（= 行字号 − 1） */
+  --side-icon: 14px;                   /* 行图标（比行名小一档：文字仍领先，图标不抢重） */
+  --side-icon-head: 13px;              /* 分组头图标（比组头文字小一档） */
   --side-icon-rail: 18px;              /* 收起为图标栏时的图标（无文字可参照，放大到 18 才点得准） */
   --side-pad-x: 12px;                  /* 行内左右内边距（图标左缘 = 侧栏内留白 + 它） */
   --side-gap: 10px;                    /* 行内图文间距（唯一值，禁止行内再写第二种子间距） */
   --side-item-gap: 2px;                /* 组内行间距（40 行高已自带视觉空隙，再叠 4px 会显得散） */
   --side-group-gap: 12px;              /* 组间间距（= 组内 ×6，分组仍成立，但不再整屏空荡） */
   --side-inset: 8px;                   /* 侧栏内容左右留白（头部/导航/底部共用，两侧必须相等） */
-  --side-radius: 8px;                  /* 行与组头圆角（= 16 − 8，同心） */
+  --side-radius: var(--radius-sm);     /* 行与组头圆角（= 16 − 8，同心；取圆角阶梯的 菜单档） */
   --side-indent: 16px;                 /* 子项相对组头的缩进（一级即可，不做二级缩进） */
   --side-head-h: 44px;                 /* 侧栏头部（「导航」+ 折叠按钮）高度 */
   /* 分组头行高：分组头是「标签」不是导航目标，不需要 40 的行高，
@@ -398,19 +464,12 @@
 html[data-density="compact"] {
   --density-row-h: 30px;
   --density-gap: 8px;
-  --density-font: 0.86rem;
-  --density-font-sm: 0.78rem;
   --density-pad-y: 6px;
   --density-card-pad: 12px;
   --content-pad-x: 18px;
   --content-pad-y: 14px;
   /* 侧栏紧凑档：行高 36（仍高于 WCAG 2.5.8 的 24 下限，也比旧 30 更稳） */
   --side-row-h: 36px;
-  --side-font: 14px;
-  --side-font-head: 12px;
-  --side-font-sub: 11px;
-  --side-icon: 13px;
-  --side-icon-rail: 17px;
   --side-pad-x: 8px;
   --side-gap: 8px;
   --side-item-gap: 2px;
@@ -420,19 +479,12 @@ html[data-density="compact"] {
 html[data-density="comfortable"] {
   --density-row-h: 40px;
   --density-gap: 14px;
-  --density-font: 0.95rem;
-  --density-font-sm: 0.86rem;
   --density-pad-y: 10px;
   --density-card-pad: 20px;
   --content-pad-x: 28px;
   --content-pad-y: 24px;
   /* 侧栏宽松档 */
   --side-row-h: 44px;
-  --side-font: 16px;
-  --side-font-head: 14px;
-  --side-font-sub: 13px;
-  --side-icon: 15px;
-  --side-icon-rail: 19px;
   --side-pad-x: 12px;
   --side-gap: 12px;
   --side-item-gap: 4px;
@@ -441,13 +493,33 @@ html[data-density="comfortable"] {
 }
 
 /* ===== 内容宽度模式 =====
-     「全宽」模式下三档页面宽度全部失效（含 PageShell 的本地覆写），
-     fullbleed 页（沙盘/拓扑画布）本就不受限宽影响。 */
+     全宽模式放开内容列上限（含 PageShell 的本地覆写）；列内表单子列不受影响。 */
 html[data-content-mode="wide"] {
-  --page-w-form: none;
-  --page-w-content: none;
   --page-w-wide: none;
   --content-max-w: none;
+}
+
+/* ============================================================
+   手机档（竖屏）令牌覆盖
+   <html data-viewport="phone"> 由 useShellLayout 按 --bp-phone 写入，页面不再各自 @media。
+   只改「宽度花在哪」相关的量：左右留白收窄给正文腾宽，顶栏降高，抽屉与上下文栏改成近满宽，
+   滚动上限改成相对视口。栅格档位（--page-w-*）与配色一律不动——手机上本来就没有 720px 以上的列宽，
+   再改一次只会产生第二个事实来源。
+   ============================================================ */
+html[data-viewport="phone"] {
+  --content-pad-x: 14px;
+  --content-pad-y: 12px;
+  --content-gap: 12px;
+  --page-header-gap: 10px;
+  --shell-topbar-h: 48px;
+  /* 顶部图标抽屉/右侧上下文抽屉：手机上一屏装不下 360，改成随视口缩放 */
+  --shell-drawer-w: min(92vw, 340px);
+  --shell-context-w: min(92vw, 340px);
+  /* 面板内长文滚动上限与输入框高度：按视口而不是按固定像素 */
+  --panel-scroll-max: 40vh;
+  --composer-text-max-height: 30vh;
+  /* 长文阅读列在手机上就是可用宽度，不再按 40em 收窄 */
+  --prose-measure: 100%;
 }
 
 /* ===== 深色主题（DSH 同款）===== */
@@ -496,7 +568,7 @@ html[data-content-mode="wide"] {
   --state-danger-bg: color-mix(in srgb, var(--state-error) 16%, transparent);
   --state-success-bg: color-mix(in srgb, var(--state-success) 14%, transparent);
 
-  /* 新首页专用令牌（深色：保留 M4 地图仪表盘的深蓝黑观感，与全局深色一致） */
+  /* 新首页专用令牌（深色：保留 地图仪表盘的深蓝黑观感，与全局深色一致） */
   --hm-page-bg: #0b1220;
   --hm-panel: #101a29;
   --hm-panel-strong: rgba(13, 20, 36, 0.94);
@@ -561,7 +633,7 @@ html[data-content-mode="wide"] {
   --el-disabled-bg-color: var(--bg-layer-2);
   --el-mask-color: var(--bg-mask);
 
-  /* ===== Element Plus 语义色深色适配（2026-08-19）
+  /* ===== Element Plus 语义色深色适配
       默认主题下 el-alert/el-tag/el-button(plain)/el-message/el-message-box 等的浅底
       （-light-8/-light-9）为浅色系，深色主题下仍是浅色卡片/按钮 → 刺眼。
       此处按 Element Plus 官方 dark/css-vars 的深色值覆盖；主色（primary）保持 accent 派生，
@@ -622,5 +694,7 @@ html[data-content-mode="wide"] {
 
 /* 颜色过渡平滑（主题切换时） */
 html.theme-transition, html.theme-transition * {
-  transition: background-color .25s var(--dsw-ease), border-color .25s var(--dsw-ease), color .25s var(--dsw-ease) !important;
+  transition: background-color var(--duration-panel) var(--ease-standard),
+    border-color var(--duration-panel) var(--ease-standard),
+    color var(--duration-panel) var(--ease-standard) !important;
 }

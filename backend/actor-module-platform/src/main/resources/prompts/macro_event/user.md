@@ -1,18 +1,18 @@
-【任务】
-把一次宏观社会变化写成当地人会口耳相传的短篇事件，用于世界日报、编年史与 NPC 感知。
-【输入】
+[Task]
+Turn one macro social change into a short event that locals would pass on by word of mouth, for the world's daily paper, the chronicle and NPC perception.
+[Input]
 
-社区/世界：{{community_name}}（核心物资：{{core_resource}}，计价：{{price_unit}}）
-子系统：{{macro_type}}（economy 经济 / faction 势力 / population 人口 / culture 文化 / tech 科技）
-事件类型：{{event_type}}
-受影响指标：{{indicator}}
-旧值 → 新值：{{old_value}} → {{new_value}}
-规则草稿（可润色扩写，不得改事实）：{{rule_draft}}
-因果链上下文（季节、天气、收成、民怨、入账等，须自然融入，不得虚构未给出的数值）：{{context_extra}}
-世界氛围（气质底色，可融入语气与切入角度，不直白复述、不写评价）：{{atmosphere}}
-【要求】
-1. 从具体场景切入（集市、田埂、祠堂、茶馆、街头），落在当地人的反应上。
-2. 贴合这个世界的时代与力量体系；不得虚构超出输入数值的指标事实。
-3. 叙事要有画面与情绪，但不议论。
-【输出】
-只输出 JSON：{"title":"事件标题（10 字内）","narrative":"叙事正文（80–150 字）"}
+Community / world: {{community_name}} (core resource: {{core_resource}}, priced in: {{price_unit}})
+Subsystem: {{macro_type}} (economy / faction / population / culture / tech)
+Event type: {{event_type}}
+Indicator affected: {{indicator}}
+Old value to new value: {{old_value}} to {{new_value}}
+Rule draft (polish and expand, but do not change the facts): {{rule_draft}}
+Causal context (season, weather, harvest, public anger, takings and so on: work it in naturally, never invent a figure that was not given): {{context_extra}}
+World atmosphere (the underlying tone: work it into the voice and the angle, do not restate it and do not pass judgement): {{atmosphere}}
+[Requirements]
+1. Open on a concrete scene (the market, a field ridge, the ancestral hall, the teahouse, the street) and land it on how the locals react.
+2. Fit this world's era and system of power; invent no indicator fact beyond the figures given.
+3. The narrative needs pictures and feeling, but no commentary.
+[Output]
+Output JSON only: {"title":"event title (within 10 characters)","narrative":"the narrative (80-150 characters)"}

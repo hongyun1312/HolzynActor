@@ -19,14 +19,14 @@
 package com.holzyn.actor.domain.agent.plugin;
 
 import com.holzyn.actor.domain.agent.roleplay.service.RoleplayService;
-import com.holzyn.actor.shared.port.RoleplayChatPort;
+import com.holzyn.actor.shared.port.dialogue.RoleplayChatPort;
 import org.springframework.beans.factory.ObjectProvider;
 import tools.jackson.databind.ObjectMapper;
 
 import java.util.Map;
 
 /**
- * 角色扮演发言端口的过渡实现（写入；R7 随 agent 构件收口）。
+ * 角色扮演发言端口的过渡实现（写入； 随 agent 构件收口）。
  *
  * <p><b>为什么返回 JSON 文本</b>：{@code RoleplayService.sendMessage} 的返回值是
  * 「写入的消息 + 生成状态」的混合体（{@code Map<String,Object>}，字段随单聊/群聊模式变化）。

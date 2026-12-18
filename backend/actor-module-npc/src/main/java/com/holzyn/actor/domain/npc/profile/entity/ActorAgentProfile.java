@@ -92,11 +92,11 @@ public class ActorAgentProfile {
     @Column(name = "reflection_enabled")
     private Integer reflectionEnabled = 0;
 
-    /** 反思节奏计数（/R4 新增）：最近一次反思所在的游戏日编号（floorDiv(gameHour,24)）；用于跨日重置计数 */
+    /** 反思节奏计数（新增）：最近一次反思所在的游戏日编号（floorDiv(gameHour,24)）；用于跨日重置计数 */
     @Column(name = "last_reflect_game_day")
     private Long lastReflectGameDay;
 
-    /** 反思节奏计数（/R4 新增）：当前游戏日已反思次数（每角色每游戏日 ≤2 次，防自强化叙事，R4） */
+    /** 反思节奏计数（新增）：当前游戏日已反思次数（每角色每游戏日 ≤2 次，防自强化叙事） */
     @Column(name = "reflect_count_today")
     private Integer reflectCountToday = 0;
 
@@ -119,11 +119,11 @@ public class ActorAgentProfile {
     /**
      * 插入前回调：填充时间与默认值。
      */
-    /** 世界时间轴（游戏秒）：R5 起由 {@code WorldTimeListener} 统一填充，读不到时钟写 0 并告警。 */
+    /** 世界时间轴（游戏秒）： 起由 {@code WorldTimeListener} 统一填充，读不到时钟写 0 并告警。 */
     @Column(name = "game_second")
     private Long gameSecond;
 
-    /** 乐观锁版本号（R5 标准列）：JPA {@code @Version} 维护，每次更新 +1。 */
+    /** 乐观锁版本号（标准列）：JPA {@code @Version} 维护，每次更新 +1。 */
     @Version
     @Column(name = "row_version", nullable = false)
     private long rowVersion;

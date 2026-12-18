@@ -40,18 +40,18 @@ import com.holzyn.actor.ai.route.SceneRouter;
 import com.holzyn.actor.domain.agent.context.AiContextInjector;
 import com.holzyn.actor.domain.agent.prompt.PromptMetricsService;
 import com.holzyn.actor.domain.agent.runtime.AiIntensityGate;
-import com.holzyn.actor.shared.port.AiGuardPort;
-import com.holzyn.actor.shared.port.AiIntensityPort;
-import com.holzyn.actor.shared.port.AiProviderPort;
-import com.holzyn.actor.shared.port.AiRoutePort;
-import com.holzyn.actor.shared.port.AiTracePort;
-import com.holzyn.actor.shared.port.ContextSegmentPort;
-import com.holzyn.actor.shared.port.DocsRagPort;
-import com.holzyn.actor.shared.port.EmbeddingPort;
-import com.holzyn.actor.shared.port.KnowledgeVectorPort;
-import com.holzyn.actor.shared.port.ModelProbePort;
-import com.holzyn.actor.shared.port.PromptMetricsPort;
-import com.holzyn.actor.shared.port.PromptPrefixPort;
+import com.holzyn.actor.shared.port.ai.AiGuardPort;
+import com.holzyn.actor.shared.port.ai.AiIntensityPort;
+import com.holzyn.actor.shared.port.platform.AiProviderPort;
+import com.holzyn.actor.shared.port.ai.AiRoutePort;
+import com.holzyn.actor.shared.port.ai.AiTracePort;
+import com.holzyn.actor.shared.port.agent.ContextSegmentPort;
+import com.holzyn.actor.shared.port.platform.DocsRagPort;
+import com.holzyn.actor.shared.port.ai.EmbeddingPort;
+import com.holzyn.actor.shared.port.memory.KnowledgeVectorPort;
+import com.holzyn.actor.shared.port.platform.ModelProbePort;
+import com.holzyn.actor.shared.port.platform.PromptMetricsPort;
+import com.holzyn.actor.shared.port.platform.PromptPrefixPort;
 import com.holzyn.actor.shared.port.UsageMeter;
 import com.holzyn.actor.domain.debug.service.AiCallTraceService;
 import com.holzyn.actor.domain.settings.service.ModelApiService;
@@ -63,23 +63,20 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 /**
- * AI 侧过渡适配器的装配。
+ * Assembly of the AI side transitional adapters.
  *
- * <p>六个 {@code @Bean} 就是 infra-ai 与 legacy 之间的全部接缝：网关只认 {@code shared.port}，
- * 真实实现（设置域解析、用量落账、护栏判定、调用追踪、常驻前缀、指标埋点）仍住在各自领域里，由这里接线。</p>
+ * These beans are the whole seam between infra-ai and legacy: the gateway knows only shared.port, while the real
+ * implementations, namely provider resolution from the settings domain, usage accounting, guard rail decisions, call
+ * tracing, the resident prefix, and metrics instrumentation, stay in their own domains and are wired here.
  *
- * <p>全部标 {@link ConditionalOnMissingBean}：任何模块以后自带真实实现（例如 ops 模块自建追踪端口）
- * 时，本适配器自动让位，不需要改 app 的装配。</p>
+ * Every bean is marked ConditionalOnMissingBean so that a module which later ships a real implementation, such as an ops
+ * module with its own trace port, makes this adapter step aside without any change to the app assembly.
  */
 @Configuration
 public class AiPortConfiguration {
 
     /**
-     * 供应商配置端口。
-     *
-     * @param modelApiService 设置域模型 API 服务
-     *
-     * @return 端口实现
+     * Provider configuration port, backed by the model API service of the settings domain.
      */
     @Bean
     @ConditionalOnMissingBean(AiProviderPort.class)
@@ -88,11 +85,7 @@ public class AiPortConfiguration {
     }
 
     /**
-     * 用量计量端口。
-     *
-     * @param usageLogService 用量日志服务
-     *
-     * @return 端口实现
+     * Usage metering port, backed by the usage log service.
      */
     @Bean
     @ConditionalOnMissingBean(UsageMeter.class)
@@ -101,17 +94,12 @@ public class AiPortConfiguration {
     }
 
     /**
-     * 护栏端口。
+     * Guard rail port.
      *
-     * <p>policy/tracker 用 {@code ObjectProvider} 取：护栏是「可关闭的横切能力」，
-     * 关掉时容器里可能根本没有这两个 Bean，而 {@code @Bean} 方法的位置参数是必需依赖，
-     * 直接注入会从「护栏关闭」变成「应用起不来」。取不到就退化成空实现。</p>
-     *
-     * @param policyProvider 护栏策略（可能不存在）
-     *
-     * @param trackerProvider 护栏统计（可能不存在）
-     *
-     * @return 端口实现
+     * The policy, the tracker, and the semantic judge are resolved through ObjectProviders because the guard rail is a
+     * cross-cutting capability that can be switched off, and while it is off those beans may not exist at all. Since
+     * positional parameters of a @Bean method are required dependencies, injecting them directly would turn a disabled
+     * guard rail into an application that fails to start; an absent dependency degrades to an empty implementation.
      */
     @Bean
     @ConditionalOnMissingBean(AiGuardPort.class)
@@ -123,14 +111,11 @@ public class AiPortConfiguration {
     }
 
     /**
-     * 常驻稳定前缀端口。
+     * Resident stable prefix port.
      *
-     * <p>取 {@code ObjectProvider} 而非直接注入：{@code AiContextInjector} 与网关之间存在潜在 Bean 环，
-     * 构造期解析会把它变成启动期失败。
-     *
-     * @param injectorProvider 常驻前缀装配器（可能不存在）
-     *
-     * @return 端口实现
+     * The injector is resolved through an ObjectProvider rather than injected directly because a potential bean cycle
+     * exists between AiContextInjector and the gateway, and resolving it during construction would turn that cycle into
+     * a startup failure.
      */
     @Bean
     @ConditionalOnMissingBean(PromptPrefixPort.class)
@@ -139,13 +124,10 @@ public class AiPortConfiguration {
     }
 
     /**
-     * Prompt 工程指标端口。
+     * Prompt engineering metrics port.
      *
-     * <p>指标服务在某些装配组合里不存在（网关轻量构造），取不到就退化成无操作实现。
-     *
-     * @param metricsProvider 指标服务（可能不存在）
-     *
-     * @return 端口实现
+     * The metrics service is absent from some assembly combinations, such as a lightweight gateway construction, and an
+     * absent dependency degrades to a no-op implementation.
      */
     @Bean
     @ConditionalOnMissingBean(PromptMetricsPort.class)
@@ -154,11 +136,7 @@ public class AiPortConfiguration {
     }
 
     /**
-     * 调用追踪端口。
-     *
-     * @param service 追踪服务
-     *
-     * @return 端口实现
+     * Call tracing port, backed by the AI call trace service.
      */
     @Bean
     @ConditionalOnMissingBean(AiTracePort.class)
@@ -167,14 +145,11 @@ public class AiPortConfiguration {
     }
 
     /**
-     * 记忆链上下文段位端口。
+     * Memory chain context segment port.
      *
-     * <p>装配器走 {@link ObjectProvider}：它与网关之间有潜在 Bean 环，位置参数直接注入会把它
-     * 变成启动期失败；取不到就退化成空串（fail-open）。</p>
-     *
-     * @param injectorProvider 统一上下文注入器（可能不存在）
-     *
-     * @return 端口实现
+     * The injector is resolved through an ObjectProvider because a potential bean cycle exists with the gateway and
+     * positional injection would turn it into a startup failure; an absent dependency degrades to an empty string,
+     * which is fail-open.
      */
     @Bean
     @ConditionalOnMissingBean(ContextSegmentPort.class)
@@ -183,14 +158,11 @@ public class AiPortConfiguration {
     }
 
     /**
-     * AI 强度闸门端口。
+     * AI intensity gate port.
      *
-     * <p>闸门本身是「可缺省能力」（未装配时一律允许 AI），所以走 {@link ObjectProvider}：
-     * 位置参数是必需依赖，直接注入会让「闸门没配」变成「应用起不来」。</p>
-     *
-     * @param gateProvider 强度闸门（可能不存在）
-     *
-     * @return 端口实现
+     * The gate is an optional capability that allows AI unconditionally when it is not assembled, so it is resolved
+     * through an ObjectProvider: positional parameters are required dependencies, and injecting it directly would turn a
+     * missing gate configuration into an application that fails to start.
      */
     @Bean
     @ConditionalOnMissingBean(AiIntensityPort.class)
@@ -199,25 +171,11 @@ public class AiPortConfiguration {
     }
 
     /**
-     * 文本向量化端口。
+     * Text embedding port.
      *
-     * <p>两个复用开关从配置读进来（键名沿用 {@code holzyn.actor.memory.vector.*}）：
-     * 适配器是手工 {@code new} 出来的对象，它自己的 {@code @Value} 不会被 Spring 处理——
-     * 必须在这个 {@code @Bean} 方法上取值，否则开关「看起来有、实际恒为默认」。</p>
-     *
-     * @param modelApiService 设置域模型 API 服务
-     *
-     * @param embeddingModelFactory 动态 embedding 模型工厂
-     *
-     * @param traceService 调用追踪服务
-     *
-     * @param usageMeter 用量计量端口
-     *
-     * @param textCacheEnabled 同文本复用开关
-     *
-     * @param textCacheMax 复用缓存容量上限
-     *
-     * @return 端口实现
+     * The two reuse switches are read from configuration under the holzyn.actor.memory.vector.* keys, because the adapter
+     * is created manually with new and Spring does not process its own @Value annotations. The values must therefore be
+     * resolved in this @Bean method, otherwise the switches would appear to exist while always keeping their defaults.
      */
     @Bean
     @ConditionalOnMissingBean(EmbeddingPort.class)
@@ -233,14 +191,12 @@ public class AiPortConfiguration {
     }
 
     /**
-     * 场景路由端口（map 的途中交互按 {@code move_encounter} 场景改写采样参数）。
+ * Scenario routing port, which rewrites sampling parameters of on-the-way interactions in the map
+     * under the move_encounter scenario.
      *
-     * <p>路由器走 {@link ObjectProvider}：离线确定性上下文（{@code mapgen.ai-enabled=false}）里
-     * 路由配置与供应商端口可能整体不装配，此时端口退化为「原样返回」，与路由总开关关闭同一条路径。</p>
-     *
-     * @param sceneRouterProvider 场景路由器（可能不存在）
-     *
-     * @return 端口实现
+     * The router is resolved through an ObjectProvider because in an offline deterministic context such as
+     * mapgen.ai-enabled=false the routing configuration and the provider port may both be absent; the port then returns
+     * its input unchanged, which is the same path as a disabled routing master switch.
      */
     @Bean
     @ConditionalOnMissingBean(AiRoutePort.class)
@@ -249,15 +205,8 @@ public class AiPortConfiguration {
     }
 
     /**
-     * 文档向量检索端口（platform 的 docs RAG 不再直连向量库与 embedding 工厂）。
-     *
-     * @param modelApiService 设置域模型 API 服务（供应商解析）
-     *
-     * @param embeddingModelFactory 动态 embedding 模型工厂
-     *
-     * @param vectorStoreService 向量库
-     *
-     * @return 端口实现
+ * Document vector retrieval port, which keeps the docs RAG of platform from reaching into the vector store
+     * and the embedding factory.
      */
     @Bean
     @ConditionalOnMissingBean(DocsRagPort.class)
@@ -268,16 +217,12 @@ public class AiPortConfiguration {
     }
 
     /**
-     * 模型探测端口（设置页「测试连接 / 拉取模型目录」不再 import {@code ai.spring.*}）。
+ * Model probe port, which lets the settings page test connectivity and fetch the model catalog without
+     * importing ai.spring.*.
      *
-     * <p>{@code ChatModelProbe} 与 {@code ModelCatalogClient} 都走 {@link ObjectProvider}：
-     * 探测组件是「设置页能力」，离线/测试上下文里可能不存在，位置参数直接注入会让应用起不来。</p>
-     *
-     * @param probeProvider 连通性探测（可能不存在）
-     *
-     * @param catalogProvider 模型目录客户端（可能不存在）
-     *
-     * @return 端口实现
+     * Both ChatModelProbe and ModelCatalogClient are resolved through ObjectProviders because the probe components are a
+     * settings page capability that may be absent from offline and test contexts, and positional injection would prevent
+     * the application from starting.
      */
     @Bean
     @ConditionalOnMissingBean(ModelProbePort.class)
@@ -287,26 +232,10 @@ public class AiPortConfiguration {
     }
 
     /**
-     * 知识库向量面端口（agent 的知识库不再直连 {@code ai.langchain4j.*}）。
+ * Knowledge base vector port, which keeps the agent knowledge base from reaching into ai.langchain4j.*.
      *
-     * <p>批大小从配置读进来（键名沿用 {@code holzyn.actor.embedding.batch-size}）：
-     * 适配器是手工 {@code new} 出来的对象，它自己的 {@code @Value} 不会被 Spring 处理。</p>
-     *
-     * @param providerPort 供应商解析端口
-     *
-     * @param embeddingModelFactory 动态 embedding 模型工厂
-     *
-     * @param vectorStoreService 向量库
-     *
-     * @param ragSearchService RAG 检索服务
-     *
-     * @param traceService 调用追踪服务
-     *
-     * @param usageMeter 用量计量端口
-     *
-     * @param batchSize 单批条数
-     *
-     * @return 端口实现
+     * The batch size is read from configuration under the holzyn.actor.embedding.batch-size key, because the adapter is
+     * created manually with new and Spring does not process its own @Value annotations.
      */
     @Bean
     @ConditionalOnMissingBean(KnowledgeVectorPort.class)

@@ -183,7 +183,7 @@ import { ref, onMounted } from 'vue'
 import { get } from '../api'
 
 /**
- * 决策与协调 O2 调试页（2026-09-16，P1-1/P1-2/P1-3 一屏总览）。
+ * 决策与协调 O2 调试页（P1-1/P1-2/P1-3 一屏总览）。
  * 职责：前瞻推演记录+触发预览（含宏观注入段落）、决策 state delta 回看、
  * 冲突检测与协商记录（三路检测/优先级/处置）、资源占用登记、ToM 档位预览。
  * 数据源：/decision/foresight* / /decision/state-deltas / /decision/conflicts / /decision/occupancy / /decision/tom。

@@ -18,6 +18,7 @@
 
 package com.holzyn.actor.domain.agent.runtime;
 
+import com.holzyn.actor.shared.util.PromptSections;
 import tools.jackson.databind.JsonNode;
 
 /**
@@ -43,11 +44,11 @@ public final class TomInference {
     /** 档位：直接理解 */
     public static final String TIER_LITERAL = "literal";
 
-    /** 档位中文标签 */
+    /** Tier labels as they appear in prompts and traces. */
     private static final java.util.Map<String, String> TIER_LABEL = java.util.Map.of(
-            TIER_OVER_INTERPRET, "过度解读",
-            TIER_NORMAL, "常规推断",
-            TIER_LITERAL, "直接理解");
+            TIER_OVER_INTERPRET, "over-reads",
+            TIER_NORMAL, "normal inference",
+            TIER_LITERAL, "takes things literally");
 
     private TomInference() {
     }
@@ -124,22 +125,24 @@ public final class TomInference {
      * @return 注入段文本（恒非空）
      */
     public static String segmentOf(String tier, String characterName) {
-        String label = TIER_LABEL.getOrDefault(tier == null ? "" : tier, TIER_LABEL.get(TIER_NORMAL));
-        String who = characterName == null || characterName.isBlank() ? "你" : characterName.trim();
+        String who = characterName == null || characterName.isBlank() ? "You" : characterName.trim();
         return switch (tier == null ? "" : tier) {
             case TIER_OVER_INTERPRET ->
-                    "【推断深度】" + who + "惯于揣摩他人言行的弦外之音，容易把寻常举动解读为深层用意"
-                            + "（过度解读）——推断他人意图时请按此深度，但不要完全脱离事实。";
+                    PromptSections.INFERENCE_DEPTH + " " + who + " habitually reads between the lines"
+                            + " and turns ordinary gestures into deeper motives (over-reads). Read"
+                            + " other people's intent at that depth, without losing sight of the facts.";
             case TIER_LITERAL ->
-                    "【推断深度】" + who + "就事论事、不喜猜度，很少揣测他人话语背后的隐含意图"
-                            + "（直接理解）——推断他人意图时请按此深度，只依据明说的事实。";
+                    PromptSections.INFERENCE_DEPTH + " " + who + " takes people at their word and rarely"
+                            + " guesses at hidden intent (takes things literally). Read intent at that"
+                            + " depth, using only what was actually said.";
             default ->
-                    "【推断深度】" + who + "按常理适度推断他人意图，不过度揣测也不忽视明显信号"
-                            + "（常规推断）——推断他人意图时请按此深度。";
+                    PromptSections.INFERENCE_DEPTH + " " + who + " infers other people's intent"
+                            + " sensibly, neither over-reading nor ignoring clear signals (normal"
+                            + " inference). Read intent at that depth.";
         };
     }
 
-    /** 档位中文标签（未知回退「常规推断」）。 */
+    /** Human-readable tier label (falls back to the normal tier). */
     public static String labelOf(String tier) {
         return TIER_LABEL.getOrDefault(tier == null ? "" : tier, TIER_LABEL.get(TIER_NORMAL));
     }

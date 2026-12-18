@@ -6,7 +6,7 @@ import com.holzyn.actor.domain.growth.metrics.GrowthMetricsService;
 import com.holzyn.actor.domain.growth.persona.service.PersonaService;
 import com.holzyn.actor.domain.growth.stage.GrowthGateService;
 import com.holzyn.actor.domain.growth.stage.HardGateResult;
-import com.holzyn.actor.shared.dto.NpcDiagnosticView;
+import com.holzyn.actor.shared.dto.character.NpcDiagnosticView;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -29,9 +29,12 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * 此刻可发生空间核心单元测试（O6 轨道 G2）。
- * <p>职责：space_compliance 候选剔除（与硬门控 forbidden 冲突 → 剔除 + 硬禁止并入）、
- * 空间内行动判定（含匹配双向）、决策落点记录（空间内/外计数）、渲染块截断上限。</p>
+ * Unit tests of the core of the spaces available at this moment, for O6 track G2.
+ *
+ * They cover the removal of space_compliance candidates, where a conflict with the hard gate of forbidden items both
+ * drops the candidate and merges the hard prohibition, the in-space action judgement including matching in both
+ * directions, the recording of where a decision landed with counts inside and outside the space, and the truncation limit
+ * of the rendered block.
  */
 @ExtendWith(MockitoExtension.class)
 class GrowthSpaceServiceTest {
@@ -41,9 +44,9 @@ class GrowthSpaceServiceTest {
     @Mock
     private GrowthSpaceLogRepository spaceLogRepository;
     @Mock
-    private com.holzyn.actor.shared.port.NpcDiagnosticsPort npcDiagnosticsPort;
+    private com.holzyn.actor.shared.port.character.NpcDiagnosticsPort npcDiagnosticsPort;
     @Mock
-    private com.holzyn.actor.shared.port.NpcStatePort npcStatePort;
+    private com.holzyn.actor.shared.port.character.NpcStatePort npcStatePort;
     @Mock
     private GrowthGateService growthGateService;
     @Mock
@@ -64,6 +67,7 @@ class GrowthSpaceServiceTest {
         service = new GrowthSpaceService(spaceRepository, spaceLogRepository,
                 npcDiagnosticsPort, npcStatePort, properties, growthGateService, brainTierService, metrics,
                 personaService, null, promptTemplateService, null, null, null, null);
+        com.holzyn.actor.testsupport.PortStubs.fill(service);
     }
 
     private HardGateResult gate(List<HardGateResult.ForbiddenItem> forbidden) {
@@ -78,7 +82,7 @@ class GrowthSpaceServiceTest {
                 List.of(new GrowthSpaceParse.StateItem("发呆", 0.5, null)), actions, forbidden);
     }
 
-    // ==================== space_compliance 候选剔除 ====================
+    // ==================== Removal of space_compliance candidates ====================
 
     @Test
     @DisplayName("候选与硬门控冲突 → 剔除 + 计拦截；硬禁止项并入空间 forbidden")
@@ -92,7 +96,7 @@ class GrowthSpaceServiceTest {
         GrowthSpaceParse.GrowthSpaceDoc pruned = service.pruneConflicts(gate, ai, "npc:1");
         assertEquals(1, pruned.possibleActions().size(), "冲突候选与空行动被剔除");
         assertEquals("去村口晒太阳", pruned.possibleActions().get(0).action());
-        // 硬门控禁止项并入（去重）
+        // The hard-gate prohibitions are merged in, with duplicates removed
         assertTrue(pruned.forbidden().stream().anyMatch(f -> f.what().equals("重体力劳作、挑担垦荒")));
         assertTrue(pruned.forbidden().stream().anyMatch(f -> f.what().equals("远行")));
         assertEquals(1L, metrics.snapshot().get("spaceComplianceIntercepts"), "剔除计拦截");
@@ -110,7 +114,7 @@ class GrowthSpaceServiceTest {
         assertEquals(0L, metrics.snapshot().get("spaceComplianceIntercepts"));
     }
 
-    // ==================== 空间内行动判定与落点记录 ====================
+    // ==================== In-space action judgement and landing record ====================
 
     @Test
     @DisplayName("空间内行动判定：含匹配双向（候选含行动/行动含候选）")
@@ -149,7 +153,7 @@ class GrowthSpaceServiceTest {
         assertEquals(50.0, ((Number) s.get("inSpaceRate")).doubleValue(), 1e-9);
     }
 
-    // ==================== 渲染块 ====================
+    // ==================== Rendered block ====================
 
     @Test
     @DisplayName("渲染块：四段齐全；超长截断到 injectMaxChars（上限内完整、上限外截断）")
@@ -163,25 +167,26 @@ class GrowthSpaceServiceTest {
         GrowthSpace space = new GrowthSpace();
         space.setSpaceJson(json);
         String block = service.renderBlock(space);
-        assertTrue(block.contains("【此刻可发生空间】"));
-        assertTrue(block.contains("内心念头"));
-        assertTrue(block.contains("此刻可发生的行动"));
-        assertTrue(block.contains("此刻不可发生"));
+        assertTrue(block.contains("【Can happen now】"));
+        assertTrue(block.contains("Thought on your mind"));
+        assertTrue(block.contains("What you could do right now"));
+        assertTrue(block.contains("What cannot happen right now"));
         assertTrue(block.length() <= cfg.getInjectMaxChars(), "上限内不截断");
-        // 上限收紧 → 截断生效（仍以头部保留为原则）
+        // Tightening the limit makes truncation apply, still keeping the head of the content
         cfg.setInjectMaxChars(24);
         String cut = service.renderBlock(space);
         assertTrue(cut.length() <= 24, "截断生效");
-        assertTrue(cut.startsWith("【此刻可发生空间】"), "截断保留头部标题");
+        assertTrue(cut.startsWith("【Can happen now】"), "截断保留头部标题");
         assertEquals("", service.renderBlock(null));
     }
 
-    // ==================== 关闭开关：程序化零 AI ====================
+    // ==================== With the switch off everything is programmatic and makes no AI call ====================
 
     @Test
     @DisplayName("空间总开关关闭：ensureSpace 走程序化兜底（不触发 AI 依赖链）")
     void disabledSpaceFallsBackProgrammatic() {
-        // Mockito 对未 stub 的 save 返回 null → 实现会返回 null 导致断言失败；stub 返回入参（贴近真实 JPA 行为）
+        // Mockito returns null for an unstubbed save and the implementation would propagate it and fail the assertion, so
+        // the stub echoes its argument, which is close to the real JPA behaviour
         when(spaceRepository.save(org.mockito.ArgumentMatchers.any(GrowthSpace.class)))
                 .thenAnswer(inv -> inv.getArgument(0));
         when(npcDiagnosticsPort.characterOf(1L)).thenReturn(view(1L, "测试", "YOUTH"));
@@ -192,7 +197,7 @@ class GrowthSpaceServiceTest {
         assertTrue(space != null && GrowthSpace.SOURCE_PROGRAMMATIC.equals(space.getSource()));
         verify(spaceRepository, never()).save(org.mockito.ArgumentMatchers.any(GrowthSpace.class));
 
-        // dormant 档也走程序化（持久化）
+        // The dormant tier also runs programmatically, including persistence
         properties.setEnabled(true);
         when(brainTierService.tierOf(1L, "npc:1")).thenReturn(BrainTierService.TIER_DORMANT);
         GrowthSpace dormant = service.ensureSpace(1L, "npc:1", 1000L);
@@ -217,14 +222,15 @@ class GrowthSpaceServiceTest {
         assertEquals(55L, saved.getId(), "复用已有行主键（一行一 NPC 的 upsert）");
     }
 
-    // ==================== 世界观简报注入（2026-10-07 根治） ====================
+    // ==================== Injection of the world view brief ====================
 
-    /** 空间生成 Prompt 注入世界观简报占位符（world_brief 贴合世界地理/势力/规则/文化）。 */
+    /** The space generation prompt fills the world brief placeholder, so world_brief reflects the world's geography, factions, rules and culture. */
     @Test
     void renderGeneratePrompt_injectsWorldBriefPlaceholder() throws Exception {
         com.holzyn.actor.domain.agent.context.AiContextInjector injector =
                 org.mockito.Mockito.mock(com.holzyn.actor.domain.agent.context.AiContextInjector.class);
-        when(injector.worldBrief(1L)).thenReturn("青禾村四面环山，灵脉沉寂，沈氏宗族掌村。");
+        // No stable block: compose hands back the inline 【World setting】 copy, which is what the template needs.
+        when(injector.compose(1L, null)).thenReturn("【World setting】\n青禾村四面环山，灵脉沉寂，沈氏宗族掌村。");
         setField(service, "agentContext", com.holzyn.actor.testsupport.ViewFixtures.contextPort(injector));
         setField(service, "promptTemplateService", promptTemplateService);
 
@@ -236,13 +242,42 @@ class GrowthSpaceServiceTest {
 
         NpcDiagnosticView ch = view(1L, "沈砚秋", "ELDER");
         invokeRenderGeneratePrompt(1L, 1L, ch, 1000L);
-        assertEquals("青禾村四面环山，灵脉沉寂，沈氏宗族掌村。", worldBriefCaptured);
+        assertEquals("【World setting】\n青禾村四面环山，灵脉沉寂，沈氏宗族掌村。", worldBriefCaptured,
+                "常驻前缀缺席时，模板占位必须带上世界观副本");
     }
 
-    /** 注入器未装配 → world_brief 占位符回退「（无世界观设定）」（零阻断）。 */
+    /**
+     * The stable block already carries the world setting, so the template placeholder stays empty: filling it
+     * would send the same ~8k characters twice and the second copy can never be cached.
+     */
     @Test
-    void renderGeneratePrompt_worldBriefFallsBackWhenInjectorMissing() throws Exception {
-        setField(service, "agentContext", null);
+    void renderGeneratePrompt_skipsDuplicateWorldBriefWhenStablePrefixCarriesIt() throws Exception {
+        com.holzyn.actor.domain.agent.context.AiContextInjector injector =
+                org.mockito.Mockito.mock(com.holzyn.actor.domain.agent.context.AiContextInjector.class);
+        when(injector.compose(1L, null)).thenReturn("");
+        setField(service, "agentContext", com.holzyn.actor.testsupport.ViewFixtures.contextPort(injector));
+        setField(service, "promptTemplateService", promptTemplateService);
+        when(promptTemplateService.render(any(), eq(1L), eq("growth_space_generate"), any()))
+                .thenAnswer(inv -> {
+                    worldBriefCaptured = varValue(inv.getArgument(3), "world_brief");
+                    return "rendered";
+                });
+
+        NpcDiagnosticView ch = view(1L, "沈砚秋", "ELDER");
+        invokeRenderGeneratePrompt(1L, 1L, ch, 1000L);
+        assertEquals("", worldBriefCaptured, "常驻前缀已带世界观 → 模板占位必须留空，避免同一段世界设定发两遍");
+    }
+
+    /**
+     * When the world segment cannot be assembled the placeholder stays empty and rendering still goes ahead: a broken
+     * world segment must never block space generation.
+     */
+    @Test
+    void renderGeneratePrompt_worldBriefEmptyWhenContextAssemblyFails() throws Exception {
+        com.holzyn.actor.domain.agent.context.AiContextInjector injector =
+                org.mockito.Mockito.mock(com.holzyn.actor.domain.agent.context.AiContextInjector.class);
+        when(injector.compose(1L, null)).thenThrow(new IllegalStateException("world segment unavailable"));
+        setField(service, "agentContext", com.holzyn.actor.testsupport.ViewFixtures.contextPort(injector));
         setField(service, "promptTemplateService", promptTemplateService);
         when(promptTemplateService.render(any(), eq(1L), eq("growth_space_generate"), any()))
                 .thenAnswer(inv -> {
@@ -251,22 +286,23 @@ class GrowthSpaceServiceTest {
                 });
         NpcDiagnosticView ch = view(1L, "沈砚秋", "ELDER");
         invokeRenderGeneratePrompt(1L, 1L, ch, 1000L);
-        assertEquals("（无世界观设定）", worldBriefCaptured);
+        assertEquals("", worldBriefCaptured);
     }
 
-    // ==================== 批5 世界与叙事：段1A+1C+2D+2E 前缀（2026-10-10） ====================
+    // ==================== Batch 5 of world and narration: the 1A, 1C, 2D and 2E prefix ====================
 
     /**
-     * 空间生成 Prompt 前置 V2.0 memoryChainContext 前缀（段1A 世界观 + 段1C 角色卡 +
-     * 段2D 当前世界动态 + 段2E 当前状态）——AI 生成「此刻可发生空间」时知道世界与自身处境。
+     * The space generation prompt is prefixed with the V2.0 memoryChainContext, covering section 1A the world view,
+     * section 1C the character card, section 2D the current world dynamics and section 2E the current state, so the AI
+     * knows the world and its own situation while generating the spaces available at this moment.
      */
     @Test
     void renderGeneratePrompt_prependsMemoryChainContextPrefix() throws Exception {
         com.holzyn.actor.domain.agent.context.AiContextInjector injector =
                 org.mockito.Mockito.mock(com.holzyn.actor.domain.agent.context.AiContextInjector.class);
         when(injector.memoryChainContext(1L, "npc:1", 1000L))
-                .thenReturn("【世界观】青禾村志\n【我的身份与处境】沈砚秋（70 岁，村长）\n"
-                        + "【当前世界动态】青禾村历 0420年 秋 · 天气晴\n【当前状态】\n- 需求：安闲");
+                .thenReturn("【World setting】青禾村志\n【Who you are】沈砚秋（70 岁，村长）\n"
+                        + "【World now】青禾村历 0420年 秋 · 天气晴\n【Current state】\n- 需求：安闲");
         setField(service, "agentContext", com.holzyn.actor.testsupport.ViewFixtures.contextPort(injector));
         setField(service, "promptTemplateService", promptTemplateService);
         when(promptTemplateService.render(any(), eq(1L), eq("growth_space_generate"), any()))
@@ -275,14 +311,14 @@ class GrowthSpaceServiceTest {
         NpcDiagnosticView ch = view(1L, "沈砚秋", "ELDER");
         Object returned = invokeRenderGeneratePromptReturn(1L, 1L, ch, 1000L);
         String prompt = String.valueOf(returned);
-        assertTrue(prompt.contains("【世界观】"), "应含段1A 世界观: " + prompt);
-        assertTrue(prompt.contains("【我的身份与处境】"), "应含段1C 角色卡: " + prompt);
-        assertTrue(prompt.contains("【当前世界动态】"), "应含段2D: " + prompt);
-        assertTrue(prompt.contains("【当前状态】"), "应含段2E: " + prompt);
+        assertTrue(prompt.contains("【World setting】"), "应含段1A 世界观: " + prompt);
+        assertTrue(prompt.contains("【Who you are】"), "应含段1C 角色卡: " + prompt);
+        assertTrue(prompt.contains("【World now】"), "应含段2D: " + prompt);
+        assertTrue(prompt.contains("【Current state】"), "应含段2E: " + prompt);
         assertTrue(prompt.contains("rendered"), "模板 prompt 保留: " + prompt);
     }
 
-    /** 注入器 memoryChainContext 返回空 → 仅模板 prompt（零阻断降级）。 */
+    /** When memoryChainContext returns an empty string, only the template prompt remains, a degradation that blocks nothing. */
     @Test
     void renderGeneratePrompt_blankMemoryChainPrefixDegrades() throws Exception {
         com.holzyn.actor.domain.agent.context.AiContextInjector injector =
@@ -318,7 +354,7 @@ class GrowthSpaceServiceTest {
         return m.invoke(service, uid, projectId, ch, "npc:" + ch.characterId(), gameSecond);
     }
 
-    /** 档案投影（27 列：只填测试关心的三项，其余 null=未建档口径）。 */
+    /** The profile projection with 27 columns, filling only the three the test cares about and leaving the rest null, which stands for a character without a profile. */
     private static NpcDiagnosticView view(Long id, String name, String stage) {
         return new NpcDiagnosticView(id, 1L, name, "special", null, null, null, null,
                 null, null, null, null, 70, null, stage, null, null, null, null, null,
@@ -332,21 +368,17 @@ class GrowthSpaceServiceTest {
     }
 
     /**
-     * 从契约占位符集合里取一个值（模板渲染参数的形状由 Map 换成 {@code PromptVars}）。
-     *
-     * @param vars 渲染参数（可空）
-     *
-     * @param key 占位符名
-     *
-     * @return 字符串值（缺省 {@code null}）
+ * Reads one value out of the contract placeholder set, since replaced the Map shape of the template arguments
+     * with PromptVars. The parameters are the optional rendering arguments and the placeholder name, and the result is the
+     * string value, which is null when the placeholder is absent.
      */
     private static String varValue(Object vars, String key) {
-        if (!(vars instanceof com.holzyn.actor.shared.dto.PromptVars pv)) {
+        if (!(vars instanceof com.holzyn.actor.shared.dto.platform.PromptVars pv)) {
             return null;
         }
         return pv.items().stream()
                 .filter(v -> v != null && key.equals(v.key()))
-                .map(com.holzyn.actor.shared.dto.PromptVar::value)
+                .map(com.holzyn.actor.shared.dto.platform.PromptVar::value)
                 .findFirst()
                 .orElse(null);
     }

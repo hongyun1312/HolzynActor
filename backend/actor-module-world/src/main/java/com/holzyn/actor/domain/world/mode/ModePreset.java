@@ -72,8 +72,6 @@ public record ModePreset(boolean paused, boolean worldRunning, boolean realtimeD
         return switch (target) {
             // 聊天模式：时间冻结、保留常驻开关（便于切回）、关掉实时决策（页面也拉不起来）
             case CHAT -> new ModePreset(true, true, false);
-            // 陪伴模式：这一层没有世界，连常驻开关一起关掉，避免引擎空转扫这个项目
-            case COMPANION -> new ModePreset(true, false, false);
             // 世界模式：只保证「允许推进」，冻结与否沿用现值，实时决策沿用现值
             case WORLD -> new ModePreset(currentPaused, true, currentRealtime);
         };

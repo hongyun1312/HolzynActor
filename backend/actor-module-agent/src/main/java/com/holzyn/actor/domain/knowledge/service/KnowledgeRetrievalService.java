@@ -20,9 +20,9 @@ package com.holzyn.actor.domain.knowledge.service;
 
 import com.holzyn.actor.domain.knowledge.entity.ActorKnowledgeDoc;
 import com.holzyn.actor.domain.knowledge.repository.ActorKnowledgeDocRepository;
-import com.holzyn.actor.shared.dto.KnowledgeHit;
-import com.holzyn.actor.shared.port.KnowledgeVectorPort;
-import com.holzyn.actor.shared.port.AiProviderPort;
+import com.holzyn.actor.shared.dto.memory.KnowledgeHit;
+import com.holzyn.actor.shared.port.memory.KnowledgeVectorPort;
+import com.holzyn.actor.shared.port.platform.AiProviderPort;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -456,7 +456,7 @@ public class KnowledgeRetrievalService {
 
     /**
      * 取首个命中位置附近的有界片段（round-46 决策：<b>不注入整篇世界观</b>）。
-     * <p>2026-10-10 演进：① 此前 120 字硬窗口常把片段切在句中（用户报「（灵石或」「庇」
+ * <p> 演进：① 此前 120 字硬窗口常把片段切在句中（用户报「（灵石或」「庇」
      * 残句），② 全量返回又把整个世界设定文档灌进 AI 请求（用户报【你知晓的相关世界知识】
      * 内容过多）。现折中：以命中位置为中心取 {@link #SNIPPET_WINDOW_CHARS} 字窗口，向两侧
      * <b>尽力对齐到完整句边界</b>（不切在句中），窗口外以省略号标注（读者明确知道是节选）。</p>

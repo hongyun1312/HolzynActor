@@ -24,11 +24,11 @@ import com.holzyn.actor.domain.world.entity.ActorOperatingMode;
 import com.holzyn.actor.domain.world.repository.ActorOperatingModeRepository;
 import com.holzyn.actor.domain.world.service.WorldClockService;
 import com.holzyn.actor.domain.world.vo.WorldClockVO;
-import com.holzyn.actor.shared.dto.ModeView;
+import com.holzyn.actor.shared.dto.world.ModeView;
 import com.holzyn.actor.shared.error.BizException;
-import com.holzyn.actor.shared.port.DecisionActivationPort;
+import com.holzyn.actor.shared.port.decision.DecisionActivationPort;
 import com.holzyn.actor.shared.port.IdentityPort;
-import com.holzyn.actor.shared.port.WorldEngineConfigPort;
+import com.holzyn.actor.shared.port.world.WorldEngineConfigPort;
 import com.holzyn.actor.shared.util.ModeCapabilities;
 import com.holzyn.actor.shared.util.ModeCapabilityState;
 import com.holzyn.actor.shared.util.OperatingMode;
@@ -160,7 +160,7 @@ public class OperatingModeService {
     @Transactional
     public ModeView switchMode(long projectId, OperatingMode target, String source, boolean confirmThaw) {
         if (target == null) {
-            throw new BizException(400, "请指定目标运行模式（world/chat/companion）");
+            throw new BizException(400, "请指定目标运行模式（world/chat）");
         }
         OperatingMode current = modeOfRow(repository.findByProjectId(projectId).orElse(null));
         if (current == target) {
@@ -223,7 +223,7 @@ public class OperatingModeService {
     }
 
     /**
-     * 三模式能力矩阵（前端唯一来源：菜单裁剪与路由守卫都读它，不各自硬编码）。
+     * 模式能力矩阵（前端唯一来源：菜单裁剪与路由守卫都读它，不各自硬编码）。
      *
      * @return 矩阵视图（非空；模式按枚举声明序，能力按词表行序）
      */

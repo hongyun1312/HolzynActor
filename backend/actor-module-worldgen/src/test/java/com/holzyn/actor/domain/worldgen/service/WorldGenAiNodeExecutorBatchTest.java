@@ -1,6 +1,6 @@
 package com.holzyn.actor.domain.worldgen.service;
 
-import com.holzyn.actor.shared.dto.AiChatResult;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
 import com.holzyn.actor.shared.port.AiGateway;
 import com.holzyn.actor.shared.port.IdentityPort;
 import com.holzyn.actor.shared.port.PromptCatalog;
@@ -35,7 +35,7 @@ import static org.mockito.Mockito.when;
 import com.holzyn.actor.domain.worldgen.service.WorldGenCharacterService;
 
 /**
- * WorldGenAiNodeExecutor batch 执行（M4 character 工作流，2026-09-29_05 适配轮）单元测试。
+ * WorldGenAiNodeExecutor batch 执行（character 工作流，_05 适配轮）单元测试。
  * <p>职责：验证——batch 节点逐角色调用 AI（每角色一次、prompt 注入角色信息）、
  * 每角色独立校验 + 检查点落盘、阵容截断（rosterLimit）、检查点跳过（重试不重复付 AI 费）、
  * 单角色失败 → 节点失败。</p>
@@ -133,11 +133,13 @@ class WorldGenAiNodeExecutorBatchTest {
     @Test
     @DisplayName("batch：逐角色调用 AI + 校验 + 检查点落盘 + 汇总输出")
     void batchGeneratesPerCharacter() throws Exception {
+        List<String> prompts = new java.util.ArrayList<>();
         when(aiChatGateway.chatCompletion(anyLong(), anyLong(), any(), any()))
                 .thenAnswer(inv -> {
                     AiChatRequestLike req = AiChatRequestLike.of(inv.getArgument(3));
                     // 依据 prompt 中的角色名返回对应深度 JSON
                     String prompt = req.userPrompt();
+                    prompts.add(prompt);
                     String name = prompt.contains("沈砚秋") ? "沈砚秋" : "孙二娘";
                     return new AiChatResult(String.format(DEPTH_OUTPUT, name), "qwen", 100, 50, 150, null, null, 9L);
                 });
@@ -147,6 +149,9 @@ class WorldGenAiNodeExecutorBatchTest {
         assertEquals(WorldGenStatus.SUCCEEDED, result.status());
         // 2 个角色各 1 次 AI 调用
         verify(aiChatGateway, times(2)).chatCompletion(anyLong(), anyLong(), any(), any());
+        // 每个角色的提示词都带人生基线段（家境 / 健康 / 创伤规则）
+        assertTrue(prompts.stream().allMatch(p -> p.contains("[Life condition]")),
+                "深度档案提示词应带人生基线段");
         // 汇总输出含 2 个角色
         var out = MAPPER.readTree(result.outputJson());
         assertEquals(2, out.path("characters").size());
@@ -221,7 +226,7 @@ class WorldGenAiNodeExecutorBatchTest {
     /** AI 请求轻量视图（读 user 消息文本，断言注入）。 */
     private record AiChatRequestLike(String userPrompt) {
         static AiChatRequestLike of(Object req) {
-            if (req instanceof com.holzyn.actor.shared.dto.AiChatRequest r && r.messages() != null) {
+            if (req instanceof com.holzyn.actor.shared.dto.ai.AiChatRequest r && r.messages() != null) {
                 for (var m : r.messages()) {
                     if ("user".equals(m.role())) {
                         return new AiChatRequestLike(m.content());

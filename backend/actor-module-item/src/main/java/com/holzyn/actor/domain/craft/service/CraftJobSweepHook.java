@@ -18,7 +18,7 @@
 
 package com.holzyn.actor.domain.craft.service;
 
-import com.holzyn.actor.shared.port.FactDecayHook;
+import com.holzyn.actor.shared.port.world.FactDecayHook;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
@@ -28,7 +28,7 @@ import com.holzyn.actor.domain.craft.service.CraftService;
  * 制作作业的到点结算钩子（I3）。
  *
  * <p><b>为什么挂 {@link FactDecayHook} 而不是新写一个 {@code @Scheduled}</b>：
- * 这个接口就是 M4 为物品域预留的「每游戏小时」扩展点（原注释：「物品域接入后只需注册
+ * 这个接口就是 为物品域预留的「每游戏小时」扩展点（原注释：「物品域接入后只需注册
  * 一个 Bean，不必再改世界引擎」）。用它意味着<b>一行世界引擎代码都不用改</b>，也不会
  * 出现「现实时间定时器」和「游戏时钟」两套节奏——制作耗时是<b>游戏时间</b>的，
  * 世界暂停时活就该停着。</p>

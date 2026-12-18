@@ -1,6 +1,6 @@
 package com.holzyn.actor.ai.spring;
 
-import com.holzyn.actor.shared.dto.AiUsage;
+import com.holzyn.actor.shared.dto.ai.AiUsage;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.client.ChatClientRequest;
 import org.springframework.ai.chat.client.ChatClientResponse;
@@ -30,9 +30,9 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
- * HolzynTraceAdvisor 单元测试（AI 接入层重构 M1，2026-09-02，方案 §9 M1）。
+ * HolzynTraceAdvisor 单元测试（AI 接入层重构，方案 §9）。
  * <p>职责：验证观测型 Advisor——①adviseCall 成功投递观察事件（文本/模型/用量）；
- * ②adviseCall 失败投递失败事件并原样上抛；③adviseStream 流式逐块投递（M2 占位验证）；
+ * ②adviseCall 失败投递失败事件并原样上抛；③adviseStream 流式逐块投递（占位验证）；
  * ④usageOf 用量解析：nativeUsage DeepSeek 缓存命中/未命中、OpenAI cached_tokens、标准字段回退、缺失 null。</p>
  */
 class HolzynTraceAdvisorTest {
@@ -82,7 +82,7 @@ class HolzynTraceAdvisorTest {
     }
 
     /**
-     * adviseStream（M2 占位）：流式链逐块投递观察事件。
+ * adviseStream（占位）：流式链逐块投递观察事件。
      */
     @Test
     void adviseStreamDeliversPerResponseObservation() {

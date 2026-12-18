@@ -37,23 +37,22 @@ Three frequently noted gaps in LLM social simulation shape this project's archit
 
 ## 核心模块 / Core modules
 
-后端是一个 Spring Boot 单体，按「共享契约 + 插件 + 容器 + 装配根」拆成 21 个 Maven 模块，插件之间没有编译期依赖。
-The backend is a Spring Boot monolith split into 21 Maven modules around a shared contract layer, a plugin container and a single assembly root; plugins have no compile-time dependencies on each other.
+后端是一个 Spring Boot 单体，按「共享契约 + 插件 + 容器 + 装配根」拆成 19 个 Maven 模块，插件之间没有编译期依赖。
+The backend is a Spring Boot monolith split into 19 Maven modules around a shared contract layer, a plugin container and a single assembly root; plugins have no compile-time dependencies on each other.
 
 - 契约层 `actor-shared`: 端口（port）、只读 DTO、领域事件与模拟内核，零框架依赖，是唯一的跨模块契约层。
 - 容器 `actor-runtime`: 插件登记、端口绑定自检、tick 调度与事件总线。
 - 装配根 `actor-app`: Spring 上下文唯一的组装点与打包点。
 - AI 网关 `actor-infra-ai`: 所有模型调用的唯一入口 `AiGateway`；请求、结果、用量与异常四类类型只在契约层定义。
 - 世界引擎插件: `world`（世界时钟与事件）、`map`（地图管线 S0–S5）、`item`（物品、交易、制作、装备）、`worldgen`（世界生成）、`unity`（Unity 接入通道）。
-- 角色引擎插件: `npc`（角色状态与感知）、`agent`（决策与调度）、`growth`（人生阶段、婚育、家族）、`memory`（四层记忆）、`dialogue`（对话与关系）、`companion`（陪伴模式）。
+- 角色引擎插件: `npc`（角色状态与感知）、`agent`（决策与调度）、`growth`（人生阶段、婚育、家族）、`memory`（四层记忆）、`dialogue`（对话与关系）。
 - 共享层插件: `project`（项目与世界档案）、`decision`（决策派发与重试）、`platform`（平台能力）、`ops`（可观测与巡检）。
-- 可替换记忆实现 `actor-module-life-memory`: 与记忆能力同一模块边界内的第二套实现。
 
 关键不变量 / Key invariants:
 - 跨模块调用只走 `shared.port`；每张业务表只有一个写入口。
 - 世界时间只从 `SimClock` 读，不从真实时间另算第二时间源。
 - AI 调用一律走 `shared.port.AiGateway`；记忆写入只认 `MemoryPort`。
-- 记忆实现可切换为 `legacy`（落库）/ `life`（生活记忆）/ `ephemeral`（进程内演练），切换时调用方零改动。
+- 记忆实现可切换为 `legacy`（落库）/ `ephemeral`（进程内演练），切换时调用方零改动。
 - 契约只住在 `actor-shared` 且带 `@FrozenApi`；port 只放接口、dto 只放 record、事件是 `sealed DomainEvent`。
 
 ## 技术栈与运行方式 / Stack and runtime
@@ -62,7 +61,7 @@ The backend is a Spring Boot monolith split into 21 Maven modules around a share
 - 前端: Vue 3，按 `features/<域>` 组织。
 - 桌面端: Electron 拉起后端 sidecar，负责窗口、托盘与自动更新。
 - 启动: `run.bat`（Windows）或 `bash run.sh`，默认 http://localhost:18080 。
-- 三种相处方式: 世界（在世界时钟下旁观并干预）、对谈（冻结时刻与角色单聊或群聊）、陪伴（真实时间下的陪伴角色）。
+- 两种相处方式: 世界（在世界时钟下旁观并干预）、对谈（冻结时刻与角色单聊或群聊）。
 
 ## 仓库与文档 / Repository and docs
 

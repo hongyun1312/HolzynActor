@@ -15,7 +15,7 @@
         <div class="card-title">连接与通道状态（GET /api/projects/{id}/unity/status）</div>
       </template>
       <div class="connect-row">
-        <el-input v-model="projectId" placeholder="项目 ID（测试项目=37 青禾村）" style="width: 220px" />
+        <el-input v-model="projectId" placeholder="项目 ID（如 1）" style="width: 220px" />
         <el-button size="small" type="success" :disabled="!!ws || !projectId" @click="connect">连接</el-button>
         <el-button size="small" type="danger" :disabled="!ws" @click="disconnect">断开</el-button>
         <el-button size="small" :disabled="!ws" @click="sendHello">hello</el-button>
@@ -212,7 +212,7 @@ function quickPerception() {
   const base = lastClockGameSecond.value ?? null
   const payload = {
     targetNpcRefs: ['npc:110', 'npc:111'],
-    text: '玩家走进青禾村，目光在你们身上停留，似乎在寻找什么',
+    text: '玩家走进村子，目光在你们身上停留，似乎在寻找什么',
     gameSecond: base,
     broadcast: false
   }

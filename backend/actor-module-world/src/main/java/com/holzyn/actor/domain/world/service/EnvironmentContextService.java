@@ -18,17 +18,18 @@
 
 package com.holzyn.actor.domain.world.service;
 
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiChatResult;
-import com.holzyn.actor.shared.dto.AiUsageRecord;
-import com.holzyn.actor.shared.dto.PromptVars;
-import com.holzyn.actor.shared.dto.WorldFrameSnapshot;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
+import com.holzyn.actor.shared.dto.ai.AiUsageRecord;
+import com.holzyn.actor.shared.dto.platform.PromptVars;
+import com.holzyn.actor.shared.dto.world.WorldFrameSnapshot;
 import com.holzyn.actor.shared.port.AiGateway;
 import com.holzyn.actor.shared.port.IdentityPort;
 import com.holzyn.actor.shared.port.PromptCatalog;
 import com.holzyn.actor.shared.port.TraceContextPort;
 import com.holzyn.actor.shared.port.UsageMeter;
-import com.holzyn.actor.shared.port.AiIntensityPort;
+import com.holzyn.actor.shared.port.ai.AiIntensityPort;
+import com.holzyn.actor.shared.util.PromptSections;
 import com.holzyn.actor.domain.world.config.EnvironmentProperties;
 import com.holzyn.actor.domain.world.entity.ActorWorldFrame;
 import com.holzyn.actor.domain.world.repository.ActorWorldFrameRepository;
@@ -52,7 +53,7 @@ import com.holzyn.actor.domain.world.service.WorldClockService;
  * 按「季节 + 游戏时刻 + 当日天气帧」<b>确定性计算</b>环境状态——昼夜模型（日出日落按季节
  * 查表 + 每日波动 ±15 分钟 + 骨架平移）、时刻阶段（夜/晨/昼/昏）、体感气温（季基准或帧温 +
  * 天气修正 + 时段修正）、环境状态文本（确定性模板组合）、感官标签；供三处注入
- * （感知段/对话【当前环境】段/决策情境）与读接口共用。</p>
+ * （感知段/对话【Environment】段/决策情境）与读接口共用。</p>
  * <p><b>AI 润色（environment_desc 模板，：默认开，预算内）</b>：⚠️ 遵循 S4 冒烟教训
  * （HTTP 事务内同步 AI 拖死）——润色<b>绝不在注入/读接口同步路径调用</b>，而是
  * 「帧生成/天气切换后异步预生成」：{@link #warmupAsync} 在后台虚拟线程按当日 4 个时段
@@ -101,8 +102,10 @@ public class EnvironmentContextService {
     @Autowired(required = false)
     private SeasonService seasonService;
 
-    /** 当前用户解析（本地单用户 id=1；null=回退 1L） */
-    @Autowired(required = false)
+    /**
+     * 当前用户解析（本地单用户 id=1）。
+     */
+    @Autowired
     private IdentityPort currentUserProvider;
 
     /** 世界时钟（当前引擎推进位置解析；null=未装配） */
@@ -114,7 +117,7 @@ public class EnvironmentContextService {
      * programmatic=零 AI 全模板 / light=每日预算减半 / full=标准 / max=无预算上限；
      * 字段注入避免改构造器破坏存量测试）
      */
-    @Autowired(required = false)
+    @Autowired
     private AiIntensityPort aiIntensityPort;
 
     /**
@@ -125,13 +128,11 @@ public class EnvironmentContextService {
     private StoryAtmosphereService storyAtmosphereService;
 
     /**
-     * 统一上下文注入器（V2.0 段位装配；字段注入保持构造器不变）。
-     * <p>批 6 收口（environment_desc 属「世界视角」）：环境润色请求前置 段1A【世界观】+
-     * 段2D【当前世界动态】（`worldContextPrefix`，世界历时刻/季节/天气），描写贴合世界设定与
-     * 当下世界；null=未装配 → 原样渲染（fail-open 零阻断）。</p>
+     * 统一上下文注入器（V2.0 段位装配；字段注入保持构造器不变）。批 6 收口（environment_desc 属「世界视角」）：环境润色请求前置 段1A【World setting】+ 段2D【World
+     * now】（`worldContextPrefix`，世界历时刻/季节/天气），描写贴合世界设定与 当下世界。
      */
-    @Autowired(required = false)
-    private com.holzyn.actor.shared.port.AgentContextPort agentContextPort;
+    @Autowired
+    private com.holzyn.actor.shared.port.agent.AgentContextPort agentContextPort;
 
     /** 润色异步执行器（虚拟线程：帧生成/天气切换后预生成，不占用任何同步路径） */
     private static final ExecutorService POLISH_EXECUTOR = Executors.newVirtualThreadPerTaskExecutor();
@@ -220,7 +221,7 @@ public class EnvironmentContextService {
 
     /**
      * 注入用环境段文本（感知/对话共用形态）：
-     * 「【当前环境】冬日的傍晚，天已经全黑了，北风裹着雪粒…（体感 −9℃，日落 17:30）」
+     * 「【Environment】冬日的傍晚，天已经全黑了，北风裹着雪粒…（体感 −9℃，日落 17:30）」
      *
      * @param projectId 项目 ID
      *
@@ -233,30 +234,31 @@ public class EnvironmentContextService {
     public String injectionSegment(Long projectId, Long gameSecond, int maxLen) {
         try {
             EnvironmentContextVO ctx = computeContext(projectId, gameSecond);
-            StringBuilder sb = new StringBuilder("【当前环境】");
+            StringBuilder sb = new StringBuilder(PromptSections.CURRENT_ENV);
             sb.append(ctx.getSeasonName()).append("日").append(ctx.getPhaseName());
-            // V1.1.4 时间性验证：环境段带星期，NPC 才能感知「工作日/周末」（7 日周通用语义，不绑定具体世界）
+            // The segment carries the weekday so a character can tell a workday from a weekend.
             Long gs = ctx.getGameSecond() != null ? ctx.getGameSecond() : gameSecond;
             if (gs != null) {
-                sb.append("（").append(WorldClockService.weekdayLabel(WorldClockService.weekdayIndex(gs))).append("）");
+                sb.append(" (").append(WorldClockService.weekdayLabel(WorldClockService.weekdayIndex(gs))).append(')');
             }
             if (ctx.getWeather() != null && !ctx.getWeather().isBlank()) {
-                sb.append("，").append(ctx.getWeather());
+                sb.append(", ").append(ctx.getWeather());
             }
             if (ctx.getDesc() != null && !ctx.getDesc().isBlank()) {
-                sb.append("，").append(ctx.getDesc());
+                sb.append(", ").append(ctx.getDesc());
             }
             if (ctx.getFeelsLikeC() != null) {
-                sb.append("，体感 ").append(Math.round(ctx.getFeelsLikeC())).append("℃");
+                sb.append(", feels like ").append(Math.round(ctx.getFeelsLikeC())).append("℃");
             }
             if (ctx.getSunset() != null) {
-                sb.append("（日落 ").append(ctx.getSunset()).append("）");
+                sb.append(" (sunset ").append(ctx.getSunset()).append(')');
             }
             String text = sb.toString();
-            // 时间律（V1.1.4）：把「星期 + 时段」翻译成可执行的行为倾向，避免 NPC 凌晨三点照常营生。
-            // 通用 7 日周语义，不绑定具体世界；仅作提示，最终行为仍由角色 AI 决定。
+            // Time rhythm turns "weekday plus daypart" into an actionable tendency so a character
+            // does not run a shop at three in the morning. Hint only: the decision stays with the model.
             if (gs != null) {
-                text = text + "\n【时间律】" + rhythmHint(gs) + "；行动应与这一时段、星期相符。";
+                text = text + "\n" + PromptSections.TIME_RHYTHM + rhythmHint(gs)
+                        + "; act in keeping with this time of day and weekday.";
             }
             if (maxLen > 0 && text.length() > maxLen) {
                 return text.substring(0, maxLen);
@@ -269,32 +271,29 @@ public class EnvironmentContextService {
     }
 
     /**
-     * 时间律提示：星期（工作日/周末）× 时段 → 一句话行为倾向。通用 7 日周语义，不绑定具体世界。
-     *
-     * @param gameSecond 游戏秒
-     *
-     * @return 形如「工作日·上午，营生/事务正忙」
+     * Time-rhythm hint: weekday or weekend crossed with the daypart, as one behavioural tendency.
+     * Uses the generic seven-day week and is not tied to any particular world.
      */
     static String rhythmHint(long gameSecond) {
         int idx = WorldClockService.weekdayIndex(gameSecond);
         int hour = (int) Math.floorMod(Math.floorDiv(gameSecond, 3600L), 24L);
         boolean weekend = WorldClockService.isWeekend(idx);
-        String day = weekend ? "周末" : "工作日";
+        String day = weekend ? "weekend" : "weekday";
         String seg;
         if (hour >= 23 || hour < 5) {
-            seg = "深夜，多数人已入睡";
+            seg = "late at night, most people are asleep";
         } else if (hour < 8) {
-            seg = "清晨，多数人刚起身";
+            seg = "early morning, most people have just got up";
         } else if (hour < 12) {
-            seg = weekend ? "上午，营生多已歇息" : "上午，营生/事务正忙";
+            seg = weekend ? "late morning, most businesses are resting" : "late morning, business is busy";
         } else if (hour < 18) {
-            seg = weekend ? "午后，多在外走动、访友或赶集" : "午后，继续营生/事务";
+            seg = weekend ? "afternoon, people are out visiting or at the market" : "afternoon, work carries on";
         } else if (hour < 22) {
-            seg = "傍晚，陆续收工归家";
+            seg = "dusk, people are finishing up and heading home";
         } else {
-            seg = "夜里，准备歇息";
+            seg = "night, people are getting ready for bed";
         }
-        return day + "·" + seg;
+        return day + " - " + seg;
     }
 
     // ==================== AI 润色（异步预生成，S4 教训：同步路径零 AI） ====================
@@ -313,7 +312,7 @@ public class EnvironmentContextService {
             return;
         }
         // 微层接线：programmatic 档零 AI——润色整体跳过（保持确定性模板，source=template）
-        if (aiIntensityPort != null && !aiIntensityPort.allowsAi(projectId)) {
+        if (!aiIntensityPort.allowsAi(projectId)) {
             log.debug("[环境] AI 强度档位 programmatic，跳过润色预生成（零 AI）: project={}", projectId);
             return;
         }
@@ -332,7 +331,7 @@ public class EnvironmentContextService {
             return;
         }
         // 微层接线：同步入口同样受档位门控（防御直接调用路径）
-        if (aiIntensityPort != null && !aiIntensityPort.allowsAi(projectId)) {
+        if (!aiIntensityPort.allowsAi(projectId)) {
             return;
         }
         Long second = resolveGameSecond(projectId, gameSecond);
@@ -373,8 +372,7 @@ public class EnvironmentContextService {
      */
     private synchronized boolean tryConsumeBudget(Long projectId, Long gameDay) {
         int baseCap = Math.max(1, props.getPolishDailyCap());
-        int cap = aiIntensityPort == null ? baseCap
-                : Math.max(0, aiIntensityPort.effectiveCap(projectId, baseCap));
+        int cap = Math.max(0, aiIntensityPort.effectiveCap(projectId, baseCap));
         long[] entry = polishDailyCount.computeIfAbsent(projectId, k -> new long[]{gameDay, 0});
         if (entry[0] != gameDay) {
             entry[0] = gameDay;
@@ -391,7 +389,7 @@ public class EnvironmentContextService {
     private String callPolishAi(Long projectId, String season, SeasonService.SeasonSkeleton skeleton,
                                 String phase, String condition, Double temp, int sunrise, int sunset) {
         try {
-            Long userId = currentUserProvider == null ? 1L : currentUserProvider.currentUserId();
+            Long userId = currentUserProvider.currentUserId();
             // 一次润色可能重试 2 次，须落在同一条 trace 上（traceScope 装的就是「整段动作」）；
             // 返回值经局部容器带出——契约不返回泛型（见 TraceContextPort#traceScope）。
             String[] polished = new String[1];
@@ -415,14 +413,13 @@ public class EnvironmentContextService {
                     try {
                         String prompt = promptTemplateService.render(userId, projectId,
                                 PromptCatalog.CODE_ENVIRONMENT_DESC, PromptVars.fromMap(placeholders));
-                        // 批6 收口（环境描述润色属「世界视角」）：前置 段1A【世界观】+ 段2D 当前世界动态（零阻断）
-                        String prefix = agentContextPort == null ? ""
-                                : agentContextPort.worldContextPrefix(projectId, null);
+                        // 批6 收口（环境描述润色属「世界视角」）：前置 段1A【World setting】+ 段2D 当前世界动态（零阻断）
+                        String prefix = agentContextPort.worldContextPrefix(projectId, null);
                         String finalPrompt = prefix.isBlank() ? prompt : prefix + "\n\n" + prompt;
                         String sys = promptTemplateService.systemMessage(userId, projectId,
                                 PromptCatalog.CODE_ENVIRONMENT_DESC, null);
                         if (sys == null || sys.isBlank()) {
-                            sys = "你是一位环境描述者，只输出描写文本。";
+                            sys = "You describe the surroundings. Output the description text only.";
                         }
                         AiChatRequest req = new AiChatRequest(null, List.of(
                                 new AiChatRequest.ChatMessage("system", sys),

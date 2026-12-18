@@ -22,13 +22,13 @@ import com.holzyn.actor.shared.error.BizException;
 import com.holzyn.actor.shared.port.IdentityPort;
 import com.holzyn.actor.domain.knowledge.dto.KnowledgeDocDTO;
 import com.holzyn.actor.domain.knowledge.entity.ActorKnowledgeDoc;
-import com.holzyn.actor.shared.port.ProjectPort;import com.holzyn.actor.domain.knowledge.vo.KnowledgeDocVO;
+import com.holzyn.actor.shared.port.project.ProjectPort;import com.holzyn.actor.domain.knowledge.vo.KnowledgeDocVO;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
 import com.holzyn.actor.domain.knowledge.repository.ActorKnowledgeDocRepository;
-import com.holzyn.actor.shared.dto.KnowledgeHit;
-import com.holzyn.actor.shared.dto.AiProviderConfig;
-import com.holzyn.actor.shared.port.KnowledgeVectorPort;
-import com.holzyn.actor.shared.port.AiProviderPort;
+import com.holzyn.actor.shared.dto.memory.KnowledgeHit;
+import com.holzyn.actor.shared.dto.ai.AiProviderConfig;
+import com.holzyn.actor.shared.port.memory.KnowledgeVectorPort;
+import com.holzyn.actor.shared.port.platform.AiProviderPort;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -58,7 +58,7 @@ import com.holzyn.actor.domain.knowledge.service.WorldKnowledgeSyncService;
 public class KnowledgeService {
 
     private final ActorKnowledgeDocRepository docRepository;
-    private final com.holzyn.actor.shared.port.ProjectPort projectPort;
+    private final com.holzyn.actor.shared.port.project.ProjectPort projectPort;
     private final CharacterQueryPort characterQueryPort;
     private final IdentityPort currentUserProvider;
     private final KnowledgeRetrievalService retrievalService;

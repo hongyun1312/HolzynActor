@@ -13,72 +13,102 @@
 -->
 <template>
   <div :class="['dlg-msg', msg.role]" :data-key="msg._key">
-    <!-- 角色头像（说话人身份一眼可辨；玩家消息不加头像，靠右对齐 + 主色气泡区分） -->
+    <!-- Speaker avatar: the player's side is told apart by right alignment and the accent bubble. -->
     <el-avatar v-if="isNpc" class="dlg-avatar" :size="28" :style="avatarStyle">{{ initial }}</el-avatar>
 
     <div class="dlg-col">
-      <!-- 说话人 + 标记（移到气泡外：与主流 IM 一致，气泡内只留正文） -->
+      <!-- Speaker and tags sit outside the bubble, as in mainstream IM: the bubble holds only the text. -->
       <div v-if="isNpc" class="dlg-msg-head">
-        <span class="dlg-name">{{ msg.characterName || '角色' }}</span>
-        <el-tag v-if="msg.kind === 'greeting'" size="small" type="success" effect="plain">开场白</el-tag>
-        <el-tag v-if="swipes.length" size="small" type="info" effect="plain">备选 {{ swipes.length + 1 }}</el-tag>
+        <span class="dlg-name">{{ msg.characterName || t('dialogue.common.character') }}</span>
+        <el-tag v-if="msg.kind === 'greeting'" size="small" type="success" effect="plain">{{
+          t('dialogue.common.greeting')
+        }}</el-tag>
+        <el-tag v-if="swipes.length" size="small" type="info" effect="plain">{{
+          t('dialogue.message.alternate', { number: swipes.length + 1 })
+        }}</el-tag>
       </div>
 
       <div class="dlg-bubble" :class="[msg.role, { 'is-streaming': msg.streaming }]">
-        <!-- 内容：编辑态 textarea / 用户纯文本 / 角色 Markdown -->
+        <!-- Content: inline editor for the player, plain text for the player, segmented reply for a character. -->
         <div v-if="editing" class="dlg-edit">
           <el-input v-model="draft" type="textarea" :rows="3" resize="none" maxlength="2000" />
           <div class="dlg-edit-ops">
-            <el-button size="small" text @click="editing = false">取消</el-button>
-            <el-button size="small" type="primary" :disabled="!draft.trim()" @click="saveEdit">保存</el-button>
+            <el-button size="small" text @click="editing = false">{{ t('common.action.cancel') }}</el-button>
+            <el-button size="small" type="primary" :disabled="!draft.trim()" @click="saveEdit">{{
+              t('common.action.save')
+            }}</el-button>
           </div>
         </div>
         <template v-else-if="isNpc">
-          <!-- 动作旁白单独一行弱化（V1.3 视觉：整段动作混在台词里读起来像小说） -->
-          <div v-if="actionPart" class="dlg-action">{{ actionPart }}</div>
-          <div class="markdown-body" v-html="renderMarkdown(bodyPart)"></div>
+          <!-- Action, speech and inner thought are separate blocks (shared with the chat page). -->
+          <DialogueReplyBody :content="msg.content" :streaming="msg.streaming" />
         </template>
         <span v-else class="dlg-user-text">{{ msg.content }}</span>
 
-        <!-- 打字机光标 -->
+        <!-- Typewriter cursor -->
         <span v-if="msg.streaming" class="dlg-cursor">▍</span>
       </div>
 
       <!--
-        操作条（P1-2）：原来是 hover 才 display:none → 触屏与不熟用户完全发现不了。
-        现改为常显 + 低对比（opacity .5，悬停该条消息升到 1），既不抢视线又可发现/可点按。
+        Action row: always visible at low contrast (opacity .5, raised to 1 on hover).
+        Hover-only buttons are undiscoverable on touch and for new users.
       -->
       <div v-if="!msg.streaming" class="dlg-ops">
         <template v-if="msg.role === 'assistant'">
-          <el-tooltip content="换一条（轮换备选回复）" :show-after="500">
-            <button type="button" class="dlg-op" :disabled="swipes.length === 0" @click="$emit('swipe', msg)" title="换一条">
+          <el-tooltip :content="t('dialogue.message.swipeTooltip')" :show-after="500">
+            <button
+              type="button"
+              class="dlg-op"
+              :disabled="swipes.length === 0"
+              @click="$emit('swipe', msg)"
+              :title="t('dialogue.message.swipe')"
+            >
               <el-icon :size="13"><HIcon name="ic_public_refresh" /></el-icon>
             </button>
           </el-tooltip>
-          <el-tooltip content="重写这条回复（其后消息作废并重新生成）" :show-after="500">
-            <button type="button" class="dlg-op text" @click="$emit('rewrite', msg)" title="重写">重写</button>
+          <el-tooltip :content="t('dialogue.message.rewriteTooltip')" :show-after="500">
+            <button
+              type="button"
+              class="dlg-op text"
+              @click="$emit('rewrite', msg)"
+              :title="t('dialogue.message.rewrite')"
+            >
+              {{ t('dialogue.message.rewrite') }}
+            </button>
           </el-tooltip>
         </template>
         <template v-else-if="msg.role === 'group'">
-          <!-- 群聊重写是已知边界（多角色串行回复，重写会打断整轮）：不给"点不动"的按钮，只做说明 -->
-          <el-tooltip content="群聊暂不支持重写：一轮回复包含多位角色，重写需整轮重来（单聊可用）" :show-after="300">
-            <button type="button" class="dlg-op text is-off" disabled title="群聊暂不支持重写">重写</button>
+          <!-- Group rewrite is a known limit: one round holds several replies, so say why instead of failing silently. -->
+          <el-tooltip :content="t('dialogue.message.groupRewriteTooltip')" :show-after="300">
+            <button
+              type="button"
+              class="dlg-op text is-off"
+              disabled
+              :title="t('dialogue.message.groupRewrite')"
+            >
+              {{ t('dialogue.message.rewrite') }}
+            </button>
           </el-tooltip>
         </template>
         <template v-else>
-          <el-tooltip content="编辑这条发言（其后消息作废）" :show-after="500">
-            <button type="button" class="dlg-op" @click="startEdit" title="编辑">
+          <el-tooltip :content="t('dialogue.message.editTooltip')" :show-after="500">
+            <button type="button" class="dlg-op" @click="startEdit" :title="t('dialogue.message.edit')">
               <el-icon :size="13"><HIcon name="Edit" /></el-icon>
             </button>
           </el-tooltip>
         </template>
-        <el-tooltip content="复制内容" :show-after="500">
-          <button type="button" class="dlg-op" @click="copy" title="复制">
+        <el-tooltip :content="t('dialogue.message.copyTooltip')" :show-after="500">
+          <button type="button" class="dlg-op" @click="copy" :title="t('dialogue.message.copy')">
             <el-icon :size="13"><HIcon name="CopyDocument" /></el-icon>
           </button>
         </el-tooltip>
-        <el-tooltip content="删除这条发言（连同其后所有消息）" :show-after="500">
-          <button type="button" class="dlg-op danger" @click="$emit('delete', msg)" title="删除">
+        <el-tooltip :content="t('dialogue.message.deleteTooltip')" :show-after="500">
+          <button
+            type="button"
+            class="dlg-op danger"
+            @click="$emit('delete', msg)"
+            :title="t('dialogue.message.delete')"
+          >
             <el-icon :size="13"><HIcon name="Delete" /></el-icon>
           </button>
         </el-tooltip>
@@ -89,41 +119,42 @@
 
 <script setup>
 /**
- * 对谈消息气泡（单条）。
- * <p>职责：角色/玩家气泡渲染（角色 Markdown + 玩家纯文本）、打字机光标、
- * 开场白/备选标记、操作条（换一条/重写/复制/编辑/删除）；编辑为组件内联态，
- * 提交经 emit 由视图调后端接口。</p>
+ * One dialogue bubble.
  *
- * <p><b>P1-2 可发现性</b>：操作条原来只在 hover 时 `display:none → inline-flex`，
- * 触屏与不熟用户无从发现。现改为常显 + 低对比（默认 opacity .5，悬停该条消息升到 1）：
- * 静止时不抢视线，但图标始终在那儿可点。群聊的「重写」是已知边界（多角色串行回复），
- * 给禁用按钮 + 明确原因提示，而不是"按了没反应"。</p>
+ * Renders a character reply as separate action, speech and inner-thought blocks, or the player's
+ * plain text; owns the typewriter cursor, greeting/alternate tags and the action row (swap,
+ * rewrite, copy, edit, delete). Editing is local state and the view performs the backend call.
+ *
+ * The action row stays visible at low contrast instead of appearing on hover, because a hover-only
+ * control is undiscoverable on touch. Group rewrite is a known limit and says so.
  */
 import { computed, ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import { renderMarkdown } from '@/shared/markdown'
+import { useI18n } from 'vue-i18n'
+import DialogueReplyBody from '@/shared/components/DialogueReplyBody.vue'
 
 const props = defineProps({
-  /** 本地消息对象（含 _key/swipes/kind 归一化字段） */
+  /** Normalised local message (carries _key, swipes and kind). */
   msg: { type: Object, required: true }
 })
 const emit = defineEmits(['swipe', 'rewrite', 'delete', 'edit'])
+const { t } = useI18n()
 
 const editing = ref(false)
 const draft = ref('')
 
-/** 是否角色方消息（单聊 assistant / 群聊 group 均显示头像与说话人） */
+/** True for a character message: single chat uses assistant, group chat uses group. */
 const isNpc = computed(() => props.msg.role === 'assistant' || props.msg.role === 'group')
 
-/** 头像文字（角色名首字） */
-const initial = computed(() => (props.msg.characterName || '角色').charAt(0))
+/** Avatar letter: first character of the character name. */
+const initial = computed(() => (props.msg.characterName || t('dialogue.common.character')).charAt(0))
 
-/** 备选回复队列（metaJson.swipes，视图已归一化到 msg.swipes） */
-const swipes = computed(() => (props.msg && Array.isArray(props.msg.swipes)) ? props.msg.swipes : [])
+/** Alternate replies, already flattened from metaJson into msg.swipes by the view. */
+const swipes = computed(() => (props.msg && Array.isArray(props.msg.swipes) ? props.msg.swipes : []))
 
 /**
- * 角色头像配色（V1.3 视觉）：按角色名散列出色相，同一角色恒定同色、不同角色一眼可分。
- * 群聊里四个头像全是同一个主色时，很难快速分辨谁在说话。
+ * Avatar colour: hash the character key into a hue so one character keeps one colour and
+ * different speakers stay distinguishable in a group chat.
  */
 const avatarStyle = computed(() => {
   const key = props.msg.characterRef || props.msg.characterName || 'npc'
@@ -135,63 +166,65 @@ const avatarStyle = computed(() => {
   }
 })
 
-/** 段首动作旁白（「（放下茶碗）…」）：单独一行弱化显示，不混进台词 */
-const actionPart = computed(() => {
-  const text = (props.msg.content || '').trim()
-  const m = /^[（(]([^）)]{1,40})[）)]/.exec(text)
-  return m ? `（${m[1]}）` : ''
-})
-
-/** 台词正文（去掉段首动作旁白） */
-const bodyPart = computed(() => {
-  const text = (props.msg.content || '').trim()
-  if (!actionPart.value) return text
-  return text.slice(actionPart.value.length).trim()
-})
-
-/** 开始编辑（仅玩家消息） */
+/** Starts inline editing; only the player's own message has the entry. */
 function startEdit() {
   draft.value = props.msg.content || ''
   editing.value = true
 }
 
-/** 保存编辑 → 交视图调后端 */
+/** Emits the edit; the view persists it. */
 function saveEdit() {
   if (!draft.value.trim()) return
   editing.value = false
   emit('edit', props.msg, draft.value.trim())
 }
 
-/** 复制内容 */
+/** Copies the stored text. */
 async function copy() {
   try {
     await navigator.clipboard.writeText(props.msg.content || '')
-    ElMessage.success('已复制')
+    ElMessage.success(t('dialogue.message.copied'))
   } catch (_) {
-    ElMessage.error('复制失败')
+    ElMessage.error(t('dialogue.message.copyFailed'))
   }
 }
 </script>
 
 <style scoped>
-.dlg-msg { display: flex; gap: 8px; align-items: flex-start; }
-.dlg-msg.user { flex-direction: row-reverse; }
-
-.dlg-avatar {
-  flex-shrink: 0; margin-top: 1px;
-  background: var(--accent-soft); color: var(--accent-text);
-  font-size: 0.74rem; font-weight: 600;
+.dlg-msg {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+}
+.dlg-msg.user {
+  flex-direction: row-reverse;
 }
 
-/* 气泡列：宽度上限放在列上（气泡自身不再各自算 max-width） */
-.dlg-col { display: flex; flex-direction: column; min-width: 0; max-width: 84%; }
-.dlg-msg.user .dlg-col { align-items: flex-end; }
+.dlg-avatar {
+  flex-shrink: 0;
+  margin-top: 1px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-size: var(--fs-body-sm);
+  font-weight: 600;
+}
+
+/* The width cap sits on the column so bubbles do not each compute their own. */
+.dlg-col {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  max-width: 84%;
+}
+.dlg-msg.user .dlg-col {
+  align-items: flex-end;
+}
 
 .dlg-bubble {
   max-width: 100%;
   padding: 9px 13px;
-  border-radius: 12px;
-  font-size: 0.86rem;
+  border-radius: var(--radius-md);
+  font-size: var(--fs-body);
   line-height: 1.65;
   word-break: break-word;
   white-space: pre-wrap;
@@ -201,56 +234,106 @@ async function copy() {
   border: 1px solid color-mix(in srgb, var(--state-primary) 30%, transparent);
   border-bottom-right-radius: 4px;
 }
-.dlg-bubble.assistant, .dlg-bubble.group {
+.dlg-bubble.assistant,
+.dlg-bubble.group {
   background: var(--bg-layer-2);
   border: 1px solid var(--border-l1);
   border-bottom-left-radius: 4px;
 }
-.dlg-bubble.group { border-left: 2px solid color-mix(in srgb, var(--state-primary) 45%, transparent); }
-.dlg-bubble.is-streaming { box-shadow: 0 0 0 1px color-mix(in srgb, var(--state-primary) 30%, transparent); }
-
-/* 动作旁白：弱化、斜体、与台词留一点距离（V1.3 视觉） */
-.dlg-action {
-  font-size: 0.76rem;
-  color: var(--text-secondary);
-  opacity: .85;
-  font-style: italic;
-  margin-bottom: 4px;
-  line-height: 1.5;
+.dlg-bubble.group {
+  border-left: 2px solid color-mix(in srgb, var(--state-primary) 45%, transparent);
+}
+.dlg-bubble.is-streaming {
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--state-primary) 30%, transparent);
 }
 
-.dlg-msg-head { display: flex; align-items: center; gap: 6px; margin: 0 0 4px 2px; }
-.dlg-name { font-weight: 600; color: var(--accent-text, var(--text-primary)); font-size: 0.78rem; }
+.dlg-msg-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 4px 2px;
+}
+.dlg-name {
+  font-weight: 600;
+  color: var(--accent-text, var(--text-primary));
+  font-size: var(--fs-body-sm);
+}
 
-.dlg-user-text { white-space: pre-wrap; }
-.dlg-cursor { color: var(--accent); animation: dlg-blink 1s steps(2) infinite; }
-@keyframes dlg-blink { 50% { opacity: 0; } }
+.dlg-user-text {
+  white-space: pre-wrap;
+}
+.dlg-cursor {
+  color: var(--accent);
+  animation: dlg-blink var(--anim-quick) steps(2) infinite;
+}
+@keyframes dlg-blink {
+  50% {
+    opacity: 0;
+  }
+}
 
-/* 编辑态 */
-.dlg-edit { width: 320px; max-width: 100%; }
-.dlg-edit-ops { display: flex; justify-content: flex-end; gap: 4px; margin-top: 6px; }
+/* Inline editor */
+.dlg-edit {
+  width: 320px;
+  max-width: 100%;
+}
+.dlg-edit-ops {
+  display: flex;
+  justify-content: flex-end;
+  gap: 4px;
+  margin-top: 6px;
+}
 
-/* 操作条（P1-2：常显低对比 → 悬停该条消息升为可用态） */
+/* Action row: low contrast at rest, full contrast on hover or focus. */
 .dlg-ops {
   display: inline-flex;
   align-items: center;
   gap: 1px;
   margin: 2px 0 0 2px;
   padding: 1px 2px;
-  border-radius: 7px;
-  opacity: .5;
-  transition: opacity .16s var(--dsw-ease), background-color .16s var(--dsw-ease);
+  border-radius: var(--radius-sm);
+  opacity: 0.5;
+  transition:
+    opacity var(--duration-control) var(--ease-standard),
+    background-color var(--duration-control) var(--ease-standard);
 }
-.dlg-msg:hover .dlg-ops, .dlg-ops:focus-within { opacity: 1; background: var(--bg-layer-2); border: 1px solid var(--border-l1); padding: 0 1px; }
+.dlg-msg:hover .dlg-ops,
+.dlg-ops:focus-within {
+  opacity: 1;
+  background: var(--bg-layer-2);
+  border: 1px solid var(--border-l1);
+  padding: 0 1px;
+}
 .dlg-op {
-  border: none; background: transparent; cursor: pointer;
-  color: var(--text-secondary); border-radius: 6px;
-  display: inline-flex; align-items: center; justify-content: center;
-  width: 24px; height: 22px; padding: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  color: var(--text-secondary);
+  border-radius: var(--radius-xs);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 22px;
+  padding: 0;
 }
-.dlg-op.text { width: auto; padding: 0 6px; font-size: 0.72rem; }
-.dlg-op:hover { color: var(--text-primary); background: var(--bg-layer-1); }
-.dlg-op.danger:hover { color: var(--state-error); }
-.dlg-op:disabled { color: var(--text-placeholder); cursor: not-allowed; }
-.dlg-op.is-off { text-decoration: line-through; }
+.dlg-op.text {
+  width: auto;
+  padding: 0 6px;
+  font-size: var(--fs-meta);
+}
+.dlg-op:hover {
+  color: var(--text-primary);
+  background: var(--bg-layer-1);
+}
+.dlg-op.danger:hover {
+  color: var(--state-error);
+}
+.dlg-op:disabled {
+  color: var(--text-placeholder);
+  cursor: not-allowed;
+}
+.dlg-op.is-off {
+  text-decoration: line-through;
+}
 </style>

@@ -30,43 +30,53 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.Map;
 
 /**
- * 群聊配置控制器（用户级）。
- * <p>职责：提供群聊每轮回复上限的读取（GET）与修改（PUT，持久化），
- * 供前端「每轮回复上限」控件使用。归属一律以当前会话用户为准。</p>
+ * User-level conversation settings endpoint (reply cap + reply-suggestion switch).
+ *
+ * <p>Both fields live in the dialogue module's settings table, so the controller goes through
+ * P125 instead of holding the repository; one PUT serves both controls and keeps the omitted field
+ * at its stored value, so the two settings pages cannot overwrite each other.
  */
 @RestController
 @RequestMapping("/api")
 @RequiredArgsConstructor
 public class GroupChatConfigController {
 
-    /** 群聊配置（P125 契约；配置表归对话域，本节流器不再直连对话服务） */
-    private final com.holzyn.actor.shared.port.ConversationPort conversationPort;
+    /** Conversation settings (P125; the settings table belongs to the dialogue module). */
+    private final com.holzyn.actor.shared.port.dialogue.ConversationPort conversationPort;
 
-    /** 当前用户（P16 身份契约，替代直连 CurrentUserProvider） */
+    /** Current user (P16, instead of reaching for CurrentUserProvider directly). */
     private final IdentityPort currentUserProvider;
 
     /**
-     * 读取当前用户群聊每轮回复上限。
+     * Read the current user's reply cap and reply-suggestion switch.
      */
     @GetMapping("/group-chat/config")
     public R<Map<String, Object>> get() {
-        return R.ok(Map.of("maxReplies",
-                conversationPort.maxRepliesOf(currentUserProvider.currentUserId())));
+        Long userId = currentUserProvider.currentUserId();
+        return R.ok(Map.of(
+                "maxReplies", conversationPort.maxRepliesOf(userId),
+                "suggestionsEnabled", conversationPort.suggestionsEnabledOf(userId)));
     }
 
     /**
-     * 当前用户群聊每轮回复上限（1~20，持久化）。
+     * Save the current user's conversation settings; omitted fields keep their stored value.
      *
-     * @param body 入参：{maxReplies}
+     * @param body request body: {maxReplies?, suggestionsEnabled?}
      *
-     * @return 保存后的 {maxReplies}
+     * @return the stored {maxReplies, suggestionsEnabled}
      */
     @PutMapping("/group-chat/config")
     public R<Map<String, Object>> put(@RequestBody Map<String, Object> body) {
-        Integer maxReplies = body.get("maxReplies") instanceof Number n ? n.intValue() : null;
-        return R.ok(Map.of("maxReplies",
-                conversationPort.saveMaxReplies(currentUserProvider.currentUserId(),
-                        maxReplies == null ? conversationPort.maxRepliesOf(currentUserProvider.currentUserId())
-                                : maxReplies)));
+        Long userId = currentUserProvider.currentUserId();
+        Map<String, Object> safeBody = body == null ? Map.of() : body;
+        Integer maxReplies = safeBody.get("maxReplies") instanceof Number n ? n.intValue() : null;
+        Boolean suggestionsEnabled = safeBody.get("suggestionsEnabled") instanceof Boolean b ? b : null;
+        int savedReplies = maxReplies == null
+                ? conversationPort.maxRepliesOf(userId)
+                : conversationPort.saveMaxReplies(userId, maxReplies);
+        boolean savedEnabled = suggestionsEnabled == null
+                ? conversationPort.suggestionsEnabledOf(userId)
+                : conversationPort.saveSuggestionsEnabled(userId, suggestionsEnabled);
+        return R.ok(Map.of("maxReplies", savedReplies, "suggestionsEnabled", savedEnabled));
     }
 }

@@ -18,8 +18,8 @@
 
 package com.holzyn.actor;
 
-import com.holzyn.actor.shared.port.ActionExecutionPort;
-import com.holzyn.actor.shared.port.ActionPlanCommandPort;
+import com.holzyn.actor.shared.port.agent.ActionExecutionPort;
+import com.holzyn.actor.shared.port.character.ActionPlanCommandPort;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -38,41 +38,43 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 行为裁决的边界守卫（P4）：结论只能有一个写者、失败路径只能有一个出口、角色侧不能再写世界结论。
+ * Boundary guard of action adjudication: the verdict has a single writer, the failure path has a single exit,
+ * and the character side can no longer write a world verdict.
  *
- * <p><b>为什么需要它</b>：P4 修的 B-08 不是「一行写错了」，而是<b>两种装配下各有一条写路径</b>
- * （装效果服务时世界写、没装时角色写）。这种问题用行为测试守不住——两条路径各自的用例都绿，
- * 坏的是它们同时存在。所以这里改用三条结构性断言：</p>
- * <ol>
- *   <li><b>写点唯一</b>：{@code .recordVerdict(} 在整个 backend 的主源码里只出现在
- *       {@code ActionResolutionService}；{@code new ActionResolved(} 也只在它里面；</li>
- *   <li><b>形状收窄</b>：{@code ActionExecutionPort} 不再有 {@code executeWithVerdictById} /
- *       {@code markEffectFailed}，{@code ActionPlanCommandPort} 不再有 {@code recordEffects}，
- *       {@code ActionVerdictView} 已删除——「裁决结论以 JSON 跨边界」这条路在设计上被拆掉；</li>
- *   <li><b>方向正确</b>：失败事件（{@code source=adjudication}）只由世界侧发布；CE 主源码零
- *       {@code domain.world.adjudicate/effect} import；两个新端口各只有一个实现，且住在 owner 引擎。</li>
- * </ol>
+ * It is needed because the defect it pins was not a single wrong line but two write paths that existed under
+ * two different wirings, the world writing when the effect service was present and the character writing when
+ * it was not. Behavioural tests cannot catch that: the cases of each path pass on their own, and the defect
+ * is that both exist at once. Three structural assertions are used instead.
  *
- * <p>与 {@code WorldViewEntryTest} / {@code TraceContextGuardTest} 同口径：扫源码、只看
- * {@code src/main}、并对「扫描器退化」自检。</p>
+ * First, a single write site: in the main sources of the whole backend, .recordVerdict( appears only in
+ * ActionResolutionService, and new ActionResolved( appears only there as well.
+ * Second, a narrower shape: ActionExecutionPort no longer has executeWithVerdictById or markEffectFailed,
+ * ActionPlanCommandPort no longer has recordEffects, and ActionVerdictView is deleted, so the path that
+ * carried an adjudication verdict across the boundary as JSON is removed by design.
+ * Third, the correct direction: failure events with source=adjudication are published only by the world side,
+ * the main sources of the character engine import nothing from the world adjudication or effect packages, and
+ * each of the two new ports has exactly one implementation, which lives in the owning engine.
+ *
+ * The approach matches WorldViewEntryTest and TraceContextGuardTest: scan the sources, look only at src/main,
+ * and self-check for a degenerate scanner.
  */
 class ActionBoundaryTest {
 
-    /** 结论三列的唯一写点（调用形态：{@code xxx.recordVerdict(}）。 */
+    /** The only write site of the three verdict columns, called as xxx.recordVerdict(. */
     private static final String VERDICT_WRITE = ".recordVerdict(";
 
-    /** 结论对象的构造点。 */
+    /** Construction site of the verdict object. */
     private static final String RESOLVED_CONSTRUCTION = "new ActionResolved(";
 
-    /** 「未成」事件的发布形状（世界侧失败出口）。 */
+    /** Publication shape of the unfinished event, which is the failure exit of the world side. */
     private static final String FAILURE_EVENT = "new WorldEventCommand(\"action\", \"adjudication\"";
 
-    /** 角色引擎的五个业务构件（CE）。 */
+    /** The five business artifacts of the character engine. */
     private static final List<String> CHARACTER_MODULES = List.of(
             "actor-module-agent", "actor-module-npc", "actor-module-growth",
             "actor-module-memory", "actor-module-dialogue");
 
-    /** 世界侧裁决/效果包——CE 主源码不得 import（裁决是世界的判定）。 */
+    /** World-side adjudication and effect packages, which character engine main sources must not import, since adjudication belongs to the world. */
     private static final List<String> WORLD_DECISION_PACKAGES = List.of(
             "import com.holzyn.actor.domain.world.adjudicate.",
             "import com.holzyn.actor.domain.world.effect.");
@@ -182,7 +184,7 @@ class ActionBoundaryTest {
         assertTrue(filesMentioning(character, FAILURE_EVENT).isEmpty(), "CE 侧不得出现「未成」事件发布点");
     }
 
-    // ==================== 辅助 ====================
+    // ==================== helpers ====================
 
     private static List<String> methodNames(Class<?> type) {
         return Arrays.stream(type.getMethods()).map(Method::getName).toList();

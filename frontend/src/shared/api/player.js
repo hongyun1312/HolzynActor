@@ -18,7 +18,7 @@
 
 // 玩家化身 API（/api/v1/worlds/{id}/player/**）。
 //
-// 与陪伴域一样走生成客户端：进入 / 离场 / 快照 / 移动 / 说话 / 心跳 / 背包七类动作的
+// 走生成客户端：进入 / 离场 / 快照 / 移动 / 说话 / 心跳 / 背包七类动作的
 // 方法名与必填参数都由契约决定，前端不拼 URL。
 import { configuration, unwrap } from './client'
 import { PlayerAvatarApi } from './generated/api/player-avatar-api'
@@ -57,8 +57,7 @@ export const leaveWorld = (projectId) => unwrap(avatarApi.playeravatarLeave(proj
  * @param {string} locationKey 地点名或地点 ID 的数字串
  * @returns {Promise<object>} 移动后的化身
  */
-export const movePlayer = (projectId, locationKey) =>
-  unwrap(avatarApi.playeravatarMove(projectId, { locationKey }))
+export const movePlayer = (projectId, locationKey) => unwrap(avatarApi.playeravatarMove(projectId, { locationKey }))
 
 /**
  * 在世界里说一句话。
@@ -86,8 +85,7 @@ export const heartbeatPlayer = (projectId) => unwrap(avatarApi.playeravatarHeart
  * @param {{defKey: string, delta: number, note?: string}} body 物品与变化量
  * @returns {Promise<object>} 变化后的化身
  */
-export const changePlayerItems = (projectId, body) =>
-  unwrap(avatarApi.playeravatarItems1(projectId, body))
+export const changePlayerItems = (projectId, body) => unwrap(avatarApi.playeravatarItems1(projectId, body))
 
 /**
  * 背包整包。

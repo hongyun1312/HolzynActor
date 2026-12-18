@@ -17,28 +17,21 @@
  */
 
 /**
- * 新首页天气域（features/home/composables）。
+ * Weather domain for the home page.
  *
- * <p><b>为什么抽出来</b>：天气有两条来源（世界帧 weatherJson + 环境上下文），落地顺序与
- * 「未生成 vs 接口挂了」的区分规则（UI V2.0 §8.4）原本埋在 NewHomeView.vue 的 1200 行里；
- * 顶栏天气菜单 / 世界演化面板都只看这几个字段，抽成单一域后规则只有一处。</p>
- *
- * <p><b>纯提取</b>：函数体、字段先后顺序、静默吞异常的位置与拆分前逐字一致。</p>
+ * Weather arrives from the world frame and the environment context. The UI distinguishes
+ * "not generated yet" from a failed request, and both sources settle into one state.
  */
 import { reactive, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import { fetchEnvironmentContext, fetchWorldFrame, sandboxSwitchWeather } from '@/shared/api/home'
+import { weatherConditionLabel } from '../homeLabels'
 
-/**
- * 天气状态与切换动作。
- *
- * @param {number} projectId 项目 id
- * @param {object} deps 跨域依赖（由 useHomeStation 注入）
- * @param {(kind: string, badge: string, text: string) => void} deps.pushFeed 写入事件流
- * @returns {object} 天气状态（weather / weatherBusy）与加载/切换动作
- */
+/** Weather state, loading and switching. */
 export function useHomeWeather(projectId, { pushFeed }) {
-  /** 天气 */
+  const { t } = useI18n()
+  /** Weather */
   const weather = reactive({
     condition: null,
     temperature: null,
@@ -55,19 +48,14 @@ export function useHomeWeather(projectId, { pushFeed }) {
     framePending: false,
     frameHint: ''
   })
-  /** 天气切换 busy 态 */
+  /** Weather switch busy flag. */
   const weatherBusy = ref(false)
 
-  // ==================== 天气 ====================
+  // ==================== Weather ====================
 
   /**
-   * 应用世界帧里的天气。
-   *
-   * <p>UI V2.0 §8.4 契约（2026-10-15 改判）：`GET /world-frame` <b>恒 200</b>——首个游戏日 00:00
-   * 之前还没有世界帧，这是世界的正常状态而非错误。未生成时 `generated === false` 且带 `hint`，
-   * 此处<b>显式读字段</b>并把原因透出（顶栏「⋯ 更多 → 天气」会显示它），
-   * 不再像改造前那样靠 `catch` 吞掉 404——那样"未生成"和"接口挂了"在前端无从区分，
-   * 且每次首访都在 DevTools 留一条红色 4xx（实测唯一 4xx 来源）。</p>
+   * Apply weather from a world frame. A missing frame is a normal state (`generated === false`)
+   * with a hint, not a request failure, so it is shown rather than swallowed.
    */
   function applyFrameWeather(frame) {
     if (!frame) return
@@ -90,7 +78,7 @@ export function useHomeWeather(projectId, { pushFeed }) {
       weather.wind = entry.wind || null
       weather.region = region
     } catch (_) {
-      /* 忽略 */
+      /* Ignore malformed weather JSON. */
     }
   }
 
@@ -114,12 +102,12 @@ export function useHomeWeather(projectId, { pushFeed }) {
     try {
       applyFrameWeather(await fetchWorldFrame(projectId))
     } catch (_) {
-      /* 仅网络/服务异常时兜底：未生成已由 generated 字段表达，不再是异常 */
+      /* Only network and service failures reach here; missing frames use generated. */
     }
     try {
       applyWeatherPayload(await fetchEnvironmentContext(projectId))
     } catch (_) {
-      /* 静默 */
+      /* Environment context is optional. */
     }
   }
 
@@ -129,11 +117,16 @@ export function useHomeWeather(projectId, { pushFeed }) {
     try {
       const vo = await sandboxSwitchWeather(projectId, condition)
       applyWeatherPayload(vo)
-      pushFeed('clock', '天气', vo?.message || `天气已切换为「${condition}」`)
-      ElMessage.success(vo?.message || `天气已切换为「${condition}」`)
+      const label = weatherConditionLabel(condition, t) || condition
+      pushFeed(
+        'clock',
+        'narrative.badge.weather',
+        t('home.feed.weatherSwitched', { condition: label })
+      )
+      ElMessage.success(t('home.toast.weatherSwitched', { condition: label }))
     } catch (e) {
       refreshWeather()
-      ElMessage.error(e.message || '天气切换失败')
+      ElMessage.error(e.message || t('home.toast.weatherFailed'))
     } finally {
       weatherBusy.value = false
     }

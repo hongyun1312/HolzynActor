@@ -37,7 +37,6 @@ import java.io.IOException;
  * <ol>
  *   <li><b>路径级默认</b>：只有"存档生命周期"那几个路径语义上永远是对着目录库的
  *       （列表 / 新建 / 详情 / 改名删除 / 当前挂载 / 打开关闭 / 清单 / 包导入），
- *       以及整段 {@code /api/companions/**}（陪伴角色不属于任何世界，表住在目录库），
  *       其余 {@code /api/worlds/{id}/...} 都是<b>世界内接口</b>（时钟、角色、记忆、知识…），
  *       必须打到世界库；</li>
  *   <li><b>未挂载时提前拒绝</b>：世界内接口在没有世界挂载时直接返回 503（可重试），
@@ -76,24 +75,10 @@ public class WorldRequestContextFilter extends OncePerRequestFilter {
      *
      * <p>别名由 {@code actor-app} 的版本别名过滤器在进入处理器前还原成 {@code /api}，
      * 但那是<b>后置</b>的（排在本过滤器之后），本过滤器读到的仍是带版本的原始 URI。
-     * 上下文判定必须与别名同口径，否则 {@code /api/v1/companions} 会被判成世界内请求、
-     * 路由到挂载世界的库，撞上「Schema "cmp" not found」——开着世界时陪伴接口必 500，
-     * 而同一个接口不带版本前缀时正常。</p>
+     * 上下文判定必须与别名同口径，否则 {@code /api/v1/worlds} 会被判成世界内请求。
+     * </p>
      */
     static final String VERSION_ALIAS_PREFIX = "/api/v1";
-
-    /**
-     * 陪伴空间与陪伴角色的全部接口。
-     *
-     * <p>陪伴角色不属于任何世界（{@code project_id} 可空），它的表住在目录库 {@code cmp} schema 里。
-     * 一旦默认路由指向当前挂载的世界库，这些接口就会去一个从不建 {@code cmp.*} 的库里查表——
-     * 症状是「开着世界时陪她说话必定 500」，而关掉世界又正常，最难排查的那类环境相关故障。</p>
-     *
-     * <p>只认 {@code /api/companions} 这个前缀：世界内的陪伴入场接口在
-     * {@code /api/worlds/{id}/companions/**} 下，那是世界内语义，必须继续按世界库路由。</p>
-     */
-    static final java.util.regex.Pattern COMPANION_GLOBAL_PATH =
-            java.util.regex.Pattern.compile("^/api/companions(?:/.*)?$");
 
     /**
      * 本地账号与偏好接口（写的是目录库的全局表）。
@@ -115,12 +100,13 @@ public class WorldRequestContextFilter extends OncePerRequestFilter {
      * 不经过路由数据源，所以判成全局是安全的，也免掉"必须挂载着才能导出"的伪约束。</p>
      *
      * <p>注意 {@code /api/worlds/import} 只认<b>精确</b>那一条：文件解析建世界的接口在
-     * {@code /api/worlds/parse/**}（从 {@code /import/**} 迁出），它必须按"世界内"路由，
-     * 因为确认创建后要立刻往新挂载的世界库里写角色/地点。</p>
+     * {@code /api/worlds/parse/**} 与 {@code /api/worlds/import/**}（SSE 工作流），它们既不按
+     * 「世界内」路由（进来时可能一个世界都没开着），也不能按全局路由（建完要挂载并写入新世界库）。</p>
      */
     private static final java.util.regex.Pattern LIFECYCLE_PATH =
             java.util.regex.Pattern.compile(
-                    "^/api/worlds(?:/current|/import|/\\d+(?:/(?:open|close|manifest|export))?)?/?$");
+                    "^/api/worlds(?:/current|/import|/world-options"
+                            + "|/\\d+(?:/(?:open|close|manifest|export))?)?/?$");
 
     /**
      * 世界内路径（{@code /api/worlds/...} 里除去生命周期与文件解析建世界之外的其余部分）的形态。
@@ -133,14 +119,15 @@ public class WorldRequestContextFilter extends OncePerRequestFilter {
             java.util.regex.Pattern.compile("^/api/worlds/.+");
 
     /**
-     * 文件解析建世界的接口（{@code /api/worlds/parse/**}）。
+     * 文件解析建世界的接口（{@code /api/worlds/parse/**} 与 {@code /api/worlds/import/**}）。
      *
      * <p>它虽然挂在 {@code /api/worlds} 下，但语义是「从零建一个新世界」：解析阶段读的是目录库，
      * 此时往往<b>还没有任何世界被打开</b>。所以它既不算生命周期（确认创建后要写进新挂载的世界库），
-     * 也不能要求「必须已挂载」。</p>
+     * 也不能要求「必须已挂载」。{@code import} 的 SSE 工作流同理：项目行由工作流自己写目录库、
+     * 再自行挂载新世界，要求「进来之前已经挂着世界」等于从画廊冷启动时这个入口必然 503。</p>
      */
     private static final java.util.regex.Pattern PARSE_PATH =
-            java.util.regex.Pattern.compile("^/api/worlds/parse(?:/.*)?$");
+            java.util.regex.Pattern.compile("^/api/worlds/(?:parse|import)(?:/.*)?$");
 
     /** 当前挂载世界的读取入口（只读一个 volatile 字段，不碰数据库） */
     private final MountedWorld mountedWorld;
@@ -219,8 +206,7 @@ public class WorldRequestContextFilter extends OncePerRequestFilter {
         if (uri == null) {
             return false;
         }
-        return LIFECYCLE_PATH.matcher(uri).matches() || COMPANION_GLOBAL_PATH.matcher(uri).matches()
-                || ACCOUNT_GLOBAL_PATH.matcher(uri).matches();
+        return LIFECYCLE_PATH.matcher(uri).matches() || ACCOUNT_GLOBAL_PATH.matcher(uri).matches();
     }
 
     /**

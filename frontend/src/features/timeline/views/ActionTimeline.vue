@@ -14,56 +14,56 @@
 <template>
   <div class="timeline-view">
     <div class="tl-top">
-      <!-- 左筛选栏 -->
+      <!-- Filter column -->
       <div class="tl-side">
-        <div class="tl-side-title">筛选</div>
+        <div class="tl-side-title">{{ t('actionTimeline.filters.title') }}</div>
         <el-form label-position="top" size="small">
-          <el-form-item label="角色">
-            <el-select v-model="filter.characterId" clearable placeholder="全部角色" style="width: 100%">
+          <el-form-item :label="t('actionTimeline.filters.character')">
+            <el-select v-model="filter.characterId" clearable :placeholder="t('actionTimeline.filters.allCharacters')" style="width: 100%">
               <el-option v-for="ch in characters" :key="ch.id" :label="ch.name" :value="ch.id" />
             </el-select>
           </el-form-item>
-          <el-form-item label="时间范围">
+          <el-form-item :label="t('actionTimeline.filters.timeRange')">
             <el-date-picker
               v-model="filter.dateRange"
               type="daterange"
               value-format="YYYY-MM-DD"
-              range-separator="至"
-              start-placeholder="开始"
-              end-placeholder="结束"
+              :range-separator="t('actionTimeline.filters.rangeSeparator')"
+              :start-placeholder="t('actionTimeline.filters.startPlaceholder')"
+              :end-placeholder="t('actionTimeline.filters.endPlaceholder')"
               style="width: 100%"
             />
           </el-form-item>
-          <el-form-item label="状态">
-            <el-select v-model="filter.status" clearable placeholder="全部状态" style="width: 100%">
-              <el-option label="计划中" value="planned" />
-              <el-option label="已完成" value="done" />
-              <el-option label="已取消" value="cancelled" />
+          <el-form-item :label="t('actionTimeline.filters.status')">
+            <el-select v-model="filter.status" clearable :placeholder="t('actionTimeline.filters.allStatuses')" style="width: 100%">
+              <el-option :label="t('actionTimeline.filters.statePlanned')" value="planned" />
+              <el-option :label="t('actionTimeline.filters.stateDone')" value="done" />
+              <el-option :label="t('actionTimeline.filters.stateCancelled')" value="cancelled" />
             </el-select>
           </el-form-item>
-          <el-form-item label="触发类型">
-            <el-select v-model="filter.triggerType" clearable placeholder="全部触发" style="width: 100%">
-              <el-option label="手动" value="manual" />
-              <el-option label="对话后" value="after_dialog" />
-              <el-option label="定时" value="scheduled" />
-              <el-option label="世界事件" value="event" />
+          <el-form-item :label="t('actionTimeline.filters.triggerType')">
+            <el-select v-model="filter.triggerType" clearable :placeholder="t('actionTimeline.filters.allTriggers')" style="width: 100%">
+              <el-option :label="t('actionTimeline.filters.triggerManual')" value="manual" />
+              <el-option :label="t('actionTimeline.filters.triggerAfterDialog')" value="after_dialog" />
+              <el-option :label="t('actionTimeline.filters.triggerScheduled')" value="scheduled" />
+              <el-option :label="t('actionTimeline.filters.triggerEvent')" value="event" />
             </el-select>
           </el-form-item>
-          <el-button type="primary" :loading="loading" style="width: 100%" @click="load">查询</el-button>
-          <el-button style="width: 100%; margin-left: 0" @click="resetFilter">重置</el-button>
+          <el-button type="primary" :loading="loading" style="width: 100%" @click="load">{{ t('actionTimeline.filters.query') }}</el-button>
+          <el-button style="width: 100%; margin-left: 0" @click="resetFilter">{{ t('actionTimeline.filters.reset') }}</el-button>
         </el-form>
         <el-divider />
-        <el-button type="warning" style="width: 100%" @click="openTrigger">手动触发行动</el-button>
+        <el-button type="warning" style="width: 100%" @click="openTrigger">{{ t('actionTimeline.actions.trigger') }}</el-button>
       </div>
 
-      <!-- 中纵向时间轴 -->
+      <!-- Vertical timeline -->
       <div class="tl-main">
         <div class="tl-header">
-          <span class="tl-title">行动时间线</span>
-          <el-tag v-if="live" size="small" type="success">实时订阅中</el-tag>
+          <span class="tl-title">{{ t('actionTimeline.timeline.title') }}</span>
+          <el-tag v-if="live" size="small" type="success">{{ t('actionTimeline.timeline.live') }}</el-tag>
         </div>
         <div v-if="timeline.length === 0" class="tl-empty">
-          <EmptyState size="inline" icon="ic_public_clock" title="还没有行动记录——世界推进或手动触发一次行动后出现" />
+          <EmptyState size="inline" icon="ic_public_clock" :title="t('actionTimeline.timeline.empty')" />
         </div>
         <div v-else class="tl-list">
           <div
@@ -78,7 +78,7 @@
             <div class="tl-body">
               <div class="tl-head">
                 <el-tag size="small" :type="nodeTagType(n.kind)">{{ nodeKindLabel(n.kind) }}</el-tag>
-                <span class="tl-char">{{ charName(n.characterId) || '世界' }}</span>
+                <span class="tl-char">{{ charName(n.characterId) || t('actionTimeline.timeline.world') }}</span>
                 <el-tag v-if="n.status" size="small" effect="plain" :type="statusTagType(n.status)">{{
                   statusLabel(n.status)
                 }}</el-tag>
@@ -90,36 +90,36 @@
       </div>
     </div>
 
-    <!-- 底部行动详情面板 -->
+    <!-- Detail panel for the selected node -->
     <div v-if="selected" class="tl-detail">
       <div class="detail-header">
-        <span class="detail-title">行动详情</span>
+        <span class="detail-title">{{ t('actionTimeline.detail.title') }}</span>
         <el-button size="small" text @click="selected = null"
           ><el-icon><HIcon name="Close" /></el-icon
         ></el-button>
       </div>
       <div class="detail-grid">
         <div class="detail-item">
-          <span class="k">类型</span><span class="v">{{ selected.type || '—' }}</span>
+          <span class="k">{{ t('actionTimeline.detail.type') }}</span><span class="v">{{ selected.type || '—' }}</span>
         </div>
         <div class="detail-item">
-          <span class="k">目标</span><span class="v">{{ selected.target || '—' }}</span>
+          <span class="k">{{ t('actionTimeline.detail.target') }}</span><span class="v">{{ selected.target || '—' }}</span>
         </div>
         <div class="detail-item">
-          <span class="k">决策理由</span><span class="v">{{ selected.reason || selected.detail || '—' }}</span>
+          <span class="k">{{ t('actionTimeline.detail.reason') }}</span><span class="v">{{ selected.reason || selected.detail || '—' }}</span>
         </div>
         <div class="detail-item">
-          <span class="k">优先级</span><span class="v">{{ selected.urgency != null ? selected.urgency : '—' }}</span>
+          <span class="k">{{ t('actionTimeline.detail.priority') }}</span><span class="v">{{ selected.urgency != null ? selected.urgency : '—' }}</span>
         </div>
         <div class="detail-item">
-          <span class="k">状态</span><span class="v">{{ selected.status ? statusLabel(selected.status) : '—' }}</span>
+          <span class="k">{{ t('actionTimeline.detail.status') }}</span><span class="v">{{ selected.status ? statusLabel(selected.status) : '—' }}</span>
         </div>
         <div class="detail-item">
-          <span class="k">耗时</span
-          ><span class="v">{{ selected.duration != null ? selected.duration + ' 分钟' : '—' }}</span>
+          <span class="k">{{ t('actionTimeline.detail.duration') }}</span
+          ><span class="v">{{ selected.duration != null ? t('actionTimeline.detail.durationMinutes', { minutes: selected.duration }) : '—' }}</span>
         </div>
         <div v-if="selected.params && Object.keys(selected.params).length" class="detail-item wide">
-          <span class="k">参数</span
+          <span class="k">{{ t('actionTimeline.detail.params') }}</span
           ><span class="v">
             <pre class="param-pre">{{ JSON.stringify(selected.params, null, 2) }}</pre>
           </span>
@@ -127,47 +127,55 @@
       </div>
       <div class="detail-ops">
         <template v-if="selected.kind === 'plan'">
-          <el-button size="small" @click="regenerate(selected)">重新生成</el-button>
-          <el-button size="small" type="warning" @click="markStatus(selected, 'done')">标记完成</el-button>
-          <el-button size="small" type="danger" plain @click="markStatus(selected, 'cancelled')">取消</el-button>
-          <el-button size="small" @click="exportNode(selected)">导出单条</el-button>
+          <el-button size="small" @click="regenerate(selected)">{{ t('actionTimeline.detail.regenerate') }}</el-button>
+          <!-- Both status changes live in one menu: they mutate the same field, and the destructive
+               one must not be the first thing next to the primary action. -->
+          <el-dropdown trigger="click" @command="(c) => markStatus(selected, c)">
+            <el-button size="small" type="warning" plain>{{ t('actionTimeline.detail.changeStatus') }}</el-button>
+            <template #dropdown>
+              <el-dropdown-menu>
+                <el-dropdown-item command="done">{{ t('actionTimeline.detail.markDone') }}</el-dropdown-item>
+                <el-dropdown-item command="cancelled" divided>{{ t('actionTimeline.detail.cancelAction') }}</el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
         </template>
-        <el-button v-else size="small" @click="exportNode(selected)">导出单条</el-button>
+        <el-button size="small" @click="exportNode(selected)">{{ t('actionTimeline.detail.export') }}</el-button>
       </div>
     </div>
 
-    <!-- 手动触发行动对话框 -->
-    <el-dialog v-model="triggerDialog.visible" title="手动触发行动" width="520px">
+    <!-- Manual trigger dialog -->
+    <el-dialog v-model="triggerDialog.visible" :title="t('actionTimeline.dialog.title')" width="520px">
       <el-form label-width="90px">
-        <el-form-item label="角色" required>
-          <el-select v-model="triggerDialog.characterId" placeholder="选择角色" style="width: 100%">
+        <el-form-item :label="t('actionTimeline.dialog.character')" required>
+          <el-select v-model="triggerDialog.characterId" :placeholder="t('actionTimeline.dialog.characterPlaceholder')" style="width: 100%">
             <el-option v-for="ch in characters" :key="ch.id" :label="ch.name" :value="ch.id" />
           </el-select>
         </el-form-item>
-        <el-form-item label="触发理由">
-          <el-input v-model="triggerDialog.reason" type="textarea" :rows="2" placeholder="可选：为什么触发这次行动" />
+        <el-form-item :label="t('actionTimeline.dialog.reason')">
+          <el-input v-model="triggerDialog.reason" type="textarea" :rows="2" :placeholder="t('actionTimeline.dialog.reasonPlaceholder')" />
         </el-form-item>
-        <el-form-item label="计划时间">
+        <el-form-item :label="t('actionTimeline.dialog.plannedTime')">
           <el-date-picker
             v-model="triggerDialog.plannedTime"
             type="datetime"
             value-format="YYYY-MM-DD HH:mm"
-            placeholder="留空 = 立即执行（填未来时间 = 定时执行）"
+            :placeholder="t('actionTimeline.dialog.plannedPlaceholder')"
             style="width: 100%"
           />
         </el-form-item>
-        <el-form-item label="情境">
+        <el-form-item :label="t('actionTimeline.dialog.situation')">
           <el-input
             v-model="triggerDialog.situation"
             type="textarea"
             :rows="2"
-            placeholder="可选：当前情境描述（缺省由系统组装）"
+            :placeholder="t('actionTimeline.dialog.situationPlaceholder')"
           />
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="triggerDialog.visible = false">取消</el-button>
-        <el-button type="primary" :loading="triggerDialog.loading" @click="submitTrigger">触发</el-button>
+        <el-button @click="triggerDialog.visible = false">{{ t('actionTimeline.dialog.cancel') }}</el-button>
+        <el-button type="primary" :loading="triggerDialog.loading" @click="submitTrigger">{{ t('actionTimeline.dialog.submit') }}</el-button>
       </template>
     </el-dialog>
   </div>
@@ -175,14 +183,15 @@
 
 <script setup>
 /**
- * 行动时间线页。
- * <p>职责：左筛选栏（角色/时间范围/状态/触发类型 + 手动触发行动）；中纵向时间轴
- * （行动决策 / 世界事件 / 执行日志三类节点分色，时间倒序）；底部行动详情面板
- * （类型/目标/参数/决策理由/优先级/状态/耗时，支持重新生成、标记状态、导出单条）；
- * 订阅 SSE 行动事件流实现新行动实时刷新。</p>
+ * Action timeline page.
+ *
+ * Filter column on the left, a reverse-chronological timeline in the middle with three node kinds
+ * (decision, world event, execution log) colour-coded, and a detail panel for the selected node.
+ * An SSE subscription appends new actions without a refresh.
  */
 import { ref, reactive, onMounted, onBeforeUnmount } from 'vue'
 import { useRoute } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   fetchCharacters,
@@ -192,10 +201,10 @@ import {
   actionStreamUrl
 } from '@/shared/api'
 import { createSubscription, SSE_EVENTS } from '@/shared/sse/sseClient'
-// V2.0 批次二：空态统一走 EmptyState
 import EmptyState from '@/shared/components/EmptyState.vue'
 
 const route = useRoute()
+const { t } = useI18n()
 const projectId = Number(route.params.id)
 
 const characters = ref([])
@@ -217,46 +226,54 @@ const triggerDialog = reactive({
   loading: false
 })
 
-/** 角色名 */
+/** Character name, or null when the id is unknown */
 function charName(cid) {
   const ch = characters.value.find((x) => x.id === cid)
   return ch ? ch.name : null
 }
 
-/** 时间格式化 */
+/** Timestamp to `YYYY-MM-DD HH:mm` */
 function fmtTime(t) {
   if (!t) return ''
   return String(t).slice(0, 16).replace('T', ' ')
 }
 
-/** 节点类型文案 */
+/** Node kind label. */
 function nodeKindLabel(kind) {
-  return kind === 'plan' ? '行动' : kind === 'event' ? '世界事件' : '执行'
+  return kind === 'plan'
+    ? t('actionTimeline.kinds.action')
+    : kind === 'event'
+      ? t('actionTimeline.kinds.event')
+      : t('actionTimeline.kinds.execution')
 }
 
-/** 节点类型标签颜色 */
+/** Node kind to tag colour */
 function nodeTagType(kind) {
   return kind === 'plan' ? 'primary' : kind === 'event' ? 'warning' : 'info'
 }
 
-/** 状态文案 */
+/** Status label. */
 function statusLabel(s) {
-  return { planned: '计划中', executing: '执行中', done: '已完成', cancelled: '已取消' }[s] || s
+  return ['planned', 'executing', 'done', 'cancelled'].includes(s) ? t(`actionTimeline.statuses.${s}`) : s
 }
 
-/** 状态标签颜色 */
+/** Status code to tag colour */
 function statusTagType(s) {
   return { planned: 'info', executing: 'warning', done: 'success', cancelled: 'danger' }[s] || 'info'
 }
 
-/** 节点主文本 */
+/** One-line text of a node, prefixed with the character when it has one */
 function nodeText(n) {
-  if (n.kind === 'plan') return `${n.characterId ? charName(n.characterId) + '：' : ''}${n.action || ''}`
+  const withName = (text) =>
+    n.characterId
+      ? t('actionTimeline.timeline.nodeWithCharacter', { name: charName(n.characterId), text })
+      : text
+  if (n.kind === 'plan') return withName(n.action || '')
   if (n.kind === 'event') return n.content || ''
-  return `${n.characterId ? charName(n.characterId) + '：' : ''}${n.summary || ''}`
+  return withName(n.summary || '')
 }
 
-/** 加载项目级时间线 */
+/** Load the project timeline for the current filter */
 async function load() {
   loading.value = true
   try {
@@ -275,22 +292,19 @@ async function load() {
     timeline.value = collapseRepeats(data.timeline || [])
     selected.value = null
   } catch (e) {
-    ElMessage.error(e.message || '加载失败')
+    ElMessage.error(e.message || t('actionTimeline.messages.loadFailed'))
   } finally {
     loading.value = false
   }
 }
 
 /**
- * 合并「同一件事的重复节点」。
+ * Drop repeated nodes that describe one action.
  *
- * <p>一次行动在后端会留下两种节点：决策（plan）与执行日志（log）。角色被打断后重新规划，
- * 同一句话会连着出现三四条，标签分别是执行/刺激/刺激恢复——这些触发源是引擎内部概念，
- * 用户读起来只像刷屏。这里按「角色 + 动作原文」在 10 分钟窗口内只保留最早一条，
- * 世界事件不参与合并（不同事件可能内容很短）。</p>
- *
- * @param {object[]} nodes 后端按时间倒序返回的节点
- * @returns {object[]} 合并后的节点
+ * An interrupted character replans, so the same sentence reappears three or four times under
+ * engine-internal labels (execution / stimulus / stimulus recovery) that read as noise. Keep the
+ * earliest node per character and action text within a ten minute window; world events are short
+ * and distinct, so they are never merged.
  */
 function collapseRepeats(nodes) {
   const last = new Map()
@@ -315,7 +329,7 @@ function collapseRepeats(nodes) {
   return out
 }
 
-/** 重置筛选 */
+/** Clear every filter and reload */
 function resetFilter() {
   filter.characterId = null
   filter.dateRange = null
@@ -324,7 +338,7 @@ function resetFilter() {
   load()
 }
 
-/** 选中节点（plan 从 plans 取全量详情） */
+/** Select a node; decisions are merged with the full record from the plan list */
 function selectNode(n) {
   if (n.kind === 'plan') {
     const full = plans.value.find((p) => p.id === n.id)
@@ -334,7 +348,7 @@ function selectNode(n) {
   }
 }
 
-/** 打开手动触发对话框 */
+/** Open the manual trigger dialog with a clean form */
 function openTrigger() {
   triggerDialog.characterId = null
   triggerDialog.reason = ''
@@ -343,48 +357,58 @@ function openTrigger() {
   triggerDialog.visible = true
 }
 
-/** 提交手动触发 */
+/** Submit the manual trigger */
 async function submitTrigger() {
-  if (!triggerDialog.characterId) return ElMessage.warning('请选择角色')
+  if (!triggerDialog.characterId) return ElMessage.warning(t('actionTimeline.messages.selectCharacter'))
   triggerDialog.loading = true
   try {
     const body = { reason: triggerDialog.reason || undefined, situation: triggerDialog.situation || undefined }
     if (triggerDialog.plannedTime) body.plannedTime = triggerDialog.plannedTime
     await triggerAction(triggerDialog.characterId, body)
-    ElMessage.success(triggerDialog.plannedTime ? '已创建定时行动计划' : '行动已触发并执行')
+    ElMessage.success(
+      triggerDialog.plannedTime
+        ? t('actionTimeline.messages.scheduledCreated')
+        : t('actionTimeline.messages.triggered')
+    )
     triggerDialog.visible = false
     await load()
   } catch (e) {
-    ElMessage.error(e.message || '触发失败')
+    ElMessage.error(e.message || t('actionTimeline.messages.triggerFailed'))
   } finally {
     triggerDialog.loading = false
   }
 }
 
-/** 重新生成（基于原决策理由再触发一次） */
+/** Re-run the decision behind a node, reusing its reason */
 async function regenerate(node) {
   try {
-    await triggerAction(node.characterId, { reason: node.reason || '重新生成' })
-    ElMessage.success('已重新生成行动决策')
+    await triggerAction(node.characterId, {
+      reason: node.reason || t('actionTimeline.messages.regenerateReason')
+    })
+    ElMessage.success(t('actionTimeline.messages.regenerated'))
     await load()
   } catch (e) {
-    ElMessage.error(e.message || '重新生成失败')
+    ElMessage.error(e.message || t('actionTimeline.messages.regenerateFailed'))
   }
 }
 
-/** 标记状态 */
+/** Move a node to another status after confirmation */
 async function markStatus(node, status) {
   try {
-    await ElMessageBox.confirm(`确认将行动标记为「${statusLabel(status)}」？`, '标记状态', { type: 'warning' })
+    await ElMessageBox.confirm(
+      t('actionTimeline.messages.markConfirm', { status: statusLabel(status) }),
+      t('actionTimeline.messages.markTitle'),
+      { type: 'warning' }
+    )
     await updateActionStatus(node.id, status)
-    ElMessage.success('状态已更新')
+    ElMessage.success(t('actionTimeline.messages.statusUpdated'))
     await load()
   } catch (_) {
-    /* 用户取消或失败 */
+    /* Cancelled by the user, or the request failed */
   }
 }
 
-/** 导出单条（JSON 下载） */
+/** Download one node as JSON */
 function exportNode(node) {
   const blob = new Blob([JSON.stringify(node, null, 2)], { type: 'application/json' })
   const url = URL.createObjectURL(blob)
@@ -395,14 +419,14 @@ function exportNode(node) {
   URL.revokeObjectURL(url)
 }
 
-/** 订阅 SSE 行动事件流：新行动实时刷新（统一订阅型客户端——断线自动重连，心跳监听） */
+/** Subscribe to the action stream; the shared client reconnects on its own and watches heartbeats */
 let actionSub = null
 function subscribeStream() {
   try {
     actionSub = createSubscription({
       url: actionStreamUrl(),
       events: [SSE_EVENTS.ACTION, SSE_EVENTS.ERROR],
-      heartbeatTimeoutMs: 45000, // 15s 心跳 ×3：超时视为死连自动重连
+      heartbeatTimeoutMs: 45000, // three missed 15s heartbeats count as a dead connection
       onConnected: () => {
         live.value = true
       },
@@ -420,7 +444,7 @@ function subscribeStream() {
       }
     })
   } catch (_) {
-    /* 订阅失败不阻塞页面 */
+    /* A failed subscription must not block the page */
   }
 }
 
@@ -428,7 +452,7 @@ onMounted(async () => {
   try {
     characters.value = await fetchCharacters(projectId)
   } catch (_) {
-    /* 忽略 */
+    /* The character list is decorative: an empty one still renders the timeline */
   }
   await load()
   subscribeStream()
@@ -443,7 +467,7 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-/* 高度取外壳内容区 100%（替代 calc(100vh - 140px) 魔法值：顶栏/内边距/密度变化自动适应） */
+/* Fill the shell content area instead of subtracting a magic viewport height */
 .timeline-view {
   display: flex;
   flex-direction: column;
@@ -457,15 +481,10 @@ onBeforeUnmount(() => {
   flex: 1;
   min-height: 0;
 }
-/* 左栏统一取页内双栏令牌（原 230px 硬编码） */
+/* Aside width comes from the shared two-column token, not a hardcoded pixel value */
 .tl-side {
-  width: var(--page-aside-w, 260px);
-  background: var(--bg-layer-1);
-  border-radius: var(--radius-lg);
-  border: 1px solid var(--border-light);
-  padding: 14px;
-  overflow-y: auto;
-  flex-shrink: 0;
+  width: var(--page-aside-w, 260px); background: var(--bg-layer-1); border-radius: var(--radius-lg);
+  border: 1px solid var(--border-light); padding: 14px; overflow-y: auto; flex-shrink: 0;
 }
 .tl-side-title {
   font-weight: 600;
@@ -473,14 +492,9 @@ onBeforeUnmount(() => {
   margin-bottom: 10px;
 }
 .tl-main {
-  flex: 1;
-  background: var(--bg-layer-1);
-  border-radius: var(--radius-lg);
-  border: 1px solid var(--border-light);
-  padding: 16px;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
+  flex: 1; background: var(--bg-layer-1); border-radius: var(--radius-lg);
+  border: 1px solid var(--border-light); padding: 16px;
+  display: flex; flex-direction: column; overflow: hidden;
 }
 .tl-header {
   display: flex;
@@ -488,9 +502,9 @@ onBeforeUnmount(() => {
   justify-content: space-between;
   margin-bottom: 12px;
 }
-/* 面板内小标题（不是页头；页头统一走 PageHeader + 全局 .page-title） */
+/* Panel heading, not a page header: page headers always go through PageHeader */
 .tl-title {
-  font-size: 1.15rem;
+  font-size: var(--fs-title);
   font-weight: 700;
   color: var(--text-primary);
 }
@@ -513,7 +527,7 @@ onBeforeUnmount(() => {
   gap: 12px;
   padding: 10px 8px;
   border-left: 3px solid transparent;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   cursor: pointer;
 }
 .tl-node:hover {
@@ -531,14 +545,14 @@ onBeforeUnmount(() => {
 .tl-time {
   width: 120px;
   flex-shrink: 0;
-  font-size: 0.75rem;
+  font-size: var(--fs-body-sm);
   color: var(--text-secondary);
   padding-top: 4px;
 }
 .tl-dot {
   width: 10px;
   height: 10px;
-  border-radius: 50%;
+  border-radius: var(--radius-circle);
   margin-top: 7px;
   flex-shrink: 0;
 }
@@ -562,12 +576,12 @@ onBeforeUnmount(() => {
   margin-bottom: 4px;
 }
 .tl-char {
-  font-size: 0.78rem;
+  font-size: var(--fs-body-sm);
   font-weight: 600;
   color: var(--text-primary);
 }
 .tl-text {
-  font-size: 0.85rem;
+  font-size: var(--fs-body);
   color: var(--text-secondary);
   white-space: pre-wrap;
   word-break: break-word;
@@ -603,20 +617,20 @@ onBeforeUnmount(() => {
 }
 .detail-item .k {
   color: var(--text-secondary);
-  font-size: 0.8rem;
+  font-size: var(--fs-body);
   flex-shrink: 0;
 }
 .detail-item .v {
   color: var(--text-primary);
-  font-size: 0.85rem;
+  font-size: var(--fs-body);
   word-break: break-word;
 }
 .param-pre {
   margin: 0;
-  font-size: 0.75rem;
+  font-size: var(--fs-body-sm);
   background: var(--bg-layer-2);
   padding: 8px;
-  border-radius: 6px;
+  border-radius: var(--radius-xs);
   white-space: pre-wrap;
   word-break: break-word;
 }

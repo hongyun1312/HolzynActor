@@ -29,7 +29,7 @@ import static org.mockito.Mockito.when;
 import com.holzyn.actor.domain.world.service.MacroTraceService;
 
 /**
- * 宏观全链路 trace 服务单元测试（M5.5，domain/world/service，同包）。
+ * 宏观全链路 trace 服务单元测试（.5，domain/world/service，同包）。
  * <p>职责：验证——① 记录四跳字段落库（input_json/params_json/event_ids_json/feedback_json
  * [帧板块·编年史「宏观」标签·宏观信息包]）；② uk 幂等覆盖写（同项目同日同类型不重复行）；
  * ③ 滚动裁剪（超上限删最旧）；④ 读取 VO（JSON 解析 + limit 钳制）；⑤ 失败零阻断

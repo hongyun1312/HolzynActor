@@ -19,9 +19,9 @@
 package com.holzyn.actor.ai.decision.ab;
 
 import com.holzyn.actor.ai.decision.DecisionQuestion;
-import com.holzyn.actor.shared.dto.AiCallSampleView;
-import com.holzyn.actor.shared.dto.CharacterProfileView;
-import com.holzyn.actor.shared.port.AiCallObservationPort;
+import com.holzyn.actor.shared.dto.ai.AiCallSampleView;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
+import com.holzyn.actor.shared.port.ai.AiCallObservationPort;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -41,7 +41,7 @@ import java.util.regex.Pattern;
 
 /**
  * 决策模型 A/B 判定样本工厂。
- * <p>职责：从青禾村真实运行记录（actor_ai_call_log）抽取<b>真实情境</b>，按三类目标
+ * <p>职责：从真实世界运行记录（actor_ai_call_log）抽取<b>真实情境</b>，按三类目标
  * 场景构造 决策模型 三题型判定题（①：社交意愿无历史调用点→从对话历史截取
  * 发言前情境构造；决策⑦：短跑世界攒真实情境）：</p>
  * <ul>

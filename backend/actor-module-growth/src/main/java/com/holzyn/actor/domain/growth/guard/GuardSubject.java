@@ -18,7 +18,7 @@
 
 package com.holzyn.actor.domain.growth.guard;
 
-import com.holzyn.actor.shared.dto.NpcDiagnosticView;
+import com.holzyn.actor.shared.dto.character.NpcDiagnosticView;
 import com.holzyn.actor.shared.util.NpcRefs;
 
 /**
@@ -30,7 +30,7 @@ import com.holzyn.actor.shared.util.NpcRefs;
  * 妊娠——而那些列与「这句话该不该被拦」无关。</p>
  *
  * <p><b>为什么不是直接传实体</b>：护栏的调用方在 {@code agent}（决策解析后 / 对话入口），
- * 它此刻还握着实体（agent → npc 是 B7 第二批的收口范围）。给一个三列的值对象，
+ * 它此刻还握着实体（agent → npc 是 第二批的收口范围）。给一个三列的值对象，
  * 调用方换实现时只改构造这一行；给实体则会把「实体长什么样」继续钉在 growth 的签名上。</p>
  *
  * @param characterId 角色 ID（{@code actor_profile.id}；可空=无法定位）

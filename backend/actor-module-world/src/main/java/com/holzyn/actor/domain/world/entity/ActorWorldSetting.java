@@ -53,13 +53,26 @@ public class ActorWorldSetting {
     private String genre;
 
     /**
-     * 世界程度（casual/light/standard/hard；见 WorldTone）。
+     * 世界模式（daily/normal；见 {@link com.holzyn.actor.shared.view.WorldMode}）。
      *
-     * <p>控制能力上限与设定边界：休闲档不该出现势力斗争与宏观社会调控。
-     * 空值按 standard 处理（历史数据语义 = 改造前的行为）。</p>
+     * <p>决定这个世界跑「生活模拟」还是「全量世界」：日常模式不生成势力、不调度宏观、
+     * 初始化不含宏观模板、页面是另一套。创建时确定且不可更改。</p>
+     *
+     * <p>列名沿用历史的 {@code tone}：值域已换，但列名变更会牵动世界库迁移与外部工具，
+     * 收益不抵成本。</p>
      */
-    @Column(length = 16)
-    private String tone;
+    @Column(name = "tone", length = 16)
+    private String worldMode;
+
+    /**
+     * Output language of everything the model writes for this world ({@code zh-CN} / {@code en-US}).
+     *
+     * <p>Instruction text is always English; only prose follows this column. Snapshotted from the UI
+     * locale on creation and changeable afterwards, so unlike {@link #worldMode} it is not frozen
+     * once written.</p>
+     */
+    @Column(name = "content_language", length = 16)
+    private String contentLanguage;
 
     /** 时代背景 */
     @Column(length = 50)
@@ -124,11 +137,11 @@ public class ActorWorldSetting {
     /**
      * 插入前回调：填充时间与默认值。
      */
-    /** 世界时间轴（游戏秒）：R5 起由 {@code WorldTimeListener} 统一填充，读不到时钟写 0 并告警。 */
+    /** 世界时间轴（游戏秒）： 起由 {@code WorldTimeListener} 统一填充，读不到时钟写 0 并告警。 */
     @Column(name = "game_second")
     private Long gameSecond;
 
-    /** 乐观锁版本号（R5 标准列）：JPA {@code @Version} 维护，每次更新 +1。 */
+    /** 乐观锁版本号（标准列）：JPA {@code @Version} 维护，每次更新 +1。 */
     @Version
     @Column(name = "row_version", nullable = false)
     private long rowVersion;

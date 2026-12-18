@@ -12,7 +12,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * WorldGenSchemaValidator 的 story-plan 校验（M4 story-plan 工作流，2026-09-29_06）单元测试。
+ * WorldGenSchemaValidator 的 story-plan 校验（story-plan 工作流，_06）单元测试。
  * <p>职责：验证——故事引擎三层结构校验（三段 + essence 必填 / 类型 / 裸对象包裹 / issues）、
  * 风格档案校验（tone/narrative_persona 必填 / 类型 / 裸对象包裹）、read 读取容错。</p>
  */

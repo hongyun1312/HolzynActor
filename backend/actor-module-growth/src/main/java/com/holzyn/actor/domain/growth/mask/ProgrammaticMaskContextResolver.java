@@ -19,10 +19,10 @@
 package com.holzyn.actor.domain.growth.mask;
 
 import com.holzyn.actor.shared.util.NpcRefs;
-import com.holzyn.actor.shared.dto.CharacterRelationView;
-import com.holzyn.actor.shared.dto.NpcDiagnosticView;
+import com.holzyn.actor.shared.dto.character.CharacterRelationView;
+import com.holzyn.actor.shared.dto.character.NpcDiagnosticView;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
-import com.holzyn.actor.shared.port.NpcDiagnosticsPort;
+import com.holzyn.actor.shared.port.character.NpcDiagnosticsPort;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -62,7 +62,12 @@ public class ProgrammaticMaskContextResolver implements MaskContextSource {
     private static final String[] PRIVATE_PLACE_WORDS = {"家", "宅", "房", "屋", "居", "卧", "闺", "厢", "书斋", "内室", "寝"};
     /** 权威身份关键词（对方 occupation/title 命中任一 → before_authority） */
     private static final String[] AUTHORITY_WORDS = {"村长", "族长", "里正", "保长", "上官", "头领", "庄主", "门主", "长老",
-            "师父", "县令", "县丞", "典史", "官", "衙", "保甲"};
+            "师父", "县令", "县丞", "典史", "官", "衙", "保甲",
+            // Modern and industrial equivalents. The vocabulary used to stop at the county magistrate, so a
+            // town mayor, a police chief or a factory manager read as a peer and the mask never tightened.
+            "镇长", "乡长", "县长", "市长", "区长", "局长", "署长", "所长", "校长", "院长", "经理", "总裁",
+            "董事", "会长", "主席", "书记", "主任", "主管", "上司", "队长", "警长", "警官", "法官", "检察官",
+            "监工", "工头", "掌柜"};
     /** 仇怨关系关键词（关系类型/描述命中任一 → before_rival） */
     private static final String[] RIVAL_WORDS = {"敌", "仇", "怨", "对头"};
     /** 伴侣关系关键词（关系类型命中任一 → before_partner） */

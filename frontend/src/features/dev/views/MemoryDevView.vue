@@ -12,10 +12,7 @@
   SPDX-License-Identifier: Apache-2.0
 -->
 <template>
-  <PageHeader
-    title="记忆"
-    desc="记忆健康度、注入预览、项目记忆与漂移度量。"
-  >
+  <PageHeader title="记忆" desc="记忆健康度、注入预览、项目记忆与漂移度量。">
     <template #actions>
       <el-tag v-if="page.lastAt" size="small" effect="plain">数据于 {{ page.lastAt }}</el-tag>
     </template>
@@ -31,7 +28,14 @@
     <el-tab-pane label="记忆内核" name="core" :lazy="true">
       <DevCard title="记忆健康度" desc="选一个角色看它的记忆库健康：条目数、过期率、向量化状态。">
         <template #actions>
-          <el-select v-model="characterRef" size="small" filterable placeholder="选择角色" style="width: 200px" @change="reloadFocus">
+          <el-select
+            v-model="characterRef"
+            size="small"
+            filterable
+            placeholder="选择角色"
+            style="width: 200px"
+            @change="reloadFocus"
+          >
             <el-option v-for="n in npcs" :key="n.ref" :label="n.name" :value="n.ref" />
           </el-select>
           <el-button size="small" @click="reloadFocus">刷新</el-button>
@@ -43,12 +47,21 @@
 
     <!-- ② 注入预览 -->
     <el-tab-pane label="注入预览" name="injection" :lazy="true">
-      <DevCard title="注入预览" desc="给定一句输入，看引擎会为它检索并注入哪些记忆——「角色为什么突然提起那件事」的答案在这里。">
+      <DevCard
+        title="注入预览"
+        desc="给定一句输入，看引擎会为它检索并注入哪些记忆——「角色为什么突然提起那件事」的答案在这里。"
+      >
         <template #actions>
           <el-select v-model="characterRef" size="small" filterable placeholder="选择角色" style="width: 190px">
             <el-option v-for="n in npcs" :key="n.ref" :label="n.name" :value="n.ref" />
           </el-select>
-          <el-input v-model="query" size="small" placeholder="试一句输入（如：你还记得上次的雨吗）" style="width: 280px" @keyup.enter="loadInjection" />
+          <el-input
+            v-model="query"
+            size="small"
+            placeholder="试一句输入（如：你还记得上次的雨吗）"
+            style="width: 280px"
+            @keyup.enter="loadInjection"
+          />
           <el-button size="small" :loading="injecting" @click="loadInjection">预览</el-button>
         </template>
         <DevAuto v-if="injectionPreview" :value="injectionPreview" />
@@ -77,7 +90,10 @@
 
     <!-- ④ 漂移度量 -->
     <el-tab-pane label="漂移度量" name="drift" :lazy="true">
-      <DevCard title="人格漂移度量" desc="目标一致率 / 矛盾率 / Token 成本 + 按日趋势 + 按角色排行——「角色越演越不像自己」的量化证据。">
+      <DevCard
+        title="人格漂移度量"
+        desc="目标一致率 / 矛盾率 / Token 成本 + 按日趋势 + 按角色排行——「角色越演越不像自己」的量化证据。"
+      >
         <template #actions>
           <el-select v-model="driftDays" size="small" style="width: 120px" @change="reloadDrift">
             <el-option label="近 7 天" :value="7" />
@@ -108,9 +124,15 @@ import HIcon from '@/shared/components/HIcon.vue'
 import DevCard from '../components/DevCard.vue'
 import DevAuto from '../components/DevAuto.vue'
 import {
-  fetchMemoryHealth, fetchInjectionPreview, fetchInjectRoute, fetchWorldMemoryOverview,
-  fetchChronicle, fetchWorldEntities, fetchDriftMetrics, fetchDevNpcs
+  fetchInjectionPreview,
+  fetchInjectRoute,
+  fetchWorldMemoryOverview,
+  fetchChronicle,
+  fetchWorldEntities,
+  fetchDriftMetrics,
+  fetchDevNpcs
 } from '@/shared/api/dev'
+import { fetchMemoryHealth } from '@/shared/api'
 import { useDevPage } from '../useDevPage'
 import { devContext } from '../devContext'
 
@@ -142,18 +164,29 @@ const chronicle = computed(() => page.data?.chronicle)
 const entities = computed(() => page.data?.entities)
 
 // 首屏数据到达后回填漂移结果；默认选中第一个角色并立即取它的记忆健康度
-watch(() => page.data?.driftData, (v) => { if (v) drift.value = v })
-watch(npcs, (list) => {
-  if (!characterRef.value && list.length) characterRef.value = list[0].ref
-}, { immediate: true })
-watch(characterRef, () => { reloadFocus() })
+watch(
+  () => page.data?.driftData,
+  (v) => {
+    if (v) drift.value = v
+  }
+)
+watch(
+  npcs,
+  (list) => {
+    if (!characterRef.value && list.length) characterRef.value = list[0].ref
+  },
+  { immediate: true }
+)
+watch(characterRef, () => {
+  reloadFocus()
+})
 
 /** 拉当前聚焦角色的记忆健康度 */
 async function reloadFocus() {
   const id = devContext.worldId
   if (!id) return
   try {
-    memoryHealth.value = await fetchMemoryHealth(id, characterRef.value || undefined)
+    memoryHealth.value = await fetchMemoryHealth(id, { characterRef: characterRef.value || undefined })
   } catch (e) {
     memoryHealth.value = { error: e?.message || '读取失败' }
   }
@@ -190,4 +223,3 @@ async function reloadDrift() {
 
 void load
 </script>
-

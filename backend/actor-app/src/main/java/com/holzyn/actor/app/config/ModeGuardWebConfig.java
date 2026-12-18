@@ -19,7 +19,7 @@
 package com.holzyn.actor.app.config;
 
 import com.holzyn.actor.app.web.ModeCapabilityInterceptor;
-import com.holzyn.actor.shared.port.OperatingModePort;
+import com.holzyn.actor.shared.port.world.OperatingModePort;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Configuration;
@@ -27,46 +27,49 @@ import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
 /**
- * 注册 {@link ModeCapabilityInterceptor}（运行模式能力守卫）。
+ * Registers ModeCapabilityInterceptor, the guard for the capabilities of the current operating
+ * mode.
  *
- * <p><b>为什么单独一个 {@code WebMvcConfigurer}</b>：既有 {@code WebMvcConfig} 的构造器带
- * {@code @Value} 参数并被测试直接 {@code new}，往里加依赖会打断那些构造点（AGENTS §8.1.2 禁止改
- * 既有构造器签名）。Spring 允许多个 {@code WebMvcConfigurer} 并存，各管一段。</p>
+ * A separate WebMvcConfigurer exists because the existing WebMvcConfig takes @Value constructor
+ * parameters and is instantiated directly by tests, so adding a dependency there would break those
+ * construction sites, which AGENTS section 8.1.2 forbids. Spring allows several WebMvcConfigurer
+ * beans side by side, each owning one concern.
  *
- * <p><b>为什么用 {@link ObjectProvider} 而不是直接注入</b>：模式端口由 world 构件提供，切片测试
- * 与裁剪装配下可能不存在。守卫缺失时应该「不拦」而不是「起不来」——把可选依赖做成硬依赖，
- * 只会让任何一个只装配了部分构件的上下文全部失败。</p>
+ * An ObjectProvider is used instead of a direct injection because the mode port is provided by the
+ * world artifact and may be absent in slice tests and trimmed assemblies. A missing guard should
+ * mean no interception rather than a failed start, and turning an optional dependency into a hard
+ * one would make every context that assembles only part of the artifacts fail.
  *
- * <p><b>为什么排在全局上下文拦截器之后（order=10）</b>：历史上只有
- * {@code WorldContext} 会切换「这次请求读哪个库」。守卫读的是世界库里的模式行，若某天有人把模式
- * 守卫标注到 {@code @GlobalContext} 接口上，排在前面会读到挂载世界的库并给出「另一个项目的模式」——
- * 那是静默的错误判定。排在后面会因目录库没有该表而直接报错，错得清楚。</p>
+ * The order is 10, after the global context interceptor, because historically only WorldContext
+ * switched which database a request reads. The guard reads the mode row from the world database,
+ * and if the guard were ever placed on a @GlobalContext interface, running earlier would read the
+ * mounted world database and report the mode of another project, which is a silent misjudgement.
+ * Running later fails outright because the catalog database has no such table, and that error is
+ * unambiguous.
  *
- * <p>只挂 {@code /api/**}：静态资源、SSE 心跳不参与。真正被拦的只有显式标注了
- * {@code @RequiresModeCapability} 的方法，其余请求只多一次注解查找。</p>
+ * Only /api/** is intercepted, leaving static resources and SSE heartbeats out. The requests
+ * actually blocked are the methods explicitly annotated with @RequiresModeCapability, and every
+ * other request pays only one annotation lookup.
  *
- * <p>所属模块：app（装配层）</p>
+ * Owning module: app, the assembly layer.
  */
 @Slf4j
 @Configuration
 public class ModeGuardWebConfig implements WebMvcConfigurer {
 
-    /** 运行模式端口（可选：构件裁剪/切片测试时可能不存在） */
+    /** Operating mode port, optional because trimmed assemblies and slice tests may not provide it. */
     private final ObjectProvider<OperatingModePort> operatingModePort;
 
     /**
-     * 创建配置。
-     *
-     * @param operatingModePort 运行模式端口提供者
+     * Creates the configuration with the given operating mode port provider.
      */
     public ModeGuardWebConfig(ObjectProvider<OperatingModePort> operatingModePort) {
         this.operatingModePort = operatingModePort;
     }
 
     /**
-     * 注册能力守卫（端口缺失时跳过并留一条 WARN）。
-     *
-     * @param registry 拦截器注册表
+     * Registers the capability guard, skipping registration and logging a WARN when the port is
+     * absent.
      */
     @Override
     public void addInterceptors(InterceptorRegistry registry) {

@@ -57,7 +57,7 @@ class AssistantModeResolverTest {
         assertTrue(resolver.resolve("帮我排查一下这次调用失败", "narrative").mode().equals("fact"));
     }
 
-    // ==================== M5：三参重载（API 层逐轮覆盖，不污染问题文本） ====================
+    // ====================：三参重载（API 层逐轮覆盖，不污染问题文本） ====================
 
     @Test
     void overrideFactWinsAndKeepsQuestionIntact() {

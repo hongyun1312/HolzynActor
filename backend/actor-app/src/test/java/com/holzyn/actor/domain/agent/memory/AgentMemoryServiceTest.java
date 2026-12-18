@@ -29,13 +29,18 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * AgentMemoryService（B4 F5 行动/事件→记忆 + F18 项目级记忆写入方）单元测试
- * （与实现同包，domain/agent/memory）。
- * <p>职责：验证非对话经历沉淀（special 双轨/crowd 仅 ref/去重/预算淘汰含 ref）、
- * 项目级大事记写入（characterId=null+ref=null/去重/预算淘汰）、检索
- * （recency 指数衰减评分/relevance 文本降级/命中刷新 last_access_at/access_count）、静态评分函数。</p>
- * <p>测试要点对齐系统框架 V2.0 §4.2：多类存取、ref 双类型、recency 边界、relevance 降级、
- * 行动沉淀去重（复用 isDuplicate）、预算淘汰含 ref、项目级记忆写入。</p>
+ * Unit tests for AgentMemoryService, the F5 writer that turns actions and events into memories and the F18 writer of
+ * project-level memories, in the same package as the implementation, domain/agent/memory.
+ *
+ * It verifies the deposition of non-dialogue experiences, namely the special dual track, the crowd track with only a
+ * ref, deduplication and budget eviction including the ref; the writing of the project-level chronicle with
+ * characterId=null and ref=null, its deduplication and its budget eviction; retrieval with the exponential recency
+ * score, the textual relevance degradation and the refresh of last_access_at and access_count on a hit; and the static
+ * scoring functions.
+ *
+ * The test points follow section 4.2 of the system framework V2.0: storing and reading several kinds, the two ref types,
+ * the recency boundaries, the relevance degradation, deduplication of action deposition through isDuplicate, budget
+ * eviction including the ref, and project-level memory writes.
  */
 class AgentMemoryServiceTest {
 
@@ -46,7 +51,7 @@ class AgentMemoryServiceTest {
     void setUp() {
         memoryRepository = Mockito.mock(ActorMemoryRepository.class);
         service = new AgentMemoryService(memoryRepository);
-        // @Value 字段在单元测试中不注入，统一回填生产默认值
+        // @Value fields are not injected in unit tests, so the production defaults are filled in explicitly.
         ReflectionTestUtils.setField(service, "budget", 50);
         ReflectionTestUtils.setField(service, "dedupThreshold", 0.6);
         ReflectionTestUtils.setField(service, "retrievalTopK", 8);
@@ -54,10 +59,11 @@ class AgentMemoryServiceTest {
         when(memoryRepository.save(any(ActorMemory.class))).thenAnswer(inv -> inv.getArgument(0));
     }
 
-    // ==================== recordObservation（F5 行动经历） ====================
+    // ==================== recordObservation (F5 action experience) ====================
 
     /**
-     * 特殊 NPC（special:{id}）经历记忆双轨落库：character_id + character_ref 同时写入。
+     * The experience memory of a special NPC, referenced as special:{id}, is persisted on both tracks: character_id and
+     * character_ref are written together.
      */
     @Test
     void recordObservationForSpecialWritesDualTrack() {
@@ -78,11 +84,14 @@ class AgentMemoryServiceTest {
     }
 
     /**
-     * 普通型 NPC 经历记忆：单表后会一并写 character_id（={@code actor_profile.id}）与 character_ref。
-     * <p><b>G1a 语义变化</b>：B4 双轨时代"普通型只有 character_ref、character_id 为 null"，是因为普通型
-     * 行在另一张表（{@code actor_profile_ordinary.id} 与 {@code actor_profile.id} 不同源，写入会串号）；
-     * 单主表后 {@code npc:{id}} 的数字部分<b>就是</b>主键，故 character_id 恒可写——口径见
-     * {@code AgentMemoryService} 的 {@code NpcRefs.idOf(ref)}。</p>
+     * The experience memory of an ordinary NPC: after the single-table change both character_id, which equals
+     * actor_profile.id, and character_ref are written.
+     *
+ * G1a changed the semantics. In the dual-track era an ordinary NPC had only character_ref and a null
+     * character_id, because ordinary rows lived in another table and actor_profile_ordinary.id did not share its source
+     * with actor_profile.id, so writing it would have crossed the identifiers. After the single main table the numeric
+     * part of npc:{id} is the primary key itself, so character_id can always be written; the criterion is
+     * NpcRefs.idOf(ref) in AgentMemoryService.
      */
     @Test
     void recordObservationForCommonNpcWritesBothTracks() {
@@ -101,7 +110,8 @@ class AgentMemoryServiceTest {
     }
 
     /**
-     * 去重（复用 MemoryService.isDuplicate）：与已有记忆文本重叠度过高 → 丢弃不落库。
+     * Deduplication through MemoryService.isDuplicate: when the overlap with an existing memory text is too high, the
+     * new memory is dropped and not persisted.
      */
     @Test
     void recordObservationDedupedAgainstExisting() {
@@ -115,11 +125,13 @@ class AgentMemoryServiceTest {
     }
 
     /**
-     * 预算淘汰含 ref（复用 MemoryService.evictToBudget）：同 ref 记忆超预算软删低价值旧记忆。
+     * Budget eviction including the ref, through MemoryService.evictToBudget: when the memories of one ref exceed the
+     * budget, the low-value old ones are soft-deleted.
      */
     @Test
     void recordObservationEvictsOverBudgetIncludingRef() {
-        // 内存仓库：写库后 reload 可见新增（模拟真实 DB），便于验证「超预算淘汰」
+        // The in-memory repository makes new rows visible through reload after a save, like a real database, so budget
+        // eviction can be verified.
         List<ActorMemory> store = new java.util.ArrayList<>(List.of(
                 mem(1L, 1, LocalDateTime.now().minusDays(2), "旧低价值"),
                 mem(2L, 3, LocalDateTime.now().minusHours(1), "较高价值")));
@@ -133,12 +145,12 @@ class AgentMemoryServiceTest {
             }
             return m;
         });
-        // 预算 2：写入第 3 条后超预算 1 条 → 淘汰「重要度低+旧」
+        // The budget is 2, so writing a third memory exceeds it by one and the low-importance, old one is evicted.
         ReflectionTestUtils.setField(service, "budget", 2);
 
         service.recordObservation(100L, "npc:12", "新经历", 4);
 
-        // 第一次 save=新记忆；第二次 save=淘汰软删（旧低价值 deleted=1）
+        // The first save writes the new memory and the second soft-deletes the old low-value one with deleted=1.
         ArgumentCaptor<ActorMemory> cap = ArgumentCaptor.forClass(ActorMemory.class);
         verify(memoryRepository, times(2)).save(cap.capture());
         List<ActorMemory> all = cap.getAllValues();
@@ -148,10 +160,11 @@ class AgentMemoryServiceTest {
         assertEquals("旧低价值", evicted.getContent());
     }
 
-    // ==================== recordProjectMemory（F18 项目级大事记） ====================
+    // ==================== recordProjectMemory (F18 project-level chronicle) ====================
 
     /**
-     * 项目级大事记：characterId=null + character_ref=null（所有角色可见），kind=fact。
+     * The project-level chronicle uses characterId=null and character_ref=null, so every character sees it, with
+     * kind=fact.
      */
     @Test
     void recordProjectMemoryWritesProjectLevel() {
@@ -171,7 +184,8 @@ class AgentMemoryServiceTest {
     }
 
     /**
-     * 项目级大事记去重：与已有项目级记忆文本重叠 → 丢弃不落库。
+     * Project-level chronicle deduplication: when the text overlaps an existing project-level memory, the new one is
+     * dropped and not persisted.
      */
     @Test
     void recordProjectMemoryDeduped() {
@@ -185,7 +199,8 @@ class AgentMemoryServiceTest {
     }
 
     /**
-     * 项目级预算淘汰：超预算软删低价值项目级记忆（F18 与既有项目级记忆共用预算）。
+     * Project-level budget eviction: when the budget is exceeded, the low-value project-level memories are soft-deleted,
+     * since F18 memories share the budget with the existing project-level ones.
      */
     @Test
     void recordProjectMemoryEvictsOverBudget() {
@@ -206,7 +221,7 @@ class AgentMemoryServiceTest {
 
         service.recordProjectMemory(100L, "新增大事记", 4);
 
-        // 第一次 save=新记忆；第二次 save=淘汰软删（旧日常琐事 deleted=1）
+        // The first save writes the new memory and the second soft-deletes the old daily trivia with deleted=1.
         ArgumentCaptor<ActorMemory> cap = ArgumentCaptor.forClass(ActorMemory.class);
         verify(memoryRepository, times(2)).save(cap.capture());
         List<ActorMemory> all = cap.getAllValues();
@@ -216,11 +231,12 @@ class AgentMemoryServiceTest {
         assertEquals("旧日常琐事", evicted.getContent());
     }
 
-    // ==================== 检索（Smallville 评分） ====================
+    // ==================== Retrieval (Smallville scoring) ====================
 
     /**
-     * recency 基准选择（V1.1.4）：event 用事件发生时间，旧事不会因被反复检索而"变年轻"；
-     * access 保留旧行为（最近命中优先，无命中回退创建时间）。
+     * Recency baseline selection from V1.1.4: an event uses the time it happened, so an old memory does not get younger
+     * just because it is retrieved repeatedly, while access keeps the old behaviour, preferring the last hit and falling
+     * back to the creation time when there is none.
      */
     @Test
     void recencyBasisSelectsEventOrAccess() {
@@ -233,7 +249,8 @@ class AgentMemoryServiceTest {
     }
 
     /**
-     * recency 指数衰减：无基准=0；刚发生=1；衰减半程后≈e^-1；负龄钳制为 1。
+     * Exponential recency decay: no baseline gives 0, something that just happened gives 1, half way through the decay
+     * gives about e to the power of minus one, and a negative age is clamped to 1.
      */
     @Test
     void recencyScoreDecaysExponentially() {
@@ -248,22 +265,25 @@ class AgentMemoryServiceTest {
     }
 
     /**
-     * 检索总评分：重要度主导 + recency + relevance 加分。
+     * The total retrieval score is dominated by importance and adds recency and relevance.
      */
     @Test
     void retrievalScoreWeights() {
-        // 高重要度旧记忆 vs 低重要度新记忆：重要度主导（2×5 vs 2×1+3=5 → 高重要度仍胜）
+        // An old high-importance memory against a new low-importance one: importance dominates, since 2 times 5 beats 2
+        // times 1 plus 3, so the high-importance one still wins.
         double highOld = AgentMemoryService.retrievalScore(5, 0.1, 0);
         double lowNew = AgentMemoryService.retrievalScore(1, 1.0, 0);
         assertTrue(highOld > lowNew, "重要度主导：高重要度旧记忆仍高于低重要度新记忆");
-        // 相关性加分：同重要度同新近度下 query 相关的更高
+        // Relevance adds points: with equal importance and equal recency, the memory related to the query scores
+        // higher.
         double related = AgentMemoryService.retrievalScore(3, 0.5, 0.8);
         double unrelated = AgentMemoryService.retrievalScore(3, 0.5, 0);
         assertTrue(related > unrelated, "relevance 加分");
     }
 
     /**
-     * 检索（recency 衰减 + relevance 降级）：按评分排序取 top-K，命中刷新 last_access_at/access_count。
+     * Retrieval with recency decay and relevance degradation sorts by score, takes the top K and refreshes
+     * last_access_at and access_count on a hit.
      */
     @Test
     void retrieveRanksByScoreAndTouches() {
@@ -279,7 +299,7 @@ class AgentMemoryServiceTest {
         assertEquals(2, result.size(), "topK=2");
         assertEquals("昨日与城主密谈边境战事", result.get(0).getContent(),
                 "重要度最高且 query 相关（relevance 命中）应排第一");
-        // 命中刷新 last_access_at/access_count
+        // A hit refreshes last_access_at and access_count.
         ArgumentCaptor<ActorMemory> touched = ArgumentCaptor.forClass(ActorMemory.class);
         verify(memoryRepository, times(2)).save(touched.capture());
         for (ActorMemory t : touched.getAllValues()) {
@@ -288,7 +308,8 @@ class AgentMemoryServiceTest {
     }
 
     /**
-     * 检索无 query → 仅重要度+新近排序；空参/非法 ref → 空列表。
+     * Retrieval without a query sorts by importance and recency only, and an empty argument or an illegal ref yields an
+     * empty list.
      */
     @Test
     void retrieveWithoutQueryAndInvalidRef() {
@@ -308,7 +329,8 @@ class AgentMemoryServiceTest {
     }
 
     /**
-     * 特殊角色检索兼容存量：仅 character_id 的旧记忆（B4 前无 ref）一并纳入检索。
+     * Retrieval for a special character stays compatible with existing data: old memories that have only a character_id
+ * and no ref, as written before, are included as well.
      */
     @Test
     void retrieveMergesLegacyCharacterIdMemories() {
@@ -324,10 +346,11 @@ class AgentMemoryServiceTest {
         assertEquals("存量旧记忆仅 character_id", result.get(0).getContent());
     }
 
-    // ==================== M5 分场景注入器接入（MemoryInjectorService 字段注入） ====================
+    // ==================== scenario-specific injector integration through the MemoryInjectorService field ====================
 
     /**
-     * M5 注入器可用：memoryContext 对话场景走统一注入器（build + render），不再走旧 rankForInjection 路径。
+ * With the injector available, the dialogue scenario of memoryContext goes through the unified injector, using
+     * build and render, instead of the old rankForInjection path.
      */
     @Test
     void memoryContextUsesInjectorWhenAvailable() {
@@ -348,12 +371,13 @@ class AgentMemoryServiceTest {
     }
 
     /**
-     * M5 注入器返回空结果（不可用/无内容）：回退旧 rankForInjection 路径保持行为。
+ * When the injector returns nothing, because it is unavailable or has no content, the old rankForInjection path
+     * takes over and keeps the previous behaviour.
      */
     @Test
     void memoryContextFallsBackWhenInjectorReturnsEmpty() {
         ReflectionTestUtils.setField(service, "memoryEnabled", true);
-        // 旧路径 rankForInjection 用 topK 字段（与 retrieve 的 retrievalTopK 独立）
+        // The old rankForInjection path uses the topK field, which is independent of retrievalTopK used by retrieve.
         ReflectionTestUtils.setField(service, "topK", 8);
         MemoryInjectorService injector = Mockito.mock(MemoryInjectorService.class);
         ReflectionTestUtils.setField(service, "injectorService", injector);
@@ -372,8 +396,9 @@ class AgentMemoryServiceTest {
     }
 
     /**
-     * 带 query 重载：query 透传注入器（tier 判定与 L2 语义检索的情境文本）——
-     * 修复「对话注入空查询→memory_tier 空跑 + L2 相关性=0」缺陷（2026-09-30 长跑实测）。
+     * The overload that takes a query passes it through to the injector as the situational text for the tier decision
+     * and the semantic L2 retrieval. This fixes the defect where dialogue injection used an empty query, so memory_tier
+ * ran on nothing and L2 relevance stayed at 0, as measured in the long run.
      */
     @Test
     void memoryContextThreadsQueryToInjector() {
@@ -393,9 +418,48 @@ class AgentMemoryServiceTest {
         verify(injector).build(100L, "npc:3", "dialog", "今日集市上发生了什么", null);
     }
 
-    // ==================== 辅助 ====================
+    /**
+     * Memory text hygiene: transport markers stripped, and the source mapped to action by the decision marker, where the
+     * old implementation wrote the table default dialog for every row.
+     */
+    @Test
+    void recordObservationStripsTransportAndMapsSource() {
+        when(memoryRepository.findByProjectIdAndCharacterRefAndDeletedOrderByCreatedAtDesc(anyLong(), anyString(), eq(0)))
+                .thenReturn(List.of());
 
-    /** 构造记忆实体 */
+        service.recordObservation(100L, "npc:3",
+                "沈伯年：途中交互（周春妮）：停下与周春妮搭话：春妮，这么晚了还往祠里来？", 3, "AI");
+
+        ArgumentCaptor<ActorMemory> cap = ArgumentCaptor.forClass(ActorMemory.class);
+        verify(memoryRepository).save(cap.capture());
+        ActorMemory m = cap.getValue();
+        assertEquals("停下与周春妮搭话：春妮，这么晚了还往祠里来？", m.getContent());
+        assertEquals("action", m.getSource(), "决策来源标记应归为 action 来源");
+        assertEquals("AI", m.getDecisionSource());
+    }
+
+    /**
+     * A daily plan is stored as one readable "what happens at which hour" line, not the raw plan JSON.
+     */
+    @Test
+    void recordPlanStoresReadableDigest() {
+        when(memoryRepository.findByProjectIdAndCharacterRefAndDeletedOrderByCreatedAtDesc(anyLong(), anyString(), eq(0)))
+                .thenReturn(List.of());
+        String json = "{\"date_game_day\":377712,\"items\":[{\"hour\":6,\"action\":\"起身烧水。\",\"target\":\"\"},"
+                + "{\"hour\":8,\"action\":\"巡渠\",\"target\":\"\"}]}";
+
+        service.recordPlan(100L, "npc:3", json, 3);
+
+        ArgumentCaptor<ActorMemory> cap = ArgumentCaptor.forClass(ActorMemory.class);
+        verify(memoryRepository, org.mockito.Mockito.atLeastOnce()).save(cap.capture());
+        ActorMemory plan = cap.getAllValues().stream()
+                .filter(x -> "plan".equals(x.getType())).findFirst().orElseThrow();
+        assertEquals("Today's plan: 6:00 起身烧水; 8:00 巡渠。", plan.getContent());
+    }
+
+    // ==================== Helpers ====================
+
+    /** Builds a memory entity. */
     private ActorMemory mem(long id, int importance, LocalDateTime createdAt, String content) {
         ActorMemory m = new ActorMemory();
         m.setId(id);

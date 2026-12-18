@@ -19,7 +19,7 @@
 package com.holzyn.actor.domain.world.fact.service.impl.service;
 
 import com.holzyn.actor.shared.util.NpcRefs;
-import com.holzyn.actor.shared.dto.CharacterProfileView;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
 import com.holzyn.actor.domain.world.fact.entity.ActorWorldFact;
 import com.holzyn.actor.domain.world.fact.entity.ActorWorldFactKnowledge;
@@ -34,7 +34,7 @@ import java.util.List;
 /**
  * 事实认知写入口实现。
  *
- * <p>M4 的在场判定继续用 {@code actor_profile.location}（与本地点表同源、零额外依赖），
+ * <p> 的在场判定继续用 {@code actor_profile.location}（与本地点表同源、零额外依赖），
  * 与 FactPerceptionSubscriber 口径一致；后续接坐标精度时只换内部查询，方法签名不变。</p>
  */
 @Slf4j

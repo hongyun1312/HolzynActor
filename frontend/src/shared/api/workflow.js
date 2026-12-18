@@ -16,64 +16,75 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-// 新建项目「工作流」API：文件解析工作流 / 世界初始化工作流（均为 SSE 流式，前端控制台实时显示后端日志）
-// 事件约定：log={level,message,time}（一行后端日志）、stage={name,index,total}（阶段进度）、
-// result=工作流结果 VO（parse→WorldParseResultVO / init→WorldInitResultVO）、error={message}
-// ：统一走 shared/sse/sseClient.streamFetch（fetch + ReadableStream 解析/错误分类统一）。
+// New-project workflow APIs: file parse and world init. Both stream via SSE so the wizard
+// console can show backend logs live.
+// Events: log={level,message,time}, stage={name,index,total},
+// result=WorldParseResultVO or WorldInitResultVO, error={message}.
+// Both go through shared/sse/sseClient.streamFetch for uniform error classification.
 
 import { streamFetch, SSE_EVENTS } from '@/shared/sse/sseClient'
+import { t } from '@/i18n'
+import axios from 'axios'
+import { unwrap } from './client'
+import { subscribeTask } from './tasks'
 
 /**
- * 文件解析工作流（SSE）：分段 →（可选扩写）→ 建项目落世界观表 → 知识库存储 → 角色分离入库。
- * 扩写由用户决定：expand=false（默认）分段后原样入库；expand=true 自动 AI 扩写不足 1500 字的分段。
+ * File-parse workflow (SSE): split, optionally expand, create the project plus world setting,
+ * store knowledge docs, then separate characters into the cast.
+ * Expansion is opt-in: expand=false (default) stores chunks as written; expand=true lets AI
+ * expand any chunk under 1500 characters.
  *
- * @param files 选中的原始 File 列表（txt/md）
+ * @param files raw File list to parse (txt/md)
  *
- * @param expand true=自动扩写不足 1500 字的分段 / false=不扩写（默认）
+ * @param expand true=AI expand short chunks / false=store as written (default)
  *
- * @param handlers 事件回调：{ onLog(line), onStage(stage), onResult(result) }
+ * @param handlers callbacks: { onLog(line), onStage(stage), onResult(result) }; `worldMode` here
+ * sets the mode of the created world ('normal' | 'daily'), the wizard's daily branch relies on it
  *
- * @return Promise<result>（result 事件载荷；遇 error 事件抛 Error）
+ * @return Promise<result> (the result event payload; rejects on an error event)
  */
 export const parseWorkflowStream = async (files, expand, handlers = {}) => {
   if (typeof expand === 'object' && expand !== null) {
-    // 兼容旧调用（第二个参数直接传 handlers）
+    // Legacy calls passed the handlers object as the second argument
     handlers = expand
     expand = false
   }
   const fd = new FormData()
   files.forEach((f) => fd.append('files', f))
   fd.append('expand', expand ? 'true' : 'false')
-  let lastErr = null
-  const { promise } = streamFetch({
-    url: '/api/v1/worlds/import/workflow',
-    method: 'POST',
-    body: fd,
-    onEvent: (name, data) => {
-      if (name === SSE_EVENTS.LOG) handlers.onLog?.(data)
-      else if (name === SSE_EVENTS.STAGE) handlers.onStage?.(data)
-      else if (name === SSE_EVENTS.RESULT) handlers.onResult?.(data)
-    },
-    onError: (err) => {
-      lastErr = err
-    }
+  if (handlers.worldMode) fd.append('worldMode', handlers.worldMode)
+  const task = await unwrap(axios.post('/api/v1/worlds/import/runs', fd, { timeout: 0 }))
+  return new Promise((resolve, reject) => {
+    subscribeTask(task.taskId, {
+      onEvent: (name, data) => {
+        if (name === 'log') handlers.onLog?.(data)
+        else if (name === 'stage') handlers.onStage?.(data)
+      },
+      onTerminal: (name, data) => {
+        if (name === 'result') {
+          handlers.onResult?.(data)
+          resolve(data)
+        } else {
+          const message = data?.message || t('shared.api.noResult')
+          handlers.onError?.({ message })
+          reject(new Error(message))
+        }
+      }
+    })
   })
-  const result = await promise
-  if (lastErr) throw lastErr
-  if (!result) throw new Error('解析未返回结果')
-  return result
 }
 
 /**
- * 世界初始化工作流（SSE）：地点 → 角色卡 → 字段字典+普通NPC → 关系拓扑 → 世界时间 → 知识向量化。
+ * World init workflow (SSE): places, character cards, field dictionary plus ordinary NPCs,
+ * relationship graph, world clock, knowledge vectorisation.
  *
- * @param projectId 项目 ID
+ * @param projectId project id
  *
- * @param rebuild true=全量重建 / false=跳过已生成（幂等）
+ * @param rebuild true=full rebuild / false=skip what already exists (idempotent)
  *
- * @param handlers 事件回调：{ onLog(line), onStage(stage), onResult(result) }
+ * @param handlers callbacks: { onLog(line), onStage(stage), onResult(result) }
  *
- * @return Promise<result>（result 事件载荷；遇 error 事件抛 Error）
+ * @return Promise<result> (the result event payload; rejects on an error event)
  */
 export const initWorkflowStream = async (projectId, rebuild, handlers = {}) => {
   let lastErr = null
@@ -93,6 +104,6 @@ export const initWorkflowStream = async (projectId, rebuild, handlers = {}) => {
   })
   const result = await promise
   if (lastErr) throw lastErr
-  if (!result) throw new Error('世界初始化未返回结果')
+  if (!result) throw new Error(t('shared.api.worldInitNoResult'))
   return result
 }

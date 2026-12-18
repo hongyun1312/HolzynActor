@@ -19,6 +19,7 @@
 package com.holzyn.actor.domain.mapgen.model;
 
 import com.holzyn.actor.domain.mapgen.algo.MapPlacer;
+import com.holzyn.actor.shared.util.WorldProfile;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -51,9 +52,8 @@ public record MapAssetType(String code, String name, String category, String kin
                            String wallColor, String roofColor, String roofShape, String material,
                            List<String> styleTags, int weight, String description) {
 
-    /** 允许的大类（与 S2 提示词、{@code actor_map_asset_type.category} 严格一致） */
-    public static final List<String> CATEGORIES =
-            List.of("民居", "商铺", "工坊", "公共", "生产", "水工", "自然");
+    /** 允许的大类（与 S2 提示词、{@code actor_map_asset_type.category} 严格一致；唯一来源是 {@link MapAssetBans}） */
+    public static final List<String> CATEGORIES = MapAssetBans.CATEGORIES;
 
     /** 允许的屋顶形制（S4 的几何/渲染按这些形制分支） */
     public static final List<String> ROOF_SHAPES =
@@ -167,21 +167,135 @@ public record MapAssetType(String code, String name, String category, String kin
     }
 
     /**
-     * 按题材挑确定性兜底资产库（AI 关闭 / AI 失败时使用）。
+     * Pre-industrial kit picked by genre, used when the AI is off or failed.
      *
-     * <p><b>为什么必须按题材分</b>：兜底库是「AI 没说话时这张图长什么样」的底线。
-     * 如果它只维护一套「海岛渔村」，那换一个高原集镇的世界、AI 又恰好失败，
-     * 图上就会长出「海带棚屋」「鱼行」——世界数据里的风俗全被兜底库盖掉了。
-     * 这与用户点名的「不许硬编码任何世界观内容」直接冲突。</p>
+     * <p>The fallback decides what the map looks like when nobody spoke, so it cannot be a single
+     * fisher-village library: a highland market town with a failed AI call would sprout kelp sheds.
+     * Era is handled by {@link #fallbackFor(String, String)}, which callers should prefer.
      *
-     * @param genre 题材档（island / river_valley_village / mountain_hamlet / plain_city …）
-     * @return 资产类型库
+     * @param genre genre tier (island / river_valley_village / mountain_hamlet / plain_city ...)
+     * @return asset library
      */
     public static List<MapAssetType> fallbackFor(String genre) {
         if (genre == null || genre.isBlank() || genre.startsWith("island")) {
             return fallbackIsland();
         }
         return fallbackGeneric();
+    }
+
+    /**
+     * Era-aware fallback: the genre kits above are all pre-industrial, so a modern or science-fiction
+     * world fell back to wells, granaries and field ridges whenever the asset AI failed. That is the
+     * exact mismatch a player notices first, and it must not depend on an AI call succeeding.
+     *
+     * @param genre    genre tier, only consulted for pre-industrial worlds
+     * @param eraLevel world tech level (premodern / industrial / modern / future / fantasy)
+     * @return the asset library for that world
+     */
+    public static List<MapAssetType> fallbackFor(String genre, String eraLevel) {
+        if (WorldProfile.hasModernUtilities(eraLevel)) {
+            return fallbackModern(WorldProfile.LEVEL_MODERN.equals(
+                    eraLevel == null ? "" : eraLevel.toLowerCase(java.util.Locale.ROOT)));
+        }
+        if (WorldProfile.hasIndustry(eraLevel)) {
+            return fallbackIndustrial();
+        }
+        return fallbackFor(genre);
+    }
+
+    /**
+     * Modern town kit: blocks, shops, services and car infrastructure, plus the two science-fiction
+     * entries a future world would otherwise lack entirely.
+     *
+     * @param future add the speculative entries (maglev stop, dome greenhouse)
+     * @return 18 to 20 entries
+     */
+    public static List<MapAssetType> fallbackModern(boolean future) {
+        List<MapAssetType> a = new ArrayList<>();
+        a.add(b("house_apartment", "公寓楼", "民居", 24.0, 16.0, 4, 12,
+                "#d3d6d8", "#8b9095", "flat", "concrete", 14, "带电梯的多层住宅，楼下是自行车棚", "电梯", "阳台"));
+        a.add(b("house_row", "联排住宅", "民居", 12.0, 9.0, 2, 3,
+                "#ded2bd", "#7d6a58", "gable", "brick", 14, "一排贴着的独门小楼，前后各一个小院", "联排", "小院"));
+        a.add(b("house_villa", "独栋住宅", "民居", 11.0, 9.0, 2, 3,
+                "#e2dbcd", "#6f5b4a", "hip", "render", 10, "带车库的独栋，院子里种着树", "车库", "院子"));
+        a.add(b("shop_convenience", "便利店", "商铺", 8.0, 7.0, 1, 1,
+                "#e9e9e5", "#3f6f8a", "flat", "glass", 10, "二十四小时亮着灯的临街小店", "冷柜", "玻璃门"));
+        a.add(b("shop_cafe", "咖啡馆", "商铺", 7.0, 6.0, 1, 2,
+                "#e4d8c6", "#5d5147", "flat", "brick", 8, "临街的咖啡与简餐，门口摆着户外座", "外摆", "遮阳篷"));
+        a.add(b("shop_market", "生鲜市场", "商铺", 22.0, 14.0, 1, 1,
+                "#dcd6c6", "#6d7d84", "shed", "steel", 6, "带顶棚的摊位区，清晨最热闹", "摊位", "冷库"));
+        a.add(b("work_garage", "汽修厂", "工坊", 14.0, 11.0, 1, 1,
+                "#b9bdc1", "#4a4f55", "flat", "metal", 5, "举升机与配件架，门口停着待修的车", "举升机", "卷帘门"));
+        a.add(b("pub_school", "学校", "公共", 30.0, 22.0, 3, 4,
+                "#dfd7c6", "#8a5f4a", "flat", "brick", 3, "教学楼围着一个操场", "操场", "教学楼"));
+        a.add(b("pub_clinic", "社区医院", "公共", 22.0, 16.0, 3, 5,
+                "#e6e8e6", "#6f7f8a", "flat", "render", 2, "门诊与急诊同在一栋楼里", "急诊", "门诊"));
+        a.add(b("pub_busstop", "公交站", "公共", 6.0, 2.6, 1, 1,
+                "#cfd4d6", "#4f6f7f", "flat", "glass", 8, "带顶棚与长椅的候车点", "站牌", "候车亭"));
+        a.add(b("pub_parking", "停车场", "公共", 26.0, 18.0, 1, 1,
+                "#7e8388", "#5c6166", "flat", "asphalt", 10, "划了车位的铺装地面", "车位", "出入口"));
+        a.add(b("pub_station", "客运站", "公共", 26.0, 18.0, 2, 3,
+                "#d9dcde", "#54606a", "flat", "steel", 2, "长途车与公交的换乘点", "候车厅", "站台"));
+        a.add(b("prod_warehouse", "仓库", "生产", 22.0, 14.0, 1, 2,
+                "#c8ccce", "#5a6066", "gable", "metal", 6, "钢架大跨的存货仓，货车直接靠门", "货架", "月台"));
+        a.add(b("prod_coldstore", "冷库", "生产", 16.0, 12.0, 1, 1,
+                "#dfe3e5", "#4f6f7f", "flat", "panel", 3, "带压缩机的冷藏库，外机一直在响", "压缩机", "保温板"));
+        a.add(b("water_quay", "码头", "水工", 4.0, 16.0, 1, 1,
+                "#9aa0a4", "#6d7377", "flat", "concrete", 4, "混凝土岸壁，系缆桩沿边排开", "岸壁", "系缆桩"));
+        a.add(b("water_ferry", "轮渡站", "水工", 12.0, 8.0, 1, 2,
+                "#d5d8da", "#4f6f7f", "flat", "steel", 3, "候船厅连着浮码头，班次按潮水调", "候船厅", "浮码头"));
+        a.add(b("nature_park", "公园", "自然", 40.0, 30.0, 1, 1,
+                "#4d6b3f", "#3d5733", "flat", "grass", 6, "铺了步道与草坪的开放绿地", "步道", "草坪"));
+        a.add(b("nature_beach", "沙滩", "自然", 50.0, 30.0, 1, 1,
+                "#d8c9a3", "#c9b98f", "flat", "sand", 4, "退潮后露出的一大片沙地", "潮线", "沙地"));
+        if (future) {
+            a.add(b("pub_maglev", "磁浮站", "公共", 34.0, 16.0, 2, 2,
+                    "#c7d2d8", "#3d5a6b", "dome", "composite", 2, "悬浮轨道从站体上方穿过", "轨道", "穹顶"));
+            a.add(b("prod_dome", "穹顶温室", "生产", 28.0, 28.0, 1, 1,
+                    "#cfe0dc", "#6f8f88", "dome", "glass", 3, "密闭穹顶下的人工耕作区", "穹顶", "补光"));
+        }
+        return a;
+    }
+
+    /**
+     * Industrial kit: works, yards, rail and civic buildings of a world with engines but not yet
+     * mains-everything. Deliberately has no high-rise and no glass towers.
+     *
+     * @return 15 entries
+     */
+    public static List<MapAssetType> fallbackIndustrial() {
+        List<MapAssetType> a = new ArrayList<>();
+        a.add(b("house_terrace", "工人住宅", "民居", 10.0, 8.0, 2, 3,
+                "#c8b9a4", "#6a5545", "gable", "brick", 14, "成排的砖砌住宅，烟囱挨着烟囱", "砖墙", "共用山墙"));
+        a.add(b("house_foreman", "职员住宅", "民居", 11.0, 9.0, 2, 3,
+                "#d6c8b0", "#5f4c3e", "hip", "brick", 10, "带小花园的独栋，做工头的人家住", "花园", "门廊"));
+        a.add(b("shop_general", "杂货行", "商铺", 9.0, 7.0, 1, 2,
+                "#cdb894", "#6a4632", "flat", "wood", 10, "粮油布匹都卖的临街铺面", "招牌", "柜台"));
+        a.add(b("shop_tavern", "酒馆", "商铺", 10.0, 8.0, 1, 2,
+                "#c2a077", "#5a3c2c", "gable", "brick", 8, "下了工就满座的酒馆", "招牌", "长桌"));
+        a.add(b("work_factory", "厂房", "工坊", 30.0, 18.0, 1, 2,
+                "#a9a49c", "#4a453f", "shed", "brick", 6, "锯齿形天窗的车间，机器声不停", "天窗", "烟囱"));
+        a.add(b("work_smithy", "铁工场", "工坊", 14.0, 11.0, 1, 1,
+                "#9e968a", "#463f38", "shed", "iron", 5, "锻打与修配都在这里", "炉膛", "铁料"));
+        a.add(b("pub_hall", "公所", "公共", 18.0, 12.0, 2, 3,
+                "#d2c7b2", "#4e5a68", "hip", "stone", 3, "办事与集会共用的一栋楼", "门厅", "旗杆"));
+        a.add(b("pub_school", "学堂", "公共", 20.0, 14.0, 2, 3,
+                "#d8ccb4", "#6a5240", "gable", "brick", 2, "几间教室围出一个操场", "操场", "教室"));
+        a.add(b("pub_clinic", "诊疗所", "公共", 14.0, 10.0, 2, 2,
+                "#e0dcd2", "#6f7f8a", "flat", "render", 2, "一间看诊、一间留观", "诊室", "留观"));
+        a.add(b("pub_station", "火车站", "公共", 24.0, 14.0, 1, 2,
+                "#c9c2b4", "#5b5148", "gable", "brick", 2, "站房连着两条到发线", "站台", "雨棚"));
+        a.add(b("prod_warehouse", "货栈", "生产", 20.0, 13.0, 1, 2,
+                "#c4bda9", "#5b5148", "gable", "brick", 5, "堆货与转运都在这里", "月台", "货堆"));
+        a.add(b("prod_gasworks", "煤气厂", "生产", 26.0, 20.0, 1, 1,
+                "#8f8a82", "#4a453f", "flat", "iron", 2, "储气罐与管廊，夜里也亮着灯", "储气罐", "管廊"));
+        a.add(b("water_wharf", "货运码头", "水工", 6.0, 18.0, 1, 1,
+                "#8a8074", "#5c544a", "flat", "stone", 4, "石砌岸壁与吊杆", "吊杆", "系缆桩"));
+        a.add(b("nature_woodlot", "林场", "自然", 40.0, 34.0, 1, 1,
+                "#3f5c34", "#35502c", "flat", "wood", 3, "成片的用材林", "林道", "伐点"));
+        a.add(b("pub_watertower", "水塔", "公共", 8.0, 8.0, 6, 8,
+                "#b9b3a6", "#4a453f", "flat", "steel", 1, "全镇水压靠它", "水箱", "支架"));
+        return a;
     }
 
     /**

@@ -21,8 +21,8 @@ package com.holzyn.actor.app.wiring;
 import com.holzyn.actor.domain.agent.runtime.AgentRuntime;
 import com.holzyn.actor.domain.npc.goal.entity.ActorActionPlan;
 import com.holzyn.actor.domain.npc.goal.repository.ActorActionPlanRepository;
-import com.holzyn.actor.shared.dto.ActionPlanView;
-import com.holzyn.actor.shared.port.ActionPlanPort;
+import com.holzyn.actor.shared.dto.agent.ActionPlanView;
+import com.holzyn.actor.shared.port.agent.ActionPlanPort;
 import org.springframework.beans.factory.ObjectProvider;
 
 import java.time.LocalDateTime;
@@ -30,36 +30,36 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * {@link ActionPlanPort} 的过渡实现：只把 {@code action_json} 取出来。
+ * Transitional implementation of ActionPlanPort that exposes only action_json.
  *
- * <p><b>为什么不返回实体</b>：两个消费方（蒸馏相关性、注入紧迫度）都只解 JSON，不碰计划表的其余列。
- * 返回实体会让调用方开始读 {@code plannedTime}、{@code status} 之类的字段，于是「计划状态机」
- * 在记忆模块里长出第二份理解。</p>
+ * Entities are not returned because both consumers, distillation relevance and injection urgency, only parse
+ * the JSON and never touch the remaining columns of the plan table. Returning an entity would lead callers to
+ * read fields such as plannedTime and status, and the plan state machine would grow a second interpretation
+ * inside the memory module.
  *
- * <p><b>为什么用 {@code statuses} 集合而不是单值</b>：legacy 注入侧要的是「进行中」，
- * 而进行中在数据里是两个状态（{@code planned} + {@code executing}）。契约若只收单值，
- * 调用方就得调两次再自己合并排序——那等于把「倒序」这条承诺拆成两半。</p>
+ * The statuses set is used instead of a single value because the legacy injection side needs what is in
+ * progress, and in the data that is two states, planned and executing. A contract taking a single value would
+ * force callers to issue two queries and then merge and sort the results themselves, which would split the
+ * promise of reverse ordering in half.
  */
 public class ActionPlanPortAdapter implements ActionPlanPort {
 
     private final ActorActionPlanRepository planRepository;
 
     /**
-     * 延迟排程的执行者（{@code schedule.plan} 效果）。
+     * Executor of the delayed schedule, used by the schedule.plan effect.
      *
-     * <p><b>为什么走 {@link ObjectProvider} 且在调用时取</b>：{@code AgentRuntime} 反向依赖
-     * 裁决链（{@code ActionAdjudicationService → ActionEffectService → EffectApplier}），
-     * 而效果层正是本端口的调用方——构造期注入会连成启动期 Bean 环。迁移前这里是一句
-     * {@code @Lazy}；换成「调用时取」等价于惰性，且不用把 Spring 的代理注到字段上。</p>
+     * It is obtained from an ObjectProvider at call time because AgentRuntime depends back on the adjudication
+     * chain (ActionAdjudicationService to ActionEffectService to EffectApplier), and the effect layer is the
+     * caller of this port, so constructor injection would form a startup bean cycle. Before the migration this
+     * was a @Lazy annotation, and resolving at call time is equally lazy without injecting a Spring proxy into
+     * the field.
      */
     private final ObjectProvider<AgentRuntime> agentRuntimeProvider;
 
     /**
-     * 构造。
-     *
-     * @param planRepository 行动计划仓储
-     *
-     * @param agentRuntimeProvider 行动运行时（可能不存在；缺席时排程返回 {@code null}）
+     * Creates the adapter with the action plan repository and the agent runtime provider, which may be
+     * absent; scheduling returns null in that case.
      */
     public ActionPlanPortAdapter(ActorActionPlanRepository planRepository,
                                  ObjectProvider<AgentRuntime> agentRuntimeProvider) {
@@ -100,7 +100,7 @@ public class ActionPlanPortAdapter implements ActionPlanPort {
         return out;
     }
 
-    /** 实体 → 视图（只搬契约声明的列；实体本身不出这层）。 */
+    /** Converts an entity into a view carrying only the columns declared by the contract; the entity never leaves this layer. */
     private static ActionPlanView toView(ActorActionPlan p) {
         return new ActionPlanView(p.getId(), p.getCharacterId(), p.getActionJson(), p.getTriggerType(),
                 p.getStatus(), p.getPlannedTime(), p.getEventId(), p.getCreatedAt(),
@@ -134,8 +134,9 @@ public class ActionPlanPortAdapter implements ActionPlanPort {
         }
         List<ActionPlanView> out = new ArrayList<>();
         for (ActorActionPlan p : planRepository.findByStatusAndPlannedTimeLessThanEqual(status, upTo)) {
-            // 等待类计划（planned_game_second 非空）由游戏时刻口径处理：真实时间定时器抢先执行
-            // 会让「等到 X 时再做」的语义失效（实测排期后约 6 分钟被定时器抢走）
+            // Waiting plans, recognised by a non-null planned_game_second, are handled by the game-time path:
+            // letting the real-time timer run first would break the semantics of "do it at time X", and a
+            // measured case had the timer take a plan about six minutes after it was scheduled.
             if (p.getPlannedGameSecond() != null) {
                 continue;
             }

@@ -20,7 +20,7 @@ package com.holzyn.actor.ai.plugin;
 
 import com.holzyn.actor.ai.route.SceneRouter;
 import com.holzyn.actor.ai.route.SceneRoutingProperties;
-import com.holzyn.actor.shared.port.SceneRoutingAdminPort;
+import com.holzyn.actor.shared.port.ai.SceneRoutingAdminPort;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.ObjectMapper;

@@ -42,7 +42,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 写守卫在<b>真实 Hibernate</b> 下的接线验证（V1.1.2-beta.1 M2）。
+ * 写守卫在<b>真实 Hibernate</b> 下的接线验证（V1.1.2-beta.1）。
  *
  * <p>为什么非要起一个 SessionFactory：{@link GlobalMirrorWriteGuard} 是一个
  * {@code StatementInspector}，它能否生效完全取决于"Spring 把一个<b>实例</b>塞进
@@ -109,7 +109,7 @@ class GlobalMirrorWriteGuardHibernateTest {
     void setUp() {
         url = "jdbc:h2:mem:guard_" + SEQ.incrementAndGet()
                 + ";MODE=MySQL;DATABASE_TO_LOWER=TRUE;CASE_INSENSITIVE_IDENTIFIERS=TRUE;DB_CLOSE_DELAY=-1";
-        // R5：实体带 schema（sys.setting），hbm2ddl 只会 create table、不会 create schema，
+        // 实体带 schema（sys.setting），hbm2ddl 只会 create table、不会 create schema，
         // 必须先把 schema 建出来，否则建 SessionFactory 时就报 Schema "sys" not found。
         try (java.sql.Connection c = java.sql.DriverManager.getConnection(url, "sa", "");
              java.sql.Statement st = c.createStatement()) {

@@ -16,7 +16,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 记忆系统分层重构 M1 迁移器单元测试（2026-09-08）。
+ * 记忆系统分层重构 迁移器单元测试。
  * <p>职责：验证 {@link MemoryTierMigrationRunner#migrate()}——内存 H2 建「旧结构 actor_memory
  * （含 kind + type + 新列）」→ 插入五类 kind 行 → 迁移 → 断言 type 回填（fact/summary→semantic、
  * observation→episodic、reflection→reflection、plan→plan）/ 会话摘要 context_json 标记
@@ -36,7 +36,7 @@ class MemoryTierMigrationRunnerTest {
         jdbc = new JdbcTemplate(dataSource);
         runner = new MemoryTierMigrationRunner(jdbc);
         // 旧结构 actor_memory：含 kind 列（待迁移）+ 新 type/context_json/source/supersedes_id/version 列
-        // （M1 起点 = ddl-auto 已加新列、kind 列尚未删除的中间态）
+        // （起点 = ddl-auto 已加新列、kind 列尚未删除的中间态）
         // DB_CLOSE_DELAY=-1 内存库跨测试存活 → 先清理上次用例的表，保证用例独立
         jdbc.execute("DROP TABLE IF EXISTS actor_memory");
         jdbc.execute("CREATE TABLE actor_memory ("

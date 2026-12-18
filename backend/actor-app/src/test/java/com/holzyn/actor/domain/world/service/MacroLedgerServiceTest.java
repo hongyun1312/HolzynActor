@@ -24,7 +24,7 @@ import com.holzyn.actor.domain.world.service.MacroStateService;
 import com.holzyn.actor.domain.world.service.WorldClockService;
 
 /**
- * 微观入账服务单元测试（宏观社会演化系统 M2，domain/world/service，同包）。
+ * 微观入账服务单元测试（宏观社会演化系统，domain/world/service，同包）。
  * <p>职责：验证规则映射表（贸易→经济三指标/农作→产量/参战→势力[领袖归属]/治疗→医术/
  * 不匹配不入账）、入账日解析（引擎推进位置）、重大行动 AI 判定叠加（urgency≥4 → 异步判定行）。
  * ⚠️ 异步判定为虚拟线程执行，测试用「同步注册无事务」路径验证不抛异常 + 规则行先行落库。</p>
@@ -48,6 +48,9 @@ class MacroLedgerServiceTest {
         service = new MacroLedgerService(props, deltaRepository, macroStateService, macroAiService,
                 worldClockService);
         when(worldClockService.currentEngineGameSecond(anyLong())).thenReturn(86400L * 9L); // 第 10 日
+        // 入账前有一道「日常世界不入账」的门禁：mock 的 boolean 默认 false 会被当成日常世界，
+        // 一条流水都不会落（Mockito 陷阱：未打桩的 boolean 默认 false，不是 null）
+        when(macroStateService.macroVisible(anyLong())).thenReturn(true);
         when(deltaRepository.save(any(ActorWorldMacroDelta.class))).thenAnswer(inv -> inv.getArgument(0));
         when(macroStateService.stateOf(anyLong())).thenAnswer(inv -> {
             MacroState st = new MacroState();
@@ -106,7 +109,7 @@ class MacroLedgerServiceTest {
     }
 
     /**
-     * 治疗行动 → 医术科技累积（M4 消费）。
+ * 治疗行动 → 医术科技累积（消费）。
      */
     @Test
     void treatActionWritesTechDelta() {
@@ -119,7 +122,7 @@ class MacroLedgerServiceTest {
 
     /**
      * 不匹配行动（进食/睡眠）→ 零入账（流水不膨胀）。
-     * <p>M3 后移动类（type=move/赶路关键词）按文本入账 economy.market_activity——
+ * <p> 后移动类（type=move/赶路关键词）按文本入账 economy.market_activity——
      * 由 MacroDeltaRegistryTest.moveKeywordsBookToMarketActivity 覆盖，此处保持纯无命中用例。</p>
      */
     @Test
@@ -130,7 +133,7 @@ class MacroLedgerServiceTest {
     }
 
     /**
-     * 冒烟抓修（2026-09-15）：贸易措辞补全——AI 决策文本常用「经营米行/打理集市/照看铺子」，
+ * 冒烟抓修：贸易措辞补全——AI 决策文本常用「经营米行/打理集市/照看铺子」，
      * 原关键词表（经商/买卖/售卖…）未含「经营/米行/集市/铺子」→ 真实冒烟中「经营米行」
      * 行动不入账。无 trade 类型、纯措辞亦应命中映射。
      */

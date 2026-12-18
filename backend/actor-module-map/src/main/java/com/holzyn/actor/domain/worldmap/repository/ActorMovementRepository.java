@@ -28,7 +28,7 @@ import java.util.List;
 import java.util.Optional;
 
 /**
- * 在途移动瞬态仓库（位置移动与地图生成系统 · M2，actor_movement）。
+ * 在途移动瞬态仓库（位置移动与地图生成系统 ·，actor_movement）。
  * <p>职责：按项目/状态/角色引用查询移动行；到达/打断更新；重生成地图时整项目清理
  * （坐标系变更后旧移动失效）。</p>
  */
@@ -54,7 +54,7 @@ public interface ActorMovementRepository extends JpaRepository<ActorMovement, Lo
      * 整项目清理移动行（地图重生成坐标系变更后旧移动失效）。
      * <p>⚠️ Hibernate flush 顺序坑：derived delete 在 flush 时与同事务 insert 的先后不定，
      * 但移动行无唯一约束、清理后同项目后续 tick 会重建，无冲突风险；仍用 bulk 立即执行
-     * （对齐 M1 住所/住户 deleteByProjectId 的 @Modifying 处置）。</p>
+ * （对齐 住所/住户 deleteByProjectId 的 @Modifying 处置）。</p>
      */
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("delete from ActorMovement m where m.projectId = :projectId")

@@ -17,45 +17,90 @@
  */
 
 import { defineStore } from 'pinia'
+import { t } from '@/i18n'
+import { fetchAppReleaseNotes, fetchAppUpdate, fetchAppVersion } from '@/shared/api/appRelease'
+
+function channelOfVersion(version) {
+  const value = typeof version === 'string' ? version.trim() : ''
+  if (!value) return 'latest'
+  const bare = value.replace(/^v/i, '').split('+')[0]
+  if (bare.toLowerCase() === 'dev') return 'dev'
+  return bare.includes('-') ? 'beta' : 'latest'
+}
+
+function safeHttpUrl(value) {
+  if (typeof value !== 'string' || !value.trim()) return ''
+  try {
+    const parsed = new URL(value.trim())
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed.toString() : ''
+  } catch (_) {
+    return ''
+  }
+}
+
+function notesFromRelease(release) {
+  return {
+    tagName: release.tagName || '',
+    name: release.name || '',
+    body: release.body || '',
+    publishedAt: release.publishedAt || ''
+  }
+}
 
 /**
- * 桌面端更新器 store（U1 更新地基）。
- * <p>职责：桥接 window.holzynDesktop.updater（Electron 主进程 electron-updater）：
- * 订阅状态推送、手动检查、确认安装（停后端→备份→静默安装→重启）、自动检查开关、
- * 拉取 GitHub Release「世界更真实」说明。</p>
- * <p>浏览器（非桌面壳）环境：window.holzynDesktop 不存在 → 各项动作 no-op，页面仍可正常渲染。</p>
+ * Version and updater store shared by the web build and the desktop shell.
+ *
+ * Browser deployments read the backend build version and use the same-origin release endpoints.
+ * Desktop builds keep the preload bridge for installation and state pushes.
  */
 export const useUpdaterStore = defineStore('updater', {
   state: () => ({
-    ready: false,          // 是否已获取首次状态
-    enabled: false,        // 更新模块是否可用
-    portable: false,       // 便携版（不支持自动安装，引导下载）
-    isDev: false,          // 是否开发模式（免打包）
-    mock: false,           // 是否冒烟模式（模拟更新）
-    currentVersion: '',    // 当前应用版本
-    status: 'idle',        // idle|checking|available|downloading|downloaded|not-available|error|installing
-    info: null,            // UpdateInfo（version / releaseName / releaseNotes…）
-    progress: null,        // 下载进度 { percent, transferred, total, bytesPerSecond }
-    error: null,           // 错误信息
-    autoCheck: true,       // 启动自动检查
-    channel: 'latest',     // latest(stable) | beta
-    releaseNotes: null,    // GitHub 最新 Release 正文摘要 { tagName, name, body, publishedAt }
-    _unsubscribe: null,
+    ready: false, // first state received
+    enabled: false, // updater available
+    portable: false, // portable build; installation is manual
+    isDev: false, // unpacked development mode
+    mock: false, // update smoke mode
+    currentVersion: '', // desktop updater state version
+    runtimeVersion: '', // running backend build version
+    status: 'idle', // idle|checking|available|downloading|downloaded|not-available|unconfigured|error|installing
+    info: null, // update info: version / releaseName / releaseNotes
+    progress: null, // { percent, transferred, total, bytesPerSecond }
+    error: null, // error message
+    autoCheck: true, // check on startup
+    channel: 'latest', // latest(stable) | beta
+    releaseNotes: null, // { tagName, name, body, publishedAt }
+    releasePageUrl: '',
+    installerUrl: '',
+    serviceConfigured: null,
+    _unsubscribe: null
   }),
 
   getters: {
-    /** 是否正处于「有新版本」的可操作态（含下载中/已下载） */
+    /** Whether an update is available, downloading or downloaded. */
     hasUpdate: (s) => s.status === 'available' || s.status === 'downloading' || s.status === 'downloaded',
-    /** 是否已下载完成、可确认安装 */
+    /** Whether the update is downloaded and can be installed. */
     downloaded: (s) => s.status === 'downloaded',
-    /** 是否正在检查 */
+    /** Whether a check is running. */
     checking: (s) => s.status === 'checking',
-    /** 是否正在下载 */
+    /** Whether a download is running. */
     downloading: (s) => s.status === 'downloading',
-    /** 下载百分比（0-100 整数） */
+    /** Download percentage as 0-100. */
     progressPercent: (s) => (s.progress ? Math.round(s.progress.percent) : 0),
-    /** 新版本号（可用时） */
+    /** New version number when known. */
     newVersion: (s) => (s.info && s.info.version) || '',
+    /** Display text for the running backend build version. */
+    displayVersion: (s) => {
+      const raw = String(s.runtimeVersion || s.currentVersion || '').trim()
+      if (!raw) return '—'
+      if (raw.toLowerCase() === 'dev') return 'dev'
+      return `v${raw.replace(/^v/i, '')}`
+    },
+    /** Channel implied by the running version, independent of the update preference. */
+    versionChannel: (s) => channelOfVersion(s.runtimeVersion || s.currentVersion),
+    /** Whether the release data contains a link that can be opened safely. */
+    hasReleaseLink: (s) => !!(s.installerUrl || s.releasePageUrl),
+    /** Preferred download link supplied by the own-site source. */
+    downloadUrl: (s) => s.installerUrl || s.releasePageUrl || ''
   },
 
   actions: {
@@ -63,18 +108,21 @@ export const useUpdaterStore = defineStore('updater', {
       return typeof window !== 'undefined' ? window.holzynDesktop : null
     },
 
-    /**
-     * 初始化：拉取首次状态 + 订阅推送（应用级单例订阅，重复调用幂等；
-     * 订阅跟随应用生命周期常驻，不随组件卸载销毁）。
-     */
+    /** Load the backend version and, on desktop, subscribe to bridge state updates. */
     async init() {
       const d = this._desktop()
-      if (!d) return
-      if (!this.ready) {
-        this.ready = true
+      const hasDesktopUpdater = !!(d && d.updater)
+      if (this.ready) return this
+      this.ready = true
+      if (hasDesktopUpdater) {
         const s = await d.updater.getState().catch(() => null)
         if (s) this.applyState(s)
         this._unsubscribe = d.updater.onState((s) => this.applyState(s))
+      }
+      const info = await fetchAppVersion().catch(() => null)
+      if (info && info.version) {
+        this.runtimeVersion = String(info.version).trim()
+        if (!hasDesktopUpdater) this.currentVersion = this.runtimeVersion
       }
       return this
     },
@@ -92,24 +140,74 @@ export const useUpdaterStore = defineStore('updater', {
       this.error = s.error || null
       this.autoCheck = s.autoCheck !== false
       this.channel = s.channel || 'latest'
+      const page = safeHttpUrl(s.info && s.info.releasePageUrl)
+      const installer = safeHttpUrl(s.info && s.info.installerUrl)
+      if (page) this.releasePageUrl = page
+      if (installer) this.installerUrl = installer
     },
 
-    /** 手动检查更新 */
+    /** Check for updates manually; browsers use the own-site placeholder endpoint. */
     async check() {
       const d = this._desktop()
-      if (!d) return
-      this.releaseNotes = null
-      await d.updater.check().catch(() => {})
+      if (d && d.updater) {
+        this.releaseNotes = null
+        await d.updater.check().catch(() => {})
+        return
+      }
+      this.status = 'checking'
+      this.error = null
+      this.info = null
+      try {
+        this.applyUpdateResult(await fetchAppUpdate())
+      } catch (e) {
+        this.status = 'error'
+        this.error = (e && e.message) || ''
+      }
     },
 
-    /** 玩家确认：执行「停后端→备份→静默安装→重启」（返回主进程结果） */
+    applyUpdateResult(res) {
+      if (!res || res.status === 'unconfigured' || res.configured === false) {
+        this.serviceConfigured = false
+        this.status = 'unconfigured'
+        this.info = null
+        this.error = null
+        this.releaseNotes = null
+        this.releasePageUrl = ''
+        this.installerUrl = ''
+        return
+      }
+      this.serviceConfigured = true
+      this.error = null
+      const release = res.release || null
+      if (release) {
+        this.releaseNotes = notesFromRelease(release)
+        this.releasePageUrl = safeHttpUrl(release.releasePageUrl)
+        this.installerUrl = safeHttpUrl(release.installerUrl)
+        this.info = {
+          version: release.version,
+          releaseName: release.name || release.tagName || `v${release.version}`,
+          releaseNotes: release.body || ''
+        }
+      }
+      if (res.status === 'available' || res.status === 'not-available') {
+        this.status = res.status
+      } else {
+        this.status = 'error'
+        this.error = res.message || ''
+      }
+    },
+
+    /** Confirm installation: stop backend, back up, install silently, restart. */
     async confirmInstall() {
       const d = this._desktop()
-      if (!d) return { ok: false, reason: '桌面壳不可用' }
-      return d.updater.confirmInstall().catch(() => ({ ok: false, reason: '调用失败' }))
+      if (!d) return { ok: false, reason: t('updateSettings.messages.reasons.desktopUnavailable') }
+      return d.updater.confirmInstall().catch(() => ({
+        ok: false,
+        reason: t('updateSettings.messages.reasons.callFailed')
+      }))
     },
 
-    /** 设置启动自动检查 */
+    /** Toggle the startup check. */
     async setAutoCheck(value) {
       const d = this._desktop()
       if (!d) return
@@ -118,9 +216,8 @@ export const useUpdaterStore = defineStore('updater', {
     },
 
     /**
-     * 切换更新通道（U3：latest=stable 正式 / beta 预发布）。
-     * <p>切换后主进程会：持久化 → 设置 autoUpdater.channel → 触发一次检查；</p>
-     * <p>「切回 stable」对 beta 玩家属降级，需 allowDowngrade 支持（主进程已启用）。</p>
+     * Switch update channel (latest for stable, beta for prereleases).
+     * The main process persists the choice, sets autoUpdater.channel and checks once.
      */
     async setChannel(value) {
       const d = this._desktop()
@@ -130,31 +227,82 @@ export const useUpdaterStore = defineStore('updater', {
       if (s) this.applyState(s)
     },
 
-    /** 拉取 GitHub 最新 Release 说明（「世界更真实」清单摘要） */
+    /** Fetch the latest release notes from the own-site source. */
     async loadReleaseNotes() {
       const d = this._desktop()
-      if (!d) return
-      this.releaseNotes = await d.updater.fetchReleaseNotes().catch(() => null)
+      if (d && d.updater) {
+        const notes = await d.updater.fetchReleaseNotes().catch(() => null)
+        if (!notes) {
+          this.releaseNotes = null
+          return
+        }
+        this.releaseNotes = {
+          tagName: notes.tagName || '',
+          name: notes.name || '',
+          body: notes.body || '',
+          publishedAt: notes.publishedAt || ''
+        }
+        const page = safeHttpUrl(notes.releasePageUrl)
+        const installer = safeHttpUrl(notes.installerUrl)
+        if (page) this.releasePageUrl = page
+        if (installer) this.installerUrl = installer
+        return
+      }
+      try {
+        const res = await fetchAppReleaseNotes()
+        if (!res || res.status === 'unconfigured' || res.configured === false) {
+          this.serviceConfigured = false
+          this.releaseNotes = null
+          if (this.status === 'idle' || this.status === 'unconfigured') this.status = 'unconfigured'
+          return
+        }
+        if (res.release) {
+          this.serviceConfigured = true
+          this.releaseNotes = notesFromRelease(res.release)
+          this.releasePageUrl = safeHttpUrl(res.release.releasePageUrl)
+          this.installerUrl = safeHttpUrl(res.release.installerUrl)
+        } else {
+          this.releaseNotes = null
+        }
+      } catch (_) {
+        this.releaseNotes = null
+      }
     },
 
-    /** 打开发布页 / 数据目录（浏览器环境用 location 兜底） */
+    /** Open the release page supplied by the own-site source. */
     openReleasePage() {
       const d = this._desktop()
-      if (d) d.updater.openReleasePage()
-      else window.open('https://github.com/hongyun1312/HolzynActor/releases', '_blank')
+      if (d && d.updater) {
+        d.updater.openReleasePage()
+        return
+      }
+      const url = safeHttpUrl(this.releasePageUrl)
+      if (url) window.open(url, '_blank', 'noopener,noreferrer')
     },
+
+    /** Open the installer or download page supplied by the own-site source. */
+    openDownloadPage() {
+      const d = this._desktop()
+      if (d && d.updater) {
+        d.updater.openReleasePage()
+        return
+      }
+      const url = safeHttpUrl(this.installerUrl) || safeHttpUrl(this.releasePageUrl)
+      if (url) window.open(url, '_blank', 'noopener,noreferrer')
+    },
+
     openDataDir() {
       const d = this._desktop()
       if (d) d.updater.openDataDir()
     },
 
-    /** 会话内清理（避免热更新残留订阅） */
+    /** Drop the subscription when the session is disposed. */
     dispose() {
       if (this._unsubscribe) {
         this._unsubscribe()
         this._unsubscribe = null
       }
       this.ready = false
-    },
-  },
+    }
+  }
 })

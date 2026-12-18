@@ -30,32 +30,35 @@ import org.springframework.web.filter.OncePerRequestFilter;
 import java.io.IOException;
 
 /**
- * 对外 API 版本别名：{@code /api/v1/**} → 内部 {@code /api/**}（R6-A2，施工图 §4.2）。
+ * Public API version alias mapping /api/v1/** to the internal /api/** (blueprint section 4.2).
  *
- * <p><b>为什么不改 70 个 Controller 的 {@code @RequestMapping}</b>：改路径会同时破坏
- * 「{@code /actuator/mappings} 快照 diff 为空」这条验收（L3-2），并且要同步前端所有调用点。
- * 别名方案对外提供 {@code /api/v1}、对内零改动，回退只需删掉这个 Bean。</p>
+ * The @RequestMapping annotations of the seventy controllers are left untouched, because changing
+ * paths would break the acceptance criterion that the /actuator/mappings snapshot diff stays empty
+ * (L3-2) and would require updating every frontend call site. The alias exposes /api/v1 externally
+ * with no internal change, and a rollback only has to delete this bean.
  *
- * <p><b>为什么用请求包装而不是 {@code forward}</b>：{@code forward} 会改
- * {@code DispatcherServlet} 的 ERROR/ASYNC 语义，并在 SSE 场景多一层缓冲风险。
- * 包装器只是让 Spring MVC 的 {@code HandlerMapping} 读到另一个 URI——匹配逻辑与直接
- * 访问 {@code /api/**} 完全一致，映射表一个字节都不变。</p>
+ * A request wrapper is used instead of a forward, because forward changes the ERROR and ASYNC
+ * semantics of DispatcherServlet and adds a layer of buffering risk for SSE. The wrapper only makes
+ * the Spring MVC HandlerMapping read a different URI, so matching behaves exactly as a direct call to
+ * /api/** and the mapping table does not change by a single byte.
  *
- * <p><b>SSE 为什么不会被它破坏</b>：本过滤器只在 REQUEST 派发时执行一次
- * （{@link OncePerRequestFilter} 的默认语义），ASYNC 回派不重复过滤；{@code AsyncContext}
- * 里保存的就是这个包装器，路径信息仍然可用。过滤器不对响应做任何包装之外的读/写。</p>
+ * SSE is unaffected because the filter runs once per REQUEST dispatch, the default semantics of
+ * OncePerRequestFilter, and an ASYNC redispatch is not filtered again. The AsyncContext holds this
+ * wrapper and its path information stays available. The filter neither reads nor writes the response
+ * beyond that wrapping.
  *
- * <p><b>边界</b>：只匹配 {@code contextPath + /api/v1}；{@code /api/**}、{@code /actuator/**}、
- * {@code /uploads/**} 与静态资源一律放行。响应侧只改写 {@code Location} 头（重定向/创建资源场景），
- * 不新增任何自定义响应头，避免污染既有前端解包与契约快照。</p>
+ * Scope: only contextPath + /api/v1 matches; /api/**, /actuator/**, /uploads/**, and static resources
+ * pass through. On the response side only the Location header is rewritten, for redirect and
+ * resource-creation responses, and no custom header is added, so the existing frontend unwrapping and
+ * contract snapshots are not polluted.
  */
 @Component
 public class ApiVersionAliasFilter extends OncePerRequestFilter {
 
-    /** 对外版本前缀（不带尾斜杠）。 */
+    /** Public version prefix without a trailing slash. */
     public static final String VERSION_PREFIX = "/api/v1";
 
-    /** 内部真实前缀。 */
+    /** Internal real prefix. */
     static final String INTERNAL_PREFIX = "/api";
 
     private static final String LOCATION_HEADER = "Location";
@@ -73,30 +76,21 @@ public class ApiVersionAliasFilter extends OncePerRequestFilter {
     }
 
     /**
-     * 是否命中版本前缀。
-     *
-     * @param path 应用内路径（不含 contextPath）
-     * @return true 表示需要别名
+     * Reports whether the path carries the version prefix.
      */
     public static boolean isVersionedPath(String path) {
         return path != null && (VERSION_PREFIX.equals(path) || path.startsWith(VERSION_PREFIX + "/"));
     }
 
     /**
-     * 把 {@code /api/v1/x} 还原为 {@code /api/x}。
-     *
-     * @param versionedPath 版本化路径
-     * @return 内部路径
+     * Rewrites /api/v1/x back to /api/x.
      */
     public static String toInternalPath(String versionedPath) {
         return INTERNAL_PREFIX + versionedPath.substring(VERSION_PREFIX.length());
     }
 
     /**
-     * 取应用内路径（去掉 contextPath）。
-     *
-     * @param request 请求
-     * @return 应用内路径
+     * Returns the path within the application, with the context path removed.
      */
     static String pathWithinApplication(HttpServletRequest request) {
         String uri = request.getRequestURI();
@@ -111,13 +105,11 @@ public class ApiVersionAliasFilter extends OncePerRequestFilter {
     }
 
     /**
-     * 把内部 {@code Location} 改写成对外版本化形式。
+     * Rewrites an internal Location header into the public versioned form.
      *
-     * <p>只处理以 {@code /api/} 开头的相对地址；绝对地址（{@code http://...}）不动——
-     * 那通常指向外部服务，改写反而制造错误。</p>
-     *
-     * @param location 原始 Location
-     * @return 改写后的 Location
+     * Only relative targets starting with /api/ are handled. Absolute targets such as http://... are
+     * left alone, because they usually point at an external service and rewriting them would
+     * introduce errors.
      */
     public static String toVersionedLocation(String location) {
         if (location != null && location.startsWith(INTERNAL_PREFIX + "/")) {
@@ -126,7 +118,7 @@ public class ApiVersionAliasFilter extends OncePerRequestFilter {
         return location;
     }
 
-    /** 只改路径读口的请求包装器。 */
+    /** Request wrapper that changes only the path accessors. */
     private static final class VersionedRequest extends HttpServletRequestWrapper {
 
         private final String internalPath;
@@ -169,7 +161,7 @@ public class ApiVersionAliasFilter extends OncePerRequestFilter {
         }
     }
 
-    /** 只改写 {@code Location} 的响应包装器。 */
+    /** Response wrapper that rewrites only the Location header. */
     private static final class VersionedResponse extends HttpServletResponseWrapper {
 
         VersionedResponse(HttpServletResponse response) {

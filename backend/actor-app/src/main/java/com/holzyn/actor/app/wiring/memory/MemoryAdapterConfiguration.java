@@ -25,57 +25,49 @@ import com.holzyn.actor.domain.memory.plugin.WorkingMemoryPortAdapter;
 
 import com.holzyn.actor.domain.memory.service.AgentMemoryService;
 import com.holzyn.actor.domain.memory.service.L1FuzzificationService;
-import com.holzyn.actor.shared.port.MemoryPort;
-import com.holzyn.actor.shared.port.MemoryQueryPort;
-import com.holzyn.actor.shared.port.WorkingMemoryPort;
+import com.holzyn.actor.shared.port.memory.MemoryPort;
+import com.holzyn.actor.shared.port.memory.MemoryQueryPort;
+import com.holzyn.actor.shared.port.memory.WorkingMemoryPort;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 /**
- * 记忆插件的<b>默认</b>实现装配（B2）。
+ * Assembly of the default implementation of the memory plugin.
  *
- * <p>与 {@code com.holzyn.actor.memory.plugin.MemoryPluginConfiguration} 成对：
- * 同一个 {@link MemoryPort} 类型由两处各提供一个 Bean，
- * 由 {@code holzyn.actor.plugins.memory.implementation} 二选一——
- * {@code legacy}（默认，行为与今天完全一致）/ {@code ephemeral}（进程内演练实现）。</p>
+ * It pairs with com.holzyn.actor.memory.plugin.MemoryPluginConfiguration: both provide a bean of the same MemoryPort
+ * type, and holzyn.actor.plugins.memory.implementation selects one of them, either legacy, which is the default and
+ * behaves exactly as the current code does, or ephemeral, the in-process drill implementation.
  *
- * <p><b>为什么必须二选一而不是「叠一层装饰器」</b>：装饰器会让两个实现同时活着，
- * 于是「切掉 legacy 后世界还能不能跑」这个问题永远测不出来。条件装配是硬切换，
- * 切过去之后 legacy 的 6 张表、抽取管线、巩固 AI 调用一次都不会发生——这正是 R4 要的证据。</p>
+ * The choice must be exclusive rather than a decorator layer, because a decorator would keep both implementations alive
+ * and the question of whether the world still runs without legacy could never be answered. Conditional assembly is a
+ * hard switch: once switched, the six legacy tables, the extraction pipeline, and the consolidation AI calls never run
+ * again, which is exactly the evidence requires.
  *
- * <p><b>配置键重复声明</b>：本类与插件里的 {@code MemoryPluginConfiguration} 各自持有一份常量。
- * 构件之间不能共享这个常量——插件不能依赖 legacy（拓扑禁止），
- * 而 shared 是契约层，不该记住一个插件的装配键。两份常量由
- * {@link MemoryImplementationGuard} 在启动时用真实 Environment 值兜底校验（拼错即 fail-fast）。</p>
+ * The configuration key is declared twice, here and in MemoryPluginConfiguration inside the plugin. Artifacts cannot
+ * share the constant, because a plugin may not depend on legacy as the topology forbids it, and shared is the contract
+ * layer, which must not remember an assembly key of a plugin. MemoryImplementationGuard cross-checks both constants
+ * against the real Environment at startup, so a typo fails fast.
  */
 @Configuration(proxyBeanMethods = false)
 public class MemoryAdapterConfiguration {
 
-    /** 与 {@code MemoryPluginConfiguration.IMPL_PROPERTY} 同值（见类注释：构件间不共享配置键常量）。 */
+    /** Same value as MemoryPluginConfiguration.IMPL_PROPERTY, because artifacts do not share configuration key constants. */
     static final String IMPL_PROPERTY = "holzyn.actor.plugins.memory.implementation";
 
-    /** 默认实现的取值：遗留实现桥接。 */
+    /** Value of the default implementation, the legacy bridge. */
     static final String IMPL_LEGACY = "legacy";
 
     /**
-     * 默认实现：把契约调用原样转给尚未搬完的 {@link AgentMemoryService}。
+     * Default implementation, which forwards contract calls unchanged to AgentMemoryService, which has not been fully
+     * migrated yet.
      *
-     * <p>{@code matchIfMissing = true}：不配这个键时走遗留实现，与 B1 之前的运行行为逐位一致；
-     * 这样「迁移期任何一次忘记配置」都不会静默换掉记忆后端。</p>
-     *
-     * @param agentMemoryService 遗留记忆实现
-     *
-     * @param fuzzificationProvider L1 模糊化服务（隔夜清洗挂钩；可能不存在）
-     *
-     * @param coreMemoryProvider L3 核心记忆服务（自编辑；可能不存在）
-     *
-     * @param archiveProvider 归档服务（证据降级；可能不存在）
-     *
-     * @param consolidationProvider 批量巩固服务（游戏日边界；可能不存在）
-     *
-     * @return MemoryPort 的默认实现
+     * matchIfMissing is true so that an unset key selects the legacy implementation and reproduces the runtime
+ * behaviour that existed before bit for bit; forgetting the setting during the migration therefore never swaps
+     * the memory backend silently. The optional collaborators supply L1 fuzzification for the overnight cleanup hook
+ * of, L3 core memory for self-editing, archiving for evidence downgrade, and batch consolidation 
+     * game-day boundaries, and any of them may be absent.
      */
     @Bean
     @ConditionalOnProperty(name = IMPL_PROPERTY, havingValue = IMPL_LEGACY, matchIfMissing = true)
@@ -93,21 +85,14 @@ public class MemoryAdapterConfiguration {
     }
 
     /**
-     * 记忆读面（P116，）：成长域的人格偏移证据、遗传表观输入、可发生空间候选都从这里读。
+ * Read side of memory (P116), which serves the growth domain its personality shift evidence, the genetic
+     * epigenetics input, and the possible space candidates.
      *
-     * <p><b>为什么必须条件装配</b>：读面查的是旧记忆表。换用其它记忆实现后，这些表不再写入，
-     * 读面会返回一份"冻结的旧数据"，而写入侧已经在别的表上——表现为"刚记住的事读不出来"。
-     * 因此只在本实现被选中时装配；{@code matchIfMissing=true} 保持不配置时的历史行为。</p>
-     *
-     * @param memoryRepository L2 记忆仓储
-     *
-     * @param coreMemoryRepository L3 核心记忆仓储
-     *
-     * @param agentMemoryService 记忆服务（检索打分）
-     *
-     * @param coreMemoryService 核心记忆服务（L3 段渲染；可空）
-     *
-     * @return 记忆读面端口
+     * Conditional assembly is mandatory because the read side queries the legacy memory tables. With another memory
+     * implementation those tables are no longer written, so the read side would return a frozen copy of old data while
+     * the write side already uses other tables, which shows up as recently remembered facts that cannot be read back.
+     * The bean is therefore assembled only when this implementation is selected, and matchIfMissing keeps the
+     * historical behaviour of an unset key.
      */
     @Bean
     @ConditionalOnProperty(name = IMPL_PROPERTY, havingValue = IMPL_LEGACY, matchIfMissing = true)
@@ -121,18 +106,16 @@ public class MemoryAdapterConfiguration {
     }
 
     /**
-     * 工作记忆写面（P118，）：成长域的注意力打分与意外判定把采纳后的感知写进短期层。
+ * Write side of working memory (P118), where the growth domain writes accepted perceptions into the
+     * short-term layer after attention scoring and surprise detection.
      *
-     * <p><b>为什么吃 {@link ObjectProvider} 而不是直接注入服务</b>：工作记忆服务属于
-     * memory 构件，在裁剪装配（单测/插件演练）里可能整个缺席；构造注入会让本配置类
-     * 在那种场景下装配失败，连带把整个记忆端口一起拖死。</p>
+     * The working memory service is consumed through an ObjectProvider rather than by direct injection because it
+     * belongs to the memory artifact and may be entirely absent in trimmed assemblies such as unit tests and plugin
+     * drills, where constructor injection would fail this configuration class and take the whole memory port down with
+     * it.
      *
-     * <p><b>为什么条件装配</b>：与读面同理——工作记忆有自己的表，换实现后必须由新实现接管，
-     * 否则同一个 L1 层会出现两个写入口。</p>
-     *
-     * @param workingProvider 工作记忆服务（可能不存在）
-     *
-     * @return 工作记忆写面端口
+     * The assembly is conditional for the same reason as the read side: working memory has its own table, and another
+     * implementation must take it over, otherwise the L1 layer would end up with two write entry points.
      */
     @Bean
     @ConditionalOnProperty(name = IMPL_PROPERTY, havingValue = IMPL_LEGACY, matchIfMissing = true)

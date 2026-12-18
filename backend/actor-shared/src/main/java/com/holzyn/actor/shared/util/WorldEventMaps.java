@@ -18,8 +18,8 @@
 
 package com.holzyn.actor.shared.util;
 
-import com.holzyn.actor.shared.dto.WorldEventView;
-import com.holzyn.actor.shared.port.WorldClockReadPort;
+import com.holzyn.actor.shared.dto.world.WorldEventView;
+import com.holzyn.actor.shared.port.world.WorldClockReadPort;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -73,7 +73,7 @@ public final class WorldEventMaps {
         m.put("payloadJson", e.payloadJson());
         m.put("sourceKey", e.sourceKey());
         m.put("importance", e.importance());
-        // V1.2 M6 因果抽屉/实时浮层：前端按 causeEventId 懒加载父链，按 depth 控制缩进
+        // V1.2 因果抽屉/实时浮层：前端按 causeEventId 懒加载父链，按 depth 控制缩进
         m.put("causeEventId", e.causeEventId());
         m.put("correlationId", e.correlationId());
         m.put("depth", e.depth());

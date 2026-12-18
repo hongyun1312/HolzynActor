@@ -6,7 +6,7 @@
     <parent>
         <groupId>com.holzyn</groupId>
         <artifactId>holzyn-actor-parent</artifactId>
-        <version>1.1.4-beta.1</version>
+        <version>1.1.5-beta.1</version>
     </parent>
 
     <artifactId>actor-module-item</artifactId>
@@ -22,7 +22,7 @@
       **整域闭合**：41 个主源码全部在本构件
       （item 20 + craft 8 + market 7 + equip 4；3 个 smoke runner 按「组装层验收脚本」
       归属改判搬 actor-app，见 module-dependencies.yaml 的 item 段）。
-      施工顺序同 B8/B9「先清出边、再搬文件」：
+ 施工顺序同 /「先清出边、再搬文件」：
         · item -> platform 1 文件 → 0（P16 IdentityPort）
         · item -> agent 2 文件 → 0（P12 MemoryPort）
         · item -> project 2 文件 → 0（P17 ProjectPort + smoke runner 搬 app）
@@ -36,7 +36,7 @@
             <groupId>com.holzyn</groupId>
             <artifactId>actor-shared</artifactId>
         </dependency>
-        <!-- BooleanIntConverter：R5 起 item/market 的布尔列在库里是 boolean，实体仍用 0/1 -->
+        <!-- BooleanIntConverter： 起 item/market 的布尔列在库里是 boolean，实体仍用 0/1 -->
         <dependency>
             <groupId>com.holzyn</groupId>
             <artifactId>actor-support</artifactId>

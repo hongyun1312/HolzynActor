@@ -39,14 +39,14 @@ import java.util.Map;
 import com.holzyn.actor.domain.dialogue.service.DialogueRelationService;
 
 /**
- * 玩家档案服务（M3：玩家档案 + 玩家-角色关系设定的<b>唯一写入口</b>）。
+ * 玩家档案服务（玩家档案 + 玩家-角色关系设定的<b>唯一写入口</b>）。
  * <p>职责：① 玩家档案（`actor_talk_player_profile`）读取/惰性创建/更新——persona
  * 六维（身份/背景/性格/说话风格/目标/能力，与特殊 NPC 档案 11 维同构裁剪，无记忆/状态/行动）；
  * ② 每角色「与我的关系」设定（`relation_settings_json`：过往/身份关系/态度）读改写；
  * ③ 玩家-角色关系行（`actor_talk_player_relation`）读取/惰性创建/更新（好感/信任/阶段/备注，
- * 用户可编辑基线；state_summary/version 归 M6 沉淀写回，本服务只读保留）。</p>
- * <p><b>写入口纪律</b>（概念注册表/模块边界契约）：本服务为玩家档案与玩家-角色关系的 M3 唯一写入口；
- * M6 `DialogueConsolidationService` 沉淀只写 relation delta（state_summary/version/好感 delta）。</p>
+ * 用户可编辑基线；state_summary/version 归 沉淀写回，本服务只读保留）。</p>
+ * <p><b>写入口纪律</b>（概念注册表/模块边界契约）：本服务为玩家档案与玩家-角色关系的 唯一写入口；
+ * `DialogueConsolidationService` 沉淀只写 relation delta（state_summary/version/好感 delta）。</p>
  * <p><b>更新语义</b>：字段选填——null 保持原值，空串清空（对齐本地账户保存约定）。</p>
  * <p><b>零 AI</b>：本服务无任何 AI 调用，纯本地短事务（@Transactional 合法）；渲染段读取在
  * {@link DialogueRelationService}（只读，复用同一 JSON 结构约定）。</p>
@@ -74,15 +74,15 @@ public class PlayerProfileService {
     private ActorPlayerRelationRepository relationRepository;
 
     /** 身份契约（惰性创建时默认玩家名=账户昵称；：P16，替代直连账户仓储） */
-    @Autowired(required = false)
+    @Autowired
     private com.holzyn.actor.shared.port.IdentityPort identityPort;
 
     /** 项目契约（P17，用于判定「已挂载世界 → 全局镜像只读，不建行」） */
-    @Autowired(required = false)
-    private com.holzyn.actor.shared.port.ProjectPort projectPort;
+    @Autowired
+    private com.holzyn.actor.shared.port.project.ProjectPort projectPort;
 
     /** 玩家化身契约（世界内显示名的权威来源；未装配/不在场时为空） */
-    private com.holzyn.actor.shared.port.PlayerAvatarPort playerAvatarPort;
+    private com.holzyn.actor.shared.port.character.PlayerAvatarPort playerAvatarPort;
 
     /**
      * 注入玩家化身契约（可缺失；{@code @Lazy} 破装配环：化身实现依赖角色服务，角色服务又依赖本模块）。
@@ -91,7 +91,7 @@ public class PlayerProfileService {
      */
     @org.springframework.context.annotation.Lazy
     @Autowired(required = false)
-    public void setPlayerAvatarPort(com.holzyn.actor.shared.port.PlayerAvatarPort playerAvatarPort) {
+    public void setPlayerAvatarPort(com.holzyn.actor.shared.port.character.PlayerAvatarPort playerAvatarPort) {
         this.playerAvatarPort = playerAvatarPort;
     }
 
@@ -99,13 +99,13 @@ public class PlayerProfileService {
      * 玩家在这个世界里的名字（取当前在场化身的名字）。
      *
      * <p>为什么以化身为准：账户昵称是登录身份，化身名字才是这个世界里的人怎么称呼他。
-     * 两者不一致时（实测账户昵称「青禾行者」、化身名「阿澜」），NPC 会在同一场对话里混用两个名字，
+     * 两者不一致时（实测账户昵称「行脚客」、化身名「阿澜」），NPC 会在同一场对话里混用两个名字，
      * 玩家看着就是两个人。世界内的一切称呼都应该收敛到化身的名字。</p>
      *
      * @return 化身名字；未装配/不在场/读取失败返回 null
      */
     public String worldAvatarNameOf() {
-        if (playerAvatarPort == null || projectPort == null) {
+        if (playerAvatarPort == null ) {
             return null;
         }
         try {
@@ -113,7 +113,7 @@ public class PlayerProfileService {
                 if (projectId == null) {
                     continue;
                 }
-                java.util.Optional<com.holzyn.actor.shared.dto.AvatarView> present =
+                java.util.Optional<com.holzyn.actor.shared.dto.character.AvatarView> present =
                         playerAvatarPort.presentOf(projectId);
                 if (present.isEmpty()) {
                     continue;
@@ -135,7 +135,7 @@ public class PlayerProfileService {
      * @return true=世界上下文
      */
     private boolean worldMounted() {
-        return projectPort != null && projectPort.worldContextMounted();
+        return projectPort.worldContextMounted();
     }
 
     // ==================== 玩家档案 ====================
@@ -159,7 +159,7 @@ public class PlayerProfileService {
             String avatarName = worldAvatarNameOf();
             if (avatarName != null) {
                 p.setName(avatarName);
-            } else if (identityPort != null) {
+            } else {
                 try {
                     String nickname = identityPort.nicknameOf(uid);
                     if (nickname != null && !nickname.isBlank()) {
@@ -303,7 +303,7 @@ public class PlayerProfileService {
 
     /**
      * 更新某项目+角色的关系行（affinity/trust/stage/note 选填；null 保持、空串清空）。
-     * <p>好感/信任钳制 0~100；state_summary/version 归 M6 沉淀写回，本方法只读保留不触碰。</p>
+ * <p>好感/信任钳制 0~100；state_summary/version 归 沉淀写回，本方法只读保留不触碰。</p>
      *
      * @param projectId    项目 ID
      * @param userId       用户 ID
@@ -346,10 +346,10 @@ public class PlayerProfileService {
         return relationRepository.findByProjectId(projectId).stream().map(this::toVO).toList();
     }
 
-    // ==================== M6 沉淀写回（DialogueConsolidationService 委托的短事务） ====================
+    // ==================== 沉淀写回（DialogueConsolidationService 委托的短事务） ====================
 
     /**
-     * 应用一次沉淀的关系写回（M6，短事务；由 {@code DialogueConsolidationService.apply} 编排调用）。
+ * 应用一次沉淀的关系写回（短事务；由 {@code DialogueConsolidationService.apply} 编排调用）。
      * <p>语义：好感/信任按 AI 判定 delta 叠加后钳制 0~100；阶段/备注/状态摘要非空才覆盖；
      * <b>version +1</b>（幂等标记：每次沉淀版本递增，会话 {@code player_relation_version} 同步）；
      * 更新时间刷新。AI 已在事务外完成（调用方无 @Transactional），本方法为毫秒级写阶段短事务。</p>

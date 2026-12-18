@@ -8,7 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 编年史提炼输出解析单元测试（记忆系统重构 M2，2026-09-12，纯逻辑）。
+ * 编年史提炼输出解析单元测试（记忆系统重构，纯逻辑）。
  * <p>职责：验证 chronicle_distill 输出解析——entries 数组/对象包装/title 缺省回退/
  * importance 钳制/event_ids 与 involved_* 数组读取/非法条目丢弃。</p>
  */

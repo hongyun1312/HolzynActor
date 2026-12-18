@@ -1,9 +1,15 @@
-【任务】
-从世界设定中提炼这个世界的常识，供角色对话与决策时理解世界。
-【输入】
+[Task]
+Distil the common knowledge of this world from its setting, so that characters can talk and decide with a grasp of the world they live in.
+[Input]
 
-世界设定：{{world_setting}}
-【要求】
-只写居民都知道的常识：格局与地貌、主要聚居地与区域、势力与地位、规则与力量体系、日常风俗、世代相传的共识；用连贯叙述，不用表格、编号或小标题；不得虚构设定之外的内容。
-【输出】
-300-500 字，一到两段，只输出正文。
+World setting: {{world_setting}}
+[Requirements]
+Only write what every resident knows: the shape of the land and its geography, the main settlements and regions, the powers and who stands where,
+the rules and the system of power, everyday customs, and the consensus passed down between generations; write connected prose with no table,
+numbering or subheadings; invent nothing outside the given setting.
+**Name the world's age and technology explicitly**: what the light, the water and the cooking run on, how people travel and how far, how news and
+messages reach them (a letter, a landline, a phone, the internet), what medicine can and cannot do, what buildings are made of and how tall they
+are, and what money is. These are the facts a resident of this world cannot get wrong, so they must appear even when the setting states them briefly.
+Keep the world's own mood: an ordinary town is written as ordinary, not as a place of hardship the setting never describes.
+[Output]
+300-500 characters, one or two paragraphs, body text only.

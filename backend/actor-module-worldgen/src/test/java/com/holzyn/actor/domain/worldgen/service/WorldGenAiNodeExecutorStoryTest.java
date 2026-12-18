@@ -1,6 +1,6 @@
 package com.holzyn.actor.domain.worldgen.service;
 
-import com.holzyn.actor.shared.dto.AiChatResult;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
 import com.holzyn.actor.shared.port.AiGateway;
 import com.holzyn.actor.shared.port.IdentityPort;
 import com.holzyn.actor.shared.port.PromptCatalog;
@@ -30,7 +30,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * WorldGenAiNodeExecutor 的 story-plan 接线（M4 story-plan 工作流，2026-09-29_06）单元测试。
+ * WorldGenAiNodeExecutor 的 story-plan 接线（story-plan 工作流，_06）单元测试。
  * <p>职责：验证——novel-story-planner / novel-style-profiler 语义名 → 模板编码映射、
  * 输出校验分支（故事引擎三层 / 风格档案）、非 story agent 不受影响。</p>
  */

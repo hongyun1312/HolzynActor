@@ -45,7 +45,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 存档生命周期编排（V1.1.2-beta.1 M2）——整条链路真跑。
+ * 存档生命周期编排（V1.1.2-beta.1）——整条链路真跑。
  *
  * <p>这条链路是"打开一个世界"的全部动作：校验清单 → 建世界库并迁移（113 张表）→ 从目录库
  * 重建 12 张镜像 → 挂载 → 回写索引；关闭则反过来：读摘要 → 关库（COMPACT）→ 回写摘要与体积。
@@ -107,7 +107,7 @@ class WorldLifecycleServiceTest {
      * @return 生命周期服务
      */
     private WorldLifecycleService newLifecycle(
-            org.springframework.beans.factory.ObjectProvider<com.holzyn.actor.shared.port.WorldRuntimePort>
+            org.springframework.beans.factory.ObjectProvider<com.holzyn.actor.shared.port.world.WorldRuntimePort>
                     worldRuntimeProvider) {
         gate = new WorldGate(sessions);
         return new WorldLifecycleService(sessions,
@@ -131,7 +131,7 @@ class WorldLifecycleServiceTest {
     }
 
     @Test
-    @DisplayName("打开空世界：建 135 张表 + 刷 12 张镜像 + 挂载 + 回写索引（AC2 耗时）")
+    @DisplayName("打开空世界：建 140 张表 + 刷 12 张镜像 + 挂载 + 回写索引（AC2 耗时）")
     void openEmptyWorld() {
         long id = createWorld(UID_A, "青禾村");
 
@@ -144,8 +144,9 @@ class WorldLifecycleServiceTest {
         assertTrue(elapsed < 5000, "打开空世界耗时 " + elapsed + "ms（AC2 目标 ≤3s，测试留余量）");
         assertEquals(UID_A, sessions.current().orElseThrow(), "打开后必须成为当前世界");
         assertTrue(Files.isRegularFile(paths.worldDbFile(UID_A)), "世界库文件必须已创建");
-        assertEquals(146, worldTableCount(UID_A),
-                "世界库必须是 146 张表（10 个 schema 的基线合计，含生活记忆 10 张 life_*）");
+        assertEquals(140, worldTableCount(UID_A),
+                "世界库必须是 140 张表（10 个 schema 的基线合计，life_* 已随 V2011 下线；V2024 起含 3 张叙事表，"
+                        + "sct 基线含 2 张关系网表）");
 
         WorldIndexDao.WorldIndexRow row = indexDao.readById(id).orElseThrow();
         assertEquals(WorldStatus.MOUNTED, row.status());
@@ -187,8 +188,8 @@ class WorldLifecycleServiceTest {
         long id = createWorld(UID_A, "青禾村");
         lifecycle.open(id);
 
-        com.holzyn.actor.shared.port.WorldRuntimePort runtime =
-                org.mockito.Mockito.mock(com.holzyn.actor.shared.port.WorldRuntimePort.class);
+        com.holzyn.actor.shared.port.world.WorldRuntimePort runtime =
+                org.mockito.Mockito.mock(com.holzyn.actor.shared.port.world.WorldRuntimePort.class);
         java.util.concurrent.atomic.AtomicBoolean mountedAtDrain =
                 new java.util.concurrent.atomic.AtomicBoolean(false);
         java.util.concurrent.atomic.AtomicBoolean quiescingAtDrain =
@@ -200,7 +201,7 @@ class WorldLifecycleServiceTest {
                     return true;
                 });
         @SuppressWarnings("unchecked")
-        org.springframework.beans.factory.ObjectProvider<com.holzyn.actor.shared.port.WorldRuntimePort> provider =
+        org.springframework.beans.factory.ObjectProvider<com.holzyn.actor.shared.port.world.WorldRuntimePort> provider =
                 org.mockito.Mockito.mock(org.springframework.beans.factory.ObjectProvider.class);
         org.mockito.Mockito.when(provider.getIfAvailable()).thenReturn(runtime);
 
@@ -296,6 +297,25 @@ class WorldLifecycleServiceTest {
         assertEquals(409, e.getCode());
         assertTrue(e.getMessage().contains("目录缺失"), e.getMessage());
         assertFalse(mounted.isMounted(), "状态不可挂载时不能打开");
+    }
+
+    @Test
+    @DisplayName("新建世界：带 worldMode=daily 时模式随索引行一起落库（创建时就定下，前端立刻按日常画页面）")
+    void createWithModeWritesIndexTone() {
+        WorldLifecycleService.CreateOutcome created = lifecycle.create("沿河小镇", 1L, "daily");
+
+        assertEquals("daily", indexDao.readById(created.worldId()).orElseThrow().worldMode(),
+                "模式必须写进 sys.project.tone：它是前端判定日常世界的唯一读口径");
+        assertTrue(Files.isDirectory(paths.worldDir(created.worldUid())), "世界目录也要真的建出来");
+    }
+
+    @Test
+    @DisplayName("新建世界：模式取值非法时不写模式（索引行留空=还没表态），不抛异常也不给默认值")
+    void createWithUnknownModeLeavesToneEmpty() {
+        WorldLifecycleService.CreateOutcome created = lifecycle.create("未定模式", 1L, "casualx");
+
+        assertNull(indexDao.readById(created.worldId()).orElseThrow().worldMode(),
+                "不认识的模式不能猜成日常或正常——留空让首次保存设定时的表态决定");
     }
 
     // ------------------------------------------------------------------ 工具

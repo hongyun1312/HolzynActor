@@ -18,8 +18,8 @@
 
 package com.holzyn.actor.domain.assistant.service;
 
-import com.holzyn.actor.shared.dto.DocsHit;
-import com.holzyn.actor.shared.port.DocsRagPort;
+import com.holzyn.actor.shared.dto.platform.DocsHit;
+import com.holzyn.actor.shared.port.platform.DocsRagPort;
 import com.holzyn.actor.domain.assistant.config.AssistantProperties;
 import com.holzyn.actor.domain.assistant.vo.AssistantSourceVO;
 import lombok.RequiredArgsConstructor;

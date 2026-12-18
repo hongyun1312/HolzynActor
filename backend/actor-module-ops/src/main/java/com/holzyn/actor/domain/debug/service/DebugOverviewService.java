@@ -18,22 +18,22 @@
 
 package com.holzyn.actor.domain.debug.service;
 
-import com.holzyn.actor.shared.dto.WorldEventQuery;
-import com.holzyn.actor.shared.dto.WorldEventView;
+import com.holzyn.actor.shared.dto.world.WorldEventQuery;
+import com.holzyn.actor.shared.dto.world.WorldEventView;
 import com.holzyn.actor.shared.util.NpcRefs;
-import com.holzyn.actor.shared.dto.ActivitySnapshot;
-import com.holzyn.actor.shared.dto.NpcDiagnosticView;
-import com.holzyn.actor.shared.port.AgentRuntimeAdminPort;
+import com.holzyn.actor.shared.dto.character.ActivitySnapshot;
+import com.holzyn.actor.shared.dto.character.NpcDiagnosticView;
+import com.holzyn.actor.shared.port.agent.AgentRuntimeAdminPort;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
-import com.holzyn.actor.shared.port.NpcActivityPort;
-import com.holzyn.actor.shared.port.NpcDiagnosticsPort;
+import com.holzyn.actor.shared.port.character.NpcActivityPort;
+import com.holzyn.actor.shared.port.character.NpcDiagnosticsPort;
 import com.holzyn.actor.domain.debug.entity.ActorAiCallLog;
 import com.holzyn.actor.domain.debug.repository.ActorAiCallLogRepository;
-import com.holzyn.actor.shared.dto.ProjectDetailView;
-import com.holzyn.actor.shared.port.ProjectPort;
-import com.holzyn.actor.shared.dto.WorldEventView;
-import com.holzyn.actor.shared.port.WorldEventQueryPort;
-import com.holzyn.actor.shared.dto.ClockView;
+import com.holzyn.actor.shared.dto.project.ProjectDetailView;
+import com.holzyn.actor.shared.port.project.ProjectPort;
+import com.holzyn.actor.shared.dto.world.WorldEventView;
+import com.holzyn.actor.shared.port.world.WorldEventQueryPort;
+import com.holzyn.actor.shared.dto.world.ClockView;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.ObjectMapper;
@@ -65,18 +65,18 @@ public class DebugOverviewService {
     /** 世界引擎扫描周期（真实毫秒，application.yml holzyn.actor.world.scan-interval-ms） */
     private final long scanIntervalMs;
 
-    private final com.holzyn.actor.shared.port.ProjectPort projectPort;
+    private final com.holzyn.actor.shared.port.project.ProjectPort projectPort;
     /** 角色计数与按类型取行走契约（调试总览不再直连 actor_profile） */
     private final CharacterQueryPort characterQueryPort;
     /** 诊断只读端口（角色/目标/脑力档案的按列投影） */
     private final NpcDiagnosticsPort npcDiagnosticsPort;
     /** 人群调度运行时端口（开关判定走契约，与对话侧共用同一个只读面） */
-    private final com.holzyn.actor.shared.port.CrowdRuntimePort crowdRuntimePort;
+    private final com.holzyn.actor.shared.port.character.CrowdRuntimePort crowdRuntimePort;
     /** 运行态访问器：普通居民 state/lastAction 已迁 actor_state（改走 P76 活动契约） */
     private final NpcActivityPort npcActivityPort;
     /** 旧对话会话服务（P125 契约，清点会话数不再直连会话仓储） */
-    private final com.holzyn.actor.shared.port.ConversationPort conversationPort;
-    private final com.holzyn.actor.shared.port.WorldRuntimePort worldRuntimePort;
+    private final com.holzyn.actor.shared.port.dialogue.ConversationPort conversationPort;
+    private final com.holzyn.actor.shared.port.world.WorldRuntimePort worldRuntimePort;
     private final ActorAiCallLogRepository aiCallLogRepository;
     /** agent 运行态自省（引擎配置行与行动流订阅数走 P138） */
     private final AgentRuntimeAdminPort agentRuntimeAdminPort;
@@ -86,7 +86,7 @@ public class DebugOverviewService {
     private final DebugLogBuffer debugLogBuffer;
     private final AiCallTraceService aiCallTraceService;
     /** 沙盘广播端口（S2 调试概览统计 activeSse 计入沙盘订阅； 改走契约） */
-    private final com.holzyn.actor.shared.port.SandboxSsePort worldSandboxSseHub;
+    private final com.holzyn.actor.shared.port.map.SandboxSsePort worldSandboxSseHub;
 
     /** JSON 映射器（引擎配置行是 P138 交出的 JSON 对象） */
     private final ObjectMapper objectMapper;
@@ -94,13 +94,13 @@ public class DebugOverviewService {
     public DebugOverviewService(@Value("${spring.application.name:holzyn-actor}") String appName,
                                 @Value("${holzyn.actor.world.sim-enabled:true}") boolean worldSimEnabled,
                                 @Value("${holzyn.actor.world.scan-interval-ms:180000}") long scanIntervalMs,
-                                com.holzyn.actor.shared.port.ProjectPort projectPort,
+                                com.holzyn.actor.shared.port.project.ProjectPort projectPort,
                                 CharacterQueryPort characterQueryPort,
                                 NpcDiagnosticsPort npcDiagnosticsPort,
-                                com.holzyn.actor.shared.port.CrowdRuntimePort crowdRuntimePort,
+                                com.holzyn.actor.shared.port.character.CrowdRuntimePort crowdRuntimePort,
                                 NpcActivityPort npcActivityPort,
-                                com.holzyn.actor.shared.port.ConversationPort conversationPort,
-                                com.holzyn.actor.shared.port.WorldRuntimePort worldRuntimePort,
+                                com.holzyn.actor.shared.port.dialogue.ConversationPort conversationPort,
+                                com.holzyn.actor.shared.port.world.WorldRuntimePort worldRuntimePort,
                                 ActorAiCallLogRepository aiCallLogRepository,
                                 AgentRuntimeAdminPort agentRuntimeAdminPort,
                                 WorldEventQueryPort worldEventQueryPort,
@@ -108,7 +108,7 @@ public class DebugOverviewService {
                                 DebugEventHub debugEventHub,
                                 DebugLogBuffer debugLogBuffer,
                                 AiCallTraceService aiCallTraceService,
-                                com.holzyn.actor.shared.port.SandboxSsePort worldSandboxSseHub,
+                                com.holzyn.actor.shared.port.map.SandboxSsePort worldSandboxSseHub,
                                 ObjectMapper objectMapper) {
         this.appName = appName;
         this.worldSimEnabled = worldSimEnabled;
@@ -146,7 +146,7 @@ public class DebugOverviewService {
     }
 
     /**
-     * 世界引擎运行状态汇总（B3，调试前端总览状态卡）：
+ * 世界引擎运行状态汇总（调试前端总览状态卡）：
      * 扫描间隔 / 持续运行项目数 / 暂停数 / 关闭数 / 已创建引擎配置数。
      *
      * @return 状态 Map
@@ -193,7 +193,7 @@ public class DebugOverviewService {
         long uptimeMs = System.currentTimeMillis() - startTime;
 
         m.put("appName", appName);
-        m.put("version", com.holzyn.actor.support.build.BuildVersion.version());
+        m.put("version", BuildVersion.version());
         m.put("status", "UP");
         m.put("time", LocalDateTime.now().toString());
         m.put("startTime", java.time.Instant.ofEpochMilli(startTime).toString());
@@ -216,6 +216,9 @@ public class DebugOverviewService {
         Map<String, Object> debug = new LinkedHashMap<>();
         debug.put("aiLogEnabled", aiCallTraceService.isEnabled());
         debug.put("aiLogMaxPromptChars", aiCallTraceService.getMaxPromptChars());
+        // 只读展示：全量 prompt/response 是否留存（默认关）。不在调试页提供切换入口——
+        // 它是启动期配置，运行期改它会让同一个库里的行一半全量一半摘要，反而无法对账。
+        debug.put("aiLogFullPayloadEnabled", aiCallTraceService.isFullPayloadEnabled());
         debug.put("logAppendEnabled", debugLogBuffer.isEnabled());
         debug.put("logBufferSize", debugLogBuffer.size());
         debug.put("logBufferCapacity", debugLogBuffer.capacity());
@@ -276,7 +279,7 @@ public class DebugOverviewService {
             m.put("clock", null);
         }
 
-        // B3 世界引擎配置：每 tick AI 预算 / 单次步长封顶（actor_world_engine，懒创建前为 null）
+        // 世界引擎配置：每 tick AI 预算 / 单次步长封顶（actor_world_engine，懒创建前为 null）
         Map<String, Object> engineInfo = engineConfigOf(p.id());
         if (engineInfo != null) {
             m.put("engine", engineInfo);
@@ -347,7 +350,7 @@ public class DebugOverviewService {
     }
 
     /**
-     * 世界引擎快照（W-2 最小回滚手段前置，B3）：按项目 dump 世界关键表为 JSON——
+ * 世界引擎快照（W-2 最小回滚手段前置）：按项目 dump 世界关键表为 JSON——
      * 时钟（world_running/暂停/推进位置/回补基准）+ 引擎配置（预算/步长）+ 特殊角色状态 +
      * 普通居民状态 + 近期事件 + 近期 AI 调用。
      * <p>用途：无人值守自转后需要回滚/排查时，导出「某一时刻的世界状态」作为对照基准；
@@ -407,7 +410,7 @@ public class DebugOverviewService {
 
         // ④ 普通居民状态（：统一主表 type=common；state/lastAction 来自 actor_state 批量读取，
         // 主表实体已不再承载这两个运行态字段）
-        //：批量活动快照改走 P76（返回列表而非 Map，按 ref 建一次索引，顺序与 legacy 一致）
+        // 批量活动快照改走 P76（返回列表而非 Map，按 ref 建一次索引，顺序与 legacy 一致）
         Map<String, ActivitySnapshot> acts = new LinkedHashMap<>();
         for (ActivitySnapshot a : npcActivityPort.activityByRef(projectId)) {
             if (a.npcRef() != null) {

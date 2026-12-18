@@ -19,13 +19,13 @@
 package com.holzyn.actor.domain.world.engine.api;
 
 import com.holzyn.actor.domain.world.engine.WorldEngine;
-import com.holzyn.actor.shared.dto.WorldEngineConfigView;
+import com.holzyn.actor.shared.dto.world.WorldEngineConfigView;
 import com.holzyn.actor.shared.error.BizException;
 import com.holzyn.actor.shared.error.R;
-import com.holzyn.actor.shared.port.AiIntensityPort;
+import com.holzyn.actor.shared.port.ai.AiIntensityPort;
 import com.holzyn.actor.shared.port.IdentityPort;
-import com.holzyn.actor.shared.port.ProjectPort;
-import com.holzyn.actor.shared.port.WorldEngineConfigPort;
+import com.holzyn.actor.shared.port.project.ProjectPort;
+import com.holzyn.actor.shared.port.world.WorldEngineConfigPort;
 import com.holzyn.actor.shared.util.RunModes;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.GetMapping;

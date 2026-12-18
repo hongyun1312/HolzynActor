@@ -1,17 +1,17 @@
 package com.holzyn.actor.domain.agent.learning;
 
-import com.holzyn.actor.shared.dto.AbilityView;
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiChatResult;
-import com.holzyn.actor.shared.dto.SelfEfficacyEntryView;
-import com.holzyn.actor.shared.dto.SkillEntryView;
+import com.holzyn.actor.shared.dto.growth.AbilityView;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
+import com.holzyn.actor.shared.dto.growth.SelfEfficacyEntryView;
+import com.holzyn.actor.shared.dto.growth.SkillEntryView;
 import com.holzyn.actor.shared.port.AiGateway;
 import com.holzyn.actor.domain.agent.context.AiContextInjector;
 import com.holzyn.actor.domain.debug.service.AiCallContext;
 import com.holzyn.actor.domain.debug.service.AiCallTrace;
 import com.holzyn.actor.shared.port.PromptCatalog;
 import com.holzyn.actor.shared.port.UsageMeter;
-import com.holzyn.actor.shared.port.PersonaPort;
+import com.holzyn.actor.shared.port.growth.PersonaPort;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -40,14 +40,17 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * SelfEfficacyService 能力自评卡（P1 ①-2）单元测试。
- * <p>验证：门控（开关/参数缺失/档案缺失）、AI 判定（changed true/false/解析失败/fail-open）、
- * 写回（合并语义由契约 applySelfEfficacy 承担，本类只验证「交给它的增量与来源标记」）、
- * 领域清洗（越界领域丢弃）、trace 落点（stepType=self_efficacy + ref 前缀）。</p>
- * <p><b> 口径</b>：档案读写改走 {@link PersonaPort}——读面 {@code abilityOf}（
- * {@link AbilityView} 扁平视图），写面 {@code applySelfEfficacy}（增量 + 整体自评 + 来源）。
- * 「合并保留其它领域」的实现责任在提供方（{@code PersonaPortAdapter}），本测试只断言
- * 「越界领域没有被递出去」。</p>
+ * Unit tests for the capability self-assessment card of SelfEfficacyService (P1 item 1-2).
+ *
+ * It verifies the gate (switch, missing arguments, missing persona), the AI judgement (changed true or false, parse
+ * failure and fail-open), the write-back (the merge semantics belong to the applySelfEfficacy contract, so this class
+ * only verifies the deltas and the source marker handed to it), domain cleaning (out-of-range domains are dropped), and
+ * the trace target (stepType=self_efficacy with a ref prefix).
+ *
+ * Since persona reads and writes go through PersonaPort: the read side is abilityOf, a flat AbilityView, and the
+ * write side is applySelfEfficacy with the deltas, the overall self-assessment and the source. Keeping the other domains
+ * during the merge is the responsibility of the provider, PersonaPortAdapter, so these tests only assert that an
+ * out-of-range domain is never handed over.
  */
 class SelfEfficacyServiceTest {
 
@@ -71,10 +74,12 @@ class SelfEfficacyServiceTest {
         ReflectionTestUtils.setField(service, "aiChatGateway", aiChatGateway);
         ReflectionTestUtils.setField(service, "usageLogService", usageLogService);
         ReflectionTestUtils.setField(service, "personaService", personaService);
-        // R7：agent 域 trace 走 AgentCallContext → TraceContextPort；绑定真实适配器后
-        // AiCallContext.setSink 的既有捕获链路继续生效（否则上下文未绑定时 recordStep 是空操作）
+        // the trace of the agent domain goes through AgentCallContext and TraceContextPort; once the real adapter
+        // is bound, the existing capture path through AiCallContext.setSink keeps working, whereas recordStep is a
+        // no-op while the context is unbound.
         com.holzyn.actor.domain.agent.context.AgentCallContext.bind(
                 com.holzyn.actor.testsupport.ViewFixtures.traceContext());
+        com.holzyn.actor.testsupport.PortStubs.fill(service);
     }
 
     @AfterEach
@@ -88,12 +93,12 @@ class SelfEfficacyServiceTest {
         AiCallContext.setSink(capturedSink[0]);
     }
 
-    /** 过滤出能力自评环节 trace（stepType=self_efficacy）。 */
+    /** Filters out the capability self-assessment step traces, which use stepType=self_efficacy. */
     private List<AiCallTrace> selfEfficacyTraces() {
         return traces.stream().filter(t -> SelfEfficacyService.STEP_TYPE_SELF_EFFICACY.equals(t.getStepType())).toList();
     }
 
-    /** 构造能力视图（自评 / 整体自评 / 技能熟练度）。 */
+    /** Builds an ability view holding the self-assessment, the overall self-assessment and the skill proficiency. */
     private AbilityView ability(Map<String, Integer> selfEfficacy, String comment, Map<String, Double> skills) {
         List<SelfEfficacyEntryView> se = new ArrayList<>();
         if (selfEfficacy != null) {
@@ -106,13 +111,13 @@ class SelfEfficacyServiceTest {
         return new AbilityView(sk, se, comment);
     }
 
-    /** 档案存在 + 给定能力视图（读面两个动词都要打桩：先判「有无档案」，再取能力）。 */
+    /** The persona exists and the ability view is given; both read-side verbs must be stubbed, since the code first checks whether a persona exists and then fetches the abilities. */
     private void stubPersona(Map<String, Integer> selfEfficacy, String comment, Map<String, Double> skills) {
         when(personaService.latestPersonaJson(1L)).thenReturn(Optional.of("{\"schema_version\":2}"));
         when(personaService.abilityOf(1L)).thenReturn(ability(selfEfficacy, comment, skills));
     }
 
-    /** stub AI 判定网关：返回给定 JSON（render/system 已 stub）。 */
+    /** Stubs the AI judgement gateway to return the given JSON, with render and system already stubbed. */
     private void stubVerdict(String json) throws Exception {
         when(promptTemplateService.render(anyLong(), eq(100L), eq(SelfEfficacyService.SCENE_SELF_EFFICACY_UPDATE), any()))
                 .thenReturn("prompt");
@@ -138,7 +143,7 @@ class SelfEfficacyServiceTest {
         return m;
     }
 
-    // ==================== 门控 ====================
+    // ==================== Gate ====================
 
     @Test
     void disabledSkips() {
@@ -160,7 +165,7 @@ class SelfEfficacyServiceTest {
     void personaServiceNotWiredSkips() {
         ReflectionTestUtils.setField(service, "personaService", null);
         service.maybeAdjustFromReflection(100L, "npc:1", "反思上下文");
-        // 无异常即通过（未装配降级）
+        // Passing means no exception was thrown, since an unwired dependency degrades.
     }
 
     @Test
@@ -170,13 +175,14 @@ class SelfEfficacyServiceTest {
         verify(personaService, never()).applySelfEfficacy(anyLong(), any(), any(), anyString());
     }
 
-    // ==================== AI 判定 + 写回 ====================
+    // ==================== AI judgement and write-back ====================
 
     @Test
     void changedTrueWritesBackMerged() throws Exception {
         captureTraces();
         stubPersona(seOf("农事", 4, "算账", 3), "农活是把好手", skillsOf("农事", 8.0, "算账", 5.0));
-        // AI 判定：农事 4→3（最近在田里出了岔子）、算账维持 3、新增 skills 内领域「记账」=4
+        // AI judgement: farming drops from 4 to 3 after a recent mishap in the field, accounting stays at 3, and a new
+        // domain already present in skills, bookkeeping, is set to 4.
         stubVerdict("{\"self_efficacy\":{\"农事\":3,\"算账\":3,\"记账\":4},\"self_comment\":\"种地马虎，记性还行\","
                 + "\"changed\":true,\"reason\":\"田里出岔子，记账被夸\"}");
         when(personaService.applySelfEfficacy(eq(1L), any(), any(), eq(SelfEfficacyService.SOURCE_SELF_EFFICACY)))
@@ -190,11 +196,12 @@ class SelfEfficacyServiceTest {
                 eq("种地马虎，记性还行"), eq(SelfEfficacyService.SOURCE_SELF_EFFICACY));
         Map<String, Integer> sent = new LinkedHashMap<>();
         updCaptor.getValue().forEach(e -> sent.put(e.domain(), e.value()));
-        // 增量语义：AI 给出的领域更新；越界领域（不在当前自评/不在 skills）丢弃
+        // Delta semantics: only the domains returned by the AI are updated, and an out-of-range domain, one that is
+        // neither in the current self-assessment nor in skills, is dropped.
         assertEquals(3, sent.get("农事"), "农事 4→3");
         assertEquals(3, sent.get("算账"), "算账维持 3");
         assertFalse(sent.containsKey("记账"), "记账不在当前自评也不在 skills——越界领域按铁律丢弃");
-        // trace：已微调 + ref 前缀
+        // Trace: marked as adjusted, with a ref prefix.
         List<AiCallTrace> seTraces = selfEfficacyTraces();
         assertTrue(seTraces.stream().anyMatch(t -> t.getContent() != null
                         && t.getContent().startsWith("ref=npc:1 ") && t.getContent().contains("已微调")),
@@ -239,13 +246,13 @@ class SelfEfficacyServiceTest {
         verify(personaService, never()).applySelfEfficacy(anyLong(), any(), any(), anyString());
     }
 
-    // ==================== 批6 收口：AI 判定请求前置记忆链段位（段1A+1C+2D+2E） ====================
+    // ==================== Batch 6 wrap-up: the AI judgement request is prefixed with the memory chain segments (1A, 1C, 2D and 2E) ====================
 
-    /** self_efficacy_update AI 判定：请求前置 memoryChainContext；原始提示保留在后。 */
+    /** The self_efficacy_update AI judgement prefixes the request with memoryChainContext and keeps the original prompt after it. */
     @Test
     void aiJudgeRequestPrependsMemoryChainContext() throws Exception {
         AiContextInjector injector = mock(AiContextInjector.class);
-        when(injector.memoryChainContext(eq(100L), eq("npc:1"), any())).thenReturn("【世界观】青禾村【我的身份与处境】农妇");
+        when(injector.memoryChainContext(eq(100L), eq("npc:1"), any())).thenReturn("【World setting】青禾村【Who you are】农妇");
         ReflectionTestUtils.setField(service, "aiContextInjector", injector);
         stubPersona(seOf("农事", 4), "农活是把好手", skillsOf("农事", 8.0));
         stubVerdict("{\"self_efficacy\":{\"农事\":4},\"self_comment\":\"农活是把好手\","
@@ -256,11 +263,11 @@ class SelfEfficacyServiceTest {
         ArgumentCaptor<AiChatRequest> cap = ArgumentCaptor.forClass(AiChatRequest.class);
         verify(aiChatGateway).chatCompletion(anyLong(), eq(100L), any(), cap.capture());
         String user = cap.getValue().messages().get(1).content();
-        assertTrue(user.startsWith("【世界观】青禾村"), "前置记忆链段位 1A：" + user);
+        assertTrue(user.startsWith("【World setting】青禾村"), "前置记忆链段位 1A：" + user);
         assertTrue(user.endsWith("\n\nprompt"), "原始提示保留在后：" + user);
     }
 
-    /** 未装配注入器（fail-open）→ AI 请求原样，不带段位前缀。 */
+    /** Without the injector wired up, which is the fail-open path, the AI request goes out as is, with no segment prefix. */
     @Test
     void aiJudgeRequestNoPrefixWhenInjectorMissing() throws Exception {
         stubPersona(seOf("农事", 4), "农活是把好手", skillsOf("农事", 8.0));
@@ -282,14 +289,15 @@ class SelfEfficacyServiceTest {
                 .thenThrow(new RuntimeException("写库失败"));
 
         service.maybeAdjustFromReflection(100L, "npc:1", "反思上下文");
-        // 无异常即通过（fail-open）
+        // Passing means no exception was thrown, which is the fail-open path.
     }
 
     @Test
     void changedTrueButEmptyUpdateSkipsWrite() throws Exception {
         captureTraces();
         stubPersona(seOf("农事", 4), null, skillsOf("农事", 8.0));
-        // changed=true 但自评/评论均为空（AI 空转）：跳过写回
+        // changed=true but both the self-assessment and the comment are empty, so the AI produced nothing and the
+        // write-back is skipped.
         stubVerdict("{\"self_efficacy\":{},\"self_comment\":\"\",\"changed\":true,\"reason\":\"无\"}");
 
         service.maybeAdjustFromReflection(100L, "npc:1", "反思上下文");
@@ -297,7 +305,7 @@ class SelfEfficacyServiceTest {
         verify(personaService, never()).applySelfEfficacy(anyLong(), any(), any(), anyString());
     }
 
-    // ==================== 纯逻辑 ====================
+    // ==================== Pure logic ====================
 
     @Test
     void parseVerdictNormal() {
@@ -326,7 +334,7 @@ class SelfEfficacyServiceTest {
         assertNull(SelfEfficacyService.parseVerdict(null));
         assertNull(SelfEfficacyService.parseVerdict("  "));
         assertNull(SelfEfficacyService.parseVerdict("abc"));
-        // 合法对象但无实质内容：返回 Verdict（changed=false，不视为解析失败）
+        // A legal object with no substance returns a Verdict with changed=false instead of counting as a parse failure.
         SelfEfficacyService.Verdict empty = SelfEfficacyService.parseVerdict("{\"changed\":\"x\"}");
         assertNotNull(empty);
         assertFalse(empty.changed());

@@ -25,30 +25,27 @@ import com.holzyn.actor.domain.project.plugin.WorldGatePortAdapter;
 import com.holzyn.actor.ai.decision.gate.DecisionGate;
 import com.holzyn.actor.domain.agent.runtime.RealtimeDecisionActivationService;
 import com.holzyn.actor.domain.worldstore.WorldGate;
-import com.holzyn.actor.shared.port.DecisionActivationPort;
-import com.holzyn.actor.shared.port.DecisionGatePort;
-import com.holzyn.actor.shared.port.WorldGatePort;
+import com.holzyn.actor.shared.port.decision.DecisionActivationPort;
+import com.holzyn.actor.shared.port.decision.DecisionGatePort;
+import com.holzyn.actor.shared.port.project.WorldGatePort;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 /**
- * 两道闸门的过渡装配（切片 3）。
+ * Transitional assembly of the two gates (slice 3).
  *
- * <p>为什么两个 {@code @Bean} 放在同一个类：它们是同一件事的两个阶段——「世界数据源挂上了吗」与
- * 「这个项目在跑吗」。放在一起是为了让「两道闸门都很容易@ConditionalOnMissingBean 被插件自己的实现取代」
- * 这件事在代码里一眼可见；它们并不是同一条业务链。</p>
+ * Both beans live in one class because they are two stages of the same concern: whether the world datasource is
+ * mounted, and whether this project is running. Keeping them together makes it obvious in the code that both gates are
+ * easy to replace through @ConditionalOnMissingBean with a plugin's own implementation, even though they are not part
+ * of one business chain.
  */
 @Configuration
 public class GatePortConfiguration {
 
     /**
-     * 世界挂载闸门端口。
-     *
-     * @param worldGate 遗留闸门实现
-     *
-     * @return 端口实现
+     * World mount gate port, backed by the legacy gate implementation.
      */
     @Bean
     @ConditionalOnMissingBean(WorldGatePort.class)
@@ -57,11 +54,7 @@ public class GatePortConfiguration {
     }
 
     /**
-     * 世界运行时激活端口。
-     *
-     * @param activationService 遗留激活判定
-     *
-     * @return 端口实现
+     * World runtime activation port, backed by the legacy activation decision.
      */
     @Bean
     @ConditionalOnMissingBean(DecisionActivationPort.class)
@@ -71,20 +64,14 @@ public class GatePortConfiguration {
     }
 
     /**
-     * 判定层 choice 端口（npc 的人群行动单选题）。
+ * Choice port of the decision layer, which answers the single-choice question about crowd actions.
      *
-     * <p>判定闸走 {@link ObjectProvider}：判定层在缺少模型配置时 fail-closed，端口仍要存在
-     * （{@code enabled()} 返回 false、{@code choice()} 返回未采纳），否则 npc 的状态链路起不来。</p>
+     * The decision gate itself is resolved through an ObjectProvider because the decision layer fails closed when model
+     * configuration is missing while the port still has to exist: enabled() then returns false and choice() reports
+     * nothing adopted, so the npc state chain can still start.
      *
-     * @param gateProvider 判定闸（可能不存在）
-     *
-     * @param willingnessProvider 社交意愿门控（可能不存在）
-     *
-     * @param negotiateProvider 冲突仲裁判定（可能不存在）
-     *
-     * @param deterministicRandom 确定性随机源（R4b-B2：采样流唯一来源）
-     *
-     * @return 端口实现
+     * The willingness gate, the negotiation judge, and the deterministic random source that is the single origin of
+ * sampling are optional for the same reason.
      */
     @Bean
     @ConditionalOnMissingBean(DecisionGatePort.class)

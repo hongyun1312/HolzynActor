@@ -17,27 +17,29 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
- * {@code GET /api/worlds/{id}/world-frame} 契约测试（UI V2.0 §8.4，2026-10-15）。
+ * Contract test for GET /api/worlds/{id}/world-frame (UI V2.0 section 8.4).
  *
- * <p><b>为什么必须有这个测试</b>：该接口原设计「无 active 帧 → 404」，是采集轮里唯一的 4xx
- * 来源（每轮 6 条 DevTools 红字）。契约改判为「<b>恒 200</b> + {@code generated} 显式字段」后，
- * 前端不再靠 catch 404 判断"世界还没生成世界帧"，而是读字段——一旦有人把这段改回抛异常，
- * 或把 Lombok 字段改名（wire 名变了前端就读不到），本测试必须失败。</p>
+ * Why this test has to exist: the endpoint was originally specified to answer 404 when there is no active frame, which
+ * made it the only source of 4xx responses in collection rounds, six red DevTools lines per round. The contract now
+ * answers 200 unconditionally with an explicit generated field, so the frontend reads that field instead of catching a
+ * 404 to decide that no world frame exists yet. This test has to fail if anyone turns that back into a thrown
+ * exception or renames the Lombok field, because a changed wire name hides the field from the frontend.
  *
- * <p><b>为什么不启 Spring</b>：本仓库 253 个测试类约定不加载 Spring 上下文（沿
- * {@code WorldConfigYamlTest} 先例），故直接构造 Controller 并 pin Jackson 的 wire 字段名。</p>
+ * Why Spring is not started: the 253 test classes in this repository agree not to load a Spring context, following the
+ * WorldConfigYamlTest precedent, so the controller is constructed directly and the Jackson wire field names are pinned
+ * here.
  *
- * <p>所属模块：test/domain/world（接口契约）。</p>
+ * Module: test/domain/world, interface contract.
  */
 class WorldFrameContractTest {
 
     private final WorldFrameService service = mock(WorldFrameService.class);
     private final WorldFrameController controller = new WorldFrameController(service);
-    /** 与生产同源：application.yml 的 spring.jackson.default-property-inclusion=non_null */
+    /** Same source as production: spring.jackson.default-property-inclusion=non_null in application.yml. */
     private final ObjectMapper mapper = new ObjectMapper()
             .setSerializationInclusion(JsonInclude.Include.NON_NULL);
 
-    /** 未生成：控制器必须正常返回（不抛异常 = Spring 映射为 200），而不是 404。 */
+    /** Not generated: the controller must return normally, where no exception means Spring maps it to 200, not to 404. */
     @Test
     @DisplayName("无 active 帧：GET /world-frame 返回 200 载荷（generated=false + hint），不再抛 404")
     void current_noFrame_returnsPendingNotThrows() {
@@ -55,7 +57,7 @@ class WorldFrameContractTest {
         assertNull(vo.getFrameId(), "未生成时不得伪造帧字段");
     }
 
-    /** 线格式（wire）字段名是前后端唯一契约：前端读 res.generated / res.hint。 */
+    /** The wire field names are the only contract between front and back end, and the frontend reads res.generated and res.hint. */
     @Test
     @DisplayName("JSON 线格式：generated / hint 字段名固定（前端据 generated 走未生成分支）")
     void wireFormat_pinsGeneratedAndHint() throws Exception {

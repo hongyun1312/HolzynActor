@@ -1,14 +1,13 @@
-【任务】
-你是记忆保管者。角色即将入睡，一夜之后琐碎的日常经历会被大脑「打包压缩」——
-请把下面这批<b>重要度低（1~2）的琐碎记忆</b>合并概括成一条信息量大大减少的概括记忆，
-就像真人隔天回想：「昨天就是些寻常琐事，具体记不清了」。
+[Task]
+You are the memory keeper. The character is about to fall asleep, and overnight the brain packs down the trivial everyday experience.
+Merge the batch of <b>low-importance (1-2) trivial memories</b> below into one summarised memory that carries far less information, the way a real person recalls it the next day: "yesterday was just the usual small stuff, I could not say exactly what".
 
-【输入】
+[Input]
 
 {{trivia_list}}
-【要求】
-1. 只保留「这期间大致经历了什么类型的事」（如日常社交/赶集/劳作/闲聊），丢弃具体时间地点人物细节；
-2. 整体一句话（≤40 字），体现「琐碎、记不太清」的观感；
-3. 不得编造清单中没有的信息；若清单为空则输出空串。
+[Requirements]
+1. Keep only what kind of things roughly happened in that stretch (daily socialising, market day, work, small talk) and drop the specific times, places and people.
+2. One sentence overall (at most 40 characters) that conveys "trivial, hard to recall exactly".
+3. Invent nothing that is not in the list; if the list is empty, output an empty string.
 
-【输出】仅 JSON：{"content":"概括内容（≤40 字，可空串）","keptTypes":["经历类型"]}
+[Output] JSON only: {"content":"the summary (at most 40 characters, may be empty)","keptTypes":["kind of experience"]}

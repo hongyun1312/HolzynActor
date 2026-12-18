@@ -78,27 +78,23 @@ public class WorldLifecycleService {
     private final WorldManifestService manifests;
 
     /**
-     * 世界观地点表服务（1.1.3-beta.1 · T4：打开世界后按地图要素回填地点中心坐标；
-     * 字段注入保持构造器不变，null=未装配时跳过）
+     * 世界观地点表服务（1.1.3-beta.1 · T4：打开世界后按地图要素回填地点中心坐标）。
      */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.holzyn.actor.shared.port.WorldSeedPort worldSeedPort;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.holzyn.actor.shared.port.worldgen.WorldSeedPort worldSeedPort;
 
     /**
      * 坐标内存视图（1.1.3-beta.1 · T2/T5：打开新世界后先失效旧视图，避免读到上一个世界的行）
      */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.holzyn.actor.shared.port.MapRuntimePort npcPositionService;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.holzyn.actor.shared.port.map.MapRuntimePort npcPositionService;
 
     /**
-     * 开局供给（M×I 对接：打开世界时按职业/地点发放随身物品与货架存货）。
-     *
-     * <p>：原注入 {@code ItemProvisionService}（{@code project -> item} 边唯一来源），
-     * 改走 P127 {@code ItemProvisionPort}；字段注入保持构造器不变（AGENTS §8.1.2）。
-     * null=未装配时跳过。发放本身幂等，每次打开都跑一遍是安全的（第二次起全是 no-op）。</p>
+ * 开局供给（M×I 对接：打开世界时按职业/地点发放随身物品与货架存货）。：原注入 {@code ItemProvisionService}（{@code project -> item} 边唯一来源），改走
+     * P127 {@code ItemProvisionPort}；字段注入保持构造器不变（AGENTS §8.1.2）。
      */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.holzyn.actor.shared.port.ItemProvisionPort itemProvisionPort;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.holzyn.actor.shared.port.item.ItemProvisionPort itemProvisionPort;
 
     /**
      * 世界运行时端口（D41：关库前排空在途的宏观 tick）。
@@ -113,7 +109,7 @@ public class WorldLifecycleService {
      * 一个正常的空值分支，而不是让整个存档模块起不来。</p>
      */
     private final org.springframework.beans.factory.ObjectProvider<
-            com.holzyn.actor.shared.port.WorldRuntimePort> worldRuntimeProvider;
+            com.holzyn.actor.shared.port.world.WorldRuntimePort> worldRuntimeProvider;
 
     /**
      * 世界闸门（D41：关库前先关闸，避免排空期间又派发新任务）。
@@ -128,7 +124,7 @@ public class WorldLifecycleService {
      * 关库前排空异步任务的最大等待（毫秒）。
      *
      * <p>宏观 tick 是「一天一次」的轻量结算，但**角色决策扇出**里带 AI 调用（单次可达数十秒），
-     * 30 秒实测不够（真跑：30 秒超时仍有 4 个在跑）。60 秒是折中：既不把关闭拖成
+ * 30 秒实测不够（真跑：30 秒超时仍有 4 个在跑）。60 秒是折中：既不把关闭拖成
      * 「用户以为卡死」，又能覆盖绝大多数在途任务；真超时也只写 WARN，不阻断关闭。</p>
      */
     private static final long CLOSE_DRAIN_TIMEOUT_MS = 60_000L;
@@ -138,7 +134,7 @@ public class WorldLifecycleService {
                                  WorldSummaryReader summaryReader, WorldPaths paths,
                                  WorldManifestService manifests,
                                  org.springframework.beans.factory.ObjectProvider<
-                                         com.holzyn.actor.shared.port.WorldRuntimePort> worldRuntimeProvider,
+                                         com.holzyn.actor.shared.port.world.WorldRuntimePort> worldRuntimeProvider,
                                  WorldGate worldGate) {
         this.sessions = sessions;
         this.registry = registry;
@@ -226,6 +222,9 @@ public class WorldLifecycleService {
         if (result.newlyOpened()) {
             afterWorldOpen(worldId);
         }
+        // 画廊快照：打开即刷新「已运行天数 + 世界历名」。旧世界升级后打开一次就完成回填，
+        // 不必等到关闭；失败只影响卡片显示，不能拦住用户打开世界。
+        refreshGameProgress(worldId, uid);
         // 开局供给：每次打开都跑（幂等）。放在 afterWorldOpen 之外，因为「世界是上次就开着的」
         // 与「这个世界的角色是初始化之后才建出来的」会同时发生——只在 newlyOpened 时供给，
         // 后建出来的角色就永远拿不到随身物品。
@@ -235,6 +234,27 @@ public class WorldLifecycleService {
         long rows = result.mirrorReport() == null ? 0 : result.mirrorReport().rows();
         log.info("[world-store] 打开完成 id={} uid={} 新打开={} 耗时={}ms", worldId, uid, result.newlyOpened(), elapsed);
         return new OpenOutcome(worldId, uid, result.newlyOpened(), tables, rows, elapsed);
+    }
+
+    /**
+     * 把世界库里的「已运行游戏秒 + 世界历名」回写进目录库（打开世界之后调用）。
+     *
+     * <p>为什么打开时也要写：旧世界的两个快照列在升级后是 NULL，画廊会一直显示「未开始」，
+     * 而它们只有关闭世界时才回写。打开即写，用户第一次点开世界就看见正确天数。</p>
+     *
+     * <p>尽力而为：读不到摘要或写不进索引都只记日志，绝不让「打开世界」失败。</p>
+     *
+     * @param worldId 目录库主键
+     *
+     * @param uid     世界身份
+     */
+    private void refreshGameProgress(long worldId, String uid) {
+        try {
+            WorldSummaryReader.Snapshot snapshot = summaryReader.read(dataSources.peek(uid), worldId);
+            indexDao.updateGameProgress(worldId, snapshot.elapsedGameSecond(), snapshot.calendarName());
+        } catch (RuntimeException e) {
+            log.warn("[world-store] 回写运行天数快照失败 uid={}（世界已打开，继续）：{}", uid, e.toString());
+        }
     }
 
     /**
@@ -249,19 +269,15 @@ public class WorldLifecycleService {
         // 打开世界是目录库生命周期请求（过滤器已进入 GLOBAL 上下文），但下面的自检读世界库。
         // 必须临时挂起 GLOBAL，否则会查目录库 → actor_world_map 不存在 → rollback-only 噪声。
         WorldContext.callAsWorld(() -> {
-            if (npcPositionService != null) {
-                try {
-                    npcPositionService.invalidate(projectId);
-                } catch (RuntimeException e) {
-                    log.warn("[world-store] 打开后失效坐标视图失败：{}", e.toString());
-                }
+            try {
+                npcPositionService.invalidate(projectId);
+            } catch (RuntimeException e) {
+                log.warn("[world-store] 打开后失效坐标视图失败：{}", e.toString());
             }
-            if (worldSeedPort != null) {
-                try {
-                    worldSeedPort.backfillLocationCenters(projectId);
-                } catch (RuntimeException e) {
-                    log.warn("[world-store] 打开后回填地点中心失败（继续）：{}", e.toString());
-                }
+            try {
+                worldSeedPort.backfillLocationCenters(projectId);
+            } catch (RuntimeException e) {
+                log.warn("[world-store] 打开后回填地点中心失败（继续）：{}", e.toString());
             }
             return null;
         });
@@ -271,14 +287,11 @@ public class WorldLifecycleService {
      * 开世界时补一次物品供给（幂等、尽力而为）。
      *
      * <p>为什么必须切到世界上下文：角色表、地点表、持有栈都在世界库里。目录库上下文里查
-     * 这些表会直接报「表不存在」——这正是 M0 时期踩过的坑。</p>
+ * 这些表会直接报「表不存在」——这正是 时期踩过的坑。</p>
      *
      * @param projectId 世界 ID（= 项目 ID）
      */
     private void provisionOnOpen(long projectId) {
-        if (itemProvisionPort == null) {
-            return;
-        }
         try {
             WorldContext.callAsWorld(() -> {
                 itemProvisionPort.provisionOnOpen(projectId);
@@ -388,12 +401,13 @@ public class WorldLifecycleService {
         try {
             indexDao.markClosed(worldId, new WorldIndexDao.ClosedSummary(
                     LocalDateTime.now(), snapshot.gameSecond(), snapshot.characterCount(),
-                    sizeBytes, manifestText(uid), schemaVersion(uid)));
+                    sizeBytes, manifestText(uid), schemaVersion(uid),
+                    snapshot.elapsedGameSecond(), snapshot.calendarName()));
         } catch (RuntimeException e) {
             log.warn("[world-store] 回写关闭摘要失败 uid={}（世界已关闭，继续）：{}", uid, e.toString());
         }
 
-        // 用量摘要单独一次写：它来自世界库、与存档卡片快照不同源，失败互不影响（M4）
+        // 用量摘要单独一次写：它来自世界库、与存档卡片快照不同源，失败互不影响
         try {
             indexDao.updateUsageSummary(worldId, usage.tokenIn(), usage.tokenOut(), usage.aiCalls());
         } catch (RuntimeException e) {
@@ -423,7 +437,7 @@ public class WorldLifecycleService {
      * @param uid 世界身份（日志用）
      */
     private void drainAsyncTasks(long worldId, String uid) {
-        com.holzyn.actor.shared.port.WorldRuntimePort runtime =
+        com.holzyn.actor.shared.port.world.WorldRuntimePort runtime =
                 worldRuntimeProvider == null ? null : worldRuntimeProvider.getIfAvailable();
         if (runtime == null) {
             return; // 未装配（单测/极简部署）：没有世界运行时就没有异步 tick
@@ -465,7 +479,7 @@ public class WorldLifecycleService {
         }
     }
 
-    // ------------------------------------------------------------------ 新建 / 归档删除（M5）
+    // ----------------------------------------------------------------- 新建 / 归档删除
 
     /**
      * 新建世界结果。
@@ -511,6 +525,27 @@ public class WorldLifecycleService {
      * @return 新建结果
      */
     public CreateOutcome create(String name, Long userId) {
+        return create(name, userId, null);
+    }
+
+    /**
+     * 新建世界（同时定下世界模式）。
+     *
+     * <p>模式为什么在<b>这里</b>落库：索引行的 {@code tone} 是前端判定"这是不是日常世界"的唯一读口径
+     * （导航裁剪、页面形态、初始化步骤数都读它）。若留到第一次保存世界观设定再写，创建到发散之间
+     * 那段时间索引行没有模式，前端只能按正常画一整套页面再换掉；而且首个保存请求还会因为
+     * "库里没值 → 按正常" 被模式不可变的闸门判成"改模式"而 409（实测踩到）。</p>
+     *
+     * <p>走 {@link WorldIndexDao#updateClassification} 这个索引分类的唯一写入口，而不是自己拼 SQL——
+     * 同一列出现两个写入口，迟早一个写了另一个不知道。</p>
+     *
+     * @param name      世界名（空则用"未命名世界"）
+     * @param userId    归属用户
+     * @param worldMode 世界模式编码（daily/normal；空=不定，之后第一次保存设定时表态）
+     *
+     * @return 新建结果
+     */
+    public CreateOutcome create(String name, Long userId, String worldMode) {
         long start = System.currentTimeMillis();
         String display = (name == null || name.isBlank()) ? "未命名世界" : name.trim();
         String uid = UUID.randomUUID().toString();
@@ -523,6 +558,9 @@ public class WorldLifecycleService {
             Files.createDirectories(dir);
             manifests.write(dir, WorldManifest.fresh(uid, display, WorldManifest.SCHEMA_VERSION,
                     now.format(MANIFEST_TIME)));
+            // 模式随壳一起落定：写入失败按"世界没建成"整体回滚，不留半个世界（模式缺了它就是另一套页面）
+            com.holzyn.actor.shared.view.WorldMode.find(worldMode)
+                    .ifPresent(mode -> indexDao.updateClassification(id, null, mode.code()));
             ok = true;
         } catch (IOException | RuntimeException e) {
             throw new BizException(409, "新建世界失败（已回滚）：" + e.getMessage());
@@ -542,30 +580,37 @@ public class WorldLifecycleService {
     }
 
     /**
-     * 把"老流程刚插进目录库的行"补成可分档存储的世界壳，并挂载它（新建世界的兼容入口）。
+     * Turn a row that an older flow just inserted into a proper per-world shell, then mount it.
      *
-     * <p>为什么存在：{@code ProjectImportService}（文件解析确认）与 {@code WorldParseService}（工作流新建）
-     * 走的是老的 {@code ProjectService.create}——JPA 直接往 {@code actor_project} 插实体，插出来的行没有
-     * {@code project_uid}／{@code data_dir_name}，分档存储下**永远打不开**（挂载时缺 uid 直接 409）。
-     * 与其把两条流程的全部代码改成 {@link #create}，不如在这里补齐壳（uid + 目录 + 清单 + 索引列）
-     * 再挂载：两条流程后续写世界库的动作照旧，只是它们脚下终于有了一个真正的世界。</p>
+     * <p>Why this exists: {@code ProjectImportService} (file-parse confirm) and
+     * {@code WorldParseService} (SSE workflow) still create projects through {@code ProjectService.create},
+     * which inserts the entity with whatever {@code projectUid} the entity generated. A row whose
+     * directory was never written cannot be opened at all (WORLD_BROKEN), so this entry provisions the
+     * missing shell - directory, manifest and the index columns - before mounting. Both flows then keep
+     * writing into a real world instead of needing their own creation code.</p>
      *
-     * <p>单活动世界：新建是显式动作，所以先把当前挂载的世界静默关掉（{@code close} 会压盘并回写摘要，
-     * 不丢数据），再挂新世界。若这里也照 {@code open} 的契约抛 409，用户点"新建世界"就会莫名失败。</p>
+     * <p>Single active world: creating is an explicit action, so the currently mounted world is closed
+     * quietly first ({@code close} flushes and writes the summary back, nothing is lost). Throwing 409
+     * here like {@code open} does would make "create world" fail for no reason the user can act on.</p>
      *
-     * @param worldId 目录库主键（已存在的索引行）
+     * @param worldId catalog primary key (the index row already exists)
      *
-     * @return 新建结果（worldUid 为本次补齐或既有的 uid）
+     * @return creation outcome; worldUid is the reused or freshly provisioned one
      *
-     * @throws BizException 404 行不存在；409 补壳失败（目录/清单写不进去）
+     * @throws BizException 404 row missing; 409 the shell could not be written
      */
     public CreateOutcome mountNewWorld(long worldId) {
         long start = System.currentTimeMillis();
         WorldSummaryVO summary = registry.requireById(worldId);
         String uid = summary.worldUid();
         String display = summary.name() == null || summary.name().isBlank() ? "未命名世界" : summary.name();
-        if (uid == null || uid.isBlank()) {
-            uid = UUID.randomUUID().toString();
+        // The row may already carry a uid without a directory behind it: a project created through
+        // ProjectService.create gets a random project_uid from the entity, but nothing ever made the
+        // world directory, so opening it failed with WORLD_BROKEN. Repair both cases the same way.
+        if (uid == null || uid.isBlank() || !Files.isDirectory(paths.worldDir(uid))) {
+            if (uid == null || uid.isBlank()) {
+                uid = UUID.randomUUID().toString();
+            }
             LocalDateTime now = LocalDateTime.now();
             Path dir = paths.worldDir(uid);
             try {

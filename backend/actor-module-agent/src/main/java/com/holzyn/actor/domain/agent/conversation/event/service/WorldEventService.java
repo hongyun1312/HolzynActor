@@ -18,28 +18,29 @@
 
 package com.holzyn.actor.domain.agent.conversation.event.service;
 
-import com.holzyn.actor.shared.dto.ConversationMemberView;
-import com.holzyn.actor.shared.dto.ConversationTurnDraft;
-import com.holzyn.actor.shared.dto.ConversationTurnView;
-import com.holzyn.actor.shared.dto.ConversationView;
-import com.holzyn.actor.shared.port.ConversationPort;
-import com.holzyn.actor.shared.dto.CharacterProfileView;
+import com.holzyn.actor.shared.dto.dialogue.ConversationMemberView;
+import com.holzyn.actor.shared.dto.dialogue.ConversationTurnDraft;
+import com.holzyn.actor.shared.dto.dialogue.ConversationTurnView;
+import com.holzyn.actor.shared.dto.dialogue.ConversationView;
+import com.holzyn.actor.shared.port.dialogue.ConversationPort;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
 import com.holzyn.actor.shared.error.BizException;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
-import com.holzyn.actor.shared.port.NpcStatePort;
+import com.holzyn.actor.shared.port.character.NpcStatePort;
 import com.holzyn.actor.shared.util.JsonUtil;
 import com.holzyn.actor.shared.util.NpcRefs;
+import com.holzyn.actor.shared.util.PromptPhrases;
 import com.holzyn.actor.domain.agent.event.EventRoutingService;
 import com.holzyn.actor.domain.agent.event.EventSpec;
 import com.holzyn.actor.domain.agent.event.WorldEventBus;
 import com.holzyn.actor.domain.agent.context.AgentCallContext;
 import com.holzyn.actor.domain.agent.runtime.AgentRuntime;
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiChatResult;
-import com.holzyn.actor.shared.dto.AiUsageRecord;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
+import com.holzyn.actor.shared.dto.ai.AiUsageRecord;
 import com.holzyn.actor.shared.port.AiGateway;
 import com.holzyn.actor.shared.port.PromptCatalog;
-import com.holzyn.actor.shared.port.PromptScenePort;
+import com.holzyn.actor.shared.port.platform.PromptScenePort;
 import com.holzyn.actor.shared.port.UsageMeter;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -57,7 +58,7 @@ import java.util.Map;
  * <p>职责：承载世界事件注入——手填文本或按 world_event 模板 AI 生成事件，
  * 落库为 type=event 消息（角色 system 角色）后返回，前端随之打开 SSE 触发在场角色回应。
  * 事件消息对所有在场角色可见，作为对话/行动的情境上下文。
- * <b>B1（世界事件总线）</b>：注入同时经 {@link WorldEventBus#publish} 发布 world 事件
+ * <b>（世界事件总线）</b>：注入同时经 {@link WorldEventBus#publish} 发布 world 事件
  * 修断链2（L-06/）的落库侧：世界事件进 actor_event 时间线 + 事件流广播；
  * 调试事件流改由总线订阅者（DebugEventHub）同源消费，不再此处直推。</p>
  * <p>；经事件发布接口回调 agent 域）</p>
@@ -72,7 +73,7 @@ public class WorldEventService {
 
     /** 旧对话读写面（P125 契约；事件消息落库与会话/成员读取全从这里走） */
     private final ConversationPort conversationPort;
-    private final com.holzyn.actor.shared.port.WorldSeedPort worldSettingRepository;
+    private final com.holzyn.actor.shared.port.worldgen.WorldSeedPort worldSettingRepository;
     private final AiGateway aiChatGateway;
     private final PromptScenePort promptService;
     private final PromptCatalog promptTemplateService;
@@ -93,11 +94,11 @@ public class WorldEventService {
      * 世界氛围片段读取服务（story-plan 工作流 _06 字段注入——保持构造器
      * 签名不变；直接 new 时为空 → 事件润色不注入世界氛围，零破坏）
      */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.holzyn.actor.shared.port.WorldEnvironmentPort storyAtmosphereService;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.holzyn.actor.shared.port.world.WorldEnvironmentPort storyAtmosphereService;
 
     /** 角色只读契约（重排接线按重要度门控改走 P01，判定与取档案分两个方法） */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @org.springframework.beans.factory.annotation.Autowired
     private CharacterQueryPort characterQueryPort;
 
     /** 世界时钟（手动注入重排取当前游戏时刻） */
@@ -113,16 +114,16 @@ public class WorldEventService {
     private com.holzyn.actor.domain.agent.roleplay.service.RoleplayService roleplayService;
 
     /**
-     * 状态契约（事件情绪评估改走 P02；冷却/人群门控/重要度阈值全部在提供方，
+ * 状态契约（事件情绪评估改走 P02；冷却/人群门控/重要度阈值全部在提供方，
      * 本侧只声明「这条事件有多重要」）。字段名沿用 legacy 的 {@code npcStateService} 会误导
      * （读者会以为还能调 {@code stateFor}），故改名为端口语义——冻结库按「类 + 字段名」记账，
      * 本次 +1/−1 在提交说明里单列。
      */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @org.springframework.beans.factory.annotation.Autowired
     private NpcStatePort npcStatePort;
 
     /**
-     * 会话归属校验（P125）——不存在与越权一律 404，与
+ * 会话归属校验（P125）——不存在与越权一律 404，与
      * {@code ConversationService#requireOwned} 同口径同文案。
      *
      * @param conversationId 会话主键
@@ -183,13 +184,13 @@ public class WorldEventService {
         }
 
         // 事件消息：role=system、type=event、状态 done（非对话消息，不参与流式占位）
-        //：落库改走 P125 契约；appendTurn 顺带刷新会话 lastMessageAt（表不变量）
+        // 落库改走 P125 契约；appendTurn 顺带刷新会话 lastMessageAt（表不变量）
         ConversationTurnView eventMsg = conversationPort.appendTurn(new ConversationTurnDraft(
                 conversationId, null, "system", "event", eventContent));
 
-        // B1（世界事件总线）：注入事件同时发布 world 事件（kind=world、visibility=global，
+        // （世界事件总线）：注入事件同时发布 world 事件（kind=world、visibility=global，
         // 幂等键 inject:{conversationId}:{messageId} 防重复发布）——事件进 actor_event 时间线 +
-        // 事件流广播（SSE/调试订阅者同源）；发布开关关闭时 publish 返回 null（回到 B1 前：
+        // 事件流广播（SSE/调试订阅者同源）；发布开关关闭时 publish 返回 null（回到 前：
         // 仅 type=event 消息注入 + 对话上下文，DebugEventHub 不再直推）。
         publishWorldEvent(userId, conv, eventMsg.id(), eventContent, generate);
 
@@ -267,7 +268,7 @@ public class WorldEventService {
      * @param eventText 打断事件摘要（可空）
      */
     public void replanForEvent(Long projectId, Long userId, Long conversationId, Long gameHour, String eventText) {
-        if (planningService == null || characterQueryPort == null
+        if (planningService == null
                 || projectId == null || conversationId == null) {
             return;
         }
@@ -302,7 +303,7 @@ public class WorldEventService {
     }
 
     /**
-     * 注入<b>外部</b>世界事件文本到会话（B3 世界推进引擎用）：落 type=event 消息 + 刷新会话
+ * 注入<b>外部</b>世界事件文本到会话（世界推进引擎用）：落 type=event 消息 + 刷新会话
      * lastMessageAt + 异步触发在场角色回应。
      * <p>与 {@link #inject} 的区别：<b>不</b>向事件总线重复发布——跨日世界事件由 WorldEngine 先行
      * 这里仅把事件文本放进会话上下文（AI 可见【世界事件】段）并触发「在场角色回应」链环
@@ -334,12 +335,12 @@ public class WorldEventService {
     /**
      * 状态模块 事件情绪评估挂钩：世界事件到达会话后，对会话成员（统一 npc:{id}）逐个触发
      * {@link NpcStatePort#evaluateEmotion}（AI 评估写回）。
-     * <p><b> 接线变化</b>：重要度门控（事件重要度 ≥ {@code emotion.eval-event-importance}，默认 3）
+ * <p><b> 接线变化</b>：重要度门控（事件重要度 ≥ {@code emotion.eval-event-importance}，默认 3）
      * 从本方法搬到了提供方——本侧只把 {@code importance} 交给契约，阈值只存在于 npc 的配置里。
      * 冷却（每 NPC 每游戏小时 1 次）与人群场景人数门控原本就在服务内；单成员失败隔离不变。</p>
      */
     private void maybeEmotionEvalFromEvent(ConversationView conv, String eventContent, int importance) {
-        if (npcStatePort == null || conv == null || conv.projectId() == null
+        if (conv == null || conv.projectId() == null
                 || eventContent == null || eventContent.isBlank()) {
             return;
         }
@@ -366,7 +367,7 @@ public class WorldEventService {
     }
 
     /**
-     * 发布世界事件到事件总线（B1）。
+ * 发布世界事件到事件总线。
      * <p>kind=world、source=ai（AI 生成）/manual（手填）、visibility=global（全项目知晓）、
      * title=事件首行、content=完整事件文本、source_key=inject:{conversationId}:{messageId}。</p>
      * <p>发布失败仅告警不阻断注入（对话上下文消息已落库，主链路不受影响）。</p>
@@ -445,17 +446,17 @@ public class WorldEventService {
      * @return 事件文本（标题 + 内容）
      */
     private String generateByAi(Long userId, ConversationView conv) {
-        com.holzyn.actor.shared.dto.WorldSettingView setting =
+        com.holzyn.actor.shared.dto.world.WorldSettingView setting =
                 worldSettingRepository.latestSetting(conv.projectId());
         String worldSetting = setting == null || setting.freeText() == null ? "" : setting.freeText();
-        String context = "会话模式：" + ("group".equals(conv.mode()) ? "群聊" : "单聊")
-                + "；会话ID：" + conv.id();
+        String context = "Session mode: " + ("group".equals(conv.mode()) ? "group chat" : "one-to-one")
+                + "; session id: " + conv.id();
         String prompt = promptService.worldEvent(userId, conv.projectId(), worldSetting, context);
         AiChatRequest req = new AiChatRequest(null, List.of(
-                new AiChatRequest.ChatMessage("system", "你只输出严格的 JSON，不输出任何其他文字。"),
+                new AiChatRequest.ChatMessage("system", PromptPhrases.JSON_ONLY),
                 new AiChatRequest.ChatMessage("user", prompt)), 0.8, EVENT_MAX_TOKENS, true);
         long startMs = System.currentTimeMillis();
-        // AI 调用埋点（调试前端）：scene=world_event
+        // AI call instrumentation for the debug UI: scene=world_event
         AiChatResult result = AgentCallContext.run("world_event", null, () ->
                 aiChatGateway.chatCompletion(userId, conv.projectId(), null, req));
         usageLogService.record(new AiUsageRecord(userId, conv.projectId(), null, result.providerId(),
@@ -480,11 +481,11 @@ public class WorldEventService {
     }
 
     /**
-     * AI 润色跨日世界事件草稿（B3 T-4 双通道第二通道，world_event_polish 模板 + json_object 输出）。
+ * AI 润色跨日世界事件草稿（T-4 双通道第二通道，world_event_polish 模板 + json_object 输出）。
      * <p>以「机制生成的程序化草稿」为基础润色成文（保留机制设定的事件主旨与时序，补全经过与影响）；
      * 润色失败抛 {@link BizException}，由 WorldEngine 回退机制草稿（AI 润色是可选增强，不阻断世界推进）。</p>
      * <p>埋点：scene=world_event_polish（AI Trace + 用量图可观测，W-3）；系统提示词按「生成 Prompt
-     * 全部落库」约定从模板库读取（world_event_polish 内置行， B3 新增）。</p>
+ * 全部落库」约定从模板库读取（world_event_polish 内置行， 新增）。</p>
      *
      * @param userId 归属用户 ID
      *
@@ -497,13 +498,13 @@ public class WorldEventService {
      * @return 润色后的事件文本（标题 + 内容，两行）
      */
     public String polishEventByAi(Long userId, Long projectId, String draft, String context) {
-        com.holzyn.actor.shared.dto.WorldSettingView setting =
+        com.holzyn.actor.shared.dto.world.WorldSettingView setting =
                 worldSettingRepository.latestSetting(projectId);
         String worldSetting = setting == null || setting.freeText() == null ? "" : setting.freeText();
         // story-plan（_06）：世界氛围片段注入（未装配 → 空串，模板残留占位符自动抹除）
-        String atmosphere = storyAtmosphereService == null ? "" : storyAtmosphereService.atmosphereOf(projectId);
+        String atmosphere = storyAtmosphereService.atmosphereOf(projectId);
         String prompt = promptService.worldEventPolish(userId, projectId, worldSetting, draft, context, atmosphere);
-        // 批6 收口（world_event_polish 属「世界视角」生成）：前置 段1A【世界观】+ 段2D【当前世界动态】
+        // 批6 收口（world_event_polish 属「世界视角」生成）：前置 段1A【World setting】+ 段2D【World now】
         // （世界历时刻/季节/天气），润色贴合世界设定与当下世界（未装配/失败零阻断）
         String contextPrefix = aiContextInjector == null ? "" : aiContextInjector.worldContextPrefix(projectId, null);
         String finalPrompt = contextPrefix.isBlank() ? prompt : contextPrefix + "\n\n" + prompt;

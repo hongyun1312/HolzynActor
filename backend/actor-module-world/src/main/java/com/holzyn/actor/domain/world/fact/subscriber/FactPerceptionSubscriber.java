@@ -18,14 +18,14 @@
 
 package com.holzyn.actor.domain.world.fact.subscriber;
 
-import com.holzyn.actor.shared.dto.CharacterProfileView;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
 import com.holzyn.actor.shared.util.NpcRefs;
-import com.holzyn.actor.shared.port.WorldEventPublishPort;
-import com.holzyn.actor.shared.port.WorldEventListener;
-import com.holzyn.actor.shared.port.StimulusPort;
+import com.holzyn.actor.shared.port.world.WorldEventPublishPort;
+import com.holzyn.actor.shared.port.world.WorldEventListener;
+import com.holzyn.actor.shared.port.agent.StimulusPort;
 import com.holzyn.actor.domain.world.config.WorldLoopProperties;
-import com.holzyn.actor.shared.dto.WorldEventView;
+import com.holzyn.actor.shared.dto.world.WorldEventView;
 import com.holzyn.actor.domain.world.entity.ActorInfoPacket;
 import com.holzyn.actor.domain.world.fact.entity.ActorWorldFact;
 import com.holzyn.actor.domain.world.fact.service.FactKnowledgeService;
@@ -49,7 +49,7 @@ import java.util.Optional;
 import java.util.Set;
 
 /**
- * 事实感知回流订阅者（V1.2 M4 / A18、A19、A20）。
+ * 事实感知回流订阅者（V1.2 / A18、A19、A20）。
  *
  * <p>职责：</p>
  * <ol>
@@ -86,7 +86,7 @@ public class FactPerceptionSubscriber implements WorldEventListener {
      */
     private final CharacterQueryPort characterQueryPort;
 
-    @Autowired(required = false)
+    @Autowired
     private StimulusPort stimulusPort;
 
     @Autowired(required = false)
@@ -184,7 +184,7 @@ public class FactPerceptionSubscriber implements WorldEventListener {
      */
     private void notifyWitnesses(WorldEventView event, ActorWorldFact fact, List<CharacterProfileView> witnesses,
                                  String actorRef, long gameSecond) {
-        if (stimulusPort == null || witnesses.isEmpty()) {
+        if (witnesses.isEmpty()) {
             return;
         }
         String text = "你注意到「" + displayName(fact) + "」变了：" + safe(fact.getStateText());
@@ -299,7 +299,7 @@ public class FactPerceptionSubscriber implements WorldEventListener {
         return refs;
     }
 
-    /** 同地点在场者（M4 口径：actor_profile.location/location_id 优先，与 M0/M3 一致）。 */
+    /** 同地点在场者（口径：actor_profile.location/location_id 优先，与 / 一致）。 */
     private List<CharacterProfileView> witnesses(ActorWorldFact fact, List<CharacterProfileView> chars) {
         List<CharacterProfileView> out = new ArrayList<>();
         for (CharacterProfileView ch : chars) {

@@ -6,7 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 经济数值引擎单元测试（宏观社会演化系统 M1，domain/world/service，纯静态）。
+ * 经济数值引擎单元测试（宏观社会演化系统，domain/world/service，纯静态）。
  * <p>职责：验证供需模型数学正确性（cover=1 基准价、短缺涨价、盈余降价、钳制）、
  * 六指标联动（库存/税收/钱庄/货币）、规则事件（harvest_good/harvest_bad/price_surge/caravan/bank_run）、确定性抖动。</p>
  */
@@ -56,7 +56,7 @@ class MacroEconomyEngineTest {
     }
 
     /**
-     * 入账市场增量（M2 经商）→ 市集活跃度上升；粮价暴涨（库存告急）→ 恐慌惩罚 -5。
+ * 入账市场增量（经商）→ 市集活跃度上升；粮价暴涨（库存告急）→ 恐慌惩罚 -5。
      */
     @Test
     void marketDeltaRaisesActivityAndPanicPenalty() {
@@ -98,7 +98,7 @@ class MacroEconomyEngineTest {
     }
 
     /**
-     * 季节因子（M3 预留给：产量 = 基准 × 季节因子）。
+ * 季节因子（预留给：产量 = 基准 × 季节因子）。
      */
     @Test
     void seasonFactorScalesProduction() {

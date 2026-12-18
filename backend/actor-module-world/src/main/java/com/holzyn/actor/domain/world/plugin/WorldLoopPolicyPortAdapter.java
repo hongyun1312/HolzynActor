@@ -19,8 +19,8 @@
 package com.holzyn.actor.domain.world.plugin;
 
 import com.holzyn.actor.domain.world.config.WorldLoopProperties;
-import com.holzyn.actor.shared.dto.InitiativePolicy;
-import com.holzyn.actor.shared.port.WorldLoopPolicyPort;
+import com.holzyn.actor.shared.dto.agent.InitiativePolicy;
+import com.holzyn.actor.shared.port.world.WorldLoopPolicyPort;
 
 /**
  * {@link WorldLoopPolicyPort} 的世界域实现（剩余次批）。

@@ -20,15 +20,15 @@ package com.holzyn.actor.domain.agent.plugin;
 
 import com.holzyn.actor.domain.agent.runtime.entity.ActorDecisionRetry;
 import com.holzyn.actor.domain.agent.runtime.service.DecisionRetryService;
-import com.holzyn.actor.shared.dto.DecisionRetryJobView;
-import com.holzyn.actor.shared.port.DecisionRetryPort;
+import com.holzyn.actor.shared.dto.decision.DecisionRetryJobView;
+import com.holzyn.actor.shared.port.decision.DecisionRetryPort;
 import org.springframework.beans.factory.ObjectProvider;
 
 import java.time.LocalDateTime;
 import java.util.List;
 
 /**
- * 决策重试作业队列端口的过渡实现（P154；R7 随 agent 构件收口）。
+ * 决策重试作业队列端口的过渡实现（P154； 随 agent 构件收口）。
  *
  * <p><b>为什么 {@code mark*} 收 id 还要回表</b>：现有服务的收口方法收实体（它要读
  * {@code attemptCount} 算退避、写状态机）。契约不能带实体，适配器只能用只读

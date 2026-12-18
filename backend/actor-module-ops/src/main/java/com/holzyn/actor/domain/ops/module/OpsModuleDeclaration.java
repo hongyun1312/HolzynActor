@@ -22,14 +22,14 @@ import org.springframework.stereotype.Component;
 import com.holzyn.actor.shared.spi.ActorModule;
 
 /**
- * 运维模块声明（R4a；15 个 {@code @ActorModule} 之一）。
+ * 运维模块声明（15 个 {@code @ActorModule} 之一）。
  *
  * <p><b>职责</b>：调试（{@code debug}）、开发控制台（{@code dev}）、评估（{@code evaluation}）、
  * 可观测（{@code observability}）、长跑计量（{@code ops.usage}）。A3 起它还拥有账本回放
- * 的只读端点；B3 起 {@code AiCallContext} 在这里退化为兼容门面。</p>
+ * 的只读端点； 起 {@code AiCallContext} 在这里退化为兼容门面。</p>
  *
  * <p><b>为什么它是「唯一允许读一切」的模块</b>：运维面要能看见全系统的状态，必然要跨模块读。
- * 但方向不能反过来——没有任何业务模块可以依赖 ops。R4 新增的 ArchUnit R19 就是把这条纪律
+ * 但方向不能反过来——没有任何业务模块可以依赖 ops。 新增的 ArchUnit R19 就是把这条纪律
  * 钉死：新代码不得 import {@code AiCallContext}，否则 ops 会成为事实上的公共库。</p>
  */
 @Component

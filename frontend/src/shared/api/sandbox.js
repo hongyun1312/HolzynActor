@@ -17,7 +17,7 @@
  */
 
 // 世界沙盘 API（S1：读接口 + 上次项目记录；S2：SSE 实时流 + 干预）
-// 传输层=R6-A3 生成客户端：path 前缀/解包/错误语义统一由 client.js 承担，本文件只做参数收口；
+// 传输层= 生成客户端：path 前缀/解包/错误语义统一由 client.js 承担，本文件只做参数收口；
 // 沙盘 SSE 地址构建函数列入例外清单（只把前缀换成 /api/v1）。
 import { configuration, unwrap } from './client'
 import { LocalAccountApi } from './generated/api/local-account-api'

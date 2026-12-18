@@ -23,6 +23,11 @@ contextBridge.exposeInMainWorld('holzynDesktop', {
   },
   /** 应用版本（desktop/package.json，与后端同版本号口径） */
   appVersion: () => ipcRenderer.invoke('holzyn:app-version'),
+  /** Native shell locale. The main process owns startup and tray copy; the renderer mirrors changes. */
+  i18n: {
+    getLocale: () => ipcRenderer.invoke('holzyn:i18n:get-locale'),
+    setLocale: (locale) => ipcRenderer.invoke('holzyn:i18n:set-locale', locale),
+  },
   /** 更新器桥：桌面端自动更新（electron-updater + GitHub Releases） */
   updater: {
     /** 获取当前更新器状态快照 */
@@ -130,17 +135,17 @@ function showClosingOverlay(payload) {
   mask.className = 'holzyn-closing-mask';
   mask.setAttribute('role', 'alertdialog');
   mask.setAttribute('aria-live', 'assertive');
-  mask.setAttribute('aria-label', p.label || '正在关闭');
+  mask.setAttribute('aria-label', p.label || 'Closing');
   mask.style.zIndex = 'calc(var(--z-toast, 80) + 10)'; // 盖住 toast/命令面板，仍走项目 z-index 令牌
 
   const ring = document.createElement('div');
   ring.className = 'holzyn-closing-ring';
   const title = document.createElement('div');
   title.className = 'holzyn-closing-title';
-  title.textContent = p.label || '正在关闭世界…';
+  title.textContent = p.label || 'Closing the world…';
   const hint = document.createElement('div');
   hint.className = 'holzyn-closing-hint';
-  hint.textContent = p.hint || '正在安全保存世界数据，请稍候';
+  hint.textContent = p.hint || 'Saving world data safely, please wait';
 
   mask.append(ring, title, hint);
   (document.body || document.documentElement).appendChild(mask);

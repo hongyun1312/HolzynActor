@@ -60,8 +60,11 @@ public class WorldClockVO {
     private Long flowingGameHour;
 
     /**
-     * 世界滞后量（游戏秒，）= flowingGameSecond − gameSecond：≥0 表示世界时间落后于
-     * 「真实流逝 × 速率」的推算值；世界开启且引擎跟得上时≈0，未开启/被拖慢时持续增大
+     * 世界滞后量（游戏秒，诊断口径）：世界时间落后于「真实流逝 × 速率」推算值的量。
+     *
+     * <p>世界开启且引擎跟得上时≈0（最多一个感知 tick，即最后一 tick 与当前时刻之间的零头）；
+     * 未开启/被拖慢时持续增大。引擎在打开后一次性消费排队 backlog、或世界时间被校准向前时，
+     * 推算值会暂时落后于权威位置，此时按 0 饱和——「落后量」为负没有意义。</p>
      */
     private Long clockLagGameSeconds;
 
@@ -142,10 +145,10 @@ public class WorldClockVO {
     /** 暂停开关：0推进/1暂停 */
     private Integer paused;
 
-    /** 世界持续运行常驻开关（B3）：0 关 / 1 开（存量 NULL 视为 0=关，需手动开启） */
+    /** 世界持续运行常驻开关：0 关 / 1 开（存量 NULL 视为 0=关，需手动开启） */
     private Integer worldRunning;
 
-    /** 引擎最近一次真正推进的真实时刻（B3 回补基准，替代活跃窗口） */
+    /** 引擎最近一次真正推进的真实时刻（回补基准，替代活跃窗口） */
     private LocalDateTime lastEngineRunAt;
 
     /** 最近推进摘要 */

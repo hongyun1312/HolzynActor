@@ -1,5 +1,5 @@
 /**
- * 调试前端 API 封装（fetch，2026-08-20）。
+ * 调试前端 API 封装（fetch）。
  * 只读为主：GET 封装 + 查询参数构建；错误统一抛「后端返回信息」。
  */
 
@@ -32,7 +32,7 @@ export async function get(path, params = {}) {
   return resp.json()
 }
 
-/** POST 请求（返回 JSON；M5 记忆巩固编排手动触发用） */
+/** POST 请求（返回 JSON； 记忆巩固编排手动触发用） */
 export async function post(path, body = {}) {
   const resp = await fetch(`${BASE}${path}`, {
     method: 'POST',
@@ -50,7 +50,7 @@ export async function post(path, body = {}) {
   return resp.json()
 }
 
-/** PUT 请求（返回 JSON；M4 状态调参保存覆盖用） */
+/** PUT 请求（返回 JSON； 状态调参保存覆盖用） */
 export async function put(path, body = {}) {
   const resp = await fetch(`${BASE}${path}`, {
     method: 'PUT',
@@ -68,7 +68,7 @@ export async function put(path, body = {}) {
   return resp.json()
 }
 
-/** DELETE 请求（返回 JSON；M4 状态调参重置用） */
+/** DELETE 请求（返回 JSON； 状态调参重置用） */
 export async function del(path) {
   const resp = await fetch(`${BASE}${path}`, {
     method: 'DELETE',

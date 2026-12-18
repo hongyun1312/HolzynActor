@@ -103,7 +103,7 @@ public final class BiomeAssigner {
                 double forest = Math.max(0, Math.min(1.2,
                         moist * p.forestBias * 0.62 + 0.30 * clump + 1.15 * woodland + 0.15));
 
-                // ---- 语义区域气候（M2）：东边雾林、北边松林、南边泥滩 ----
+                // --- 语义区域气候：东边雾林、北边松林、南边泥滩 ----
                 // 全局 p.moisture/forestBias 只能描述「整座岛偏湿」，描述不了
                 // 「东侧低洼终年海雾、北坡长松、南岸光秃秃的泥滩」这种同一座岛上的差异。
                 double mudW = 0;

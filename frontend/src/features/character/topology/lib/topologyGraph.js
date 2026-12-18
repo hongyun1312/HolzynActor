@@ -27,8 +27,13 @@
 
 import { Graph } from '@antv/g6'
 import {
-  createNodeStyle, createEdgeStyle, nodeStateStyles, edgeStateStyles,
-  shouldShowAllEdgeLabels, labelSetOf, tooltipOf
+  createNodeStyle,
+  createEdgeStyle,
+  nodeStateStyles,
+  edgeStateStyles,
+  shouldShowAllEdgeLabels,
+  labelSetOf,
+  tooltipOf
 } from './g6Adapter.js'
 
 /**
@@ -107,33 +112,35 @@ export function createTopologyGraph({ props, emit, stageRef, minimapRef, layout,
 
   /** 稳定插件（小地图/网格/提示）——只有配置真变了才重建 */
   function basePlugins() {
-    const list = [{
-      type: 'tooltip',
-      key: 'tip',
-      trigger: 'hover',
-      // ⚠ 覆盖 @antv/component 硬编码的 tooltip 浅色样式（背景 rgba(255,255,255,0.96)、
-      // 深色文字 rgba(0,0,0,0.65)、Roboto 字体），它们不随深浅主题变化 → 深色模式下卡片仍是浅色。
-      // 改用主题令牌 + CSS 变量：内联样式的 var() 会在主题切换时实时重新求值，深浅自动适配。
-      // 注意属性名必须是 kebab-case：applyStyleSheet 用 cssText 拼接，camelCase 会被浏览器忽略。
-      style: {
-        '.tooltip': {
-          'background': 'var(--bg-layer-1)',
-          'color': 'var(--text-primary)',
-          'box-shadow': 'var(--shadow-lv2)',
-          'border': '1px solid var(--border-light)',
-          'border-radius': 'var(--radius-md)',
-          'padding': '10px 12px',
-          'font-family': 'inherit'
+    const list = [
+      {
+        type: 'tooltip',
+        key: 'tip',
+        trigger: 'hover',
+        // ⚠ 覆盖 @antv/component 硬编码的 tooltip 浅色样式（背景 rgba(255,255,255,0.96)、
+        // 深色文字 rgba(0,0,0,0.65)、Roboto 字体），它们不随深浅主题变化 → 深色模式下卡片仍是浅色。
+        // 改用主题令牌 + CSS 变量：内联样式的 var() 会在主题切换时实时重新求值，深浅自动适配。
+        // 注意属性名必须是 kebab-case：applyStyleSheet 用 cssText 拼接，camelCase 会被浏览器忽略。
+        style: {
+          '.tooltip': {
+            background: 'var(--bg-layer-1)',
+            color: 'var(--text-primary)',
+            'box-shadow': 'var(--shadow-lv2)',
+            border: '1px solid var(--border-light)',
+            'border-radius': 'var(--radius-md)',
+            padding: '10px 12px',
+            'font-family': 'inherit'
+          }
+        },
+        getContent: (ev) => {
+          const id = String(ev?.target?.id || '')
+          const datum = id ? graph?.getElementData(id) : null
+          if (!datum) return ''
+          const kind = id.startsWith('e:') ? 'edge' : 'node'
+          return tooltipOf({ datum, kind })
         }
-      },
-      getContent: (ev) => {
-        const id = String(ev?.target?.id || '')
-        const datum = id ? graph?.getElementData(id) : null
-        if (!datum) return ''
-        const kind = id.startsWith('e:') ? 'edge' : 'node'
-        return tooltipOf({ datum, kind })
       }
-    }]
+    ]
     if (props.showGrid) {
       list.push({
         type: 'grid-line',
@@ -168,12 +175,41 @@ export function createTopologyGraph({ props, emit, stageRef, minimapRef, layout,
   /** 插件指纹（变了才 setPlugins，避免小地图无谓重建） */
   function pluginSignature(hulls) {
     if (!props.showHulls) return `nohull|${props.showMinimap}|${props.showGrid}`
-    return `${props.showMinimap}|${props.showGrid}|` + hulls.map(h => `${h.id}:${h.members.join(',')}:${h.label}`).join(';')
+    return (
+      `${props.showMinimap}|${props.showGrid}|` +
+      hulls.map((h) => `${h.id}:${h.members.join(',')}:${h.label}`).join(';')
+    )
   }
 
   /** 节点集合指纹（顺序无关） */
   function signatureOf(list) {
-    return list.map(n => String(n.id)).sort().join('|')
+    return list
+      .map((n) => String(n.id))
+      .sort()
+      .join('|')
+  }
+
+  /**
+   * Mute the minimap redraw once its graph is gone.
+   *
+   * G6 5.1.1 debounces the minimap redraw by 128 ms and that debounce has no cancel, so a graph
+   * destroyed inside the window still runs the callback against a cleared context and throws
+   * "Cannot read properties of undefined (reading 'getData')" - once per topology visit, because the
+   * theme watcher rebuilds the instance right after the first render. The guard makes the late
+   * callback a no-op and leaves the live path untouched.
+   *
+   * @param {Graph} g graph instance that owns the plugins
+   */
+  function guardMinimap(g) {
+    const minimap = g.getPluginInstance?.('minimap')
+    if (!minimap) return
+    for (const name of ['renderMinimap', 'renderMask']) {
+      const original = minimap[name]?.bind(minimap)
+      if (original)
+        minimap[name] = () => {
+          if (g && !g.destroyed) original()
+        }
+    }
   }
 
   /**
@@ -260,6 +296,7 @@ export function createTopologyGraph({ props, emit, stageRef, minimapRef, layout,
       animation: false
     })
     bindEvents(graph)
+    guardMinimap(graph)
     pluginSig = pluginSignature(data.hulls)
     await graph.render()
     nodeSig = signatureOf(data.nodes)
@@ -325,6 +362,8 @@ export function createTopologyGraph({ props, emit, stageRef, minimapRef, layout,
 
     if (pluginChanged) {
       graph.setPlugins(allPlugins(data.hulls))
+      // setPlugins builds fresh plugin instances, so the late-callback guard has to be reapplied
+      guardMinimap(graph)
       pluginSig = pluginSignature(data.hulls)
     }
 
@@ -366,7 +405,9 @@ export function createTopologyGraph({ props, emit, stageRef, minimapRef, layout,
   }
 
   /** 当前画布实例（未创建时返回 null） */
-  function getGraph() { return graph }
+  function getGraph() {
+    return graph
+  }
 
   /**
    * 画布截图（DataURL）。
@@ -387,7 +428,11 @@ export function createTopologyGraph({ props, emit, stageRef, minimapRef, layout,
   /** 销毁画布实例（卸载/主题切换时调用；重复调用无副作用） */
   function destroy() {
     if (graph) {
-      try { graph.destroy() } catch { /* 忽略销毁异常 */ }
+      try {
+        graph.destroy()
+      } catch {
+        /* 忽略销毁异常 */
+      }
       graph = null
     }
     nodeSig = ''

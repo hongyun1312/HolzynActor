@@ -1,7 +1,7 @@
 package com.holzyn.actor.domain.knowledge.service;
 
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiChatResult;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
 import com.holzyn.actor.ai.spring.AiSpringChatGateway;
 import com.holzyn.actor.domain.agent.context.AiContextInjector;
 import com.holzyn.actor.domain.knowledge.entity.ActorKnowledgeDoc;
@@ -34,13 +34,18 @@ import com.holzyn.actor.domain.knowledge.service.KnowledgeBridgeService;
 import com.holzyn.actor.domain.knowledge.service.KnowledgeLifecycleService;
 
 /**
- * 记忆-知识桥接层（P1 ②-3）单元测试。
- * <p>覆盖：AI 输出解析（合法/垃圾/空；is_knowledge 缺省 false；重要度 clamp）；规则确认
- * （内容长度/非知识拒绝）；去重（历史候选/沉淀文档/本次已写入）；「经历沉淀」文档幂等
- * upsert（新建/追加/重复跳过）；全链路（AI 判定 → 自动确认 → 落文档 → 候选留档）；
- * fail-open（未装配/AI 失败 → 零统计零阻断）。</p>
- * <p>装配：仓库 mock 直接 new 构造（构造器=仓库+候选仓库+ObjectMapper）；可选服务字段
- * {@code ReflectionTestUtils.setField} 注入。</p>
+ * Unit tests of the memory to knowledge bridge, P1 item 2.3.
+ *
+ * They cover the parsing of AI output, whether legal, garbage or empty, with is_knowledge defaulting to false and the
+ * importance clamped, the rule-based confirmation that rejects by content length and by non-knowledge, deduplication
+ * against historical candidates, against the settled documents and against what this run already wrote, the idempotent
+ * upsert of the experience-digest document that creates, appends or skips a duplicate, the whole chain from AI decision
+ * through automatic confirmation and document write to candidate archival, and fail-open behaviour where an unwired
+ * service or a failing AI yields zero statistics and blocks nothing.
+ *
+ * The wiring constructs the service directly from a mocked repository, since its constructor takes the repository, the
+ * candidate repository and an ObjectMapper, and injects the optional service fields with
+ * ReflectionTestUtils.setField.
  */
 class KnowledgeBridgeServiceTest {
 
@@ -52,7 +57,7 @@ class KnowledgeBridgeServiceTest {
     private final ObjectMapper mapper = new ObjectMapper();
     private final KnowledgeBridgeService service = new KnowledgeBridgeService(docRepo, candidateRepo, mapper);
 
-    // ==================== AI 输出解析 ====================
+    // ==================== Parsing of the AI output ====================
 
     @Test
     void parseCandidatesValidJson() {
@@ -71,7 +76,7 @@ class KnowledgeBridgeServiceTest {
         assertFalse(out.get(2).isKnowledge(), "is_knowledge=false 保留（供拒绝留档）");
     }
 
-    /** 重要度越界 clamp 1~5；is_knowledge 缺省 false（宁缺毋滥）。 */
+    /** An out-of-range importance is clamped into 1 to 5, and is_knowledge defaults to false so that nothing is promoted without evidence. */
     @Test
     void parseCandidatesClampsAndDefaults() {
         String json = """
@@ -89,7 +94,7 @@ class KnowledgeBridgeServiceTest {
         assertFalse(out.get(2).isKnowledge(), "缺省 is_knowledge=false");
     }
 
-    /** 垃圾/空输出 → 空列表（fail-open）。 */
+    /** Garbage or empty output yields an empty list, keeping the call fail-open. */
     @Test
     void parseCandidatesGarbageReturnsEmpty() {
         assertTrue(KnowledgeBridgeService.parseCandidates(null).isEmpty());
@@ -99,7 +104,7 @@ class KnowledgeBridgeServiceTest {
         assertTrue(KnowledgeBridgeService.parseCandidates("[]").isEmpty());
     }
 
-    // ==================== 规则确认 ====================
+    // ==================== Rule-based confirmation ====================
 
     @Test
     void acceptRuleRejectsInvalid() {
@@ -116,9 +121,9 @@ class KnowledgeBridgeServiceTest {
                 new KnowledgeBridgeService.CandidateDraft("   ", 3, true)), "空白拒绝");
     }
 
-    // ==================== 去重 ====================
+    // ==================== Deduplication ====================
 
-    /** 与历史已确认候选重复 → duplicate。 */
+    /** A duplicate of a historically confirmed candidate is reported as duplicate. */
     @Test
     void isDuplicateAgainstHistory() {
         KnowledgeCandidate kc = new KnowledgeCandidate();
@@ -131,13 +136,13 @@ class KnowledgeBridgeServiceTest {
         assertFalse(service.isDuplicate(PROJECT_ID, CHAR_REF, List.of(), "集市每逢初一休市"), "新事实不重复");
     }
 
-    /** 与本次已写入事实重复（进程内去重）。 */
+    /** A duplicate of a fact already written in this run is caught by the in-process deduplication. */
     @Test
     void isDuplicateAgainstThisRun() {
         assertTrue(service.isDuplicate(PROJECT_ID, CHAR_REF, List.of("粮价近期上涨三成"), "粮价近期上涨三成"));
     }
 
-    /** 与既有「经历沉淀」文档内容重复。 */
+    /** Content already present in the existing experience-digest document counts as a duplicate. */
     @Test
     void isDuplicateAgainstSettlementDoc() {
         ActorKnowledgeDoc doc = new ActorKnowledgeDoc();
@@ -150,9 +155,9 @@ class KnowledgeBridgeServiceTest {
                 "与沉淀文档内容重复");
     }
 
-    // ==================== 沉淀文档幂等 upsert ====================
+    // ==================== Idempotent upsert of the digest document ====================
 
-    /** 文档不存在 → 新建（引导句 + 首条事实，hot + 置信度 0.6）。 */
+    /** A missing document is created with its lead sentence and the first fact, at hot state and a confidence of 0.6. */
     @Test
     void appendSettlementDocCreatesNew() {
         when(docRepo.findByProjectIdOrderByIdAsc(PROJECT_ID)).thenReturn(List.of());
@@ -170,7 +175,7 @@ class KnowledgeBridgeServiceTest {
         assertTrue(saved.getContent().contains("沈氏宗族控制着镇上的粮市"), "含首条事实");
     }
 
-    /** 文档存在且内容未含 → 追加 + 置信度提升（幂等：不重复建文档）。 */
+    /** An existing document that lacks the content is appended and its confidence rises, idempotently, without creating a second document. */
     @Test
     void appendSettlementDocAppendsExisting() {
         ActorKnowledgeDoc doc = new ActorKnowledgeDoc();
@@ -189,7 +194,7 @@ class KnowledgeBridgeServiceTest {
         verify(docRepo).save(doc);
     }
 
-    /** 内容已含 → 0（重复，由调用方按 duplicate 处理）。 */
+    /** Content already present yields 0, and the caller handles it as a duplicate. */
     @Test
     void appendSettlementDocDuplicateReturnsZero() {
         ActorKnowledgeDoc doc = new ActorKnowledgeDoc();
@@ -203,7 +208,7 @@ class KnowledgeBridgeServiceTest {
         verify(docRepo, never()).save(any());
     }
 
-    /** 参数无效 → 0（零阻断）。 */
+    /** Invalid arguments yield 0 and block nothing. */
     @Test
     void appendSettlementDocInvalidReturnsZero() {
         assertEquals(0, service.appendSettlementDoc(null, 7L, "事实"));
@@ -211,9 +216,9 @@ class KnowledgeBridgeServiceTest {
         assertEquals(0, service.appendSettlementDoc(PROJECT_ID, 7L, "  "));
     }
 
-    // ==================== 全链路（AI 判定 → 确认 → 落文档 → 候选留档） ====================
+    // ==================== Whole chain: AI decision, confirmation, document write, candidate archival ====================
 
-    /** 未装配（AI 网关/模板缺失）→ 零统计 fail-open。 */
+    /** With the AI gateway or the template missing, the call is fail-open and reports zero statistics. */
     @Test
     void extractAndPromoteUnwiredReturnsEmpty() {
         KnowledgeBridgeService.BridgeResult r =
@@ -224,7 +229,7 @@ class KnowledgeBridgeServiceTest {
         assertEquals(0, r.rejected());
     }
 
-    /** AI 抛异常 → 零统计 fail-open（不阻断反思链）。 */
+    /** An AI exception also stays fail-open with zero statistics, so the reflection chain is never blocked. */
     @Test
     void extractAndPromoteAiFailureIsFailOpen() {
         PromptCatalog pts = mock(PromptCatalog.class);
@@ -246,7 +251,7 @@ class KnowledgeBridgeServiceTest {
         assertEquals(0, r.rejected());
     }
 
-    /** 全链路：AI 判定 2 条知识 + 1 条非知识 → promoted=2、rejected=1、沉淀文档写入、候选留档。 */
+    /** The whole chain: the AI judges two pieces of knowledge and one non-knowledge item, giving promoted=2 and rejected=1, with the digest document written and the candidates archived. */
     @Test
     void extractAndPromoteFullFlow() {
         PromptCatalog pts = mock(PromptCatalog.class);
@@ -274,9 +279,9 @@ class KnowledgeBridgeServiceTest {
         assertEquals(2, r.promoted(), "2 条知识确认写入");
         assertEquals(0, r.duplicate());
         assertEquals(1, r.rejected(), "1 条非知识拒绝");
-        // 沉淀文档：2 条知识 → 2 次 save（首条新建 + 次条追加）
+        // The digest document: two pieces of knowledge give two saves, the first creating it and the second appending
         verify(docRepo, times(2)).save(any(ActorKnowledgeDoc.class));
-        // 候选留档：3 条（2 promoted + 1 rejected）
+        // The archived candidates: three rows, two promoted and one rejected
         ArgumentCaptor<KnowledgeCandidate> cap = ArgumentCaptor.forClass(KnowledgeCandidate.class);
         verify(candidateRepo, times(3)).save(cap.capture());
         long promoted = cap.getAllValues().stream()
@@ -289,7 +294,7 @@ class KnowledgeBridgeServiceTest {
         assertNotNull(cap.getAllValues().get(0).getConfirmedAt(), "确认时间留档");
     }
 
-    /** 全链路：AI 判定与历史重复 → duplicate 留档、不写文档。 */
+    /** The whole chain again, where the AI decision duplicates history: the candidate is archived as duplicate and no document is written. */
     @Test
     void extractAndPromoteDuplicateFlow() {
         PromptCatalog pts = mock(PromptCatalog.class);
@@ -305,7 +310,7 @@ class KnowledgeBridgeServiceTest {
                         {"knowledge_candidates":[
                           {"content":"沈氏宗族控制着镇上的粮市","importance":4,"is_knowledge":true}
                         ]}""", "test-model", 100, 50, 150, 1L));
-        // 历史已确认过同一事实
+        // The same fact was already confirmed earlier
         KnowledgeCandidate kc = new KnowledgeCandidate();
         kc.setContent("沈氏宗族控制着镇上的粮市");
         when(candidateRepo.findByProjectIdAndCharacterRefAndStatus(PROJECT_ID, CHAR_REF,
@@ -322,7 +327,7 @@ class KnowledgeBridgeServiceTest {
         assertEquals(KnowledgeCandidate.STATUS_DUPLICATE, cap.getValue().getStatus(), "duplicate 留档");
     }
 
-    /** 空洞察/开关关 → 零操作。 */
+    /** No insights, or a disabled switch, both mean zero work. */
     @Test
     void extractAndPromoteNoInputs() {
         KnowledgeBridgeService.BridgeResult r1 =
@@ -336,9 +341,9 @@ class KnowledgeBridgeServiceTest {
         verify(candidateRepo, never()).save(any());
     }
 
-    // ==================== 批6 收口：AI 判定请求前置记忆链段位（段1A+1C+2D+2E） ====================
+    // ==================== Batch 6 closeout: the AI decision request prepends the memory chain segment (segments 1A + 1C + 2D + 2E) ====================
 
-    /** knowledge_bridge AI 判定：请求前置 memoryChainContext；原始提示保留在后。 */
+    /** The knowledge_bridge AI decision prepends memoryChainContext to the request and keeps the original prompt behind it. */
     @Test
     void aiJudgeRequestPrependsMemoryChainContext() {
         PromptCatalog pts = mock(PromptCatalog.class);
@@ -348,7 +353,7 @@ class KnowledgeBridgeServiceTest {
         ReflectionTestUtils.setField(service, "aiChatGateway", gateway);
         ReflectionTestUtils.setField(service, "usageLogService", usage);
         AiContextInjector injector = mock(AiContextInjector.class);
-        when(injector.memoryChainContext(eq(PROJECT_ID), eq(CHAR_REF), any())).thenReturn("【世界观】青禾村【我的身份与处境】族长");
+        when(injector.memoryChainContext(eq(PROJECT_ID), eq(CHAR_REF), any())).thenReturn("【World setting】青禾村【Who you are】族长");
         ReflectionTestUtils.setField(service, "aiContextInjector", injector);
         when(pts.render(anyLong(), anyLong(), anyString(), any())).thenReturn("prompt");
         when(pts.systemMessage(anyLong(), anyLong(), anyString(), any())).thenReturn("system");
@@ -363,7 +368,7 @@ class KnowledgeBridgeServiceTest {
         ArgumentCaptor<AiChatRequest> cap = ArgumentCaptor.forClass(AiChatRequest.class);
         verify(gateway).chatCompletion(anyLong(), anyLong(), any(), cap.capture());
         String user = cap.getValue().messages().get(1).content();
-        assertTrue(user.startsWith("【世界观】青禾村"), "前置记忆链段位 1A：" + user);
+        assertTrue(user.startsWith("【World setting】青禾村"), "前置记忆链段位 1A：" + user);
         assertTrue(user.endsWith("\n\nprompt"), "原始提示保留在后：" + user);
     }
 }

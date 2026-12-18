@@ -23,8 +23,8 @@ import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ObjectNode;
 import com.holzyn.actor.shared.error.BizException;
 import com.holzyn.actor.shared.util.WorldEventCommands;
-import com.holzyn.actor.shared.port.WorldEventPublishPort;
-import com.holzyn.actor.shared.port.EnvironmentStimulusPort;
+import com.holzyn.actor.shared.port.world.WorldEventPublishPort;
+import com.holzyn.actor.shared.port.agent.EnvironmentStimulusPort;
 import com.holzyn.actor.domain.world.entity.ActorWorldFrame;
 import com.holzyn.actor.domain.world.repository.ActorWorldFrameRepository;
 import org.slf4j.Logger;
@@ -85,13 +85,17 @@ public class WeatherSwitchService {
     private final com.holzyn.actor.shared.port.IdentityPort currentUserProvider;
     private final WorldClockService worldClockService;
 
-    /** 环境刺激服务（帧变化 → 天气 diff → NPC 环境刺激；字段注入避免改构造器破坏存量单测，null=跳过） */
-    @Autowired(required = false)
+    /**
+     * 环境刺激服务（帧变化 → 天气 diff → NPC 环境刺激）。
+     */
+    @Autowired
     private EnvironmentStimulusPort environmentStimulusPort;
 
-    /** 沙盘 SSE 端口（weather 事件推送；字段注入避免构造循环，null=跳过） */
-    @Autowired(required = false)
-    private com.holzyn.actor.shared.port.SandboxSsePort sandboxSsePort;
+    /**
+     * 沙盘 SSE 端口（weather 事件推送）。
+     */
+    @Autowired
+    private com.holzyn.actor.shared.port.map.SandboxSsePort sandboxSsePort;
 
     /** 季节服务 */
     @Autowired(required = false)
@@ -129,7 +133,7 @@ public class WeatherSwitchService {
      * @return 天气视图（含生效区域/天气/温度/风/切换时刻；同天气幂等返回「天气未变化」）
      */
     @Transactional
-    public com.holzyn.actor.shared.dto.WeatherView switchWeather(Long projectId, String condition) {
+    public com.holzyn.actor.shared.dto.world.WeatherView switchWeather(Long projectId, String condition) {
         if (!weatherSwitchEnabled) {
             throw new BizException(400, "天气切换已关闭（holzyn.actor.sandbox.weather-switch-enabled=false）");
         }
@@ -203,7 +207,7 @@ public class WeatherSwitchService {
         // 事务线程内会把天气切换请求拖死 60s+ 且长时间持有 actor_world_frame 行锁（H2 锁超时 500
         // 实证）；afterCommit 注册 + 虚拟线程执行器 = 帧提交落库后才通知 NPC，用户操作毫秒级返回。
         // 单测/非事务调用（无事务同步）退化为同步触发，保证行为可测。
-        if (environmentStimulusPort != null && environmentStimulusPort.available()) {
+        if (environmentStimulusPort.available()) {
             Long gameDay = frame.getGameDay();
             scheduleAfterCommit(() -> fireEnvironmentStimulus(projectId, oldWeatherJson, newWeatherJson,
                     gameDay, nowSecond));
@@ -245,23 +249,21 @@ public class WeatherSwitchService {
         }
 
         // ③ 沙盘 SSE weather 推送（前端立即更新天气显示与粒子；含季节字段）
-        if (sandboxSsePort != null) {
-            try {
-                Map<String, Object> m = new LinkedHashMap<>();
-                m.put("region", region);
-                m.put("condition", cond);
-                m.put("temperature", newTemp);
-                m.put("wind", textOf(entry.get("wind")));
-                m.put("gameSecond", nowSecond);
-                m.put("season", season);
-                m.put("seasonName", SeasonService.seasonDisplayName(season));
-                m.put("feelsLikeC", feelsLikeOf(projectId, season, nowSecond, newTemp));
-                m.put("message", "天气变化：" + cond);
-                sandboxSsePort.publish(projectId, com.holzyn.actor.shared.port.SandboxSsePort.EVENT_WEATHER,
-                        objectMapper.writeValueAsString(m));
-            } catch (Exception e) {
-                log.warn("[天气切换] SSE 推送失败（隔离继续）: project={} : {}", projectId, e.getMessage());
-            }
+        try {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("region", region);
+            m.put("condition", cond);
+            m.put("temperature", newTemp);
+            m.put("wind", textOf(entry.get("wind")));
+            m.put("gameSecond", nowSecond);
+            m.put("season", season);
+            m.put("seasonName", SeasonService.seasonDisplayName(season));
+            m.put("feelsLikeC", feelsLikeOf(projectId, season, nowSecond, newTemp));
+            m.put("message", "天气变化：" + cond);
+            sandboxSsePort.publish(projectId, com.holzyn.actor.shared.port.map.SandboxSsePort.EVENT_WEATHER,
+                    objectMapper.writeValueAsString(m));
+        } catch (Exception e) {
+            log.warn("[天气切换] SSE 推送失败（隔离继续）: project={} : {}", projectId, e.getMessage());
         }
 
         // ④ 环境描写 AI 润色预生成
@@ -377,7 +379,7 @@ public class WeatherSwitchService {
         return s == null || s.isBlank() ? def : s;
     }
 
-    private com.holzyn.actor.shared.dto.WeatherView toVO(Long projectId, String region, String condition,
+    private com.holzyn.actor.shared.dto.world.WeatherView toVO(Long projectId, String region, String condition,
                                                          Double temperature, String wind, Long gameSecond,
                                                          String message) {
         // 时间季节系统：季节/时刻阶段/日出日落/体感（切换响应直接可展示）
@@ -390,7 +392,7 @@ public class WeatherSwitchService {
         int sunset = SeasonService.sunsetMinuteOf(sk, season, gameDay);
         int minuteOfDay = (int) Math.floorMod(gameSecond == null ? 0L : gameSecond / 60L, 24 * 60L);
         String phase = EnvironmentContextService.phaseOf(minuteOfDay, sunrise, sunset);
-        return new com.holzyn.actor.shared.dto.WeatherView(projectId, region, condition, temperature, wind,
+        return new com.holzyn.actor.shared.dto.world.WeatherView(projectId, region, condition, temperature, wind,
                 gameSecond, message, season, SeasonService.seasonDisplayName(season),
                 SeasonService.monthOf(gameSecond), phase, phaseNameOf(phase),
                 SeasonService.minuteToText(sunrise), SeasonService.minuteToText(sunset),

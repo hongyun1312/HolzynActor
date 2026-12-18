@@ -18,8 +18,8 @@
 
 package com.holzyn.actor.domain.growth.space;
 
-import com.holzyn.actor.shared.dto.WorldLocationView;
-import com.holzyn.actor.shared.port.LocationQueryPort;
+import com.holzyn.actor.shared.dto.world.WorldLocationView;
+import com.holzyn.actor.shared.port.world.LocationQueryPort;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;

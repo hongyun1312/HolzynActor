@@ -55,7 +55,7 @@ public interface ActorCharacterRepository extends JpaRepository<ActorCharacter, 
     List<ActorCharacter> findByProjectIdAndDeletedOrderByIdAsc(Long projectId, Integer deleted);
 
     /**
-     * 查询某项目指定控制方的角色（V1.2 M0 玩家同构；controller=npc/player）。
+ * 查询某项目指定控制方的角色（V1.2 玩家同构；controller=npc/player）。
      *
      * @param projectId  项目 ID
      *

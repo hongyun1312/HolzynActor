@@ -19,7 +19,7 @@
 package com.holzyn.actor.domain.world.fact.service.impl.service;
 
 import com.holzyn.actor.shared.util.WorldEventCommands;
-import com.holzyn.actor.shared.port.WorldEventPublishPort;
+import com.holzyn.actor.shared.port.world.WorldEventPublishPort;
 import com.holzyn.actor.domain.world.authority.service.AuthorityWriteGuard;
 import com.holzyn.actor.domain.world.fact.entity.ActorWorldFact;
 import com.holzyn.actor.domain.world.fact.entity.ActorWorldFactLog;
@@ -67,10 +67,10 @@ public class WorldFactServiceImpl implements WorldFactService {
     private final AuthorityWriteGuard writeGuard;
 
     /**
-     * 世界事件总线（M4）：事实变更统一从这里发布 {@code fact} 事件，
+ * 世界事件总线：事实变更统一从这里发布 {@code fact} 事件，
      * 供 FactPerceptionSubscriber 做在场认知/刺激/传闻。字段注入保持既有构造器签名不变。
      */
-    @Autowired(required = false)
+    @Autowired
     private WorldEventPublishPort worldEventPublishPort;
 
     public WorldFactServiceImpl(ActorWorldFactRepository factRepository,
@@ -220,7 +220,7 @@ public class WorldFactServiceImpl implements WorldFactService {
     }
 
     /**
-     * 发布事实变更事件（M4 感知回流起点）。
+ * 发布事实变更事件（感知回流起点）。
      *
      * <p>事件 kind=fact/source=fact；{@code sourceKey=fact:{id}:v{version}} 保证每个版本
      * 只有一条；{@code causeEventId} 指向真正引发本次变更的 dialog/action 事件，形成因果链。
@@ -231,7 +231,7 @@ public class WorldFactServiceImpl implements WorldFactService {
      * @param op   create/update/expire/void
      */
     private void publishFactEvent(ActorWorldFact fact, FactCommand cmd, String op) {
-        if (worldEventPublishPort == null || fact == null || fact.getId() == null) {
+        if (fact == null || fact.getId() == null) {
             return;
         }
         try {

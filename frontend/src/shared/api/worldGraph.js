@@ -17,7 +17,7 @@
  */
 
 // 世界图谱只读查询域 API（六维单域 + 三种聚合视角，共 11 个端点）
-// 说明：全部为纯只读 GET，不触发任何 AI 调用；传输层是生成客户端（R6-A3），本文件只做参数收口。
+// 说明：全部为纯只读 GET，不触发任何 AI 调用；传输层是生成客户端，本文件只做参数收口。
 import { configuration, unwrap } from './client'
 import { WorldGraphApi } from './generated/api/world-graph-api'
 

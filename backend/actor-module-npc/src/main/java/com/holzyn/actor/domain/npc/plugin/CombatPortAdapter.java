@@ -21,8 +21,8 @@ package com.holzyn.actor.domain.npc.plugin;
 import com.holzyn.actor.domain.combat.model.CombatRequest;
 import com.holzyn.actor.domain.combat.model.CombatResult;
 import com.holzyn.actor.domain.combat.service.CombatService;
-import com.holzyn.actor.shared.dto.CombatStrikeResult;
-import com.holzyn.actor.shared.port.CombatPort;
+import com.holzyn.actor.shared.dto.character.CombatStrikeResult;
+import com.holzyn.actor.shared.port.character.CombatPort;
 
 /**
  * {@link CombatPort} 的过渡实现。

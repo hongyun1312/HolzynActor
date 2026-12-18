@@ -38,24 +38,22 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 角色↔世界闭环配置校验（V1.2 M0，2026-11-06）。
+ * Validation of the character and world closed loop configuration.
  *
- * <p>为什么必须有这个测试：本仓库没有任何 {@code @SpringBootTest}，yml 键名拼错/占位符写坏
- * 不会被既有套件发现，只会在真实启动时炸（AGENTS §8.4.3）。本测试直载 yml、不启 Spring 上下文，
- * 同时校验「键可解析」与「生产实际读取方式（{@link WorldLoopProperties} 绑定）」。</p>
+ * The test is mandatory because this repository has no test that loads the whole context, so a mistyped yml key or a
+ * broken placeholder is not discovered by the existing suites and only fails on a real start. This test loads the yml
+ * directly, starts no Spring context, and checks both that the keys resolve and that the production binding reads the
+ * same values.
  *
- * <p>锁定内容：</p>
- * <ol>
- *   <li>总开关默认 <b>true</b>（2026-11-08 翻转：M0–M6 与 I1–I4 全部交付后，关着就等于把
- *       「对话回写 / 事实感知 / 行动裁决」整条闭环摘掉，I 阶段的吃买做装备全部不执行）；</li>
- *   <li>authority/dialog/fact/adjudicate/causal/initiative 六段默认值与设计文档 V1.2 §4.10 一致；</li>
- *   <li>关键项可被 {@code HOLOZYN_ACTOR_WORLD_LOOP_*} 环境变量覆盖（占位符名精确匹配 yml）；</li>
- *   <li>{@link WorldAuthorityMode} 枚举可从 yml 文本（auto/brain/engine）绑定。</li>
- * </ol>
+ * The master switch defaults to on, flipped after the whole loop and the item work were delivered, because keeping it
+ * off would remove dialogue write-back, fact perception, and action adjudication as a whole, so the eating, buying,
+ * crafting, and equipping of the item domain never execute. The defaults of the six sections, authority, dialogue,
+ * facts, adjudication, causal chains, and initiative, match the design document. The key entries can be overridden by
+ * the environment variables of the closed loop. The authority mode enum binds from the yml text.
  */
 class WorldLoopYamlTest {
 
-    /** 合并加载 application.yml + application-actor.yml 到 StandardEnvironment（占位符可解析）。 */
+    /** Loads both configuration files merged into a standard environment, so that placeholders resolve. */
     private static StandardEnvironment env() throws IOException {
         List<PropertySource<?>> sources = new YamlPropertySourceLoader()
                 .load("application", new ClassPathResource("application.yml"));

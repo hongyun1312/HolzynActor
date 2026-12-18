@@ -22,7 +22,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.when;
 
 /**
- * WorldGenTaskRecoveryRunner（M5 任务恢复，2026-09-29_05 适配轮）单元测试。
+ * WorldGenTaskRecoveryRunner（任务恢复，_05 适配轮）单元测试。
  * <p>职责：验证——断点定位（从 current_node_id 起找第一个非成功节点）、
  * 全部已成功时判-1（应收尾）、续跑启动（resumeFromAsync 调用）、工作流缺失时从头续跑。</p>
  */
@@ -74,6 +74,16 @@ class WorldGenTaskRecoveryRunnerTest {
 
         recovery = new WorldGenTaskRecoveryRunner(taskRepository, workflowRepository,
                 attemptRepository, new WorldGenDefinitionParser(), taskRunner);
+        // The runner reads the world gate without a null check; the hand-built instance declares a mounted
+        // world so the recovery body runs.
+        com.holzyn.actor.shared.port.project.WorldGatePort worldGate =
+                Mockito.mock(com.holzyn.actor.shared.port.project.WorldGatePort.class);
+        Mockito.when(worldGate.tryMaintenance(Mockito.anyString(), Mockito.any(Runnable.class)))
+                .thenAnswer(inv -> {
+                    ((Runnable) inv.getArgument(1)).run();
+                    return true;
+                });
+        org.springframework.test.util.ReflectionTestUtils.setField(recovery, "worldGate", worldGate);
     }
 
     /** 构造任务（status/currentNodeId 可配）。 */

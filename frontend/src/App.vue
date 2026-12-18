@@ -11,47 +11,85 @@
   limitations under the License.
   SPDX-License-Identifier: Apache-2.0
 -->
-<!-- HolzynActor 前端根组件：所有页面直接渲染（登录/注册/控制台/管理后台均自带布局） -->
+<!-- Application root: every page renders through the router and keeps its own shell. -->
 <template>
-  <!-- 全局更新横幅（桌面端 U1）：发现新版本时窗口顶部轻量提示，不打断任何页面操作 -->
+  <!-- Update banner (desktop): a light notice on top of the window, never blocking input. -->
   <UpdateBanner />
   <router-view />
-  <!-- 新用户 7 步交互式引导（全局：画廊 → 示例世界 → 世界内；pending 标记由首次向导置位） -->
+  <!-- First-run guide: gallery, sample world and inside-world steps, driven by the pending flag. -->
   <FirstRunGuide />
+  <!-- The one settings surface. Mounted at the root because features such as world generation
+       and archive import need settings without owning a dialog of their own. -->
+  <GlobalSettingsDialog ref="settingsDialogRef" @closed="notifySettingsClosed" />
 </template>
 
 <script setup>
 /**
- * 应用根组件。
+ * Application root.
  *
- * <p>除渲染路由外，还承担一件全局职责：开发者模式快捷键 `Ctrl+Shift+D`。
- * 放在根组件而不是 AppShell，是为了让快捷键在**所有**页面有效（设置页、向导页、
- * 世界画廊、设置页、向导页都没有 AppShell，但用户在那里按快捷键同样应该能唤出开发者控制台）。</p>
+ * Renders the route and owns the two concerns that must work on every page, including the
+ * ones without a shell: the developer console shortcut and the shared settings surface.
+ *
+ * The settings surface is decided here rather than by each caller. Inside a world settings
+ * are a page, because they read that world's state; everywhere else the embedded dialog
+ * keeps the user where they were, which matters in the middle of world creation. Callers
+ * only ask for a sub-page through `openSettings`.
  */
-import { onBeforeUnmount, onMounted } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import UpdateBanner from '@/shared/components/UpdateBanner.vue'
 import FirstRunGuide from '@/shared/layout/FirstRunGuide.vue'
+import GlobalSettingsDialog from '@/features/settings/views/GlobalSettingsDialog.vue'
 import { isDevUnlocked, useDevMode } from '@/shared/composables/useDevMode'
+import { settingsItemOf } from '@/shared/layout/navModel'
+import { clearSettingsRequest, notifySettingsClosed, settingsRequest } from '@/shared/layout/settingsEntry'
+import { t } from '@/i18n'
 
 const router = useRouter()
+const route = useRoute()
 const { openDevConsole } = useDevMode()
 
+/** Ref to the settings dialog, the surface used outside a world. */
+const settingsDialogRef = ref(null)
+
+/** Project id when the route sits inside a world, null on global pages. */
+const projectId = computed(() => (route.path.startsWith('/world/') ? Number(route.params.id) || null : null))
+
 /**
- * 全局快捷键：Ctrl+Shift+D 打开开发者控制台。
+ * Answer one settings request.
  *
- * <p>未解锁时给一次「怎么解锁」的提示而不是静默——否则用户会以为快捷键坏了。
- * 在输入框里也响应（Ctrl+Shift 组合不会与正常输入冲突）。</p>
+ * An unknown tab falls back to the first page instead of opening a blank surface, because
+ * callers legitimately pass a business meaning (for example "apis") rather than a route.
+ */
+function resolveSettings(request) {
+  const item = settingsItemOf(request?.tab) || settingsItemOf('general')
+  const id = projectId.value
+  if (!id && item.dialog) {
+    settingsDialogRef.value?.open(item.rel)
+    return
+  }
+  router.push(id ? `/world/${id}/settings/${item.rel}` : `/settings/${item.rel}`)
+}
+
+watch(settingsRequest, (request) => {
+  if (!request) return
+  resolveSettings(request)
+  clearSettingsRequest()
+})
+
+/**
+ * Global shortcut: Ctrl+Shift+D opens the developer console.
  *
- * @param {KeyboardEvent} ev 键盘事件
+ * A locked console answers with how to unlock it instead of doing nothing, otherwise the
+ * shortcut reads as broken. It stays active inside inputs because the chord cannot be typed.
  */
 function onKeydown(ev) {
   if (!ev.ctrlKey || !ev.shiftKey || ev.altKey) return
   if (String(ev.key || '').toLowerCase() !== 'd') return
   ev.preventDefault()
   if (!isDevUnlocked()) {
-    ElMessage.warning('开发者模式未解锁：设置 → 更新与版本 → 连点版本号 5 次')
+    ElMessage.warning(t('shell.navigate.devLocked'))
     return
   }
   openDevConsole(router, '/dev/overview')

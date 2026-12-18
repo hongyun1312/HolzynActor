@@ -14,7 +14,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 两态路由数据源行为（V1.1.2-beta.1 M2）。
+ * 两态路由数据源行为（V1.1.2-beta.1）。
  *
  * <p>这些断言直接对应"数据会写错库"的四条真实失败路径：</p>
  * <ol>

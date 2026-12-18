@@ -20,8 +20,8 @@ package com.holzyn.actor.domain.npc.plugin;
 
 import com.holzyn.actor.domain.npc.goal.entity.ActorActionPlan;
 import com.holzyn.actor.domain.npc.goal.repository.ActorActionPlanRepository;
-import com.holzyn.actor.shared.dto.ActionPlanView;
-import com.holzyn.actor.shared.port.ActionPlanCommandPort;
+import com.holzyn.actor.shared.dto.agent.ActionPlanView;
+import com.holzyn.actor.shared.port.character.ActionPlanCommandPort;
 import lombok.extern.slf4j.Slf4j;
 
 import java.time.LocalDateTime;

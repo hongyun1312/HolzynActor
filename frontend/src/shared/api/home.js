@@ -16,7 +16,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-// 新首页（2D 世界地图 · 双主角并置）数据源封装（M4）
+// 新首页（2D 世界地图 · 双主角并置）数据源封装
 // 说明：零新后端——全复用「位置移动与地图生成系统」端点（world-map / movements）、
 // 沙盘 SSE、世界图谱 11 只读端点、宏观 /macro/* 与观测域 /ai-runtime/status；
 // 本文件只做「统一出口 + 坐标域换算」两个职责：
@@ -24,13 +24,13 @@
 //      与沙盘状态 / SSE / movements 的【中心化坐标域】不一致，统一在此换算；
 //   ② 2D 地图渲染、移动轨迹、在场判定全部以【中心化坐标】为唯一口径（对齐沙盘）。
 //
-// R6-A3：传输层换成 OpenAPI 生成客户端；坐标换算与导出面保持不变。
+// 传输层换成 OpenAPI 生成客户端；坐标换算与导出面保持不变。
 import { configuration, unwrap } from './client'
 import { WorldMapApi } from './generated/api/world-map-api'
 
 const worldMapApi = new WorldMapApi(configuration)
 
-// ==================== 世界地图（M1：布局/住所） ====================
+// ==================== 世界地图（布局/住所） ====================
 
 /**
  * 世界地图只读概览（regions/roads/placements/homes）。
@@ -100,7 +100,7 @@ export const fetchHomeNpcHome = async (projectId, ref) => {
   return vo
 }
 
-// ==================== 在途移动（M2：移动轨迹/进度） ====================
+// ==================== 在途移动（移动轨迹/进度） ====================
 
 /**
  * 当前在途移动列表（MovementVO；坐标已是中心化域，直接透传）。

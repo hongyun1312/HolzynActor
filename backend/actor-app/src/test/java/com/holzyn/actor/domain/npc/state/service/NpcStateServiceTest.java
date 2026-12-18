@@ -24,11 +24,15 @@ import com.holzyn.actor.domain.npc.state.service.NpcActivityStateService;
 import com.holzyn.actor.domain.npc.state.service.NpcStateService;
 
 /**
- * NPC 状态服务单元测试（状态模块 M1，domain/npc/state/service，同包）。
- * <p>职责：验证——惰性初始化（建行默认值/幂等/参数非法）、程序化衰减（特殊全列/夜间睡眠恢复/
- * 人群轻量/边界钳制/惰性补偿）、行动恢复映射（进食/睡眠/如厕等）、urgency 分级与文本、
- * 健康联动（侵蚀/回升）、mood 派生、人群作息挂钩（rest 恢复精力）。</p>
- * <p>设计依据：《NPC状态模块_主开发方案_V1.0》§6（程序化更新模型）/ §12 M1。</p>
+ * Unit tests for the NPC state service (state module, domain/npc/state/service, same package).
+ *
+ * Verifies lazy initialization (row defaults, idempotency, invalid arguments), programmatic decay (all columns for
+ * special NPCs, night sleep recovery, the lighter crowd set, boundary clamping, lazy compensation), action recovery
+ * mapping (eating, sleeping, toilet and so on), urgency levels and their text, health linkage (erosion and recovery),
+ * mood derivation, and the crowd schedule hook that restores energy on rest.
+ *
+ * Design reference: the NPC state module main development plan V1.0, section 6 (programmatic update model) and
+ * section 12.
  */
 class NpcStateServiceTest {
 
@@ -37,14 +41,14 @@ class NpcStateServiceTest {
     private NpcStateProperties props;
     private NpcStateService service;
 
-    /** 内存状态行仓库模拟：save 后可读，模拟真实 DB 语义 */
+    /** In-memory stand-in for the state row repository: a saved row can be read back, mimicking real database semantics. */
     private final List<ActorNpcState> stateStore = new ArrayList<>();
 
     @BeforeEach
     void setUp() throws Exception {
         stateRepository = Mockito.mock(ActorNpcStateRepository.class);
         props = new NpcStateProperties();
-        // 仓库模拟：findByProjectIdAndNpcRef 读内存 store；save 追加/覆盖并返回实体
+        // Repository stand-in: findByProjectIdAndNpcRef reads the in-memory store, while save appends or overwrites and returns the entity
         when(stateRepository.findByProjectIdAndNpcRef(any(), any())).thenAnswer(inv -> {
             Long pid = inv.getArgument(0);
             String ref = inv.getArgument(1);
@@ -66,25 +70,25 @@ class NpcStateServiceTest {
                 Mockito.mock(com.holzyn.actor.domain.npc.profile.repository.ActorCharacterRepository.class);
         com.holzyn.actor.domain.npc.profile.repository.ActorCharacterRepository npcRepo =
                 Mockito.mock(com.holzyn.actor.domain.npc.profile.repository.ActorCharacterRepository.class);
-        // advance/syncProjectStates 内惰性建行遍历用：默认返回空列表（避免 mock 默认 null 致 NPE）
+        // Used by the lazy row creation walk inside advance and syncProjectStates: default to an empty list so that a mock default of null cannot cause an NPE
         when(charRepo.findByProjectIdAndDeletedOrderByIdAsc(any(), any())).thenReturn(java.util.List.of());
         when(npcRepo.findByProjectIdOrderByIdAsc(any())).thenReturn(java.util.List.of());
         service = new NpcStateService(stateRepository, charRepo, npcRepo, props, randomSource());
-        // G1a：作息运行态（state）已从 actor_profile 收敛到 actor_state——注入访问器 mock（默认空 Map = 全员 idle）
+        // G1a: the activity runtime state moved from actor_profile to actor_state, so inject an accessor mock whose empty map means everyone is idle
         npcActivityStateService = Mockito.mock(NpcActivityStateService.class);
         java.lang.reflect.Field fState = NpcStateService.class.getDeclaredField("npcActivityStateService");
         fState.setAccessible(true);
         fState.set(service, npcActivityStateService);
+        com.holzyn.actor.testsupport.PortStubs.fill(service);
     }
 
     /**
-     * 确定性随机源桩（R4b-B2）。
+ * Deterministic random source stub.
      *
-     * <p>只关心「服务能从容器拿到随机流」，不关心流的内容：所有派生都返回同一颗固定种子的
-     * {@link java.util.Random}。断言随机行为本身的用例一律显式传 {@code new Random(seed)}
-     * （那些用例守的是「给定流 → 给定结果」，与本桩无关）。</p>
-     *
-     * @return 桩实现
+     * It only cares that the service can obtain a random stream from the container, not what that stream contains:
+     * every derivation returns the same fixed-seed Random. Tests that assert on random behaviour itself always pass
+     * their own new Random(seed), because those guard "given this stream, expect this result" and have nothing to do
+     * with this stub.
      */
     private static com.holzyn.actor.shared.kernel.DeterministicRandom randomSource() {
         com.holzyn.actor.shared.kernel.DeterministicRandom rnd =
@@ -105,7 +109,7 @@ class NpcStateServiceTest {
         return s;
     }
 
-    // ==================== 惰性初始化 ====================
+    // ==================== Lazy initialization ====================
 
     @Test
     void ensureState_createsRowWithDefaults() {
@@ -115,7 +119,7 @@ class NpcStateServiceTest {
         assertEquals("special", st.getNpcType());
         assertEquals("npc:5", st.getNpcRef());
         assertEquals(3600L, st.getGameSecond());
-        // 默认值（主开发方案 §5）
+        // Defaults from section 5 of the main development plan
         assertEquals(70, st.getHunger());
         assertEquals(70, st.getThirst());
         assertEquals(80, st.getEnergy());
@@ -146,23 +150,23 @@ class NpcStateServiceTest {
         assertNull(service.ensureState(1L, "special", "  ", 1L));
     }
 
-    // ==================== 程序化衰减（纯静态） ====================
+    // ==================== Programmatic decay (pure static) ====================
 
     @Test
     void applyDecay_specialDaytimeDecaysAllColumns() {
         ActorNpcState st = newState(10L, "special", "npc:5", 0);
-        // 白天 10 点（fromSecond=10*3600）到 12 点：2 游戏小时
+        // From 10:00 in daylight (fromSecond = 10*3600) to 12:00, a span of two game hours
         NpcStateService.applyDecay(st, 10L * 3600, 12L * 3600, props);
-        // hunger 70-2.4=67.6→68；thirst 70-4=66；energy 80-2=78；bladder 50-3=47
+        // hunger 70-2.4=67.6 rounds to 68, thirst 70-4=66, energy 80-2=78, bladder 50-3=47
         assertEquals(68, st.getHunger());
         assertEquals(66, st.getThirst());
         assertEquals(78, st.getEnergy());
         assertEquals(47, st.getBladder());
-        // hygiene 90-0.6=89.4→89；social 60-0.8=59.2→59；fun 60-1=59
+        // hygiene 90-0.6=89.4 rounds to 89, social 60-0.8=59.2 rounds to 59, fun 60-1=59
         assertEquals(89, st.getHygiene());
         assertEquals(59, st.getSocial());
         assertEquals(59, st.getFun());
-        // comfort 不随时间自衰减
+        // comfort does not decay on its own over time
         assertEquals(80, st.getComfort());
     }
 
@@ -170,7 +174,7 @@ class NpcStateServiceTest {
     void applyDecay_nightRestoresEnergyAndBladderFrozen() {
         ActorNpcState st = newState(10L, "special", "npc:5", 0);
         st.setBladder(70);
-        // 夜间 23 点（fromSecond=23*3600）到 01 点：2 游戏小时（睡眠时段 → 精力恢复、膀胱不下降）
+        // From 23:00 at night (fromSecond = 23*3600) to 01:00, two game hours inside the sleep window, so energy recovers and bladder does not drop
         NpcStateService.applyDecay(st, 23L * 3600, 25L * 3600, props);
         assertEquals(100, st.getEnergy(), "夜间精力恢复（80+20 封顶 100）");
         assertEquals(70, st.getBladder(), "睡眠时段膀胱不下降");
@@ -182,11 +186,11 @@ class NpcStateServiceTest {
     void applyDecay_crowdDecaysThirstAndHygieneButNotAllColumns() {
         ActorNpcState st = newState(10L, "common", "npc:8", 0);
         NpcStateService.applyDecay(st, 10L * 3600, 13L * 3600, props);
-        // 人群轻量：hunger/thirst/hygiene/energy 衰减（其余列保持默认不衰减）
-        assertEquals(66, st.getHunger());   // 70-1.2*3=66.4→66
+        // The lighter crowd set: hunger, thirst, hygiene and energy decay while the other columns keep their defaults
+        assertEquals(66, st.getHunger());   // 70-1.2*3=66.4 rounds to 66
         assertEquals(77, st.getEnergy());   // 80-3=77
-        // D31：thirst 与 hygiene 必须真的动（旧实现把这两列冻在 100/90，
-        // 能对话的普通角色因此「一整天不渴不脏」）
+        // D31: thirst and hygiene have to actually move; the old implementation froze both columns at 100 and 90, so a
+        // common character who can talk never got thirsty or dirty all day long
         assertTrue(st.getThirst() < 70, "人群口渴必须衰减，实际=" + st.getThirst());
         assertTrue(st.getHygiene() < 90, "人群清洁必须衰减，实际=" + st.getHygiene());
         assertEquals(60, st.getSocial(), "人群社交不衰减");
@@ -195,37 +199,39 @@ class NpcStateServiceTest {
     }
 
     /**
-     * 三餐自理：不参与决策的居民在用餐窗口内把饥饿补回一餐的量。
+     * Meals on their own: residents outside the decision chain recover one meal worth of hunger inside a meal window.
      *
-     * <p><b>复验缺陷</b>：人群只走程序化作息（rest/walk/stop/talk，没有进食），玩家化身完全不进
-     * 决策链，而饥饿对所有角色按小时衰减——实跑里 10 个居民与 1 个化身停在 hunger=0，
-     * 面板上就是「饥饿 0」且永远不动。</p>
+     * Regression context: the crowd only runs programmatic routines (rest, walk, stop, talk, with no eating) and the
+     * player avatar never enters the decision chain at all, while hunger decays for every character by the hour. In a
+     * live run ten residents and one avatar stalled at hunger 0, which the panel showed as a hunger of 0 that never
+     * moved.
      */
     @Test
     void applyDecay_crowdEatsAtMealHourWhenHungry() {
         ActorNpcState st = newState(10L, "common", "npc:8", 0);
         st.setHunger(30);
-        // 12 点（午市窗口 11~14 内）推进 1 小时
+        // Advance one hour from 12:00, inside the 11-14 midday meal window
         NpcStateService.applyDecay(st, 12L * 3600, 13L * 3600, props);
         assertTrue(st.getHunger() >= 65, "窗口内应补回一餐（30 - 1.2 + 40）: " + st.getHunger());
         assertEquals(13L * 3600, st.getLastEatGameSecond(), "要记下最近进食时刻");
     }
 
-    /** 窗口外不补：否则等于「不用吃饭也不会饿」，比掉到 0 更假。 */
+    /** Nothing is restored outside a window, because otherwise a character never gets hungry without eating, which is even less convincing than dropping to 0. */
     @Test
     void applyDecay_crowdDoesNotEatOutsideMealHour() {
         ActorNpcState st = newState(10L, "common", "npc:8", 0);
         st.setHunger(30);
-        // 15 点（不在 6~9 / 11~14 / 17~20 任一窗口内）
+        // 15:00, which falls in none of the 6-9, 11-14 and 17-20 windows
         NpcStateService.applyDecay(st, 15L * 3600, 16L * 3600, props);
         assertTrue(st.getHunger() < 30, "窗口外只衰减不补给: " + st.getHunger());
         assertNull(st.getLastEatGameSecond());
     }
 
     /**
-     * 特殊角色同样有饭点兜底：他们的饭主要由决策链挣，但连续几顿没吃到点时必须有人管——
-     * 实测（2026-11-28 真机长跑）特殊角色 35 游戏小时未进食，面板上「饥饿 41」一路不回升，
-     * 玩家看到的就是「这个人不吃饭也不饿」。
+     * Special characters get the same meal fallback: they mostly earn their meals through the decision chain, but
+ * someone has to step in once they miss several in a row. In a long live run a special character
+     * went 35 game hours without eating while the panel still showed a hunger of 41, which reads to the player as a
+     * person who does not eat and does not get hungry.
      */
     @Test
     void applyDecay_specialGetsMealFallbackAtMealHour() {
@@ -235,7 +241,7 @@ class NpcStateServiceTest {
         assertTrue(st.getHunger() > 30, "特殊角色到饭点也要有人管饭: " + st.getHunger());
     }
 
-    /** 玩家化身（maintainBody=true）：不参与决策，三餐同样由世界代劳。 */
+    /** The player avatar, whose maintainBody flag is true, stays outside the decision chain and has its meals handled by the world as well. */
     @Test
     void applyDecay_playerAvatarGetsMealMaintenance() {
         ActorNpcState st = newState(10L, "special", "npc:25", 0);
@@ -245,10 +251,12 @@ class NpcStateServiceTest {
     }
 
     /**
-     * D31 连带：化身的如厕/洗漱同样由世界代劳，不能一路掉到 0。
+     * The D31 follow-up: the avatar's toilet and washing are handled by the world too, and must not fall all the way
+     * to 0.
      *
-     * <p>实测（2026-11-28）：化身不参与决策，没人替他去如厕洗漱，bladder/hygiene 只降不升，
-     * 最终 → 0 → 健康侵蚀 → {@code health=0}。世界代劳照看身体的语义本就包含这两项。</p>
+ * Observed: the avatar stays outside the decision chain and nobody sends it to the toilet or to
+     * wash, so bladder and hygiene only dropped, eventually reached 0, and health erosion then drove health to 0.
+     * Looking after a body on its behalf always included these two needs.
      */
     @Test
     void applyDecay_playerAvatarKeepsSanitationOffZero() {
@@ -261,10 +269,11 @@ class NpcStateServiceTest {
     }
 
     /**
-     * D40：化身健康不再被侵蚀钉死在 0，并按基础恢复率回升。
+     * D40: avatar health is no longer pinned at 0 by erosion and now recovers at the base rate.
      *
-     * <p>实测（2026-11-28 收盘）：化身 {@code health=0}——四需长期低于回升阈值，侵蚀只降不升。
-     * 化身不参与决策，不可能靠自己把四需拉回 70 以上，等于一旦掉下去就永远起不来。</p>
+ * At close the avatar sat at health 0, because its four needs stayed below the recovery threshold
+     * for a long time and erosion only pushed down. An avatar outside the decision chain cannot pull those needs back
+     * above 70 on its own, so once health fell it could never rise again.
      */
     @Test
     void applyDecay_playerAvatarHealthNeverStuckAtZero() {
@@ -282,17 +291,49 @@ class NpcStateServiceTest {
     void applyDecay_clampsAtZero() {        ActorNpcState st = newState(10L, "special", "npc:5", 0);
         st.setHunger(5);
         st.setThirst(3);
-        // 本用例只验证「衰减封底不为负」：关掉三餐/饮水兜底，否则兜底会把口渴从 3 拉回三十几，
-        // 测的就不是衰减本身了（兜底行为由 applyDecay_autoDrinkKeepsThirstOffZero 单独覆盖）。
+        // This case only checks that decay never goes negative, so the meal and drink fallbacks are off; otherwise the
+        // fallback would pull thirst from 3 back into the thirties and the test would no longer measure decay itself.
+        // The fallback behaviour is covered separately by applyDecay_autoDrinkKeepsThirstOffZero.
         props.getPhysio().setAutoMeal(false);
-        // 白天 100 游戏小时：各需求大幅衰减 → 下限 0
+        // A hundred game hours of daylight drive every need far down, to the lower bound of 0
         NpcStateService.applyDecay(st, 12L * 3600, 112L * 3600, props);
         assertEquals(0, st.getHunger());
         assertEquals(0, st.getThirst());
         assertTrue(st.getEnergy() >= 0 && st.getEnergy() <= 100);
     }
 
-    /** 口渴兜底：快见底时有人递水（否则面板上就是「渴死了也不喝」，实测特殊角色口渴掉到 0）。 */
+    /**
+     * A clock jump must not be back-filled in full: the first frame after world start treated hundreds of thousands of
+     * game hours as elapsed time, so six core characters opened at health=0 and 144 of 152 actions over two live days were
+     * the same "collapse and lie down" fallback. Catch-up is clamped to a few game hours.
+     */
+    @Test
+    void applyDecay_hugeCatchUpClampedToMaxHours() {
+        ActorNpcState st = newState(10L, "special", "npc:5", 0);
+        // Jump from 0 straight to the world start (~377713 days): without the clamp hunger, thirst and health all reach 0
+        NpcStateService.applyDecay(st, 0L, 32_634_259_500L, props);
+        assertTrue(st.getHealth() >= 95, "时钟跳变不得把健康打到 0，实际=" + st.getHealth());
+        assertTrue(st.getHunger() >= 40, "时钟跳变不得把饥饿打到 0，实际=" + st.getHunger());
+        assertTrue(st.getThirst() >= 40, "时钟跳变不得把口渴打到 0，实际=" + st.getThirst());
+    }
+
+    /**
+     * Health recovery is no longer gated on the bladder: its full value is 50 and the toilet threshold is 55, so the old
+     * >= 70 condition could never hold.
+     */
+    @Test
+    void applyDecay_healthRecoversEvenWhenBladderLow() {
+        ActorNpcState st = newState(10L, "special", "npc:5", 0);
+        st.setHealth(50);
+        st.setHunger(85);
+        st.setThirst(85);
+        st.setEnergy(85);
+        st.setBladder(35);
+        NpcStateService.applyDecay(st, 10L * 3600, 14L * 3600, props);
+        assertTrue(st.getHealth() > 50, "三需达标时健康应回升（膀胱不参与判定），实际=" + st.getHealth());
+    }
+
+    /** Thirst fallback: someone hands over water before the meter bottoms out, because otherwise the panel shows a character dying of thirst and still not drinking; a live run had a special character's thirst reach 0. */
     @Test
     void applyDecay_autoDrinkKeepsThirstOffZero() {
         ActorNpcState st = newState(10L, "special", "npc:5", 0);
@@ -305,26 +346,28 @@ class NpcStateServiceTest {
     void applyDecay_taperSlowsInLowRegion() {
         props.getDecay().setTaper(true);
         ActorNpcState st = newState(10L, "special", "npc:5", 0);
-        st.setHunger(15); // 低于 taper 阈值 20
+        st.setHunger(15); // below the taper threshold of 20
         NpcStateService.applyDecay(st, 10L * 3600, 12L * 3600, props);
-        // taper=true：低值区按 50% 衰减 → 15-1.2*2*0.5=13.8→14（对比非 taper 15-2.4=12.6→13）
+        // With taper on, decay in the low range runs at 50 percent, so 15-1.2*2*0.5=13.8 rounds to 14, against 15-2.4=12.6 rounding to 13 without taper
         assertEquals(14, st.getHunger());
     }
 
-    // ==================== 惰性补偿（advance） ====================
+    // ==================== Lazy compensation (advance) ====================
 
     /**
-     * 冒烟抓修锁定（2026-09-19）：onNpcAction 未传 gameSecond 时，回退时间基准必须用「引擎推进位置
-     * （currentEngineGameHour）」而非「实时流动时钟（currentGameHour）」——高速率下流动时钟远超引擎
-     * 模拟位置（锚点久远×速率），会把需求整体衰减归零（实测 special 行 hunger/health→0 缺陷）。
+ * Locks in a smoke-run fix: when onNpcAction receives no gameSecond, the fallback time base must
+     * be the engine position (currentEngineGameHour) rather than the live flowing clock (currentGameHour). At a high
+     * rate the flowing clock runs far ahead of the simulated position, because the anchor is old and multiplied by the
+     * rate, and that decayed every need to zero, the observed defect where a special row reached hunger and health 0.
      */
     @Test
     void onNpcAction_nullGameSecondFallsBackToEngineHour() throws Exception {
-        // 时钟读口径收敛到 SimClock（P07）——不再有「秒级位置为 null 回退小时位置」的
-        // 两条读法，引擎位置就是唯一时间源；本用例保留，验证「按引擎位置补衰减」行为不变。
+        // In the 141st run the clock reads were consolidated onto SimClock (P07), so the two-path reading where a null
+        // second-level position fell back to the hour-level one is gone and the engine position is the only time
+        // source. This case stays to prove that compensating decay from the engine position still behaves the same.
         com.holzyn.actor.shared.kernel.SimClock clock =
                 Mockito.mock(com.holzyn.actor.shared.kernel.SimClock.class);
-        when(clock.gameSecond(10L)).thenReturn(48L * 3600); // 引擎推进位置 48h
+        when(clock.gameSecond(10L)).thenReturn(48L * 3600); // engine position of 48 game hours
         when(clock.gameHour(10L)).thenReturn(48L);
         java.lang.reflect.Field f = NpcStateService.class.getDeclaredField("worldClockService");
         f.setAccessible(true);
@@ -333,7 +376,7 @@ class NpcStateServiceTest {
         ActorNpcState st = newState(10L, "special", "npc:5", 47L * 3600);
         st.setHunger(50);
         stateStore.add(st);
-        // 行动不传 gameSecond → 回退引擎位置 48h（非流动 9999h）→ 补 1 小时衰减 50-1.2=48.8→49 → 进食 +40 → 89
+        // The action passes no gameSecond, so the engine position of 48h is used rather than a flowing 9999h; one hour of decay takes 50 to 48.8, shown as 49, and eating adds 40 for 89
         service.onNpcAction(10L, "npc:5", "special", "吃饭", "custom", null);
         assertEquals(89, st.getHunger(), "回退引擎位置（48h）补衰减+恢复，而非膨胀流动时钟把需求归零");
         assertEquals(48L * 3600, st.getGameSecond());
@@ -344,7 +387,7 @@ class NpcStateServiceTest {
         ActorNpcState st = newState(10L, "special", "npc:5", 10L * 3600);
         stateStore.add(st);
         service.advance(10L, 12L * 3600);
-        // 从 10 点补到 12 点（2 小时）→ hunger 70-2.4=67.6→68
+        // Compensate from 10:00 to 12:00, two hours, so hunger 70-2.4=67.6 rounds to 68
         assertEquals(68, st.getHunger());
         assertEquals(12L * 3600, st.getGameSecond(), "衰减后游戏时刻追平");
         assertEquals(1, stateStore.size());
@@ -367,16 +410,16 @@ class NpcStateServiceTest {
         assertEquals(0L, st.getGameSecond());
     }
 
-    // ==================== 实时行为决策系统 M1：urgency 升档检测（刺激①，感知 tick 内） ====================
+    // ==================== Real-time behaviour decision system: urgency escalation detection (stimulus 1, inside the perception tick) ====================
 
     @Test
     void advance_urgencyRiseTriggersRealtimeDecision() throws Exception {
-        com.holzyn.actor.shared.port.AgentRuntimePort rt =
-                Mockito.mock(com.holzyn.actor.shared.port.AgentRuntimePort.class);
+        com.holzyn.actor.shared.port.agent.AgentRuntimePort rt =
+                Mockito.mock(com.holzyn.actor.shared.port.agent.AgentRuntimePort.class);
         setField(service, "realtimeDecisionService", rt);
 
         ActorNpcState st = newState(10L, "special", "npc:5", 10L * 3600);
-        st.setHunger(35); // 推进 5 小时：35-6=29 < mild(30) → urgency 0→1 升档
+        st.setHunger(35); // advance five hours: 35-6=29 falls below the mild threshold of 30, so urgency rises from 0 to 1
         stateStore.add(st);
         service.advance(10L, 15L * 3600);
         Mockito.verify(rt).onUrgencyRise(10L, "npc:5", 0, 1, 15L * 3600);
@@ -384,12 +427,12 @@ class NpcStateServiceTest {
 
     @Test
     void advance_urgencyNoRiseDoesNotTrigger() throws Exception {
-        com.holzyn.actor.shared.port.AgentRuntimePort rt =
-                Mockito.mock(com.holzyn.actor.shared.port.AgentRuntimePort.class);
+        com.holzyn.actor.shared.port.agent.AgentRuntimePort rt =
+                Mockito.mock(com.holzyn.actor.shared.port.agent.AgentRuntimePort.class);
         setField(service, "realtimeDecisionService", rt);
 
         ActorNpcState st = newState(10L, "special", "npc:5", 10L * 3600);
-        st.setHunger(70); // 推进 2 小时：68 > mild(30) → urgency 持平 0，不触发
+        st.setHunger(70); // advance two hours: 68 stays above the mild threshold of 30, so urgency holds at 0 and nothing fires
         stateStore.add(st);
         service.advance(10L, 12L * 3600);
         Mockito.verify(rt, Mockito.never())
@@ -399,14 +442,14 @@ class NpcStateServiceTest {
                         org.mockito.ArgumentMatchers.anyLong());
     }
 
-    // ==================== 行动挂钩恢复 ====================
+    // ==================== Recovery hooked to actions ====================
 
     @Test
     void onNpcAction_eatRecoversHungerAfterCompensation() {
         ActorNpcState st = newState(10L, "special", "npc:5", 10L * 3600);
         st.setHunger(30);
         stateStore.add(st);
-        // 行动时刻 12 点：先补 2 小时衰减（30-2.4=27.6→28），再进食 +40 → 68
+        // The action lands at 12:00, so two hours of decay apply first (30-2.4=27.6, shown as 28) and eating adds 40 for 68
         service.onNpcAction(10L, "npc:5", "special", "前往酒馆用餐", "custom", 12L * 3600);
         assertEquals(68, st.getHunger());
         assertEquals(12L * 3600, st.getGameSecond());
@@ -420,8 +463,8 @@ class NpcStateServiceTest {
         st.setHealth(80);
         stateStore.add(st);
         service.onNpcAction(10L, "npc:5", "special", "回房就寝休息", "custom", 22L * 3600);
-        // 10 点→22 点衰减（白天 energy 10-2=8）→ 睡眠恢复 +45 → 53；
-        // 健康：energy<20 触发侵蚀（80-1=79）→ 睡眠微恢复 +5 → 84
+        // Decay from 10:00 to 22:00 takes daytime energy from 10 to 8, then sleep recovery adds 45 for 53. Health
+        // erodes while energy is under 20 (80-1=79) and the small sleep recovery adds 5 for 84.
         assertEquals(53, st.getEnergy());
         assertEquals(84, st.getHealth());
         assertNotNull(st.getLastSleepGameSecond());
@@ -446,14 +489,15 @@ class NpcStateServiceTest {
         assertEquals(30, st.getHunger(), "移动类行动不应恢复需求");
     }
 
-    // ==================== mood 派生（M1 需求加权 → M2 情绪积分） ====================
+    // ==================== Mood derivation (need weighting feeding the emotion integral) ====================
 
     @Test
     void deriveMood_specialWeightedAndEnvModifier() {
         ActorNpcState st = newState(10L, "special", "npc:5", 0);
         st.setHunger(100); st.setThirst(100); st.setEnergy(100); st.setBladder(100);
         st.setHealth(100); st.setHygiene(100); st.setSocial(100); st.setFun(100);
-        // M2：需求 100×0.7 + 情绪分 50（calm P=0.10 × 强度 0 +1）/2×100 ×0.3 = 70+15 = 85
+        // needs at 100 x 0.7 plus an emotion score of 50, since calm carries P 0.10 with intensity 0, computed as
+        // (0.10 x 0 + 1)/2 x 100, scaled by 0.3, which gives 70 + 15 = 85
         assertEquals(85, NpcStateService.deriveMood(st, props));
         st.setEnvModifier(-10);
         assertEquals(75, NpcStateService.deriveMood(st, props), "env_modifier 参与 mood");
@@ -471,7 +515,7 @@ class NpcStateServiceTest {
         ActorNpcState st = newState(10L, "special", "npc:5", 0);
         st.setHunger(100); st.setThirst(100); st.setEnergy(100); st.setBladder(100);
         st.setHealth(100); st.setHygiene(100); st.setSocial(100); st.setFun(100);
-        // 高兴（P=0.8 强度 50）：情绪分=(0.8×0.5+1)/2×100=70 → 100×0.7+70×0.3=91
+        // Happiness at P 0.8 with intensity 50 scores (0.8 x 0.5 + 1)/2 x 100 = 70, so 100 x 0.7 + 70 x 0.3 = 91
         st.setEmotionPleasure(0.8d);
         st.setEmotionIntensity(50);
         assertEquals(91, NpcStateService.deriveMood(st, props));
@@ -482,44 +526,44 @@ class NpcStateServiceTest {
         ActorNpcState st = newState(10L, "special", "npc:5", 0);
         st.setHunger(100); st.setThirst(100); st.setEnergy(100); st.setBladder(100);
         st.setHealth(100); st.setHygiene(100); st.setSocial(100); st.setFun(100);
-        // 悲伤（P=-0.4 强度 40）：情绪分=(-0.4×0.4+1)/2×100=42 → 100×0.7+42×0.3=82.6→83
+        // Sadness at P -0.4 with intensity 40 scores (-0.4 x 0.4 + 1)/2 x 100 = 42, so 100 x 0.7 + 42 x 0.3 = 82.6, shown as 83
         st.setEmotionPleasure(-0.4d);
         st.setEmotionIntensity(40);
         assertEquals(83, NpcStateService.deriveMood(st, props));
     }
 
-    // ==================== urgency 分级与文本 ====================
+    // ==================== Urgency levels and their text ====================
 
     @Test
     void deriveUrgency_levels() {
-        // 全部 ≥ 轻度阈值 → 0
+        // Every need at or above the mild threshold yields level 0
         ActorNpcState ok = newState(10L, "special", "npc:5", 0);
         assertEquals(0, NpcStateService.deriveUrgency(ok, props));
-        // 任一需求 < 30 → 1 轻度
+        // Any need below 30 yields level 1, mild
         ActorNpcState mild = newState(10L, "special", "npc:5", 0);
         mild.setHunger(25);
         assertEquals(1, NpcStateService.deriveUrgency(mild, props));
         assertEquals("有些饥饿", mild.getUrgencyText());
-        // 任一需求 < 15 → 2 强烈
+        // Any need below 15 yields level 2, strong
         ActorNpcState strong = newState(10L, "special", "npc:5", 0);
         strong.setBladder(10);
         assertEquals(2, NpcStateService.deriveUrgency(strong, props));
         assertEquals("尿意很强，急需如厕", strong.getUrgencyText());
-        // health < 25 → 3 健康告急
+        // Health below 25 yields level 3, a health alert
         ActorNpcState alert = newState(10L, "special", "npc:5", 0);
         alert.setHealth(20);
         assertEquals(3, NpcStateService.deriveUrgency(alert, props));
         assertEquals("身体不适，急需休息或就医", alert.getUrgencyText());
     }
 
-    // ==================== 健康联动 ====================
+    // ==================== Health linkage ====================
 
     @Test
     void applyDecay_healthCorrodesWhenNeedsLow() {
         ActorNpcState st = newState(10L, "special", "npc:5", 0);
         st.setHunger(10); st.setThirst(10); st.setEnergy(10); st.setBladder(10);
         st.setHealth(100);
-        // 白天 10 小时低需求 → 健康侵蚀 0.5*10=5
+        // Ten hours of daylight with low needs erode health by 0.5*10=5
         NpcStateService.applyDecay(st, 8L * 3600, 18L * 3600, props);
         assertEquals(95, st.getHealth());
     }
@@ -529,12 +573,12 @@ class NpcStateServiceTest {
         ActorNpcState st = newState(10L, "special", "npc:5", 0);
         st.setHunger(90); st.setThirst(90); st.setEnergy(90); st.setBladder(90);
         st.setHealth(80);
-        // 白天 10 小时全部高于回升阈值 → 健康回升 0.2*10=2
+        // Ten hours of daylight with every need above the recovery threshold restore health by 0.2*10=2
         NpcStateService.applyDecay(st, 8L * 3600, 18L * 3600, props);
         assertEquals(82, st.getHealth());
     }
 
-    // ==================== 人群作息挂钩 ====================
+    // ==================== Crowd schedule hook ====================
 
     @Test
     void onCrowdSchedule_restRecoversEnergyAndHealth() {
@@ -544,10 +588,10 @@ class NpcStateServiceTest {
         ActorCharacter n = new ActorCharacter();
         n.setId(8L);
         n.setType("common");
-        // G1a：作息运行态改读 actor_state（经 NpcActivityStateService 批量 Map），主表实体已无 state 列
+        // G1a: the activity runtime state is now read from actor_state through the batch map of NpcActivityStateService, because the main entity has no state column any more
         when(npcActivityStateService.activityStateByRef(10L)).thenReturn(java.util.Map.of("npc:8", "rest"));
         service.onCrowdSchedule(10L, 22L * 3600, List.of(n));
-        // 20→22 点衰减（白天 energy 30-2=28）→ rest 恢复 +45 → 73
+        // Decay from 20:00 to 22:00 takes daytime energy from 30 to 28, then rest recovery adds 45 for 73
         assertEquals(73, st.getEnergy());
         assertEquals(100, st.getHealth(), "健康恢复封顶 100");
         assertEquals(22L * 3600, st.getGameSecond());
@@ -555,8 +599,9 @@ class NpcStateServiceTest {
 
     @Test
     void onCrowdSchedule_skipsRestRecoveryForActionRecoveredNpc() {
-        // M3 防双恢复（2026-09-03 冒烟抓修）：分层驱动的 rest 动作已由 onNpcAction 恢复睡眠，
-        // 作息挂钩对已恢复集合中的 NPC 跳过 rest 恢复（只做衰减/情绪/派生重算）
+        // double recovery guard, from a smoke-run fix: a tier-driven rest action has already been
+        // restored as sleep by onNpcAction, so the schedule hook skips rest recovery for NPCs in the already recovered
+        // set and only runs decay, emotion and derived recomputation
         ActorNpcState st = newState(10L, "common", "npc:8", 20L * 3600);
         st.setEnergy(30);
         stateStore.add(st);
@@ -565,14 +610,14 @@ class NpcStateServiceTest {
         n.setType("common");
         when(npcActivityStateService.activityStateByRef(10L)).thenReturn(java.util.Map.of("npc:8", "rest"));
         service.onCrowdSchedule(10L, 22L * 3600, List.of(n), java.util.Set.of(8L));
-        // 20→22 点衰减（白天 energy 30-2=28），rest 恢复被跳过 → 28（无 +45）
+        // Decay from 20:00 to 22:00 takes daytime energy from 30 to 28 and rest recovery is skipped, so it stays 28 without the 45
         assertEquals(28, st.getEnergy());
         assertEquals(22L * 3600, st.getGameSecond());
     }
 
     @Test
     void onCrowdSchedule_restRecoveryStillAppliesForNonDrivenNpc() {
-        // 4 参版空集合 = 纯程序化路径：rest 仍按作息恢复（与 3 参版语义一致）
+        // The four-argument overload with an empty set is the pure programmatic path, where rest still recovers energy from the schedule just as the three-argument version does
         ActorNpcState st = newState(10L, "common", "npc:9", 20L * 3600);
         st.setEnergy(30);
         stateStore.add(st);
@@ -584,9 +629,9 @@ class NpcStateServiceTest {
         assertEquals(73, st.getEnergy());
     }
 
-    // ==================== M2 情绪模型：程序化规则 / 衰减 / 锚点 / 评估 ====================
+    // ==================== emotion model: programmatic rules, decay, anchors, appraisal ====================
 
-    /** 构造 7 锚点列表（M2 主导情绪最近锚点判定用，数值取自主开发方案 §7.1） */
+    /** Builds the seven anchor list used to pick the nearest anchor for the dominant emotion, with values taken from section 7.1 of the main development plan. */
     private List<com.holzyn.actor.domain.npc.state.entity.ActorEmotionAnchor> anchors() {
         List<com.holzyn.actor.domain.npc.state.entity.ActorEmotionAnchor> list = new ArrayList<>();
         list.add(anchor("calm", 0.10, -0.10, 0.00));
@@ -609,7 +654,7 @@ class NpcStateServiceTest {
         return an;
     }
 
-    // ---- 程序化情绪规则 ----
+    // ---- Programmatic emotion rules ----
 
     @Test
     void applyProceduralEmotion_hungerLowPushesPupDownA() {
@@ -633,7 +678,7 @@ class NpcStateServiceTest {
         ActorNpcState st = newState(10L, "special", "npc:5", 0);
         st.setSocial(10);
         NpcStateService.applyProceduralEmotion(st, props, true, true);
-        // P: 0.10 - 0.05(社交) + 0.05(行动满足) = 0.10；A: -0.10 - 0.05(夜间) = -0.15
+        // P: 0.10 - 0.05 from low social standing + 0.05 from action satisfaction = 0.10; A: -0.10 - 0.05 at night = -0.15
         assertEquals(0.10d, st.getEmotionPleasure(), 0.001);
         assertEquals(-0.15d, st.getEmotionArousal(), 0.001);
     }
@@ -649,15 +694,15 @@ class NpcStateServiceTest {
         assertEquals(0.70d, st.getEmotionPleasure(), 0.001); // 0.95-0.25
     }
 
-    // ---- 情绪衰减 ----
+    // ---- Emotion decay ----
 
     @Test
     void applyEmotionDecay_movesTowardCalmHalfLife() {
         ActorNpcState st = newState(10L, "special", "npc:5", 0);
-        st.setEmotionPleasure(0.80d); // 高兴 P
+        st.setEmotionPleasure(0.80d); // happiness on the pleasure axis
         st.setEmotionArousal(0.50d);
         st.setEmotionDominance(0.45d);
-        // 半衰期 6h：2 小时衰减比例 = 1-0.5^(2/6) = 1-0.7937 = 0.2063
+        // With a six hour half life, two hours decay by 1-0.5^(2/6) = 1-0.7937 = 0.2063
         NpcStateService.applyEmotionDecay(st, 0, 2L * 3600, props);
         double expectedP = 0.10 + (0.80 - 0.10) * (1 - 0.2063);
         assertEquals(expectedP, st.getEmotionPleasure(), 0.05);
@@ -675,17 +720,18 @@ class NpcStateServiceTest {
 
     @Test
     void applyEmotionDecay_moodSynergySlowsNegativeDecay() {
-        // 心情低 + P<0：负面情绪退得慢（衰减量 ×0.5）
+        // Low mood with a negative pleasure value means a negative emotion fades more slowly, with the decay amount halved
         ActorNpcState st = newState(10L, "special", "npc:5", 0);
-        st.setMood(30); // 低于协同阈值 50
+        st.setMood(30); // below the synergy threshold of 50
         st.setEmotionPleasure(-0.60d);
         NpcStateService.applyEmotionDecay(st, 0, 6L * 3600, props);
-        // 半衰期 6h：无协同 1 个半衰期后 P = 0.10 + (-0.60-0.10)*0.5 = -0.25；
-        // 协同 factor=0.5：fraction=0.5*0.5=0.25 → P = 0.10 + (-0.60-0.10)*0.75 = -0.425（退得更慢）
+        // With a six hour half life and no synergy, one half life leaves P at 0.10 + (-0.60-0.10)*0.5 = -0.25. With a
+        // synergy factor of 0.5 the fraction becomes 0.5*0.5=0.25, so P ends at 0.10 + (-0.60-0.10)*0.75 = -0.425,
+        // which is a slower fade.
         assertEquals(-0.425d, st.getEmotionPleasure(), 0.01);
     }
 
-    // ---- 主导情绪 / 强度 ----
+    // ---- Dominant emotion and intensity ----
 
     @Test
     void deriveDominantEmotion_nearestAnchor() {
@@ -732,7 +778,7 @@ class NpcStateServiceTest {
         assertTrue(st.getEmotionIntensity() > 0, "强度仍重算");
     }
 
-    // ---- AI 评估应用 ----
+    // ---- Applying an AI appraisal ----
 
     @Test
     void applyEmotionEval_padDeltaAppliedAndClamped() {
@@ -741,7 +787,7 @@ class NpcStateServiceTest {
                 0.9d, 0.9d, 0.9d, null, null, null, "被羞辱");
         boolean applied = NpcStateService.applyEmotionEval(st, eval, props, anchors());
         assertTrue(applied);
-        // P=0.10+0.9=1.0（钳制上限）；A=-0.10+0.9=0.80；D=0.00+0.9=0.90
+        // P becomes 0.10+0.9=1.0 after clamping at the upper bound, A becomes -0.10+0.9=0.80 and D becomes 0.00+0.9=0.90
         assertEquals(1.0d, st.getEmotionPleasure(), 0.001);
         assertEquals(0.80d, st.getEmotionArousal(), 0.001);
         assertEquals(0.90d, st.getEmotionDominance(), 0.001);
@@ -753,7 +799,7 @@ class NpcStateServiceTest {
     @Test
     void applyEmotionEval_noExplicitLabelUsesNearestAnchor() {
         ActorNpcState st = newState(10L, "special", "npc:5", 0);
-        // 状态已处于「高兴」附近，评估仅给小幅位移（无显式标签）→ 主导情绪按最近锚点 = happy
+        // The state already sits near happiness and the appraisal only nudges it a little with no explicit label, so the dominant emotion falls to the nearest anchor, happy
         st.setEmotionPleasure(0.85d); st.setEmotionArousal(0.55d); st.setEmotionDominance(0.40d);
         var eval = new EmotionEvalParse.EmotionEval("", null, 0.02d, null, null, null, null, null, "微调");
         boolean applied = NpcStateService.applyEmotionEval(st, eval, props, anchors());
@@ -768,7 +814,7 @@ class NpcStateServiceTest {
         props.getEmotion().setOccEnabled(false);
         var eval = new EmotionEvalParse.EmotionEval("", null, null, null, null,
                 -0.8d, 0.0d, 0.0d, "仅 OCC 维度");
-        // OCC 关：忽略 OCC 字段，仅 emotion 空 → 返回 false（无可应用内容）
+        // With OCC off the OCC fields are ignored and the emotion field is empty, so nothing is applicable and the call returns false
         boolean applied = NpcStateService.applyEmotionEval(st, eval, props, anchors());
         assertFalse(applied);
         assertEquals(0.10d, st.getEmotionPleasure(), 0.001, "OCC 字段被忽略");
@@ -778,8 +824,8 @@ class NpcStateServiceTest {
     void applyEmotionEval_occEnabledMapsRules() {
         ActorNpcState st = newState(10L, "special", "npc:5", 0);
         props.getEmotion().setOccEnabled(true);
-        // 合意性 +0.8（P +0.8×0.5=+0.4）；称赞性 +0.6（D +0.6×0.3=+0.18，P +0.6×0.3×0.3=+0.054）；
-        // 喜好性 +0.5（P +0.25，D +0.25）
+        // Desirability at +0.8 adds 0.8 x 0.5 = +0.4 to pleasure. Praiseworthiness at +0.6 adds 0.6 x 0.3 = +0.18 to
+        // dominance and 0.6 x 0.3 x 0.3 = +0.054 to pleasure, while appeal at +0.5 adds +0.25 to each.
         var eval = new EmotionEvalParse.EmotionEval("", null, null, null, null,
                 0.8d, 0.6d, 0.5d, "OCC 评价");
         boolean applied = NpcStateService.applyEmotionEval(st, eval, props, anchors());
@@ -794,7 +840,7 @@ class NpcStateServiceTest {
         assertFalse(NpcStateService.applyEmotionEval(st, null, props, anchors()));
     }
 
-    // ==================== M3 【当前状态】注入段（§8.1） ====================
+    // ==================== current state injection segment (section 8.1) ====================
 
     @Test
     void renderStateSegment_specialFullSegment() {
@@ -803,7 +849,7 @@ class NpcStateServiceTest {
         st.setMood(62); st.setDominantEmotion("happy"); st.setEmotionIntensity(58);
         st.setUrgencyText("有些饥饿"); st.setUrgencyLevel(1); st.setHealth(100);
         String text = NpcStateService.renderStateSegment(st, props, 300);
-        assertTrue(text.startsWith("【当前状态】"));
+        assertTrue(text.startsWith("【Current state】"));
         assertTrue(text.contains("饥饿 68/100"));
         assertTrue(text.contains("口渴 45/100"));
         assertTrue(text.contains("精力 30/100"));
@@ -820,7 +866,7 @@ class NpcStateServiceTest {
         ActorNpcState st = newState(10L, "common", "npc:12", 0);
         st.setHunger(20); st.setEnergy(90);
         String text = NpcStateService.renderStateSegment(st, props, 300);
-        assertTrue(text.startsWith("【当前状态】"));
+        assertTrue(text.startsWith("【Current state】"));
         assertTrue(text.contains("饥饿 20/100"));
         assertTrue(text.contains("精力 90/100"));
         assertFalse(text.contains("口渴"));
@@ -834,7 +880,7 @@ class NpcStateServiceTest {
         st.setHunger(68); st.setThirst(45); st.setEnergy(30); st.setBladder(82);
         st.setMood(62); st.setDominantEmotion("happy"); st.setEmotionIntensity(58);
         st.setUrgencyText(""); st.setUrgencyLevel(0); st.setHealth(100);
-        // 预算 1 → maxChars=4：先丢健康行再丢派生描述，最后硬截断不超预算
+        // A budget of 1 gives maxChars 4: the health line is dropped first, then the derived description, and a hard truncation finally keeps the segment inside the budget
         String text = NpcStateService.renderStateSegment(st, props, 1);
         assertTrue(text.length() <= 4);
     }
@@ -854,32 +900,32 @@ class NpcStateServiceTest {
     @Test
     void stateSegment_instanceReturnsRenderedText() {
         String text = service.stateSegment(10L, "npc:5", 3600L);
-        assertTrue(text.startsWith("【当前状态】"));
+        assertTrue(text.startsWith("【Current state】"));
         assertTrue(text.contains("饥饿 70/100"), "默认值渲染");
         assertTrue(stateStore.stream().anyMatch(s -> "npc:5".equals(s.getNpcRef())), "注入前惰性建行");
     }
 
     @Test
     void isCrowdAiEligible_sandboxRepoAbsentAllows() {
-        // sandboxStateRepository 未装配 → 宽松放行（小项目默认走 AI 决策）
+        // sandboxStateRepository is absent, so the check lets the NPC through, since small projects use AI decisions by default
         assertTrue(service.isCrowdAiEligible(10L, "npc:12"));
         props.setEnabled(false);
         assertFalse(service.isCrowdAiEligible(10L, "npc:12"), "总开关关 → 不触发驱动");
     }
 
-    // ==================== M3 概率化 + 对象评分（§8.2） ====================
+    // ==================== probabilistic selection and object scoring (section 8.2) ====================
 
     @Test
     void probabilisticAction_emptyCandidatesReturnsNull() {
         ActorNpcState st = newState(10L, "common", "npc:12", 0);
-        st.setHunger(90); st.setEnergy(95); // 高于阈值 60 → 无候选
+        st.setHunger(90); st.setEnergy(95); // above the threshold of 60, so there are no candidates
         assertNull(NpcStateService.probabilisticAction(st, List.of(), props, new java.util.Random(1)));
     }
 
     @Test
     void probabilisticAction_hungrySelectsEatWithLocation() {
         ActorNpcState st = newState(10L, "common", "npc:12", 0);
-        st.setHunger(10); st.setEnergy(80); // 饥饿 10 → 处理概率 ~0.9（10%→90%）
+        st.setHunger(10); st.setEnergy(80); // hunger 10 lifts the handling probability to about 0.9, from 10 percent to 90 percent
         var act = NpcStateService.probabilisticAction(st, List.of("王都酒馆", "城东市场"), props, new java.util.Random(1));
         assertNotNull(act);
         assertEquals("eat", act.actionType());
@@ -908,13 +954,13 @@ class NpcStateServiceTest {
         assertEquals("城中药铺", act.target());
     }
 
-    // ==================== 生理需求耦合（危险优先 + 三餐窗口，2026-10-02） ====================
+    // ==================== Physiological need coupling (danger first plus meal windows) ====================
 
     @Test
     void probabilisticAction_dangerZoneForcesEatOutsideMealWindow() {
         ActorNpcState st = newState(10L, "common", "npc:12", 0);
-        st.setHunger(15); st.setEnergy(80); // 低于危险阈值 20
-        // 22 点（非餐点）——危险区不受三餐窗口限制（快饿死的人不受用餐时间约束）
+        st.setHunger(15); st.setEnergy(80); // below the danger threshold of 20
+        // 22:00, outside any meal window, because the danger zone ignores meal windows and someone starving does not wait for mealtime
         var act = NpcStateService.probabilisticAction(st, List.of("王都酒馆"), props,
                 new java.util.Random(1), 22);
         assertNotNull(act);
@@ -936,11 +982,11 @@ class NpcStateServiceTest {
     @Test
     void probabilisticAction_mealWindowGatesLowHungerCandidate() {
         ActorNpcState st = newState(10L, "common", "npc:12", 0);
-        st.setHunger(40); st.setEnergy(95); // 低值（<60 概率化阈值）但未到危险区
-        // 22 点非餐点：进食候选被窗口门控 → 无其余候选 → null
+        st.setHunger(40); st.setEnergy(95); // a low value below the probabilistic threshold of 60, but not yet in the danger zone
+        // At 22:00 outside any meal window the eating candidate is gated out, no other candidate remains and the call returns null
         assertNull(NpcStateService.probabilisticAction(st, List.of("王都酒馆"), props,
                 new java.util.Random(1), 22), "非餐点低值饥饿不注入进食候选");
-        // 12 点餐点内：进食候选正常
+        // Inside the meal window at 12:00 the eating candidate is offered normally
         var act = NpcStateService.probabilisticAction(st, List.of("王都酒馆"), props,
                 new java.util.Random(1), 12);
         assertNotNull(act);
@@ -949,7 +995,7 @@ class NpcStateServiceTest {
 
     @Test
     void probabilisticAction_4ParamDelegatesNoWindowGate() {
-        // 4 参重载（既有调用/测试）：hourOfDay=null → 进食不受窗口门控（兼容语义）
+        // The four-argument overload used by existing callers and tests passes a null hourOfDay, so eating is not gated by a window
         ActorNpcState st = newState(10L, "common", "npc:12", 0);
         st.setHunger(40); st.setEnergy(95);
         var act = NpcStateService.probabilisticAction(st, List.of("王都酒馆"), props, new java.util.Random(1));
@@ -959,7 +1005,7 @@ class NpcStateServiceTest {
 
     @Test
     void probabilisticAction_dangerZonePrecedesHealthAlertOrder() {
-        // 危险区与健康告急并存：健康告急（special）仍优先（就医先于吃饭——保命语义）
+        // Danger zone and health alert together: the health alert still wins for a special NPC, because seeing a doctor comes before eating when a life is at stake
         ActorNpcState st = newState(10L, "special", "npc:5", 0);
         st.setHealth(15); st.setHunger(10); st.setEnergy(80);
         var act = NpcStateService.probabilisticAction(st, List.of("城中药铺", "王都酒馆"), props,
@@ -968,16 +1014,16 @@ class NpcStateServiceTest {
         assertEquals("treat", act.actionType(), "健康告急强制优先于生理危险区（保命先）");
     }
 
-    // ==================== 生理需求危险区实时打断（advance 感知 tick 钩子，2026-10-02） ====================
+    // ==================== Real-time interruption from the physiological danger zone (advance perception tick hook) ====================
 
     @Test
     void advance_physioDangerTriggersPhysiologicalUrgeInterrupt() throws Exception {
-        com.holzyn.actor.shared.port.AgentRuntimePort rtds =
-                Mockito.mock(com.holzyn.actor.shared.port.AgentRuntimePort.class);
+        com.holzyn.actor.shared.port.agent.AgentRuntimePort rtds =
+                Mockito.mock(com.holzyn.actor.shared.port.agent.AgentRuntimePort.class);
         setField(service, "realtimeDecisionService", rtds);
 
         ActorNpcState st = newState(10L, "special", "npc:5", 0);
-        st.setHunger(10); // 低于危险阈值 20
+        st.setHunger(10); // below the danger threshold of 20
         stateStore.add(st);
 
         service.advance(10L, 300L);
@@ -990,10 +1036,10 @@ class NpcStateServiceTest {
 
     @Test
     void advance_physioDangerInterruptDisabledSkips() throws Exception {
-        com.holzyn.actor.shared.port.AgentRuntimePort rtds =
-                Mockito.mock(com.holzyn.actor.shared.port.AgentRuntimePort.class);
+        com.holzyn.actor.shared.port.agent.AgentRuntimePort rtds =
+                Mockito.mock(com.holzyn.actor.shared.port.agent.AgentRuntimePort.class);
         setField(service, "realtimeDecisionService", rtds);
-        props.getPhysio().setDangerInterruptEnabled(false); // 打断开关关
+        props.getPhysio().setDangerInterruptEnabled(false); // interruption switch turned off
 
         ActorNpcState st = newState(10L, "special", "npc:5", 0);
         st.setHunger(10);
@@ -1008,12 +1054,12 @@ class NpcStateServiceTest {
 
     @Test
     void advance_physioHealthyNoInterrupt() throws Exception {
-        com.holzyn.actor.shared.port.AgentRuntimePort rtds =
-                Mockito.mock(com.holzyn.actor.shared.port.AgentRuntimePort.class);
+        com.holzyn.actor.shared.port.agent.AgentRuntimePort rtds =
+                Mockito.mock(com.holzyn.actor.shared.port.agent.AgentRuntimePort.class);
         setField(service, "realtimeDecisionService", rtds);
 
         ActorNpcState st = newState(10L, "special", "npc:5", 0);
-        st.setHunger(70); st.setThirst(70); st.setBladder(50); st.setHygiene(90); // 全部健康
+        st.setHunger(70); st.setThirst(70); st.setBladder(50); st.setHygiene(90); // every need healthy
         stateStore.add(st);
 
         service.advance(10L, 300L);
@@ -1031,7 +1077,7 @@ class NpcStateServiceTest {
         assertFalse(NpcStateService.hasMatchingLocation(List.of("镇口集市"), "toilet"));
     }
 
-    // ==================== M3 npc:state 显著变化签名（§10） ====================
+    // ==================== npc:state significant change signature (section 10) ====================
 
     @Test
     void stateSignature_thresholdBucketDedup() {
@@ -1039,23 +1085,24 @@ class NpcStateServiceTest {
         a.setHunger(59); a.setMood(70); a.setDominantEmotion("calm"); a.setUrgencyLevel(0);
         ActorNpcState b = newState(10L, "common", "npc:1", 0);
         b.setHunger(51); b.setMood(70); b.setDominantEmotion("calm"); b.setUrgencyLevel(0);
-        // 59/10=5、51/10=5 → 同桶（未跨阈值）→ 签名相同（不广播）
+        // 59/10=5 and 51/10=5 land in the same bucket without crossing a threshold, so the signatures match and nothing is broadcast
         assertEquals(NpcStateService.stateSignature(a), NpcStateService.stateSignature(b));
         ActorNpcState c = newState(10L, "common", "npc:1", 0);
         c.setHunger(49); c.setMood(70); c.setDominantEmotion("calm"); c.setUrgencyLevel(0);
-        // 49/10=4 → 跨阈值 → 签名不同（广播）
+        // 49/10=4 falls into the next bucket, so the signatures differ and the change is broadcast
         assertNotEquals(NpcStateService.stateSignature(a), NpcStateService.stateSignature(c));
         ActorNpcState d = newState(10L, "common", "npc:1", 0);
         d.setHunger(59); d.setMood(70); d.setDominantEmotion("happy"); d.setUrgencyLevel(0);
         assertNotEquals(NpcStateService.stateSignature(a), NpcStateService.stateSignature(d), "情绪切换触发广播");
     }
 
-    // ==================== M1 历史快照采样小时边界门控（世界演化与游戏时间系统，2026-09-03） ====================
+    // ==================== history snapshot sampling gated on the hour boundary (world evolution and game time system) ====================
 
     /**
-     * 跨游戏小时边界判断（advance 内历史快照采样门控）：引擎每 5 游戏分钟调一次 advance，
-     * 仅当行衰减区间跨小时边界（floorDiv(from/3600) != floorDiv(to/3600)）才采样——
-     * 保持 M4「逐游戏小时采样、每 NPC 168 条≈7 游戏日」基线（采样粒度可配在 M2 引入）。
+     * Game hour boundary crossing check, which gates history snapshot sampling inside advance. The engine calls
+     * advance every five game minutes, so a row is only sampled when its decay span crosses an hour boundary, meaning
+ * floorDiv(from/3600) differs from floorDiv(to/3600). This keeps the baseline of one sample per game hour and
+ * about 168 rows per NPC, roughly seven game days; a configurable sampling granularity arrives.
      */
     @Test
     void crossesHourBoundaryGatesSnapshot() {
@@ -1069,36 +1116,38 @@ class NpcStateServiceTest {
         assertFalse(NpcStateService.crossesHourBoundary(3600, 3600), "同秒不跨");
     }
 
-    // ==================== M2 采样粒度可配（世界演化与游戏时间系统，2026-09-06） ====================
+    // ==================== configurable sampling granularity (world evolution and game time system) ====================
 
     /**
-     * 跨采样粒度边界判断（M2 历史快照采样门控，按 history.sample-minutes 配置粒度）：
-     * 默认 60 分钟=每小时（与 M1 crossesHourBoundary 语义一致）；切 5 分钟=细粒度演示；
-     * 配置非法（<=0）回退 60。
+ * Sampling boundary crossing check, which gates history snapshot sampling at the granularity configured 
+ * history.sample-minutes. The default of 60 minutes means one sample per hour and matches the
+     * crossesHourBoundary semantics, a switch to 5 minutes gives a fine grained demo, and an invalid value of zero or
+     * less falls back to 60.
      */
     @Test
     void crossesSampleBoundaryByGranularity() {
-        // 默认 60 分钟：语义与小时边界一致
+        // At the default of 60 minutes the semantics match the hour boundary
         assertFalse(NpcStateService.crossesSampleBoundary(0, 300, 60), "5 分钟内不跨粒度边界");
         assertFalse(NpcStateService.crossesSampleBoundary(0, 3599, 60), "未到整点不跨");
         assertTrue(NpcStateService.crossesSampleBoundary(0, 3600, 60), "0→3600 跨小时");
         assertTrue(NpcStateService.crossesSampleBoundary(3540, 3660, 60), "跨整点");
-        // 切 5 分钟：5 分钟粒度边界
+        // Switched to 5 minutes, the boundary follows the five minute granularity
         assertTrue(NpcStateService.crossesSampleBoundary(0, 300, 5), "0→300 跨 5 分钟边界");
         assertFalse(NpcStateService.crossesSampleBoundary(0, 299, 5), "未到 5 分钟不跨");
         assertTrue(NpcStateService.crossesSampleBoundary(295, 305, 5), "跨 5 分钟整点");
         assertFalse(NpcStateService.crossesSampleBoundary(300, 599, 5), "同 5 分钟区间内不跨");
         assertTrue(NpcStateService.crossesSampleBoundary(300, 600, 5), "跨入下一个 5 分钟区间");
-        // 配置非法回退 60（每小时）
+        // An invalid configuration falls back to 60, one sample per hour
         assertFalse(NpcStateService.crossesSampleBoundary(0, 300, 0), "sample<=0 回退 60=每小时");
         assertFalse(NpcStateService.crossesSampleBoundary(0, 300, -1), "负数回退 60=每小时");
         assertTrue(NpcStateService.crossesSampleBoundary(0, 3600, 0), "回退 60 下跨小时才采样");
     }
 
     /**
-     * 保留上限自动放大（M2 History.effectiveMaxPerNpc）：每小时粒度 168≈7 游戏日；
-     * 切 5 分钟时自动放大 168→2016（7×24×12≈7 游戏日）；max-per-npc 手动调大仍可覆盖；
-     * 非 5 分钟档保持配置值。
+ * Automatic scaling of the retention cap (History.effectiveMaxPerNpc). At hourly granularity 168 samples cover
+     * about seven game days; switching to five minutes scales the cap from 168 up to 2016, since 7 x 24 x 12 also
+     * covers about seven game days. A larger manual max-per-npc still takes precedence, and any granularity other
+     * than five minutes keeps the configured value.
      */
     @Test
     void historyEffectiveMaxPerNpcScalesWithGranularity() {
@@ -1116,18 +1165,21 @@ class NpcStateServiceTest {
         assertEquals(100, h.effectiveMaxPerNpc(), "配置非法回退每小时档，保持配置值");
     }
 
-    // ==================== P0-1 双精度余额结转（2026-09-11 状态循环修复：24h 压测整数取整停滞根因） ====================
+    // ==================== P0-1 double precision remainder carry over (state cycle fix of the rounding stall found in a 24 hour soak) ====================
 
     /**
-     * D31 守护：一整个白天（06→20，14 个游戏小时）必须让需求真的动。
+     * D31 guard: a full day of daylight, from 06:00 to 20:00 and fourteen game hours in all, has to move the needs
+     * for real.
      *
-     * <p><b>为什么要这条</b>：D31 的现场是「energy/thirst 大面积恒 100、emotion 全 calm」——
-     * 面板上看不出任何报错，只有翻 {@code act.state} 才发现所有角色都是满的。这类「静默常数」
-     * 的成因从来不是某个公式算错，而是<b>衰减链路根本没被调用</b>（tick 没推进、advance 提前
-     * return、行被谁重置）。单条 {@code applyDecay} 的单测挡不住它——那条测的是「给了区间会衰减」，
-     * 这条测的是「连续一天下来，人不该还满着」。</p>
+     * Why this case exists: the D31 site showed energy and thirst pinned at 100 across the board with every emotion
+     * calm. Nothing on the panel looked like an error and only reading act.state revealed that every character was
+     * full. A silent constant like that never comes from a wrong formula but from the decay chain not being called at
+     * all, whether the tick never advanced, advance returned early, or something reset the rows. A single applyDecay
+     * unit test cannot catch it, because that one proves a given span decays while this one proves a character should
+     * not still be full after a whole day.
      *
-     * <p>阈值取宽（渴掉 5 点、饿掉 3 点、精力降 2 点）：只否证「恒定」，不锁定调参。</p>
+     * The thresholds are deliberately loose, five points of thirst, three points of hunger and any drop in energy, so
+     * the case only refutes a constant and never pins down tuning values.
      */
     @Test
     void applyDecay_overOneDayActuallyMovesNeeds() {
@@ -1147,15 +1199,16 @@ class NpcStateServiceTest {
     }
 
     /**
-     * P0-1 核心回归：引擎 5 游戏分钟 tick（300 游戏秒 = 0.083 游戏小时）稳态小步进下，
-     * 需求必须持续真实下降（旧 Math.round 每 tick 0.1 点被吞 → hunger 恒 66 永久停滞，24h 压测实证）。
-     * hunger 1.2/时 × 5h = 6 点 → 70 → 64；小数余额写回 decay_frac 结转。
+     * P0-1 core regression: with the engine ticking in small steady steps of five game minutes (300 game seconds, or
+     * 0.083 game hours), needs must keep falling for real. The old Math.round swallowed 0.1 points per tick, so hunger
+     * stalled at 66 forever, which a 24 hour soak confirmed. Hunger decays 1.2 per hour, so five hours remove six
+     * points and take 70 to 64, with the fractional remainder written back into decay_frac and carried over.
      */
     @Test
     void applyDecay_smallTicksAccumulateWithoutStall() {
         ActorNpcState st = newState(10L, "special", "npc:5", 10L * 3600);
         long base = 10L * 3600;
-        for (int i = 0; i < 60; i++) { // 60 × 5 游戏分钟 = 5 游戏小时
+        for (int i = 0; i < 60; i++) { // 60 x 5 game minutes make five game hours
             NpcStateService.applyDecay(st, base + i * 300L, base + (i + 1) * 300L, props);
         }
         assertEquals(64, st.getHunger(), "5 游戏小时 hunger 70-1.2×5=64（微量衰减持续累积，不再停滞）");
@@ -1164,16 +1217,18 @@ class NpcStateServiceTest {
     }
 
     /**
-     * P0-1 健康联动同样经余额结转：hunger=10（低于侵蚀阈值 20）→ 健康 0.5/时侵蚀，
-     * 5 游戏小时 → 100-2.5=97.5 → 展示 97 或 98（浮点迭代累积在 .5 边界 ±1e-9 内漂移，
-     * 两值均正确；旧 round 每 tick 0.04 点则永久停滞 100——本用例锁定「真实侵蚀」）。
+     * P0-1 health linkage rides the same remainder carry over: hunger 10 sits below the erosion threshold of 20, so
+     * health erodes at 0.5 per hour and five game hours take 100 to 97.5, displayed as 97 or 98. Repeated floating
+     * point accumulation drifts within 1e-9 around the .5 boundary and either value is correct, whereas the old
+     * rounding lost 0.04 points per tick and stayed at 100 forever. This case locks in real erosion.
      */
     @Test
     void applyDecay_healthCorrosionSmallTicksNotStall() {
         ActorNpcState st = newState(10L, "special", "npc:5", 10L * 3600);
         st.setHunger(10);
-        // 本用例锁定「小额衰减会累积成真实侵蚀」，与三餐兜底无关：关掉兜底，
-        // 否则 hunger 在饭点被补回后健康就不再侵蚀，测的就不是累积精度了。
+        // This case locks in that small decay amounts accumulate into real erosion, which has nothing to do with the
+        // meal fallback, so the fallback is off. Otherwise hunger would be topped up at mealtime and health would stop
+        // eroding, so the test would no longer measure accumulation precision.
         props.getPhysio().setAutoMeal(false);
         long base = 10L * 3600;
         for (int i = 0; i < 60; i++) {
@@ -1185,7 +1240,8 @@ class NpcStateServiceTest {
     }
 
     /**
-     * P0-1 夜间精力恢复同样经余额结转：energy 50 + 10/时 × 5 游戏小时 = 100（封顶）。
+     * P0-1 night energy recovery rides the same remainder carry over: 50 plus 10 per hour across five game hours
+     * reaches the cap of 100.
      */
     @Test
     void applyDecay_nightEnergyRestoreAccumulates() {
@@ -1199,18 +1255,19 @@ class NpcStateServiceTest {
     }
 
     /**
-     * P0-1 余额跨「重载」保持（重启/行重读语义）：把展示值 + decay_frac + game_second 拷贝到新行
-     * 继续推进，与不间断推进结果完全一致——小数余额随行持久化，重启不丢。
+     * P0-1 balance survives a reload, which is the restart and row reread semantics: copying the displayed values,
+     * decay_frac and game_second into a new row and carrying on matches an uninterrupted run exactly, because the
+     * fractional balance is persisted with the row and a restart does not lose it.
      */
     @Test
     void applyDecay_balanceSurvivesReload() {
         long base = 10L * 3600;
-        // 不间断推进 60 tick
+        // Advance 60 ticks without interruption
         ActorNpcState continuous = newState(10L, "special", "npc:5", base);
         for (int i = 0; i < 60; i++) {
             NpcStateService.applyDecay(continuous, base + i * 300L, base + (i + 1) * 300L, props);
         }
-        // 30 tick 后「重载」：新行复制展示值/余额/时刻，再推 30 tick
+        // After 30 ticks the row is reloaded: a new row copies the displayed values, the balance and the instant, then advances 30 more ticks
         ActorNpcState reloaded = newState(10L, "special", "npc:5", base);
         for (int i = 0; i < 30; i++) {
             NpcStateService.applyDecay(reloaded, base + i * 300L, base + (i + 1) * 300L, props);
@@ -1237,17 +1294,18 @@ class NpcStateServiceTest {
     }
 
     /**
-     * P0-1 钳制清余额：触底（0）与触顶（100）时对应键余额清零（防残差漂移）。
+     * P0-1 clamping clears the balance: hitting the floor of 0 or the ceiling of 100 resets that key to zero, which
+     * stops residual drift.
      */
     @Test
     void applyDecay_clampClearsBalanceAtBounds() {
         ActorNpcState st = newState(10L, "special", "npc:5", 10L * 3600);
         st.setHunger(3);
-        NpcStateService.applyDecay(st, 10L * 3600, 20L * 3600, props); // 3-12=-9 → 钳 0
+        NpcStateService.applyDecay(st, 10L * 3600, 20L * 3600, props); // 3-12=-9 clamps to 0
         assertEquals(0, st.getHunger());
         assertFalse(st.getDecayFrac() != null && st.getDecayFrac().contains("hunger"),
                 "触底钳制后 hunger 余额应清零");
-        // 触顶：夜间恢复 95+10 → 钳 100，energy 余额清零
+        // Hitting the ceiling: night recovery takes 95 to 105 and clamps to 100, which clears the energy balance
         ActorNpcState st2 = newState(10L, "special", "npc:5", 0);
         st2.setEnergy(95);
         NpcStateService.applyDecay(st2, 23L * 3600, 24L * 3600, props);
@@ -1256,9 +1314,9 @@ class NpcStateServiceTest {
                 "触顶钳制后 energy 余额应清零");
     }
 
-    // ==================== P0-2 流动时钟污染防护（2026-09-11 状态循环修复：game_second 钳制） ====================
+    // ==================== P0-2 protection against flowing clock contamination (state cycle fix of clamping game_second) ====================
 
-    /** 注入时钟 mock（读口径统一为 {@code SimClock}，引擎位置=唯一时间源）。 */
+    /** Injects a clock mock; since the 141st run every read goes through SimClock, which makes the engine position the only time source. */
     private void injectClockMock(long engineSecond, long engineHour) throws Exception {
         com.holzyn.actor.shared.kernel.SimClock clock =
                 Mockito.mock(com.holzyn.actor.shared.kernel.SimClock.class);
@@ -1270,9 +1328,10 @@ class NpcStateServiceTest {
     }
 
     /**
-     * P0-2 核心回归：onNpcAction 收到流动时钟污染时刻（7552800=87 游戏天，24h 压测实证值）
-     * → 钳制到引擎位置（10000）——状态行不再被推到远超引擎位置（否则 advance 永久跳行冻结，
-     * 且一次性补衰减把 hunger/health 打到 0，陆沉舟 9/10 实证）。
+     * P0-2 core regression: onNpcAction receives a moment polluted by the flowing clock, 7552800 or 87 game days as
+     * measured in a 24 hour soak, and clamps it to the engine position of 10000. The state row is no longer pushed far
+     * ahead of the engine, which used to freeze advance on a permanently skipped row and to drain hunger and health to
+     * 0 in one lump-sum compensation, as observed on the character Lu Chenzhou on 9/10.
      */
     @Test
     void onNpcAction_gameSecondBeyondEngineIsClamped() throws Exception {
@@ -1286,8 +1345,8 @@ class NpcStateServiceTest {
     }
 
     /**
-     * P0-2：stateSegment（决策/对话【当前状态】段惰性补偿）收到超前时刻同样钳制，
-     * 状态行 game_second 不超前引擎位置。
+     * P0-2: stateSegment, which lazily compensates the current state segment for decisions and dialogue, clamps an
+     * advanced moment the same way, so the row's game_second never runs ahead of the engine position.
      */
     @Test
     void stateSegment_gameSecondBeyondEngineIsClamped() throws Exception {
@@ -1299,7 +1358,8 @@ class NpcStateServiceTest {
     }
 
     /**
-     * P0-2：人群作息挂钩/建行初始时刻钳制——ensureState 与 onCrowdSchedule 不落流动时钟值。
+     * P0-2: the crowd schedule hook and the initial instant of a new row are clamped too, so neither ensureState nor
+     * onCrowdSchedule stores a flowing clock value.
      */
     @Test
     void onCrowdSchedule_gameSecondBeyondEngineIsClamped() throws Exception {
@@ -1314,22 +1374,23 @@ class NpcStateServiceTest {
         assertEquals(70, st.getHunger(), "建行即钳制，不做虚假的大段衰减");
     }
 
-    // ==================== P1-1/P1-2 恢复关键词全量扩充（2026-09-11 状态循环修复） ====================
+    // ==================== P1-1 and P1-2 full expansion of recovery keywords (state cycle fix of) ====================
 
     /**
-     * P1-1 核心回归：实证命中失败文本（陆沉舟「先取水囊装热水，就着干粮充饥」/「翻检干粮袋…灌了几口热水」、
-     * 人群默认动作「觅食充饥」）现在全部命中恢复映射——hunger/thirst 正确回升。
+     * P1-1 core regression: the texts that used to miss, Lu Chenzhou filling his waterskin with hot water and eating
+     * dry rations, searching his ration bag and taking a few swallows of hot water, plus the default crowd action of
+     * foraging for food, now all hit the recovery mapping, so hunger and thirst rise correctly.
      */
     @Test
     void applyActionRecovery_expandedEatAndDrinkKeywords() {
         ActorNpcState st = newState(10L, "special", "npc:5", 0);
         st.setHunger(20);
         st.setThirst(20);
-        // 干粮充饥 + 灌热水 → 双恢复
+        // Dry rations plus hot water restore both hunger and thirst
         assertTrue(NpcStateService.applyActionRecovery(st, "先取水囊装热水，就着干粮充饥", "custom", 100L, props));
         assertEquals(60, st.getHunger(), "干粮/充饥命中 → +40");
         assertEquals(55, st.getThirst(), "热水/灌水命中 → +35");
-        // 人群程序化默认动作文本「觅食充饥」
+        // The programmatic default crowd action text, foraging for food
         ActorNpcState crowd = newState(10L, "common", "npc:8", 0);
         crowd.setHunger(30);
         assertTrue(NpcStateService.applyActionRecovery(crowd, "觅食充饥", "eat", 100L, props));
@@ -1337,8 +1398,8 @@ class NpcStateServiceTest {
     }
 
     /**
-     * P1-2 核心回归：type=rest 与恢复映射对齐——「闭目调息以缓解身体不适」（type=rest，24h 压测
-     * 实证 rest 后 health=15 不变的行动）现在恢复 energy +45 / health +5。
+     * P1-2 core regression: type=rest now lines up with the recovery mapping, so closing the eyes and breathing slowly
+     * to ease discomfort, a rest action that left health at 15 in a 24 hour soak, now restores 45 energy and 5 health.
      */
     @Test
     void applyActionRecovery_restTypeAligns() {
@@ -1352,7 +1413,8 @@ class NpcStateServiceTest {
     }
 
     /**
-     * P1-1：toilet/wash/chat/play/treat 五类扩充词（出恭/梳洗/拉家常/听戏/诊脉）全命中。
+     * P1-1: the expanded words for all five categories, toilet, wash, chat, play and treat, now match, namely
+     * relieving oneself, washing up, chatting with neighbours, listening to opera and having a doctor take the pulse.
      */
     @Test
     void applyActionRecovery_expandedOtherCategories() {
@@ -1370,18 +1432,19 @@ class NpcStateServiceTest {
         assertEquals(80, st.getHealth(), "诊脉命中 → +30");
     }
 
-    // ==================== 治理批次 0 · 卡1：applyCrowdAction locationId 归一 ====================
+    // ==================== Governance batch 0, card 1: applyCrowdAction normalizes locationId ====================
 
     /**
-     * G-CROWD-LOC-01（卡1 修复断言，起始 FAIL）：人群移动后 locationId 与 location 归一一致。
-     * <p>现状错误值：applyCrowdAction 移动后只写 location 不写 locationId → PerceptionService
-     * 在场过滤用陈旧 locationId。防伪机制：action.target=「集市」强制走移动分支（禁止空 target 绕过）。</p>
+     * G-CROWD-LOC-01, the card 1 fix assertion that started out failing: after a crowd move the locationId agrees with
+     * the normalized location. The wrong value seen at the time was that applyCrowdAction wrote only location and left
+     * locationId alone, so PerceptionService filtered presence by a stale locationId. The guard against a false pass is
+     * a target of the market, which forces the move branch so that an empty target cannot slip past it.
      */
     @Test
     void applyCrowdAction_moveWritesNormalizedLocationId() throws Exception {
-        // 地点归一走 LocationQueryPort（P10）——字段名沿用 legacy 的 locationNormalizationService
-        com.holzyn.actor.shared.port.LocationQueryPort locPort =
-                Mockito.mock(com.holzyn.actor.shared.port.LocationQueryPort.class);
+        // Location normalization goes through LocationQueryPort (P10) while the field keeps the legacy name locationNormalizationService
+        com.holzyn.actor.shared.port.world.LocationQueryPort locPort =
+                Mockito.mock(com.holzyn.actor.shared.port.world.LocationQueryPort.class);
         when(locPort.locationIdOf(1L, "集市")).thenReturn(21L);
         when(locPort.canonicalLocationName(1L, "集市")).thenReturn("集市");
         java.lang.reflect.Field f = NpcStateService.class.getDeclaredField("locationNormalizationService");
@@ -1411,9 +1474,9 @@ class NpcStateServiceTest {
         return l;
     }
 
-    // ==================== P2-3 BrainStrategy 普通 NPC 决策策略链 ====================
+    // ==================== P2-3 BrainStrategy decision chain for common NPCs ====================
 
-    /** 普通 NPC 测试角色（common，npc:8）。 */
+    /** Test character for a common NPC, with type common and ref npc:8. */
     private ActorCharacter commonNpc() {
         ActorCharacter npc = new ActorCharacter();
         npc.setId(8L);
@@ -1425,28 +1488,34 @@ class NpcStateServiceTest {
     }
 
     /**
-     * 注入真实 Router（普通链=危险强制→阶段门控→快选择→概率化；服务自身作为策略委托目标）。
+     * Wires in the real Router, where the common chain runs danger forcing, then stage gating, then fast selection,
+     * then probabilistic selection, with the service itself as the strategy delegation target.
      *
-     * <p><b> 起要连仓储一起装配</b>：npc 只认 {@code AgentBrainPort}（P100），端口实现按
-     * {@code characterId} 回查仓储取实体（它不能收实体——那就是实体外泄）。因此这里必须把<b>测试用的
-     * 那个实例</b>放进仓储 mock，而不是再 {@code commonNpc()} 一次：否则 ELDER 阶段门控用例拿到的是
-     * 没有 stage 的副本，行为会静默退回概率化，断言看起来「过了」其实没测到门控。</p>
+ * Since the repository has to be wired in as well: npc only knows AgentBrainPort (P100), and the port
+     * implementation looks the entity up in the repository by characterId because it cannot accept an entity without
+     * leaking one. So the instance under test must be the one placed in the repository mock rather than a fresh
+     * commonNpc() call. Otherwise the ELDER stage gating case receives a copy without a stage, the behaviour silently
+     * falls back to probabilistic selection, and the assertion looks like a pass while never reaching the gate.
      */
     private void wireRealRouter(ActorCharacter npc) throws Exception {
         com.holzyn.actor.domain.npc.profile.repository.ActorCharacterRepository repo =
                 Mockito.mock(com.holzyn.actor.domain.npc.profile.repository.ActorCharacterRepository.class);
         when(repo.findById(npc.getId())).thenReturn(Optional.of(npc));
-        // CrowdDrivePortAdapter 取角色用「按项目 + ID」口径（防止跨世界串号），两条查询都要打桩
+        // CrowdDrivePortAdapter reads characters by project and id so that ids cannot leak across worlds, so both queries need stubbing
         when(repo.findByIdAndProjectId(npc.getId(), npc.getProjectId())).thenReturn(Optional.of(npc));
-        // R7：策略链已改为端口依赖（PhysioPort / CrowdDrivePort），用真实适配器接回被测服务
-        com.holzyn.actor.shared.port.CrowdDrivePort crowdDrive =
+        // the strategy chain now depends on ports, PhysioPort and CrowdDrivePort, so the real adapters are wired back into the service under test
+        com.holzyn.actor.shared.port.character.CrowdDrivePort crowdDrive =
                 com.holzyn.actor.testsupport.ViewFixtures.crowdDrivePort(service, repo);
         com.holzyn.actor.domain.agent.brain.strategy.PhysioDangerStrategy danger =
                 new com.holzyn.actor.domain.agent.brain.strategy.PhysioDangerStrategy();
         org.springframework.test.util.ReflectionTestUtils.setField(danger, "crowdDrivePort", crowdDrive);
-        // O6 发育演化：真实 stage_gating 策略（无 stage 的普通 NPC 不适用，既有测试行为不变）
+        // O6 developmental evolution: the real stage_gating strategy, which does not apply to common NPCs without a stage, so earlier tests behave the same
         com.holzyn.actor.domain.agent.brain.strategy.DevelopmentalGatingStrategy gating =
-                new com.holzyn.actor.domain.agent.brain.strategy.DevelopmentalGatingStrategy();
+                com.holzyn.actor.testsupport.PortStubs.fill(new com.holzyn.actor.domain.agent.brain.strategy.DevelopmentalGatingStrategy());
+        com.holzyn.actor.shared.port.growth.GrowthRuntimePort growthGate =
+                org.mockito.Mockito.mock(com.holzyn.actor.shared.port.growth.GrowthRuntimePort.class);
+        org.mockito.Mockito.when(growthGate.growthEnabled()).thenReturn(true);
+        org.springframework.test.util.ReflectionTestUtils.setField(gating, "growthProperties", growthGate);
         com.holzyn.actor.domain.agent.brain.strategy.CrowdChoiceStrategy choice =
                 new com.holzyn.actor.domain.agent.brain.strategy.CrowdChoiceStrategy();
         org.springframework.test.util.ReflectionTestUtils.setField(choice, "crowdDrivePort", crowdDrive);
@@ -1463,7 +1532,7 @@ class NpcStateServiceTest {
                         provider(com.holzyn.actor.testsupport.ViewFixtures.queryPort(repo, null))));
     }
 
-    /** {@code ObjectProvider} 测试替身：只答 {@code getIfAvailable()}（适配器唯一的取值口）。 */
+    /** ObjectProvider test double that answers only getIfAvailable, the single accessor the adapter uses. */
     @SuppressWarnings("unchecked")
     private static <T> org.springframework.beans.factory.ObjectProvider<T> provider(T instance) {
         org.springframework.beans.factory.ObjectProvider<T> p =
@@ -1473,8 +1542,9 @@ class NpcStateServiceTest {
     }
 
     /**
-     * 普通 NPC 链首危险强制（P2-3）：危险区命中 → 程序化强制（0 AI）先于快选择/概率化——
-     * 与特殊 NPC 危险前置语义对齐（任何触发源先于快通道）。
+     * Danger forcing at the head of the common NPC chain (P2-3): a danger zone hit becomes a programmatic forced action
+     * with no AI call, ahead of fast selection and probabilistic selection, which matches the danger-first semantics of
+     * special NPCs where any trigger source runs ahead of the fast path.
      */
     @Test
     void decideCrowdAction_routerChainDangerForcesFirst() throws Exception {
@@ -1494,8 +1564,8 @@ class NpcStateServiceTest {
     }
 
     /**
-     * 普通 NPC 链式责任（P2-3）：危险未命中 + 快选择未命中（决策模型/AI 未装配）→
-     * 概率化层产出需求满足行动（Sims 模型）。
+     * Chain of responsibility for common NPCs (P2-3): with no danger hit and a fast selection miss, because no
+     * decision model or AI is wired, the probabilistic layer produces a need satisfying action under the Sims model.
      */
     @Test
     void decideCrowdAction_routerChainFallsToProbabilistic() throws Exception {
@@ -1503,7 +1573,7 @@ class NpcStateServiceTest {
         wireRealRouter(npc);
         ActorNpcState st = newState(10L, "common", "npc:8", 0);
         st.setHunger(80);
-        st.setEnergy(30); // 无危险；精力低 → 概率化候选
+        st.setEnergy(30); // no danger, but low energy offers a probabilistic candidate
         stateStore.add(st);
 
         CrowdDecisionParse.CrowdAction drive = service.decideCrowdAction(10L, npc, 1000L);
@@ -1513,21 +1583,21 @@ class NpcStateServiceTest {
         assertEquals("rest", drive.actionType(), "精力低 → 歇息需求满足");
     }
 
-    /** 普通 NPC 链空（P2-3）：危险/快选择/概率化全未命中 → null（调用方作息状态机兜底）。 */
+    /** Empty chain for a common NPC (P2-3): danger, fast selection and probabilistic selection all miss, so the call returns null and the caller's routine state machine takes over. */
     @Test
     void decideCrowdAction_routerChainEmptyReturnsNull() throws Exception {
         ActorCharacter npc = commonNpc();
         wireRealRouter(npc);
         ActorNpcState st = newState(10L, "common", "npc:8", 0);
         st.setHunger(80);
-        st.setEnergy(80); // 全正常，无需求候选
+        st.setEnergy(80); // everything normal, so there is no need candidate
         stateStore.add(st);
 
         assertNull(service.decideCrowdAction(10L, npc, 1000L),
                 "链空 → null（调用方作息状态机兜底，与 P2-3 前一致）");
     }
 
-    /** 普通 NPC 链受限阶段门控（O6 发育演化）：ELDER 空闲 → stage_gating 阶段行为接管。 */
+    /** Stage gating in the common NPC chain (O6 developmental evolution): an idle ELDER hands over to the stage_gating behaviour. */
     @Test
     void decideCrowdAction_routerChainStageGatingForElder() throws Exception {
         ActorCharacter npc = commonNpc();
@@ -1545,7 +1615,7 @@ class NpcStateServiceTest {
         assertFalse(drive.action().isBlank(), "行动文本非空");
     }
 
-    /** 普通 NPC 链刺激让路（O6 发育演化）：ELDER 有环境刺激 → stage_gating 让路，链继续。 */
+    /** Stimulus yielding in the common NPC chain (O6 developmental evolution): an ELDER facing an environmental stimulus makes stage_gating yield and the chain continues. */
     @Test
     void decideCrowdAction_routerChainStageGatingYieldsToEnvironment() throws Exception {
         ActorCharacter npc = commonNpc();
@@ -1559,18 +1629,18 @@ class NpcStateServiceTest {
         CrowdDecisionParse.CrowdAction drive =
                 service.decideCrowdAction(10L, npc, 1000L, "天色骤变，大雨将至");
 
-        // 环境刺激 → 阶段门控让路；无 决策模型/AI 装配 → 链空 null（调用方状态机兜底）
+        // The environmental stimulus makes stage gating yield, and with no decision model or AI wired the chain returns null so the caller's state machine takes over
         assertNull(drive, "环境刺激让路：不产出阶段行为模板，交还既有链");
     }
 
-    /** router 未装配（单测基线）→ 既有内联管线（决策模型/AI 未装配 → null）。 */
+    /** With no router wired, which is the unit test baseline, the legacy inline pipeline runs and returns null because no decision model or AI is wired. */
     @Test
     void decideCrowdAction_legacyPathWithoutRouter() {
         assertNull(service.decideCrowdAction(10L, commonNpc(), 1000L),
                 "legacy 内联管线：决策模型/AI 未装配 → null（调用方回退概率化/状态机）");
     }
 
-    /** dangerDrive（普通 NPC 危险强制公开委托点）：危险区强制，恢复常态后 null。 */
+    /** dangerDrive, the public delegation point for danger forcing on common NPCs: it forces an action in the danger zone and returns null once the state is normal again. */
     @Test
     void dangerDrive_forcesInDangerZoneOnly() {
         ActorNpcState st = newState(10L, "common", "npc:8", 0);
@@ -1585,22 +1655,22 @@ class NpcStateServiceTest {
         assertNull(service.dangerDrive(10L, commonNpc(), 1000L), "恢复常态 → 无危险 → null");
     }
 
-    /** crowdChoiceDrive（普通 NPC 快选择公开委托点）：决策模型/AI 未装配 → null（链继续）。 */
+    /** crowdChoiceDrive, the public delegation point for fast selection on common NPCs: it returns null when no decision model or AI is wired, and the chain continues. */
     @Test
     void crowdChoiceDrive_fallsBackNullWhenUnwired() {
         assertNull(service.crowdChoiceDrive(10L, commonNpc(), 1000L, null),
                 "决策模型/AI 未装配 → null（链继续到概率化）");
     }
 
-    // ==================== characterInfoLine 上下文注入（2026-10-07 根治） ====================
+    // ==================== characterInfoLine context injection (root fix of) ====================
 
-    /** 装配注入器时，characterInfoLine 前置【世界观】+【我的身份与处境】（AI 以「这个人」为基底评估）。 */
+    /** With an injector wired, characterInfoLine prepends the world view and my identity and situation, so the AI appraises from the standpoint of this particular person. */
     @Test
     void characterInfoLine_injectsContextBeforeBaseIdentity() throws Exception {
         com.holzyn.actor.domain.agent.context.AiContextInjector injector =
                 Mockito.mock(com.holzyn.actor.domain.agent.context.AiContextInjector.class);
         when(injector.compose(10L, "npc:5"))
-                .thenReturn("【世界观】\n青禾村四面环山。\n\n【我的身份与处境】\n姓名：沈砚秋（青禾村村长）");
+                .thenReturn("【World setting】\n青禾村四面环山。\n\n【Who you are】\n姓名：沈砚秋（青禾村村长）");
         setField(service, "aiContextInjector", contextPort(injector));
 
         ActorCharacter ch = new ActorCharacter();
@@ -1612,18 +1682,19 @@ class NpcStateServiceTest {
         setField(service, "characterRepository", charRepo);
 
         String line = invokeCharacterInfoLine(10L, "special", "npc:5");
-        assertTrue(line.startsWith("【世界观】"));
-        assertTrue(line.contains("【我的身份与处境】"));
+        assertTrue(line.startsWith("【World setting】"));
+        assertTrue(line.contains("【Who you are】"));
         assertTrue(line.contains("沈砚秋"));
         assertTrue(line.contains("身份：「沈砚秋」（青禾村村长）"));
-        assertTrue(line.indexOf("【世界观】") < line.indexOf("身份："),
+        assertTrue(line.indexOf("【World setting】") < line.indexOf("身份："),
                 "注入段应在简化身份行之前");
     }
 
-    /** 注入器未装配 → 保留简化身份行（零阻断，保既有行为）。 */
+    /** Without an injector the simplified identity line is kept, which never blocks and preserves earlier behaviour. */
     @Test
-    void characterInfoLine_withoutInjector_keepsSimplifiedIdentity() throws Exception {
-        setField(service, "aiContextInjector", null);
+    void characterInfoLine_withEmptyInjector_keepsSimplifiedIdentity() throws Exception {
+        setField(service, "aiContextInjector",
+                com.holzyn.actor.testsupport.PortStubs.stub(com.holzyn.actor.shared.port.agent.AgentContextPort.class));
         ActorCharacter ch = new ActorCharacter();
         ch.setName("沈砚秋");
         ch.setTitle("青禾村村长");
@@ -1636,16 +1707,16 @@ class NpcStateServiceTest {
         assertEquals("身份：「沈砚秋」（青禾村村长）", line);
     }
 
-    /** 注入器装配但角色档案缺失 → 注入段仍前置（世界观仍在），身份行回退泛称。 */
+    /** With an injector wired but no character dossier, the injected block is still prepended because the world view remains, and the identity line falls back to a generic label. */
     @Test
     void characterInfoLine_injectsWorldEvenWhenIdentityMissing() throws Exception {
         com.holzyn.actor.domain.agent.context.AiContextInjector injector =
                 Mockito.mock(com.holzyn.actor.domain.agent.context.AiContextInjector.class);
         when(injector.compose(10L, "npc:99"))
-                .thenReturn("【世界观】\n青禾村四面环山。");
+                .thenReturn("【World setting】\n青禾村四面环山。");
         setField(service, "aiContextInjector", contextPort(injector));
         String line = invokeCharacterInfoLine(10L, "special", "npc:99");
-        assertTrue(line.startsWith("【世界观】"));
+        assertTrue(line.startsWith("【World setting】"));
         assertTrue(line.contains("身份：角色"));
     }
 
@@ -1656,21 +1727,22 @@ class NpcStateServiceTest {
         return (String) m.invoke(service, projectId, npcType, npcRef);
     }
 
-    // ==================== AI 情绪评估 段2D/2E 注入（2026-10-10 批 4 记忆与反思链·段 2F 对齐） ====================
+    // ==================== Segments 2D and 2E injected into AI emotion appraisal (batch 4 memory and reflection chain, segment 2F alignment) ====================
 
     /**
-     * 批 4 段 2F 对齐：AI 情绪评估请求在 character_info（段1A+1C）基础上前置
-     * decisionStatePrefix（段2D 当前世界动态 + 段2E 当前状态）——AI 判断情绪时有「此刻处境」依据。
+     * Batch 4, segment 2F alignment: the AI emotion appraisal request prepends decisionStatePrefix, segment 2D for the
+     * current world dynamics and segment 2E for the current state, on top of character_info from segments 1A and 1C, so
+     * the AI has this moment's situation to judge the emotion from.
      */
     @Test
     void doEvaluateEmotion_prependsSegment2DAnd2E() throws Exception {
         com.holzyn.actor.domain.agent.context.AiContextInjector injector =
                 Mockito.mock(com.holzyn.actor.domain.agent.context.AiContextInjector.class);
         when(injector.compose(10L, "npc:5"))
-                .thenReturn("【世界观】\n青禾村四面环山。\n\n【我的身份与处境】\n姓名：沈砚秋（青禾村村长）");
+                .thenReturn("【World setting】\n青禾村四面环山。\n\n【Who you are】\n姓名：沈砚秋（青禾村村长）");
         when(injector.decisionStatePrefix(10L, "npc:5", 3600L))
-                .thenReturn("【当前世界动态】\n世界历 0001年01月01日 01时00分 · 夏季\n\n"
-                        + "【当前状态】\n- 需求：饥饿 68/100（略饿）\n- 情绪：担忧（强度 42）");
+                .thenReturn("【World now】\n世界历 0001年01月01日 01时00分 · 夏季\n\n"
+                        + "【Current state】\n- 需求：饥饿 68/100（略饿）\n- 情绪：担忧（强度 42）");
         setField(service, "aiContextInjector", contextPort(injector));
 
         ActorCharacter ch = new ActorCharacter();
@@ -1691,31 +1763,80 @@ class NpcStateServiceTest {
         setField(service, "aiChatGateway", gateway);
         setField(service, "usageLogService", usage);
         when(pts.render(any(), any(), Mockito.eq("npc_emotion_eval"), any())).thenReturn("情绪评估模板");
-        // AI 返回非法 JSON → 解析 null → 程序化回退（仍会发送请求，可捕获注入段）
+        // The AI returns invalid JSON, parsing yields null and the code falls back to programmatic appraisal; the request is still sent, so the injected segments can be captured
         when(gateway.chatCompletion(any(), any(), any(), any()))
-                .thenReturn(new com.holzyn.actor.shared.dto.AiChatResult("不是JSON", "test-model", 10, 10, 20, 1L));
+                .thenReturn(new com.holzyn.actor.shared.dto.ai.AiChatResult("不是JSON", "test-model", 10, 10, 20, 1L));
 
-        // 通过反射调用 doEvaluateEmotion（异步入口 evaluateEmotion 走虚拟线程，测试直接同步调私有方法）
+        // doEvaluateEmotion is invoked through reflection because the async entry point evaluateEmotion runs on a virtual thread, so the test calls the private method synchronously
         java.lang.reflect.Method m = NpcStateService.class.getDeclaredMethod("doEvaluateEmotion",
                 Long.class, String.class, String.class, String.class, String.class, Long.class);
         m.setAccessible(true);
         m.invoke(service, 10L, "npc:5", "special", "行动执行", "前往村口粮铺", 3600L);
 
-        // 捕获实际请求：user 消息应含段2D 当前世界动态 + 段2E 当前状态（在情绪评估模板之前）
-        org.mockito.ArgumentCaptor<com.holzyn.actor.shared.dto.AiChatRequest> reqCaptor =
-                org.mockito.ArgumentCaptor.forClass(com.holzyn.actor.shared.dto.AiChatRequest.class);
+        // Capture the actual request: the user message should carry segment 2D for world dynamics and 2E for the current state, ahead of the emotion appraisal template
+        org.mockito.ArgumentCaptor<com.holzyn.actor.shared.dto.ai.AiChatRequest> reqCaptor =
+                org.mockito.ArgumentCaptor.forClass(com.holzyn.actor.shared.dto.ai.AiChatRequest.class);
         Mockito.verify(gateway).chatCompletion(any(), any(), any(), reqCaptor.capture());
         String user = reqCaptor.getValue().messages().get(1).content();
-        assertTrue(user.contains("【当前世界动态】"), "应含段2D世界动态: " + user);
-        assertTrue(user.contains("【当前状态】"), "应含段2E当前状态: " + user);
-        assertTrue(user.indexOf("【当前世界动态】") < user.indexOf("【当前状态】"), "段2D 应在段2E 前");
-        assertTrue(user.indexOf("【当前状态】") < user.indexOf("情绪评估模板"), "段2D/2E 应在模板前");
+        assertTrue(user.contains("【World now】"), "应含段2D世界动态: " + user);
+        assertTrue(user.contains("【Current state】"), "应含段2E当前状态: " + user);
+        assertTrue(user.indexOf("【World now】") < user.indexOf("【Current state】"), "段2D 应在段2E 前");
+        assertTrue(user.indexOf("【Current state】") < user.indexOf("情绪评估模板"), "段2D/2E 应在模板前");
     }
 
-    /** 把 legacy {@code AiContextInjector} 包成 {@code AgentContextPort}（npc 只认端口）。 */
-    private static com.holzyn.actor.shared.port.AgentContextPort contextPort(
+    /** Wraps the legacy AiContextInjector as an AgentContextPort, since from npc only knows the port. */
+    private static com.holzyn.actor.shared.port.agent.AgentContextPort contextPort(
             com.holzyn.actor.domain.agent.context.AiContextInjector injector) {
         return new com.holzyn.actor.domain.agent.plugin.AgentContextPortAdapter(provider(injector));
+    }
+
+    /**
+     * Applying needs must re-derive mood instead of storing a caller-supplied value.
+     *
+     * Two rules used to coexist for the same column: this service derived mood from the gauges
+     * plus emotion, while the port adapter wrote whatever the caller passed. The payload no
+     * longer carries mood, and this pins the one remaining rule: mood always equals
+     * deriveMood(row) after the gauges change.
+     */
+    @Test
+    void applyNeedsRecomputesMoodInsteadOfTrustingCaller() {
+        ActorNpcState row = new ActorNpcState();
+        row.setId(1L);
+        row.setProjectId(1L);
+        row.setNpcType("special");
+        row.setNpcRef("npc:7");
+        row.setHunger(80);
+        row.setThirst(80);
+        row.setEnergy(80);
+        row.setBladder(50);
+        row.setHealth(100);
+        row.setEmotionPleasure(-0.8);
+        row.setEmotionIntensity(90);
+        stateStore.add(row);
+
+        // Independent probe: same emotion, gauges already at the values the call will write.
+        ActorNpcState probe = new ActorNpcState();
+        probe.setNpcType("special");
+        probe.setHunger(5);
+        probe.setThirst(5);
+        probe.setEnergy(5);
+        probe.setBladder(5);
+        probe.setHealth(5);
+        probe.setEmotionPleasure(-0.8);
+        probe.setEmotionIntensity(90);
+        int expected = NpcStateService.deriveMood(probe, props);
+
+        service.applyNeeds(1L, "npc:7", new com.holzyn.actor.shared.dto.character.NpcNeedDraft(5, 5, 5, 5, 5));
+
+        assertEquals(expected, row.getMood(), "心情必须由需求+情绪重算");
+        assertEquals(5, row.getHunger().intValue());
+    }
+
+    /** A missing state row means nothing to write; the call must not create one. */
+    @Test
+    void applyNeedsLeavesUnknownRowsAlone() {
+        service.applyNeeds(1L, "npc:404", new com.holzyn.actor.shared.dto.character.NpcNeedDraft(1, 1, 1, 1, 1));
+        assertTrue(stateStore.isEmpty());
     }
 
     private static void setField(Object target, String field, Object value) throws Exception {

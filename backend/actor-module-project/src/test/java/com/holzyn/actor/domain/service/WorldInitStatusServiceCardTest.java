@@ -20,11 +20,11 @@ package com.holzyn.actor.domain.service;
 
 import com.holzyn.actor.domain.project.model.WorldInitStep;
 import com.holzyn.actor.domain.project.service.WorldInitStatusService;
-import com.holzyn.actor.shared.dto.CharacterProfileView;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
-import com.holzyn.actor.shared.port.LocationQueryPort;
-import com.holzyn.actor.shared.port.WorldRuntimePort;
-import com.holzyn.actor.shared.port.WorldSeedPort;
+import com.holzyn.actor.shared.port.world.LocationQueryPort;
+import com.holzyn.actor.shared.port.world.WorldRuntimePort;
+import com.holzyn.actor.shared.port.worldgen.WorldSeedPort;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -36,14 +36,19 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.when;
 
 /**
- * 「角色卡」这一步的实时判据：**认档案（{@code persona_json}），不认角色行**。
+ * Satisfaction of the "character cards" step: archives ({@code persona_json}) decide it, not rows.
  *
- * <p>为什么值得单独守一条：这一步原来按「项目里有角色行」判满足，而角色行在「生成角色」那一步
- * 必然已经 >0，于是本步在正常流程里永远被判「已完成」、整步跳过——实测后果是 12 位角色里
- * 7 位没有 11 维档案。这条用例锁死「部分建档 = 未满足」，否则修复会被下一次重构悄悄抹掉。</p>
+ * <p>Worth its own test because the step once asked only "does the project have characters", which the
+ * previous step always satisfies, so it was skipped as done in every run — 7 of 12 characters ended up
+ * without an archive.</p>
+ *
+ * <p>The second thing pinned here is the population: only cast characters count. Counting ordinary
+ * residents let a <b>later</b> step un-finish this one, and every step behind it then failed its gate
+ * with "finish step 4 first" while retrying that step changed nothing.</p>
  */
 @ExtendWith(MockitoExtension.class)
 class WorldInitStatusServiceCardTest {
@@ -64,43 +69,79 @@ class WorldInitStatusServiceCardTest {
     @BeforeEach
     void setUp() {
         service = new WorldInitStatusService(worldSeedPort, worldLocationRepository, characterRepository,
-                worldRuntimePort);
+                worldRuntimePort, null);
     }
 
-    /** 造一个只带档案字段的视图（其余字段本判据不读） */
-    private static CharacterProfileView view(long id, String persona) {
+    /** A view carrying only the fields this judgement reads. */
+    private static CharacterProfileView view(long id, String persona, String type) {
         return new CharacterProfileView(id, "角色" + id, null, null, null, null, null, null, 1, false,
-                persona, null, "special", null, null, null, null, null, false, false, PROJECT, null, false);
+                persona, null, type, null, null, null, null, null, false, false, PROJECT, null, false);
+    }
+
+    private static CharacterProfileView cast(long id, String persona) {
+        return view(id, persona, "special");
+    }
+
+    private static CharacterProfileView resident(long id, String persona) {
+        return view(id, persona, "common");
+    }
+
+    /** The player avatar: typed special, no archive of its own. */
+    private static CharacterProfileView player(long id) {
+        return new CharacterProfileView(id, "玩家", null, null, null, null, null, null, 5, false,
+                null, null, "special", null, null, null, null, null, false, true, PROJECT, null, false);
+    }
+
+    private void castMembers(CharacterProfileView... views) {
+        when(characterRepository.profilesOfProject(PROJECT, null, "special"))
+                .thenReturn(List.of(views));
     }
 
     @Test
-    @DisplayName("全部角色都有档案 → 本步满足")
+    @DisplayName("Every cast member archived -> the step is satisfied")
     void allArchivedSatisfies() {
-        when(characterRepository.profilesOfProject(PROJECT))
-                .thenReturn(List.of(view(1L, "{\"dims\":{}}"), view(2L, "{\"dims\":{}}")));
+        castMembers(cast(1L, "{\"dims\":{}}"), cast(2L, "{\"dims\":{}}"));
         assertTrue(service.liveSatisfied(PROJECT, WorldInitStep.CHARACTERS));
     }
 
     @Test
-    @DisplayName("有角色但一位都没档案 → 不满足（不能按角色行数判）")
+    @DisplayName("Characters but no archive at all -> not satisfied (a row count cannot decide this)")
     void noneArchivedNotSatisfied() {
-        when(characterRepository.profilesOfProject(PROJECT))
-                .thenReturn(List.of(view(1L, null), view(2L, "  ")));
+        castMembers(cast(1L, null), cast(2L, "  "));
         assertFalse(service.liveSatisfied(PROJECT, WorldInitStep.CHARACTERS));
     }
 
     @Test
-    @DisplayName("部分建档 → 不满足（本步会重跑，只补缺的）")
+    @DisplayName("Partially archived -> not satisfied (the step reruns and fills only the gaps)")
     void partiallyArchivedNotSatisfied() {
-        when(characterRepository.profilesOfProject(PROJECT))
-                .thenReturn(List.of(view(1L, "{\"dims\":{}}"), view(2L, null)));
+        castMembers(cast(1L, "{\"dims\":{}}"), cast(2L, null));
         assertFalse(service.liveSatisfied(PROJECT, WorldInitStep.CHARACTERS));
     }
 
     @Test
-    @DisplayName("项目里还没有角色 → 不满足（前置步骤未完成，本步无建档对象）")
+    @DisplayName("No character at all -> not satisfied (upstream step has not run, nothing to archive)")
     void noCharacterNotSatisfied() {
-        when(characterRepository.profilesOfProject(PROJECT)).thenReturn(List.of());
+        castMembers();
         assertFalse(service.liveSatisfied(PROJECT, WorldInitStep.CHARACTERS));
+    }
+
+    @Test
+    @DisplayName("A resident without an archive does not un-finish the cast step")
+    void residentsDoNotAffectTheCastStep() {
+        castMembers(cast(1L, "{\"dims\":{}}"), cast(2L, "{\"dims\":{}}"), cast(3L, "{\"dims\":{}}"));
+        // The unfiltered read also returns residents whose archives are missing; the judgement must
+        // not look at them, because the resident step owns those.
+        lenient().when(characterRepository.profilesOfProject(PROJECT))
+                .thenReturn(List.of(cast(1L, "{\"dims\":{}}"), cast(2L, "{\"dims\":{}}"),
+                        cast(3L, "{\"dims\":{}}"), resident(4L, null), resident(5L, " ")));
+        assertTrue(service.liveSatisfied(PROJECT, WorldInitStep.CHARACTERS));
+    }
+
+    @Test
+    @DisplayName("A player avatar without an archive does not block the cast step")
+    void playerAvatarIsNotACastCard() {
+        castMembers(cast(1L, "{\"dims\":{}}"), cast(2L, "{\"dims\":{}}"), player(9L));
+        assertTrue(service.liveSatisfied(PROJECT, WorldInitStep.CHARACTERS),
+                "the player has no archive by design and must not hold this step open");
     }
 }

@@ -170,7 +170,7 @@ class CharacterServiceTest {
         assertTrue(g2.relations().isEmpty());
     }
 
-    // ==================== C-10 默认重要度（2026-08-21 阶段 A3） ====================
+    // ==================== C-10 默认重要度（阶段 A3） ====================
 
     /** 未填重要度 + 主角 → 默认 4（主角≥4，配得上 AI 投入） */
     @Test
@@ -297,14 +297,14 @@ class CharacterServiceTest {
     void deleteCascadesPendingPlansMembersAndRelations() {
         ActorCharacterRepository charRepo = mock(ActorCharacterRepository.class);
         ActorCharacterRelationRepository relRepo = mock(ActorCharacterRelationRepository.class);
-        com.holzyn.actor.shared.port.ProjectPort projectRepo =
-                mock(com.holzyn.actor.shared.port.ProjectPort.class);
+        com.holzyn.actor.shared.port.project.ProjectPort projectRepo =
+                mock(com.holzyn.actor.shared.port.project.ProjectPort.class);
         com.holzyn.actor.shared.port.IdentityPort userProvider =
                 mock(com.holzyn.actor.shared.port.IdentityPort.class);
-        com.holzyn.actor.shared.port.AgentBrainPort brainProfileService =
-                mock(com.holzyn.actor.shared.port.AgentBrainPort.class);
-        com.holzyn.actor.shared.port.DialoguePort talkRepo =
-                mock(com.holzyn.actor.shared.port.DialoguePort.class);
+        com.holzyn.actor.shared.port.agent.AgentBrainPort brainProfileService =
+                mock(com.holzyn.actor.shared.port.agent.AgentBrainPort.class);
+        com.holzyn.actor.shared.port.dialogue.DialoguePort talkRepo =
+                mock(com.holzyn.actor.shared.port.dialogue.DialoguePort.class);
         ActorActionPlanRepository planRepo = mock(ActorActionPlanRepository.class);
 
         CharacterService svc = new CharacterService(charRepo, relRepo, mock(ActorCharacterRepository.class),

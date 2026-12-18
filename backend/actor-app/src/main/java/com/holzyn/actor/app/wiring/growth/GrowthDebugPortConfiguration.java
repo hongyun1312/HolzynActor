@@ -23,43 +23,37 @@ import com.holzyn.actor.domain.growth.plugin.GrowthDebugPortAdapter;
 import com.holzyn.actor.domain.growth.genetic.OffspringGenerator;
 import com.holzyn.actor.domain.growth.legacy.LegacyService;
 import com.holzyn.actor.domain.growth.romance.MarriageService;
-import com.holzyn.actor.shared.port.GrowthDebugPort;
+import com.holzyn.actor.shared.port.growth.GrowthDebugPort;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 /**
- * 成长域调试端口的过渡装配（入边批次 · P109）。
+ * Transitional assembly of the growth domain debug port (inbound batch, P109).
  *
- * <p><b>为什么单独一个配置类而不是塞进 {@code NpcPortConfiguration}</b>：那个类装的是
- * <b>npc</b> 构件提供的端口；本类装的是 <b>growth</b> 构件提供的端口。按提供方分文件，
- * R7 搬迁时整个文件跟着 growth 走，不用从别人的配置里把 {@code @Bean} 抠出来。</p>
+ * A separate configuration class is used instead of adding these beans to NpcPortConfiguration because that class
+ * assembles ports provided by the npc artifact, while this class assembles a port provided by the growth artifact.
+ * Splitting configuration by provider means that the whole file moves with growth during and no bean has to be
+ * extracted from another module's configuration.
  *
- * <p><b>为什么四个依赖都是普通构造注入</b>：三个成长门面无开关、无环（它们不在决策策略链上），
- * 角色仓储是启动期就有的 JPA 仓库。</p>
+ * All four dependencies use plain constructor injection because the three growth facades have no switch and no cycle,
+ * since they are not part of the decision strategy chain, and the character repository is a JPA repository that exists
+ * at startup.
  */
 @Configuration
 public class GrowthDebugPortConfiguration {
 
     /**
-     * 成长域调试触发端口（开发者控制台的三条测试操作入边收口）。
-     *
-     * @param marriageService 婚姻（婚礼全链路）服务
-     *
-     * @param legacyService 身故遗产转移服务
-     *
-     * @param offspringGenerator 新生儿生成器
-     *
-     * @param diagnosticsPort 角色档案投影（按引用寻人）
-     *
-     * @return 端口实现
+ * Debug trigger port of the growth domain, which collects the three test operations of the
+     * developer console, backed by the marriage service, the legacy transfer service, the offspring generator, and the
+     * character profile projection that looks characters up by reference.
      */
     @Bean
     @ConditionalOnMissingBean(GrowthDebugPort.class)
     public GrowthDebugPort growthDebugPort(MarriageService marriageService,
                                            LegacyService legacyService,
                                            OffspringGenerator offspringGenerator,
-                                           com.holzyn.actor.shared.port.NpcDiagnosticsPort diagnosticsPort) {
+                                           com.holzyn.actor.shared.port.character.NpcDiagnosticsPort diagnosticsPort) {
         return new GrowthDebugPortAdapter(marriageService, legacyService, offspringGenerator,
                 diagnosticsPort);
     }

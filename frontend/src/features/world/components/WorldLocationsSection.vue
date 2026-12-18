@@ -11,19 +11,17 @@
   limitations under the License.
   SPDX-License-Identifier: Apache-2.0
 
-  WorldLocationsSection：世界观地点表区块（features/world/components）。
-  纯提取自 WorldDetailView 的「地点详情」标签页：标题行 + 提示 + 共享的地点表格（可编辑/可 AI 提取）。
-  表格自身负责取数与保存，本组件只传 projectId——这里不再发任何请求。
+  WorldLocationsSection: worldview location table section. The shared table loads and
+  saves its own rows; this component only passes projectId and renders the heading.
 -->
 <template>
   <div class="world-card tech-card">
     <div class="wc-title-row">
-      <span class="wc-title">世界观地点表</span>
-      <el-tag size="small" type="info" effect="plain">从地理设定提取 · 对话所在地候选</el-tag>
+      <span class="wc-title">{{ t('worldDetail.locations.title') }}</span>
+      <el-tag size="small" type="info" effect="plain">{{ t('worldDetail.locations.badge') }}</el-tag>
     </div>
     <div class="loc-hint">
-      由 AI 从「地理设定」文本识别地点并生成简介（也可在「新建项目解析」时自动提取）；
-      点击「修改」进入增删改查；此处地点将作为对话创建「对话所在地」的候选下拉来源。
+      {{ t('worldDetail.locations.hint') }}
     </div>
     <WorldLocationTable :project-id="projectId" editable extractable />
   </div>
@@ -31,14 +29,15 @@
 
 <script setup>
 /**
- * 世界观地点表区块。
- * <p>props：projectId（项目 ID）。无 emits——增删改查全部由 WorldLocationTable 自行负责。</p>
- * <p>`.world-card` 与父视图取值一致（padding: 20px 24px），scoped 样式无法跨组件继承，故在此重复声明。</p>
+ * World location table section. It has no emits; the table owns all editing actions.
  */
 import WorldLocationTable from '@/shared/components/WorldLocationTable.vue'
+import { useI18n } from 'vue-i18n'
+
+const { t } = useI18n()
 
 defineProps({
-  /** 项目 ID（地点表按项目加载/保存） */
+  /** Project id for loading and saving locations. */
   projectId: { type: [String, Number], required: true }
 })
 </script>
@@ -58,7 +57,7 @@ defineProps({
   color: var(--text-primary);
 }
 .loc-hint {
-  font-size: 0.8rem;
+  font-size: var(--fs-body);
   color: var(--text-secondary);
   margin-bottom: 12px;
   line-height: 1.6;

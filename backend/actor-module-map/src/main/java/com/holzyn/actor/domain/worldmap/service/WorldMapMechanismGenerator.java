@@ -18,8 +18,8 @@
 
 package com.holzyn.actor.domain.worldmap.service;
 
-import com.holzyn.actor.shared.dto.CharacterRelationView;
-import com.holzyn.actor.shared.dto.WorldLocationView;
+import com.holzyn.actor.shared.dto.world.WorldLocationView;
+import com.holzyn.actor.shared.view.ContentLanguage;
 import com.holzyn.actor.domain.worldmap.config.WorldMapProperties;
 import com.holzyn.actor.domain.worldmap.model.MapCharacter;
 import com.holzyn.actor.domain.worldmap.model.WorldMapHome;
@@ -32,30 +32,34 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
-import java.util.Set;
-import java.util.function.Function;
 
 /**
- * 世界地图生成 · 机制兜底生成器（AI 失败 / 未装配 / 校验失败时使用，零 AI）。
- * <p><b>现实聚落分布规律</b>（用户需求）：团状聚落——公共核心（祠堂/集市/水井/茶馆）居中；
- * 民居环带围绕核心；商业服务沿主路两侧近核心；生产用地（农田/梯田/林）外围一侧；
- * 村口地标（牌坊/渡口/山神庙）在村边；临水布置；主街贯穿 + 支路连接民居群。</p>
- * <p><b>同居共宅</b>：按角色亲密关系（配偶/情侣/亲子/兄弟姐妹/亲属）连通分量分组——
- * 分量内角色同住一间住所，户主=分量内地位最高者；孤立角色独住。</p>
- * <p>确定性：角度/归属由名称哈希派生（同输入同输出）；抖动用固定 seed 的 Random。</p>
+ * World map mechanism fallback generator, used when the AI path is off, unassembled or rejected (zero AI).
+ *
+ * Settlement shape, from the world data rather than from a random layout: a compact cluster with the public
+ * core (ancestral hall, market, well, teahouse) in the middle, a residential ring around it, commerce along
+ * the main road near the core, production land (fields, terraces, woods) on one outer side, landmarks
+ * (archway, ferry, shrine) at the village edge, water features at the water, and a main street with branches
+ * reaching each group of homes.
+ *
+ * One dwelling per person. The world has no household structure to group by: core characters are designed as
+ * independent people and their kinship edges are capped by the relation check, so a grouping pass would put
+ * siblings or a parent and child under one roof and contradict the design. A person's home is their own, and
+ * a dwelling named after them.
+ *
+ * Determinism: angles and ownership derive from the name hash (same input, same output); jitter uses a fixed
+ * seed.
  */
 @Slf4j
 @Component
 public class WorldMapMechanismGenerator {
 
     /**
-     * 确定性随机源（R4b-B2；P150）：机制布局的抖动流唯一来源。
+ * 确定性随机源（P150）：机制布局的抖动流唯一来源。
      *
      * <p><b>行为零变化</b>：原来方法体里 {@code new Random(seed)}，现在换成
      * {@link com.holzyn.actor.shared.kernel.DeterministicRandom#randomOf(long)}——两者逐位同序列，
@@ -65,7 +69,7 @@ public class WorldMapMechanismGenerator {
     private final com.holzyn.actor.shared.kernel.DeterministicRandom deterministicRandom;
 
     /**
-     * 构造器（R4b-B2：确定性随机源改为构造注入；全仓构造点 3 处 = Spring + 2 个测试）。
+ * 构造器（确定性随机源改为构造注入；全仓构造点 3 处 = Spring + 2 个测试）。
      *
      * @param deterministicRandom 容器随机源
      */
@@ -94,22 +98,6 @@ public class WorldMapMechanismGenerator {
     private static final double R_GATE = 10;
     private static final double R_DEFAULT = 14;
 
-    /** 亲密关系关键词（同居共宅：命中 → 同住一间住所） */
-    private static final Set<String> COHABIT_TYPES = Set.of(
-            "夫妻", "伴侣", "配偶", "情侣", "道侣", "爱侣",
-            "父子", "父女", "母子", "母女", "子女", "父母", "一家", "家人", "家属",
-            "兄弟", "姐妹", "兄妹", "姐弟", "姊妹", "手足", "亲属", "亲戚",
-            "祖孙", "婆媳", "翁婿", "叔侄", "舅甥", "姑侄", "姨甥");
-
-    /** 配偶类关系（role 派生） */
-    private static final Set<String> SPOUSE_TYPES = Set.of("夫妻", "伴侣", "配偶", "情侣", "道侣", "爱侣", "妻", "夫");
-
-    /** 子女类关系 */
-    private static final Set<String> CHILD_TYPES = Set.of("父子", "父女", "母子", "母女", "子女");
-
-    /** 父母类关系 */
-    private static final Set<String> PARENT_TYPES = Set.of("父母", "母子", "母女", "父子", "父女", "翁婿", "婆媳");
-
     /** 河流缺省宽度（避让用） */
     private static final double DEFAULT_RIVER_WIDTH = 8.0;
 
@@ -119,35 +107,66 @@ public class WorldMapMechanismGenerator {
     // ==================== 主入口 ====================
 
     /**
-     * 生成布局（确定性；零 AI）。
+     * Generates the layout (deterministic, zero AI).
      *
-     * @param locations 地点列表（有序）
+     * @param locations places, in order
      *
-     * @param characters 角色列表（特殊 + 普通）
+     * @param characters cast and residents
      *
-     * @param relations 角色关系（同居分组用，可为空）
+     * @param sceneSize scene edge length
      *
-     * @param sceneSize 场景边长
+     * @param seed random seed, reproducible
      *
-     * @param seed 随机种子（可复现）
+     * @param style style copied to the layout
      *
-     * @param style 风格（回填 layout.style）
+     * @param props configuration
      *
-     * @param props 配置
+     * @param riverPolylines river polylines to keep clear of, may be empty; each is [[x,z],...]
      *
-     * @param riverPolylines 河流折线（既有布局保留，可为空；每条为 [[x,z],…]）
-     *
-     * @return 布局（source=mechanism；由构造保证通过 {@link WorldMapValidator} 的空间规则）
+     * @return layout with source=mechanism, shaped to pass the spatial rules of {@link WorldMapValidator}
      */
     public WorldMapLayout generate(List<WorldLocationView> locations, List<MapCharacter> characters,
-                                   List<CharacterRelationView> relations, int sceneSize, long seed,
-                                   String style, WorldMapProperties props, List<List<double[]>> riverPolylines) {
+                                   int sceneSize, long seed, String style, WorldMapProperties props,
+                                   List<List<double[]>> riverPolylines) {
+        return generate(locations, characters, sceneSize, seed, style, props, riverPolylines,
+                ContentLanguage.DEFAULT);
+    }
+
+    /**
+     * Generates the layout in a world language (deterministic, zero AI).
+     *
+     * <p>Every display string this generator writes - map name, street names, region sentences - used to be
+     * Chinese, so an English world's map and perception text started with a Chinese prefix. The language is
+     * resolved by the caller from the world setting, because the generator itself has no project context.
+     *
+     * @param locations places, in order
+     *
+     * @param characters cast and residents
+     *
+     * @param sceneSize scene edge length
+     *
+     * @param seed random seed, reproducible
+     *
+     * @param style style copied to the layout
+     *
+     * @param props configuration
+     *
+     * @param riverPolylines river polylines to keep clear of, may be empty; each is [[x,z],...]
+     *
+     * @param language world content language, null treated as Chinese
+     *
+     * @return layout with source=mechanism, shaped to pass the spatial rules of {@link WorldMapValidator}
+     */
+    public WorldMapLayout generate(List<WorldLocationView> locations, List<MapCharacter> characters,
+                                   int sceneSize, long seed, String style, WorldMapProperties props,
+                                   List<List<double[]>> riverPolylines, ContentLanguage language) {
         WorldMapLayout layout = new WorldMapLayout();
         layout.setSceneSize(sceneSize);
         layout.setStyle(style == null || style.isBlank() ? "village" : style);
         layout.setSeed(seed);
         layout.setSource("mechanism");
-        layout.setMapName("世界地图（机制生成）");
+        boolean english = language == ContentLanguage.EN_US;
+        layout.setMapName(english ? "World map (generated by rules)" : "世界地图（机制生成）");
         if (locations == null || locations.isEmpty()) {
             return layout;
         }
@@ -189,7 +208,7 @@ public class WorldMapMechanismGenerator {
                 r.setCenterX(clamp(cx + Math.cos(angle) * dist, margin, sceneSize - margin));
                 r.setCenterZ(clamp(cz + Math.sin(angle) * dist, margin, sceneSize - margin));
             }
-            r.setRegionDesc(regionDesc(loc, band));
+            r.setRegionDesc(regionDesc(loc, band, english));
             layout.getRegions().add(r);
             regionByLoc.put(loc.id(), r);
             if (band == Band.CORE) {
@@ -205,14 +224,14 @@ public class WorldMapMechanismGenerator {
         // ==================== ③ 道路（主街贯穿 + 横街 + 支路） ====================
         List<WorldMapRoad> roads = new ArrayList<>();
         WorldMapRoad main = new WorldMapRoad();
-        main.setName("村中主道");
+        main.setName(english ? "Main street" : "主街");
         main.setWidth(5.0);
         main.getPath().add(new double[]{cx, margin});
         main.getPath().add(new double[]{cx, sceneSize - margin});
         roads.add(main);
         if (!commercialRegions.isEmpty() || !coreRegions.isEmpty()) {
             WorldMapRoad cross = new WorldMapRoad();
-            cross.setName("村中横街");
+            cross.setName(english ? "Cross street" : "横街");
             cross.setWidth(4.0);
             cross.getPath().add(new double[]{margin, cz});
             cross.getPath().add(new double[]{sceneSize - margin, cz});
@@ -231,7 +250,7 @@ public class WorldMapMechanismGenerator {
                 continue;
             }
             WorldMapRoad branch = new WorldMapRoad();
-            branch.setName(r.getName() + "支路");
+            branch.setName(r.getName() + (english ? " branch" : "支路"));
             branch.setWidth(2.5);
             if (Math.abs(dx) <= Math.abs(dz)) {
                 branch.getPath().add(new double[]{cx, r.getCenterZ()});
@@ -247,34 +266,37 @@ public class WorldMapMechanismGenerator {
 
         // ==================== ④ 建筑摆放 ====================
         for (WorldMapRegion r : layout.getRegions()) {
-            layout.getPlacements().add(makePlacement(r, "main", rnd));
+            layout.getPlacements().add(makePlacement(r, "main", rnd, english));
             if (r.getBand() == BAND_RESIDENTIAL) {
-                layout.getPlacements().add(makePlacement(r, "annex", rnd));
+                layout.getPlacements().add(makePlacement(r, "annex", rnd, english));
             }
         }
 
-        // ==================== ⑤ 住所（同居共宅 + 避让河/路） ====================
-        buildHomes(layout, characters, relations, regionByLoc, sceneSize, props, roads, riverPolylines, rnd);
+        // ==================== ⑤ 住所（一人一屋 + 避让河/路） ====================
+        buildHomes(layout, characters, regionByLoc, sceneSize, props, roads, riverPolylines, rnd);
         return layout;
     }
 
-    // ==================== 住所生成（同居共宅） ====================
+    // ==================== 住所生成（一人一屋） ====================
 
+    /**
+     * Places one dwelling per character.
+     *
+     * Dwellings sit on the residential ring around the core rather than inside one residential region, which
+     * is how a real settlement grows. Each person takes an anchor angle on the ring, offset by the golden
+     * angle so they spread evenly, and the spot avoids roads, rivers, already used positions and the minimum
+     * spacing. The dwelling is named after its only resident.
+     */
     private void buildHomes(WorldMapLayout layout, List<MapCharacter> characters,
-                            List<CharacterRelationView> relations, Map<Long, WorldMapRegion> regionByLoc,
-                            int sceneSize, WorldMapProperties props, List<WorldMapRoad> roads,
-                            List<List<double[]>> riverPolylines, Random rnd) {
+                            Map<Long, WorldMapRegion> regionByLoc, int sceneSize, WorldMapProperties props,
+                            List<WorldMapRoad> roads, List<List<double[]>> riverPolylines, Random rnd) {
         if (characters == null || characters.isEmpty()) {
             return;
         }
-        List<List<MapCharacter>> households = groupHouseholds(characters, relations);
         List<WorldMapRegion> regions = layout.getRegions();
         if (regions.isEmpty()) {
             return;
         }
-        // 现实聚落规律：民居沿「核心外围的环带」分布（而非全挤进单一民居区域）。
-        // 每户在环带上取锚点角度（户主所在民居区域方向优先 + 黄金角错开保证均匀），
-        // 落点避让道路/河流/已用住所并满足间距。
         double margin = props.getMargin();
         double cx = sceneSize / 2.0;
         double cz = sceneSize / 2.0;
@@ -283,9 +305,8 @@ public class WorldMapMechanismGenerator {
         double phase = rnd.nextDouble() * Math.PI * 2;
         List<double[]> used = new ArrayList<>();
         int homeSeq = 0;
-        for (List<MapCharacter> household : households) {
-            MapCharacter owner = pickOwner(household);
-            // 环带锚点角度：户主所在区域方向优先，否则统一相位
+        for (MapCharacter owner : characters) {
+            // Anchor on the direction of the owner's own place when known, otherwise the shared phase
             double anchorAngle;
             WorldMapRegion ownerRegion = null;
             if (owner.getLocationId() != null) {
@@ -298,7 +319,7 @@ public class WorldMapMechanismGenerator {
             double[] pos = findHomePos(baseAngle, owner.getRef(), used, homeMin, ringR, props, sceneSize,
                     roads, riverPolylines, rnd);
             used.add(pos);
-            // 住所归属：落点最近的区域（locationId 校验只要求存在，可复用）
+            // Ownership: the region nearest the spot; the location id only has to exist, so reuse is fine
             WorldMapRegion belong = nearestRegion(regions, pos[0], pos[1]);
 
             WorldMapHome home = new WorldMapHome();
@@ -314,17 +335,6 @@ public class WorldMapMechanismGenerator {
             ownerMember.setRoomLabel("正房东间");
             ownerMember.setOwner(true);
             home.getMembers().add(ownerMember);
-            for (MapCharacter m : household) {
-                if (m.getRef().equals(owner.getRef())) {
-                    continue;
-                }
-                WorldMapHomeMember mm = new WorldMapHomeMember();
-                mm.setCharacterRef(m.getRef());
-                mm.setRole(roleOf(owner, m, relations));
-                mm.setRoomLabel(roomOf(owner, m, relations));
-                mm.setOwner(false);
-                home.getMembers().add(mm);
-            }
             layout.getHomes().add(home);
             homeSeq++;
         }
@@ -344,116 +354,7 @@ public class WorldMapMechanismGenerator {
         return best;
     }
 
-    /** 亲密关系连通分量分组（同居共宅）。 */
-    List<List<MapCharacter>> groupHouseholds(List<MapCharacter> characters, List<CharacterRelationView> relations) {
-        Map<String, MapCharacter> byRef = new HashMap<>();
-        for (MapCharacter c : characters) {
-            byRef.put(c.getRef(), c);
-        }
-        Map<String, String> parent = new HashMap<>();
-        for (String ref : byRef.keySet()) {
-            parent.put(ref, ref);
-        }
-        Function<String, String> find = new Function<>() {
-            @Override
-            public String apply(String s) {
-                String p = parent.get(s);
-                if (p == null) {
-                    return s;
-                }
-                if (!p.equals(s)) {
-                    parent.put(s, apply(p));
-                }
-                return parent.get(s);
-            }
-        };
-        if (relations != null) {
-            for (CharacterRelationView rel : relations) {
-                String a = rel.fromRef();
-                String b = rel.toRef();
-                if (a == null || b == null) {
-                    continue;
-                }
-                if (!byRef.containsKey(a) || !byRef.containsKey(b) || !isCohabitation(rel.relationType())) {
-                    continue;
-                }
-                String ra = find.apply(a);
-                String rb = find.apply(b);
-                if (!ra.equals(rb)) {
-                    parent.put(ra, rb);
-                }
-            }
-        }
-        Map<String, List<MapCharacter>> groups = new LinkedHashMap<>();
-        for (String ref : byRef.keySet()) {
-            groups.computeIfAbsent(find.apply(ref), k -> new ArrayList<>()).add(byRef.get(ref));
-        }
-        return new ArrayList<>(groups.values());
-    }
-
-    /** 户主选定：分量内 ownerCandidate（特殊/长者）优先，其次重要度最高，其次 id 最小。 */
-    private MapCharacter pickOwner(List<MapCharacter> household) {
-        MapCharacter best = household.get(0);
-        for (MapCharacter c : household) {
-            if (ownerScore(c) > ownerScore(best)) {
-                best = c;
-            }
-        }
-        return best;
-    }
-
-    private int ownerScore(MapCharacter c) {
-        int score = 0;
-        if (c.isOwnerCandidate()) {
-            score += 100;
-        }
-        score += c.getImportance() == null ? 1 : c.getImportance();
-        return score;
-    }
-
-    /** 家中身份（以户主为参照的关系派生）。 */
-    private String roleOf(MapCharacter owner, MapCharacter member, List<CharacterRelationView> relations) {
-        String relType = relationTypeBetween(owner, member, relations);
-        if (relType != null) {
-            if (SPOUSE_TYPES.stream().anyMatch(relType::contains)) {
-                return "配偶";
-            }
-            if (CHILD_TYPES.stream().anyMatch(relType::contains)) {
-                return "子女";
-            }
-            if (PARENT_TYPES.stream().anyMatch(relType::contains)) {
-                return "父母";
-            }
-        }
-        return "亲属";
-    }
-
-    /** 个人房间。 */
-    private String roomOf(MapCharacter owner, MapCharacter member, List<CharacterRelationView> relations) {
-        return switch (roleOf(owner, member, relations)) {
-            case "配偶" -> "东厢";
-            case "子女" -> "西厢";
-            case "父母" -> "东厢里间";
-            default -> "偏房";
-        };
-    }
-
-    /** 取两角色间的亲密关系类型（任一向）。 */
-    private String relationTypeBetween(MapCharacter a, MapCharacter b, List<CharacterRelationView> relations) {
-        if (relations == null) {
-            return null;
-        }
-        for (CharacterRelationView rel : relations) {
-            boolean fwd = a.getRef().equals(rel.fromRef()) && b.getRef().equals(rel.toRef());
-            boolean rev = b.getRef().equals(rel.fromRef()) && a.getRef().equals(rel.toRef());
-            if (fwd || rev) {
-                return rel.relationType();
-            }
-        }
-        return null;
-    }
-
-    /** 家名（户主姓氏 + 宅/家）。 */
+    /** 家名（居住者姓名 + 宅/家）。 */
     private String homeName(MapCharacter owner) {
         String name = owner.getName();
         if (name == null || name.isBlank()) {
@@ -545,10 +446,10 @@ public class WorldMapMechanismGenerator {
 
     // ==================== 内部工具 ====================
 
-    private WorldMapPlacement makePlacement(WorldMapRegion r, String kind, Random rnd) {
+    private WorldMapPlacement makePlacement(WorldMapRegion r, String kind, Random rnd, boolean english) {
         WorldMapPlacement p = new WorldMapPlacement();
         if ("annex".equals(kind)) {
-            p.setName(r.getName() + "民居");
+            p.setName(r.getName() + (english ? " houses" : "民居"));
         } else {
             p.setName(r.getName());
         }
@@ -587,23 +488,38 @@ public class WorldMapMechanismGenerator {
         return Band.DEFAULT;
     }
 
-    /** 区域口语描述（感知/对话素材）。 */
-    private String regionDesc(WorldLocationView loc, Band band) {
+    /** Region sentence for perception and dialogue material, in the world language. */
+    private String regionDesc(WorldLocationView loc, Band band, boolean english) {
         String name = loc.name() == null ? "" : loc.name();
         String intro = loc.intro() == null ? "" : loc.intro().trim();
-        String base = intro.isEmpty() ? name + "一带" : intro;
+        String base = intro.isEmpty() ? name + (english ? " area" : "一带") : intro;
         if (base.length() > 60) {
             base = base.substring(0, 60);
         }
+        // Neutral words: this generator runs for every world when the AI structure map fails, and a
+        // town of forty thousand should not come back as "inside the village, on the village edge".
+        if (english) {
+            String region = switch (band) {
+                case CORE -> "the centre of town";
+                case COMMERCIAL -> "along the high street";
+                case RESIDENTIAL -> "the residential lanes";
+                case CULTURAL -> "the high ground";
+                case PRODUCTION -> "the outskirts";
+                case WATER -> "the riverside";
+                case GATE -> "the entrance";
+                default -> "the town";
+            };
+            return region + ", " + base;
+        }
         String region = switch (band) {
-            case CORE -> "村中心";
-            case COMMERCIAL -> "村中沿街";
-            case RESIDENTIAL -> "村内民居区";
-            case CULTURAL -> "村边高地";
-            case PRODUCTION -> "村外";
+            case CORE -> "中心区";
+            case COMMERCIAL -> "沿街";
+            case RESIDENTIAL -> "民居区";
+            case CULTURAL -> "高地";
+            case PRODUCTION -> "外围";
             case WATER -> "河畔";
-            case GATE -> "村口";
-            default -> "村内";
+            case GATE -> "入口";
+            default -> "区内";
         };
         return region + "，" + base;
     }
@@ -638,19 +554,6 @@ public class WorldMapMechanismGenerator {
             return rnd.nextDouble() * Math.PI * 2;
         }
         return (double) (name.hashCode() & Integer.MAX_VALUE) / Integer.MAX_VALUE * Math.PI * 2;
-    }
-
-    /** 是否同居关系。 */
-    private boolean isCohabitation(String relationType) {
-        if (relationType == null || relationType.isBlank()) {
-            return false;
-        }
-        for (String kw : COHABIT_TYPES) {
-            if (relationType.contains(kw)) {
-                return true;
-            }
-        }
-        return false;
     }
 
     /** 重叠消解：往外推 + 半径收缩兜底（保证最终不重叠）。 */

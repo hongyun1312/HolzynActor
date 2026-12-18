@@ -22,8 +22,10 @@ import com.holzyn.actor.domain.mapgen.config.MapGenProperties;
 import com.holzyn.actor.domain.mapgen.model.MapAssetCatalog;
 import com.holzyn.actor.domain.mapgen.model.MapAssetType;
 import com.holzyn.actor.domain.mapgen.model.MapProfile;
-import com.holzyn.actor.shared.dto.PromptVars;
+import com.holzyn.actor.domain.mapgen.model.MapAssetBans;
+import com.holzyn.actor.shared.dto.platform.PromptVars;
 import com.holzyn.actor.shared.port.PromptCatalog;
+import com.holzyn.actor.shared.util.WorldProfile;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -74,24 +76,19 @@ public class MapAssetPolicyService {
             new String[]{"水工", "water_pier"});
 
     /**
-     * 第一层：全局硬禁（代码常量，<b>AI 不可修改</b>）。
+     * First layer: global hard bans (code constant, the model cannot edit them).
      *
-     * <p>为什么必须有这一层：第二层禁忌来自 AI 画像，实测它会把「海神庙」写成「海神小祠」、
-     * 把「神殿」从清单里漏掉——只靠 AI 的清单，图里就会长出 3 座祠庙。这一层是世界观无关的
-     * 通用底线：武装/监禁/赌博/宗教祭祀/现代工业/高层，多数生活向题材都不该出现。</p>
+     * Why the layer has to exist at all: the second layer comes from the AI-drawn profile and the
+     * model happily writes a sea shrine as a small shrine or leaves temples off the list, and then
+     * three shrines grow in a world that listed temples as forbidden. This layer is the genre-level
+     * floor.
      *
-     * <p>每组带中文同义词：AI 不会老老实实用「神殿」这个词，它会写庙、祠、寺、观、神社。
-     * 同义词只用通用汉语词，<b>不含任何具体地名</b>。</p>
+     * Only the era-agnostic half lives here. Electricity, telephones, cars, factories and high-rises
+     * are facts about an age, not genre taboos; {@link MapAssetBans} gates them on the world's
+     * declared level, because banning them unconditionally is what kept a modern seaside town
+     * looking like a fishing village.
      */
-    private static final java.util.Map<String, List<String>> HARD_BANNED = java.util.Map.of(
-            "武器铺", List.of("武器", "兵器", "军械", "刀剑", "弓弩", "火器", "弹药"),
-            "监牢", List.of("监牢", "牢房", "牢狱", "监狱", "拘留", "刑房", "囚室"),
-            "赌坊", List.of("赌坊", "赌场", "博彩", "骰", "牌局", "押注", "彩票"),
-            "神殿", List.of("神殿", "寺庙", "寺院", "庙", "祠", "宫殿", "道观", "教堂", "神社",
-                    "祭坛", "神龛", "塔庙", "香火"),
-            "现代设施", List.of("电力", "电灯", "自来", "消防栓", "路灯", "电话", "汽车",
-                    "火车站", "加油站", "工厂", "水泥", "玻璃幕墙"),
-            "摩天楼", List.of("摩天", "大厦", "写字楼", "高层公寓", "电梯楼"));
+    private static final java.util.Map<String, List<String>> HARD_BANNED = MapAssetBans.UNIVERSAL;
 
     /** 硬禁日志前缀（排查时一眼看出是哪一层挡的）。 */
     private static final String HARD_BAN_TAG = "[mapgen] S2 硬禁命中：";
@@ -129,7 +126,7 @@ public class MapAssetPolicyService {
                                  com.holzyn.actor.domain.mapgen.model.WorldMapBrief brief) {
         if (!props.isAiEnabled()) {
             // 兜底资产库也要补齐契约设施：否则「世界地点 → 具名要素」这条链在 AI 关闭时断掉，
-            // 角色的 move_to 到地点名没有落点（P6-B1 根因）。这里只补类型，不引入任何 AI 内容。
+            // 角色的 move_to 到地点名没有落点（P6- 根因）。这里只补类型，不引入任何 AI 内容。
             MapAssetCatalog fallback = withFacilities(fallbackClean(profile), brief);
             log.info("[mapgen] S2 跳过 AI（mapgen.ai-enabled=false），使用海岛兜底资产库：{} 个类型（含契约设施）",
                     fallback.types().size());
@@ -318,7 +315,7 @@ public class MapAssetPolicyService {
                     continue;
                 }
                 // 闸门⓪：全局硬禁（代码常量 + 同义词，AI 不可改）——必须先于白名单与 AI 层
-                String hardHit = hardBanHit(t);
+                String hardHit = hardBanHit(t, profile);
                 if (hardHit != null) {
                     log.info(HARD_BAN_TAG + "{}（{}）← 词「{}」", t.name(), t.code(), hardHit);
                     continue;
@@ -384,7 +381,11 @@ public class MapAssetPolicyService {
         if (code == null || name == null) {
             return null;
         }
-        String category = text(n, "category", "民居");
+        // The prompt names the categories in English while the stored value and the whitelist are
+        // Chinese; canonicalising here is what keeps an English answer from being discarded wholesale.
+        String rawCategory = text(n, "category", "民居");
+        String canonicalCategory = MapAssetBans.canonicalCategory(rawCategory);
+        String category = canonicalCategory.isEmpty() ? rawCategory : canonicalCategory;
         String kind = text(n, "kind", "building");
         if (!MapAssetType.KINDS.contains(kind)) {
             kind = "building";
@@ -413,9 +414,9 @@ public class MapAssetPolicyService {
                 }
             }
         }
-        return new MapAssetType(code, name, category, kind, w, d, f0, f1,
+        return new MapAssetType(clamp(code, 64), clamp(name, 100), clamp(category, 32), kind, w, d, f0, f1,
                 color(n, "wallColor", "#d9c9a8"), color(n, "roofColor", "#8a5a3c"), shape,
-                text(n, "material", "wood"), tags, weight, text(n, "description", ""));
+                material(n), limitTags(tags), weight, text(n, "description", ""));
     }
 
     /**
@@ -424,24 +425,34 @@ public class MapAssetPolicyService {
      * <p>匹配范围：名字 + 描述 + 大类（全部做通用同义词展开）。这一层挡的是「AI 觉得海神小祠很合理」——
      * 它连「祠」这个字都不该出现在图里。</p>
      *
-     * @param t 资产类型
+     * @param t        资产类型
+     * @param eraLevel 世界时代档（决定时代相关禁忌是否生效）
      * @return 命中的词；未命中返回 null
      */
-    private String hardBanHit(MapAssetType t) {
-        String text = ((t.name() == null ? "" : t.name()) + " "
+    /**
+     * Global hard-ban hit (first layer, the model cannot edit it).
+     *
+     * Matching covers name, description and category through the shared synonym groups, so a
+     * reworded entry still hits. Era-conditional groups apply only when the world does not declare
+     * the matching technology.
+     */
+    private String hardBanHit(MapAssetType t, MapProfile profile) {
+        String text = (t.name() == null ? "" : t.name()) + " "
                 + (t.description() == null ? "" : t.description()) + " "
-                + (t.category() == null ? "" : t.category())).toLowerCase(Locale.ROOT);
-        for (var e : HARD_BANNED.entrySet()) {
-            if (text.contains(e.getKey().toLowerCase(Locale.ROOT))) {
-                return e.getKey();
-            }
-            for (String syn : e.getValue()) {
-                if (text.contains(syn.toLowerCase(Locale.ROOT))) {
-                    return e.getKey() + "/" + syn;
-                }
-            }
+                + (t.category() == null ? "" : t.category());
+        String hit = MapAssetBans.hit(text, profile == null ? null : profile.eraLevel(),
+                profile == null || profile.coastal());
+        if (hit == null) {
+            return null;
         }
-        return null;
+        // A world that names its own shrines may have them drawn. The ban stops the model inventing
+        // cult sites in worlds that have none; it must not delete the temple the setting says stands
+        // on the square, which is what happened to two worlds whose own place list named a shrine.
+        if (hit.startsWith(MapAssetBans.WORSHIP) && profile != null && profile.worshipAllowed()) {
+            log.info("[mapgen] S2 放行宗教资产（世界自带场所 {}）：{}", profile.sacredSites(), t.name());
+            return null;
+        }
+        return hit;
     }
 
     /**
@@ -462,7 +473,7 @@ public class MapAssetPolicyService {
             if (name.contains(f) || t.category().equals(f) || desc.contains(f)) {
                 return f;
             }
-            for (String syn : HARD_BANNED.getOrDefault(f, List.of())) {
+            for (String syn : MapAssetBans.synonymsOf(f)) {
                 if (name.contains(syn) || desc.contains(syn)) {
                     return f + "/" + syn;
                 }
@@ -480,24 +491,56 @@ public class MapAssetPolicyService {
             have.add(t.category());
         }
         List<MapAssetType> out = new ArrayList<>(types);
-        // 补齐用「同题材」的内置库：高原集镇不该被补一间「海带棚屋」。
+        // Same era and genre as the world: topping up a modern town from the village kit is what put
+        // field ridges around a harbour town. The top-up therefore picks any entry of the missing
+        // category from the era's own library, and only falls back to the pinned code when the
+        // library has nothing for it.
         List<MapAssetType> library = MapAssetType.fallbackFor(
-                profile == null ? null : profile.genreProfile());
-        List<String> fallback = library.stream().map(MapAssetType::code).toList();
+                profile == null ? null : profile.genreProfile(),
+                profile == null ? null : profile.eraLevel());
         for (String[] need : NECESSARY) {
             if (have.contains(need[0])) {
                 continue;
             }
-            // 该大类整类缺失：从内置库挑一条补上（仍然要过禁忌/白名单，但内置库本身是干净的）
-            int idx = fallback.indexOf(need[1]);
-            if (idx >= 0) {
-                MapAssetType add = library.get(idx);
-                out.add(add);
-                have.add(need[0]);
-                log.info("[mapgen] S2 补齐必要大类「{}」：{}", need[0], add.name());
+            MapAssetType add = firstOfCategory(library, need[0]);
+            if (add == null) {
+                add = firstOfCode(library, need[1]);
             }
+            if (add == null) {
+                continue;
+            }
+            // The top-up reads the same library the fallback does, and that library can hold an
+            // entry this world bans (a wharf on a landlocked map). Checking here keeps the gate
+            // from being bypassed by the one path that writes after it.
+            if (hardBanHit(add, profile) != null) {
+                log.info("[mapgen] S2 必要大类「{}」的兜底条目被时代/地理禁忌排除：{}", need[0], add.name());
+                continue;
+            }
+            out.add(add);
+            have.add(need[0]);
+            log.info("[mapgen] S2 补齐必要大类「{}」：{}", need[0], add.name());
         }
         return out;
+    }
+
+    /** First library entry of a category, or null when the library has none. */
+    private static MapAssetType firstOfCategory(List<MapAssetType> library, String category) {
+        for (MapAssetType t : library) {
+            if (category.equals(t.category())) {
+                return t;
+            }
+        }
+        return null;
+    }
+
+    /** First library entry with a code, or null when the library has none. */
+    private static MapAssetType firstOfCode(List<MapAssetType> library, String code) {
+        for (MapAssetType t : library) {
+            if (code.equals(t.code())) {
+                return t;
+            }
+        }
+        return null;
     }
 
     // ==================== 小工具 ====================
@@ -514,13 +557,15 @@ public class MapAssetPolicyService {
     private MapAssetCatalog fallbackClean(MapProfile profile) {
         Set<String> forbidden = new HashSet<>(safe(profile == null ? null : profile.forbidden()));
         List<MapAssetType> types = new ArrayList<>();
-        // 按题材挑兜底库：这是「AI 关闭时也不会串味」的关键一步
+        // Fall back inside the world's own era as well as its genre, then run the same gate the AI
+        // output goes through, so the fallback cannot smuggle in a banned building.
         for (MapAssetType t : MapAssetType.fallbackFor(
-                profile == null ? null : profile.genreProfile())) {
+                profile == null ? null : profile.genreProfile(),
+                profile == null ? null : profile.eraLevel())) {
             if (!MapAssetType.CATEGORIES.contains(t.category())) {
                 continue;
             }
-            if (hardBanHit(t) != null) {
+            if (hardBanHit(t, profile) != null) {
                 continue;
             }
             if (forbiddenHit(t, forbidden) != null) {
@@ -529,6 +574,54 @@ public class MapAssetPolicyService {
             types.add(t);
         }
         return new MapAssetCatalog(types, List.of(), null, false);
+    }
+
+    /**
+     * Clamps a free-text field to the column that stores it. The model happily writes a 25-character
+     * material name into a varchar(24), and one overflow aborts the whole map at S2, so every
+     * unconstrained string is bounded here instead of at the database.
+     */
+    private static String clamp(String s, int max) {
+        if (s == null) {
+            return "";
+        }
+        String t = s.trim();
+        return t.length() <= max ? t : t.substring(0, max);
+    }
+
+    /** Ordered so that "concrete_steel_insulation" resolves to concrete rather than steel. */
+    private static final List<String> MATERIALS = List.of("concrete", "steel", "glass", "brick", "stone",
+            "wood", "metal", "iron", "thatch", "mud", "render", "panel", "composite", "tile", "clay",
+            "asphalt", "sand", "grass");
+
+    /**
+     * Material is a short token the renderer switches on, not prose. Known families collapse to one
+     * token; anything else is sanitised and bounded so it still fits the column.
+     */
+    private static String material(JsonNode n) {
+        String raw = text(n, "material", "wood").toLowerCase(java.util.Locale.ROOT);
+        for (String m : MATERIALS) {
+            if (raw.contains(m)) {
+                return m;
+            }
+        }
+        String cleaned = raw.replaceAll("[^a-z0-9_]", "_");
+        return cleaned.isEmpty() ? "wood" : clamp(cleaned, 24);
+    }
+
+    /** style_tags holds the joined list in 200 characters; extra tags are dropped, not truncated. */
+    private static List<String> limitTags(List<String> tags) {
+        List<String> out = new ArrayList<>();
+        int len = 0;
+        for (String t : tags) {
+            int add = t.length() + (out.isEmpty() ? 0 : 1);
+            if (len + add > 200) {
+                break;
+            }
+            out.add(t);
+            len += add;
+        }
+        return out;
     }
 
     /** 取字符串（缺失/空白 → 默认值）。 */

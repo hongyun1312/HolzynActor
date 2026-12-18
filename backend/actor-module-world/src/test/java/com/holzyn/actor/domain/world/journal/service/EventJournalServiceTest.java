@@ -52,7 +52,7 @@ import static org.mockito.Mockito.when;
 import com.holzyn.actor.domain.world.journal.service.EventJournalService;
 
 /**
- * 账本实现（R4a-A3）的单元测试：落库映射、去重、fail-open、载荷截断、回放、水位、保留。
+ * 账本实现的单元测试：落库映射、去重、fail-open、载荷截断、回放、水位、保留。
  *
  * <p><b>为什么这几条必须有用例</b>：账本的四条承诺全是<b>负向</b>的——「重复不会多一行」
  * 「写失败不会把业务带走」「回放只读不写」「保留不会删到今天的数据」。它们在正常路径上

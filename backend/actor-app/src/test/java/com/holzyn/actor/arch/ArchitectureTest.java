@@ -16,12 +16,12 @@ import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noFields;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noMethods;
 
 /**
- * 架构守卫：R0 阶段（单体未拆分）的「预置护栏」。
+ * 架构守卫： 阶段（单体未拆分）的「预置护栏」。
  *
- * <p>本轮不改包结构（2026-11-10 决策：护栏先行、结构不动），因此规则分两类：
+ * <p>本轮不改包结构（决策：护栏先行、结构不动），因此规则分两类：
  * <ul>
  *   <li><b>冻结规则</b>（{@link FreezingArchRule}）：存量已违规，先记账到 {@code backend/archunit_store}，
- *       之后<b>只减不增</b>。R1 拆构件、R3 逐模块迁移时，靠这些数字证明耦合真的在下降。</li>
+ * 之后<b>只减不增</b>。 拆构件、 逐模块迁移时，靠这些数字证明耦合真的在下降。</li>
  *   <li><b>硬规则</b>：当前 0 违规，直接失败。它们是「今天就有效」的护栏。</li>
  * </ul>
  *
@@ -32,10 +32,10 @@ import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noMethods;
  * <p>规则以 {@code 方法} 定义、以 {@code 字段} 冻结：{@link ArchGuardMetaTest} 需要拿<b>未冻结</b>的原规则
  * 去验证 fixture——直接对冻结规则跑 fixture 会把冻结库写成 fixture 的违规集，反过来让真规则失效。
  *
- * <p>对应设计文档 §8.2 / §8.3。R1 之后「构件之间不许互相 import」由两条互补的守卫承担：
+ * <p>对应设计文档 §8.2 / §8.3。 之后「构件之间不许互相 import」由两条互补的守卫承担：
  * Maven Enforcer 在 validate 阶段拦 POM 依赖（物理约束），{@link ModuleCouplingBudgetTest}
  * 按 {@code module-dependencies.yaml} 的包归属统计编译期有向边（逻辑约束，基线只减不增）。
- * 不另写 {@code com.holzyn.actor.module.(*)} 切片规则：R3 的实际做法是「文件进构件、包名保持原样」，
+ * 不另写 {@code com.holzyn.actor.module.(*)} 切片规则： 的实际做法是「文件进构件、包名保持原样」，
  * 包名里没有 {@code module} 段，切片规则匹配不到任何类，只会变成一条永远绿的假护栏。
  */
 @AnalyzeClasses(packages = "com.holzyn.actor", importOptions = ImportOption.DoNotIncludeTests.class)
@@ -102,8 +102,8 @@ public class ArchitectureTest {
     /**
      * T2：port 实现禁止自己开事务（设计文档 §5.4）。
      *
-     * <p>R2 定了这条铁律，但直到 R3 收口都没有可执行规则——只有 {@code gate.mjs} 的增量体检
-     * 能拦「本次新写的」文件，历史遗留与后续改动都能绕过去。R3 最终验证实测到 1 处：
+ * <p> 定了这条铁律，但直到 收口都没有可执行规则——只有 {@code gate.mjs} 的增量体检
+ * 能拦「本次新写的」文件，历史遗留与后续改动都能绕过去。 最终验证实测到 1 处：
      * {@code domain.world.plugin.WorldChroniclePortAdapter#append} 用 {@code REQUIRES_NEW}
      * 隔离「编年史旁路记录」，让写失败不把调用方事务标记成 rollback-only。那是有意的语义
      * （见该类 Javadoc），所以用**显式白名单**保留，而不是删注解改行为；白名单之外，
@@ -126,52 +126,14 @@ public class ArchitectureTest {
                 .as("T2 port 实现类禁止标注 @Transactional（设计文档 §5.4）");
     }
 
-    /**
-     * C01：陪伴域不得读世界时钟。
-     *
-     * <p><b>为什么不是口头纪律</b>：陪伴角色的作息、心情回归、主动间隔、日记跨日全部建立在
-     * <b>真实流逝</b>上，而 {@code SimClock} 读的是世界秒——会被倍率放大、被暂停冻住、被重定基
-     * 跳变。混用两种时间的后果不是抛异常，而是两个荒谬但不会报错的结论：世界冻结 8 小时，
-     * 她的心情一点没变；世界快进 3 天，她写了 3 篇日记。</p>
-     *
-     * <p>这条规则与「陪伴域必须有 {@code PresenceClockPort} 的绑定」是一正一反：正面的绑定由
-     * {@code RuntimeModulesWiringTest} 守，反面的禁令由本规则守。只做前者时，代码仍然可以
-     * 两处都读；只做后者时，代码可以两个都不读、自己 {@code System.currentTimeMillis()}。</p>
-     */
-    static ArchRule 规则_陪伴域不得读世界时钟() {
-        return noClasses()
-                .that().resideInAPackage("..companion..")
-                .should().dependOnClassesThat()
-                .haveFullyQualifiedName("com.holzyn.actor.shared.kernel.SimClock")
-                .as("C01 陪伴域不得读 SimClock（世界秒会被暂停/倍率/重定基影响，陪伴域只认真实时间口径）");
-    }
-
-    /**
-     * C02：陪伴域不得直连 AI 接入层实现。
-     *
-     * <p><b>为什么陪伴域要单独一条</b>：陪伴对话是「一句话一条消息」的高频场景，最容易出现
-     * 「顺手 import 一下网关实现，取个内部状态/并发闸」的动机。一旦发生，AI 接入层就再也没法
-     * 整体替换——而那正是插件化的第一条验收判据（换实现，其他模块零改动）。</p>
-     *
-     * <p>规则写法与 的收口口径一致：网关实现是 {@code actor-infra-ai} 的
-     * {@code ai.spring} 包，业务侧只能注入 {@code shared.port.AiGateway}。请求/结果/用量/异常
-     * 四类类型本来就在 {@code shared.dto} / {@code shared.error}，不构成例外。</p>
-     */
-    static ArchRule 规则_陪伴域不得直连AI实现() {
-        return noClasses()
-                .that().resideInAPackage("..companion..")
-                .should().dependOnClassesThat().resideInAPackage("com.holzyn.actor.ai.spring..")
-                .as("C02 陪伴域不得 import ai.spring.*（AI 调用一律走 shared.port.AiGateway）");
-    }
-
     // ===== 冻结规则：存量记账，只减不增（基线见 backend/archunit_store） =====
 
     /**
      * R01：契约层必须保持纯净。
      *
-     * <p>R7 起 {@code common} 包已随 legacy 删除：原住在 {@code common} 的
+ * <p> 起 {@code common} 包已随 legacy 删除：原住在 {@code common} 的
      * {@code SpringAiStartupReporter} / {@code DatabaseStructureValidator} 等是<b>组装层</b>组件
-     * （依赖 AI 实现与领域表清单是它们的职责），已随 R7 归位到 {@code com.holzyn.actor.app}；
+ * （依赖 AI 实现与领域表清单是它们的职责），已随 归位到 {@code com.holzyn.actor.app}；
      * 契约层本体只剩 {@code actor-shared}。因此规则目标改为 {@code shared..} 并转为硬规则
      * （当前 0 违规），与 {@code ContractGuardTest} 的依赖纯净性断言同向。
      */
@@ -200,8 +162,8 @@ public class ArchitectureTest {
      * R04：JPA 实体的包归位。
      *
      * <p>「实体不出模块」是 §5.3 的第一步前提：实体必须集中住在 {@code ..entity..}，否则 ArchUnit 无法
-     * 用一条规则圈住它们。R0 实测 11 个实体散在成长域的 {@code stage/genetic/lineage/mask/milestone/
-     * persona/space/evolution} 与 agent 运行时包内——已登记为 R3 债（B8 批次清偿）。
+ * 用一条规则圈住它们。 实测 11 个实体散在成长域的 {@code stage/genetic/lineage/mask/milestone/
+ * persona/space/evolution} 与 agent 运行时包内——已登记为 债（批次清偿）。
      */
     @ArchTest
     static final ArchRule R04_实体必须住在entity包 = FreezingArchRule.freeze(规则_实体必须住在entity包());
@@ -220,18 +182,11 @@ public class ArchitectureTest {
     @ArchTest
     static final ArchRule H05_控制器不得标注事务 = 规则_控制器不得标注事务();
 
-    /** T2（R3 最终验证补齐，2026-11-17）：port 实现禁止自己开事务。 */
+    /** T2（最终验证补齐）：port 实现禁止自己开事务。 */
     @ArchTest
     static final ArchRule T2_port实现不得开事务 = 规则_port实现不得开事务();
 
     @ArchTest
     static final ArchRule T2_port实现类不得标注事务 = 规则_port实现类不得标注事务();
 
-    /** C01：陪伴域只认真实时间口径，不读世界秒。 */
-    @ArchTest
-    static final ArchRule C01_陪伴域不得读世界时钟 = 规则_陪伴域不得读世界时钟();
-
-    /** C02：陪伴域的 AI 调用只走契约。 */
-    @ArchTest
-    static final ArchRule C02_陪伴域不得直连AI实现 = 规则_陪伴域不得直连AI实现();
 }

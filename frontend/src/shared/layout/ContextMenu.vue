@@ -12,7 +12,7 @@
   SPDX-License-Identifier: Apache-2.0
 -->
 <template>
-  <!-- 全局唯一右键菜单（挂在 AppShell 根部，全站可用；teleport 到 body 避免被祖先 overflow 裁切） -->
+  <!-- The single right-click menu, mounted at the AppShell root; teleported to body so no ancestor can clip it -->
   <Teleport to="body">
     <div
       v-if="menu.open"
@@ -47,12 +47,11 @@
 
 <script setup>
 /**
- * 全局右键上下文菜单（表现层）。
+ * Global right-click context menu, presentation only.
  *
- * <p>与 {@link useContextMenu} 的分工：状态与坐标夹取在 store，本组件只管渲染与关闭时机。</p>
- *
- * <p>关闭时机（对齐桌面端操作习惯）：选中某项、Esc、点击菜单外、页面滚动、窗口尺寸变化。
- * 键盘可达：打开后自动聚焦第一个可用项，↑/↓ 移动，Enter 触发。</p>
+ * State and coordinate clamping live in useContextMenu; this component renders and decides when to
+ * close. It closes on selection, Escape, outside click, scroll and resize, matching desktop habits.
+ * Keyboard reachable: the first enabled item is focused on open, arrows move and Enter triggers.
  */
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { closeContextMenu, useContextMenu } from './useContextMenu'
@@ -60,7 +59,7 @@ import { closeContextMenu, useContextMenu } from './useContextMenu'
 const menu = useContextMenu()
 const boxRef = ref(null)
 
-/** 触发某个动作（先关菜单再执行：动作可能弹对话框/跳路由，菜单必须先消失） */
+/** Run an action, closing the menu first because the action may open a dialog or navigate */
 function run(item) {
   if (!item || item.disabled) return
   const fn = item.run
@@ -68,7 +67,7 @@ function run(item) {
   if (typeof fn === 'function') fn()
 }
 
-/** 全局事件：Esc / 点击外部 / 滚动 / 尺寸变化 */
+/** Window-level events: Escape, outside pointer, scroll and resize */
 function onKeydown(e) {
   if (!menu.open) return
   if (e.key === 'Escape') {
@@ -81,7 +80,8 @@ function onKeydown(e) {
   const idx = items.findIndex((i) => cur && cur.dataset && cur.dataset.ctxKey === i.key)
   if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && items.length) {
     e.preventDefault()
-    const next = e.key === 'ArrowDown' ? (idx + 1 + items.length) % items.length : (idx - 1 + items.length) % items.length
+    const next =
+      e.key === 'ArrowDown' ? (idx + 1 + items.length) % items.length : (idx - 1 + items.length) % items.length
     const el = boxRef.value?.querySelector(`[data-ctx-key="${items[next].key}"]`)
     if (el) el.focus()
   }
@@ -112,12 +112,15 @@ onBeforeUnmount(() => {
   window.removeEventListener('wheel', onScrollOrResize)
 })
 
-// 打开后把焦点放到第一项（键盘可达；↑/↓ 依 data-ctx-key 定位）
-watch(() => menu.open, async (v) => {
-  if (!v) return
-  await nextTick()
-  boxRef.value?.querySelector('.ctx-item:not([disabled])')?.focus()
-})
+// Focus the first item on open so the menu is keyboard reachable; arrows locate items by data-ctx-key
+watch(
+  () => menu.open,
+  async (v) => {
+    if (!v) return
+    await nextTick()
+    boxRef.value?.querySelector('.ctx-item:not([disabled])')?.focus()
+  }
+)
 </script>
 
 <style scoped>
@@ -129,18 +132,24 @@ watch(() => menu.open, async (v) => {
   padding: 6px;
   background: var(--bg-layer-2, var(--bg-layer-1));
   border: 1px solid var(--border-l1);
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   box-shadow: var(--shadow-lv3);
   backdrop-filter: blur(12px);
-  animation: ctx-in 0.12s var(--dsw-ease, ease-out);
+  animation: ctx-in var(--duration-hover) var(--ease-standard);
 }
 @keyframes ctx-in {
-  from { opacity: 0; transform: translateY(-4px) scale(0.98); }
-  to { opacity: 1; transform: none; }
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
 .ctx-title {
   padding: 4px 10px 6px;
-  font-size: 12px;
+  font-size: var(--fs-meta);
   color: var(--text-secondary);
   border-bottom: 1px solid var(--border-l1);
   margin-bottom: 4px;
@@ -157,8 +166,8 @@ watch(() => menu.open, async (v) => {
   padding: 0 10px;
   border: none;
   background: transparent;
-  border-radius: 6px;
-  font-size: 13px;
+  border-radius: var(--radius-xs);
+  font-size: var(--fs-body-sm);
   color: var(--text-primary);
   cursor: pointer;
   text-align: left;
@@ -167,8 +176,9 @@ watch(() => menu.open, async (v) => {
 .ctx-item:hover:not(:disabled) {
   background: var(--bg-hover);
 }
-/* V2.0 a11y：原实现把键盘焦点与 hover 合并后 outline:none，等于键盘用户没有任何焦点指示。
-   右键菜单是纯键盘可操作场景（方向键 + Enter），焦点必须可见 → 实心主色内缩环。 */
+/* Accessibility: the old rules merged keyboard focus with hover and then set outline:none, leaving
+   keyboard users with no focus indicator at all. The context menu is fully keyboard operable with
+   arrows and Enter, so focus must stay visible as an inset ring in the accent color. */
 .ctx-item:focus-visible {
   background: var(--bg-hover);
   outline: 2px solid var(--accent);
@@ -187,7 +197,7 @@ watch(() => menu.open, async (v) => {
   flex: none;
   display: inline-flex;
   justify-content: center;
-  font-size: 14px;
+  font-size: var(--fs-body);
   color: var(--text-secondary);
 }
 .ctx-item.is-danger .ctx-icon {
@@ -201,7 +211,7 @@ watch(() => menu.open, async (v) => {
   white-space: nowrap;
 }
 .ctx-hint {
-  font-size: 12.5px;
+  font-size: var(--fs-body-sm);
   color: var(--text-secondary);
   flex: none;
 }

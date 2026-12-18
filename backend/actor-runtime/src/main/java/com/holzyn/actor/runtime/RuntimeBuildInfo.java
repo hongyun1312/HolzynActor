@@ -23,7 +23,7 @@ import java.io.InputStream;
 import java.util.Properties;
 
 /**
- * harness 版本读取（R4a；用于 {@code /actuator/modules} 的 {@code container.version}）。
+ * harness 版本读取（用于 {@code /actuator/modules} 的 {@code container.version}）。
  *
  * <p><b>为什么不写一个常量</b>：版本号的唯一事实在 {@code backend/pom.xml}。代码里再写一份常量，
  * 升级时必然漏改一处——仓库里 {@code VersionConsistencyTest} 就是在治这种病（重构前

@@ -9,7 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * BudgetGuard（B3 F3 预算守卫）单元测试（与实现同包，domain/agent/runtime）。
+ * BudgetGuard（F3 预算守卫）单元测试（与实现同包，domain/agent/runtime）。
  * <p>职责：验证纯逻辑（预算可消耗/消耗不落负）与 tick 生命周期（beginTick 重置 →
  * tryConsume 原子扣减 → 用尽返回 false → endTick 清理）。</p>
  */
@@ -115,7 +115,7 @@ class BudgetGuardTest {
         assertFalse(guard.hasTickWindow(2L));
     }
 
-    // ==================== R1 异步决策批次预算命名空间（2026-09-28） ====================
+    // ==================== 异步决策批次预算命名空间 ====================
 
     /**
      * 批次窗口与 tick 窗口完全隔离：beginBatch 消费走 tryConsumeBatch，不触碰 tick 窗口；
@@ -186,7 +186,7 @@ class BudgetGuardTest {
         assertFalse(guard.hasBatchWindow(1L));
     }
 
-    // ==================== 反思预算独立命名空间（2026-09-29，P0-2 遗留根治②） ====================
+    // ==================== 反思预算独立命名空间（P0-2 遗留根治②） ====================
 
     /**
      * 反思窗口与 tick 窗口完全隔离：beginReflection 消费走 tryConsumeReflection，不触碰 tick 窗口；

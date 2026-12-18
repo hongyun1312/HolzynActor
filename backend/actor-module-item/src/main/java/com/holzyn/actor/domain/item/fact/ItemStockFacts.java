@@ -20,22 +20,22 @@ package com.holzyn.actor.domain.item.fact;
 
 import com.holzyn.actor.domain.item.config.ItemProperties;
 import com.holzyn.actor.shared.util.ItemRefs;
-import com.holzyn.actor.shared.dto.ItemView;
+import com.holzyn.actor.shared.dto.item.ItemView;
 import com.holzyn.actor.domain.item.service.InventoryService;
-import com.holzyn.actor.shared.dto.WorldFactCommand;
-import com.holzyn.actor.shared.port.WorldFactPort;
-import com.holzyn.actor.shared.port.LocationQueryPort;
-import com.holzyn.actor.shared.dto.WorldLocationView;
+import com.holzyn.actor.shared.dto.world.WorldFactCommand;
+import com.holzyn.actor.shared.port.world.WorldFactPort;
+import com.holzyn.actor.shared.port.world.LocationQueryPort;
+import com.holzyn.actor.shared.dto.world.WorldLocationView;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 /**
- * 物品变化的「被看见」层：把某处还剩多少写成 {@code stock:*} 事实（M4 感知回流）。
+ * 物品变化的「被看见」层：把某处还剩多少写成 {@code stock:*} 事实（感知回流）。
  *
  * <p><b>为什么必须有</b>：事实层是「旁人知道什么」的唯一载体。市场成交已经会写
  * {@code stock:*}，但「从货架上拿走」「做出来放进仓库」「开局铺货」都不写——结果就是
- * 玩家明明把面包拿光了，路过的人仍然读到「面包还剩 10 件」。I 线与 M4 之间最硬的一处断点
+ * 玩家明明把面包拿光了，路过的人仍然读到「面包还剩 10 件」。I 线与 之间最硬的一处断点
  * 就在这里。</p>
  *
  * <p><b>为什么只给地点写</b>：{@code stock:} 的语义是「柜台/货架上还剩多少」，默认
@@ -49,8 +49,10 @@ import org.springframework.stereotype.Component;
 @Component
 public class ItemStockFacts {
 
-    /** 事实层（未装配 → 整体 no-op） */
-    @Autowired(required = false)
+    /**
+     * 事实层（）。
+     */
+    @Autowired
     private WorldFactPort worldFactService;
 
     /** 物品读服务（{@code item.enabled=false} 时整体 no-op） */
@@ -62,7 +64,7 @@ public class ItemStockFacts {
     private ItemProperties itemProperties;
 
     /** 地点仓储（只用来把 {@code loc:65} 翻成人话地名） */
-    @Autowired(required = false)
+    @Autowired
     private LocationQueryPort locationRepository;
 
     /**
@@ -134,7 +136,7 @@ public class ItemStockFacts {
 
     /** 依赖是否齐、开关是否开。 */
     private boolean available() {
-        return worldFactService != null && inventoryService != null
+        return inventoryService != null
                 && (itemProperties == null || itemProperties.isEnabled());
     }
 
@@ -170,9 +172,6 @@ public class ItemStockFacts {
 
     /** {@code loc:{id}} → 地名（查不到返回 null，不编地名）。 */
     private String locationNameOf(String holderRef) {
-        if (locationRepository == null) {
-            return null;
-        }
         Long id = ItemRefs.idOf(holderRef);
         if (id == null) {
             return null;

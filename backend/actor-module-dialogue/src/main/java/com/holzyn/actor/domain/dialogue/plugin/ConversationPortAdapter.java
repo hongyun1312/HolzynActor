@@ -24,14 +24,14 @@ import com.holzyn.actor.domain.dialogue.entity.ActorMessage;
 import com.holzyn.actor.domain.dialogue.repository.ActorConversationMemberRepository;
 import com.holzyn.actor.domain.dialogue.repository.ActorConversationRepository;
 import com.holzyn.actor.domain.dialogue.repository.ActorMessageRepository;
-import com.holzyn.actor.shared.dto.ConversationDraft;
-import com.holzyn.actor.shared.dto.ConversationMemberDraft;
-import com.holzyn.actor.shared.dto.ConversationMemberView;
-import com.holzyn.actor.shared.dto.ConversationTurnDraft;
-import com.holzyn.actor.shared.dto.ConversationTurnEnd;
-import com.holzyn.actor.shared.dto.ConversationTurnView;
-import com.holzyn.actor.shared.dto.ConversationView;
-import com.holzyn.actor.shared.port.ConversationPort;
+import com.holzyn.actor.shared.dto.dialogue.ConversationDraft;
+import com.holzyn.actor.shared.dto.dialogue.ConversationMemberDraft;
+import com.holzyn.actor.shared.dto.dialogue.ConversationMemberView;
+import com.holzyn.actor.shared.dto.dialogue.ConversationTurnDraft;
+import com.holzyn.actor.shared.dto.dialogue.ConversationTurnEnd;
+import com.holzyn.actor.shared.dto.dialogue.ConversationTurnView;
+import com.holzyn.actor.shared.dto.dialogue.ConversationView;
+import com.holzyn.actor.shared.port.dialogue.ConversationPort;
 import com.holzyn.actor.shared.util.NpcRefs;
 import org.springframework.beans.factory.ObjectProvider;
 
@@ -43,11 +43,11 @@ import java.util.List;
 import java.util.Optional;
 
 /**
- * {@link ConversationPort} 的过渡实现（P125，；R7 随 dialogue 构件收口）。
+ * {@link ConversationPort} 的过渡实现（P125， 随 dialogue 构件收口）。
  *
  * <p><b>为什么它住在 legacy 的 {@code transition.dialogue}</b>：与 P54 的适配器同处一个包——
  * 它们都是「对话域的表 ↔ 跨域契约」的接缝。段内三个适配器（DialoguePort / ConversationLive /
- * 本类）一起在 R7 随 transition 包清零；把它们搬进构件会重建刚清掉的入边。</p>
+ * 本类）一起在 随 transition 包清零；把它们搬进构件会重建刚清掉的入边。</p>
  *
  * <p><b>为什么全部走 {@link ObjectProvider}</b>：裁剪装配（单测、评估台只跑一部分 Bean）里三张表的
  * 仓储可能不同时存在。端口语义已经规定「查不到返回 null/空列表」，缺席时退化为同样的空值，
@@ -346,6 +346,20 @@ public class ConversationPortAdapter implements ConversationPort {
     }
 
     @Override
+    public void stopTurn(long turnId, String content) {
+        if (messageRepository == null) {
+            return;
+        }
+        messageRepository.findById(turnId).ifPresent(m -> {
+            m.setStatus("stopped");
+            if (content != null) {
+                m.setContent(content);
+            }
+            messageRepository.save(m);
+        });
+    }
+
+    @Override
     public void deleteTurn(long turnId) {
         if (messageRepository == null) {
             return;
@@ -430,6 +444,45 @@ public class ConversationPortAdapter implements ConversationPort {
         }
         Integer saved = groupChatConfigService.saveMaxReplies(userId, maxReplies);
         return saved == null ? maxReplies : saved;
+    }
+
+    @Override
+    public boolean suggestionsEnabledOf(long userId) {
+        if (groupChatConfigService == null) {
+            // Without the config service the feature stays on: a missing bean must not silently
+            // switch off a user-visible capability that was never turned off by the user.
+            return true;
+        }
+        return groupChatConfigService.isSuggestionsEnabled(userId);
+    }
+
+    @Override
+    public boolean saveSuggestionsEnabled(long userId, boolean enabled) {
+        if (groupChatConfigService == null) {
+            return enabled;
+        }
+        return groupChatConfigService.saveSuggestionsEnabled(userId, enabled);
+    }
+
+    @Override
+    public String suggestionsOf(long turnId) {
+        if (messageRepository == null) {
+            return "";
+        }
+        return messageRepository.findById(turnId)
+                .map(ActorMessage::getSuggestionsJson)
+                .orElse("");
+    }
+
+    @Override
+    public void saveSuggestions(long turnId, String suggestionsJson) {
+        if (messageRepository == null) {
+            return;
+        }
+        messageRepository.findById(turnId).ifPresent(m -> {
+            m.setSuggestionsJson(suggestionsJson == null || suggestionsJson.isBlank() ? null : suggestionsJson);
+            messageRepository.save(m);
+        });
     }
 
     // ==================== 投影 ====================

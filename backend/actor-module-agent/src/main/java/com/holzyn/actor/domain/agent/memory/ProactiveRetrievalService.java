@@ -18,25 +18,26 @@
 
 package com.holzyn.actor.domain.agent.memory;
 
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiChatResult;
-import com.holzyn.actor.shared.dto.KnowledgeHit;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
+import com.holzyn.actor.shared.dto.memory.KnowledgeHit;
 import com.holzyn.actor.shared.util.TokenEstimator;
 import com.holzyn.actor.shared.port.AiGateway;
 import com.holzyn.actor.shared.util.JsonUtil;
 import com.holzyn.actor.shared.util.NpcRefs;
+import com.holzyn.actor.shared.util.PromptPhrases;
 import com.holzyn.actor.domain.agent.prompt.PromptSpecRegistry;
-import com.holzyn.actor.shared.dto.AiCallStepView;
+import com.holzyn.actor.shared.dto.ai.AiCallStepView;
 import com.holzyn.actor.domain.agent.context.AgentCallContext;
 import com.holzyn.actor.domain.knowledge.service.KnowledgeRetrievalService;
 import com.holzyn.actor.shared.util.MemoryDedup;
-import com.holzyn.actor.shared.dto.MemoryEntryView;
-import com.holzyn.actor.shared.dto.AiUsageRecord;
-import com.holzyn.actor.shared.dto.PromptVars;
+import com.holzyn.actor.shared.dto.memory.MemoryEntryView;
+import com.holzyn.actor.shared.dto.ai.AiUsageRecord;
+import com.holzyn.actor.shared.dto.platform.PromptVars;
 import com.holzyn.actor.shared.port.IdentityPort;
 import com.holzyn.actor.shared.port.PromptCatalog;
 import com.holzyn.actor.shared.port.UsageMeter;
-import com.holzyn.actor.shared.port.WorldClockReadPort;
+import com.holzyn.actor.shared.port.world.WorldClockReadPort;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -111,39 +112,39 @@ public class ProactiveRetrievalService {
     private int maxQueryLength = 100;
 
     /** Prompt 渲染（AI 判定）。 */
-    @Autowired(required = false)
+    @Autowired
     @Lazy
     private PromptCatalog promptTemplateService;
 
     /** AI 网关（AI 判定；真实网关/测试 mock）。 */
-    @Autowired(required = false)
+    @Autowired
     @Lazy
     private AiGateway aiChatGateway;
 
     /** 用量记账（AI 判定）。 */
-    @Autowired(required = false)
+    @Autowired
     @Lazy
     private UsageMeter usageLogService;
 
     /** 当前用户（AI 判定记账归属）。 */
-    @Autowired(required = false)
+    @Autowired
     @Lazy
     private IdentityPort currentUserProvider;
 
     /** 世界时钟（冷却换算：need=true 时刻 → 游戏小时）。 */
-    @Autowired(required = false)
+    @Autowired
     @Lazy
     private WorldClockReadPort worldClockService;
 
     /** 记忆仓库（项目级世界大事记直查）。 */
-    @Autowired(required = false)
+    @Autowired
     @Lazy
-    private com.holzyn.actor.shared.port.MemoryQueryPort memoryRepository;
+    private com.holzyn.actor.shared.port.memory.MemoryQueryPort memoryRepository;
 
     /** 记忆组件（角色 L2 记忆 Smallville 评分检索，复用既有门面）。 */
-    @Autowired(required = false)
+    @Autowired
     @Lazy
-    private com.holzyn.actor.shared.port.MemoryQueryPort agentMemoryService;
+    private com.holzyn.actor.shared.port.memory.MemoryQueryPort agentMemoryService;
 
     /** 知识检索（人物知识卡/知识文档多路召回，复用既有门面）。 */
     @Autowired(required = false)
@@ -151,9 +152,9 @@ public class ProactiveRetrievalService {
     private KnowledgeRetrievalService knowledgeRetrievalService;
 
     /** AI 调用 trace 仓库（冷却持久兜底：重启后查最近 need=true 记录）。 */
-    @Autowired(required = false)
+    @Autowired
     @Lazy
-    private com.holzyn.actor.shared.port.AiCallObservationPort aiCallLogRepository;
+    private com.holzyn.actor.shared.port.ai.AiCallObservationPort aiCallLogRepository;
 
     /**
      * 统一 AI 上下文注入器（主动检索属「角色视角」记忆操作——AI 以该角色视角判断
@@ -327,16 +328,14 @@ public class ProactiveRetrievalService {
             return false;
         }
         LocalDateTime now = LocalDateTime.now();
-        if (worldClockService != null) {
-            try {
-                Long lastGameHour = worldClockService.gameHourAt(projectId, last);
-                Long nowGameHour = worldClockService.gameHourAt(projectId, now);
-                if (lastGameHour != null && nowGameHour != null) {
-                    return nowGameHour - lastGameHour < cooldownHours;
-                }
-            } catch (Exception e) {
-                log.debug("[主动检索] 游戏小时换算失败（回退真实时间）: {}", e.getMessage());
+        try {
+            Long lastGameHour = worldClockService.gameHourAt(projectId, last);
+            Long nowGameHour = worldClockService.gameHourAt(projectId, now);
+            if (lastGameHour != null && nowGameHour != null) {
+                return nowGameHour - lastGameHour < cooldownHours;
             }
+        } catch (Exception e) {
+            log.debug("[主动检索] 游戏小时换算失败（回退真实时间）: {}", e.getMessage());
         }
         // 回退：真实小时
         return Duration.between(last, now).toHours() < cooldownHours;
@@ -344,9 +343,6 @@ public class ProactiveRetrievalService {
 
     /** 冷却持久兜底：查最近一条 need=true 的 proactive_retrieval trace（content 前缀 ref=… + need=true）。 */
     private LocalDateTime lastNeedTrueFromTrace(Long projectId, String characterRef) {
-        if (aiCallLogRepository == null) {
-            return null;
-        }
         try {
             List<AiCallStepView> logs = aiCallLogRepository
                     .recentSteps(projectId, STEP_TYPE_PROACTIVE_RETRIEVAL, 10);
@@ -377,30 +373,28 @@ public class ProactiveRetrievalService {
      * {"need":bool,"query":str,"reason":str}。失败/超时/解析失败 → null（fail-open）。
      */
     private ProactiveVerdict judge(Long projectId, String characterRef, Long userId, String situation) {
-        if (promptTemplateService == null || aiChatGateway == null || usageLogService == null) {
-            return null;
-        }
         try {
             Long uid = userId != null ? userId
-                    : (currentUserProvider != null ? currentUserProvider.currentUserId() : 1L);
+                    : (currentUserProvider.currentUserId());
             Map<String, Object> placeholders = new LinkedHashMap<>();
-            // 2026-10-10 决策：不设字数硬边界，情境文本全量注入（此前按 maxSituationLength 截断
+            // 决策：不设字数硬边界，情境文本全量注入（此前按 maxSituationLength 截断
             // 常切在句中断，导致 AI 判定信息残缺）
             placeholders.put("situation", situation == null ? "" : situation.trim());
             String prompt = promptTemplateService.render(uid, projectId, SCENE_PROACTIVE_RETRIEVAL,
                 PromptVars.fromMap(placeholders));
-            // 上下文注入（批 4 记忆与反思链·段 2F 对齐）：主动检索属「角色视角」记忆操作——
-            // AI 以该角色视角判断此刻是否需要想起什么，前置段 1A 世界观 + 段 1C 角色核心卡 +
-            // 段 2D 当前世界动态 + 段 2E 当前状态（未装配/失败零阻断）
+            // Injection (batch 4, memory chain 2F): proactive retrieval is a character-perspective
+            // memory operation, so prepend 1A world, 1C character card, 2D world dynamics and 2E
+            // current state. Missing or failing dependencies block nothing.
             String injected = aiContextInjector == null ? ""
                     : aiContextInjector.memoryChainContext(projectId, characterRef, null);
             String finalPrompt = injected.isBlank() ? prompt : injected + "\n\n" + prompt;
-            // P1-6 同族缺陷（实跑取证）：注入段与模板段各带一份【核心记忆】，34/47 条 prompt 重复。
-            // 段装配去重（内容感知：同段头 + 同内容才合并，同名不同义的两段都留）。
+            // Same-family defect found in a real run: the injected block and the template each carried
+            // a core-memory header, duplicating it in 34 of 47 prompts. Dedupe by header plus content
+            // so two different sections that happen to share a name both survive.
             finalPrompt = com.holzyn.actor.shared.util.PromptSegments.dedupe(finalPrompt);
             String system = promptTemplateService.systemMessage(uid, projectId, SCENE_PROACTIVE_RETRIEVAL, null);
             if (system == null || system.isBlank()) {
-                system = "你只输出严格的 JSON 对象，不输出任何其他文字。";
+                system = PromptPhrases.JSON_ONLY;
             }
             AiChatRequest req = new AiChatRequest(null, List.of(
                     new AiChatRequest.ChatMessage("system", system),
@@ -461,56 +455,52 @@ public class ProactiveRetrievalService {
         java.util.Set<String> seen = new java.util.HashSet<>();
         int k = Math.max(1, topK);
         // ① 角色 L2 记忆
-        if (agentMemoryService != null) {
-            try {
-                List<MemoryEntryView> memories = agentMemoryService.retrieve(projectId, characterRef, query, k);
-                if (memories != null) {
-                    for (MemoryEntryView m : memories) {
-                        if (m == null || m.memoryId() == null || m.content() == null || m.content().isBlank()) {
-                            continue;
-                        }
-                        String key = "mem:" + m.memoryId();
-                        if (seen.add(key)) {
-                            out.add(new Hit("mem", m.memoryId(), m.content().trim()));
-                        }
+        try {
+            List<MemoryEntryView> memories = agentMemoryService.retrieve(projectId, characterRef, query, k);
+            if (memories != null) {
+                for (MemoryEntryView m : memories) {
+                    if (m == null || m.memoryId() == null || m.content() == null || m.content().isBlank()) {
+                        continue;
+                    }
+                    String key = "mem:" + m.memoryId();
+                    if (seen.add(key)) {
+                        out.add(new Hit("mem", m.memoryId(), m.content().trim()));
                     }
                 }
-            } catch (Exception e) {
-                log.warn("[主动检索] 角色记忆检索失败（跳过该源）: {}", e.getMessage());
             }
+        } catch (Exception e) {
+            log.warn("[主动检索] 角色记忆检索失败（跳过该源）: {}", e.getMessage());
         }
         // ② 项目级世界大事记（角色无关、所有角色可见）
-        if (memoryRepository != null) {
-            try {
-                List<MemoryEntryView> proj = memoryRepository.projectMemories(projectId);
-                if (proj != null && !proj.isEmpty()) {
-                    List<MemoryEntryView> ranked = new ArrayList<>(proj);
-                    ranked.sort(Comparator
-                            .comparingDouble((MemoryEntryView m) -> relevanceOf(query, m.content())).reversed());
-                    int n = 0;
-                    for (MemoryEntryView m : ranked) {
-                        if (n >= k) {
-                            break;
-                        }
-                        if (m.memoryId() == null || m.content() == null || m.content().isBlank()) {
-                            continue;
-                        }
-                        String key = "proj:" + m.memoryId();
-                        if (seen.add(key)) {
-                            out.add(new Hit("proj", m.memoryId(), m.content().trim()));
-                            n++;
-                        }
+        try {
+            List<MemoryEntryView> proj = memoryRepository.projectMemories(projectId);
+            if (proj != null && !proj.isEmpty()) {
+                List<MemoryEntryView> ranked = new ArrayList<>(proj);
+                ranked.sort(Comparator
+                        .comparingDouble((MemoryEntryView m) -> relevanceOf(query, m.content())).reversed());
+                int n = 0;
+                for (MemoryEntryView m : ranked) {
+                    if (n >= k) {
+                        break;
+                    }
+                    if (m.memoryId() == null || m.content() == null || m.content().isBlank()) {
+                        continue;
+                    }
+                    String key = "proj:" + m.memoryId();
+                    if (seen.add(key)) {
+                        out.add(new Hit("proj", m.memoryId(), m.content().trim()));
+                        n++;
                     }
                 }
-            } catch (Exception e) {
-                log.warn("[主动检索] 世界大事记检索失败（跳过该源）: {}", e.getMessage());
             }
+        } catch (Exception e) {
+            log.warn("[主动检索] 世界大事记检索失败（跳过该源）: {}", e.getMessage());
         }
         // ③ 人物知识卡/知识文档
         if (knowledgeRetrievalService != null) {
             try {
                 List<KnowledgeHit> docs = knowledgeRetrievalService.search(
-                        userId != null ? userId : (currentUserProvider != null ? currentUserProvider.currentUserId() : 1L),
+                        userId != null ? userId : (currentUserProvider.currentUserId()),
                         projectId, NpcRefs.idOf(characterRef), query, k);
                 if (docs != null) {
                     for (KnowledgeHit d : docs) {
@@ -540,7 +530,7 @@ public class ProactiveRetrievalService {
     }
 
     /**
-     * 组装【主动想起】段（2026-10-10 决策：不设 token 预算硬边界，命中全量注入——
+ * 组装【主动想起】段（决策：不设 token 预算硬边界，命中全量注入——
      * 此前按预算截断会丢失命中的往事细节，影响 AI 决策/对话的真实感）。
      *
      * @param query 定向检索 query（段内标注；可空）
@@ -558,7 +548,9 @@ public class ProactiveRetrievalService {
             return "";
         }
         StringBuilder sb = new StringBuilder();
-        sb.append("【主动想起】此刻你主动想起与当前情况相关的往事与见闻（可自然引用，不得遗忘或前后矛盾）：");
+        sb.append("[Recalled] You now recall these past events and things you have heard that bear on"
+                + " the present situation (you may refer to them naturally; never forget them or"
+                + " contradict them):");
         for (Hit h : hits) {
             if (h == null || h.text() == null || h.text().isBlank()) {
                 continue;

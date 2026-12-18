@@ -22,18 +22,18 @@ import com.holzyn.actor.domain.world.entity.ActorEvent;
 import com.holzyn.actor.domain.world.repository.ActorEventRepository;
 import com.holzyn.actor.domain.world.repository.ActorWorldClockRepository;
 import com.holzyn.actor.domain.world.repository.ActorWorldSettingRepository;
-import com.holzyn.actor.shared.port.ActionLogPort;
-import com.holzyn.actor.shared.port.ActionPlanPort;
+import com.holzyn.actor.shared.port.character.ActionLogPort;
+import com.holzyn.actor.shared.port.agent.ActionPlanPort;
 import com.holzyn.actor.shared.port.AiGateway;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
-import com.holzyn.actor.shared.port.DialoguePort;
+import com.holzyn.actor.shared.port.dialogue.DialoguePort;
 import com.holzyn.actor.shared.port.IdentityPort;
-import com.holzyn.actor.shared.port.MemoryPort;
-import com.holzyn.actor.shared.port.ProjectPort;
+import com.holzyn.actor.shared.port.memory.MemoryPort;
+import com.holzyn.actor.shared.port.project.ProjectPort;
 import com.holzyn.actor.shared.port.PromptCatalog;
 import com.holzyn.actor.shared.port.TraceContextPort;
 import com.holzyn.actor.shared.port.UsageMeter;
-import com.holzyn.actor.shared.port.WorldEventPublishPort;
+import com.holzyn.actor.shared.port.world.WorldEventPublishPort;
 import com.holzyn.actor.testsupport.ViewFixtures;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -49,11 +49,12 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 行动节点去重断言（「一次行动只上一次编年史」）。
+ * Assertions on action node de-duplication, so that one action enters the chronicle only once.
  *
- * <p>钉住三件事：①引擎内部阶段的计划（{@code stimulus}/{@code stimulus_resume}/{@code effect}）
- * 不上用户时间线；②同一动作的「计划 + 事件」只留事件那一条，计划的执行日志也不再顶上来；
- * ③相隔较久的同名行动仍然各自保留——去重不能把「真的又做了一次」吃掉。</p>
+ * Three things are pinned down: plans for engine internal phases, namely stimulus, stimulus_resume and effect, never
+ * reach the user timeline; for one action the plan and the event collapse into the event alone and the plan's execution
+ * log no longer crowds it out; and same named actions far apart in time are each kept, because de-duplication must not
+ * swallow an action that really happened again.
  */
 class TimelineActionNodesTest {
 
@@ -105,7 +106,7 @@ class TimelineActionNodesTest {
                 new ObjectMapper());
     }
 
-    /** 造一条行动事件（标题形如「铁叔：去码头领泊位号」） */
+    /** Builds an action event whose title reads like "Tie Shu: collect the berth number at the dock". */
     private void stubActionEvent(long eventId, LocalDateTime at, String suffix) {
         ActorEvent e = new ActorEvent();
         e.setId(eventId);
@@ -119,7 +120,7 @@ class TimelineActionNodesTest {
         Mockito.when(eventRepository.findByProjectIdOrderByIdDesc(PROJECT_ID)).thenReturn(List.of(e));
     }
 
-    /** 计划节点里那句行动描述（action_json 的 action 字段） */
+    /** The action description carried by a plan node, taken from the action field of action_json. */
     private static String actionJson() {
         return "{\"action\":\"" + ACTION_TEXT + "\",\"reason\":\"领了泊位号才好卸货。\"}";
     }
@@ -198,7 +199,7 @@ class TimelineActionNodesTest {
         assertEquals("plan-1493", nodes.get(0).get("key"));
     }
 
-    /** 造一条带 gameHour 的行动事件（用于小时折叠断言） */
+    /** Builds an action event that carries a game hour, used for the hour folding assertions. */
     private ActorEvent actionEvent(long eventId, long gameHour, String actionText, LocalDateTime at) {
         ActorEvent e = new ActorEvent();
         e.setId(eventId);

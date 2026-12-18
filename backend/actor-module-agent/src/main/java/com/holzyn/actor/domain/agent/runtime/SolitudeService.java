@@ -18,8 +18,9 @@
 
 package com.holzyn.actor.domain.agent.runtime;
 
-import com.holzyn.actor.shared.dto.CharacterProfileView;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
 import com.holzyn.actor.shared.util.NpcRefs;
+import com.holzyn.actor.shared.util.PromptSections;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -46,8 +47,9 @@ import java.util.List;
 @RequiredArgsConstructor
 public class SolitudeService {
 
-    /** 独处段文本（进入决策情境；明确「独自一人」让 AI 选择独处行为） */
-    private static final String SOLITUDE_SEGMENT = "【独处】此刻四周没有旁人，只有你独自一人";
+    /** Solitude line injected into the decision situation: state plainly that nobody else is here. */
+    private static final String SOLITUDE_SEGMENT = PromptSections.ALONE
+            + " No one else is around right now; you are on your own.";
 
     private final CharacterQueryPort characterQueryPort;
     private final RealtimeDecisionProperties props;

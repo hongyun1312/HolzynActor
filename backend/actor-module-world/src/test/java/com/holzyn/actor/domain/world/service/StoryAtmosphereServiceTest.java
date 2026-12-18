@@ -16,7 +16,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * StoryAtmosphereService（M4 story-plan 工作流，2026-09-29_06）单元测试。
+ * StoryAtmosphereService（story-plan 工作流，_06）单元测试。
  * <p>职责：验证——最新氛围片段读取、TTL 缓存（TTL 内不重查库）、invalidate 失效、
  * 无档案/异常零阻断降级空串。</p>
  */

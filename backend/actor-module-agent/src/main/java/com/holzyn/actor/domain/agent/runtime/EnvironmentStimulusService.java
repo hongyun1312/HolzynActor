@@ -19,14 +19,14 @@
 package com.holzyn.actor.domain.agent.runtime;
 
 import com.holzyn.actor.domain.agent.event.WorldEventBus;
-import com.holzyn.actor.shared.dto.WorldEventView;
-import com.holzyn.actor.shared.port.WorldEventListener;
-import com.holzyn.actor.shared.dto.CharacterProfileView;
+import com.holzyn.actor.shared.dto.world.WorldEventView;
+import com.holzyn.actor.shared.port.world.WorldEventListener;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
-import com.holzyn.actor.shared.dto.WorldFrameSnapshot;
-import com.holzyn.actor.shared.port.EnvironmentStimulusPort;
-import com.holzyn.actor.shared.port.WorldClockReadPort;
-import com.holzyn.actor.shared.port.WorldFramePort;
+import com.holzyn.actor.shared.dto.world.WorldFrameSnapshot;
+import com.holzyn.actor.shared.port.agent.EnvironmentStimulusPort;
+import com.holzyn.actor.shared.port.world.WorldClockReadPort;
+import com.holzyn.actor.shared.port.world.WorldFramePort;
 import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -106,13 +106,17 @@ public class EnvironmentStimulusService implements WorldEventListener, Environme
     private final WorldFramePort worldFramePort;
     private final BudgetGuard budgetGuard;
 
-    /** 世界时钟（当前游戏秒回退；null=未装配） */
-    @Autowired(required = false)
+    /**
+     * 世界时钟（当前游戏秒回退）。
+     */
+    @Autowired
     private WorldClockReadPort worldClockService;
 
-    /** 状态模块人群分层驱动（人群轻量 AI 决策；null=未装配跳过人群反应） */
-    @Autowired(required = false)
-    private com.holzyn.actor.shared.port.CrowdDrivePort npcStateService;
+    /**
+     * 状态模块人群分层驱动（人群轻量 AI 决策）。
+     */
+    @Autowired
+    private com.holzyn.actor.shared.port.character.CrowdDrivePort npcStateService;
 
     /** 刺激日志服务（调试前端刺激日志页数据源；null=未装配跳过记录） */
     @Autowired(required = false)
@@ -124,12 +128,12 @@ public class EnvironmentStimulusService implements WorldEventListener, Environme
     /** 每日环境刺激 AI 预算计数表（内存态） */
     private final ConcurrentHashMap<Long, DailyBudget> dailyBudgets = new ConcurrentHashMap<>();
 
-    // ==================== R1 引擎 AI 异步化：人群反应异步执行器 ====================
-    // 实测（R1 冒烟）：08:00 边界天气帧变化 → reactCrowds 在引擎线程同步跑
+    // ==================== 引擎 AI 异步化：人群反应异步执行器 ====================
+    // 实测（冒烟）：08:00 边界天气帧变化 → reactCrowds 在引擎线程同步跑
     // decideCrowdAction（内部经 ensureSpace 触发 26~57s/次的同步空间 AI 生成），20 个普通 NPC
     // 串行 = 引擎线程被占死 8~19 分钟（jstack 实证 scheduling-1 阻塞在 okhttp HTTPS 读）。
     // 预算仍在引擎线程预扣（保持 tick 窗口记账语义），人群决策+执行提交到虚拟线程异步完成
-    // （与 R1 预热/补发批次同口径：不进 tick 屏障、迟到落库可接受、失败隔离零阻断）。
+    // （与 预热/补发批次同口径：不进 tick 屏障、迟到落库可接受、失败隔离零阻断）。
     private volatile ExecutorService crowdExecutor;
 
     private ExecutorService crowdExecutor() {
@@ -363,15 +367,12 @@ public class EnvironmentStimulusService implements WorldEventListener, Environme
      * <p>受影响区域人群（全局刺激取前 environment-crowd-max 个有位置者）逐人：
      * 场景 AI 门控（isCrowdAiEligible）+ BudgetGuard.tryConsume → decideCrowdAction（环境变体重载）→
      * applyCrowdAction 真执行；预算不足/未装配跳过（人群反应是旁路增强，不阻断环境刺激主流程）。</p>
-     * <p>⚠️ R1：人群决策+执行改为<b>异步执行</b>——decideCrowdAction 内部经
+ * <p>⚠️：人群决策+执行改为<b>异步执行</b>——decideCrowdAction 内部经
      * {@code ensureSpace} 可能触发 26~57s/次的同步空间 AI 生成（实测 08:00 边界天气帧变化 → 20 个
      * 普通 NPC 串行 = 引擎线程被占死 8~19 分钟）；预算仍在引擎线程预扣（保持 tick 窗口记账语义），
-     * 决策在虚拟线程完成，迟到落库可接受（与 R1 预热/补发批次同口径）。</p>
+ * 决策在虚拟线程完成，迟到落库可接受（与 预热/补发批次同口径）。</p>
      */
     private void reactCrowds(Long projectId, String region, String text, Long gameSecond) {
-        if (npcStateService == null) {
-            return;
-        }
         try {
             List<CharacterProfileView> npcs = characterQueryPort.profilesOfProject(projectId);
             if (npcs.isEmpty()) {
@@ -403,7 +404,7 @@ public class EnvironmentStimulusService implements WorldEventListener, Environme
     }
 
     /**
-     * 异步提交单个普通 NPC 的环境刺激反应（R1）。
+ * 异步提交单个普通 NPC 的环境刺激反应。
      * <p>预算已在引擎线程预扣；任务内不持有实体（只持 ID，避免脱管实体跨线程问题），决策+执行在虚拟线程
      * 完成；失败隔离零阻断（人群反应是旁路增强）。</p>
      */
@@ -485,7 +486,7 @@ public class EnvironmentStimulusService implements WorldEventListener, Environme
             String to = cur.condition() + tempText(cur.temperature());
             String text = "天气变化：" + safe(region) + "：" + from + " → " + to;
             // ⚠️ 天气变化按<b>全局</b>定位（region=null）：天气是天空级现象，覆盖整个区域——
-            // 区域名（如「青禾村」）与 NPC 具体所在地（如「集市」）未必匹配，若按区域匹配会漏触发；
+            // 区域名（如「某村」）与 NPC 具体所在地（如「集市」）未必匹配，若按区域匹配会漏触发；
             // 对齐 「全局性刺激（天气骤变）→ 全部特殊 NPC 即时决策」（文本仍含区域名）
             out.add(new EnvChangeEntry("weather:" + safe(region), text, null));
         }
@@ -518,7 +519,7 @@ public class EnvironmentStimulusService implements WorldEventListener, Environme
 
     /**
      * 区域匹配（纯静态可单测）：角色所在地名与变化区域的双向包含/相等判定——
-     * 对齐「同地点」的宽松语义（如角色在「青禾村·集市」，变化区域「青禾村」→ 匹配）。
+     * 对齐「同地点」的宽松语义（如角色在「某村·集市」，变化区域「某村」→ 匹配）。
      *
      * @param location 角色所在地名（可空）
      *
@@ -594,7 +595,7 @@ public class EnvironmentStimulusService implements WorldEventListener, Environme
     /** 当前游戏秒（世界时钟引擎推进位置；失败/未装配返回 null）。 */
     private Long currentEngineGameSecond(Long projectId) {
         try {
-            return worldClockService == null ? null : worldClockService.currentEngineGameSecond(projectId);
+            return worldClockService.currentEngineGameSecond(projectId);
         } catch (Exception e) {
             return null;
         }

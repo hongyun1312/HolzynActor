@@ -18,7 +18,7 @@
 
 package com.holzyn.actor.domain.memory.service;
 
-import com.holzyn.actor.shared.dto.AiChatResult;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
 import com.holzyn.actor.shared.port.TraceContextPort;
 
 import java.util.ArrayList;
@@ -115,7 +115,7 @@ final class MemoryTestTraceContext implements TraceContextPort {
      * @return {@code null}
      */
     @Override
-    public com.holzyn.actor.shared.dto.AiCallStamp currentCall() {
+    public com.holzyn.actor.shared.dto.ai.AiCallStamp currentCall() {
         return null;
     }
 

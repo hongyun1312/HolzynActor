@@ -24,7 +24,7 @@ import org.springframework.stereotype.Service;
 import java.util.List;
 
 /**
- * 行动意图归类（V1.2 M2 §4.7）。
+ * 行动意图归类（V1.2 §4.7）。
  *
  * <p>复用 {@code DecisionReActParse.legacyType} 的关键词思路，但升级为**闭集 + 优先级 +
  * 否定词处理**：显式 {@code move_to/speak_to/wait/continue} 直接映射；{@code start_action}

@@ -18,7 +18,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class DecisionResponseTest {
 
-    /** 官方实测样例响应（《决策模型调用文档_V1.0.md》§4.3，本机 2026-09-20 实测可复现）。 */
+    /** 官方实测样例响应（《决策模型调用文档_V1.0.md》§4.3，本机 实测可复现）。 */
     private static final String OFFICIAL_SAMPLE = """
             {
               "schema_version": "openjev-toy-inference-v1",

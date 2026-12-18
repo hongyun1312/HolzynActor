@@ -17,39 +17,42 @@
  */
 
 /**
- * 网格方块「爆点」单例（全站唯一入口）。
+ * Singleton entry point for grid tile bursts.
  *
- * <p>背景层（`GridTileBackground.vue`）自己是引擎宿主，不需要经过这里；本模块只管
- * `--z-fx` 上的爆点层：`GridTileFxLayer.vue` 挂载时 `mountOverlay(el)` 登记宿主，业务侧
- * 任何时候调 `gridFx.burstAt(target, n)` 即可，无需持有组件引用、无需事件总线。</p>
+ * The background layer owns its own engine and never routes through here. This module
+ * only manages the burst layer on `--z-fx`: `GridTileFxLayer.vue` registers its host
+ * through `mountOverlay(el)` on mount, and any caller can then use
+ * `gridFx.burstAt(target, n)` without holding a component reference or an event bus.
  *
- * <p>为什么要有单例：爆点触发点分散在初始化页、世界生成流水线、以后的其它长任务里，
- * 每处各建一个引擎就会出现"两层方块、两份监听、两处调色板"——与项目"同一能力只留一个入口"
- * 的约定冲突。这里只做三件事：挂载/注销宿主、解析锚点、转发 burstAt。</p>
+ * Bursts are triggered from the initialization page, the world generation pipeline and
+ * future long-running tasks. Letting each of those build its own engine would mean two
+ * tile layers, two sets of listeners and two palettes, which breaks the one-entry-per-
+ * capability rule. So this module does exactly three things: mount and unmount the
+ * host, resolve the anchor, and forward `burstAt`.
  *
- * <p>取色与背景层同源（主色 + 5 个邻近色，明暗跟随 `data-theme`），所以爆点看起来就是
- * "背景那套方块亮了一下"，不会出现两套配色。</p>
+ * Colours come from the same source as the background layer, the accent plus five
+ * neighbours with lightness following `data-theme`, so a burst reads as the background
+ * tiles lighting up rather than as a second colour scheme.
  */
 import { DEFAULT_ACCENT, useTheme } from '@/shared/theme'
 import { buildAccentPalette, createGridTileFx } from './gridTileFx'
 
 const themeApi = useTheme()
 
-/** 爆点取色：每粒方块现取，换肤/切明暗无需重建（与背景层同一策略） */
+/** Resolved per tile so theme and mode switches need no rebuild, as in the background layer */
 function palette() {
   const dark = document.documentElement.hasAttribute('data-theme')
   return buildAccentPalette(themeApi.effectiveAccent.value, { dark, fallback: DEFAULT_ACCENT })
 }
 
-/** 当前挂载的爆点引擎（全站至多一个） */
+/** Currently mounted burst engine; at most one exists per document */
 let layer = null
 
 export const gridFx = {
   /**
-   * 登记爆点层宿主（由 `GridTileFxLayer` 在 onMounted 调用）。
+   * Register the burst layer host, called by `GridTileFxLayer` on mount.
    *
-   * @param {HTMLElement} el 铺满视口的覆盖层宿主
-   * @returns {object|null} 引擎句柄（重复挂载时返回既有实例，不会建第二份）
+   * Returns the existing handle when called again, so a second engine is never built.
    */
   mountOverlay(el) {
     if (!el) return null
@@ -59,7 +62,7 @@ export const gridFx = {
     return layer
   },
 
-  /** 注销（由 `GridTileFxLayer` 在 onBeforeUnmount 调用）：停监听、清方块 */
+  /** Unregister, called by `GridTileFxLayer` on unmount: stop listeners and clear tiles */
   unmount() {
     if (!layer) return
     layer.destroy()
@@ -67,15 +70,15 @@ export const gridFx = {
   },
 
   /**
-   * 在锚点附近撒 n 粒。
+   * Scatter `count` tiles around an anchor.
    *
-   * <p>锚点支持三种写法：元素（取其外接矩形中心）、`{x,y}` 坐标、选择器字符串。
-   * 选择器查不到时**返回 0 而不是退回视口中心**——否则用户会看到方块在页面正中莫名亮一下，
-   * 比"没反馈"更像 bug。</p>
+   * The anchor is an element, whose bounding box centre is used, an `{x, y}` point, or a
+   * selector string. A selector that matches nothing returns 0 instead of falling back to
+   * the viewport centre, because tiles lighting up in the middle of an unrelated page
+   * look more like a bug than like missing feedback.
    *
-   * @param {Element|{x:number,y:number}|string} target 锚点
-   * @param {number} [count] 粒数（初始化单步 12 / 生成阶段 16 / 全部完成 30）
-   * @returns {number} 实际生成粒数（0 = 层未挂载、选择器未命中或系统要求减少动态效果）
+   * Returns the number of tiles actually created; 0 means the layer is not mounted, the
+   * selector missed, or reduced motion is requested.
    */
   burstAt(target, count = 12) {
     if (!layer) return 0
@@ -87,7 +90,7 @@ export const gridFx = {
     return layer.burstAt(anchor, count)
   },
 
-  /** 爆点层是否就绪（校验/调试用） */
+  /** Whether the burst layer is ready; used by checks and debugging */
   isReady() {
     return !!layer
   }

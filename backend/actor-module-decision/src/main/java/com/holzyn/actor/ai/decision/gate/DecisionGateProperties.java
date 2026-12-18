@@ -31,7 +31,8 @@ import java.util.Map;
  * <p>配置段 {@code holzyn.actor.ai.decision.gate.*}（application.yml + 环境变量全覆盖）：</p>
  * <ul>
  * <li><b>enabled</b>：判定层总开关（默认 true；场景级开关仍需 {@code scenes.<code>.enabled=true}
- * 且 {@code DecisionCallClient.isEnabled()} 为真——三重门控 fail-closed）；</li>
+ * 且 {@code DecisionCallClient.isEnabled()} 为真——三重门控 fail-closed。其中 client 侧已含
+ * 「手工开关 或 模型配置里有决策模型」两条来源，故本字段保持默认 true 即可让自动开启生效）；</li>
  * <li><b>scenes.&lt;code&gt;.enabled</b>：逐场景开关（默认 false=未评估场景保守关；
  * 实测：social_willingness / crowd_decision 默认开）；</li>
  * <li><b>scenes.&lt;code&gt;.sampling</b>：采样模式 sample（按分布加权随机，默认，真实优先）/

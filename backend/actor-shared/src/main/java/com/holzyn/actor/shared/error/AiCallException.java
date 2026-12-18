@@ -19,7 +19,7 @@
 package com.holzyn.actor.shared.error;
 
 /**
- * AI 调用相关的业务错误（R3 · B1 从 {@code com.holzyn.actor.ai} 迁入契约层）。
+ * AI 调用相关的业务错误（从 {@code com.holzyn.actor.ai} 迁入契约层）。
  *
  * <p><b>为什么异常也要进契约层</b>：调用方要能区分「AI 调用失败」与「业务失败」并降级
  * （{@code instanceOf AiCallException} + 取中文提示直接回显）。如果异常住在 {@code actor-infra-ai}，

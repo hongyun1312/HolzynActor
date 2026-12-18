@@ -9,7 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 记忆抽取新契约解析单元测试（记忆系统重构 M1，2026-09-12）。
+ * 记忆抽取新契约解析单元测试（记忆系统重构）。
  * <p>职责：验证 memory_extract 契约扩展——target（character/world/both）双通道路由字段、
  * operation（add/update/invalidate）操作判定字段、kind 扩展（fact/episodic/event/entity）、
  * 旧契约兼容（缺省回退 target=character、operation=add）、非法值归一化。</p>

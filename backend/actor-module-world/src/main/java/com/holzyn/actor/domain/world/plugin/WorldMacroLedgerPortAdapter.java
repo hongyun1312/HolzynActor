@@ -19,14 +19,14 @@
 package com.holzyn.actor.domain.world.plugin;
 
 import com.holzyn.actor.domain.world.service.MacroLedgerService;
-import com.holzyn.actor.shared.port.WorldMacroLedgerPort;
+import com.holzyn.actor.shared.port.world.WorldMacroLedgerPort;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
  * {@link WorldMacroLedgerPort} 的过渡实现。
  *
- * <p><b>为什么住在 world 的 plugin 包</b>：被适配的 {@code MacroLedgerService} 已经随 B5 迁入
+ * <p><b>为什么住在 world 的 plugin 包</b>：被适配的 {@code MacroLedgerService} 已经随 迁入
  * world 模块，胶水与实现同模块，不再需要过渡期的 {@code transition} 位置。</p>
  *
  * <p><b>行为等价性</b>：{@link #recordCrowdAction} 与 {@link #recordAction} 都直调同名方法，

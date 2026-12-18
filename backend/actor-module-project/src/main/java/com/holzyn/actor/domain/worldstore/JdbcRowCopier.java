@@ -44,7 +44,7 @@ import java.util.TreeSet;
  * <p>列集合取<b>交集</b>（以目标库列序为准）：目录库可能因版本演进多出新列（V101+），
  * 按交集插入时新列留默认值——比"插入时报列数不符"可诊断得多。</p>
  *
- * <p><b>可空性漂移的处理</b>（M3 真实库踩出来的）：目标库（Flyway 基线，手工写的 DDL）可能把
+ * <p><b>可空性漂移的处理</b>（真实库踩出来的）：目标库（Flyway 基线，手工写的 DDL）可能把
  * 某列声明为 {@code NOT NULL}，而源库（历史 ddl-auto 建出）里同列可空、并且<b>确实存了 NULL</b>。
  * 实测命中一处：{@code actor_world_clock.dropped_game_seconds}（实体写死 {@code nullable=false}
  * 且默认 0，但旧行是 NULL）。直接把 NULL 绑进 NOT NULL 列会让整次迁移在最后一步失败。
@@ -184,7 +184,7 @@ final class JdbcRowCopier {
     }
 
     /**
-     * 同上，但两侧表名不同（R5 镜像同步：目录库 {@code actor_setting} → 世界库 {@code sys.setting}）。
+ * 同上，但两侧表名不同（镜像同步：目录库 {@code actor_setting} → 世界库 {@code sys.setting}）。
      *
      * @param target      目标连接（决定列序）
      * @param targetTable 目标表名（可带 schema）
@@ -227,7 +227,7 @@ final class JdbcRowCopier {
      */
     static List<String> columnsOf(Connection conn, String table) throws SQLException {
         List<String> cols = new ArrayList<>();
-        // R5：支持 schema 限定名（sys.setting）；不带点的按 PUBLIC 查（目录库仍是旧结构）
+        // 支持 schema 限定名（sys.setting）；不带点的按 PUBLIC 查（目录库仍是旧结构）
         String schema = "PUBLIC";
         String name = table;
         int dot = table.indexOf('.');

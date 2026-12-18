@@ -22,15 +22,15 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 容器诊断报告（R4a；施工图 §4.5 / §6.6 的响应契约）。
+ * 容器诊断报告（施工图 §4.5 / §6.6 的响应契约）。
  *
  * <p><b>为什么它就是端点的返回类型</b>：快照与线上契约如果是两个类型，就会出现「内部加了字段、
  * 端点忘了映射」的漂移；而这份报告的唯一消费者就是端点与验收测试。一份数据一个类型，
  * 少一层映射就少一处能忘的地方。</p>
  *
  * <p><b>为什么每个计数都带"来源"字段</b>：{@code boundPorts} 只说「绑上了几个」，看不出
- * 「是插件自己实现的」还是「过渡适配器顶着的」。R4 的验收要证明的是后者在减少，
- * 所以 {@code transitionBeans} 单独计数——它从 110 降到 0 的那一天，就是 R7 可以开工的信号。</p>
+ * 「是插件自己实现的」还是「过渡适配器顶着的」。 的验收要证明的是后者在减少，
+ * 所以 {@code transitionBeans} 单独计数——它从 110 降到 0 的那一天，就是 可以开工的信号。</p>
  *
  * @param container 容器自身状态
  * @param modules 模块清单（按 order、id 排序）
@@ -105,13 +105,13 @@ public record ModuleReport(
      * 汇总。
      *
      * @param modules 模块数
-     * @param ports 参与校验的契约数（167 个 port + 提供方内核契约）
+     * @param ports 参与校验的契约数（162 个 port 与提供方内核契约）
      * @param boundPorts 唯一绑定的端口数
      * @param transitionBeans 过渡适配器总数
      * @param unassignedBeans 未归属任何模块的 Bean 数
      * @param unboundPorts 零实现的端口（WARN：可选端口允许没有实现）
      * @param unassigned 未归属 Bean 明细（{@code beanName (类名)}）
-     * @param eventsPublished 域事件发布次数（R4a-A4 起可观测：世界推进是否真的在发事件）
+ * @param eventsPublished 域事件发布次数（起可观测：世界推进是否真的在发事件）
      * @param eventsDelivered 域事件成功投递次数（一个事件投给 N 个订阅方记 N 次）
      * @param eventsFailed 域事件投递失败次数（订阅方抛异常，已被总线隔离）
      */

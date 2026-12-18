@@ -27,11 +27,14 @@
 
     <!-- 顶栏信息：地图名 + 尺度 + 规模（都是"这张图是什么"的最小信息集） -->
     <div v-if="overview" class="wm-top">
-      <span class="wm-title">{{ overview.name || '未命名之地' }}</span>
+      <span class="wm-title">{{ overview.name || t('home.map.mapNameFallback') }}</span>
       <span class="wm-tag">{{ sizeText }}</span>
-      <span v-if="stats.buildings" class="wm-tag">{{ stats.buildings }} 栋</span>
-      <span v-if="stats.roads" class="wm-tag">{{ stats.roads }} 条路</span>
-      <span v-if="stats.residents" class="wm-tag">{{ stats.residents }} 居民</span>
+      <span v-if="stats.buildings" class="wm-tag">{{
+        t('home.map.buildings', { count: stats.buildings })
+      }}</span>
+      <span v-if="stats.roads" class="wm-tag">{{
+        t('home.map.roads', { count: stats.roads })
+      }}</span>
       <span v-if="clockText" class="wm-tag">{{ clockText }}</span>
       <span v-if="ambientText" class="wm-tag">{{ ambientText }}</span>
       <span class="wm-tag" :class="aiClass">{{ aiText }}</span>
@@ -40,15 +43,18 @@
     <!-- 生成中：阶段进度（覆盖层，避免用户以为卡住） -->
     <div v-if="busy" class="wm-mask">
       <div class="wm-mask-panel">
-        <div class="wm-mask-title">{{ t('mapping', '正在生成地图') }}</div>
+        <div class="wm-mask-title">{{ t('home.map.generating') }}</div>
         <div class="wm-stages">
           <span
-            v-for="(s, i) in STAGES" :key="s.code"
-            class="wm-stage" :class="{ done: i < stageIndex, cur: i === stageIndex }"
-          >{{ s.code }}</span>
+            v-for="(s, i) in STAGES"
+            :key="s.code"
+            class="wm-stage"
+            :class="{ done: i < stageIndex, cur: i === stageIndex }"
+            >{{ s.code }}</span
+          >
         </div>
         <div class="wm-bar"><i :style="{ width: percent + '%' }" /></div>
-        <div class="wm-mask-sub">{{ stageName || '准备中…' }} · {{ percent }}%</div>
+        <div class="wm-mask-sub">{{ stageName || t('home.map.preparing') }} · {{ percent }}%</div>
         <div class="wm-logs">
           <div v-for="(l, i) in logs" :key="i" class="wm-log">{{ l }}</div>
         </div>
@@ -58,52 +64,62 @@
     <!-- 没有地图：唯一的入口就是"生成"（决策 #8：旧图作废，用户手动重生） -->
     <div v-if="!busy && !loading && !overview" class="wm-empty">
       <div class="wm-empty-icon">🗺</div>
-      <div class="wm-empty-title">这张地图还没生成过</div>
+      <div class="wm-empty-title">{{ t('home.map.emptyTitle') }}</div>
       <div class="wm-empty-desc">
-        新的地图管线会先读世界观，再生成地形、建筑类型、路网，最后把房子按地块摆上去。<br />
-        整个过程约 1~5 分钟（后台跑，可离开本页）。
+        {{ t('home.map.emptyDesc') }}
       </div>
-      <el-button type="primary" size="large" :loading="starting" @click="generate()">生成地图</el-button>
+      <el-button type="primary" size="large" :loading="starting" @click="generate()">{{
+        t('home.map.generate')
+      }}</el-button>
     </div>
 
     <!-- 加载中 -->
-    <div v-if="loading && !busy" class="wm-loading">正在载入地图…</div>
+    <div v-if="loading && !busy" class="wm-loading">{{ t('home.map.loading') }}</div>
 
     <!-- 右上工具：缩放 / 视角 / 图层 / 重生成（整块 UI 在 map/WorldMapToolbar.vue） -->
     <WorldMapToolbar
       v-if="!compact && overview && !busy"
-      :layers="layers" :starting="starting" :edit-on="editState.on"
-      @zoom="zoom" @fit-settlement="fitSettlement" @fit-map="fitMap"
-      @toggle="toggle" @regenerate="regenerate" @toggle-edit="toggleEdit"
+      :layers="layers"
+      :starting="starting"
+      :edit-on="editState.on"
+      @zoom="zoom"
+      @fit-settlement="fitSettlement"
+      @fit-map="fitMap"
+      @toggle="toggle"
+      @regenerate="regenerate"
+      @toggle-edit="toggleEdit"
     />
 
     <!-- 布局编辑面板（左对齐；只在编辑态出现） -->
     <WorldMapLayoutPanel
       v-if="!compact && overview && !busy && editState.on"
-      :drafts="editState.drafts" :selected="editState.selected"
-      :busy="editBusy" :message="editMsg" :errors="editErrors"
-      @rotate="rotateSel" @reset="resetSel" @save="saveEdits" @discard="discardEdits"
+      :drafts="editState.drafts"
+      :selected="editState.selected"
+      :busy="editBusy"
+      :message="editMsg"
+      :errors="editErrors"
+      @rotate="rotateSel"
+      @reset="resetSel"
+      @save="saveEdits"
+      @discard="discardEdits"
     />
 
     <!-- 图例：路网等级 + 角色活动 + 道路等级调试面板 -->
     <WorldMapLegend
       v-if="!compact && overview && !busy"
-      :bundle="bundle" :characters-on="layers.characters"
-      :road-grades="roadGrades" :debug-open="roadDebugOpen"
-      @change-grades="setRoadGrades" @toggle-debug="roadDebugOpen = !roadDebugOpen"
+      :bundle="bundle"
+      :characters-on="layers.characters"
+      :road-grades="roadGrades"
+      :debug-open="roadDebugOpen"
+      @change-grades="setRoadGrades"
+      @toggle-debug="roadDebugOpen = !roadDebugOpen"
     />
 
     <!-- 选中要素卡（点地图上的房子/田地/码头） -->
     <WorldMapSelectionCard v-if="picked" :picked="picked" @close="clearPick" />
 
-    <!-- 「你」：在不在场、站在哪、走过去、说一句、带谁一起（整块 UI 在 map/PlayerHud.vue） -->
-    <PlayerHud
-      v-if="!compact && overview && !busy"
-      :project-id="projectId"
-      :player="player"
-      :companions="companions"
-      @changed="refreshPlayer"
-    />
+    <!-- 「你」：在不在场、站在哪、走过去、说一句（整块 UI 在 map/PlayerHud.vue） -->
+    <PlayerHud v-if="!compact && overview && !busy" :project-id="projectId" :player="player" @changed="refreshPlayer" />
 
     <!-- 错误提示（AI 失败/后端异常时不留白屏） -->
     <div v-if="error" class="wm-error">
@@ -126,12 +142,13 @@
  * 目的是**别让角色在地图上消失**（双主角布局里人是主角）。投影只解决显示，
  * 不改权威位置——权威始终是日程与要素锚点，届时删掉 {@code projectNpcs} 这一段即可。</p>
  *
- * <p><b>R6-A4 拆分后的边界</b>（本文件是唯一装配点）：画布宿主与 Pixi 的
+ * <p><b> 拆分后的边界</b>（本文件是唯一装配点）：画布宿主与 Pixi 的
  * 创建/销毁留在本组件；数据/SSE/轮询/布局保存搬到 {@code map/useWorldMapPipeline}；
  * 渲染器生命周期与舞台操作搬到 {@code map/pixiRenderer}；工具条 / 图例 / 布局面板 /
  * 选中卡搬到 {@code map/WorldMap*.vue}，子组件一律只发事件、不碰 Pixi 实例。</p>
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { ElButton } from 'element-plus'
 import WorldMapToolbar from './map/WorldMapToolbar.vue'
 import WorldMapLayoutPanel from './map/WorldMapLayoutPanel.vue'
@@ -140,6 +157,8 @@ import WorldMapSelectionCard from './map/WorldMapSelectionCard.vue'
 import PlayerHud from './map/PlayerHud.vue'
 import { WorldMapRenderer, projectNpcCharacters } from './map/pixiRenderer'
 import { useWorldMapPipeline } from './map/useWorldMapPipeline'
+
+const { t } = useI18n()
 
 const props = defineProps({
   /** 项目 ID（地图按项目隔离） */
@@ -189,28 +208,51 @@ const session = useWorldMapPipeline({
 })
 
 const {
-  loading, starting, busy, stageIndex, stageName, percent, logs, error,
-  ambientText, overview, bundle, stats, player, companions, refreshPlayer, editState, editBusy, editMsg, editErrors,
-  generate, regenerate, toggleEdit, rotateSel, resetSel, saveEdits, discardEdits
+  loading,
+  starting,
+  busy,
+  stageIndex,
+  stageName,
+  percent,
+  logs,
+  error,
+  ambientText,
+  overview,
+  bundle,
+  stats,
+  player,
+  refreshPlayer,
+  editState,
+  editBusy,
+  editMsg,
+  editErrors,
+  generate,
+  regenerate,
+  toggleEdit,
+  rotateSel,
+  resetSel,
+  saveEdits,
+  discardEdits
 } = session
 
 const sizeText = computed(() => {
   const w = Number(overview.value?.widthMeters) || 0
-  return w ? `${Math.round(w)}×${Math.round(Number(overview.value?.heightMeters) || w)} 米` : ''
+  if (!w) return ''
+  return t('home.map.sizeMeters', {
+    width: Math.round(w),
+    height: Math.round(Number(overview.value?.heightMeters) || w)
+  })
 })
 const aiText = computed(() => {
   const p = overview.value?.profile
   if (!p) return ''
-  return p.aiGenerated ? 'AI 档案' : '内置档案'
+  return p.aiGenerated ? t('home.map.profileAi') : t('home.map.profileBuiltin')
 })
 const aiClass = computed(() => (overview.value?.profile?.aiGenerated ? 'is-ai' : 'is-fallback'))
 
-/** i18n 占位（本页文案直接中文；保留函数便于后续接 i18n 抽词） */
-const t = (_k, fallback) => fallback
-
 /** 世界时刻文案（时钟回调每 120ms 一次，只在分钟变化时改 ref）。 */
 function clockLabel(minute) {
-  const m = Math.floor(((Number(minute) || 0) % 1440 + 1440) % 1440)
+  const m = Math.floor((((Number(minute) || 0) % 1440) + 1440) % 1440)
   const hh = String(Math.floor(m / 60)).padStart(2, '0')
   const mm = String(m % 60).padStart(2, '0')
   return `${hh}:${mm}`
@@ -277,7 +319,7 @@ onMounted(async () => {
   try {
     await renderer.mount()
   } catch (e) {
-    error.value = 'WebGL 初始化失败（浏览器不支持或显卡驱动异常）：' + (e?.message || '')
+    error.value = t('home.map.webglFailed', { message: e?.message || '' })
     return
   }
   if (session.isDisposed()) {
@@ -296,20 +338,33 @@ onBeforeUnmount(() => {
   renderer = null
 })
 
-watch(() => props.projectId, () => {
-  picked.value = null
-  session.resetProject()
-  session.load()
-})
+watch(
+  () => props.projectId,
+  () => {
+    picked.value = null
+    session.resetProject()
+    session.load()
+  }
+)
 
-watch(() => props.night, (v) => renderer?.setNight(v))
+watch(
+  () => props.night,
+  (v) => renderer?.setNight(v)
+)
 
-watch(() => props.selectedRef, (v) => {
-  if (renderer && renderer.characters.length) renderer.selectCharacter(v)
-  else projectNpcs()
-})
+watch(
+  () => props.selectedRef,
+  (v) => {
+    if (renderer && renderer.characters.length) renderer.selectCharacter(v)
+    else projectNpcs()
+  }
+)
 
-watch(() => props.npcs, () => projectNpcs(), { deep: false })
+watch(
+  () => props.npcs,
+  () => projectNpcs(),
+  { deep: false }
+)
 </script>
 
 <style scoped>
@@ -319,7 +374,7 @@ watch(() => props.npcs, () => projectNpcs(), { deep: false })
   height: 100%;
   min-height: 240px;
   overflow: hidden;
-  border-radius: 10px;
+  border-radius: var(--radius-lg);
   background: radial-gradient(120% 90% at 50% 40%, #123044 0%, #0b1a24 70%);
   border: 1px solid var(--hm-border-soft, rgba(120, 160, 255, 0.18));
 }
@@ -342,21 +397,26 @@ watch(() => props.npcs, () => projectNpcs(), { deep: false })
 }
 .wm-title {
   font-weight: 700;
-  font-size: 15px;
+  font-size: var(--fs-subtitle);
   color: #f2f7ff;
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.75);
 }
 .wm-tag {
-  font-size: 12.5px;
+  font-size: var(--fs-body-sm);
   padding: 1px 7px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   color: #d8e6ff;
   background: rgba(9, 16, 28, 0.62);
   border: 1px solid rgba(140, 175, 255, 0.28);
   backdrop-filter: blur(6px);
 }
-.wm-tag.is-ai { color: #ffe9a8; border-color: rgba(255, 212, 92, 0.5); }
-.wm-tag.is-fallback { color: #b7c8e6; }
+.wm-tag.is-ai {
+  color: #ffe9a8;
+  border-color: rgba(255, 212, 92, 0.5);
+}
+.wm-tag.is-fallback {
+  color: #b7c8e6;
+}
 
 /* 生成遮罩 */
 .wm-mask {
@@ -371,12 +431,12 @@ watch(() => props.npcs, () => projectNpcs(), { deep: false })
 .wm-mask-panel {
   width: min(360px, 84%);
   padding: 16px 18px;
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   background: rgba(13, 22, 38, 0.94);
   border: 1px solid rgba(140, 175, 255, 0.28);
 }
 .wm-mask-title {
-  font-size: 14px;
+  font-size: var(--fs-body);
   font-weight: 600;
   color: #f2f7ff;
   margin-bottom: 10px;
@@ -389,17 +449,23 @@ watch(() => props.npcs, () => projectNpcs(), { deep: false })
 .wm-stage {
   flex: 1;
   text-align: center;
-  font-size: 12.5px;
+  font-size: var(--fs-body-sm);
   padding: 3px 0;
-  border-radius: 5px;
+  border-radius: var(--radius-xs);
   color: #7f93b3;
   background: rgba(255, 255, 255, 0.05);
 }
-.wm-stage.done { color: #9fe0b4; background: rgba(82, 214, 138, 0.14); }
-.wm-stage.cur { color: #ffe9a8; background: rgba(255, 212, 92, 0.18); }
+.wm-stage.done {
+  color: #9fe0b4;
+  background: rgba(82, 214, 138, 0.14);
+}
+.wm-stage.cur {
+  color: #ffe9a8;
+  background: rgba(255, 212, 92, 0.18);
+}
 .wm-bar {
   height: 5px;
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   background: rgba(255, 255, 255, 0.1);
   overflow: hidden;
 }
@@ -407,11 +473,11 @@ watch(() => props.npcs, () => projectNpcs(), { deep: false })
   display: block;
   height: 100%;
   background: linear-gradient(90deg, #6fa8ff, #ffd45c);
-  transition: width 0.3s ease;
+  transition: width var(--duration-page) var(--ease-standard);
 }
 .wm-mask-sub {
   margin-top: 7px;
-  font-size: 12.5px;
+  font-size: var(--fs-body-sm);
   color: #a8bcda;
 }
 .wm-logs {
@@ -421,7 +487,7 @@ watch(() => props.npcs, () => projectNpcs(), { deep: false })
   gap: 3px;
 }
 .wm-log {
-  font-size: 12px;
+  font-size: var(--fs-meta);
   color: #7f93b3;
   white-space: nowrap;
   overflow: hidden;
@@ -440,10 +506,17 @@ watch(() => props.npcs, () => projectNpcs(), { deep: false })
   padding: 20px;
   z-index: 2;
 }
-.wm-empty-icon { font-size: 34px; opacity: 0.7; }
-.wm-empty-title { font-size: 15px; font-weight: 600; color: #eaf2ff; }
+.wm-empty-icon {
+  font-size: var(--fs-display);
+  opacity: 0.7;
+}
+.wm-empty-title {
+  font-size: var(--fs-subtitle);
+  font-weight: 600;
+  color: #eaf2ff;
+}
 .wm-empty-desc {
-  font-size: 12px;
+  font-size: var(--fs-meta);
   color: #9db4d4;
   line-height: 1.7;
   max-width: 380px;
@@ -453,7 +526,7 @@ watch(() => props.npcs, () => projectNpcs(), { deep: false })
   inset: 0;
   display: grid;
   place-content: center;
-  font-size: 12px;
+  font-size: var(--fs-meta);
   color: #9db4d4;
   z-index: 2;
 }
@@ -466,8 +539,8 @@ watch(() => props.npcs, () => projectNpcs(), { deep: false })
   bottom: 10px;
   max-width: 76%;
   padding: 6px 10px;
-  border-radius: 8px;
-  font-size: 13px;
+  border-radius: var(--radius-sm);
+  font-size: var(--fs-body-sm);
   color: #ffd7d7;
   background: rgba(90, 20, 20, 0.82);
   border: 1px solid rgba(255, 107, 107, 0.5);
@@ -484,6 +557,25 @@ watch(() => props.npcs, () => projectNpcs(), { deep: false })
   background: transparent;
   color: #8fa8cc;
   cursor: pointer;
-  font-size: 12px;
+  font-size: var(--fs-meta);
+}
+
+/* Phone portrait: the info strip wraps to three rows at 390px wide and runs under the toolbar,
+   which now sits in the top-right corner as a two-column block. */
+html[data-viewport='phone'] .wm-top {
+  left: 8px;
+  top: 8px;
+  right: 78px;
+  gap: 4px;
+}
+html[data-viewport='phone'] .wm-title {
+  font-size: var(--fs-body-sm);
+}
+html[data-viewport='phone'] .wm-tag {
+  font-size: var(--fs-meta);
+  padding: 1px 6px;
+}
+html[data-viewport='phone'] .wm-mask-panel {
+  width: min(320px, 92%);
 }
 </style>

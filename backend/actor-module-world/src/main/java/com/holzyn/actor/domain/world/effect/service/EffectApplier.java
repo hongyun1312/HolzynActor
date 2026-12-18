@@ -25,7 +25,7 @@ import com.holzyn.actor.domain.world.effect.model.EffectReport;
 import java.util.List;
 
 /**
- * 效果统一入口（V1.2 §4.5 / M3）。
+ * 效果统一入口（V1.2 §4.5）。
  *
  * <p>所有效果必须经此落地：裁决后、行动执行后、对话抽取后。实现类负责
  * schema 校验、幂等键、事务内零 AI、任一 op 失败整批回滚。</p>

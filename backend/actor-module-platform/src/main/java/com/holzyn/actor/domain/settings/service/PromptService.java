@@ -18,8 +18,8 @@
 
 package com.holzyn.actor.domain.settings.service;
 
-import com.holzyn.actor.shared.dto.PromptVars;
-import com.holzyn.actor.shared.port.AgentContextPort;
+import com.holzyn.actor.shared.dto.platform.PromptVars;
+import com.holzyn.actor.shared.port.agent.AgentContextPort;
 import com.holzyn.actor.shared.port.PromptCatalog;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
@@ -78,12 +78,10 @@ public class PromptService {
     private boolean tomInjectEnabled = true;
 
     /**
-     * 统一上下文注入器（V2.0 段位装配；字段注入保持构造器不变）。
-     * <p>批 6 收口：action_gen 前置 段1A【世界观】；world_event / group_orchestrator 前置
-     * 段1A【世界观】+ 段2D【当前世界动态】（`worldContextPrefix`，世界视角）。
-     * null=未装配 → 原样渲染（fail-open 零阻断）。</p>
+     * 统一上下文注入器（V2.0 段位装配；字段注入保持构造器不变）。批 6 收口：action_gen 前置 段1A【World setting】；world_event / group_orchestrator 前置
+     * 段1A【World setting】+ 段2D【World now】（`worldContextPrefix`，世界视角）。
      */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @org.springframework.beans.factory.annotation.Autowired
     @org.springframework.context.annotation.Lazy
     private AgentContextPort aiContextInjector;
 
@@ -103,9 +101,9 @@ public class PromptService {
     public String buildCharacterCardGenPrompt(Long userId, Long projectId, String worldSettingText, String characterInput) {
         Map<String, Object> ph = new LinkedHashMap<>();
         ph.put("world_setting", worldSettingText == null || worldSettingText.isBlank()
-                ? "（未提供，请合理泛化设定）" : worldSettingText);
+                ? "(not provided; invent a reasonable generic setting)" : worldSettingText);
         ph.put("character_input", characterInput == null || characterInput.isBlank()
-                ? "（未提供详细档案，请给出基础合理的设定）" : characterInput);
+                ? "(no detailed profile provided; invent a plausible basic setting)" : characterInput);
         return templateService.render(userId, projectId, PromptCatalog.CODE_CARD_GEN, PromptVars.fromMap(ph));
     }
 
@@ -177,7 +175,7 @@ public class PromptService {
             return templateService.render(userId, projectId, PromptCatalog.CODE_DIALOG, PromptVars.fromMap(ph));
         } catch (Exception e) {
             // 角色卡解析失败时返回降级系统提示（不应阻断对话）
-            return "你是这个世界中的一位角色。请基于上下文保持角色身份进行对话。";
+            return "You are one of the characters in this world. Stay in character and answer from the context given.";
         }
     }
 
@@ -303,10 +301,10 @@ public class PromptService {
         ph.put("background", background == null || background.isBlank()
                 ? "（本场为日常自发交谈，无特定缘由）" : background);
         String rendered = templateService.render(userId, projectId, PromptCatalog.CODE_GROUP, PromptVars.fromMap(ph));
-        // 2026-10-10 用户指示：世界视角 prompt 至少注入【世界观】——群聊编排前置
-        // 段1A【世界观】+ 段2D【当前世界动态】（成员身份由 members_summary 承担，无单一角色卡）；
+        // 用户指示：世界视角 prompt 至少注入【World setting】——群聊编排前置
+        // 段1A【World setting】+ 段2D【World now】（成员身份由 members_summary 承担，无单一角色卡）；
         // 未装配/无数据 → 原样返回（fail-open 零阻断）
-        String prefix = aiContextInjector == null ? "" : aiContextInjector.worldContextPrefix(projectId, null);
+        String prefix = aiContextInjector.worldContextPrefix(projectId, null);
         return prefix.isBlank() ? rendered : prefix + "\n\n" + rendered;
     }
 
@@ -328,14 +326,14 @@ public class PromptService {
         ph.put("world_setting", worldSetting == null || worldSetting.isBlank() ? "（未提供）" : worldSetting);
         ph.put("context", context == null ? "" : context);
         String rendered = templateService.render(userId, projectId, PromptCatalog.CODE_WORLD_EVENT, PromptVars.fromMap(ph));
-        // 2026-10-10 用户指示：世界视角 prompt 至少注入【世界观】——世界事件生成前置
-        // 段1A【世界观】+ 段2D【当前世界动态】；未装配/无数据 → 原样返回（fail-open 零阻断）
-        String prefix = aiContextInjector == null ? "" : aiContextInjector.worldContextPrefix(projectId, null);
+        // 用户指示：世界视角 prompt 至少注入【World setting】——世界事件生成前置
+        // 段1A【World setting】+ 段2D【World now】；未装配/无数据 → 原样返回（fail-open 零阻断）
+        String prefix = aiContextInjector.worldContextPrefix(projectId, null);
         return prefix.isBlank() ? rendered : prefix + "\n\n" + rendered;
     }
 
     /**
-     * 渲染跨日世界事件「AI 润色」Prompt（world_event_polish 模板，B3 T-4 双通道第二通道）：
+ * 渲染跨日世界事件「AI 润色」Prompt（world_event_polish 模板， T-4 双通道第二通道）：
      * 世界观 + 机制生成草稿 + 情境 → 输出成文事件 JSON。
      *
      * @param userId 归属用户 ID
@@ -500,18 +498,18 @@ public class PromptService {
         // 通过 situation【前瞻推演】段注入
         ph.put("foresight_requirement", "");
         String rendered = templateService.render(userId, projectId, PromptCatalog.CODE_ACTION, PromptVars.fromMap(ph));
-        // 批6 收口（action_gen 属于批3 决策与感知·角色视角）：前置 段1A【世界观】稳定简报
+        // 批6 收口（action_gen 属于批3 决策与感知·角色视角）：前置 段1A【World setting】稳定简报
         // （世界常识摘要 300-500 字，缓存友好）——决策请求骨架补齐 段1A+1C+2D+2E：
         // 段1C 角色核心卡=模板 {{persona_summary}}、段2D/2E=情境（STIMULUS 前置/periodic 感知漏斗），
         // 唯独 段1A 世界观此前缺失；未装配/无数据 → 原样返回（fail-open 零阻断）
-        String worldBrief = aiContextInjector == null ? "" : aiContextInjector.worldBrief(projectId);
+        String worldBrief = aiContextInjector.worldBrief(projectId);
         String assembled = (worldBrief == null || worldBrief.isBlank())
                 ? rendered
-                : "【世界观】\n" + worldBrief + "\n\n" + rendered;
+                : "【World setting】\n" + worldBrief + "\n\n" + rendered;
         // P1-6 段装配去重：人设段与感知段会各自注入【当前环境】，事实段与感知段会各带一行
         // [世界状态版本]（实跑 18/1215 命中双份）。两条链都该保留，冲突的只是「最终 prompt
         // 只能有一份」——所以在唯一出口按段头去重一次（保留首次出现）。
-        return aiContextInjector == null ? "" : aiContextInjector.dedupeSegments(assembled);
+        return aiContextInjector.dedupeSegments(assembled);
     }
 
     /**
@@ -523,9 +521,6 @@ public class PromptService {
      * @return 推断深度段（永不 {@code null}）
      */
     private String tomSegment(String personaJson) {
-        if (aiContextInjector == null) {
-            return "";
-        }
         String seg = aiContextInjector.tomSegment(personaJson);
         return seg == null ? "" : seg;
     }
@@ -557,12 +552,12 @@ public class PromptService {
                                              String tomSection) {
         Map<String, Object> ph = new LinkedHashMap<>();
         ph.put("character_info", characterInfo == null || characterInfo.isBlank()
-                ? "（未提供，请按一般合理人物推断）" : characterInfo);
-        ph.put("stimulus", stimulus == null || stimulus.isBlank() ? "（一次突发事件）" : stimulus);
+                ? "(not provided; infer a plausible ordinary person)" : characterInfo);
+        ph.put("stimulus", stimulus == null || stimulus.isBlank() ? "(an unexpected event)" : stimulus);
         ph.put("interrupted_task", interruptedTask == null || interruptedTask.isBlank()
-                ? "（未记录明确任务）" : interruptedTask);
+                ? "(no task recorded)" : interruptedTask);
         ph.put("current_state", currentState == null || currentState.isBlank()
-                ? "（当前无特别状态）" : currentState);
+                ? "(no special state right now)" : currentState);
         ph.put("tom_section", tomSection == null ? "" : tomSection);
         return templateService.render(userId, projectId, PromptCatalog.CODE_INTERRUPT_RESUME, PromptVars.fromMap(ph));
     }
@@ -587,10 +582,10 @@ public class PromptService {
                                             String currentActivity, String stimulus) {
         Map<String, Object> ph = new LinkedHashMap<>();
         ph.put("character_info", characterInfo == null || characterInfo.isBlank()
-                ? "（未提供，请按一般合理人物推断）" : characterInfo);
+                ? "(not provided; infer a plausible ordinary person)" : characterInfo);
         ph.put("current_activity", currentActivity == null || currentActivity.isBlank()
-                ? "（手头无事）" : currentActivity);
-        ph.put("stimulus", stimulus == null || stimulus.isBlank() ? "（一次突发事件）" : stimulus);
+                ? "(nothing at hand)" : currentActivity);
+        ph.put("stimulus", stimulus == null || stimulus.isBlank() ? "(an unexpected event)" : stimulus);
         return templateService.render(userId, projectId, PromptCatalog.CODE_INTERRUPT_PROBE, PromptVars.fromMap(ph));
     }
 

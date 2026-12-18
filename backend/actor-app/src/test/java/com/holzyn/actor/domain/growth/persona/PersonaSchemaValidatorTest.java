@@ -13,24 +13,25 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * PersonaSchemaValidator 单元测试（O6 轨道 G1a：档案契约校验 + 11 维覆盖率）。
- * <p>职责：验证三件事——</p>
- * <ol>
- *   <li><b>契约校验</b>：基准夹具通过；OCEAN/权重/面具抑制越界被记为 error；未知情境码记为 warning；</li>
- *   <li><b>11 维覆盖率三态</b>：stored（档案已存）/ projected（模块可投影）/ missing（真空维）；</li>
- *   <li><b>零阻断</b>：校验失败不抛异常，仅返回结果供调用方降级。</li>
- * </ol>
- * <p>所属模块：domain/growth/persona（测试）。</p>
+ * Unit tests of PersonaSchemaValidator, the profile contract validation and 11-dimension coverage check of O6 track G1a.
+ *
+ * Three things are verified. Contract validation: the baseline fixture passes, an out-of-range OCEAN value, weight or
+ * mask suppression is recorded as an error, and an unknown situation code is recorded as a warning. The three-state
+ * coverage of the 11 dimensions: stored when the profile already holds the value, projected when a module can project
+ * it, and missing for a genuinely empty dimension. And zero blocking: a failed validation throws nothing and only
+ * returns the result for the caller to degrade on.
+ *
+ * Owning module: domain/growth/persona, on the test side.
  */
 class PersonaSchemaValidatorTest {
 
-    /** 基准夹具类路径 */
+    /** Class-path location of the baseline fixture. */
     private static final String FIXTURE = "growth/persona_sample_shenyanqiu.json";
 
-    /** 被校验对象 */
+    /** The object under validation. */
     private final PersonaSchemaValidator validator = new PersonaSchemaValidator();
 
-    /** 读取基准夹具。 */
+    /** Reads the baseline fixture. */
     private PersonaProfile fixture() throws IOException {
         try (InputStream in = getClass().getClassLoader().getResourceAsStream(FIXTURE)) {
             assertNotNull(in, "基准夹具缺失：" + FIXTURE);
@@ -38,7 +39,7 @@ class PersonaSchemaValidatorTest {
         }
     }
 
-    /** 最小结构列投影（①/⑩ 可投影判定用）。 */
+    /** A minimal structural column projection, used to decide whether dimensions 1 and 10 can be projected. */
     private PersonaRenderContext minimalContext() {
         PersonaRenderContext c = new PersonaRenderContext();
         c.setName("沈砚秋");
@@ -48,7 +49,7 @@ class PersonaSchemaValidatorTest {
     }
 
     /**
-     * 基准夹具：契约校验通过、11 维全部 stored（覆盖率 100%）。
+     * The baseline fixture passes contract validation and all 11 dimensions are stored, giving 100 percent coverage.
      */
     @Test
     void fixtureIsValidAndFullyCovered() throws IOException {
@@ -61,13 +62,14 @@ class PersonaSchemaValidatorTest {
     }
 
     /**
-     * 覆盖率三态：只落 PERSONA 维（模拟"档案缺 MODULE 维"）时，
-     * 可由模块投影的维应记为 projected，而 ③ 生理基线（投影服务尚未接入）应记为 missing。
+     * The three-state coverage: when only the PERSONA dimensions are stored, standing for a profile whose MODULE
+     * dimensions are absent, the dimensions a module can project are recorded as projected while dimension 3, the
+     * physiological baseline, is recorded as missing because its projection service is not wired yet.
      */
     @Test
     void coverageTriStateWithPartialProfile() {
         PersonaProfile p = PersonaProfile.empty(1L, 1L);
-        // 只填 PERSONA 维（② 外貌、④ 人格、⑦ 语言、⑪ 面具）
+        // Only the PERSONA dimensions are filled in: 2 appearance, 4 personality, 7 language and 11 mask
         p.getDims().setAppearance(new PersonaDims.Appearance());
         p.getDims().setPersonality(new PersonaDims.Personality());
         p.getDims().setVoice(new PersonaDims.Voice());
@@ -77,18 +79,19 @@ class PersonaSchemaValidatorTest {
 
         assertEquals(PersonaValidationResult.STORED, r.getCoverage().get(PersonaSchema.Dims.APPEARANCE));
         assertEquals(PersonaValidationResult.STORED, r.getCoverage().get(PersonaSchema.Dims.MASK));
-        // ① 身份：结构列存在 → 可投影
+        // Dimension 1, identity: the structural column exists, so it can be projected
         assertEquals(PersonaValidationResult.PROJECTED, r.getCoverage().get(PersonaSchema.Dims.IDENTITY));
-        // ⑩ 发育：阶段标签存在 → 可投影
+        // Dimension 10, development: the stage label exists, so it can be projected
         assertEquals(PersonaValidationResult.PROJECTED, r.getCoverage().get(PersonaSchema.Dims.DEVELOPMENT));
-        // ③ 生理基线：权威在状态模块，但投影服务在阶段②接入 → 当前保守判 missing
+        // Dimension 3, the physiological baseline: the state module owns it, but its projection service only arrives in
+        // phase 2, so it is conservatively reported as missing for now
         assertEquals(PersonaValidationResult.MISSING, r.getCoverage().get(PersonaSchema.Dims.PHYSIO));
         assertTrue(r.getMissingDims().contains(PersonaSchema.Dims.PHYSIO));
         assertFalse(r.getMissingDims().contains(PersonaSchema.Dims.IDENTITY), "可投影维不应算空维");
     }
 
     /**
-     * 空档案：全部维 missing + 一条 error；不抛异常（零阻断）。
+     * An empty profile reports every dimension as missing and one error, and throws nothing, blocking nothing.
      */
     @Test
     void nullProfileIsMissingAllDims() {
@@ -100,7 +103,7 @@ class PersonaSchemaValidatorTest {
     }
 
     /**
-     * OCEAN 越界 → error（契约违规）。
+     * An out-of-range OCEAN value is an error, since it violates the contract.
      */
     @Test
     void oceanOutOfRangeIsError() {
@@ -123,7 +126,8 @@ class PersonaSchemaValidatorTest {
     }
 
     /**
-     * 技能/面具/价值权重越界 → error；未知情境码 → warning（不阻断）。
+     * An out-of-range skill, mask or value weight is an error, while an unknown situation code is only a warning and
+     * blocks nothing.
      */
     @Test
     void rangesAndWarnings() {
@@ -156,7 +160,8 @@ class PersonaSchemaValidatorTest {
     }
 
     /**
-     * 能力自评卡（P1 ①-2）：self_efficacy 取值必须 1-5（越界 → error；空自评不校验）。
+     * The ability self-assessment card of P1 item 1.2: self_efficacy must stay within 1 to 5, so an out-of-range value is
+     * an error while an empty assessment is not validated.
      */
     @Test
     void selfEfficacyOutOfRangeIsError() {
@@ -176,7 +181,7 @@ class PersonaSchemaValidatorTest {
     }
 
     /**
-     * 创伤触发物必须可追溯到事件（无事件的触发物 → error）。
+     * A trauma trigger must be traceable to an event, so a trigger without one is an error.
      */
     @Test
     void traumaTriggerRequiresEvent() {        PersonaProfile p = PersonaProfile.empty(1L, 1L);
@@ -192,7 +197,7 @@ class PersonaSchemaValidatorTest {
     }
 
     /**
-     * schema_version 不匹配 → error（防止旧契约数据被误当 v2 使用）。
+     * A mismatched schema_version is an error, which keeps data written under the old contract from being mistaken for v2.
      */
     @Test
     void schemaVersionMismatchIsError() {
@@ -204,7 +209,8 @@ class PersonaSchemaValidatorTest {
     }
 
     /**
-     * JSON 编解码往返：snake_case 口径下 11 维内容无损（落库/读取的基本保障）。
+     * A JSON round trip keeps all 11 dimensions intact under the snake_case convention, which is the basic guarantee for
+     * persisting and reading a profile back.
      */
     @Test
     void jsonRoundTripPreservesDims() throws IOException {

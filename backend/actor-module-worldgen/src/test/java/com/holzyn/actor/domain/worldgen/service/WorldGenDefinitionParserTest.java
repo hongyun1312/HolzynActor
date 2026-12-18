@@ -12,7 +12,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * WorldGenDefinitionParser（M1 引擎骨架：工作流定义解析）单元测试。
+ * WorldGenDefinitionParser（引擎骨架：工作流定义解析）单元测试。
  * <p>职责：验证——节点/边/变量三段 JSON 解析、拓扑排序执行顺序、占位符引用提取
  * （{{前序维度输出变量}}）、非法定义（重复节点 ID/非法节点类型/悬空边/环）被 400 拒绝。</p>
  * <p>说明：不依赖数据库（纯解析逻辑）。</p>

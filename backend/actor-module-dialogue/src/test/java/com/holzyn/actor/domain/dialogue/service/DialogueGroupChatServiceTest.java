@@ -35,11 +35,11 @@ import com.holzyn.actor.domain.dialogue.service.DialogueMessageService;
 import com.holzyn.actor.domain.dialogue.service.DialogueSessionService;
 
 /**
- * 对谈群聊回复编排单元测试（AI mock，零真实调用）。
- * <p>职责：验证——清醒成员全员依次串行流式（meta→group-member→token→group-member-done→done）、
- * 后一成员历史含前一成员回复、睡着成员跳过/全员不清醒回退、连选守卫跳过同人、
- * 无进展检测跳过不落库、单成员失败跳过继续（F2）、空成员 error、非群聊拒绝、
- * 用量记账 scene=dialogue_group_chat、轮后触发超窗摘要。</p>
+ * Unit tests for group reply orchestration; the gateway is mocked, so no real call is made.
+ *
+ * Covers the streamed event order, later members seeing earlier replies, asleep members skipped and
+ * the all-asleep fallback, the consecutive-speaker guard, the progress check, a member failing while
+ * the round continues, an empty roster, non-group rejection, usage recording and the summary trigger.
  */
 class DialogueGroupChatServiceTest {
 
@@ -77,6 +77,10 @@ class DialogueGroupChatServiceTest {
         when(relationService.playerNameOf(1L)).thenReturn("阿岚");
 
         when(characterQueryPort.nameOf(1L)).thenReturn("沈守拙");
+        // Ports are required at the injection point, so a hand-built instance supplies the world-dialog gate,
+        // which reads as disabled and therefore leaves the plain group session path untouched.
+        ReflectionTestUtils.setField(service, "dialogWorldService",
+                org.mockito.Mockito.mock(com.holzyn.actor.shared.port.world.WorldDialogPort.class));
     }
 
     private ActorDialogueSession groupSession() {
@@ -105,7 +109,7 @@ class DialogueGroupChatServiceTest {
         return m;
     }
 
-    /** 捕获型 SSE sink：事件按序记录。 */
+    /** SSE sink that keeps every event in order. */
     private static final class CaptureSink implements DialogueChatService.SseSink {
         final List<Map.Entry<String, Object>> events = new ArrayList<>();
 
@@ -116,7 +120,7 @@ class DialogueGroupChatServiceTest {
         }
     }
 
-    /** 按调用序流式回复的网关 mock（第 n 次调用流 text[n]）。 */
+    /** Streams one text per gateway call, in the given order. */
     private void streamSequence(String... texts) {
         int[] call = {0};
         doAnswer(inv -> {
@@ -128,7 +132,7 @@ class DialogueGroupChatServiceTest {
         }).when(aiChatGateway).chatCompletionStream(eq(1L), eq(1L), eq(null), any(), any(), any());
     }
 
-    /** 标准两成员（在场，均清醒）编排桩。 */
+    /** Standard roster: two members on stage, both awake. */
     private void stubTwoAwakeMembers() {
         when(groupService.members(1L, 7L))
                 .thenReturn(List.of(member(1L, "npc:1", "沈守拙"), member(2L, "npc:2", "林听竹")));
@@ -144,14 +148,14 @@ class DialogueGroupChatServiceTest {
         when(messageService.listEntities(1L, 7L)).thenReturn(List.of(msg(1L, "user", null, "大家好")));
         stubTwoAwakeMembers();
         streamSequence("诸位安好", "我也在");
-        // V1.3 起发言顺序由 planRound 打乱，落库断言不再绑定「谁先谁后」
+        // Since the speaking order is shuffled, the assertions no longer bind who speaks first.
         when(messageService.appendGroup(any(), any(), any(), any(), any())).thenAnswer(inv ->
                 msg(10L, "group", inv.getArgument(2), inv.getArgument(3)));
 
         CaptureSink sink = new CaptureSink();
         service.groupChat(1L, 1L, 7L, "大家好", sink);
 
-        // 事件序：meta → 成员1(meta/token/done) → 成员2(meta/token/done) → done
+        // Event order: meta, then one meta/token/done run per member, then done.
         assertEquals("meta", sink.events.get(0).getKey());
         assertEquals("group-member", sink.events.get(1).getKey());
         assertTrue(sink.events.stream().anyMatch(e -> "group-member-done".equals(e.getKey())
@@ -174,13 +178,13 @@ class DialogueGroupChatServiceTest {
     void groupChatPassesPreviousRepliesToNextMember() {
         when(messageService.appendUser(1L, 7L, "大家好")).thenReturn(msg(1L, "user", null, "大家好"));
         when(sessionService.require(1L, 7L)).thenReturn(groupSession());
-        // 历史 = 刚落库本轮发言（剔除后为空）
+        // History is the round's own player line, which is dropped, leaving it empty.
         when(messageService.listEntities(1L, 7L)).thenReturn(List.of(msg(1L, "user", null, "大家好")));
         stubTwoAwakeMembers();
         streamSequence("诸位安好", "我也在");
         when(messageService.appendGroup(any(), any(), any(), any(), any())).thenAnswer(inv ->
                 msg(inv.getArgument(2).equals("npc:1") ? 10L : 11L, "group", inv.getArgument(2), inv.getArgument(3)));
-        // 调用时快照历史内容（running 为可变引用，事后捕获只会看到终态）
+        // Snapshot the history at call time: the running list is mutable and would only show its end state.
         List<List<String>> seen = new ArrayList<>();
         when(assembler.composeGroup(any(), any(), any(), any(), any(), any(), any(), any(), anyList(), any()))
                 .thenAnswer(inv -> {
@@ -192,7 +196,7 @@ class DialogueGroupChatServiceTest {
         CaptureSink sink = new CaptureSink();
         service.groupChat(1L, 1L, 7L, "大家好", sink);
 
-        // 成员1 历史为空；成员2 历史含成员1 的回复——角色可接「对家」的话
+        // The first member sees no history; the second sees the first reply and can answer it.
         assertEquals(2, seen.size());
         assertEquals(0, seen.get(0).size());
         assertEquals(1, seen.get(1).size());
@@ -204,7 +208,7 @@ class DialogueGroupChatServiceTest {
         when(messageService.appendUser(1L, 7L, "大家好")).thenReturn(msg(1L, "user", null, "大家好"));
         when(sessionService.require(1L, 7L)).thenReturn(groupSession());
         when(messageService.listEntities(1L, 7L)).thenReturn(List.of(msg(1L, "user", null, "大家好")));
-        // members 两人，但 awake 只有 np1（np2 睡着）
+        // Two members on the roster but only np1 is awake; np2 is asleep.
         when(groupService.members(1L, 7L))
                 .thenReturn(List.of(member(1L, "npc:1", "沈守拙"), member(2L, "npc:2", "林听竹")));
         when(groupService.awakeMembers(1L, 7L)).thenReturn(List.of(member(1L, "npc:1", "沈守拙")));
@@ -219,6 +223,24 @@ class DialogueGroupChatServiceTest {
         assertEquals(1, done.get("replied"));
         verify(messageService).appendGroup(1L, 7L, "npc:1", "好", null);
         verify(messageService, never()).appendGroup(1L, 7L, "npc:2", "好", null);
+    }
+
+    @Test
+    void groupChatStoresOneKindPerLine() {
+        when(messageService.appendUser(1L, 7L, "大家好")).thenReturn(msg(1L, "user", null, "大家好"));
+        when(sessionService.require(1L, 7L)).thenReturn(groupSession());
+        when(messageService.listEntities(1L, 7L)).thenReturn(List.of(msg(1L, "user", null, "大家好")));
+        when(groupService.members(1L, 7L)).thenReturn(List.of(member(1L, "npc:1", "沈守拙")));
+        when(groupService.awakeMembers(1L, 7L)).thenReturn(List.of(member(1L, "npc:1", "沈守拙")));
+        // Same shape as the single chat: a movement and the line arrive as one paragraph.
+        streamSequence("（放下茶碗）我记下了。");
+        when(messageService.appendGroup(any(), any(), any(), any(), any()))
+                .thenReturn(msg(10L, "group", "npc:1", "x"));
+
+        service.groupChat(1L, 1L, 7L, "大家好", new CaptureSink());
+
+        verify(messageService).appendGroup(eq(1L), eq(7L), eq("npc:1"),
+                eq("（放下茶碗）\n我记下了。"), eq(null));
     }
 
     @Test
@@ -244,7 +266,7 @@ class DialogueGroupChatServiceTest {
     void groupChatSkipsConsecutiveSameSpeaker() {
         when(messageService.appendUser(1L, 7L, "大家好")).thenReturn(msg(1L, "user", null, "大家好"));
         when(sessionService.require(1L, 7L)).thenReturn(groupSession());
-        // 历史末尾是 npc:1 的发言（剔除刚落的 user 后仍以 npc:1 结尾）→ 连选守卫跳过
+        // History ends with npc:1 after the player line is dropped, so the guard skips that member.
         when(messageService.listEntities(1L, 7L))
                 .thenReturn(List.of(msg(1L, "group", "npc:1", "之前说的"), msg(2L, "user", null, "大家好")));
         when(groupService.members(1L, 7L)).thenReturn(List.of(member(1L, "npc:1", "沈守拙")));
@@ -264,12 +286,12 @@ class DialogueGroupChatServiceTest {
     void groupChatNearDuplicateSkipped() {
         when(messageService.appendUser(1L, 7L, "大家好")).thenReturn(msg(1L, "user", null, "大家好"));
         when(sessionService.require(1L, 7L)).thenReturn(groupSession());
-        // 历史末尾（对家）内容 = 成员将生成的内容 → 无进展检测跳过
+        // The last group line already holds what this member is about to generate.
         when(messageService.listEntities(1L, 7L))
                 .thenReturn(List.of(msg(1L, "group", "npc:2", "今日风大，不宜出门"), msg(2L, "user", null, "大家好")));
         when(groupService.members(1L, 7L)).thenReturn(List.of(member(1L, "npc:1", "沈守拙")));
         when(groupService.awakeMembers(1L, 7L)).thenReturn(List.of(member(1L, "npc:1", "沈守拙")));
-        // 成员生成的内容与上一条完全重复
+        // The generated reply repeats the previous line verbatim.
         streamSequence("今日风大，不宜出门");
 
         CaptureSink sink = new CaptureSink();
@@ -287,7 +309,7 @@ class DialogueGroupChatServiceTest {
         when(sessionService.require(1L, 7L)).thenReturn(groupSession());
         when(messageService.listEntities(1L, 7L)).thenReturn(List.of(msg(1L, "user", null, "大家好")));
         stubTwoAwakeMembers();
-        // 成员1 AI 失败 → error（带 memberRef）；成员2 正常 → 整轮继续
+        // The first member fails and reports its own error; the second answers and the round continues.
         doThrow(new AiCallException("网关超时"))
                 .doAnswer(inv -> {
                     java.util.function.Consumer<String> onToken = inv.getArgument(4);
@@ -300,8 +322,8 @@ class DialogueGroupChatServiceTest {
         CaptureSink sink = new CaptureSink();
         service.groupChat(1L, 1L, 7L, "大家好", sink);
 
-        // error 事件带 memberRef（谁失败取决于本轮发言顺序，V1.3 起顺序打乱）
-        assertTrue(sink.events.stream().anyMatch(e -> "error".equals(e.getKey())
+        // A member failure is reported as group-member-error with its ref, never as a terminal error.
+        assertTrue(sink.events.stream().anyMatch(e -> "group-member-error".equals(e.getKey())
                 && ((Map<?, ?>) e.getValue()).get("memberRef") != null));
         Map<String, Object> done = (Map<String, Object>) sink.events.get(sink.events.size() - 1).getValue();
         assertEquals(1, done.get("replied"));
@@ -398,15 +420,15 @@ class DialogueGroupChatServiceTest {
         CaptureSink sink = new CaptureSink();
         service.groupChat(1L, 1L, 7L, "大家好", sink);
 
-        // 记账失败不阻断：整轮 done 仍在
+        // A failed usage write never blocks the round: the closing done still arrives.
         assertEquals("done", sink.events.get(sink.events.size() - 1).getKey());
     }
 
-    // ==================== V1.3 修 D13/D15：发言计划与照抄剪枝 ====================
+    // ==================== speaking plan and echo pruning ====================
 
     @Test
     void planRoundPutsAddressedMemberFirst() {
-        // 玩家点名 → 被点名的人必须开口，且排第一（其余人按贡献度/随机）
+        // Naming a member forces that member to speak, and to speak first.
         List<DialogueGroupMemberVO> roster = List.of(
                 member(1L, "npc:1", "沈守拙"), member(2L, "npc:2", "林听竹"),
                 member(3L, "npc:3", "周小翠"), member(4L, "npc:4", "周先生"));
@@ -417,14 +439,14 @@ class DialogueGroupChatServiceTest {
 
     @Test
     void planRoundVariesOrderAndCanLeaveSomeoneOut() {
-        // V1.3 修 D15：四人场不再「全员固定轮转」——多轮下来至少出现两种不同序列
+        // A table of four no longer takes turns in a fixed order, so rounds must differ and may drop someone.
         List<DialogueGroupMemberVO> roster = List.of(
                 member(1L, "npc:1", "沈守拙"), member(2L, "npc:2", "林听竹"),
                 member(3L, "npc:3", "周小翠"), member(4L, "npc:4", "周先生"));
         java.util.Set<String> orders = new java.util.HashSet<>();
         java.util.Set<Integer> sizes = new java.util.HashSet<>();
         for (int i = 0; i < 40; i++) {
-            // 每轮玩家说的话不同（种子由当轮内容派生），模拟真实的多轮群聊
+            // Each round has a different player line, and the seed derives from it.
             List<DialogueGroupMemberVO> plan = service.planRound(roster, List.of(), "第" + i + "句：大家今天忙吗");
             orders.add(plan.stream().map(DialogueGroupMemberVO::characterRef).collect(java.util.stream.Collectors.joining(",")));
             sizes.add(plan.size());
@@ -436,7 +458,7 @@ class DialogueGroupChatServiceTest {
 
     @Test
     void cleanReplyStripsCopiedSentence() {
-        // V1.3 修 D13：别人刚说的整句（≥12 字）被搬进新回复 → 剪掉该子句，保留角色自己的话
+        // A clause of twelve or more characters copied from the other speaker is cut; the rest stays.
         List<ActorDialogueMessage> running = List.of(
                 msg(1L, "group", "npc:2", "你给我捎句话给大牛，让他明早把船撑到河埠头来等我"));
         String out = service.cleanReply("行，我记下了。你给我捎句话给大牛，让他明早把船撑到河埠头来等我。",
@@ -451,16 +473,40 @@ class DialogueGroupChatServiceTest {
                 msg(1L, "group", "npc:2", "你给我捎句话给大牛，让他明早把船撑到河埠头来等我"));
         String out = service.cleanReply("你给我捎句话给大牛，让他明早把船撑到河埠头来等我。",
                 running, member(1L, "npc:1", "沈守拙"));
-        assertEquals("", out, "整句都是别人的话时应返回空串（本轮不发言）");
+        assertEquals("", out, "a reply made only of another speaker's words leaves nothing to say");
     }
 
     @Test
     void cleanReplyStripsPlayerLineEcho() {
-        // 实测：角色开口先复读玩家整句（「几位都在啊，今儿这雨下得怪。」）再加半句自己的
+        // Characters tend to open by repeating the player's line and then adding one of their own.
         String playerLine = "几位都在啊，今儿这雨下得怪。";
         String out = service.cleanReply("几位都在啊，今儿这雨下得怪。闷了一整日，这会儿倒淋得人心里发慌。",
                 List.of(), member(1L, "npc:1", "沈守拙"), playerLine);
-        assertFalse(out.contains("几位都在啊"), "玩家整句不得被原样复读");
+        assertFalse(out.contains("几位都在啊"), "the player's line must not be repeated verbatim");
         assertTrue(out.contains("闷了一整日"));
+    }
+
+    @Test
+    void cleanReplyDropsEchoedPromptLabel() {
+        // Real failure: the model echoed the prompt marker and the reply reached the player as an
+        // empty bubble reading "【This turn】". A label is scaffolding, not the character's line.
+        String out = service.cleanReply(
+                "Rain's heavy enough already. [This turn]",
+                List.of(), member(1L, "npc:1", "Geoffrey"));
+        assertFalse(out.contains("This turn"), "the prompt label must not survive cleaning: " + out);
+        assertTrue(out.contains("Rain's heavy enough already"), "the spoken line stays: " + out);
+    }
+
+    @Test
+    void cleanReplyDropsReplyThatIsOnlyAPromptLabel() {
+        String out = service.cleanReply("[This turn]", List.of(), member(1L, "npc:1", "Geoffrey"));
+        assertEquals("", out, "a marker-only answer leaves no line to store: " + out);
+    }
+
+    @Test
+    void withoutPromptMarkersLeavesCleanReplyUntouched() {
+        String text = "（sets down the jug）The brook's run high since midnight.";
+        assertEquals(text, DialogueGroupChatService.withoutPromptMarkers(text),
+                "already-clean replies must keep their exact shape so no replace event is sent");
     }
 }

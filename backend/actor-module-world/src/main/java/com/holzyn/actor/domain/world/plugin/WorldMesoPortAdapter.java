@@ -23,9 +23,9 @@ import com.holzyn.actor.domain.world.entity.ActorMesoMembership;
 import com.holzyn.actor.domain.world.repository.ActorMesoGroupRepository;
 import com.holzyn.actor.domain.world.repository.ActorMesoMembershipRepository;
 import com.holzyn.actor.domain.world.service.MesoCoordinationService;
-import com.holzyn.actor.shared.dto.WorldMesoGroupView;
-import com.holzyn.actor.shared.dto.WorldMesoMembershipView;
-import com.holzyn.actor.shared.port.WorldMesoPort;
+import com.holzyn.actor.shared.dto.world.WorldMesoGroupView;
+import com.holzyn.actor.shared.dto.world.WorldMesoMembershipView;
+import com.holzyn.actor.shared.port.world.WorldMesoPort;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -35,7 +35,7 @@ import java.util.List;
  * {@link WorldMesoPort} 的过渡实现。
  *
  * <p><b>为什么住在 legacy</b>：两张表的仓储虽已迁入 {@code actor-module-world}，但消费方
- * （character 的关系拓扑）仍在 legacy；插件不允许依赖 legacy，胶水只能暂时放这边，R7 清零。</p>
+ * （character 的关系拓扑）仍在 legacy；插件不允许依赖 legacy，胶水只能暂时放这边， 清零。</p>
  *
  * <p><b>行为等价性</b>：与 {@code CharacterRelationMetaResolver} 迁移前的查询逐条对齐——</p>
  * <ul>

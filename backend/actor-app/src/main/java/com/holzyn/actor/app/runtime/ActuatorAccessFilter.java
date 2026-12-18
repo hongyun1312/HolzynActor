@@ -32,46 +32,50 @@ import java.io.IOException;
 import java.util.Set;
 
 /**
- * {@code /actuator/modules} 与 {@code /actuator/engines} 的回环访问限制（R4a；P1 扩到 engines）。
+ * Restricts /actuator/modules and /actuator/engines to loopback access (extended to engines 
+ * P1).
  *
- * <p><b>为什么需要这层过滤</b>：本服务从未配置 {@code server.address}，默认监听所有网卡。
- * {@code /actuator/modules} 会把端口名、Bean 名、模块包名摊开；{@code /actuator/engines}
- * 虽然只返回模块归属与计数，但仍属于内部结构——不该对局域网敞开。要么改监听地址
- * （会破坏桌面端与既有部署），要么在端点入口做限制，这里取后者。</p>
+ * The filter is needed because the service never configures server.address and therefore listens on
+ * every network interface. /actuator/modules exposes port names, bean names, and module packages, and
+ * /actuator/engines, although it returns only module ownership and counts, still reveals internal
+ * structure that should not be open to the local network. The alternatives are changing the listen
+ * address, which would break the desktop client and existing deployments, or restricting the
+ * endpoints at their entry point; the latter is used here.
  *
- * <p><b>为什么不是 {@code EndpointFilter}</b>：施工图原本写的是 Spring Boot 的
- * {@code EndpointFilter.InvocationContext}，但 <b>Boot 4.1 已移除请求级过滤 API</b>——
- * 现在 {@code org.springframework.boot.actuate.endpoint.EndpointFilter} 只剩发现期
- * {@code match(ExposableEndpoint)}，拿不到 {@code HttpServletRequest}。
- * 因此改用装配点（{@code actor-app}）的 servlet 过滤器：容器不引入 Web 依赖，
- * 限制放在「装配点负责运行环境」的职责里，比让容器依赖整个 web 栈更干净。</p>
+ * This is a servlet filter at the assembly point, actor-app, rather than an EndpointFilter, because
+ * the original plan named Spring Boot EndpointFilter.InvocationContext but Boot 4.1 removed the
+ * request-level filtering API: org.springframework.boot.actuate.endpoint.EndpointFilter now exposes
+ * only match(ExposableEndpoint) at discovery time and cannot reach the HttpServletRequest. Keeping the
+ * restriction in the assembly point, whose responsibility is the runtime environment, is cleaner than
+ * making the container depend on the whole web stack.
  *
- * <p><b>为什么拒绝时返回 404 而不是 403</b>：403 等于确认「这个端点存在，只是你没权限」，
- * 反而暴露了信息面；404 与「路径根本不存在」不可区分，符合「不确认敏感资源存在」的默认姿势。</p>
+ * Rejections return 404 rather than 403, because 403 confirms that the endpoint exists and only the
+ * caller lacks permission, which leaks information, whereas 404 is indistinguishable from a path that
+ * does not exist and matches the default posture of not confirming that a sensitive resource exists.
  *
- * <p><b>为什么不看 {@code X-Forwarded-For}</b>：该头可伪造。只有 {@code getRemoteAddr()}
- * 是 TCP 层事实；将来若真上反向代理，应改由代理侧限制，而不是信任一个能随便写的头。</p>
+ * X-Forwarded-For is ignored because the header is forgeable. Only getRemoteAddr() reflects a TCP-level
+ * fact, and if a reverse proxy is ever introduced the restriction belongs on the proxy side rather than
+ * in trust placed on a freely written header.
  */
 @Component
 public class ActuatorAccessFilter extends OncePerRequestFilter {
 
     private static final Logger log = LoggerFactory.getLogger(ActuatorAccessFilter.class);
 
-    /** 受保护端点的路径前缀（health 必须保持对监控系统可见；诊断端点只允许回环）。 */
+    /** Path prefixes of the protected endpoints; health must stay visible to monitoring and only the diagnostic endpoints are loopback-only. */
     static final Set<String> PROTECTED_PATHS = Set.of("/actuator/modules", "/actuator/engines");
 
-    /** 回环地址的三种规范写法（IPv4 / IPv6 压缩 / IPv6 全写）。 */
+    /** The three canonical loopback spellings: IPv4, compressed IPv6, and expanded IPv6. */
     private static final Set<String> LOOPBACK_ADDRESSES = Set.of("127.0.0.1", "::1", "0:0:0:0:0:0:0:1");
 
-    /** 本地回环的 IPv4 段前缀（127.0.0.0/8 全是本机）。 */
+    /** Prefix of the loopback IPv4 range, where all of 127.0.0.0/8 is local. */
     private static final String LOOPBACK_V4_PREFIX = "127.";
 
     private final RuntimeProperties properties;
 
     /**
-     * 构造器注入（R03：禁止字段注入）。
-     *
-     * @param properties 容器配置（读 {@code endpoint-allow-remote}）
+     * Constructor injection, since R03 forbids field injection. The properties supply
+     * endpoint-allow-remote.
      */
     public ActuatorAccessFilter(RuntimeProperties properties) {
         this.properties = properties;
@@ -91,10 +95,8 @@ public class ActuatorAccessFilter extends OncePerRequestFilter {
     }
 
     /**
-     * 路径是否命中受保护端点（允许带查询串与尾斜杠）。
-     *
-     * @param request 请求
-     * @return true 表示需要做回环校验
+     * Reports whether the path hits a protected endpoint, tolerating a query string and a trailing
+     * slash.
      */
     static boolean isProtected(HttpServletRequest request) {
         String uri = request.getRequestURI();
@@ -112,13 +114,10 @@ public class ActuatorAccessFilter extends OncePerRequestFilter {
     }
 
     /**
-     * 是否为回环地址。
+     * Reports whether the address is a loopback address.
      *
-     * <p>只做字符串判断、不做 DNS 反解：{@code InetAddress.getByName} 会触发解析，
-     * 在容器里既慢又可能被恶意主机名拖住。</p>
-     *
-     * @param remoteAddr {@code request.getRemoteAddr()} 的原始值
-     * @return true 表示来自本机
+     * The check compares strings and performs no DNS reverse lookup, because InetAddress.getByName
+     * triggers resolution, which is slow in a container and can be stalled by a malicious host name.
      */
     static boolean isLoopback(String remoteAddr) {
         if (remoteAddr == null || remoteAddr.isBlank()) {

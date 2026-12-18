@@ -18,10 +18,11 @@
 
 package com.holzyn.actor.domain.world.service;
 
-import com.holzyn.actor.shared.dto.NpcStateView;
-import com.holzyn.actor.shared.port.NpcStatePort;
+import com.holzyn.actor.shared.dto.character.NpcStateView;
+import com.holzyn.actor.shared.util.PromptSections;
+import com.holzyn.actor.shared.port.character.NpcStatePort;
 import com.holzyn.actor.shared.port.TraceContextPort;
-import com.holzyn.actor.shared.port.AiIntensityPort;
+import com.holzyn.actor.shared.port.ai.AiIntensityPort;
 import com.holzyn.actor.domain.world.config.BehaviorDiversityProperties;
 import com.holzyn.actor.domain.world.entity.ActorMacroDiversity;
 import com.holzyn.actor.domain.world.entity.ActorMesoGroup;
@@ -81,8 +82,10 @@ public class BehaviorDiversityService {
     /** 角色状态端口（情绪/生理状态源；npc 插件必然提供，构造器注入使 R03 少一条冻结违规） */
     private final NpcStatePort npcStatePort;
 
-    /** AI 强度档位（字段注入保持构造器不变，null=按 full 全开） */
-    @Autowired(required = false)
+    /**
+     * AI 强度档位（）。
+     */
+    @Autowired
     private AiIntensityPort aiIntensityPort;
 
     // ==================== 决策前注入（AgentRuntime.resolveDecision 挂钩） ====================
@@ -106,7 +109,7 @@ public class BehaviorDiversityService {
         if (!props.isEnabled() || projectId == null || actorRef == null) {
             return null;
         }
-        String level = aiIntensityPort == null ? AiIntensityPort.FULL : aiIntensityPort.intensityOf(projectId);
+        String level = aiIntensityPort.intensityOf(projectId);
         if (AiIntensityPort.PROGRAMMATIC.equals(level)) {
             return null;
         }
@@ -118,39 +121,40 @@ public class BehaviorDiversityService {
         Map<String, Double> t = normalizeTraits(traits, actorRef);
         List<String> channels = new ArrayList<>();
         List<String> notes = new ArrayList<>();
-        StringBuilder sb = new StringBuilder("【状态涟漪】");
+        StringBuilder sb = new StringBuilder(PromptSections.STATE_RIPPLE);
         int used = 6;
 
-        // ① 偏好波动（OCEAN 派生；幅度受人格稳定度钳制 + 日内衰减）
+        // Channel 1: preference drift derived from OCEAN, damped by personality stability and
+        // decayed within the day.
         double pref = preferenceStrength(t, mult) * decay;
         if (pref > 0.01) {
             channels.add("preference");
             String bias = preferenceBias(actorRef, t);
-            String line = "\n· 今日心绪略偏「" + bias + "」（意愿 " + Math.round(pref * 100) + "%）";
+            String line = "\n- Mood today: \"" + bias + "\" (+" + Math.round(pref * 100) + "%)";
             notes.add("OCEAN 偏好波动");
             if (append(sb, line, used, props.getMaxContextLength())) {
                 used = sb.length();
             }
         }
 
-        // ② 情绪干扰（PAD 偏离基线）
+        // Channel 2: emotional interference, the distance of the PAD state from its baseline.
         double emo = emotionStrength(projectId, actorRef, mult) * decay;
         if (emo > 0.01) {
             channels.add("emotion");
             String emoDesc = emotionBias(projectId, actorRef);
-            String line = "\n· 情绪正在影响判断（" + emoDesc + "，干扰 " + Math.round(emo * 100) + "%）";
+            String line = "\n- Emotion: \"" + emoDesc + "\" (+" + Math.round(emo * 100) + "%)";
             notes.add("PAD 情绪偏离基线");
             if (append(sb, line, used, props.getMaxContextLength())) {
                 used = sb.length();
             }
         }
 
-        // ③ 社会参照（同组近期行为从众）
+        // Channel 3: social reference, following what the group has been doing.
         String social = socialReference(projectId, actorRef, sec);
         double socialStr = social == null ? 0.0 : props.getSocialReferenceStrength() * mult;
         if (social != null) {
             channels.add("social");
-            String line = "\n· " + social;
+            String line = "\n- " + social;
             notes.add("同组行为从众");
             if (append(sb, line, used, props.getMaxContextLength())) {
                 used = sb.length();
@@ -179,22 +183,23 @@ public class BehaviorDiversityService {
         return Math.max(0.0, Math.min(1.0, base * stability * mult));
     }
 
-    /** 偏好方向（角色稳定基线：开放性高→探索、尽责性高→守序、外倾高→社交、神经质高→避险）。 */
+    /** Stable preference direction: high openness explores, high extraversion socialises,
+     *  high neuroticism avoids risk, the rest stay orderly or keep to their own business. */
     public static String preferenceBias(String actorRef, Map<String, Double> t) {
         double openness = t.getOrDefault("openness", 0.5);
         double extraversion = t.getOrDefault("extraversion", 0.5);
         double neuroticism = t.getOrDefault("neuroticism", 0.5);
         double pick = stableHash(actorRef) % 100 / 100.0;
         if (openness > 0.65 && pick < 0.6) {
-            return "好奇探索";
+            return "curious exploration";
         }
         if (extraversion > 0.65 && pick < 0.7) {
-            return "与人来往";
+            return "seeking company";
         }
         if (neuroticism > 0.6 && pick < 0.6) {
-            return "谨慎避险";
+            return "cautious risk avoidance";
         }
-        return pick < 0.5 ? "稳妥守序" : "守住本分";
+        return pick < 0.5 ? "steady order" : "minding your own business";
     }
 
     /** 情绪干扰强度：愉悦偏离基线 + 情绪强度（0~1）。 */
@@ -211,14 +216,14 @@ public class BehaviorDiversityService {
         return Math.max(0.0, Math.min(1.0, s * props.getEmotionWeight() * mult));
     }
 
-    /** 情绪方向描述（愉悦偏低→消极保守；偏高→积极冒进）。 */
+    /** Emotional direction: low pleasure leans cautious, high pleasure leans bold. */
     String emotionBias(Long projectId, String actorRef) {
         NpcStateView st = stateOf(projectId, actorRef);
         if (st == null || st.emotionPleasure() == null) {
-            return "情绪平稳";
+            return "steady";
         }
         double p = st.emotionPleasure();
-        return p < 0.0 ? "心情低落，行事偏保守" : (p > 0.25 ? "兴致正高，倾向大胆" : "情绪平稳");
+        return p < 0.0 ? "low, so cautious" : (p > 0.25 ? "high, so bold" : "steady");
     }
 
     /**
@@ -275,7 +280,8 @@ public class BehaviorDiversityService {
         if (best == null) {
             return null;
         }
-        return "同组 " + bestN + " 人近期都在「" + MacroBehaviorClass.displayOf(best) + "」，你被带着随大流";
+        return bestN + " of your group-mates have lately been " + best.replace('_', ' ')
+                + " at the same time; you are being carried along with them";
     }
 
     // ==================== 记录 / 辅助 ====================

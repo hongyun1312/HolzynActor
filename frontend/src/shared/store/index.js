@@ -18,33 +18,34 @@
 
 import { defineStore } from 'pinia'
 import { fetchAccountMe, fetchAccount, saveAccount, markAccountOnboarded, markLayoutTourSeen as markLayoutTourSeenApi } from '@/shared/api/account'
+import { t } from '@/i18n'
 
 /**
- * 本地账户 store（替代原认证/登录 store）。
- * <p>职责：管理本地个人账户信息（昵称/头像/签名/结构化档案/个人档案）与首次设置向导状态：
- * 首次启动加载 /api/local-account/me，若未完成向导则引导进入首次设置页；账户信息供顶栏/侧边栏展示。</p>
- * <p>本地单用户模式：userId 恒为 1（与后端 LocalAccountService.LOCAL_USER_ID 一致）。</p>
+ * Local account store.
+ *
+ * Loads /api/local-account/me on startup, tracks onboarding for the first-run wizard and exposes
+ * the profile shown in the top bar and sidebar. The local single-user id is always 1.
  */
 export const useAccountStore = defineStore('account', {
   state: () => ({
-    loaded: false,     // 是否已加载账户
-    account: null,     // 本地账户 LocalAccountVO
-    onboarded: false   // 是否已完成首次设置向导
+    loaded: false,     // Account has been loaded
+    account: null,     // LocalAccountVO
+    onboarded: false   // First-run setup completed
   }),
   getters: {
-    // 当前用户 ID（本地单用户恒 1）
+    // Local single-user id
     userId: () => 1,
-    // 展示昵称（缺省「本地用户」）
-    nickname: (state) => state.account?.nickname || '本地用户',
-    // 头像 URL
+    // Display nickname, falling back to the localized default
+    nickname: (state) => state.account?.nickname || t('shared.account.localUser'),
+    // Avatar URL
     avatarUrl: (state) => state.account?.avatarUrl || '',
-    // 是否完成首次设置（未加载时按未完成处理，首次启动引导向导）
+    // Onboarding completes only after loaded; unloaded accounts are treated as not onboarded
     isOnboarded: (state) => state.loaded && state.onboarded,
-    // 上次所在项目 ID（世界沙盘 S1：应用启动直达上次项目；null=无）
+    // Last project id used for startup redirects
     lastProjectId: (state) => state.account?.lastProjectId ?? null
   },
   actions: {
-    // 加载本地账户（幂等：仅首次请求；force 强制刷新）
+    // Load the account once unless forced
     async loadAccount(force = false) {
       if (this.loaded && !force) return this
       try {
@@ -52,7 +53,7 @@ export const useAccountStore = defineStore('account', {
         this.account = me.account || null
         this.onboarded = !!me.onboarded
       } catch (_) {
-        // 后端未就绪时保持空账户（页面仍可进入，向导兜底）
+        // Keep an empty account when the backend is unavailable.
         this.account = null
         this.onboarded = false
       } finally {
@@ -60,37 +61,34 @@ export const useAccountStore = defineStore('account', {
       }
       return this
     },
-    // 保存/更新本地账户（保存后同步本地状态；onboarded=1 视为完成向导）
+    // Save the account and sync local state; onboarded=1 finishes the wizard
     async save(payload) {
       const vo = await saveAccount(payload)
       this.account = vo
       this.onboarded = !!vo.onboarded
       return vo
     },
-    // 标记首次设置向导完成
+    // Mark the first-run setup complete
     async completeOnboarding() {
       const vo = await markAccountOnboarded()
       this.account = vo
       this.onboarded = true
       return vo
     },
-    // 刷新账户（设置页编辑后调用）
+    // Refresh the account after editing it in settings
     async refresh() {
       const vo = await fetchAccount()
       this.account = vo
       this.onboarded = !!vo.onboarded
       return vo
     },
-    /**
-     * 标记「界面导览」已看过（后端持久化，避免桌面端 origin 变化导致 localStorage 标记丢失后每次启动重播）。
-     * <p>幂等：账户已是已看过态时不再请求；请求失败静默（本机 localStorage 仍记录）。</p>
-     */
+    /** Persist the layout tour flag server-side; the local flag still works when the backend fails. */
     async markLayoutTourSeen() {
       if (Number(this.account?.layoutTourSeen) === 1) return
       try {
         const vo = await markLayoutTourSeenApi()
         if (vo && this.account) this.account = { ...this.account, layoutTourSeen: vo.layoutTourSeen }
-      } catch (_) { /* 后端不可用：本机标记仍生效，不阻塞 */ }
+      } catch (_) { /* The local flag still applies when the backend is unavailable. */ }
     }
   }
 })

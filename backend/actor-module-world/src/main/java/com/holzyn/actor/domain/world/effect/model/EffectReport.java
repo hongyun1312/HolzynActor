@@ -22,7 +22,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 一批效果 op 的落地报告（M3）。
+ * 一批效果 op 的落地报告。
  *
  * <p>成功返回每个 op 的状态；失败由 {@link EffectApplyException} 抛出，事务整批回滚，
  * 调用方据此把 {@code actor_plan.reason_code} 写成 {@code EFFECT_FAILED:{i}}。</p>

@@ -1,8 +1,8 @@
 package com.holzyn.actor.domain.world.service;
 
 import com.holzyn.actor.domain.project.entity.ActorProject;
-import com.holzyn.actor.shared.dto.ProjectView;
-import com.holzyn.actor.shared.port.ProjectPort;
+import com.holzyn.actor.shared.dto.project.ProjectView;
+import com.holzyn.actor.shared.port.project.ProjectPort;
 import com.holzyn.actor.domain.world.dto.WorldClockDTO;
 import com.holzyn.actor.domain.world.entity.ActorWorldClock;
 import com.holzyn.actor.domain.world.repository.ActorWorldClockRepository;
@@ -23,24 +23,27 @@ import static org.mockito.Mockito.when;
 import com.holzyn.actor.domain.world.service.WorldClockService;
 
 /**
- * WorldClockService「世界时间单一权威」单元测试（2026-09-25 长跑第 3 轮抓修·时间口径统一）。
+ * Unit tests for world time as a single authority in WorldClockService, written while fixing the third long run on
+ * by unifying the time reading.
  *
- * <p>缺陷背景（第 3 轮长跑实证）：世界时间曾有两个并行来源——① 引擎推进位置
- * （{@code last_game_second}，AI 提示词时间感 / 角色作息 / 昼夜光照 / 时间线事件都用它）；
- * ② 真实锚点 × 速率的「流动换算」（世界时钟 API、设置页、时间线记忆节点用它）。世界停止
- * （未激活/应用关闭/被 AI 拖慢）期间②继续虚跑、①冻结，恢复 5 天前的基线后两者相差约
- * 120 游戏日：AI 眼里是 0001年01月01日 00时，玩家看到的是 0001年05月03日 19时，同一决策链里
- * 一半组件看引擎时钟、一半看流动时钟。本测试锁定统一后的不变量：</p>
- * <ul>
- *   <li>对外一切世界时间字段（gameSecond/gameHour/day/hourOfDay/periodText/gameTimeText）与
- *       {@code currentGameHour} 一律等于引擎推进位置；</li>
- *   <li>流动换算降级为诊断字段（flowingGameSecond/flowingGameHour/clockLagGameSeconds），
- *       仅用于观测世界落后真实流逝的量；</li>
- *   <li>真实时刻 → 世界时间（gameSecondAt/gameHourAt）以引擎位置为基准点反推，at=now 时严格等于
- *       世界时钟显示值；</li>
- *   <li>世界时间校准（alignWorldTimeSeconds / 起始游戏时刻变更）同时移动权威位置与锚点，且设置页
- *       回声（值未变）不得把世界时间拨回。</li>
- * </ul>
+ * Defect background from that run: world time had two sources in parallel. One was the engine position, held in
+ * last_game_second and used by the AI prompt time sense, character routines, day and night lighting and timeline
+ * events. The other was a flowing conversion of real anchor times the rate, used by the world clock API, the settings
+ * page and timeline memory nodes. While the world was stopped, whether because it was not activated, the application
+ * was closed, or the AI slowed it down, the second kept running while the first froze, and after restoring a baseline
+ * five real days old the two differed by about 120 game days. The AI saw month 1 day 1 at 00:00 while the player saw
+ * month 5 day 3 at 19:00, and within one decision chain half the components read the engine clock while half read the
+ * flowing one. This test locks in the invariants of the unified model:
+ *
+ * 1. Every outward world time field, namely gameSecond, gameHour, day, hourOfDay, periodText and gameTimeText, plus
+ *    currentGameHour, always equals the engine position.
+ * 2. The flowing conversion is demoted to diagnostic fields, flowingGameSecond, flowingGameHour and
+ *    clockLagGameSeconds, used only to observe how far the world trails real elapsed time.
+ * 3. Mapping a real instant to world time through gameSecondAt and gameHourAt extrapolates from the engine position as
+ *    the base point, so at the current instant the result equals the value the world clock displays.
+ * 4. Calibrating world time, through alignWorldTimeSeconds or a change of the starting game instant, moves both the
+ *    authoritative position and the anchor, and an echo from the settings page where the value did not change must
+ *    never wind world time back.
  */
 class WorldClockUnifiedTimeTest {
 
@@ -56,7 +59,7 @@ class WorldClockUnifiedTimeTest {
         return new ProjectView(1L, 1L, "项目", java.time.LocalDateTime.now());
     }
 
-    /** 恢复基线的真实场景：引擎位置 = 冻结进度（3 小时 3 分 30 秒），锚点停在 5 真实日前。 */
+    /** The realistic restore case: the engine position holds the frozen progress of three hours, three minutes and thirty seconds, while the anchor sits five real days back. */
     private ActorWorldClock restoredBaselineClock() {
         ActorWorldClock c = new ActorWorldClock();
         c.setProjectId(1L);
@@ -77,12 +80,15 @@ class WorldClockUnifiedTimeTest {
         when(clockRepo.save(any(ActorWorldClock.class))).thenAnswer(inv -> inv.getArgument(0));
     }
 
-    // ==================== ① 对外世界时间字段 = 引擎推进位置 ====================
+    // ==================== 1. Outward world time fields follow the engine position ====================
 
     /**
-     * 恢复基线（锚点 5 真实日前）：对外时间字段必须是引擎位置，而不是流动换算值。
-     * <p>这是缺陷的直接回归：统一前十字段全部取流动换算 → 0001年05月03日 19 时（约 120 游戏日之后），
-     * 与 AI 提示词时间感（引擎位置 0001年01月01日 03 时）互相矛盾。</p>
+     * Restoring a baseline whose anchor is five real days old: the outward time fields must show the engine position
+     * rather than the flowing conversion.
+     *
+     * This is the direct regression for the defect. Before unification all ten fields took the flowing conversion and
+     * reported month 5 day 3 at 19:00, some 120 game days ahead, which contradicted the AI prompt time sense reading
+     * month 1 day 1 at 03:00 from the engine position.
      */
     @Test
     void voWorldTimeFollowsEnginePositionNotFlowingConversion() {
@@ -104,8 +110,9 @@ class WorldClockUnifiedTimeTest {
     }
 
     /**
-     * 流动换算降级为诊断口径：flowingGameSecond 保留「真实流逝 × 速率」的推算值，
-     * clockLagGameSeconds = 流动值 − 权威值（世界落后真实流逝的量），供长跑观测推进是否掉速。
+     * The flowing conversion is demoted to a diagnostic reading: flowingGameSecond keeps the projection of real
+     * elapsed time times the rate, and clockLagGameSeconds is the flowing value minus the authoritative one, the amount
+     * by which the world trails real elapsed time, which a long run watches to see whether advancement slows down.
      */
     @Test
     void flowingConversionIsDiagnosticOnly() {
@@ -124,13 +131,35 @@ class WorldClockUnifiedTimeTest {
     }
 
     /**
-     * 暂停时流动口径冻结在暂停时刻（诊断值不虚跑），权威时间仍为引擎位置。
+     * A trailing amount cannot be negative. When the engine drains a queued backlog in one tick after opening, or
+     * when world time is calibrated forward, the engine sits ahead of the wall-clock projection and the raw
+     * difference went negative - the live run read -3138 right after a reopen.
+     */
+    @Test
+    void lagSaturatesAtZeroWhenEngineRunsAheadOfProjection() {
+        ActorWorldClock c = restoredBaselineClock();
+        c.setWorldStartAt(LocalDateTime.now());
+        c.setWorldStartGameHour(0L);
+        c.setLastGameSecond(100_000L);
+        stubClock(c);
+
+        WorldClockVO vo = service().toVO(c);
+
+        assertEquals(100_000L, vo.getGameSecond(), "权威时间仍是引擎位置");
+        assertEquals(0L, vo.getClockLagGameSeconds().longValue(),
+                "引擎领先推算值时滞后量饱和为 0（负值曾读作 -3138）");
+    }
+
+    /**
+     * While paused the flowing reading freezes at the pause instant, so the diagnostic value does not keep running,
+     * and the authoritative time remains the engine position.
      */
     @Test
     void pausedClockFreezesFlowingDiagnostic() {
         ActorWorldClock c = restoredBaselineClock();
-        // 两个参考时刻必须取自同一个 now：分开调 now() 会跨越秒边界，
-        // 差值变成 7199 秒而不是 7200 秒（真机全量跑时蓝过一次，与业务逻辑无关）。
+        // Both reference instants have to come from the same now, because separate now() calls can straddle a second
+        // boundary and turn the difference into 7199 seconds instead of 7200. That once failed a full run on real
+        // hardware and had nothing to do with business logic.
         LocalDateTime now = LocalDateTime.now();
         c.setPaused(1);
         c.setPausedAt(now.minusHours(2));
@@ -145,17 +174,18 @@ class WorldClockUnifiedTimeTest {
                 "流动口径冻结在暂停时刻：锚点后 4 真实小时中只计到暂停时刻的 2 小时 × 24");
     }
 
-    // ==================== ② currentGameHour 全链同源 ====================
+    // ==================== 2. currentGameHour shares one source across the chain ====================
 
     /**
-     * {@code currentGameHour} 与 {@code currentEngineGameHour} 同源：全部消费方（PlanningService/
-     * DecisionService/PerceptionService/AutonomousChatService/WorldEventService 等）拿到同一个时刻，
-     * 秒级列优先于兼容派生列（两列不一致时以秒级为准）。
+     * currentGameHour and currentEngineGameHour share one source, so every consumer, among them PlanningService,
+     * DecisionService, PerceptionService, AutonomousChatService and WorldEventService, receives the same instant. The
+     * second level column outranks the compatibility derived column, so the second level value wins when the two
+     * disagree.
      */
     @Test
     void currentGameHourUnifiedWithEnginePosition() {
         ActorWorldClock c = restoredBaselineClock();
-        c.setLastGameHour(999L); // 故意让兼容派生列与秒级列不一致
+        c.setLastGameHour(999L); // deliberately make the compatibility column disagree with the second level one
         when(clockRepo.findByProjectId(1L)).thenReturn(Optional.of(c));
 
         assertEquals(3L, service().currentEngineGameHour(1L).longValue(), "秒级权威优先（11010/3600=3）");
@@ -163,7 +193,8 @@ class WorldClockUnifiedTimeTest {
     }
 
     /**
-     * 兼容派生列为空（存量行）时按秒级位置派生，不返回 null——避免消费方退化为「时刻未知」。
+     * When the compatibility column is null, as happens on existing rows, the value is derived from the second level
+     * position instead of returning null, so no consumer degrades into an unknown instant.
      */
     @Test
     void currentEngineGameHourFallsBackToSecondColumn() {
@@ -177,11 +208,12 @@ class WorldClockUnifiedTimeTest {
         assertEquals(2L, service().currentEngineGameHour(1L).longValue(), "7200 秒=2 游戏小时");
     }
 
-    // ==================== ③ 真实时刻 → 世界时间（统一映射） ====================
+    // ==================== 3. From a real instant to world time, the unified mapping ====================
 
     /**
-     * gameSecondAt 以引擎位置为基准点反推：at=now 时严格等于世界时钟显示值；
-     * 过去时刻按真实流逝 × 速率回退；未来时刻返回当前位置；超出可反推窗口收敛到 0。
+     * gameSecondAt extrapolates from the engine position as the base point, so it equals the world clock display at the
+     * current instant, rolls a past instant back by real elapsed time times the rate, returns the current position for a
+     * future instant and converges to 0 beyond the window it can extrapolate over.
      */
     @Test
     void gameSecondAtIsAnchoredOnEnginePosition() {
@@ -206,8 +238,9 @@ class WorldClockUnifiedTimeTest {
     }
 
     /**
-     * gameHourAt（R3 staleness 基准）：换算基准改为引擎位置后，「时间差」语义不变
-     * ——同一基准点下差值 = 真实流逝 × 速率（staleness 只比较两端差值）。
+ * gameHourAt, the base for staleness: anchoring the conversion on the engine position keeps the meaning of a
+     * time difference, since across one base point the difference is real elapsed time times the rate and staleness
+     * only compares the two ends.
      */
     @Test
     void gameHourAtKeepsStalenessDifferenceSemantics() {
@@ -221,11 +254,12 @@ class WorldClockUnifiedTimeTest {
         assertEquals(24L, nowHour - hourAgo, "1 真实小时 × rate24 = 24 游戏小时（staleness 阈值语义不变）");
     }
 
-    // ==================== ④ 世界时间校准与回声容忍 ====================
+    // ==================== 4. World time calibration and echo tolerance ====================
 
     /**
-     * 世界时间校准（世界初始化/设置页「起始游戏时刻」）：同时移动权威位置并把锚点重基到该时刻
-     * ——重基瞬间流动诊断值与权威位置相等（此后两者的差只反映本次运行内的落后量）。
+     * World time calibration, driven by world initialisation or the starting game instant on the settings page, moves
+     * the authoritative position and rebases the anchor to that instant at the same time, so right after the rebase the
+     * flowing diagnostic equals the authoritative position and any later difference only reflects lag within this run.
      */
     @Test
     void alignWorldTimeMovesAuthorityAndRebasesAnchor() {
@@ -247,7 +281,8 @@ class WorldClockUnifiedTimeTest {
     }
 
     /**
-     * 设置页保存「起始游戏时刻」变更 ⇒ 世界时间随之校准（字段不再静默失效）。
+     * Changing the starting game instant on the settings page calibrates world time along with it, so the field no
+     * longer silently has no effect.
      */
     @Test
     void updateClockStartHourChangeCalibratesWorldTime() {
@@ -262,13 +297,14 @@ class WorldClockUnifiedTimeTest {
     }
 
     /**
-     * 设置页回声容忍：保存时把页面加载读到的原值一并回传（值未变）⇒ 不得校准——
-     * 否则每保存一次就把世界时间拨回页面加载时刻（世界在期间已推进）。
+     * Echo tolerance for the settings page: saving sends back the original value the page read on load, which has not
+     * changed, and that must not calibrate anything, because otherwise every save would wind world time back to the
+     * moment the page loaded while the world has advanced since.
      */
     @Test
     void updateClockEchoOfUnchangedStartHourDoesNotRewindWorld() {
         ActorWorldClock c = restoredBaselineClock();
-        c.setWorldStartGameHour(3L); // 重基后的自然状态：锚点小时 = 引擎小时
+        c.setWorldStartGameHour(3L); // the natural state after a rebase, where the anchor hour equals the engine hour
         stubClock(c);
 
         service().updateClock(1L, 1L, new WorldClockDTO(24, null, null, null, 3L));
@@ -277,7 +313,8 @@ class WorldClockUnifiedTimeTest {
     }
 
     /**
-     * 只改真实锚点时刻：权威世界时间不变（世界时间以引擎位置为准），仅调整诊断映射。
+     * Changing only the real anchor instant leaves the authoritative world time untouched, because world time follows
+     * the engine position, and only adjusts the diagnostic mapping.
      */
     @Test
     void updateClockAnchorOnlyKeepsWorldTime() {
@@ -294,8 +331,8 @@ class WorldClockUnifiedTimeTest {
     }
 
     /**
-     * 关闭「世界持续运行」后重新开启：锚点重基到权威位置（诊断口径在重启瞬间归零），
-     * 世界时间本身不跳变（仍为冻结进度）。
+     * Switching keep running off and on again rebases the anchor onto the authoritative position, so the diagnostic
+     * reading starts at zero on the restart while world time itself does not jump and still shows the frozen progress.
      */
     @Test
     void turnOnRunningRebasesAnchorWithoutMovingWorldTime() {
@@ -311,5 +348,100 @@ class WorldClockUnifiedTimeTest {
         assertEquals(3L, c.getWorldStartGameHour(), "锚点重基到权威位置");
         assertTrue(Duration.between(c.getWorldStartAt(), LocalDateTime.now()).getSeconds() <= 60L,
                 "锚点真实时刻重基到当前");
+    }
+
+    // ==================== 5. Running days: elapsed = position - baseline ====================
+
+    /**
+     * First anchoring keeps the world on day one.
+     *
+     * Initialisation calibrates the engine position from 0 to the inferred calendar instant, which can be hundreds of
+     * thousands of days into the world calendar. The baseline moves by the same amount, so the elapsed time stays zero
+     * and the gallery shows day one instead of day 377712.
+     */
+    @Test
+    void firstAnchoringKeepsTheWorldOnDayOne() {
+        ActorWorldClock c = new ActorWorldClock();
+        c.setProjectId(1L);
+        c.setRate(24);
+        c.setPaused(0);
+        c.setWorldRunning(1);
+        c.setLastGameSecond(0L);
+        c.setLastGameHour(0L);
+        c.setOriginGameSecond(0L);
+        stubClock(c);
+        long inferred = 32_634_521_184L;
+
+        service().alignWorldTimeSeconds(1L, inferred);
+
+        Mockito.verify(clockRepo).shiftOrigin(1L, inferred);
+        assertEquals(inferred, c.getOriginGameSecond(), "初始化锚定把基线一并推到锚点");
+        assertEquals(0L, WorldClockService.elapsedSeconds(c), "锚定瞬间运行时长必须为 0（= 第 1 天）");
+    }
+
+    /**
+     * Calibration on the settings page does not change the day count: the position and the baseline move together, so
+     * winding the calendar forward ten years still leaves the same elapsed time.
+     */
+    @Test
+    void calibrationKeepsElapsedDays() {
+        ActorWorldClock c = restoredBaselineClock();
+        c.setOriginGameSecond(1_000L);
+        stubClock(c);
+        long before = WorldClockService.elapsedSeconds(c);
+
+        service().updateClock(1L, 1L, new WorldClockDTO(null, null, null, null, 500L));
+
+        assertEquals(before, WorldClockService.elapsedSeconds(c), "拨钟改变世界历位置，但不改变已运行时长");
+        assertEquals(1_000L + (1_800_000L - 11_010L), c.getOriginGameSecond(),
+                "基线同量平移：origin = 旧基线 + (目标 − 原位置)");
+    }
+
+    /**
+     * Test fast forward and conversation time cost are explicit clock changes as well, so they do not inflate the day
+     * count either.
+     */
+    @Test
+    void fastForwardAndConversationCostKeepElapsedDays() {
+        ActorWorldClock c = restoredBaselineClock();
+        c.setPaused(1);
+        stubClock(c);
+        long before = WorldClockService.elapsedSeconds(c);
+
+        service().fastForward(1L, null, null, null, 2L);
+        assertEquals(before, WorldClockService.elapsedSeconds(c), "快进 2 天不等于世界真的跑了 2 天");
+
+        service().advanceConversationTime(1L, 600L, "对话");
+        assertEquals(before, WorldClockService.elapsedSeconds(c), "会话时间成本同理");
+    }
+
+    /**
+     * Only the engine consuming ticks grows the day count: writing a new position while the baseline stays put is
+     * exactly what updateEnginePosition does on every tick.
+     */
+    @Test
+    void engineProgressGrowsElapsedDays() {
+        ActorWorldClock c = restoredBaselineClock();
+        c.setOriginGameSecond(1_000L);
+        long before = WorldClockService.elapsedSeconds(c);
+
+        c.setLastGameSecond(c.getLastGameSecond() + 86_400L);
+
+        assertEquals(before + 86_400L, WorldClockService.elapsedSeconds(c), "引擎推进 1 游戏日 = 运行时长 +1 日");
+    }
+
+    /**
+     * Legacy rows without a baseline, and positions that ended up before it, both read as zero rather than negative.
+     */
+    @Test
+    void elapsedSecondsIsNeverNegative() {
+        ActorWorldClock nullOrigin = new ActorWorldClock();
+        nullOrigin.setLastGameSecond(5_000L);
+        assertEquals(5_000L, WorldClockService.elapsedSeconds(nullOrigin), "缺基线（NULL）按 0 处理");
+
+        ActorWorldClock behind = new ActorWorldClock();
+        behind.setLastGameSecond(100L);
+        behind.setOriginGameSecond(9_000L);
+        assertEquals(0L, WorldClockService.elapsedSeconds(behind), "位置早于基线时按 0（第 1 天）");
     }
 }

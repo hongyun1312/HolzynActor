@@ -42,6 +42,21 @@ public class MapBundleVO {
     /** 调色板（地形底图之外的矢量图元用色，后端唯一来源） */
     private Palette palette;
 
+    /**
+     * Pipeline state of the map this bundle was built from: pending, running, ready or failed.
+     *
+     * <p>Layers are written stage by stage, so a bundle read during a rebuild can hold a full feature
+     * list and an empty character list. Without this field a client cannot tell a finished map from a
+     * half-built one, and shows houses nobody lives in.</p>
+     */
+    private String status;
+
+    /** Stage code being executed while status is not ready (S0..S5). */
+    private String stage;
+
+    /** Progress of the current stage, 0-100. */
+    private Integer progress;
+
     /** 道路（按等级升序：低等级先画） */
     private List<RoadVO> roads;
 

@@ -111,7 +111,7 @@ public class DevParamCatalogService {
     /** 危险键片段（改之前必须二次确认：会直接改变世界推进或数据落点） */
     private static final List<String> DANGER_FRAGMENTS = List.of(
             "data-dir", "root-dir", "db-url", "world-store.", "log.file", "auto-resume",
-            "allow-multi-mount", "compact-on-close", "migrate-legacy", "test-enabled",
+            "allow-multi-mount", "compact-on-close", "test-enabled",
             "ai.enabled", "decision.enabled", "mapgen.ai-enabled", "gateway-concurrency.max-concurrent");
 
     /** yml 占位符正则（含嵌套时靠循环剥离最内层） */

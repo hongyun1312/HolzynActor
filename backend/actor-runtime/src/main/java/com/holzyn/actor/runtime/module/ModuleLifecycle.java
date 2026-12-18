@@ -24,7 +24,7 @@ import org.springframework.context.SmartLifecycle;
 import org.springframework.stereotype.Component;
 
 /**
- * 容器生命周期（R4a；施工图 §5.4）。
+ * 容器生命周期（施工图 §5.4）。
  *
  * <p><b>为什么用 {@link SmartLifecycle} 而不是 {@code ApplicationReadyEvent} 监听器</b>：
  * ① 事件监听器抛异常只会被记日志，<b>不会让启动失败</b>——而装配失败必须 fail-fast；

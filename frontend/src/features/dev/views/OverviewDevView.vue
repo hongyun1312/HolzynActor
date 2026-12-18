@@ -301,7 +301,7 @@ function go(path) { router.push(path) }
 .dev-ordered {
   margin: 0;
   padding-left: 20px;
-  font-size: var(--density-font-sm, 0.82rem);
+  font-size: var(--fs-body);
   line-height: 1.9;
   color: var(--text-secondary);
 }

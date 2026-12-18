@@ -19,32 +19,33 @@
 package com.holzyn.actor.domain.world.service;
 
 import com.holzyn.actor.shared.error.BizException;
+import com.holzyn.actor.shared.util.ActionTexts;
 import com.holzyn.actor.shared.util.JsonUtil;
-import com.holzyn.actor.shared.dto.ActionLogView;
-import com.holzyn.actor.shared.dto.ActionPlanView;
-import com.holzyn.actor.shared.dto.CharacterProfileView;
-import com.holzyn.actor.shared.port.ActionLogPort;
-import com.holzyn.actor.shared.port.ActionPlanPort;
+import com.holzyn.actor.shared.dto.character.ActionLogView;
+import com.holzyn.actor.shared.dto.agent.ActionPlanView;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
+import com.holzyn.actor.shared.port.character.ActionLogPort;
+import com.holzyn.actor.shared.port.agent.ActionPlanPort;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
 import com.holzyn.actor.shared.util.WorldEventCommands;
-import com.holzyn.actor.shared.dto.WorldEventView;
-import com.holzyn.actor.shared.port.WorldEventPublishPort;
+import com.holzyn.actor.shared.dto.world.WorldEventView;
+import com.holzyn.actor.shared.port.world.WorldEventPublishPort;
 import com.holzyn.actor.domain.world.entity.ActorEvent;
 import com.holzyn.actor.domain.world.entity.ActorWorldClock;
 import com.holzyn.actor.domain.world.repository.ActorEventRepository;
 import com.holzyn.actor.domain.world.repository.ActorWorldClockRepository;
 import com.holzyn.actor.domain.world.repository.ActorWorldSettingRepository;
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiChatResult;
-import com.holzyn.actor.shared.dto.DialogueTurnView;
-import com.holzyn.actor.shared.dto.AiUsageRecord;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
+import com.holzyn.actor.shared.dto.dialogue.DialogueTurnView;
+import com.holzyn.actor.shared.dto.ai.AiUsageRecord;
 import com.holzyn.actor.shared.port.AiGateway;
-import com.holzyn.actor.shared.port.DialoguePort;
+import com.holzyn.actor.shared.port.dialogue.DialoguePort;
 import com.holzyn.actor.shared.port.IdentityPort;
 import com.holzyn.actor.shared.port.PromptCatalog;
 import com.holzyn.actor.shared.port.TraceContextPort;
 import com.holzyn.actor.shared.port.UsageMeter;
-import com.holzyn.actor.shared.dto.PromptVars;
+import com.holzyn.actor.shared.dto.platform.PromptVars;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
@@ -66,10 +67,10 @@ import java.util.stream.Collectors;
 
 /**
  * 时间线聚合服务。
- * <p>职责：统一项目「编年史」视图——聚合 actor_event（手动/AI/演化/系统 + B1 行动 action / 居民活动
+ * <p>职责：统一项目「编年史」视图——聚合 actor_event（手动/AI/演化/系统 + 行动 action / 居民活动
  * crowd / 引擎世界事件 world）+ 角色行动（行动决策 plan / 执行日志 log）+ 世界事件消息（type=event）+
  * 长期记忆摘要（memory summary）为统一时间线节点；并提供手动新增事件、AI 从世界观识别生成事件。</p>
- * <p><b>B1（世界事件总线，修）</b>：事件节点 kind 透传（action/crowd/world/evolution/manual/
+ * <p><b>（世界事件总线，修）</b>：事件节点 kind 透传（action/crowd/world/evolution/manual/
  * event/system 多类节点）；节点统一 game_hour 排序（事件带 game_hour 用其值，其余由真实时间经时钟换算）；
  * 手动/AI 事件改经 {@link WorldEventPublishPort#publish} 发布（落库 + 广播，开关关闭时直写兜底）；
  * type=event 消息与已发布 actor_event 同内容去重（注入事件不再双节点）。</p>
@@ -138,16 +139,16 @@ public class TimelineService {
     private static final int ACTION_FOLD_PREFIX = 12;
 
     private final ActorEventRepository eventRepository;
-    private final com.holzyn.actor.shared.port.ProjectPort projectRepository;
+    private final com.holzyn.actor.shared.port.project.ProjectPort projectRepository;
     private final CharacterQueryPort characterQueryPort;
     private final DialoguePort dialoguePort;
     private final ActionPlanPort actionPlanPort;
     private final ActionLogPort actionLogPort;
-    private final com.holzyn.actor.shared.port.MemoryPort memoryRepository;
+    private final com.holzyn.actor.shared.port.memory.MemoryPort memoryRepository;
     private final ActorWorldClockRepository clockRepository;
     private final ActorWorldSettingRepository worldSettingRepository;
     private final PromptCatalog promptCatalog;
-    private final ObjectProvider<com.holzyn.actor.shared.port.AgentContextPort> agentContextPortProvider;
+    private final ObjectProvider<com.holzyn.actor.shared.port.agent.AgentContextPort> agentContextPortProvider;
     private final AiGateway aiChatGateway;
     private final UsageMeter usageLogService;
     private final TraceContextPort traceContextPort;
@@ -192,7 +193,7 @@ public class TimelineService {
         // ① 事件节点：actor_event + 世界事件消息
         if (withEvent) {
             List<ActorEvent> events = eventRepository.findByProjectIdOrderByIdDesc(projectId);
-            // B1：已发布 actor_event 的内容集合——用于对 type=event 消息去重（注入事件已走 publish，
+            // 已发布 actor_event 的内容集合——用于对 type=event 消息去重（注入事件已走 publish，
             // 同内容消息不再重复上时间线，避免「世界事件」双节点）
             Set<String> eventContents = events.stream()
                     .map(ActorEvent::getContent)
@@ -208,7 +209,7 @@ public class TimelineService {
                 if (inRange(e.getCreatedAt(), start, end) && (characterId == null || characterId.equals(e.getCharacterId()))) {
                     Map<String, Object> n = new LinkedHashMap<>();
                     n.put("key", "event-" + e.getId());
-                    // B1：节点 kind 透传事件真实类别（action/crowd/world/evolution/manual/event/system 多类节点）
+                    // 节点 kind 透传事件真实类别（action/crowd/world/evolution/manual/event/system 多类节点）
                     n.put("kind", kind);
                     n.put("time", e.getCreatedAt());
                     n.put("title", e.getTitle() == null || e.getTitle().isBlank() ? "项目事件" : e.getTitle());
@@ -218,8 +219,10 @@ public class TimelineService {
                     n.put("characterName", e.getCharacterId() == null ? null : charName(e.getCharacterId()));
                     n.put("sceneId", e.getSceneId());
                     n.put("evolutionId", e.getEvolutionId());
-                    // B1：事件节点带 game_hour（统一排序口径，修）
+                    // 事件节点带 game_hour（统一排序口径，修）
                     n.put("gameHour", e.getGameHour());
+                    // 秒级时刻优先用落库值（见 syncGameSecond）：缺列的历史行才回退整点/反推
+                    n.put("gameSecond", e.getGameSecond());
                     nodes.add(n);
                 }
             });
@@ -276,7 +279,7 @@ public class TimelineService {
                     if (INTERNAL_TRIGGER_TYPES.contains(trigger)) {
                         return;
                     }
-                    String title = charName(p.characterId()) + "：" + actionText(p.actionJson(), "action");
+                    String title = charName(p.characterId()) + "：" + planActionText(p.actionJson());
                     LocalDateTime at = p.plannedTime() != null ? p.plannedTime() : p.createdAt();
                     if (alreadyChronicled(chronicledActions, p.characterId(), title, at)) {
                         return;
@@ -291,6 +294,8 @@ public class TimelineService {
                     n.put("source", p.triggerType());
                     n.put("characterId", p.characterId());
                     n.put("characterName", charName(p.characterId()));
+                    // 计划行自带原定游戏秒：优先用它（决策发生在哪一刻就显示哪一刻）
+                    n.put("gameSecond", p.plannedGameSecond());
                     nodes.add(n);
                 });
                 actionLogPort.logsOfCharacters(ids).forEach(l -> {
@@ -315,7 +320,7 @@ public class TimelineService {
 
         // ③ 记忆里程碑：长期记忆（summary 摘要，全角色可见 + 项目级）
         if (withMemory) {
-            java.util.List<com.holzyn.actor.shared.dto.MemoryBriefView> memories =
+            java.util.List<com.holzyn.actor.shared.dto.memory.MemoryBriefView> memories =
                     memoryRepository.summariesOf(projectId);
             memories.stream()
                     .filter(m -> characterId == null || characterId.equals(m.characterId()))
@@ -334,19 +339,17 @@ public class TimelineService {
                     });
         }
 
-        // B1（，修）：统一 game_hour 排序——事件节点带 game_hour 用其值；其余节点（行动/记忆/
+        // （修）：统一 game_hour 排序——事件节点带 game_hour 用其值；其余节点（行动/记忆/
         // 消息）由真实时间经世界时钟换算补 game_hour；均无 game_hour 回退真实时间倒序（null 排最后）。
         for (Map<String, Object> n : nodes) {
-            if (n.get("gameHour") == null) {
-                n.put("gameHour", gameHourOfReal(projectId, (LocalDateTime) n.get("time")));
-            }
+            syncGameSecond(projectId, n);
         }
         // 同一角色同一游戏小时的重排折叠成一条（见 foldRepeatedActions），必须在 gameHour 补齐之后做。
         // 折叠返回新列表而不是原地改 nodes：上面的 lambda 闭包捕获了 nodes，重新赋值会编译不过。
         List<Map<String, Object>> merged = foldRepeatedActions(nodes);
         merged.sort((a, b) -> {
-            Long ga = (Long) a.get("gameHour");
-            Long gb = (Long) b.get("gameHour");
+            Long ga = (Long) a.get("gameSecond");
+            Long gb = (Long) b.get("gameSecond");
             if (ga != null && gb != null && !ga.equals(gb)) {
                 return Long.compare(gb, ga);
             }
@@ -360,11 +363,46 @@ public class TimelineService {
         // ：统一为每个节点附加「项目世界时间」（到分，含历法前缀）——事件/行动/记忆都带现实+世界双时间
         String calendar = worldCalendarName(projectId);
         for (Map<String, Object> n : merged) {
-            LocalDateTime t = (LocalDateTime) n.get("time");
+            Long gameSecond = (Long) n.get("gameSecond");
             n.put("calendarName", calendar);
-            n.put("gameTime", worldTimeTextOf(projectId, t, calendar));
+            n.put("gameHour", gameSecond == null ? null : gameSecond / 3600L);
+            n.put("gameTime", gameSecond == null || gameSecond <= 0 ? null
+                    : WorldClockService.formatWorldTimeMinute(gameSecond, calendar));
         }
         return merged;
+    }
+
+    /**
+     * 节点时刻归一：一条节点只认<b>一个</b>游戏秒。
+     *
+     * <p><b>为什么必须归一</b>（实测缺陷「同一事件两个时刻 / 时间线不单调」）：事件行自带落库的
+     * {@code game_second}，而行动、记忆、消息三类节点没有，只能按真实时刻经
+     * {@code WorldClockService.gameSecondAt} 反推。两套口径同时参与排序时，反推值与落库值
+     * 会互相穿插：同一页里出现「11:03 → 12:02」这样的倒序，同一个事件在两次请求里显示成
+     * 不同的分钟（反推依赖查询时刻的时钟状态）。归一口径按可信度从高到低：</p>
+     * <ol>
+     *   <li>行自带 {@code game_second}（事件/计划落库值）——世界走到哪一秒写的，就是哪一秒；</li>
+     *   <li>行自带 {@code game_hour}（存量行只有整点）——按整点对齐，宁可少显示分钟，也不抖动；</li>
+     *   <li>由真实时刻反推（无任何世界时间列的老行/消息/记忆）——最后手段。</li>
+     * </ol>
+     *
+     * @param projectId 项目 ID
+     *
+     * @param node 时间线节点（原地写 {@code gameSecond}）
+     */
+    private void syncGameSecond(Long projectId, Map<String, Object> node) {
+        Object raw = node.get("gameSecond");
+        Long second = raw instanceof Number number ? number.longValue() : null;
+        if (second == null || second <= 0) {
+            Object hour = node.get("gameHour");
+            Long storedHour = hour instanceof Number number ? number.longValue() : null;
+            // 三元两端必须都是 Long：一端写成 `storedHour * 3600L`（long）会把整个条件表达式
+            // 提升为基本类型，另一端的 null（世界时钟不可用时反推不到）会在拆箱时 NPE。
+            second = storedHour != null && storedHour > 0
+                    ? Long.valueOf(storedHour * 3600L)
+                    : unifiedGameSecondOf(projectId, (LocalDateTime) node.get("time"));
+        }
+        node.put("gameSecond", second);
     }
 
     /**
@@ -574,41 +612,11 @@ public class TimelineService {
     }
 
     /**
-     * 把真实时刻换算为项目世界时间文本（到分）。
-     * <p>时间口径统一：换算走 {@link WorldClockService#gameSecondAt}（以引擎推进位置为基准点
-     * 反推），保证 at=now 时与沙盘世界时钟严格同日；此前按真实锚点 × 速率推算，恢复基线后与世界时钟
-     * 相差约 120 游戏日（时间线「现在」与沙盘时钟不同日）。</p>
-     *
-     * @param projectId 项目 ID
-     *
-     * @param realTime 节点真实时间
-     *
-     * @param calendar 历法名
-     *
-     * @return 世界时间文本（到分）；不可换算返回 null
-     */
-    private String worldTimeTextOf(Long projectId, LocalDateTime realTime, String calendar) {
-        Long gameSecond = unifiedGameSecondOf(projectId, realTime);
-        return gameSecond == null ? null : WorldClockService.formatWorldTimeMinute(gameSecond, calendar);
-    }
-
-    /**
-     * 真实时刻 → 项目游戏小时（B1 统一 game_hour 排序用；无时钟/无时间/服务未装配返回 null）。
-     *
-     * @param projectId 项目 ID
-     *
-     * @param realTime 节点真实时间
-     *
-     * @return 游戏小时数（自纪元起）；不可换算返回 null
-     */
-    private Long gameHourOfReal(Long projectId, LocalDateTime realTime) {
-        Long gameSecond = unifiedGameSecondOf(projectId, realTime);
-        return gameSecond == null ? null : gameSecond / 3600L;
-    }
-
-    /**
      * 真实时刻 → 世界时间（游戏秒）统一换算：优先走世界时钟服务的统一口径
      * （引擎位置基准反推）；服务未装配（纯数据单测）时返回 null（调用方按「不可换算」处理）。
+     *
+     * <p><b>只在节点没有任何世界时间列时使用</b>，见 {@link #syncGameSecond}：反推值依赖查询时刻的
+     * 时钟状态，两次查询可能得到不同的分钟，不能覆盖落库值。</p>
      *
      * @param projectId 项目 ID
      *
@@ -661,7 +669,7 @@ public class TimelineService {
             kind = "manual";
         }
         Long userId = currentUserProvider.currentUserId();
-        // B1：手动新增事件统一经事件总线发布（落库 + 广播 + 幂等）；
+        // 手动新增事件统一经事件总线发布（落库 + 广播 + 幂等）；
         // 发布开关关闭时 publish 返回 null → 直写落库兜底（手动事件必须持久化，不依赖开关）
         WorldEventView published = worldEventPublishPort.publish(userId, projectId, WorldEventCommands.builder()
                 .kind(kind)
@@ -729,7 +737,7 @@ public class TimelineService {
         String context = buildProjectContext(projectId);
         String prompt = worldEventPrompt(userId, projectId, worldSetting, context);
         AiChatRequest req = new AiChatRequest(null, List.of(
-                new AiChatRequest.ChatMessage("system", "你只输出严格的 JSON，不输出任何其他文字。"),
+                new AiChatRequest.ChatMessage("system", "Output the JSON object only. DO NOT OUTPUT ANYTHING OTHER THAN VALID JSON."),
                 new AiChatRequest.ChatMessage("user", prompt)), 0.8, EVENT_MAX_TOKENS, true);
         long startMs = System.currentTimeMillis();
         // AI 调用埋点（调试前端）：scene=world_event（时间线事件生成）
@@ -753,7 +761,7 @@ public class TimelineService {
             if (content.isBlank()) {
                 throw new BizException(400, "AI 生成的事件内容为空");
             }
-            // B1：AI 生成事件统一经事件总线发布（落库 + 广播 + 幂等）；
+            // AI 生成事件统一经事件总线发布（落库 + 广播 + 幂等）；
             // 发布开关关闭时 publish 返回 null → 直写落库兜底（AI 生成事件必须持久化）
             WorldEventView published = worldEventPublishPort.publish(userId, projectId, WorldEventCommands.builder()
                     .kind("event")
@@ -866,6 +874,26 @@ public class TimelineService {
         } catch (Exception e) {
             return "";
         }
+    }
+
+    /**
+     * 计划行的人话动作（时间线标题用）。
+     *
+     * <p><b>为什么要解包</b>：模型的 {@code action} 字段偶尔本身就是一段 JSON
+     * （{@code { "action": "我蹲在田埂上…" }}），直接拼进标题就成了「陈杏儿：{ "action": … }」——
+     * 实测时间线上有 4 条这样的节点，读者看到的是原始 JSON。解包规则只认
+     * {@link ActionTexts#unwrap}（全仓唯一入口），不在本类另写一份。</p>
+     *
+     * @param actionJson action_json 文本
+     *
+     * @return 可直接展示的动作文本（取不到返回空串）
+     */
+    private String planActionText(String actionJson) {
+        String text = ActionTexts.unwrap(actionText(actionJson, "action"));
+        if (text == null || text.isBlank()) {
+            text = ActionTexts.unwrap(actionText(actionJson, "actionDetail"));
+        }
+        return text == null ? "" : text;
     }
 
     /**

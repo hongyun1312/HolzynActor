@@ -20,7 +20,7 @@ package com.holzyn.actor.domain.unity.service;
 
 import com.holzyn.actor.shared.util.NpcRefs;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
-import com.holzyn.actor.shared.port.StimulusPort;
+import com.holzyn.actor.shared.port.agent.StimulusPort;
 import com.holzyn.actor.domain.unity.config.UnityProperties;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;

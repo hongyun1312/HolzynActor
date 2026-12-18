@@ -19,9 +19,9 @@
 package com.holzyn.actor.domain.world.plugin;
 
 import com.holzyn.actor.domain.world.player.PlayerAvatarService;
-import com.holzyn.actor.shared.dto.AvatarDraft;
-import com.holzyn.actor.shared.dto.AvatarView;
-import com.holzyn.actor.shared.port.PlayerAvatarPort;
+import com.holzyn.actor.shared.dto.character.AvatarDraft;
+import com.holzyn.actor.shared.dto.character.AvatarView;
+import com.holzyn.actor.shared.port.character.PlayerAvatarPort;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
@@ -31,7 +31,7 @@ import java.util.Optional;
  * 玩家化身边界（{@link PlayerAvatarPort} 的世界侧实现）。
  *
  * <p><b>为什么适配器薄得只剩转发</b>：端口是「别的模块怎么问世界」的形状，服务是「世界自己怎么算」。
- * 把判定写进适配器，就等于把业务逻辑搬到模块边界上——换个消费方（感知、沙盘、陪伴入场）时
+ * 把判定写进适配器，就等于把业务逻辑搬到模块边界上——换个消费方（感知、沙盘、界面）时
  * 每多一个调用点就要多一次「这段逻辑属于谁」的争论。</p>
  *
  * <p><b>不开事务</b>：事务边界在服务里（§5.4 T2）。适配器开事务会让调用方的

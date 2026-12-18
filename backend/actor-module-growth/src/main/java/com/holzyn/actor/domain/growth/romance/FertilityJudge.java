@@ -18,8 +18,8 @@
 
 package com.holzyn.actor.domain.growth.romance;
 
-import com.holzyn.actor.shared.dto.ScoreVerdictView;
-import com.holzyn.actor.shared.port.DecisionGatePort;
+import com.holzyn.actor.shared.dto.decision.ScoreVerdictView;
+import com.holzyn.actor.shared.port.decision.DecisionGatePort;
 import com.holzyn.actor.shared.util.NpcRefs;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -43,8 +43,10 @@ public class FertilityJudge {
     /** 「想要」的档位下限（score 档位索引；0=意愿弱不想要，1/2=想要） */
     public static final int WANT_LEVEL_MIN = 1;
 
-    /** 判定层端口（字段注入保持构造器不变；null=未装配直接回退 Qwen） */
-    @Autowired(required = false)
+    /**
+     * 判定层端口（）。
+     */
+    @Autowired
     private DecisionGatePort decisionGate;
 
     /**
@@ -55,7 +57,7 @@ public class FertilityJudge {
      * @return 判定结果（采纳时）；null=未启用/升级/失败（调用方回退 Qwen）
      */
     public RomanceDecisions.FertilityDecision decide(RomanceDecisions.FertilityContext ctx) {
-        if (ctx == null || ctx.npcRef() == null || decisionGate == null) {
+        if (ctx == null || ctx.npcRef() == null ) {
             return null;
         }
         try {

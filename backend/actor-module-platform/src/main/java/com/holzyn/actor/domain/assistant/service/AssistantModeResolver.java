@@ -33,7 +33,7 @@ import java.util.Locale;
  * </ol>
  * <p>纯规则判定（关键词 + 显式指令识别），零 AI 成本；显式指令可从用户问题中剥离，
  * 避免「用数据说话」这类词被当成问题正文注入。</p>
- * <p><b>M5</b>：新增三参重载 {@link #resolve(String, String, String)}——API 层 modeOverride
+ * <p><b></b>：新增三参重载 {@link #resolve(String, String, String)}——API 层 modeOverride
  * 单独传入判定，<b>不再拼进问题文本</b>（旧实现把「fact」拼进问题会导致净问题被污染，
  * 且「fact」不在关键词表内无法剥离，modeOverride 实际失效）。</p>
  */
@@ -92,7 +92,7 @@ public class AssistantModeResolver {
     }
 
     /**
-     * 解析回答模式（三层判定 + API 层逐轮覆盖，M5）。
+ * 解析回答模式（三层判定 + API 层逐轮覆盖）。
      * <p><b>覆盖层优先</b>：modeOverride 为合法模式（narrative/fact）时直接采用该模式，
      * 问题保持原样（<b>不拼入问题文本</b>，避免「fact」这类覆盖标记污染净问题）；
      * 非法/空覆盖回退 {@link #resolve(String, String)} 的完整判定链。</p>

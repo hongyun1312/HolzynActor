@@ -82,7 +82,7 @@ public final class SpaceDecisionCandidates {
      *
      * @return 池内候选
      */
-    public static SpaceCandidate fromView(com.holzyn.actor.shared.dto.SpaceCandidateView v) {
+    public static SpaceCandidate fromView(com.holzyn.actor.shared.dto.agent.SpaceCandidateView v) {
         if (v == null) {
             return null;
         }
@@ -150,7 +150,7 @@ public final class SpaceDecisionCandidates {
     }
 
     /**
-     * 带地点口径的候选装配（2026-11-05）。
+ * 带地点口径的候选装配。
      *
      * <p><b>为什么需要</b>：「继续当前正在做的事」是恒在的合法低权重项，但它默认角色
      * 还在做手头的事——人已经被 AI 派到别人家门口，这句话就变成「在这里继续打铁」，
@@ -226,7 +226,7 @@ public final class SpaceDecisionCandidates {
                     continue;
                 }
                 String action = a.action().trim();
-                // 2026-11-05：空间自己就带「继续当前…」时，同样要按地点改写——否则这条恒在项
+                // 空间自己就带「继续当前…」时，同样要按地点改写——否则这条恒在项
                 // 会绕过上面的 continueText（实测 380/381 次 crowd_decision 都从这里来）。
                 if (action.contains("继续当前")) {
                     String rewritten = continueText(activity, placeName, placeCategory);
@@ -260,7 +260,7 @@ public final class SpaceDecisionCandidates {
     }
 
     /**
-     * 「继续当前正在做的事」的地点改写（2026-11-05）。
+ * 「继续当前正在做的事」的地点改写。
      *
      * <p>活动与地点不匹配时，把「继续」改写成「得先回能做这件事的地方」——
      * 这不是措辞游戏：它把「此处不便」变成候选本身的语义，判定层选它就意味着先离开，

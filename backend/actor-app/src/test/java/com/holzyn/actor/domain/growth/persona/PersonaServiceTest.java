@@ -1,11 +1,11 @@
 package com.holzyn.actor.domain.growth.persona;
 
-import com.holzyn.actor.shared.port.CharacterKnowledgePort;
-import com.holzyn.actor.shared.dto.NpcDiagnosticView;
-import com.holzyn.actor.shared.port.CharacterCommandPort;
-import com.holzyn.actor.shared.port.CharacterGoalPort;
-import com.holzyn.actor.shared.port.NpcDiagnosticsPort;
-import com.holzyn.actor.shared.port.NpcStatePort;
+import com.holzyn.actor.shared.port.memory.CharacterKnowledgePort;
+import com.holzyn.actor.shared.dto.character.NpcDiagnosticView;
+import com.holzyn.actor.shared.port.character.CharacterCommandPort;
+import com.holzyn.actor.shared.port.character.CharacterGoalPort;
+import com.holzyn.actor.shared.port.character.NpcDiagnosticsPort;
+import com.holzyn.actor.shared.port.character.NpcStatePort;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -31,13 +31,15 @@ import com.holzyn.actor.domain.growth.persona.service.PersonaRevisionService;
 import com.holzyn.actor.domain.growth.persona.service.PersonaService;
 
 /**
- * 档案保存管线单元测试（治理批次 0 · 卡14 + 卡9，{@code domain/growth/persona} 同包）。
+ * Unit tests of the profile save pipeline, covering governance batch 0 card 14 and card 9, in the same package
+ * domain/growth/persona.
  *
- * <p><b>（growth 段）改法</b>：保存管线不再直写实体，而是发三条写指令：
- * {@link CharacterCommandPort#applyPersona}（人格）、{@link CharacterGoalPort#syncSeedGoals}（目标表）、
- * {@link NpcStatePort#applyPhysioBaseline}（生理基线）。本类只断言「发了什么、按什么顺序」——
- * <b>目标表的种子行判定与软删逻辑已搬进 {@code CharacterGoalPortAdapter}，其用例见
- * {@code transition.npc.CharacterGoalPortAdapterTest}</b>（G-GOAL-01/02 在那里继续守护）。</p>
+ * The growth round of change 148 stopped the save pipeline from writing entities directly and made it issue three
+ * write commands instead: CharacterCommandPort.applyPersona for the personality, CharacterGoalPort.syncSeedGoals for the
+ * goal table and NpcStatePort.applyPhysioBaseline for the physiological baseline. This class asserts only what was issued
+ * and in which order. The seed-row decision and the soft-delete logic of the goal table have moved into
+ * CharacterGoalPortAdapter, whose cases live in transition.npc.CharacterGoalPortAdapterTest, where G-GOAL-01 and
+ * G-GOAL-02 keep guarding them.
  */
 class PersonaServiceTest {
 
@@ -78,7 +80,7 @@ class PersonaServiceTest {
                 .thenReturn(new PersonaValidationResult(List.of(), List.of(), Map.of()));
     }
 
-    /** 含 ⑤ life_goals 的档案构造 */
+    /** Builds a profile that includes dimension 5, life_goals. */
     private PersonaProfile profileWithLifeGoals(List<String> lifeGoals) {
         PersonaProfile profile = PersonaProfile.empty(1L, 7L);
         profile.setDims(new PersonaProfile.Dims());
@@ -101,7 +103,7 @@ class PersonaServiceTest {
     void savePersona_writesPersonaAndVersionOnce() {
         int version = service.savePersona(7L, profileWithLifeGoals(List.of("成为村长")), "manual");
 
-        // 视图里旧版本是 3 → 新版本 4
+        // The view reports the old version as 3, so the new version is 4
         assertEquals(4, version);
         ArgumentCaptor<String> json = ArgumentCaptor.forClass(String.class);
         verify(characterCommandPort).applyPersona(eq(7L), json.capture(), eq(4));

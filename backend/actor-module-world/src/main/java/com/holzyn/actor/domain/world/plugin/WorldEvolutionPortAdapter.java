@@ -22,9 +22,9 @@ import com.holzyn.actor.domain.world.entity.ActorEvolutionTurn;
 import com.holzyn.actor.domain.world.entity.ActorScene;
 import com.holzyn.actor.domain.world.repository.ActorEvolutionTurnRepository;
 import com.holzyn.actor.domain.world.repository.ActorSceneRepository;
-import com.holzyn.actor.shared.dto.WorldEvolutionTurnView;
-import com.holzyn.actor.shared.dto.WorldSceneView;
-import com.holzyn.actor.shared.port.WorldEvolutionPort;
+import com.holzyn.actor.shared.dto.world.WorldEvolutionTurnView;
+import com.holzyn.actor.shared.dto.world.WorldSceneView;
+import com.holzyn.actor.shared.port.world.WorldEvolutionPort;
 
 import java.util.List;
 

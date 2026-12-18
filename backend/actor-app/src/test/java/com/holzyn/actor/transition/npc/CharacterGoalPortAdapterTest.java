@@ -19,20 +19,22 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.when;
 
 /**
- * 目标种子同步单元测试（G-GOAL-01 / G-GOAL-02 守护，从 {@code PersonaServiceTest} 迁来）。
+ * Unit tests for goal seed synchronisation, guarding G-GOAL-01 and G-GOAL-02; migrated from PersonaServiceTest for the
+ * one hundred and forty-eighth time.
  *
- * <p>逻辑搬家是因为写入口搬家：种子行的判定（priority∈{2,4} 且 description==title）与软删规则
- * 现在只存在于 {@link CharacterGoalPortAdapter}。用例跟着实现走，才守得住「运行期目标不被误伤」。</p>
+ * The logic moved because the write entry point moved. The seed-row test, priority in {2,4} and description equal to
+ * title, together with the soft-delete rule, now exists only in CharacterGoalPortAdapter. Cases that follow the
+ * implementation are what keeps runtime goals from being damaged by accident.
  *
- * <p>范式：内存目标仓库（{@code goalStore}）+ Mockito 模拟仓储，无 Spring 上下文。
- * 软删行从 active 查询中消失，与全库 {@code AndDeleted(...,0)} 语义一致。</p>
+ * The pattern is an in-memory goal store called goalStore plus a Mockito repository, with no Spring context.
+ * Soft-deleted rows disappear from active queries, matching the AndDeleted(...,0) semantics of the whole database.
  */
 class CharacterGoalPortAdapterTest {
 
     private ActorCharacterGoalRepository goalRepository;
     private CharacterGoalPortAdapter adapter;
 
-    /** 内存目标仓库：软删行（deleted=1）从 active 查询中消失 */
+    /** In-memory goal store: soft-deleted rows, that is deleted=1, disappear from active queries. */
     private final List<ActorCharacterGoal> goalStore = new ArrayList<>();
 
     @BeforeEach
@@ -55,7 +57,7 @@ class CharacterGoalPortAdapterTest {
         });
     }
 
-    /** 种子目标行构造（种子特征 = priority∈{2,4} 且 description==title） */
+    /** Builds a seed goal row, where the seed signature is priority in {2,4} and description equal to title. */
     private ActorCharacterGoal seedGoal(String title, int priority, int deleted) {
         ActorCharacterGoal g = new ActorCharacterGoal();
         g.setProjectId(1L);
@@ -90,7 +92,7 @@ class CharacterGoalPortAdapterTest {
     @DisplayName("G-GOAL-02: 运行期目标不被种子删除同步误伤（守护）")
     void sync_keepsRuntimeCreatedGoals() {
         ActorCharacterGoal seed = seedGoal("成为村长", 2, 0);
-        // 运行期目标（模拟 PlanningService 创建：priority=3 且 description≠title）
+        // Runtime goal, simulating what PlanningService creates: priority=3 and description different from title.
         ActorCharacterGoal runtime = seedGoal("给父亲报仇", 3, 0);
         runtime.setDescription("父亲被害，誓要复仇");
         goalStore.add(seed);

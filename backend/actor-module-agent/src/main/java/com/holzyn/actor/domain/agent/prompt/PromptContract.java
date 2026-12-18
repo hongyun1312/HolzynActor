@@ -18,96 +18,104 @@
 
 package com.holzyn.actor.domain.agent.prompt;
 
+import com.holzyn.actor.shared.util.DialogueFormat;
+import com.holzyn.actor.shared.view.ContentLanguage;
+
 
 /**
- * Prompt 分层组装契约文本。
- * <p>提供各场景的 TASK / OUTPUT_FORMAT 层标准文本（与 {@link PromptLayers} 配套）：
- * 组装侧（RoleplayService 等）把稳定前缀（SYSTEM+ROLE_PROFILE=角色 system prompt）放 system，
- * 把变化段（CURRENT_STATE / MEMORY_CONTEXT / CONVERSATION_HISTORY / TASK / OUTPUT_FORMAT）
- * 拼入 user 触发消息——同一角色同一会话的请求前缀逐字节一致，命中服务端前缀缓存。</p>
- * <ul>
- * <li><b>单聊</b>：TASK=只回复一轮不替对方说话；OUTPUT_FORMAT=只输出正文（SSE 流式通道，
- * 单聊保持流式正文，主前端零改动）；</li>
- * <li><b>群聊逐角色</b>：TASK=当前轮到谁发言+接话要求；OUTPUT_FORMAT=DIALOG_JSON 契约
- * （dialogue/action/emotion_update/internal_thought，非流式解析落库）；</li>
- * <li><b>决策</b>：foresight_requirement=前瞻推演要求段。</li>
- * </ul>
+ * The TASK and OUTPUT_FORMAT layer texts shared by every scene, paired with {@link PromptLayers}.
+ *
+ * Assembly puts the stable prefix (system plus role profile) into the system message and the changing
+ * layers (current state, memory, history, task, output format) into the user turn, so one character in
+ * one conversation sends a byte-identical prefix and hits the server side prefix cache.
+ *
+ * Three shapes:
+ * - single chat: answer one turn without speaking for the partner, and reply in plain streamed text so
+ *   the main front end stays untouched;
+ * - group chat per character: say the line that is yours and answer the previous speaker, in the
+ *   DIALOG_JSON shape that {@link GroupReplyParse} reads back;
+ * - decision: the foresight requirement paragraph.
  */
 public final class PromptContract {
 
     private PromptContract() {
     }
 
-    /**
-     * 单聊 TASK 段（角色扮演回复：只回复一轮、不替对方说话）。
-     *
-     * @param name 角色名
-     *
-     * @return TASK 段文本
-     */
+    /** Single chat task: answer this one turn, never speak for the partner. */
     public static String singleChatTask(String name) {
-        String who = name == null || name.isBlank() ? "你" : name;
-        return "当前是玩家在与你（" + who + "）单独交谈。请像真实的人一样，针对玩家刚说的话自然地回应。\n"
-                + "1. 只回复这一轮；不要替玩家说话、不要代答、不要替玩家做决定。\n"
-                + "2. 用第一人称、贴合你的身份/性格/说话风格；长度贴合情境，不要长篇大论。";
+        String who = name == null || name.isBlank() ? "you" : name;
+        return "The player is talking with you (" + who + ") alone. Answer what the player just said the way a real person would.\n"
+                + "1. Answer this one turn only; do not speak for the player, do not answer on their behalf, do not decide for them.\n"
+                + "2. First person, in keeping with your identity, character and way of speaking; keep the length to the moment, no long speeches.";
     }
 
     /**
-     * 单聊 OUTPUT_FORMAT 段（流式正文契约——不输出 JSON 包装）。
+     * Auto-play task: the player handed over the scene and is not speaking, so keep the scene moving.
      *
-     * @param name 角色名
-     *
-     * @return OUTPUT_FORMAT 段文本
+     * It replaces {@link #singleChatTask} only for auto-play beats: a reply task would make the model answer
+     * a line nobody said, and a plain "continue" hint makes it restate its own last line. The three clauses
+     * below are what keep a long performance from turning into a loop.
      */
+    public static String continuationChatTask(String name) {
+        String who = name == null || name.isBlank() ? "you" : name;
+        return "The player has handed the scene to you (" + who + ") and is not speaking right now, so keep it moving.\n"
+                + "1. Take one beat forward: act, speak, or notice something that changes the situation; do not wait for the player and do not ask them what they will do.\n"
+                + "2. Never answer a line the player did not say, and never repeat or rephrase what you already said this scene.\n"
+                + "3. First person, in keeping with your identity, character and way of speaking; keep the length to the moment.";
+    }
+
+    /** Single chat output format: streamed plain text that keeps each kind of content on its own line. */
     public static String singleChatOutputFormat(String name) {
-        String who = name == null || name.isBlank() ? "你" : name;
-        return "直接输出 " + who + " 要说的回复正文：\n"
-                + "1. 只输出角色说的话本身，不要任何 JSON 包装、不要 Markdown 标注、不要【】或方括号说明。\n"
-                + "2. 开头不要带角色名字或『某某说：』前缀。";
+        return singleChatOutputFormat(name, ContentLanguage.DEFAULT);
     }
 
     /**
-     * 群聊 TASK 段（当前轮到谁发言 + 针对性接话要求）。
+     * Same as above, with the bracket examples of a world language.
      *
-     * @param speaker 当前发言者名
+     * @param name character name shown to the model
      *
-     * @return TASK 段文本
+     * @param language world output language; null means Chinese
+     *
+     * @return the output format block
      */
+    public static String singleChatOutputFormat(String name, ContentLanguage language) {
+        String who = name == null || name.isBlank() ? "you" : name;
+        return "Output the reply " + who + " says, as plain text.\n"
+                + DialogueFormat.rules(language) + "\n"
+                + "No JSON wrapper, no Markdown, no name prefix and no \"name says:\" opener.";
+    }
+
+    /** Group chat task: whose turn it is, and the requirement to answer the previous speaker. */
     public static String groupReplyTask(String speaker) {
-        String who = speaker == null || speaker.isBlank() ? "你" : speaker;
-        return "当前轮到【" + who + "】发言。请先仔细阅读对话历史，特别关注上一位发言者（或玩家）刚说的话，"
-                + "像真实社交对话一样自然地接话、回应、追问、反驳或补充，随机应变，不要自说自话，"
-                + "不要机械重复已经讨论过的问题。若本场尚无他人发言（由你起头），则围绕本场背景/话题开口，"
-                + "不要等待别人先说话。";
+        String who = speaker == null || speaker.isBlank() ? "you" : speaker;
+        return "It is now " + who + "'s turn to speak. Read the history first, especially the last line by the previous speaker"
+                + " (or by the player), and answer it the way a real conversation goes: respond, ask back, disagree or add to it."
+                + " Do not talk past the others and do not repeat a point already made. If nobody has spoken yet and you open the"
+                + " scene, speak about the scene or the current topic instead of waiting for someone else.";
     }
 
-    /**
-     * 群聊 OUTPUT_FORMAT 段（DIALOG_JSON 契约——与 {@link GroupReplyParse} 配套）。
-     *
-     * @return OUTPUT_FORMAT 段文本
-     */
+    /** Group chat output format: the DIALOG_JSON shape read back by {@link GroupReplyParse}. */
     public static String groupReplyOutputFormat() {
-        return "请严格输出一个 JSON 对象，禁止输出 JSON 以外的任何文字（不要用 Markdown 代码块包裹）：\n"
+        return "Output one JSON object and nothing else: no text outside the JSON, no Markdown code fence.\n"
                 + "{\n"
-                + "  \"dialogue\": \"你这次要说的原话（第一人称，贴合你的说话风格与性格，15-80 字；场上已有他人发言时必须针对性回应其内容；若由你起头（场上尚无发言）则围绕本场背景/话题自然开口）\",\n"
-                + "  \"action\": \"说话时伴随的细微动作（如「端起茶碗抿了一口」；没有就填空串）\",\n"
-                + "  \"emotion_update\": { \"emotion\": \"此刻情绪（喜/怒/哀/惧/惊/平淡/羞等）\", \"intensity\": 1到5的整数 },\n"
-                + "  \"internal_thought\": \"你此刻没有说出口的内心想法（一句话，25 字内）\"\n"
+                + "  \"dialogue\": \"what you say this time, in your own voice, in keeping with your character, 15-80 characters;"
+                + " when others have already spoken you must answer their point; if you open the scene, speak about the scene or the topic\",\n"
+                + "  \"action\": \"the small movement that goes with it (e.g. \\\"lifted the tea bowl and took a sip\\\"); empty string when there is none\",\n"
+                + "  \"emotion_update\": { \"emotion\": \"the feeling right now (glad / angry / sad / afraid / startled / plain / shy ...)\","
+                + " \"intensity\": integer from 1 to 5 },\n"
+                + "  \"internal_thought\": \"what you think but do not say (one line, at most 25 characters)\"\n"
                 + "}\n"
                 + "DO NOT OUTPUT ANYTHING OTHER THAN VALID JSON.";
     }
 
-    /**
-     * 决策前瞻推演要求段。
-     *
-     * @return 前瞻要求段文本（为空时调用方不注入）
-     */
+    /** Foresight requirement for decisions: run two or three candidates and their consequences first. */
     public static String foresightRequirement() {
-        return "\n—— 前瞻推演要求 ——\n"
-                + "本情境含重要变化：请先在心里推演 2-3 个候选行动及其短期后果，"
-                + "再把候选与最终决策一并输出（candidates 数组，每项 {\"action\": \"候选行动\", \"consequence\": \"短期后果\"}）。";
+        return "\n-- foresight --\n"
+                + "This situation holds an important change: work out two or three candidate actions and their short-term"
+                + " consequences in your head first, then output the candidates together with the final decision"
+                + " (a candidates array, each entry {\"action\": \"candidate action\", \"consequence\": \"short-term consequence\"}).";
     }
 
-    /** 是否含 JSON 契约的强制句（调试/断言用）。 */
+    /** The hard JSON sentence shared by every JSON contract (asserted in tests). */
     public static final String FORCE_CLAUSE = "DO NOT OUTPUT ANYTHING OTHER THAN VALID JSON.";
 }

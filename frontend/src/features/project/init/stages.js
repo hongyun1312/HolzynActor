@@ -17,148 +17,188 @@
  */
 
 /**
- * 世界初始化的「阶段」视图模型（纯数据，无 Vue 依赖）。
+ * View model for world initialisation stages: plain data with no Vue dependency.
  *
- * <p>后端有 11 个严格顺序的初始化步骤（{@code WorldInitStep}），但把它们逐个摊给用户
- * 会得到一条 11 节点的长清单：用户既记不住「角色卡」和「生成角色」为什么要分两次点，
- * 也看不出这 11 步其实只回答 5 个问题。这里把这 11 步按「用户能理解的目标」合并成 5 段，
- * <b>不改变执行顺序，也不改变任何后端语义</b>——分组只是显示与编排的粒度。</p>
+ * The backend runs eleven strictly ordered steps, but a flat list of eleven would ask the user to remember
+ * why a cast roster and character generation are separate clicks, and to work out that eleven steps really
+ * answer five questions. Grouping into five stages changes neither the execution order nor any backend
+ * semantics; it only sets the granularity of display and orchestration.
  *
- * <p>为什么分组必须保持后端顺序连续（而不是按主题重排）：后端门禁只保证「前面的必需步骤已完成」，
- * 重排会让「世界时间」跑到「家族/地图」之前，而后者会写入住所与代际数据，先跑时间再补数据
- * 会让观测口径前后不一致。因此 {@link INIT_STAGES} 的 steps 数组必须与后端枚举同序。</p>
+ * The grouping must stay a contiguous slice of backend order. Backend gates only guarantee that earlier
+ * required steps are done, so reordering by theme would run world time before family and map, whose writes
+ * would then land after the clock and make observation inconsistent. The steps arrays here must therefore
+ * match the backend enum order.
+ *
+ * Text lives in the init locale namespace; the resolvers below take the translator so this module stays free
+ * of framework imports.
  */
 
+/** Locale namespace holding every stage and step label */
+const NS = 'init'
+
 /**
- * 初始化步骤元信息（编码与后端 {@code WorldInitStep.code()} 一一对应）。
+ * Step metadata keyed by step code, matching WorldInitStep.code() in the backend.
  *
- * <p>文案面向用户写「这一步会得到什么」，不写实现细节（提示词、AI 调用次数）。</p>
+ * Copy is written for users and answers what this step produces, never how it is implemented.
  */
 export const INIT_STEP_META = {
   worldview: {
-    label: '世界观定稿',
-    short: '世界观',
-    hint: '检查名称与 3 个分节，不调用 AI',
+    labelKey: `${NS}.step.worldview.label`,
+    shortKey: `${NS}.step.worldview.short`,
+    hintKey: `${NS}.step.worldview.hint`,
     optional: false,
     weight: 1
   },
   locations: {
-    label: '提取地点',
-    short: '地点',
-    hint: '得到城市、遗迹、地标',
+    labelKey: `${NS}.step.locations.label`,
+    shortKey: `${NS}.step.locations.short`,
+    hintKey: `${NS}.step.locations.hint`,
     optional: false,
     weight: 8
   },
   cast: {
-    label: '设计角色阵容',
-    short: '阵容',
-    hint: '确定核心角色名单',
+    labelKey: `${NS}.step.cast.label`,
+    shortKey: `${NS}.step.cast.short`,
+    hintKey: `${NS}.step.cast.hint`,
     optional: false,
     weight: 8
   },
   characters: {
-    label: '生成角色档案',
-    short: '档案',
-    hint: '补全 11 个维度',
+    labelKey: `${NS}.step.characters.label`,
+    shortKey: `${NS}.step.characters.short`,
+    hintKey: `${NS}.step.characters.hint`,
     optional: false,
     weight: 12
   },
   npcs: {
-    label: '生成普通居民',
-    short: '居民',
-    hint: '路人、守卫、商贩等',
+    labelKey: `${NS}.step.npcs.label`,
+    shortKey: `${NS}.step.npcs.short`,
+    hintKey: `${NS}.step.npcs.hint`,
     optional: false,
     weight: 25
   },
   relations: {
-    label: '生成关系网络',
-    short: '关系',
-    hint: '亲疏、合作、敌对',
+    labelKey: `${NS}.step.relations.label`,
+    shortKey: `${NS}.step.relations.short`,
+    hintKey: `${NS}.step.relations.hint`,
     optional: false,
     weight: 22
   },
   family: {
-    label: '家族与基因',
-    short: '家族',
-    hint: '补婚姻与亲子关系',
+    labelKey: `${NS}.step.family.label`,
+    shortKey: `${NS}.step.family.short`,
+    hintKey: `${NS}.step.family.hint`,
     optional: true,
     weight: 2
   },
   world_map: {
-    label: '世界地图与住所',
-    short: '地图',
-    hint: '区域、住所与入住角色',
+    labelKey: `${NS}.step.worldMap.label`,
+    shortKey: `${NS}.step.worldMap.short`,
+    hintKey: `${NS}.step.worldMap.hint`,
     optional: true,
     weight: 20
   },
   world_time: {
-    label: '设定世界时间',
-    short: '时间',
-    hint: '推断故事开始的日期',
+    labelKey: `${NS}.step.worldTime.label`,
+    shortKey: `${NS}.step.worldTime.short`,
+    hintKey: `${NS}.step.worldTime.hint`,
     optional: false,
     weight: 3
   },
   macro: {
-    label: '宏观社会模板',
-    short: '宏观',
-    hint: '生成宏观社会基线',
+    labelKey: `${NS}.step.macro.label`,
+    shortKey: `${NS}.step.macro.short`,
+    hintKey: `${NS}.step.macro.hint`,
     optional: true,
     weight: 30
   },
   knowledge: {
-    label: '知识向量化',
-    short: '知识库',
-    hint: '同步到知识库',
+    labelKey: `${NS}.step.knowledge.label`,
+    shortKey: `${NS}.step.knowledge.short`,
+    hintKey: `${NS}.step.knowledge.hint`,
     optional: true,
     weight: 20
   }
 }
 
-/**
- * 5 段式阶段定义（顺序 = 后端 11 步的连续切片）。
- */
+/** The five stages, each a contiguous slice of the eleven backend steps */
 export const INIT_STAGES = [
   {
     key: 'foundation',
-    name: '世界地基',
-    subtitle: '设定与地理落点',
+    nameKey: `${NS}.stage.foundation.name`,
+    subtitleKey: `${NS}.stage.foundation.subtitle`,
     icon: 'Location',
     steps: ['worldview', 'locations']
   },
   {
     key: 'cast',
-    name: '核心角色',
-    subtitle: '角色阵容与档案',
+    nameKey: `${NS}.stage.cast.name`,
+    subtitleKey: `${NS}.stage.cast.subtitle`,
     icon: 'User',
     steps: ['cast', 'characters']
   },
   {
     key: 'residents',
-    name: '世界居民',
-    subtitle: '普通居民与关系网',
+    nameKey: `${NS}.stage.residents.name`,
+    subtitleKey: `${NS}.stage.residents.subtitle`,
     icon: 'Connection',
     steps: ['npcs', 'relations']
   },
   {
     key: 'settle',
-    name: '世界落成',
-    subtitle: '家族、住所与世界时间',
+    nameKey: `${NS}.stage.settle.name`,
+    subtitleKey: `${NS}.stage.settle.subtitle`,
     icon: 'Clock',
     steps: ['family', 'world_map', 'world_time']
   },
   {
     key: 'polish',
-    name: '世界补全',
-    subtitle: '宏观模板与知识库',
+    nameKey: `${NS}.stage.polish.name`,
+    subtitleKey: `${NS}.stage.polish.subtitle`,
     icon: 'Collection',
     steps: ['macro', 'knowledge']
   }
 ]
 
-/** 后端执行顺序（扁平） */
+/** Backend execution order, flattened */
 export const INIT_STEP_ORDER = INIT_STAGES.flatMap((s) => s.steps)
 
-/** 步骤编码 → 所属阶段 */
+/**
+ * Steps a daily world never shows: the macro social template.
+ *
+ * It does not exist there rather than being skipped. A daily world has no macro layer, so WorldInitStep.MACRO
+ * reports visibleIn(DAILY) as false and the status endpoint never returns it. Drawing the step anyway would
+ * leave the user facing a to do item that can never complete.
+ */
+const DAILY_HIDDEN_STEPS = new Set(['macro'])
+
+/**
+ * Stage copy that changes with the world mode.
+ *
+ * Dropping the macro step leaves the polish stage holding only the knowledge base, so its subtitle can no
+ * longer promise a macro template; a name that still says so is what makes the user ask why the macro step
+ * is missing. Only stages whose meaning actually changes get an override.
+ */
+const DAILY_STAGE_COPY = {
+  polish: { nameKey: `${NS}.stage.polishDaily.name`, subtitleKey: `${NS}.stage.polishDaily.subtitle` }
+}
+
+/** Stage list for a world mode; daily worlds drop the macro step and any stage left empty */
+export function stagesForMode(mode) {
+  if (mode !== 'daily') return INIT_STAGES
+  return INIT_STAGES.map((stage) => ({
+    ...stage,
+    ...(DAILY_STAGE_COPY[stage.key] || {}),
+    steps: stage.steps.filter((code) => !DAILY_HIDDEN_STEPS.has(code))
+  })).filter((stage) => stage.steps.length > 0)
+}
+
+/** Step codes of a world mode in backend order, flattened */
+export function stepOrderForMode(mode) {
+  return stagesForMode(mode).flatMap((s) => s.steps)
+}
+
+/** Step code to its owning stage */
 export const STAGE_BY_STEP = INIT_STAGES.reduce((map, stage) => {
   stage.steps.forEach((code) => {
     map[code] = stage
@@ -166,40 +206,61 @@ export const STAGE_BY_STEP = INIT_STAGES.reduce((map, stage) => {
   return map
 }, {})
 
-/** 可选步骤编码集合 */
+/** Codes of the optional steps */
 export const OPTIONAL_STEP_CODES = INIT_STEP_ORDER.filter((code) => INIT_STEP_META[code]?.optional)
 
-/** 取出某阶段的步骤元信息列表（顺序与后端一致） */
-export function stepsOfStage(stage) {
+/** Locale key of a step field, so callers can translate without reaching into the table */
+export function stepKey(code, field = 'label') {
+  const meta = INIT_STEP_META[code]
+  return meta?.[`${field}Key`] || ''
+}
+
+/** Full step name; falls back to the code when the status endpoint omits a label */
+export function stepLabel(code, t) {
+  const key = stepKey(code)
+  return (key && t ? t(key) : '') || code || ''
+}
+
+/** Short step name used where space is tight */
+export function stepShort(code, t) {
+  const key = stepKey(code, 'short')
+  return (key && t ? t(key) : '') || code || ''
+}
+
+/** Stage name translated through the given translator */
+export function stageName(stage, t) {
+  return (stage?.nameKey && t ? t(stage.nameKey) : '') || ''
+}
+
+/** Stage subtitle translated through the given translator */
+export function stageSubtitle(stage, t) {
+  return (stage?.subtitleKey && t ? t(stage.subtitleKey) : '') || ''
+}
+
+/** Steps of a stage with their labels resolved, in backend order */
+export function stepsOfStage(stage, t) {
   return (stage?.steps || []).map((code) => ({
     code,
-    label: INIT_STEP_META[code]?.label || code,
-    short: INIT_STEP_META[code]?.short || code,
-    hint: INIT_STEP_META[code]?.hint || '',
+    label: stepLabel(code, t),
+    short: stepShort(code, t),
+    hint: (stepKey(code, 'hint') && t ? t(stepKey(code, 'hint')) : '') || '',
     optional: !!INIT_STEP_META[code]?.optional
   }))
 }
 
-/** 步骤中文名（状态接口偶尔缺 label 时兜底） */
-export function stepLabel(code) {
-  return INIT_STEP_META[code]?.label || code || ''
-}
-
 /**
- * 粗略耗时估计（分钟，向上取整）。
+ * Rough duration estimate in minutes, rounded up.
  *
- * <p>只用于「开始前给个预期」：AI 生成的实际耗时与模型、世界观长度强相关，
- * 这里按各步的典型耗时加权求和，宁可给区间也不给精确数字。</p>
- *
- * @param {object} options 运行参数：{ castCount, npcCount, includeFamily, includeMap, includeMacro, includeKnowledge }
- * @returns {{min:number,max:number}} 预计耗时区间（分钟）
+ * It only sets an expectation before starting. Real duration depends heavily on the model and worldview
+ * length, so this sums a typical cost per step and always answers with a range rather than one number.
  */
 export function estimateMinutes(options = {}) {
   const cast = Number(options.castCount) > 0 ? Number(options.castCount) : 6
-  const npc = Number(options.npcCount) >= 0 ? Number(options.npcCount) : 5
+  // Residents default to the cast size, the same rule the backend applies when no count is sent
+  const npc = Number(options.npcCount) > 0 ? Number(options.npcCount) : cast
   let seconds = INIT_STEP_META.worldview.weight
   seconds += INIT_STEP_META.locations.weight
-  // 单角色深度档案与单居民实测约 17s / 35s（真实模型、中等长度世界观），固定开销另计
+  // Measured on a real model with a medium worldview: about 17s per detailed character and 35s per resident
   seconds += INIT_STEP_META.cast.weight + cast * 17
   seconds += INIT_STEP_META.characters.weight + cast * 3
   seconds += INIT_STEP_META.npcs.weight + npc * 35
@@ -216,14 +277,11 @@ export function estimateMinutes(options = {}) {
 }
 
 /**
- * 步骤在界面上的归一状态。
+ * Normalised display state of one step.
  *
- * <p>后端同时给 {@code status} 与 {@code satisfied}：前者是「这次点过执行没有」，
- * 后者是「实时数据是否已经存在」。界面只关心后者——用户看到的世界里有没有这些东西，
- * 而不是我们记没记过一笔执行记录。</p>
- *
- * @param {object} step 状态接口返回的步骤对象
- * @returns {'done'|'skipped'|'failed'|'running'|'ready'|'pending'}
+ * The backend reports both status and satisfied. Status says whether this run executed the step, satisfied
+ * says whether the data exists now, and the interface only cares about the latter: the user wants to know
+ * whether the world has these things, not whether an execution record was written.
  */
 export function normalizeStepState(step) {
   if (!step) return 'pending'
@@ -234,20 +292,13 @@ export function normalizeStepState(step) {
   return 'pending'
 }
 
-/** 该步骤是否已经「有结果」（完成或显式跳过都算） */
+/** Whether the step already has a result, whether it completed or was explicitly skipped */
 export function isStepSettled(step) {
   const state = normalizeStepState(step)
   return state === 'done' || state === 'skipped'
 }
 
-/**
- * 聚合某阶段的状态：整段完成 / 正在跑 / 有失败 / 待执行。
- *
- * @param {object} stage 阶段定义
- * @param {Map<string, object>} stepMap 步骤编码 → 状态对象
- * @param {string} runningCode 当前正在执行的步骤编码
- * @returns {'done'|'running'|'failed'|'ready'|'pending'}
- */
+/** Aggregate state of a stage: fully done, running, failed or waiting */
 export function stageState(stage, stepMap, runningCode) {
   const list = stage?.steps || []
   if (runningCode && list.includes(runningCode)) return 'running'

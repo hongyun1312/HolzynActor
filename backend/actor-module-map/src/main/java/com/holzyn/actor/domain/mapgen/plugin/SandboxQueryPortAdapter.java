@@ -24,15 +24,15 @@ import com.holzyn.actor.domain.sandbox.repository.ActorSandboxSceneRepository;
 import com.holzyn.actor.domain.sandbox.repository.ActorSandboxStateRepository;
 import com.holzyn.actor.domain.sandbox.service.ScenePlacementService;
 import com.holzyn.actor.domain.sandbox.service.WorldSandboxStateService;
-import com.holzyn.actor.shared.dto.SandboxNpcPosition;
-import com.holzyn.actor.shared.port.SandboxQueryPort;
+import com.holzyn.actor.shared.dto.map.SandboxNpcPosition;
+import com.holzyn.actor.shared.port.map.SandboxQueryPort;
 import tools.jackson.databind.ObjectMapper;
 
 import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 沙盘查询端口的过渡实现（R7 随 sandbox 收口）。
+ * 沙盘查询端口的过渡实现（随 sandbox 收口）。
  *
  * <p><b>为什么在适配器里直接序列化 VO</b>：{@code SandboxOverviewVO} / {@code ScenePlacementVO}
  * 是 Unity 客户端的既有 JSON 契约（字段名已被客户端解析）。适配器直接让 Jackson 按 VO 的

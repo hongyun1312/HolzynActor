@@ -46,12 +46,11 @@ public class SpaceChoiceStrategy implements BrainStrategy {
     private DecisionService decisionService;
 
     /**
-     * 世界事实“待处理”信号：到期契约必须走 AI 深思，不能被空间候选快判
-     * （就近三项）吞掉；null=未装配/异常=false，保持原行为。
+     * 世界事实“待处理”信号：到期契约必须走 AI 深思，不能被空间候选快判 （就近三项）吞掉。
      */
-    @Autowired(required = false)
+    @Autowired
     @Lazy
-    private com.holzyn.actor.shared.port.WorldFactPort worldFactDecisionSignal;
+    private com.holzyn.actor.shared.port.world.WorldFactPort worldFactDecisionSignal;
 
     @Override
     public String name() {
@@ -75,8 +74,7 @@ public class SpaceChoiceStrategy implements BrainStrategy {
         if (decisionService == null) {
             return Optional.empty();
         }
-        if (worldFactDecisionSignal != null
-                && worldFactDecisionSignal.hasActionableFact(ctx.projectId(),
+        if (worldFactDecisionSignal.hasActionableFact(ctx.projectId(),
                 ctx.npcRef(), ctx.gameSecond())) {
             com.holzyn.actor.domain.agent.context.AgentCallContext.recordStep(ctx.projectId(),
                     "agent_decision", "brain_strategy",

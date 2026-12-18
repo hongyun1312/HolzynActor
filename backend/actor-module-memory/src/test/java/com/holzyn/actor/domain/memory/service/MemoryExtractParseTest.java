@@ -54,7 +54,7 @@ class MemoryExtractParseTest {
     }
 
     /**
-     * 抽取解析：对象包装 {facts:[...]} 兼容（2026-09-12 M3 交接冒烟抓修——
+ * 抽取解析：对象包装 {facts:[...]} 兼容（交接冒烟抓修——
      * deepseek json_object 模式在「只输出严格 JSON」+「只输出 JSON 数组」双重指令下
      * 常把数组包成对象且字段名用 facts，原实现仅认 memories → 解析为空静默丢事实）。
      */
@@ -116,7 +116,7 @@ class MemoryExtractParseTest {
 
     /**
      * 抽取解析：兼容单对象输出（模型偶尔返回 {kind,content,importance} 而非数组；
-     * 2026-08-21 B5 冒烟抓修——否则记忆抽取静默丢事实，普通 NPC 记忆沉淀不落库）。
+ * 冒烟抓修——否则记忆抽取静默丢事实，普通 NPC 记忆沉淀不落库）。
      */
     @Test
     void parseExtractAcceptsSingleObject() {

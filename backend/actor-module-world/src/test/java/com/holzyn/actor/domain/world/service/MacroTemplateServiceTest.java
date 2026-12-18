@@ -10,7 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 世界观模板服务单元测试（宏观社会演化系统 M3，domain/world/service，同包）。
+ * 世界观模板服务单元测试（宏观社会演化系统，domain/world/service，同包）。
  * <p>职责：验证双维度模板抽象——内置 5 套模板参数（文明形态×力量体系/核心资源/季节联动强度/
  * 科技维度名/事件叙事）、世界观文本关键词推导（仙侠/高武/现代/未来/兜底）、手动覆盖与清除、
  * 事件叙事渲染（xianxia=通用仙侠村落文本）+ 模板字段缺失兜底。</p>

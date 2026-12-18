@@ -32,7 +32,7 @@ import lombok.Data;
 import java.time.LocalDateTime;
 
 /**
- * 世界引擎运行时实体，对应表 actor_world_engine（B3 世界推进引擎，domain/agent/runtime）。
+ * 世界引擎运行时实体，对应表 actor_world_engine（世界推进引擎，domain/agent/runtime）。
  * <p>职责：承载每项目的世界引擎配置（每项目唯一行，懒创建）——
  * budgetPerTick（AI 预算，缺省沿用 5=每 tick AI 调用上限，用尽程序化不冻结，修）、
  * maxStepHours（单次步长封顶，缺省 24，防长时间离线后雪崩）、
@@ -104,11 +104,11 @@ public class ActorWorldEngine {
     /**
      * 插入前回调：填充时间与默认值。
      */
-    /** 世界时间轴（游戏秒）：R5 起由 {@code WorldTimeListener} 统一填充，读不到时钟写 0 并告警。 */
+    /** 世界时间轴（游戏秒）： 起由 {@code WorldTimeListener} 统一填充，读不到时钟写 0 并告警。 */
     @Column(name = "game_second")
     private Long gameSecond;
 
-    /** 乐观锁版本号（R5 标准列）：JPA {@code @Version} 维护，每次更新 +1。 */
+    /** 乐观锁版本号（标准列）：JPA {@code @Version} 维护，每次更新 +1。 */
     @Version
     @Column(name = "row_version", nullable = false)
     private long rowVersion;

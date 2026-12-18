@@ -12,33 +12,35 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * L7-1 守卫：身份收敛——一张主表 + {@code identity_code} 覆盖全部角色引用列 + {@code *_ref} 清零。
+ * Guard over identity convergence: one main table, an identity code covering every character reference column, and
+ * no remaining generic reference columns.
  *
- * <p>旧结构里「同一个人在别的表里怎么被指代」有四套写法（{@code npc_ref} / {@code character_ref} /
- * {@code actor_ref} / {@code agent_ref}），每加一张表就再猜一次该用哪套；A5 的收敛口径是
- * 「统一叫 {@code identity_code}，带角色语义的加前缀（{@code opponent_identity_code} 等），
- * 与角色无关的 {@code *_ref} 留白名单」。这条守卫守的就是「猜名游戏不要再来一次」。</p>
+ * The old structure referred to the same person in four different ways depending on the table, and every new table
+ * meant guessing again which form to use. The convergence rule is to call the column identity code everywhere and
+ * to prefix it when the role matters, leaving the reference suffix only on a short allow list. This guard exists so
+ * that the name guessing does not come back.
  *
- * <p>{@code character_id}（17 列）本期<b>不改名不换类型</b>（施工图 §4.3 D3：{@code identity_id}
- * 切列是 R6），所以这里把它作为「待切清单」登记：数量一变就说明有人开始切列了，届时必须同步更新
- * 本守卫与施工图，而不是让它静默漂移。</p>
+ * The character identifier columns are neither renamed nor retyped in this round, since switching to a numeric
+ * identity column with a foreign key comes later, so they are registered here as a pending list: a change in their
+ * count means someone started switching, and this guard and the design document must then be updated together
+ * instead of drifting silently.
  *
- * <p>所属模块：test/config（系统底层 schema 治理）</p>
+ * The class belongs to the schema governance tests of the config test module.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class IdentityUniquenessTest {
 
     private static final String DB = "r5_identity";
 
-    /** 本期收敛后的身份编码列总数（42 列 {@code identity_code} + 18 列 {@code <role>_identity_code} + 生活记忆 12 列）。 */
-    private static final long EXPECTED_IDENTITY_CODES = 72;
+    /** Total number of identity code columns after the convergence: 42 plain ones plus 18 role prefixed ones. */
+    private static final long EXPECTED_IDENTITY_CODES = 60;
 
-    /** 允许保留 {@code *_ref} 形态的列（不是角色引用）。 */
+    /** Columns allowed to keep the reference suffix, which are not character references. */
     private static final List<String> ALLOWED_REFS = List.of(
             "provenance_ref", "aggregate_ref", "source_ref", "place_ref", "owner_home_ref", "facility_ref",
             "external_ref");
 
-    /** 待切列：{@code character_id bigint}（D3 后置，R6 换成 {@code identity_id} + FK）。 */
+    /** Pending switch: the character identifier column, deferred and later replaced by a numeric identity column with a foreign key. */
     private static final long PENDING_CHARACTER_ID_COLUMNS = 17;
 
     private static String url() {
@@ -69,7 +71,8 @@ class IdentityUniquenessTest {
                         + "and lower(column_name) = 'code' and is_nullable = 'NO'") == 1,
                 "code 是身份编码本体，不能为空");
 
-        // 唯一约束走 table_constraints 查（H2 会给约束背后的索引改名，indexes 里看到的是 xxx_index_f）
+        // Unique constraints are read from the table constraints view, because H2 renames the index behind a
+        // constraint and the index view shows the generated name instead.
         assertTrue(R5Baseline.scalar(url(), "select count(*) from information_schema.table_constraints "
                         + "where lower(table_schema) = 'act' and lower(table_name) = 'identity' "
                         + "and lower(constraint_name) = 'uk_identity_world_code' "

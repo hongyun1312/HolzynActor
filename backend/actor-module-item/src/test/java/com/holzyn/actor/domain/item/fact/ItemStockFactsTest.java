@@ -21,10 +21,10 @@ package com.holzyn.actor.domain.item.fact;
 import com.holzyn.actor.domain.item.config.ItemProperties;
 import com.holzyn.actor.domain.item.entity.ActorItemDef;
 import com.holzyn.actor.domain.item.service.InventoryService;
-import com.holzyn.actor.shared.dto.WorldLocationView;
-import com.holzyn.actor.shared.dto.WorldFactCommand;
-import com.holzyn.actor.shared.port.WorldFactPort;
-import com.holzyn.actor.shared.port.LocationQueryPort;
+import com.holzyn.actor.shared.dto.world.WorldLocationView;
+import com.holzyn.actor.shared.dto.world.WorldFactCommand;
+import com.holzyn.actor.shared.port.world.WorldFactPort;
+import com.holzyn.actor.shared.port.world.LocationQueryPort;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -149,8 +149,8 @@ class ItemStockFactsTest {
     @DisplayName("全量刷一遍：按持有者清单逐个写")
     void syncAll() {
         when(inventoryService.list(1L, "loc:65")).thenReturn(List.of(
-                new com.holzyn.actor.shared.dto.ItemView("面包", "面包", "food", 3, 100, 100, null),
-                new com.holzyn.actor.shared.dto.ItemView("柴刀", "柴刀", "weapon", 1, 100, 98, "hand")));
+                new com.holzyn.actor.shared.dto.item.ItemView("面包", "面包", "food", 3, 100, 100, null),
+                new com.holzyn.actor.shared.dto.item.ItemView("柴刀", "柴刀", "weapon", 1, 100, 98, "hand")));
         when(inventoryService.findDef(anyLong(), anyString())).thenReturn(Optional.empty());
 
         facts.syncAll(1L, "loc:65", 1000L);

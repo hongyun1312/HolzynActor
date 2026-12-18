@@ -24,7 +24,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 三模式能力矩阵视图（前端裁剪菜单与守卫的<b>唯一</b>数据来源）。
+ * 模式能力矩阵视图（前端裁剪菜单与守卫的<b>唯一</b>数据来源）。
  *
  * <p><b>为什么每个模式只给一张三态表，不再另给「可用列表」</b>：可用列表是这张表的投影，
  * 同时下发两份等于让调用方在「两份应该一致的数据」之间做选择——一旦某天它们不一致，
@@ -42,7 +42,7 @@ public record ModeCapabilityMatrixView(
     /**
      * 单个模式的一行矩阵。
      *
-     * @param mode   模式取值（{@code world} / {@code chat} / {@code companion}）
+     * @param mode   模式取值（{@code world} / {@code chat}）
      *
      * @param states 能力标识 → 三态（键集与 {@link #capabilities()} 一致）
      */

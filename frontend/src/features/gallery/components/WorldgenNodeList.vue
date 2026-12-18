@@ -19,12 +19,12 @@
     <div class="node-grid">
       <div v-for="(n, i) in nodes" :key="i" class="node-item" :class="'st-' + (n.status || 'pending')">
         <span class="node-dot"></span>
-        <span v-if="variant === 'pipeline'" class="node-label">{{ n.label }}</span>
-        <span v-else class="node-label" :title="n.nodeId || ''">{{ n.label || n.nodeId || '等待执行' }}</span>
+        <span v-if="variant === 'pipeline'" class="node-label">{{ labelOf(n) }}</span>
+        <span v-else class="node-label" :title="n.nodeId || ''">{{ labelOf(n) }}</span>
         <el-tag size="small" :type="tagType(n)" effect="light">{{ tagText(n) }}</el-tag>
-        <span v-if="n.retryCount > 0" class="node-retry" title="该节点失败后的尝试次数"
-          >重试 {{ n.retryCount }} 次</span
-        >
+        <span v-if="n.retryCount > 0" class="node-retry" :title="t('gallery.node.retryTip')">{{
+          t('gallery.node.retryTimes', { count: n.retryCount })
+        }}</span>
       </div>
     </div>
   </div>
@@ -32,23 +32,28 @@
 
 <script setup>
 /**
- * Worldgen 生成节点 / 阶段列表（从 WorldgenPanel.vue 纯提取）。
- * <p>职责：只渲染节点卡片——任务控制台的「节点进度」（6 维 + checkpoint/render/persist，带 nodeId 提示与重试次数）
- * 与完整项目流水线的「生成链路」（5 步阶段）。状态徽标的类型与文案由本组件按 variant 决定；
- * 组件内不发任何请求、不建 SSE 连接，节点数据全部由父级 props 传入。</p>
+ * Worldgen node and stage list, extracted from the panel.
+ *
+ * It renders node cards only: the task console shows the six dimension nodes with a nodeId hint and
+ * retry count, the full pipeline shows its five stages. Badge type and text depend on the variant.
+ * The component sends no requests and opens no SSE connection; all node data arrives as props.
  */
+import { useI18n } from 'vue-i18n'
+
+const { t } = useI18n()
+
 const props = defineProps({
-  /** 卡片标题（节点进度 / 生成链路） */
+  /** Card title, either node progress or the pipeline stages */
   title: { type: String, default: '' },
-  /** 标题后的补充说明（含全角括号，原样渲染） */
+  /** Hint rendered after the title */
   tip: { type: String, default: '' },
-  /** 节点列表：任务节点 {nodeId,label,status,retryCount} / 流水线步骤 {label,status} */
+  /** Nodes: task nodes {nodeId,label,status,retryCount} or pipeline steps {label,status} */
   nodes: { type: Array, default: () => [] },
-  /** 渲染口径：task=任务节点（label 兜底 + title 提示 + 重试次数）/ pipeline=流水线阶段 */
+  /** Render mode: task keeps a label fallback, title hint and retry count, pipeline shows stages */
   variant: { type: String, default: 'task' }
 })
 
-/** 节点状态 → 徽标类型 */
+/** Node status to badge type */
 function nodeTagType(n) {
   const s = n.status
   if (s === 'succeeded') return 'success'
@@ -57,36 +62,42 @@ function nodeTagType(n) {
   if (s === 'skipped') return 'info'
   return 'info'
 }
-/** 节点状态 → 徽标文本 */
+/** Node status to badge text */
 function nodeTagText(n) {
   const s = n.status
-  if (s === 'succeeded') return '已完成'
-  if (s === 'running') return '执行中'
-  if (s === 'failed') return '失败'
-  if (s === 'skipped') return '已跳过'
-  return '等待执行'
+  if (s === 'succeeded') return t('gallery.node.succeeded')
+  if (s === 'running') return t('gallery.node.running')
+  if (s === 'failed') return t('gallery.node.failed')
+  if (s === 'skipped') return t('gallery.node.skipped')
+  return t('gallery.node.pending')
 }
 
-/** 流水线步骤徽标类型 */
+/** Pipeline step badge type */
 function pipelineStepTag(s) {
   if (s === 'succeeded') return 'success'
   if (s === 'running') return 'primary'
   if (s === 'warn') return 'warning'
   return 'info'
 }
-/** 流水线步骤徽标文本 */
+/** Pipeline step badge text */
 function pipelineStepText(s) {
-  if (s === 'succeeded') return '已完成'
-  if (s === 'running') return '进行中'
-  if (s === 'warn') return '未完成'
-  return '等待'
+  if (s === 'succeeded') return t('gallery.node.succeeded')
+  if (s === 'running') return t('gallery.node.pipelineRunning')
+  if (s === 'warn') return t('gallery.node.pipelineWarn')
+  return t('gallery.node.pipelinePending')
 }
 
-/** 徽标类型（按 variant 取任务节点口径或流水线阶段口径） */
+/** Node label: pipeline steps carry a message key, task nodes carry the backend label */
+function labelOf(n) {
+  if (n.labelKey) return t(n.labelKey)
+  return n.label || n.nodeId || t('gallery.node.pending')
+}
+
+/** Badge type for the active variant */
 function tagType(n) {
   return props.variant === 'pipeline' ? pipelineStepTag(n.status) : nodeTagType(n)
 }
-/** 徽标文本（按 variant 取任务节点口径或流水线阶段口径） */
+/** Badge text for the active variant */
 function tagText(n) {
   return props.variant === 'pipeline' ? pipelineStepText(n.status) : nodeTagText(n)
 }
@@ -101,10 +112,10 @@ function tagText(n) {
   font-weight: 700;
   color: var(--text-primary);
   margin-bottom: 12px;
-  font-size: 0.9rem;
+  font-size: var(--fs-subtitle);
 }
 .nodes-tip {
-  font-size: 0.72rem;
+  font-size: var(--fs-meta);
   color: var(--text-tertiary);
   font-weight: 400;
   margin-left: 8px;
@@ -119,7 +130,7 @@ function tagText(n) {
   align-items: center;
   gap: 8px;
   padding: 8px 12px;
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--border-l1);
   background: var(--bg-layer-2);
   min-width: 0;
@@ -127,11 +138,11 @@ function tagText(n) {
 .node-dot {
   width: 8px;
   height: 8px;
-  border-radius: 50%;
+  border-radius: var(--radius-circle);
   flex-shrink: 0;
 }
 .node-label {
-  font-size: 0.85rem;
+  font-size: var(--fs-body);
   color: var(--text-primary);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -140,7 +151,7 @@ function tagText(n) {
   min-width: 0;
 }
 .node-retry {
-  font-size: 0.7rem;
+  font-size: var(--fs-meta);
   color: var(--text-tertiary);
   flex-shrink: 0;
 }
@@ -155,7 +166,7 @@ function tagText(n) {
 }
 .node-item.st-running .node-dot {
   background: var(--accent);
-  animation: wg-pulse 1.2s infinite;
+  animation: wg-pulse var(--anim-pulse) infinite;
 }
 .node-item.st-failed {
   border-color: var(--danger-border, #f56c6c);

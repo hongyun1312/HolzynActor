@@ -19,7 +19,7 @@
 package com.holzyn.actor.domain.item.plugin;
 
 import com.holzyn.actor.domain.item.fact.ItemStockFacts;
-import com.holzyn.actor.shared.port.ItemStockPort;
+import com.holzyn.actor.shared.port.item.ItemStockPort;
 import org.springframework.beans.factory.ObjectProvider;
 
 /**

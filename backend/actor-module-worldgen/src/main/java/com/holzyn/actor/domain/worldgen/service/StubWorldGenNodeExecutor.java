@@ -99,7 +99,8 @@ public class StubWorldGenNodeExecutor implements WorldGenNodeExecutor {
         out.put("nodeId", ctx.node().getId());
         out.put("premise", ctx.taskInputs().getOrDefault("premise", ""));
         out.put("genre", ctx.taskInputs().getOrDefault("genre", ""));
-        out.put("language", ctx.taskInputs().getOrDefault("language", "中文"));
+        out.put("language", ctx.taskInputs().getOrDefault("language",
+                com.holzyn.actor.shared.view.ContentLanguage.DEFAULT.promptLabel()));
         out.put("upstreamDimensions", new ArrayList<>(ctx.upstreamOutputs().keySet()));
         out.put("outputVariable", ctx.node().getOutputVariable());
         out.put("outputFilePath", ctx.node().getOutputFilePath());

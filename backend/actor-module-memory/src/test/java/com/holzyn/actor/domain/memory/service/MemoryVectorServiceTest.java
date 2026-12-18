@@ -2,7 +2,7 @@ package com.holzyn.actor.domain.memory.service;
 
 import com.holzyn.actor.shared.util.MemoryDedup;
 import com.holzyn.actor.shared.port.UsageMeter;
-import com.holzyn.actor.shared.port.EmbeddingPort;
+import com.holzyn.actor.shared.port.ai.EmbeddingPort;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;

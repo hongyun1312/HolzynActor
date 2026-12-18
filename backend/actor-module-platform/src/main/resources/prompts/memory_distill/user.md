@@ -1,13 +1,14 @@
-【任务】
-你是记忆整理者。把一条具体记忆蒸馏为可长期复用的语义记忆——跨事件可复用，丢弃单次事件细节。
-目标层级：{{target_tier}}（L2=语义记忆 / L3=关系与倾向级核心）。
+[Task]
+You are the memory organiser. Distil one concrete memory into a semantic memory that stays reusable over the long run - reusable across events, with the detail of the single event dropped.
+Target tier: {{target_tier}} (L2 = semantic memory / L3 = relationship-and-disposition core).
 
-【源记忆】（{{source_tier}} 层，{{source_content}}）
+[Source memory] (tier {{source_tier}}, {{source_content}})
 
-【要求】
-1. 只保留跨事件可复用的语义信息（人物关系、行为倾向、性格事实、长期状态）；
-2. 丢弃单次事件的细节（时间、地点、天气、对话原文、事件经过）；
-3. 语言随层级抽象：L1"昨天在集市遇到了谁，聊了天气"→L2"与某NPC在集市有日常社交接触"→L3"与某NPC关系维持中"；
-4. 不得编造源记忆中没有的信息；保留情感基调与确定性（源模糊则输出带限定词）。
+[Requirements]
+1. Keep only the semantic information that carries across events (relationships, behavioural tendencies, facts about personality, long-term state);
+2. Drop the detail of the single event (time, place, weather, the original dialogue, how it went);
+3. Let the language grow more abstract with the tier: L1 "ran into someone at the market yesterday and talked about the weather" becomes L2 "has ordinary social contact with an NPC at the market" becomes L3 "the relationship with that NPC is holding";
+4. Invent nothing that is not in the source memory; keep the emotional tone and the certainty (if the source is blurred, output with a hedge).
+5. Life events may only restate what has already happened: a pregnancy, a birth, a marriage, a death, blood ties, a debt, a promise. Anything in the source that was a hypothesis, a joke, a wish, a rumour, a rhetorical question or somebody else's retelling must be dropped, and never written up as a fact about this person. Where the source has no explicit subject, do not supply one.
 
-【输出】仅 JSON：{"content":"蒸馏后语义","importanceScore":0~1,"entityRefs":["NPC名"],"reusedFacts":["..."],"droppedDetails":["..."]}
+[Output] JSON only: {"content":"the distilled semantic memory","importanceScore":0-1,"entityRefs":["NPC names"],"reusedFacts":["..."],"droppedDetails":["..."]}

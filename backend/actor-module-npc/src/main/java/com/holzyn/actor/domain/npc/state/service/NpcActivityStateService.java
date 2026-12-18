@@ -127,7 +127,7 @@ public class NpcActivityStateService {
     private final ActorNpcStateRepository stateRepository;
 
     /**
-     * 域事件总线（R4a-A4：活动变更留痕；{@code null}=未装配则不发布）。
+ * 域事件总线（活动变更留痕；{@code null}=未装配则不发布）。
      *
      * <p>为什么可空：本访问器的纪律是「零阻断」——状态机是调度主流程的旁路增强，
      * 不该因为没装事件总线（单测、裁剪装配）就起不来。发布失败同样只记 debug。</p>
@@ -135,7 +135,7 @@ public class NpcActivityStateService {
     private final DomainEventBus domainEventBus;
 
     /**
-     * 世界时钟（R4a-A4：事件的世界时刻，{@code SimClock} 是唯一读口径；{@code null}=未装配则不发布）。
+ * 世界时钟（事件的世界时刻，{@code SimClock} 是唯一读口径；{@code null}=未装配则不发布）。
      */
     private final SimClock simClock;
 
@@ -376,7 +376,7 @@ public class NpcActivityStateService {
         try {
             Map<String, ActorNpcState> cache = indexRows(projectId);
             List<ActorNpcState> dirty = new ArrayList<>();
-            // R4a-A4：变更留痕要「改前值」，必须在就地更新之前抓住它（保存后旧值已不可得）
+            // 变更留痕要「改前值」，必须在就地更新之前抓住它（保存后旧值已不可得）
             List<String[]> changed = new ArrayList<>();
             for (Map.Entry<String, ActivityUpdate> e : updates.entrySet()) {
                 String ref = e.getKey();
@@ -411,7 +411,7 @@ public class NpcActivityStateService {
     }
 
     /**
-     * 发布一条「活动变更」域事件（R4a-A4，E02）。
+ * 发布一条「活动变更」域事件（E02）。
      *
      * <p><b>只在真的变了时发</b>：{@code state} 为空（只刷新最近行动）或与改前值相同都不发——
      * 调度循环每 tick 会把同一批 NPC 的同一状态重复写回，无变更也发会让账本变成心跳日志，

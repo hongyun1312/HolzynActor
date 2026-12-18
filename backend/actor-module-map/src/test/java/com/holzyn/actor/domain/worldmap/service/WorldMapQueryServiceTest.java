@@ -11,10 +11,10 @@ import com.holzyn.actor.domain.worldmap.repository.ActorHomeMemberRepository;
 import com.holzyn.actor.domain.worldmap.repository.ActorNpcHomeRepository;
 import com.holzyn.actor.domain.worldmap.vo.WorldMapLocationVO;
 import com.holzyn.actor.domain.worldmap.vo.WorldMapVO;
-import com.holzyn.actor.shared.dto.CharacterProfileView;
-import com.holzyn.actor.shared.dto.WorldLocationView;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
+import com.holzyn.actor.shared.dto.world.WorldLocationView;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
-import com.holzyn.actor.shared.port.LocationQueryPort;
+import com.holzyn.actor.shared.port.world.LocationQueryPort;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
 import tools.jackson.databind.ObjectMapper;
@@ -32,9 +32,9 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
- * WorldMapQueryService 单元测试（位置移动与地图生成系统 M1 + M3，V1.3 第六层：仓库全 mock，纯只读）。
+ * WorldMapQueryService 单元测试（位置移动与地图生成系统 +，V1.3 第六层：仓库全 mock，纯只读）。
  * <p>职责：worldMap 概览（layout v2 + 住所）/ locationDetail（区域/摆放/住所/在场角色）/ npcHome；
- * M3 感知联动纯函数（区域反查/八方位/路程口语化/距离分级/附近角色/地点名反查/目标路程远近）。</p>
+ * 感知联动纯函数（区域反查/八方位/路程口语化/距离分级/附近角色/地点名反查/目标路程远近）。</p>
  */
 class WorldMapQueryServiceTest {
 
@@ -198,7 +198,7 @@ class WorldMapQueryServiceTest {
         return new WorldLocationView(id, name, "地标", null, null, null, cx, cz, radius, "村西口");
     }
 
-    // ==================== M3 感知联动纯函数 ====================
+    // ==================== 感知联动纯函数 ====================
 
     @Test
     void bearing_eightDirections() {

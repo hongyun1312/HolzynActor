@@ -64,7 +64,7 @@ public class NpcStateProperties {
     private Drive drive = new Drive();
 
     /**
-     * 生理需求→行动决策耦合块（2026-10-02 生理需求耦合轮：把需求衰减转化为实际行动——
+ * 生理需求→行动决策耦合块（生理需求耦合轮：把需求衰减转化为实际行动——
      * 低值区候选注入 / 危险区程序化强制，对齐既有「行为状态衰减对策」）。
      */
     private Physio physio = new Physio();
@@ -196,6 +196,16 @@ public class NpcStateProperties {
         private double funPerHour = 0.5;
         /** 睡眠时段精力恢复 /游戏小时（默认 +10） */
         private double sleepRestorePerHour = 10.0;
+        /**
+         * 单次补算的时长上限（游戏小时，默认 12）。
+         *
+         * <p>状态行在时钟落库前建档时 {@code game_second} 可能停在 0，世界启动第一帧的
+         * {@code to - from} 就是数万小时；按整段补算会把需求与健康一次性打到 0，
+         * 之后健康永远回不来（实测六位核心角色开局 health=0，两天里 144 次「躺下歇着」）。
+         * 上限取半天：正常的补算（几小时到半天）照旧，只有跨天级的时钟跳变被截断——
+         * 宁可少算几小时，也不能把一个人算成卧床不起。</p>
+         */
+        private double maxCatchUpHours = 12.0;
         /** 低值区（&lt;20）衰减放缓开关（默认 false；true=低于阈值按 50% 衰减，接近 0 放缓） */
         private boolean taper = false;
         /** 低值区放缓阈值（taper=true 时生效，默认 20） */
@@ -281,9 +291,9 @@ public class NpcStateProperties {
     public static class Inject {
         /** 状态段注入 token 预算（设计 §11 inject.state-budget，默认 300；超预算丢低优先级描述） */
         private int stateBudget = 300;
-        /** 决策注入开关（设计 §11 inject.inject-ai-decision，默认 true；false=决策不注入【当前状态】段） */
+        /** 决策注入开关（设计 §11 inject.inject-ai-decision，默认 true；false=决策不注入【Current state】段） */
         private boolean injectAiDecision = true;
-        /** 对话注入开关（设计 §11 inject.inject-dialog，默认 true；false=对话不注入【当前状态】段） */
+        /** 对话注入开关（设计 §11 inject.inject-dialog，默认 true；false=对话不注入【Current state】段） */
         private boolean injectDialog = true;
     }
 

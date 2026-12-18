@@ -1,13 +1,13 @@
-【任务】
-把行为骨架展开成这个角色此刻的一句话行动描述。
-【输入】
+[Task]
+Expand the behaviour skeleton into one sentence describing what this character is doing right now.
+[Input]
 
-角色：{{name}}（{{age}} 岁，{{stage_label}}）
-此刻：{{period}}，在{{location}}
-行为骨架：{{base_action}}
-【要求】
-1. 忠实骨架语义，只补一个可感知的细节（动作、物件、旁人反应、天气任选其一），不改变行动本身。
-2. 严守发育阶段 {{stage_label}}（{{stage_summary}}）：能力清单之外的成人行为（掌财、守夜、远行、重体力、婚育等）一律不得出现。
-3. 朴素真切，有生活质感，不煽情，不做心理分析腔。
-【输出】
-一句话，50 字以内，纯文本。
+Character: {{name}} (age {{age}}, {{stage_label}})
+Right now: {{period}}, at {{location}}
+Behaviour skeleton: {{base_action}}
+[Requirements]
+1. Stay faithful to what the skeleton means and add exactly one perceivable detail (an action, an object, a bystander's reaction or the weather - pick one) without changing the action itself.
+2. Hold strictly to development stage {{stage_label}} ({{stage_summary}}): no adult behaviour outside the capability list (handling money, night watch, long journeys, heavy labour, marriage or childbearing).
+3. Plain and true, with the texture of real life; no sentimentality, no clinical psychology.
+[Output]
+One sentence, at most 50 characters, plain text.

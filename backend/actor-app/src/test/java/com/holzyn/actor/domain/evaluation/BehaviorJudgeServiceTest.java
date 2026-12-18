@@ -7,8 +7,8 @@ import com.holzyn.actor.domain.evaluation.repository.ActorEvalRunRepository;
 import com.holzyn.actor.domain.evaluation.repository.ActorEvalSampleRepository;
 import com.holzyn.actor.domain.evaluation.repository.ActorEvalScoreRepository;
 import com.holzyn.actor.ai.judge.JudgeScoreParse;
-import com.holzyn.actor.shared.dto.JudgeScore;
-import com.holzyn.actor.shared.port.JudgePort;
+import com.holzyn.actor.shared.dto.platform.JudgeScore;
+import com.holzyn.actor.shared.port.platform.JudgePort;
 import com.holzyn.actor.shared.port.PromptCatalog;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -30,7 +30,8 @@ import static org.mockito.Mockito.when;
 import com.holzyn.actor.domain.evaluation.service.BehaviorJudgeService;
 
 /**
- * BehaviorJudgeService 单元测试（O2.5 P2-1 评估批跑编排：采样→评分→落库→汇总报告）。
+ * Unit tests of BehaviorJudgeService, the O2.5 P2-1 orchestrator of an evaluation batch run: sample, score, persist
+ * and summarise into a report.
  */
 class BehaviorJudgeServiceTest {
 
@@ -43,19 +44,21 @@ class BehaviorJudgeServiceTest {
     private EvaluationProperties properties;
     private BehaviorJudgeService service;
 
-    /** judge 输出常量（成功路径固定 JSON）。 */
+    /** Constant judge output, a fixed JSON payload for the success path. */
     private static final String JUDGE_OK = "{\"scores\":{\"consistency\":5,\"reasonability\":4,\"context_usage\":4,"
             + "\"foresight\":3,\"naturalness\":5},"
             + "\"reasons\":{\"consistency\":\"符合性格\"},\"summary\":\"很好\"}";
 
     /**
-     * 确定性 judge 替身（替代 Mockito mock——原 mock 并发调用偶发丢桩返回 null，
-     * 导致批跑并发评分时一路走 catch（NPE）→ scoredCount 少 1，测试偶发红；fake 并发安全零偶发）。
+     * A deterministic judge double, used instead of a Mockito mock because the mock occasionally lost its stub on a
+     * concurrent call and returned null, which sent the concurrent scoring of a batch run into the catch block with a
+     * NullPointerException and undercounted scoredCount by one, making the test flaky; the fake is concurrency-safe and
+     * never flaky.
      *
-     * <p>：契约从 {@code JudgeScorer}（返回原文，调用方解析）改成 {@link JudgePort}
-     * （一次调用返回解析结果）——替身照契约返回 {@link JudgeScore}，解析走真实的
-     * {@code JudgeScoreParse}（实现已随 judge 客户端迁到 infra-ai），因此本测试覆盖的
-     * 「解析口径」与生产仍是同一份代码。</p>
+ * changed the contract from JudgeScorer, which returned raw text for the caller to parse, to JudgePort, which
+     * returns the parsed result from a single call. The double therefore returns a JudgeScore as the contract says, and
+     * parsing runs through the real JudgeScoreParse, whose implementation moved to infra-ai with the judge client, so the
+     * parsing rules covered here are still the same code as production.
      */
     private static class FakeJudgePort implements JudgePort {
         private final String model;
@@ -89,7 +92,7 @@ class BehaviorJudgeServiceTest {
         sampleRepository = Mockito.mock(ActorEvalSampleRepository.class);
         scoreRepository = Mockito.mock(ActorEvalScoreRepository.class);
         sampler = Mockito.mock(DecisionSampleSampler.class);
-        judgePort = new FakeJudgePort("deepseek-v4-flash", JUDGE_OK, null);
+        judgePort = new FakeJudgePort("judge-model", JUDGE_OK, null);
         promptTemplateService = Mockito.mock(PromptCatalog.class);
         properties = new EvaluationProperties();
         ReflectionTestUtils.setField(properties, "defaultSampleCount", 20);
@@ -101,7 +104,7 @@ class BehaviorJudgeServiceTest {
                 sampler, judgePort, promptTemplateService, properties);
     }
 
-    /** 完整批跑：2 样本评分成功 → run done + scoredCount=2 + 汇总含五维统计与低分样本。 */
+    /** A full batch run: two samples scored successfully give a done run with scoredCount=2 and a summary holding the five-dimension statistics and the low-scoring samples. */
     @Test
     void runBatchScoresAndAggregates() throws Exception {
         ActorEvalRun run = run(1L);
@@ -112,8 +115,9 @@ class BehaviorJudgeServiceTest {
             if (s.getId() == null) s.setId(s.getSeq().longValue());
             return s;
         });
-        // 评分落库收集 + 批次汇总读取同一内存列表（模拟 DB 行）；judge 并发池同时落分，
-        // 必须线程安全（裸 ArrayList 并发 add 会扩容竞态丢元素/抛异常，导致 scoredCount 偶发少计）
+        // The score collection and the batch summary read the same in-memory list, standing for the database rows, and
+        // the judge pool writes scores into it concurrently, so it must be thread-safe: a bare ArrayList racing on add
+        // can lose elements or throw during the resize and undercount scoredCount
         List<ActorEvalScore> savedScores = new java.util.concurrent.CopyOnWriteArrayList<>();
         when(scoreRepository.save(any(ActorEvalScore.class))).thenAnswer(inv -> {
             ActorEvalScore s = inv.getArgument(0);
@@ -132,11 +136,11 @@ class BehaviorJudgeServiceTest {
         assertEquals("done", run.getStatus());
         assertEquals(2, run.getScoredCount());
         assertEquals(2, run.getSampleCount());
-        // 评分落库 ×2
+        // Two scores persisted
         ArgumentCaptor<ActorEvalScore> captor = ArgumentCaptor.forClass(ActorEvalScore.class);
         verify(scoreRepository, Mockito.times(2)).save(captor.capture());
         assertEquals(42, captor.getAllValues().get(0).getTotalScore(), "(5+4+4+3+5)/5=4.2→42");
-        // 汇总 JSON 含五维统计
+        // The summary JSON carries the five-dimension statistics
         JsonNode summary = new ObjectMapper().readTree(run.getSummaryJson());
         assertEquals(2, summary.get("sampleCount").asInt());
         assertEquals(42.0, summary.get("totalAvg").asDouble(), 0.01);
@@ -145,12 +149,12 @@ class BehaviorJudgeServiceTest {
         assertTrue(summary.get("dimensions").has("naturalness"));
     }
 
-    /** judge 失败样本：不阻断批跑，score 行记录错误，scoredCount 保持 0。 */
+    /** A failing sample: the batch run continues, the score row records the error and scoredCount stays 0. */
     @Test
     void runBatchToleratesJudgeFailure() throws Exception {
-        // 换用抛错 fake（judge 超时场景）
+        // Switch to a throwing fake, standing for a judge timeout
         service = new BehaviorJudgeService(evalRunRepository, sampleRepository, scoreRepository,
-                sampler, new FakeJudgePort("deepseek-v4-flash", null, new RuntimeException("judge 超时")),
+                sampler, new FakeJudgePort("judge-model", null, new RuntimeException("judge 超时")),
                 promptTemplateService, properties);
         ActorEvalRun run = run(1L);
         when(evalRunRepository.findById(1L)).thenReturn(Optional.of(run));
@@ -175,7 +179,7 @@ class BehaviorJudgeServiceTest {
         assertTrue(captor.getValue().getJudgeRawJson().contains("评分失败"));
     }
 
-    /** 无样本批次：直接 done，汇总提示无可用样本。 */
+    /** An empty batch finishes straight away as done and the summary reports that no sample was available. */
     @Test
     void runBatchWithNoSamplesFinishesDone() throws Exception {
         ActorEvalRun run = run(1L);
@@ -188,7 +192,7 @@ class BehaviorJudgeServiceTest {
         assertTrue(run.getSummaryJson().contains("无可用决策样本"));
     }
 
-    /** startBatch：jsonl 缺路径 400；db 创建 pending 批次并异步执行。 */
+    /** startBatch answers 400 for a jsonl source without a path, and for a db source creates a pending batch that runs asynchronously. */
     @Test
     void startBatchValidatesAndCreates() {
         when(evalRunRepository.save(any(ActorEvalRun.class))).thenAnswer(inv -> {
@@ -204,7 +208,7 @@ class BehaviorJudgeServiceTest {
         ActorEvalRun r = service.startBatch(1L, new BehaviorJudgeService.EvalRunRequest("db", 5, 1440, null, null));
         assertEquals("pending", r.getStatus());
         assertEquals("ark-coding-v3", r.getJudgeProvider());
-        assertEquals("deepseek-v4-flash", r.getJudgeModel());
+        assertEquals("judge-model", r.getJudgeModel());
     }
 
     private ActorEvalRun run(Long id) {

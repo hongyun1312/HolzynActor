@@ -18,13 +18,13 @@
 
 package com.holzyn.actor.domain.agent.runtime;
 
-import com.holzyn.actor.shared.dto.WorldEventView;
+import com.holzyn.actor.shared.dto.world.WorldEventView;
 import com.holzyn.actor.shared.event.DomainEvent;
 import com.holzyn.actor.shared.kernel.DomainEventBus;
 import com.holzyn.actor.shared.kernel.SimClock;
 import com.holzyn.actor.shared.kernel.WorldClockUnavailableException;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
-import com.holzyn.actor.shared.port.NpcStatePort;
+import com.holzyn.actor.shared.port.character.NpcStatePort;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -42,7 +42,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * 「决策缺失」域事件的发布口径（R4a-A4，E10）。
+ * 「决策缺失」域事件的发布口径（E10）。
  *
  * <p><b>守的是什么</b>：决策层关着 / 闸门没开时，「世界该转却没转」必须留痕——但只能留一条。
  * 这两个承诺方向相反：多发一秒钟就把账本淹了（每来一个世界事件都会走到这里），

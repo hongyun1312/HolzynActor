@@ -18,11 +18,13 @@
 
 package com.holzyn.actor.ai.decision.local;
 
+import com.holzyn.actor.ai.decision.DecisionAvailability;
 import com.holzyn.actor.ai.decision.DecisionCallClient;
 import com.holzyn.actor.ai.decision.DecisionEndpoint;
 import com.holzyn.actor.ai.decision.DecisionProperties;
 import com.holzyn.actor.ai.decision.adapter.DecisionAdapter;
 import com.holzyn.actor.ai.decision.adapter.DecisionAdapters;
+import com.holzyn.actor.shared.dto.ai.AiProviderConfig;
 import com.holzyn.actor.shared.error.R;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -65,6 +67,19 @@ public class DecisionLocalController {
     private final DecisionProperties properties;
 
     private final DecisionCallClient callClient;
+
+    /** 判定层可用性判据（模型配置里有决策模型即自动开启；可空=未装配只看配置） */
+    private DecisionAvailability availability;
+
+    /**
+     * 注入判定层可用性判据（设置页要显示"自动开启"的真实状态）。
+     *
+     * @param availability 可用性判据
+     */
+    @Autowired(required = false)
+    public void setAvailability(DecisionAvailability availability) {
+        this.availability = availability;
+    }
 
     /**
      * 构造。
@@ -142,8 +157,16 @@ public class DecisionLocalController {
         remote.put("configuredBaseUrl", properties.getBaseUrl());
         remote.put("configuredAdapter", properties.getAdapter());
         remote.put("configuredModelId", properties.getModelId());
-        remote.put("enabled", properties.isEnabled());
+        remote.put("enabled", properties.isEnabled() || (availability != null && availability.enabled()));
+        remote.put("auto", availability != null && availability.configuredModel() != null);
+        remote.put("autoBaseUrl", availability == null || availability.configuredModel() == null
+                ? "" : availability.configuredModel().baseUrl());
         out.put("remote", remote);
+        Map<String, Object> text = new LinkedHashMap<>();
+        AiProviderConfig textModel = availability == null ? null : availability.defaultTextModel();
+        text.put("available", textModel != null);
+        text.put("model", textModel == null || textModel.model() == null ? "" : textModel.model());
+        out.put("text", text);
         out.put("mode", effectiveMode());
         out.put("adapter", effectiveAdapterId());
         out.put("endpoint", endpointToMap());
@@ -262,7 +285,8 @@ public class DecisionLocalController {
         String mode = str(body.get("mode"));
         String adapterId = str(body.get("adapter"));
         DecisionAdapter adapter = adapters.resolve(adapterId.isBlank() ? null : adapterId);
-        String selectedMode = "local".equalsIgnoreCase(mode) ? "local" : "api";
+        String selectedMode = "local".equalsIgnoreCase(mode) ? "local"
+                : ("text".equalsIgnoreCase(mode) ? "text" : "api");
         int port = toInt(body.get("localPort"), 0);
 
         DecisionLocalStore.Selection selection = new DecisionLocalStore.Selection();
@@ -316,10 +340,6 @@ public class DecisionLocalController {
     // ------------------------------------------------------------------
 
     private String effectiveMode() {
-        String mode = store.readSelection().getMode();
-        if (mode != null && !mode.isBlank()) {
-            return mode;
-        }
         return callClient == null ? properties.getMode() : callClient.mode();
     }
 
@@ -333,6 +353,14 @@ public class DecisionLocalController {
 
     private Map<String, Object> endpointToMap() {
         Map<String, Object> m = new LinkedHashMap<>();
+        if (callClient != null && "text".equals(callClient.mode())) {
+            AiProviderConfig text = availability == null ? null : availability.defaultTextModel();
+            m.put("mode", "text");
+            m.put("adapter", "");
+            m.put("ready", text != null);
+            m.put("model", text == null || text.model() == null ? "" : text.model());
+            return m;
+        }
         Optional<DecisionEndpoint> ep = runtime.activeEndpoint();
         if (ep.isPresent()) {
             DecisionEndpoint e = ep.get();

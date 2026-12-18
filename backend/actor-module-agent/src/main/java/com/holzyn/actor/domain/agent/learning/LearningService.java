@@ -23,7 +23,7 @@ package com.holzyn.actor.domain.agent.learning;
  * <p>职责：从经历中<b>改变</b>——</p>
  * <ul>
  * <li><b>反思巩固</b>：{@link #reflect}——综合重要度阈值触发，洞察+证据指针写记忆流（kind=reflection）；
- * 反思节奏上限（R4：每角色每游戏日 ≤2 次，防自强化叙事失控）；</li>
+ * 反思节奏上限（每角色每游戏日 ≤2 次，防自强化叙事失控）；</li>
  * <li><b>动态关系/好感</b>：{@link #updateRelation}——互动（对话/行动/事件）增减 affinity/trust，
  * 关系状态机 + 发布变迁事件（拓扑实时反映，修 L-12/）；</li>
  * <li><b>行为偏好</b>：{@link #updatePreference}——同类行为频次→偏好/熟练度（习惯化）；</li>

@@ -19,19 +19,19 @@
 package com.holzyn.actor.domain.project.service;
 
 import com.holzyn.actor.shared.error.AiCallException;
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiChatResult;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
 import com.holzyn.actor.shared.util.TokenEstimator;
 import com.holzyn.actor.shared.port.AiGateway;
 import com.holzyn.actor.shared.error.BizException;
-import com.holzyn.actor.shared.dto.AiUsageRecord;
+import com.holzyn.actor.shared.dto.ai.AiUsageRecord;
 import com.holzyn.actor.shared.port.PromptCatalog;
 import com.holzyn.actor.shared.port.TraceContextPort;
 import com.holzyn.actor.shared.port.UsageMeter;
 import com.holzyn.actor.domain.project.dto.WorldMetaDraftDTO;
 import com.holzyn.actor.domain.project.vo.WorldMetaSuggestVO;
-import com.holzyn.actor.shared.dto.WorldSettingView;
-import com.holzyn.actor.shared.port.WorldSeedPort;
+import com.holzyn.actor.shared.dto.world.WorldSettingView;
+import com.holzyn.actor.shared.port.worldgen.WorldSeedPort;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Lazy;
@@ -88,25 +88,25 @@ public class WorldMetaSuggestService {
 
     /** AI 网关（非流式） */
     @Lazy
-    @Autowired(required = false)
+    @Autowired
     private AiGateway aiChatGateway;
 
     /** 提示词目录（P15；：替代 PromptSpecRegistry / PromptTemplateService 的采样登记读面） */
     @Lazy
-    @Autowired(required = false)
+    @Autowired
     private PromptCatalog promptCatalog;
 
     /** AI 追踪（P25；：替代 AiCallContext 静态调用） */
     @Lazy
-    @Autowired(required = false)
+    @Autowired
     private TraceContextPort traceContextPort;
 
     /** 用量记账（P22；：替代 UsageLogService） */
-    @Autowired(required = false)
+    @Autowired
     private UsageMeter usageMeter;
 
     /** 世界观设定（唯一输入源） */
-    @Autowired(required = false)
+    @Autowired
     private WorldSeedPort worldSeedPort;
 
     /**
@@ -121,9 +121,6 @@ public class WorldMetaSuggestService {
      * @throws AiCallException AI 未配置 / 调用失败 / 输出不可解析
      */
     public WorldMetaSuggestVO suggest(Long userId, Long projectId) {
-        if (worldSeedPort == null || aiChatGateway == null) {
-            throw new AiCallException("AI 能力未装配，请手动填写世界名与世界简介");
-        }
         WorldSettingView setting = java.util.Optional.ofNullable(worldSeedPort.latestSetting(projectId))
                 .orElseThrow(() -> new BizException(400, "该项目还没有世界观设定，无法自动生成世界名与简介"));
         return doSuggest(userId, projectId, setting.getName(), fieldsOf(setting));
@@ -159,24 +156,19 @@ public class WorldMetaSuggestService {
 
     /** 生成建议的公共实现：拼提示 → 调 AI → 解析规整 → 记账。 */
     private WorldMetaSuggestVO doSuggest(Long userId, Long projectId, String fallbackName, List<Field> fields) {
-        if (aiChatGateway == null) {
-            throw new AiCallException("AI 能力未装配，请手动填写世界名与世界简介");
-        }
         if (fields.isEmpty()) {
             throw new BizException(400, "世界观内容为空，无法自动生成世界名与简介");
         }
         String userPrompt = userPrompt(fields);
-        double temperature = promptCatalog == null ? 0.7d : promptCatalog.temperatureOf(SCENE_WORLD_META_SUGGEST);
-        int maxTokens = promptCatalog == null ? 800 : promptCatalog.maxOutputTokensOf(SCENE_WORLD_META_SUGGEST);
+        double temperature = promptCatalog.temperatureOf(SCENE_WORLD_META_SUGGEST);
+        int maxTokens = promptCatalog.maxOutputTokensOf(SCENE_WORLD_META_SUGGEST);
         AiChatRequest request = new AiChatRequest(null,
                 List.of(new AiChatRequest.ChatMessage("system", systemPrompt()),
                         new AiChatRequest.ChatMessage("user", userPrompt)),
                 temperature, maxTokens, false);
         AiChatResult result;
         try {
-            result = traceContextPort == null
-                    ? aiChatGateway.chatCompletion(userId, projectId, null, request)
-                    : traceContextPort.traceAiCall(SCENE_WORLD_META_SUGGEST, null,
+            result = traceContextPort.traceAiCall(SCENE_WORLD_META_SUGGEST, null,
                             (Supplier<AiChatResult>) () -> aiChatGateway.chatCompletion(userId, projectId, null, request));
         } catch (AiCallException e) {
             throw new AiCallException("世界名与简介生成失败：" + e.getMessage(), e);
@@ -197,70 +189,77 @@ public class WorldMetaSuggestService {
     private record Field(String label, String value) {
     }
 
-    /** 已落库设定 → 提示词分节（顺序与旧版一致，避免提示词漂移）。 */
+    /** Stored setting to prompt sections, in the legacy order so the prompt does not drift. */
     private static List<Field> fieldsOf(WorldSettingView s) {
         List<Field> f = new ArrayList<>(9);
-        f.add(new Field("世界观名称", s.getName()));
-        f.add(new Field("题材", s.getGenre()));
-        f.add(new Field("时代", s.getEra()));
-        f.add(new Field("地理", s.getGeography()));
-        f.add(new Field("势力", s.getFactions()));
-        f.add(new Field("规则体系", s.getMagicSystem()));
-        f.add(new Field("文化", s.getCulture()));
-        f.add(new Field("历史", s.getHistory()));
-        f.add(new Field("补充", s.getFreeText()));
+        f.add(new Field("World name", s.getName()));
+        f.add(new Field("Genre", com.holzyn.actor.shared.view.WorldCategory.labelOf(s.getGenre(), s.language())));
+        f.add(new Field("Era", s.getEra()));
+        f.add(new Field("Geography", s.getGeography()));
+        f.add(new Field("Factions", s.getFactions()));
+        f.add(new Field("Rules", s.getMagicSystem()));
+        f.add(new Field("Culture", s.getCulture()));
+        f.add(new Field("History", s.getHistory()));
+        f.add(new Field("Notes", s.getFreeText()));
         return f;
     }
 
-    /** 未落库草稿 → 提示词分节（不含名称：名字本身就是要 AI 从设定里推出来的）。 */
+    /** Unsaved draft to prompt sections; the name is left out because naming it is the model's job. */
     private static List<Field> fieldsOf(WorldMetaDraftDTO d) {
         List<Field> f = new ArrayList<>(8);
-        f.add(new Field("题材", d.genre()));
-        f.add(new Field("世界程度", d.tone()));
-        f.add(new Field("时代", d.era()));
-        f.add(new Field("地理", d.geography()));
-        f.add(new Field("势力", d.factions()));
-        f.add(new Field("规则体系", d.magicSystem()));
-        f.add(new Field("文化", d.culture()));
-        f.add(new Field("历史", d.history()));
-        f.add(new Field("补充", d.freeText()));
+        f.add(new Field("Genre", com.holzyn.actor.shared.view.WorldCategory.labelOf(d.genre(),
+                com.holzyn.actor.shared.i18n.RequestLanguage.resolve(
+                        com.holzyn.actor.shared.view.ContentLanguage.DEFAULT))));
+        f.add(new Field("World mode", d.worldMode()));
+        f.add(new Field("Era", d.era()));
+        f.add(new Field("Geography", d.geography()));
+        f.add(new Field("Factions", d.factions()));
+        f.add(new Field("Rules", d.magicSystem()));
+        f.add(new Field("Culture", d.culture()));
+        f.add(new Field("History", d.history()));
+        f.add(new Field("Notes", d.freeText()));
         f.removeIf(x -> x.value() == null || x.value().isBlank());
         return f;
     }
 
-    /** 系统提示（与 PromptTemplateService.CODE_WORLD_META_SUGGEST 内置模板同口径）。 */
+    /** System prompt: same wording as the built-in world_meta_suggest template. */
     private String systemPrompt() {
         return """
-                你是世界命名师：为虚构世界取名并写画廊简介，严格遵守字数与输出 JSON 的约束。
-                只输出一个 JSON 对象：{"name":"世界名（6-14 字）","summary":"世界简介（60-100 字）"}
+                You are a world namer: name a fictional world and write its gallery blurb, respecting the length
+                limits and the JSON-only constraint strictly.
+                Output a single JSON object: {"name":"world name","summary":"world blurb"}
                 """;
     }
 
-    /** 用户提示：把世界观各分节压成可读输入。 */
+    /** User prompt: the setting sections compressed into readable input. */
     private String userPrompt(List<Field> fields) {
         StringBuilder sb = new StringBuilder();
-        sb.append("【世界设定】\n");
+        sb.append("[Task]\nName the world described below and write one line for its gallery blurb.\n[Input]\n");
         for (Field f : fields) {
             appendField(sb, f.label(), f.value());
         }
-        sb.append("\n【任务】\n");
-        sb.append("请给出这个世界的名字（").append(NAME_MIN).append("-").append(NAME_MAX)
-                .append(" 个汉字，有辨识度，可带短副题）与一句话简介（").append(SUMMARY_MIN).append("-")
-                .append(SUMMARY_MAX).append(" 个汉字，说清「这是什么世界 + 最独特的冲突」），")
-                .append("只输出 {\"name\":\"…\",\"summary\":\"…\"}，不要 Markdown 代码块。\n");
+        sb.append("\n[Requirements]\n");
+        sb.append("1. name is ").append(NAME_MIN).append("-").append(NAME_MAX)
+                .append(" characters in a Chinese world and 2-4 words otherwise; a short subtitle may follow, "
+                        + "with no pile-up of punctuation and no reuse of the genre word.\n");
+        sb.append("2. summary is ").append(SUMMARY_MIN).append("-").append(SUMMARY_MAX)
+                .append(" characters in a Chinese world and one or two sentences otherwise, saying in one breath "
+                        + "what this world is plus its most distinctive conflict; no bullet points, no line breaks.\n");
+        sb.append("3. Invent nothing that contradicts the world setting.\n");
+        sb.append("[Output]\nOutput JSON only: {\"name\":\"...\",\"summary\":\"...\"}\n");
         return sb.toString();
     }
 
-    /** 追加一个分节（空值跳过，超长截断） */
+    /** Append one section, skipped when blank and clipped when overlong. */
     private void appendField(StringBuilder sb, String label, String value) {
         if (value == null || value.isBlank()) {
             return;
         }
         String v = value.trim();
         if (v.length() > FIELD_MAX) {
-            v = v.substring(0, FIELD_MAX) + "…";
+            v = v.substring(0, FIELD_MAX) + "...";
         }
-        sb.append(label).append("：").append(v).append('\n');
+        sb.append(label).append(": ").append(v).append('\n');
     }
 
     /**
@@ -342,9 +341,6 @@ public class WorldMetaSuggestService {
 
     /** 用量记账（scene=world_meta_suggest；失败仅告警不阻断） */
     private void recordUsage(Long userId, AiChatResult result, AiChatRequest request, String text) {
-        if (usageMeter == null) {
-            return;
-        }
         try {
             Integer in = result.promptTokens() != null ? result.promptTokens()
                     : TokenEstimator.estimatePromptTokens(request.messages());

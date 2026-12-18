@@ -1,6 +1,6 @@
 package com.holzyn.actor.domain.settings.service;
 
-import com.holzyn.actor.shared.port.ModelProbePort;
+import com.holzyn.actor.shared.port.platform.ModelProbePort;
 import com.holzyn.actor.domain.settings.crypto.AesCipherService;
 import com.holzyn.actor.domain.settings.dto.ProviderModelDTO;
 import com.holzyn.actor.domain.settings.entity.ModelProvider;

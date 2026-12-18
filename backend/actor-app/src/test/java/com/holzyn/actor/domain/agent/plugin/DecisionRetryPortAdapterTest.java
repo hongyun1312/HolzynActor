@@ -20,7 +20,7 @@ package com.holzyn.actor.domain.agent.plugin;
 
 import com.holzyn.actor.domain.agent.runtime.entity.ActorDecisionRetry;
 import com.holzyn.actor.domain.agent.runtime.service.DecisionRetryService;
-import com.holzyn.actor.shared.dto.DecisionRetryJobView;
+import com.holzyn.actor.shared.dto.decision.DecisionRetryJobView;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -36,11 +36,12 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * {@link DecisionRetryPortAdapter}（P154）单元测试。
+ * Unit tests for DecisionRetryPortAdapter (P154).
  *
- * <p>核心是「实体不出 agent」：{@code dueJobs} 把实体映射成视图；{@code claim/mark*} 用
- * 只读 {@code jobById} 把契约 id 换回实体，再交给服务写。行不存在或服务缺席时返回
- * false/空列表，不让世界推进因重试旁路失败。</p>
+ * The core rule is that no entity leaves the agent module. dueJobs maps entities to views, while claim and the mark
+ * methods turn a contract id back into an entity through the read-only jobById and hand it to the service to write.
+ * When the row is missing or the service is absent the result is false or an empty list, so world advancement never
+ * fails because of the retry side path.
  */
 class DecisionRetryPortAdapterTest {
 
@@ -131,6 +132,6 @@ class DecisionRetryPortAdapterTest {
         adapter.reclaimStale(1L, now);
         adapter.markSucceeded(5L);
         adapter.markAbandoned(5L, "x");
-        // 没有协作者可交互，能走到这里即证明未抛异常
+        // There is no collaborator to interact with, so reaching this point proves that nothing was thrown.
     }
 }

@@ -22,7 +22,7 @@ import org.springframework.stereotype.Component;
 import com.holzyn.actor.shared.spi.ActorModule;
 
 /**
- * 物品模块声明（R4a；15 个 {@code @ActorModule} 之一）。
+ * 物品模块声明（15 个 {@code @ActorModule} 之一）。
  *
  * <p><b>职责</b>：物品、制作（{@code craft}）、装备（{@code equip}）、交易（{@code market}）、
  * 供给与库存策略。它拥有物品域的多张表，且「谁改了库存」必须只有一个写入口——
@@ -30,7 +30,7 @@ import com.holzyn.actor.shared.spi.ActorModule;
  *
  * <p><b>为什么它有 7 个过渡适配器</b>：{@code transition.item} 下的 Craft/Equipment/Market/
  * ItemPolicy/ItemStock/ProvisionQuery/ItemQuery 都是「物品域对外说话的嘴」。它们不能搬进构件
- * （会重建刚清掉的入边），所以只能在过渡包里存在，直到 R7 统一归位。</p>
+ * （会重建刚清掉的入边），所以只能在过渡包里存在，直到 统一归位。</p>
  */
 @Component
 @ActorModule(

@@ -13,7 +13,7 @@
 -->
 <template>
   <div class="character-view project-col">
-    <!-- 左栏：角色列表（R6-A4 §4.4.2 拆出 components/CharacterListPanel.vue；筛选/选中态仍在 composable） -->
+    <!-- Left column: character list -->
     <CharacterListPanel
       v-model:type-filter="typeFilter"
       :characters="characters"
@@ -27,29 +27,35 @@
       @open-cast="openAiCast"
     />
 
-    <!-- 右栏：角色详情，分 Tab（「关系拓扑」无需选中角色即可查看全角色网络图，其余 Tab 需选中角色） -->
+    <!-- Right column: character details in tabs -->
     <div class="char-main">
-      <!-- 顶部操作条：仅选中角色时显示（一页一头：详情头留在父组件，不随 Tab 容器下沉） -->
+      <!-- Detail header, shown only with a selected character -->
       <div v-if="currentChar" class="detail-header">
         <div class="detail-name">
           {{ currentChar.name }}
-          <el-tag v-if="currentChar.isProtagonist === 1" size="small" type="danger">主角</el-tag>
-          <el-tag v-if="currentChar.type === 'common'" size="small" type="info">普通型</el-tag>
+          <el-tag v-if="currentChar.isProtagonist === 1" size="small" type="danger">{{
+            t('character.view.protagonist')
+          }}</el-tag>
+          <el-tag v-if="currentChar.type === 'common'" size="small" type="info">{{
+            t('character.view.commonType')
+          }}</el-tag>
         </div>
         <div class="detail-ops">
           <el-tag v-if="roleCard" size="small" effect="plain" class="card-version">v{{ roleCard.version }}</el-tag>
           <el-button size="small" :loading="generatingMap[currentChar.id]" @click="generateOne(currentChar)">
-            <el-icon><HIcon name="MagicStick" /></el-icon>&nbsp;{{ roleCard ? '重新生成' : '生成角色档案' }}
+            <el-icon><HIcon name="MagicStick" /></el-icon>&nbsp;{{
+              roleCard ? t('character.view.regenerate') : t('character.view.generateCard')
+            }}
           </el-button>
           <el-button size="small" plain @click="openVersions">
-            <el-icon><HIcon name="Clock" /></el-icon>&nbsp;版本历史
+            <el-icon><HIcon name="Clock" /></el-icon>&nbsp;{{
+              t('character.view.versionHistory')
+            }}
           </el-button>
         </div>
       </div>
 
-      <!-- Tab 容器（R6-A4 §4.4.2 拆出 components/CharacterDetailTabs.vue）：
-             概览 / 角色档案 / 记忆 / 目标·计划 / 状态 / 关系拓扑 / 人格与面具。
-             infoTab 是跨栏共享状态（拓扑 :active、selectChar 重置都读它），所以留在本组件。 -->
+      <!-- Tab container. infoTab stays here because both columns share it. -->
       <CharacterDetailTabs
         v-model:tab="infoTab"
         :character="currentChar"
@@ -66,45 +72,56 @@
       />
     </div>
 
-    <!-- 角色新增/编辑对话框：只需输入 名字 + 详细信息 + 重要度 + 是否主角，保存后可直接生成角色卡 -->
+    <!-- Create or edit a character; saving can also generate the profile. -->
     <el-dialog
       v-model="charDialog.visible"
-      :title="charDialog.editId ? '编辑角色' : '新增角色'"
+      :title="
+        charDialog.editId
+          ? t('character.view.charDialog.editTitle')
+          : t('character.view.charDialog.createTitle')
+      "
       width="640px"
       top="6vh"
     >
       <el-form :model="charDialog.form" label-width="80px">
-        <el-form-item label="姓名" required>
-          <el-input v-model="charDialog.form.name" maxlength="50" placeholder="角色名字（必填）" />
+        <el-form-item :label="t('character.view.charDialog.name')" required>
+          <el-input
+            v-model="charDialog.form.name"
+            maxlength="50"
+            :placeholder="t('character.view.charDialog.namePlaceholder')"
+          />
         </el-form-item>
-        <el-form-item label="详细信息" required>
+        <el-form-item :label="t('character.view.charDialog.detail')" required>
           <el-input
             v-model="charDialog.form.detail"
             type="textarea"
             :rows="12"
             maxlength="20000"
             show-word-limit
-            placeholder="填写角色的完整详细信息：背景经历、性格特质、能力体系、社会关系、语言风格、语录、目标、心结等。AI 将【严格遵循、只可多不可少】地据此生成 11 维角色档案（杜绝 OOC）。"
+            :placeholder="t('character.view.charDialog.detailPlaceholder')"
           />
         </el-form-item>
-        <el-form-item label="重要度">
+        <el-form-item :label="t('character.view.charDialog.importance')">
           <el-rate v-model="charDialog.form.importance" :max="5" />
         </el-form-item>
-        <el-form-item label="主角">
+        <el-form-item :label="t('character.view.charDialog.protagonist')">
           <el-switch v-model="charDialog.form.isProtagonist" :active-value="1" :inactive-value="0" />
         </el-form-item>
         <el-collapse class="char-adv-collapse">
-          <el-collapse-item title="高级选项（头衔 / 类型 / 位置，可留空）" name="adv">
-            <el-form-item label="头衔"
-              ><el-input v-model="charDialog.form.title" maxlength="50" placeholder="如：帝国首席法师"
+          <el-collapse-item :title="t('character.view.charDialog.advanced')" name="adv">
+            <el-form-item :label="t('character.view.charDialog.title')"
+              ><el-input
+                v-model="charDialog.form.title"
+                maxlength="50"
+                :placeholder="t('character.view.charDialog.titlePlaceholder')"
             /></el-form-item>
-            <el-form-item label="类型">
+            <el-form-item :label="t('character.view.charDialog.type')">
               <el-radio-group v-model="charDialog.form.type">
-                <el-radio value="special">特殊型</el-radio>
-                <el-radio value="common">普通型</el-radio>
+                <el-radio value="special">{{ t('character.view.specialType') }}</el-radio>
+                <el-radio value="common">{{ t('character.view.commonType') }}</el-radio>
               </el-radio-group>
             </el-form-item>
-            <el-form-item label="位置">
+            <el-form-item :label="t('character.view.charDialog.location')">
               <el-select
                 v-model="charDialog.form.location"
                 clearable
@@ -112,50 +129,63 @@
                 allow-create
                 default-first-option
                 style="width: 100%"
-                placeholder="地点表候选或自由输入（保存时自动归一到地点表）"
+                :placeholder="t('character.view.charDialog.locationPlaceholder')"
               >
                 <el-option v-for="loc in locationOptions" :key="loc" :label="loc" :value="loc" />
               </el-select>
             </el-form-item>
           </el-collapse-item>
         </el-collapse>
-        <el-form-item label="生成角色档案">
+        <el-form-item :label="t('character.view.charDialog.autoGen')">
           <el-switch v-model="charDialog.autoGen" />
-          <span class="char-auto-hint">保存后立即按世界观 + 详细信息生成 11 维角色档案</span>
+          <span class="char-auto-hint">{{ t('character.view.charDialog.autoGenHint') }}</span>
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="charDialog.visible = false">取消</el-button>
+        <el-button @click="charDialog.visible = false">{{ t('common.action.cancel') }}</el-button>
         <el-button type="primary" :loading="savingChar" @click="saveChar">
-          保存{{ charDialog.autoGen ? '并生成角色档案' : '' }}
+          {{ t('common.action.save')
+          }}{{ charDialog.autoGen ? t('character.view.charDialog.autoGenSuffix') : '' }}
         </el-button>
       </template>
     </el-dialog>
 
-    <!-- 角色档案编辑器（personaJson 手动编辑；入口已在「角色档案（11 维）」Tab 置灰——编辑器属 G1b） -->
-    <el-dialog v-model="cardDialog.visible" :title="`编辑角色档案 · ${currentChar?.name}`" width="760px" top="6vh">
+    <!-- Legacy raw JSON editor, kept for the G1b placeholder entry. -->
+    <el-dialog
+      v-model="cardDialog.visible"
+      :title="
+        t('character.view.cardDialog.title', { name: currentChar?.name || '' })
+      "
+      width="760px"
+      top="6vh"
+    >
       <el-alert
         type="warning"
         :closable="false"
         class="card-edit-hint"
-        title="编辑器属 G1b，尚未开放"
-        description="本对话框为 G1b 的预留入口（当前入口按钮已置灰）。档案存储为 11 维 v2 契约（schema_version=2 + dims{...}），提交后由后端按分维来源分派落库。"
+        :title="t('character.view.cardDialog.hintTitle')"
+        :description="t('character.view.cardDialog.hintDesc')"
       />
       <el-input v-model="cardDialog.persona" type="textarea" :rows="18" class="code-input" spellcheck="false" />
       <template #footer>
-        <el-button @click="cardDialog.visible = false">取消</el-button>
-        <el-button type="primary" :loading="cardDialog.saving" @click="saveCard">保存为新版本</el-button>
+        <el-button @click="cardDialog.visible = false">{{ t('common.action.cancel') }}</el-button>
+        <el-button type="primary" :loading="cardDialog.saving" @click="saveCard">{{
+          t('character.view.cardDialog.saveNewVersion')
+        }}</el-button>
       </template>
     </el-dialog>
 
-    <!-- 角色档案版本历史对话框（G1b：actor_profile_revision 落地，真历史 + 可回滚） -->
-    <el-dialog v-model="versionDialog" :title="`角色档案版本历史 · ${currentChar?.name}`" width="760px">
-      <div class="version-hint">
-        版本表（actor_profile_revision）已落地（G1b）：每次保存（AI 建档/AI 补全/手动编辑/回滚）都会追加一版快照；回滚 =
-        以旧版内容保存为新版本（版本号继续自增）。
-      </div>
+    <!-- Profile version history with true snapshots and rollback. -->
+    <el-dialog
+      v-model="versionDialog"
+      :title="t('character.view.versions.title', { name: currentChar?.name || '' })"
+      width="760px"
+    >
+      <div class="version-hint">{{ t('character.view.versions.hint') }}</div>
       <div v-loading="versionLoading" class="version-list">
-        <div v-if="versions.length === 0" class="side-empty">暂无版本记录</div>
+        <div v-if="versions.length === 0" class="side-empty">
+          {{ t('character.view.versions.empty') }}
+        </div>
         <div
           v-for="v in [...versions].reverse()"
           :key="v.version"
@@ -164,11 +194,14 @@
         >
           <div class="version-head">
             <el-tag size="small" :type="v.version === roleCard?.version ? 'success' : 'info'" effect="plain">
-              v{{ v.version }} {{ v.version === roleCard?.version ? '· 当前' : '' }}
+              v{{ v.version }}
+              {{ v.version === roleCard?.version ? t('character.view.versions.current') : '' }}
             </el-tag>
             <span class="version-source">{{ sourceLabel(v.source) }}</span>
             <span class="version-time">{{ (v.updatedAt || '').slice(0, 16).replace('T', ' ') }}</span>
-            <el-button size="small" text type="primary" @click="viewVersion(v)">查看</el-button>
+            <el-button size="small" text type="primary" @click="viewVersion(v)">{{
+              t('character.view.versions.view')
+            }}</el-button>
             <el-button
               v-if="v.version !== roleCard?.version"
               size="small"
@@ -176,11 +209,11 @@
               type="warning"
               :loading="restoringVersion === v.version"
               @click="restoreFromVersion(v.version)"
-              >回滚到此版</el-button
+              >{{ t('character.view.versions.rollback') }}</el-button
             >
           </div>
           <div v-if="versionDetail?.version === v.version" class="version-detail">
-            <!-- 历史版本的 11 维只读展示（与主视图同源组件；含该版本的原始 JSON 折叠面板） -->
+            <!-- Read-only 11-dimension view of a historical version -->
             <PersonaArchivePanel
               :key="'vd-' + versionDetail.version"
               :card="versionDetail"
@@ -191,11 +224,11 @@
         </div>
       </div>
       <template #footer>
-        <el-button @click="versionDialog = false">关闭</el-button>
+        <el-button @click="versionDialog = false">{{ t('common.action.close') }}</el-button>
       </template>
     </el-dialog>
 
-    <!-- 角色档案可视化编辑器（G1b：表单为主 + JSON 兜底 + AI 补全缺失维 + 重新生成 + 版本历史/回滚） -->
+    <!-- Visual profile editor -->
     <PersonaEditorDialog
       v-model:visible="editorVisible"
       :card="editorCard"
@@ -203,18 +236,17 @@
       @saved="onEditorSaved"
     />
 
-    <!-- AI 生成角色（按世界观造人，复用 worldgen_character_v1；不覆盖已有同名角色） -->
+    <!-- AI cast generation; existing names are never overwritten. -->
     <el-dialog
       v-model="castDialog"
-      title="AI 生成角色"
+      :title="t('character.view.cast.title')"
       width="520px"
       :close-on-click-modal="false"
       :close-on-press-escape="!castTaskRunning"
     >
       <div class="cast-body">
         <p class="cast-desc">
-          AI 读取本项目世界观设定，决定「这个世界应该有哪些人」，为其生成姓名/身份/势力/职业与逐角色深度档案，
-          再写入角色列表。角色必须落在既有世界观与地点之内；已存在的同名角色会自动跳过，不会覆盖你手工建的人。
+          {{ t('character.view.cast.desc') }}
         </p>
         <div class="cast-progress">
           <div class="cast-phase">{{ castCurrentLabel }}</div>
@@ -229,21 +261,35 @@
             "
             :stroke-width="8"
           />
-          <div class="cast-meta">{{ castDoneCount }}/{{ castTotalCount }} 个阶段 · {{ castStatusText }}</div>
+          <div class="cast-meta">{{
+            t('character.view.cast.stages', {
+              done: castDoneCount,
+              total: castTotalCount,
+              status: castStatusText
+            })
+          }}</div>
         </div>
         <el-alert
           v-if="castTaskStatus === 'failed' || castTaskStatus === 'canceled'"
           type="error"
           :closable="false"
           show-icon
-          title="生成未完成"
-          :description="castErrorText || '可关闭本窗口后重试；已生成的角色会保留。'"
+          :title="t('character.view.cast.failedTitle')"
+          :description="castErrorText || t('character.view.cast.failedDesc')"
         />
       </div>
       <template #footer>
-        <el-button :disabled="castTaskRunning" @click="castDialog = false">关闭</el-button>
+        <el-button :disabled="castTaskRunning" @click="castDialog = false">{{
+          t('common.action.close')
+        }}</el-button>
         <el-button type="primary" :loading="castTaskRunning" :disabled="castTaskRunning" @click="startAiCast">
-          {{ castTaskRunning ? '生成中…' : castTaskStatus === 'succeeded' ? '再生成一批' : '开始生成' }}
+          {{
+            castTaskRunning
+              ? t('character.view.cast.generating')
+              : castTaskStatus === 'succeeded'
+                ? t('character.view.cast.regenerateBatch')
+                : t('character.view.cast.start')
+          }}
         </el-button>
       </template>
     </el-dialog>
@@ -252,19 +298,13 @@
 
 <script setup>
 /**
- * NPC 角色页（前端布局重构 V1.0，设计文档 §3.5.1；O6 G1a 起角色卡→角色档案（11 维，只读））。
- * <p>R6-A4 施工图 §4.4.2：本视图 1,632 行拆为「父组件只做接线」+ 6 个切面/面板组件：
- * 左栏 {@code CharacterListPanel}、Tab 容器 {@code CharacterDetailTabs}（内含
- * {@code CharacterProfileTab} 11 维档案、{@code CharacterGoalsTab} 目标/计划、
- * {@code CharacterPhysioPanel} 状态，记忆复用既有 {@code CharacterMemoryPanel}），
- * 选中态与列表加载收在 {@code useCharacterSelection}。DOM 层级/class/文案/lazy 一律未改。</p>
- * <p>本组件保留的职责：详情头部（名字/版本/生成/版本历史）、角色新增编辑对话框、
- * 档案 JSON 编辑器（G1b 预留）、版本历史对话框、AI 捏人进度对话框，以及这些内容的接线。</p>
- * <p>数据来源：/api/worlds/{id}/characters、/api/characters/{id}/card(versions)、
- * /api/debug/growth/*（状态/记忆族接口见各自面板）。</p>
+ * Character page. This component owns the detail header, character dialog, legacy JSON
+ * editor, version history, AI cast dialog and their wiring; list loading and selection
+ * live in useCharacterSelection.
  */
 import { nextTick, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import {
   createCharacter,
@@ -274,21 +314,22 @@ import {
   restoreCharacterCard
 } from '@/shared/api'
 import PersonaArchivePanel from '../components/PersonaArchivePanel.vue'
-// G1b：11 维档案可视化编辑器（表单为主 + JSON 兜底 + AI 补全缺失维 + 版本历史/回滚）
+// Visual 11-dimension profile editor.
 import PersonaEditorDialog from '../components/PersonaEditorDialog.vue'
-// 档案来源中文名（与 PersonaArchivePanel 同源，避免两处映射漂移）
+// Shared source label mapping.
 import { sourceLabel } from '../personaArchive'
-// V2.0 §13.4 / R6-A4 §4.4.2：左栏与右栏 Tab 容器整页搬迁为独立组件
+// Split panels for the left column and tab container.
 import CharacterListPanel from '../components/CharacterListPanel.vue'
 import CharacterDetailTabs from '../components/CharacterDetailTabs.vue'
-// 选中态 + 列表加载编排 + AI 捏人轮询（唯一一份跨栏共享状态）
+// Selection, list loading and cast polling.
 import { useCharacterSelection } from '../composables/useCharacterSelection'
 
 const route = useRoute()
 const router = useRouter()
+const { t } = useI18n()
 const projectId = Number(route.params.id)
 
-// 全局拓扑页「补充」跳转参数：?from=topology&name=角色名 → 自动打开新增弹窗并预填角色名，保存后回跳拓扑页
+// Topology supplement entry: ?from=topology&name=... pre-fills the create dialog.
 const fromTopology = route.query.from === 'topology'
 const supplementName = route.query.name ? String(route.query.name) : ''
 
@@ -327,27 +368,7 @@ const {
   startAiCast
 } = useCharacterSelection(projectId)
 
-/**
- * 状态 Tab 需求清单（9 项：生理四需 + 健康 + 清洁/社交/趣味 + 舒适）。
- *
- * <p><b>刻意留在父组件（R6-A4 拆分说明）</b>：该常量在拆分前就是「定义但未使用」的绑定
- * （模板里的需求行是逐行硬编码的）。若它随状态切面搬进 CharacterPhysioPanel.vue，
- * 就会把一条被抑制的存量告警变成新文件里的真实 no-unused-vars 违规、把抑制台账撑大。
- * 台账清理（删除常量或改由面板消费）留给主代理的专门批次，本批只搬模板不动它。</p>
- */
-const NEEDS = [
-  { key: 'hunger', label: '饥饿' },
-  { key: 'thirst', label: '口渴' },
-  { key: 'energy', label: '精力' },
-  { key: 'bladder', label: '膀胱' },
-  { key: 'health', label: '健康' },
-  { key: 'hygiene', label: '清洁' },
-  { key: 'social', label: '社交' },
-  { key: 'fun', label: '趣味' },
-  { key: 'comfort', label: '舒适' }
-]
-
-// ===== 对话框 =====
+// ===== Dialogs =====
 const charDialog = reactive({
   visible: false,
   editId: null,
@@ -355,14 +376,14 @@ const charDialog = reactive({
   autoGen: true,
   form: { name: '', title: '', detail: '', type: 'special', importance: 3, isProtagonist: 0, location: '' }
 })
-// 档案编辑器（G1b 预留）：只保留 personaJson——systemPrompt 字段随 G1a 废弃（已从入参/表单移除）
+// Legacy profile editor keeps only personaJson.
 const cardDialog = reactive({ visible: false, persona: '', saving: false })
 const versionDialog = ref(false)
 const versionLoading = ref(false)
 const versions = ref([])
 const versionDetail = ref(null)
 
-/** 打开角色新增/编辑对话框（新增默认开启「保存后自动生成角色卡」） */
+/** Open the create or edit dialog; new characters default to auto-generating a profile. */
 function openCharDialog(row) {
   if (row) {
     charDialog.editId = row.id
@@ -392,7 +413,7 @@ function openCharDialog(row) {
   charDialog.visible = true
 }
 
-/** 全局拓扑页「补充」入口：自动打开新增弹窗并预填角色名（保存后回跳拓扑页） */
+/** Open the create dialog from the topology supplement entry. */
 function openSupplement(name) {
   charDialog.editId = null
   Object.assign(charDialog.form, {
@@ -408,16 +429,12 @@ function openSupplement(name) {
   charDialog.visible = true
 }
 
-/**
- * 保存角色（重构后的新增逻辑）：只需输入 姓名 + 详细信息 + 重要度 + 是否主角。
- * 保存后若勾选「自动生成角色档案」，立即严格按 世界观 + 详细信息 生成 11 维角色档案，
- * 并自动选中该角色展示到「角色档案（11 维）」Tab。
- */
+/** Save the character and optionally generate the 11-dimension profile immediately. */
 async function saveChar() {
   const f = charDialog.form
-  if (!f.name.trim()) return ElMessage.warning('请填写角色姓名')
+  if (!f.name.trim()) return ElMessage.warning(t('character.view.charDialog.nameRequired'))
   if (!f.detail.trim())
-    return ElMessage.warning('请填写角色详细信息（AI 将严格依据它生成 11 维角色档案，只可多不可少）')
+    return ElMessage.warning(t('character.view.charDialog.detailRequired'))
   charDialog.saving = true
   try {
     const payload = {
@@ -438,42 +455,35 @@ async function saveChar() {
     }
     charDialog.visible = false
     await loadChars()
-    // 自动生成角色档案：严格按世界观 + 详细信息生成 11 维档案（只可多不可少）
+    // Generate the profile from the worldview and details when requested.
     if (charDialog.autoGen && f.detail.trim()) {
-      await generateOneById(id, `「${f.name.trim()}」`)
+      await generateOneById(id, t('character.view.quotedName', { name: f.name.trim() }))
       if (currentChar.value?.id === id) {
         await loadRoleCard()
         infoTab.value = 'card'
       }
     }
-    ElMessage.success('角色已保存')
-    // 全局拓扑页「补充」流程：保存成功后回到拓扑页（自动按名称全表扫描关联由后端完成）
+    ElMessage.success(t('character.view.charDialog.saved'))
+    // Return to the topology page after a supplement save.
     if (fromTopology) {
       router.replace(`/world/${projectId}/topology`)
       return
     }
   } catch (e) {
-    ElMessage.error(e.message || '保存失败')
+    ElMessage.error(e.message || t('character.view.charDialog.saveFailed'))
   } finally {
     charDialog.saving = false
   }
 }
 
-/**
- * 打开角色档案 JSON 编辑对话框。
- *
- * <p><b>G1b 预留（当前不可达）</b>：「角色档案（11 维）」Tab 的编辑入口按钮已置灰，
- * 故本函数与上方 {@code cardDialog} 对话框现阶段不会被触发——保留原样是为了让 G1b 的档案编辑器
- * 只做"解禁入口 + 补校验"，不必重建 UI 与保存链路。R6-A4 拆分时同样原样留在父组件，
- * 以免把这条被抑制的存量告警变成新文件里的真实违规。</p>
- */
+/** Open the legacy whole-profile JSON editor. */
 function openCardEdit() {
   if (!roleCard.value) return
   cardDialog.persona = prettyJson(roleCard.value.personaJson)
   cardDialog.visible = true
 }
 
-/** 保存角色档案（新版本，source=manual；只提交 personaJson——systemPrompt 入参已废弃） */
+/** Save the legacy JSON editor as a new manual version. */
 async function saveCard() {
   cardDialog.saving = true
   try {
@@ -482,16 +492,18 @@ async function saveCard() {
     })
     roleCard.value = card
     cardDialog.visible = false
-    ElMessage.success(`角色档案已保存为新版本 v${card.version}`)
+    ElMessage.success(
+      t('character.view.cardDialog.savedNewVersion', { version: card.version })
+    )
     await loadChars()
   } catch (e) {
-    ElMessage.error(e.message || '保存失败')
+    ElMessage.error(e.message || t('character.view.charDialog.saveFailed'))
   } finally {
     cardDialog.saving = false
   }
 }
 
-/** 打开版本历史对话框 */
+/** Open the version history dialog. */
 async function openVersions() {
   versionDialog.value = true
   versionLoading.value = true
@@ -499,57 +511,64 @@ async function openVersions() {
   try {
     versions.value = await fetchCharacterCardVersions(currentChar.value.id)
   } catch (e) {
-    ElMessage.error(e.message || '加载版本失败')
+    ElMessage.error(e.message || t('character.view.versions.loadFailed'))
     versions.value = []
   } finally {
     versionLoading.value = false
   }
 }
 
-// ===== G1b：档案可视化编辑器（PersonaEditorDialog） =====
+// ===== Visual profile editor =====
 const editorVisible = ref(false)
 const editorCard = ref(null)
 
-/** 打开 11 维档案编辑器（G1b 解禁入口；角色切换/重新加载后 editorCard 跟随 roleCard） */
+/** Open the 11-dimension editor. */
 function openPersonaEditor() {
   if (!currentChar.value) return
   editorCard.value = roleCard.value
   editorVisible.value = true
 }
 
-/** 编辑器保存/补全/重新生成/回滚成功后：刷新主视图档案与列表标记 */
+/** Refresh the main view after an editor success. */
 async function onEditorSaved(card) {
   roleCard.value = card || null
   if (card) {
     editorCard.value = card
-    ElMessage.success(`角色档案已更新：v${card.version}`)
+    ElMessage.success(t('character.view.editorSaved', { version: card.version }))
   }
   await loadChars()
 }
 
-/** 版本历史对话框内回滚到指定版本（保存为新版本 source=restored） */
+/** Roll back to a version and save it as a new version. */
 async function restoreFromVersion(version) {
   restoringVersion.value = version
   try {
     const card = await restoreCharacterCard(currentChar.value.id, version)
     roleCard.value = card
-    ElMessage.success(`已回滚到 v${version}（保存为新版本 v${card.version}）`)
+    ElMessage.success(
+      t('character.view.versions.rollbackDone', {
+        version,
+        newVersion: card.version
+      })
+    )
     await openVersions()
     await loadChars()
   } catch (e) {
-    ElMessage.error(e.response?.data?.message || e.message || '回滚失败')
+    ElMessage.error(
+      e.response?.data?.message || e.message || t('character.view.versions.rollbackFailed')
+    )
   } finally {
     restoringVersion.value = null
   }
 }
 const restoringVersion = ref(null)
 
-/** 查看某个历史版本详情 */
+/** Toggle a historical version's details. */
 function viewVersion(v) {
   versionDetail.value = versionDetail.value?.version === v.version ? null : v
 }
 
-/** 格式化 JSON 文本（G1b 预留的档案编辑器预填用） */
+/** Pretty-print JSON for the legacy editor. */
 function prettyJson(text) {
   if (!text) return ''
   try {
@@ -562,18 +581,18 @@ function prettyJson(text) {
 onMounted(async () => {
   await loadChars()
   await loadLocationOptions()
-  // 全局拓扑页「补充」跳转（?from=topology&name=角色名）：加载完列表后自动打开新增弹窗并预填角色名
+  // Prefill the create dialog when arriving from the topology supplement entry.
   if (fromTopology && supplementName) {
     await nextTick()
     openSupplement(supplementName)
   }
 })
 
-// 离页停轮询由 useCharacterSelection 的 onBeforeUnmount 承担（轮询只有那一个所有者）
+// Polling cleanup belongs to useCharacterSelection.
 </script>
 
 <style scoped>
-/* 高度取外壳内容区 100%（替代 calc(100vh - 140px) 魔法值：顶栏/内边距/密度变化自动适应） */
+/* Fill the shell content area instead of using a viewport-height constant. */
 .character-view {
   display: flex;
   gap: 16px;
@@ -581,15 +600,12 @@ onMounted(async () => {
   min-height: 0;
 }
 
-/* 左栏的 .char-side / .side-* / .char-* 样式已随模板迁到 CharacterListPanel.vue（R6-A4 §4.4.2） */
-
-/* 右栏 */
-/* 右栏：内容面用不透明表面（--surface-content）。
-   改前是 --bg-layer-1（半透明），角色描述这类长文直接压在云画布上、字发灰。 */
+/* Left-column styles live in CharacterListPanel.vue. */
+/* Right column uses the opaque content surface. */
 .char-main {
   flex: 1;
   background: var(--surface-content, var(--bg-layer-1));
-  border-radius: var(--radius-md, 12px);
+  border-radius: var(--radius-lg);
   border: 1px solid var(--border-l1);
   padding: 14px 18px;
   display: flex;
@@ -603,7 +619,7 @@ onMounted(async () => {
   margin-bottom: 8px;
 }
 .detail-name {
-  font-size: 1.1rem;
+  font-size: var(--fs-title);
   font-weight: 700;
   color: var(--text-primary);
   display: flex;
@@ -618,13 +634,32 @@ onMounted(async () => {
 .card-version {
   margin-right: 4px;
 }
-/* 右栏 Tab 区（.info-tabs 及其 :deep 滚动规则）已随 el-tabs 迁到 CharacterDetailTabs.vue */
 
-/* 概览 Tab 的 .ov-* 样式已在 CharacterOverviewPanel.vue；档案切面的 .persona-ops 在 CharacterProfileTab.vue；
-   目标/计划的 .gp-* 在 CharacterGoalsTab.vue；状态的 .st-* 在 CharacterPhysioPanel.vue；
-   人格与面具的 .pm-* 在 CharacterDetailTabs.vue（R6-A4 §4.4.2）。 */
+/* Phone portrait: the aside rail is a fixed 260px, which left the detail column about 100px wide.
+   The two columns stack, the list caps its height and scrolls, and the page scrolls as a whole. */
+html[data-viewport='phone'] .character-view {
+  flex-direction: column;
+  height: auto;
+  min-height: 100%;
+  gap: 12px;
+}
+html[data-viewport='phone'] .char-main {
+  overflow: visible;
+  padding: 12px;
+}
+html[data-viewport='phone'] .detail-header {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+html[data-viewport='phone'] .detail-ops {
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+}
+/* Tab styles live in CharacterDetailTabs.vue. */
 
-/* 结构化角色卡（历史样式，当前模板无引用；R6-A4 只搬模板，不在此批清理） */
+/* Panel styles live in their own components. */
+
+/* Legacy structured profile styles, currently unreferenced. */
 .persona-sections {
   display: flex;
   flex-direction: column;
@@ -635,7 +670,7 @@ onMounted(async () => {
 .p-title {
   font-weight: 700;
   color: var(--text-primary);
-  font-size: 0.95rem;
+  font-size: var(--fs-subtitle);
   margin-bottom: 8px;
   padding-bottom: 6px;
   border-bottom: 1px solid var(--border-light);
@@ -651,17 +686,17 @@ onMounted(async () => {
 }
 .p-cell .k {
   color: var(--text-secondary);
-  font-size: 0.78rem;
+  font-size: var(--fs-body-sm);
   flex-shrink: 0;
 }
 .p-cell .v {
   color: var(--text-primary);
-  font-size: 0.85rem;
+  font-size: var(--fs-body);
 }
 .p-list {
 }
 .p-label {
-  font-size: 0.75rem;
+  font-size: var(--fs-body-sm);
   color: var(--text-secondary);
   margin: 8px 0 4px;
 }
@@ -671,7 +706,7 @@ onMounted(async () => {
   gap: 6px;
 }
 .p-text {
-  font-size: 0.88rem;
+  font-size: var(--fs-body);
   color: var(--text-regular);
   line-height: 1.7;
   white-space: pre-wrap;
@@ -679,7 +714,7 @@ onMounted(async () => {
 }
 .p-none {
   color: var(--text-placeholder);
-  font-size: 0.82rem;
+  font-size: var(--fs-body);
 }
 .p-bitem {
   margin-bottom: 2px;
@@ -687,17 +722,17 @@ onMounted(async () => {
 
 .side-empty {
   color: var(--text-secondary);
-  font-size: 0.82rem;
+  font-size: var(--fs-body);
   padding: 12px 4px;
 }
 
-/* 版本历史 */
+/* Version history */
 .version-hint {
-  font-size: 0.75rem;
+  font-size: var(--fs-body-sm);
   color: var(--text-secondary);
   background: var(--bg-layer-2);
   border: 1px dashed var(--border-light);
-  border-radius: 6px;
+  border-radius: var(--radius-xs);
   padding: 6px 10px;
   margin-bottom: 10px;
   line-height: 1.6;
@@ -711,7 +746,7 @@ onMounted(async () => {
 }
 .version-item {
   border: 1px solid var(--border-light);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   padding: 10px 12px;
 }
 .version-item.current {
@@ -723,11 +758,11 @@ onMounted(async () => {
   gap: 10px;
 }
 .version-source {
-  font-size: 0.78rem;
+  font-size: var(--fs-body-sm);
   color: var(--text-secondary);
 }
 .version-time {
-  font-size: 0.75rem;
+  font-size: var(--fs-body-sm);
   color: var(--text-placeholder);
   margin-left: auto;
 }
@@ -738,7 +773,7 @@ onMounted(async () => {
   margin-bottom: 10px;
 }
 .vd-label {
-  font-size: 0.75rem;
+  font-size: var(--fs-body-sm);
   color: var(--text-secondary);
   margin-bottom: 4px;
 }
@@ -746,8 +781,8 @@ onMounted(async () => {
   margin: 0 0 10px;
   padding: 10px;
   background: var(--bg-layer-2);
-  border-radius: 6px;
-  font-size: 0.75rem;
+  border-radius: var(--radius-xs);
+  font-size: var(--fs-body-sm);
   white-space: pre-wrap;
   word-break: break-word;
   max-height: 200px;
@@ -756,21 +791,21 @@ onMounted(async () => {
 
 .code-input {
   font-family: var(--font-mono, monospace);
-  font-size: 0.82rem;
+  font-size: var(--fs-body);
 }
 
-/* 角色新增/编辑对话框 */
+/* Character create/edit dialog */
 .char-adv-collapse {
   margin-bottom: 8px;
   border: none;
 }
 .char-auto-hint {
-  font-size: 0.78rem;
+  font-size: var(--fs-body-sm);
   color: var(--text-secondary);
   margin-left: 8px;
 }
 
-/* ==================== AI 生成角色 ==================== */
+/* ==================== AI cast generation ==================== */
 .cast-body {
   display: flex;
   flex-direction: column;
@@ -778,7 +813,7 @@ onMounted(async () => {
 }
 .cast-desc {
   margin: 0;
-  font-size: 0.84rem;
+  font-size: var(--fs-body);
   line-height: 1.75;
   color: var(--text-regular);
 }
@@ -788,16 +823,16 @@ onMounted(async () => {
   gap: 8px;
   padding: 12px 14px;
   border: 1px solid var(--border-light);
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   background: var(--bg-layer-2);
 }
 .cast-phase {
-  font-size: 0.88rem;
+  font-size: var(--fs-body);
   font-weight: 600;
   color: var(--text-primary);
 }
 .cast-meta {
-  font-size: 0.76rem;
+  font-size: var(--fs-body-sm);
   color: var(--text-secondary);
 }
 </style>

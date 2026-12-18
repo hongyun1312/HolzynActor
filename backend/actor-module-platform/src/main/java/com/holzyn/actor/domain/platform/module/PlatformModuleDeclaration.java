@@ -22,7 +22,7 @@ import org.springframework.stereotype.Component;
 import com.holzyn.actor.shared.spi.ActorModule;
 
 /**
- * 平台模块声明（R4a；15 个 {@code @ActorModule} 之一）。
+ * 平台模块声明（15 个 {@code @ActorModule} 之一）。
  *
  * <p><b>职责</b>：账户、设置（模型供应商/密钥）、助手（{@code assistant}）、用量统计、加解密。
  * 它是「应用外壳」的领域侧对应物：桌面端与设置页读写的都是这里。</p>

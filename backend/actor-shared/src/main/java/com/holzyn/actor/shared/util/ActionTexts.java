@@ -45,11 +45,13 @@ public final class ActionTexts {
 
     /**
      * 解包时按顺序尝试的键（先业务语义，再兜底语义）。
-     * <p>覆盖：内层动作（action/detail）、描述（description/summary）、动作名（type/activity）、
-     * 契约别名（action_detail/text/content）。</p>
+     * <p>覆盖：内层动作（action/detail）、描述（description/summary/sentence）、动作名（type/activity）、
+     * 契约别名（action_detail/text/content）。{@code sentence} 来自模型把一句话包成
+     * {@code {"sentence": "…"}} 的形态，不认这个键就只能整条丢弃。</p>
      */
     private static final String[] UNWRAP_KEYS = {
-            "action", "action_detail", "detail", "description", "summary", "activity", "type", "text", "content"
+            "action", "action_detail", "detail", "description", "summary", "sentence",
+            "activity", "type", "text", "content"
     };
 
     /** 单次抽取的字符串上限（超长说明不是一句动作，交给空串兜底）。 */
@@ -71,9 +73,14 @@ public final class ActionTexts {
             "觅食充饥", "稍候片刻", "寻水饮用", "寻找如厕之处"
     };
 
-    /** 工作项状态标签前缀（{@link #isWorkingStateLabel} 的判据，含全角/半角冒号与方括号形态）。 */
+    /**
+     * Work-item state label prefixes recognised by {@link #isWorkingStateLabel}, in both full-width
+     * and half-width colon forms. The Chinese forms stay because work items written before the
+     * instruction layer was English are still in the table.
+     */
     private static final String[] WORKING_STATE_PREFIXES = {
-            "当前行动：", "当前行动:", "【当前行动】", "正在行动：", "今日计划：", "今日计划:"
+            "当前行动：", "当前行动:", "【当前行动】", "正在行动：", "今日计划：", "今日计划:",
+            "Current action: ", "Today's plan: "
     };
 
     /**
@@ -112,6 +119,42 @@ public final class ActionTexts {
             current = trimmed;
         }
         return "";
+    }
+
+    /**
+     * 去掉正文开头重复的说话人名（「阿贵见潮水退了」+「阿贵」→「见潮水退了」）。
+     *
+     * <p><b>为什么放在这里</b>：同一个动作文本会被「事件标题」「决策情境行」「角色状态行」三处
+     * 拼装，三处各自写一份去重就会出现「标题去掉了、情境没去掉」——实测提示词里出现
+     * 「孙文澜此刻孙文澜见陈秀娘那边正忙」，读起来像复读机。去重规则只留这一份。</p>
+     *
+     * <p><b>为什么只去开头</b>：模型的行动叙述常以「谁见/谁听/谁想」起句，而拼装处本身
+     * 已经用「谁：」「谁此刻」固定了主语。两处都写就成了「阿贵：阿贵见…」；但人名出现在句中
+     * （「阿贵把担子放下」→ 去掉开头就成了「把担子放下」，主语丢失）时不能动，所以只处理
+     * 句首且要求名后紧跟的不是「的/家/们」这类指代用字。</p>
+     *
+     * @param text 正文（可空）
+     *
+     * @param name 角色名（可空）
+     *
+     * @return 去重后的正文（null/空/不匹配时原样返回）
+     */
+    public static String stripLeadingName(String text, String name) {
+        if (text == null || name == null || name.isBlank()) {
+            return text;
+        }
+        String body = text.trim();
+        String who = name.trim();
+        if (!body.startsWith(who) || body.length() == who.length()) {
+            return text;
+        }
+        String rest = body.substring(who.length());
+        // 「阿贵家的」「阿贵们」这类是人名的定语用法，去掉就丢了主语，不动
+        if (rest.startsWith("的") || rest.startsWith("家") || rest.startsWith("们")) {
+            return text;
+        }
+        // 名后紧跟的冒号/逗号一并去掉（「阿贵：见…」→「见…」）
+        return rest.replaceFirst("^[\\s：:，,、]+", "");
     }
 
     /**

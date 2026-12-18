@@ -11,7 +11,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /**
- * 全局镜像刷新（V1.1.2-beta.1 M2）。
+ * 全局镜像刷新（V1.1.2-beta.1）。
  *
  * <p>要盯住的是一件事：<b>世界库里的 12 张全局表必须是目录库的完整副本</b>，
  * 而且 {@code sys.project} 只镜像"自己那一行"。前者错了，世界会用旧配置跑；
@@ -25,7 +25,7 @@ class WorldMirrorSyncServiceTest {
 
     private static final String UID_B = "bbbbbbbb-0000-0000-0000-000000000002";
 
-    /** 建一个只含全局表的目录库，并塞入最小合法行（NOT NULL 列按 R5 基线给值） */
+    /** 建一个只含全局表的目录库，并塞入最小合法行（NOT NULL 列按 基线给值） */
     private static DataSource registryWithRows() {
         DataSource reg = WorldStoreTestSupport.mem("mirror_reg", WorldStoreTestSupport.REGISTRY);
         WorldStoreTestSupport.exec(reg,

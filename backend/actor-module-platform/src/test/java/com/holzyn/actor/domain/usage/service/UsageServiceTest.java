@@ -50,7 +50,7 @@ class UsageServiceTest {
 
     /**
      * 有效未命中推算：网关只回传命中不回传未命中（miss=0）时按「prompt = hit + miss」补齐，
-     * 避免命中率被恒 100%（2026-10-20 抓修）。
+ * 避免命中率被恒 100%（抓修）。
      */
     @Test
     void effectiveMissDerivesFromTokenInWhenMissing() {
@@ -103,7 +103,7 @@ class UsageServiceTest {
 
     /**
      * 场景中文标签：既有/新增记录场景全部有可读标签（用量页「按场景」展示）。
-     * <p>2026-08-18 补记：角色卡生成此前未记录用量；embedding/title_gen/location_extract/memory/import
+ * <p> 补记：角色卡生成此前未记录用量；embedding/title_gen/location_extract/memory/import
      * 等场景此前缺标签会显示原始编码。</p>
      */
     @Test
@@ -117,7 +117,7 @@ class UsageServiceTest {
         assertEquals("记忆抽取", UsageService.sceneName("memory"));
         assertEquals("导入解析", UsageService.sceneName("import"));
         assertEquals("向量化（RAG）", UsageService.sceneName("embedding"));
-        // A4（2026-08-21）：世界事件生成场景——此前用量误记 dialog、trace 记 world_event（V2-1），
+        // A4：世界事件生成场景——此前用量误记 dialog、trace 记 world_event（V2-1），
         // 修正后需有中文标签，且 trace scene 与用量 scene 同字符串「world_event」
         assertEquals("世界事件生成", UsageService.sceneName("world_event"));
         // 未知场景回退原始编码
@@ -127,7 +127,7 @@ class UsageServiceTest {
 
     /**
      * 明细行：保留原字段并补充 characterName（角色名）与 sceneName（场景中文名）。
-     * <p>2026-08-18 增强：用量明细不再直接展示 characterId 数字与 scene 编码。</p>
+ * <p> 增强：用量明细不再直接展示 characterId 数字与 scene 编码。</p>
      */
     @Test
     void detailRowAddsCharacterNameAndSceneName() {

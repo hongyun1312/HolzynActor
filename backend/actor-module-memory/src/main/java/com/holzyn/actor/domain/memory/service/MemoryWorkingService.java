@@ -52,7 +52,7 @@ import java.util.Set;
  * （{@link MemoryDedup}），<b>不含 AI 调用</b>；对话抽取（AI 产出草稿）与会话摘要（直写 L2）
  * 由 AgentMemoryService 编排调用本服务；本服务内的定时维护（{@link #maintenance()}）
  * 为独立调度（自有开关 {@code maintenance-enabled}），不并入容器统一调度壳
- * （R4a-A2 前是 agent 的 {@code EngineScheduler}）。</p>
+ * （前是 agent 的 {@code EngineScheduler}）。</p>
  * <p>巩固提升规则：draft→L2 semantic（重要度=importance_hint）；task→L2 semantic、
  * context/perception→L2 episodic（重要度≥ {@code promote-importance-threshold} 才提升，
  * 否则直接过期）；全部经与 L2 既有记忆去重（命中则不重复写、仍标记 consolidated）。</p>
@@ -150,15 +150,16 @@ public class MemoryWorkingService {
     }
 
     /**
-     * 世界运行时门控（用户需求：启动全静止，进入沙盘才运行；null=未装配[单测]不过滤——
-     * 未运行世界的 L1 工作项不参与定时 TTL 清理/巩固扫描，世界静止=数据静止）
+     * 世界运行时门控（用户需求：启动全静止，进入沙盘才运行）。
      */
-    @Autowired(required = false)
-    private com.holzyn.actor.shared.port.DecisionActivationPort runtimeGate;
+    @Autowired
+    private com.holzyn.actor.shared.port.decision.DecisionActivationPort runtimeGate;
 
-    /** 项目查询端口（定时维护按运行中项目过滤；null=未装配[单测]不过滤） */
-    @Autowired(required = false)
-    private com.holzyn.actor.shared.port.ProjectPort projectPort;
+    /**
+     * 项目查询端口（定时维护按运行中项目过滤）。
+     */
+    @Autowired
+    private com.holzyn.actor.shared.port.project.ProjectPort projectPort;
 
     // ==================== 写入（四类工作项） ====================
 
@@ -351,26 +352,28 @@ public class MemoryWorkingService {
     }
 
     /**
-     * 生成「【当前情境】L1 热缓冲」注入片段（默认条数=配置 hot-top-k）。
+     * Render the L1 hot-buffer segment（【Working focus】), using the configured {@code hot-top-k}.
      *
-     * @param projectId 项目 ID
+     * @param projectId project id
      *
-     * @param characterRef 归属角色
+     * @param characterRef owning character
      *
-     * @return 注入文本（无 active 工作项/开关关返回空串）
+     * @return segment text, or an empty string when there is nothing active
      */
     public String injectWorkingSegment(Long projectId, String characterRef) {
         return injectWorkingSegment(projectId, characterRef, hotTopK);
     }
 
     /**
-     * 生成「【当前情境】L1 热缓冲」注入片段（可指定条数）。
-     * <p>格式：<pre>
-     * 【当前情境】以下是该角色当前进行中的关注项（工作记忆），回答时自然参考：
-     * - [草稿] {content}
-     * - [任务] {content}
+     * Render the L1 hot-buffer segment with an explicit item limit.
+     *
+     * <p>Shape:</p>
+     * <pre>
+     * 【Working focus】Things this character is currently in the middle of (working memory); refer to them naturally:
+     * - [Task] {content}
      * </pre>
-     * 各工作项按类型标注；无内容返回空串（调用方跳过注入，保持旧行为）。</p>
+     *
+     * <p>Empty when nothing is active, so callers simply skip the segment.</p>
      */
     public String injectWorkingSegment(Long projectId, String characterRef, int limit) {
         if (!enabled) {
@@ -381,7 +384,8 @@ public class MemoryWorkingService {
             return "";
         }
         StringBuilder sb = new StringBuilder();
-        sb.append("【当前情境】以下是该角色当前进行中的关注项（工作记忆），回答时自然参考：\n");
+        sb.append("【Working focus】Things this character is currently in the middle of (working memory); "
+                + "refer to them naturally:\n");
         for (ActorMemoryWorking w : items) {
             sb.append("- [").append(itemTypeLabel(w.getItemType())).append("] ").append(w.getContent()).append("\n");
         }
@@ -714,21 +718,14 @@ public class MemoryWorkingService {
     }
 
     /**
-     * 世界闸门（V1.1.2-beta.1 M4）：世界未挂载时维护任务<b>零 DB 写入、零 AI 调用</b>（AC12）。
-     *
-     * <p>未装配（单测直接 {@code new}）时退化为直接执行：既有测试断言的是"维护逻辑本身"，
-     * 不该因为闸门存在而被跳过。字段注入 {@code required=false}，不改构造器（AGENTS §8.1.2）。</p>
+ * 世界闸门（V1.1.2-beta.1）：世界未挂载时维护任务零 DB 写入、零 AI 调用（AC12）。
      */
-    @Autowired(required = false)
-    private com.holzyn.actor.shared.port.WorldGatePort worldGate;
+    @Autowired
+    private com.holzyn.actor.shared.port.project.WorldGatePort worldGate;
 
     /** 经世界闸门执行；未装配闸门（单测）时直接执行 */
     private void gated(String name, Runnable body) {
-        if (worldGate == null) {
-            body.run();
-        } else {
             worldGate.tryMaintenance(name, body);
-        }
     }
 
     /**
@@ -737,9 +734,6 @@ public class MemoryWorkingService {
      * @return 运行中项目 ID 集合（gate/projectPort 未装配或枚举失败返回 null=不过滤）
      */
     private java.util.Collection<Long> activeProjectIds() {
-        if (runtimeGate == null || projectPort == null) {
-            return null;
-        }
         java.util.Set<Long> active = new HashSet<>();
         try {
             for (Long projectId : projectPort.allProjectIds()) {

@@ -12,29 +12,30 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * L7-3 守卫：外键覆盖面——跨 schema 0 条、库内 FK 集合与计划一致。
+ * Guard over foreign key coverage: none across schemas, and the set of foreign keys inside a database matches the
+ * plan.
  *
- * <p><b>本期实测是 0 条 FK，这是明确决策而不是遗漏</b>（施工图 §3.2 非目标 + §4.3 D3）：
- * 角色引用列本期只收敛到 {@code identity_code}（varchar），真正的外键要等 {@code identity_id}
- * 切列（R6）。此刻若按列名猜着建 FK，指向的 {@code act.identity.id} 在现有数据里根本对不上——
- * 一旦有人导入旧世界就会整库插入失败。所以本守卫守的是三条可判定判据：</p>
- * <ol>
- *   <li>跨 schema 外键 = 0（分段 schema 的前提：删一个 schema 不能牵动另一个域）；</li>
- *   <li>库内外键总数与「计划集合」一致（现在是 0；谁要加 FK，必须同批改这个常量 + 施工图）；</li>
- *   <li>已建外键的命名与指向必须规范（{@code fk_<table>_<ref>}，同 schema）。</li>
- * </ol>
+ * The measured count in this round is zero, which is a deliberate decision rather than an omission. The character
+ * reference columns only converge to the identity code for now, and a real foreign key waits for the switch of
+ * the identity column. Building foreign keys by guessing from column names at this point would point at an
+ * identity table that no existing row matches, and importing one old world would then fail every insert. The
+ * guard therefore enforces three decidable criteria: no foreign key crosses a schema, since the premise of split
+ * schemas is that deleting one schema never disturbs another domain; the total count of foreign keys matches the
+ * planned set, which is currently zero, so anyone adding one must change this constant and the design document in
+ * the same batch; and every foreign key that does exist follows the naming convention and points inside its own
+ * schema.
  *
- * <p>所属模块：test/config（系统底层 schema 治理）</p>
+ * The class belongs to the schema governance tests of the config test module.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class ForeignKeyCoverageTest {
 
     private static final String DB = "r5_foreign_key";
 
-    /** 计划内的外键条数（R5 为 0：identity_id + FK 是 R6 的前置）。 */
+    /** Number of foreign keys in the plan, zero for now, since the identity column and its foreign keys come first. */
     private static final long PLANNED_WORLD_FKS = 0;
 
-    /** 目录库同样本期不建 FK（它只有 18 张表，且身份/项目关系由应用层保证）。 */
+    /** The catalog database likewise declares no foreign key in this round, since it holds only 18 tables and the identity and project relations are guaranteed by the application. */
     private static final long PLANNED_REGISTRY_FKS = 0;
 
     private static String worldUrl() {

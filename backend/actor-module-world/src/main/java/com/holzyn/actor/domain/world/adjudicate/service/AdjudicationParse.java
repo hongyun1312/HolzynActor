@@ -37,7 +37,7 @@ import java.util.Set;
 public final class AdjudicationParse {
 
     /**
-     * 允许的 effect op 白名单（M2 只落草稿，不应用）。
+ * 允许的 effect op 白名单（只落草稿，不应用）。
      *
      * <p><b>刻意不含 {@code market.trade}（I2）与 {@code craft.make}（I3）</b>：
      * 这两个 op 会直接动钱袋、动材料、占设施，只允许确定性规则层发出。

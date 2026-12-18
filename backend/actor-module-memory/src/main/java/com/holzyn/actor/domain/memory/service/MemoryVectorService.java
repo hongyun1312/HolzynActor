@@ -19,9 +19,9 @@
 package com.holzyn.actor.domain.memory.service;
 
 import com.holzyn.actor.shared.error.AiCallException;
-import com.holzyn.actor.shared.dto.AiProviderConfig;
-import com.holzyn.actor.shared.dto.AiUsageRecord;
-import com.holzyn.actor.shared.port.EmbeddingPort;
+import com.holzyn.actor.shared.dto.ai.AiProviderConfig;
+import com.holzyn.actor.shared.dto.ai.AiUsageRecord;
+import com.holzyn.actor.shared.port.ai.EmbeddingPort;
 import com.holzyn.actor.shared.util.MemoryDedup;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -49,7 +49,7 @@ import java.util.concurrent.locks.ReentrantLock;
  * （{memoryWorkingId: [float...]}），原子写（临时文件 + ATOMIC_MOVE）+ 进程锁，与知识向量库
  * 隔离（记忆向量不走 VectorStoreService 的文档分块语义，docId 即 memory_working.id）；</li>
  * <li><b>embedding 调用</b>：复用 ModelApiService.resolveEmbeddingProvider + DynamicEmbeddingModelFactory
- * （qwen3-embedding）；未配置供应商/调用失败 → 返回 null 零阻断（检索自动回退纯 Dice）；
+ * （embedding-model）；未配置供应商/调用失败 → 返回 null 零阻断（检索自动回退纯 Dice）；
  * 每次调用落 scene=embedding trace + 用量日志（对齐 KnowledgeVectorizerService 口径）；</li>
  * <li><b>模糊噪声</b>：{@link #applyNoiseAndStore}——对当前模糊文本重新向量化后叠加高斯噪声
  * （确定性种子），归一化后落盘；噪声幅度记录于 fuzz_state.embedding_noise；</li>
@@ -93,7 +93,7 @@ public class MemoryVectorService {
     }
 
     /**
-     * 确定性随机源（R4b-B2；P150）：噪声流的唯一来源。
+ * 确定性随机源（P150）：噪声流的唯一来源。
      *
      * <p><b>为什么用 setter 注入</b>：构造器已有 3 个参数且被 {@code MemoryVectorServiceTest}
      * 直接 new——改签名会让「只测噪声」的用例被迫补依赖。setter 注入不新增 {@code @Autowired}
@@ -102,7 +102,7 @@ public class MemoryVectorService {
     private com.holzyn.actor.shared.kernel.DeterministicRandom deterministicRandom;
 
     /**
-     * 注入确定性随机源（R4b-B2）。
+ * 注入确定性随机源。
      *
      * @param deterministicRandom 容器随机源（可空=未装配）
      */
@@ -154,7 +154,7 @@ public class MemoryVectorService {
             return false;
         }
         if (deterministicRandom == null) {
-            // R4b-B2：没有容器随机源就不造噪声——宁可这条记忆保持原向量（零阻断），
+            // 没有容器随机源就不造噪声——宁可这条记忆保持原向量（零阻断），
             // 也不 new Random() 造出「同一条记忆两次重算不同」的不可复现向量。
             log.warn("[记忆向量] 未装配确定性随机源，跳过噪声重向量化（R4b-B2；检查 actor-runtime 装配）");
             return false;
@@ -233,7 +233,7 @@ public class MemoryVectorService {
     /**
      * 高斯噪声叠加 + 归一化（确定性种子：同 seed 同输出）。
      *
-     * <p><b>R4b-B2：随机流改为入参</b>。原来方法体里自建 {@code new Random(seed)}——静态方法
+ * <p><b>：随机流改为入参</b>。原来方法体里自建 {@code new Random(seed)}——静态方法
      * 拿不到容器随机源，只能就地造流，于是这一类就地造流点成了 {@code RandomSourceGuardTest}
      * 永远清不掉的白名单项。流由调用方（本类实例方法）从容器随机源派生，本方法退化成纯函数：
      * 同一条流同输出，测试传 {@code new Random(seed)} 即可复现改造前的值。</p>

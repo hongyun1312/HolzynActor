@@ -11,107 +11,113 @@
   limitations under the License.
   SPDX-License-Identifier: Apache-2.0
 
-  RelationEditDialog：新建/编辑关系弹窗（从 RelationTopology.vue 的「关系编辑弹窗」区块整体提取）。
-
-  表单由弹窗自己持有：工作台每次打开时给一份**新的** seed（预填值），弹窗灌进本地表单，
-  保存时把整份表单值上抛。这样「打开弹窗」与「保存」都是单向数据流，弹窗不会回写父级 props。
+  RelationEditDialog: create or edit a relationship.
+  The dialog owns its form: each open receives a fresh seed, and save emits the whole form.
 -->
 <template>
   <el-dialog
     :model-value="visible"
-    :title="mode === 'edit' ? '编辑关系' : '新增关系'"
+    :title="mode === 'edit' ? t('character.topology.edit.titleEdit') : t('character.topology.edit.titleCreate')"
     width="540px"
     top="8vh"
     @update:model-value="(v) => emit('update:visible', v)"
   >
     <el-form label-width="76px" size="default">
-      <el-form-item label="从（起点）">
-        <el-select v-model="form.fromKey" filterable placeholder="选择起点角色（NPC/普通人群/待补充）">
+      <el-form-item :label="t('character.topology.edit.from')">
+        <el-select v-model="form.fromKey" filterable :placeholder="t('character.topology.edit.fromPlaceholder')">
           <el-option v-for="n in nodes" :key="n.id" :label="nodeLabel(n)" :value="n.id" />
         </el-select>
       </el-form-item>
-      <el-form-item label="到（目标）">
-        <el-select v-model="form.toKey" filterable placeholder="选择目标角色">
+      <el-form-item :label="t('character.topology.edit.to')">
+        <el-select v-model="form.toKey" filterable :placeholder="t('character.topology.edit.toPlaceholder')">
           <el-option v-for="n in nodes" :key="n.id" :label="nodeLabel(n)" :value="n.id" />
         </el-select>
       </el-form-item>
-      <el-form-item label="关系类型">
-        <el-input v-model="form.relationType" placeholder="如：师徒 / 挚友 / 敌对（50 字内）" maxlength="50" />
+      <el-form-item :label="t('character.topology.edit.relationType')">
+        <el-input v-model="form.relationType" :placeholder="t('character.topology.edit.relationTypePlaceholder')" maxlength="50" />
       </el-form-item>
-      <el-form-item label="描述">
-        <el-input v-model="form.description" type="textarea" :rows="2" placeholder="关系描述（可空）" maxlength="255" />
+      <el-form-item :label="t('character.topology.edit.description')">
+        <el-input v-model="form.description" type="textarea" :rows="2" :placeholder="t('character.topology.edit.descriptionPlaceholder')" maxlength="255" />
       </el-form-item>
-      <el-form-item label="好感">
+      <el-form-item :label="t('character.topology.edit.affinity')">
         <el-input-number v-model="form.affinity" :min="-100" :max="100" :step="1" controls-position="right" />
-        <span class="rel-form-hint">-100 厌恶 ~ 100 喜爱</span>
+        <span class="rel-form-hint">{{ t('character.topology.edit.affinityHint') }}</span>
       </el-form-item>
-      <el-form-item label="信任">
+      <el-form-item :label="t('character.topology.edit.trust')">
         <el-input-number v-model="form.trust" :min="0" :max="100" :step="1" controls-position="right" />
         <span class="rel-form-hint">0~100</span>
       </el-form-item>
-      <el-form-item label="状态">
-        <el-select v-model="form.relationState" placeholder="自动按好感/信任计算">
-          <el-option label="自动计算（按好感/信任）" value="auto" />
-          <el-option label="陌生" value="stranger" />
-          <el-option label="相识" value="acquaintance" />
-          <el-option label="朋友" value="friend" />
-          <el-option label="亲密" value="intimate" />
-          <el-option label="对手" value="rival" />
-          <el-option label="敌对" value="hostile" />
+      <el-form-item :label="t('character.topology.edit.state')">
+        <el-select v-model="form.relationState" :placeholder="t('character.topology.edit.statePlaceholder')">
+          <el-option :label="t('character.topology.edit.stateAuto')" value="auto" />
+          <el-option :label="t('character.topology.relationState.stranger')" value="stranger" />
+          <el-option :label="t('character.topology.relationState.acquaintance')" value="acquaintance" />
+          <el-option :label="t('character.topology.relationState.friend')" value="friend" />
+          <el-option :label="t('character.topology.relationState.intimate')" value="intimate" />
+          <el-option :label="t('character.topology.relationState.rival')" value="rival" />
+          <el-option :label="t('character.topology.relationState.hostile')" value="hostile" />
         </el-select>
       </el-form-item>
     </el-form>
     <template #footer>
-      <el-button @click="emit('update:visible', false)">取消</el-button>
-      <el-button type="primary" :loading="saving" :disabled="!form.fromKey || !form.toKey" @click="save">保存</el-button>
+      <el-button @click="emit('update:visible', false)">{{ t('common.action.cancel') }}</el-button>
+      <el-button type="primary" :loading="saving" :disabled="!form.fromKey || !form.toKey" @click="save">{{ t('character.topology.edit.save') }}</el-button>
     </template>
   </el-dialog>
 </template>
 
 <script setup>
 /**
- * 新建/编辑关系弹窗。
- *
- * <p>与拆分前一致：起点/终点可空判定只看两个 fromKey/toKey；状态选「自动」时载荷里传 null
- * （由后端按好感/信任推算），这段判定留在工作台的保存流程里，本组件只负责收集表单值。</p>
+ * Relationship create/edit dialog. It only collects form values; the workbench
+ * assembles the payload and maps the automatic state to null.
  */
 import { reactive, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+
+const { t } = useI18n()
 
 const props = defineProps({
-  /** 是否打开（v-model:visible） */
+  /** Whether the dialog is open. */
   visible: { type: Boolean, default: false },
-  /** 模式：create / edit（只影响标题） */
+  /** create or edit; only changes the title. */
   mode: { type: String, default: 'create' },
-  /** 预填值（每次打开换新对象） */
+  /** Prefill values; a new object per open. */
   seed: { type: Object, default: null },
-  /** 可选节点（模型节点：npc/crowd/ghost） */
+  /** Selectable nodes (npc, crowd, ghost). */
   nodes: { type: Array, default: () => [] },
-  /** 保存中 */
+  /** Whether saving is in progress. */
   saving: { type: Boolean, default: false }
 })
 
 const emit = defineEmits(['update:visible', 'save'])
 
-/** 本地表单（结构逐字沿用拆分前的工作台 form） */
+/** Local form state. */
 const form = reactive({
   fromKey: '', toKey: '',
   relationType: '', description: '',
   affinity: 0, trust: 0, relationState: 'auto'
 })
 
-/** 打开时用工作台给的初始值覆盖本地表单（同一 tick 内先换 seed 再打开，故合并成一次监听） */
+/** Overwrite the local form whenever the dialog opens with a new seed. */
 watch([() => props.visible, () => props.seed], ([vis, seed]) => {
   if (!vis || !seed) return
   Object.assign(form, seed)
 })
 
-/** 节点下拉标签 */
+/** Dropdown label for a node. */
 function nodeLabel(n) {
-  const tag = n.kind === 'crowd' ? '普通' : n.kind === 'ghost' ? '待补' : (n.type === 'common' ? 'NPC' : '特殊')
-  return `${n.name}（${tag}）`
+  const tag =
+    n.kind === 'crowd'
+      ? t('character.topology.edit.nodeResident')
+      : n.kind === 'ghost'
+        ? t('character.topology.edit.nodeGhost')
+        : n.type === 'common'
+          ? t('character.topology.edit.nodeNpc')
+          : t('character.topology.edit.nodeSpecial')
+  return t('character.topology.edit.nodeLabel', { name: n.name, tag })
 }
 
-/** 保存：整份表单值上抛（载荷组装在 composable，行为与拆分前一致） */
+/** Emit the complete form; the composable builds the payload. */
 function save() {
   if (!form.fromKey || !form.toKey) return
   emit('save', { ...form })
@@ -119,5 +125,5 @@ function save() {
 </script>
 
 <style scoped>
-.rel-form-hint { margin-left: 8px; font-size: 0.7rem; color: var(--text-tertiary); }
+.rel-form-hint { margin-left: 8px; font-size: var(--fs-meta); color: var(--text-tertiary); }
 </style>

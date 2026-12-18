@@ -1,7 +1,7 @@
 package com.holzyn.actor.domain.growth.legacy;
 
 import com.holzyn.actor.shared.port.IdentityPort;
-import com.holzyn.actor.shared.port.WorldEventPublishPort;
+import com.holzyn.actor.shared.port.world.WorldEventPublishPort;
 import com.holzyn.actor.domain.memory.service.AgentMemoryService;
 import com.holzyn.actor.domain.growth.config.GrowthProperties;
 import com.holzyn.actor.domain.growth.lineage.LineageService;
@@ -9,8 +9,8 @@ import com.holzyn.actor.domain.growth.milestone.GrowthMilestoneRepository;
 import com.holzyn.actor.domain.growth.persona.PersonaDims;
 import com.holzyn.actor.domain.growth.persona.PersonaProfile;
 import com.holzyn.actor.domain.growth.persona.service.PersonaService;
-import com.holzyn.actor.shared.dto.NpcDiagnosticView;
-import com.holzyn.actor.shared.port.NpcDiagnosticsPort;
+import com.holzyn.actor.shared.dto.character.NpcDiagnosticView;
+import com.holzyn.actor.shared.port.character.NpcDiagnosticsPort;
 import com.holzyn.actor.testsupport.ViewFixtures;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -33,11 +33,12 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * 身后事 · 遗产转移单元测试（O6 G4，Q8：文本级遗产转移 + 继承顺序 + 族中公产兜底）。
+ * Unit tests of the legacy transfer that follows a death, for O6 G4 and Q8, covering text-level inheritance, the
+ * inheritance order and the fallback to communal clan property.
  *
- * <p><b>（growth 段）改法</b>：入口签名收成「引用 + 时刻」
- * （{@code transferOnDeath(projectId, npcRef, gameSecond)}），亡者档案由服务自己按引用取投影。
- * 测试因此只保留「谁死了」这一件事，不再拼一个实体当参数。</p>
+ * The growth round of change 148 narrowed the entry signature to a reference plus a moment, as 
+ * transferOnDeath(projectId, npcRef, gameSecond), and the service now fetches the projection of the deceased itself by
+ * that reference. A test therefore only states who died instead of assembling an entity as an argument.
  */
 @ExtendWith(MockitoExtension.class)
 class LegacyServiceTest {
@@ -60,7 +61,7 @@ class LegacyServiceTest {
                 ViewFixtures.memoryPort(agentMemoryService), worldEventBus, currentUserProvider, props);
         deceased = ch(1L, "沈老族长", "男", "ELDER");
         lenient().when(npcDiagnosticsPort.characterOf(1L)).thenReturn(deceased);
-        // 亡者档案带财产
+        // The profile of the deceased carries property
         PersonaProfile p = PersonaProfile.empty(1L, 1L);
         PersonaDims.Identity identity = new PersonaDims.Identity();
         PersonaDims.Property prop = new PersonaDims.Property();
@@ -86,11 +87,11 @@ class LegacyServiceTest {
         when(lineageService.spouseOf(1L, "npc:1")).thenReturn(Optional.of("npc:2"));
         when(lineageService.alive(1L, "npc:2")).thenReturn(true);
         when(npcDiagnosticsPort.characterOf(2L)).thenReturn(spouse);
-        // 受让人档案（空档案；appendLegacyToHeir 走 profileOrEmpty）
+        // The heir profile is empty, since appendLegacyToHeir goes through profileOrEmpty
         when(personaService.profileOrEmpty(2L)).thenReturn(PersonaProfile.empty(1L, 2L));
         service.transferOnDeath(1L, "npc:1", 1000L);
         verify(agentMemoryService).recordObservation(anyLong(), anyString(), anyString(), any());
-        // 受让人档案写回（savePersona 被调用）
+        // The heir profile is written back, so savePersona is called
         verify(personaService).savePersona(anyLong(), any(PersonaProfile.class), anyString());
     }
 
@@ -148,7 +149,7 @@ class LegacyServiceTest {
         when(npcDiagnosticsPort.characterOf(8L)).thenReturn(heir);
         when(personaService.profileOrEmpty(8L)).thenReturn(PersonaProfile.empty(1L, 8L));
         service.transferOnDeath(1L, "npc:9", 1000L);
-        // 捕获传给 savePersona 的档案，断言遗产文本写入 property.heirlooms
+        // Capture the profile handed to savePersona and assert that the legacy text lands in property.heirlooms
         org.mockito.ArgumentCaptor<PersonaProfile> captor =
                 org.mockito.ArgumentCaptor.forClass(PersonaProfile.class);
         verify(personaService).savePersona(org.mockito.ArgumentMatchers.eq(8L), captor.capture(),

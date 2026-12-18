@@ -1,10 +1,10 @@
 package com.holzyn.actor.ai.spring;
 
 import com.holzyn.actor.shared.error.AiCallException;
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiChatRequest.ChatMessage;
-import com.holzyn.actor.shared.dto.AiChatResult;
-import com.holzyn.actor.shared.dto.AiProviderConfig;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest.ChatMessage;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
+import com.holzyn.actor.shared.dto.ai.AiProviderConfig;
 import com.holzyn.actor.ai.guard.GuardRailPolicy;
 import com.holzyn.actor.ai.guard.GuardRailProperties;
 import com.holzyn.actor.ai.guard.GuardRailTracker;
@@ -43,7 +43,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * 网关接入统一护栏 + 场景路由单元测试（O3 评估与工程 P2-4/P2-5，2026-09-21）。
+ * 网关接入统一护栏 + 场景路由单元测试（O3 评估与工程 P2-4/P2-5）。
  * <p>职责：验证网关侧执行点——①路由按场景补温度/长度档位（request 未显式设置时）且
  * 显式值保留；②路由 provider-id 生效（resolveProviderConfig 收到路由供应商主键）；
  * ③空输出拦截=视为失败（AiCallException + 护栏统计）；④输出重复拦截（同一链路连续
@@ -137,7 +137,7 @@ class AiSpringChatGatewayGuardRoutingTest {
     @Test
     void routingOverridesExplicitParams() {
         when(chatModel.call(any(Prompt.class))).thenReturn(buildResponse("好的。", usage(10, 5)));
-        // 用户决策（2026-09-21）路由优先：dialog 场景档位 0.8/1024 覆盖调用方显式 0.1/32
+        // 用户决策路由优先：dialog 场景档位 0.8/1024 覆盖调用方显式 0.1/32
         AiCallContext.run("dialog", 5L,
                 () -> gateway.chatCompletion(1L, 9L, null, request(0.1, 32)));
         ArgumentCaptor<Prompt> captor = ArgumentCaptor.forClass(Prompt.class);

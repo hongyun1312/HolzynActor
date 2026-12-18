@@ -33,11 +33,11 @@ import com.holzyn.actor.domain.dialogue.repository.ActorConversationMemberReposi
 import com.holzyn.actor.domain.dialogue.repository.ActorConversationRepository;
 import com.holzyn.actor.domain.dialogue.repository.ActorMessageRepository;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
-import com.holzyn.actor.shared.dto.DialogueConversationView;
-import com.holzyn.actor.shared.dto.DialogueRelationUpdate;
-import com.holzyn.actor.shared.dto.DialogueSessionBrief;
-import com.holzyn.actor.shared.dto.DialogueTurnView;
-import com.holzyn.actor.shared.port.DialoguePort;
+import com.holzyn.actor.shared.dto.dialogue.DialogueConversationView;
+import com.holzyn.actor.shared.dto.dialogue.DialogueRelationUpdate;
+import com.holzyn.actor.shared.dto.dialogue.DialogueSessionBrief;
+import com.holzyn.actor.shared.dto.dialogue.DialogueTurnView;
+import com.holzyn.actor.shared.port.dialogue.DialoguePort;
 import com.holzyn.actor.shared.util.NpcRefs;
 import lombok.extern.slf4j.Slf4j;
 
@@ -49,7 +49,7 @@ import java.util.Optional;
  * {@link DialoguePort} 的过渡实现。
  *
  * <p><b>为什么住在 legacy</b>：{@code domain.dialogue} 的全部实现仍落在 legacy
- * 「两代消息表 + 两处写入口 → 契约」这段映射只能暂时放这里，R7 随 {@code transition} 一起清零。</p>
+ * 「两代消息表 + 两处写入口 → 契约」这段映射只能暂时放这里， 随 {@code transition} 一起清零。</p>
  *
  * <p><b>行为等价性</b>：</p>
  * <ul>
@@ -160,12 +160,12 @@ public class DialoguePortAdapter implements DialoguePort {
     }
 
     @Override
-    public List<com.holzyn.actor.shared.dto.DialogueSessionView> sessionsOfProject(long projectId) {
+    public List<com.holzyn.actor.shared.dto.dialogue.DialogueSessionView> sessionsOfProject(long projectId) {
         if (dialogueSessionService == null) {
             return List.of();
         }
         return dialogueSessionService.list(projectId).stream()
-                .map(v -> new com.holzyn.actor.shared.dto.DialogueSessionView(v.id(), v.projectId(), v.title(),
+                .map(v -> new com.holzyn.actor.shared.dto.dialogue.DialogueSessionView(v.id(), v.projectId(), v.title(),
                         v.type(), v.characterRef(), v.characterName(), v.locationName(), v.frozenGameSecond(),
                         v.frozenTimeText(), v.status(), v.messageCount(), v.createdAt(), v.updatedAt()))
                 .toList();

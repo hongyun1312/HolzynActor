@@ -33,20 +33,29 @@ import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 
 /**
- * AI 接入层初始化启动报告（轮 Spring AI / 追加 LangChain4j 段，
- * 用户需求：控制台输出 Spring AI / LangChain4j 的初始化进程/日志，像 Spring Boot 的 banner 一样；
- * 用户再调整：删除 ASCII banner 艺术字，把版本行放到 {@code:: Spring Boot::} 正下方）。
- * <p><b>版本行位置</b>：已迁入 {@code backend/src/main/resources/banner.txt}（保留 Spring Boot 原生
- * ASCII 艺术 + {@code:: Spring Boot::} 行，其下依次追加 {@code:: Spring AI:: (v${spring-ai.version})}
- * 与 {@code:: LangChain4j:: (v${langchain4j.version})} 行；占位符解析自 {@code application.yml} 的
- * {@code spring-ai.version} / {@code langchain4j.version}，与 {@code backend/pom.xml} 保持同步；
- * LangChain4j 无原生 banner（已核查 jar 无 banner 资源），按同模式追加版本行 + 摘要段）。</p>
- * <p><b>本组件职责</b>：启动完成后经 {@code log.info} 输出 AI 接入层初始化状态摘要
- * （Spring AI 段：动态模型工厂缓存数 / 对话网关[非流式+流式] / 观测 Advisor / 调用路由开关；
- * LangChain4j 段：DynamicEmbeddingModelFactory / VectorStoreService / 检索侧 待办），
- * 进控制台与日志文件，让使用者直观看到 AI 接入层已就绪。</p>
- * <p><b>版本来源（摘要内）</b>：优先取类包实现版本，失败回退常量（与 {@code backend/pom.xml}
- * 的 {@code spring-ai.version} / {@code langchain4j.version} 保持同步）。</p>
+ * Start-up report for the AI integration layer, which combines the Spring AI section with an
+ * appended LangChain4j section. The console should show Spring AI and LangChain4j startup
+ * progress much like the Spring Boot banner, without the ASCII art, so only the version lines
+ * remain, directly below the ":: Spring Boot ::" line.
+ *
+ * The version lines live in backend/src/main/resources/banner.txt, which keeps the native
+ * Spring Boot ASCII art and the Spring Boot line and appends the Spring AI line
+ * (v${spring-ai.version}) and the LangChain4j line (v${langchain4j.version}). The placeholders
+ * resolve from spring-ai.version and langchain4j.version in application.yml and stay in step
+ * with backend/pom.xml. LangChain4j ships no banner of its own, since the jar was inspected and
+ * contains no banner resource, so it follows the same layout of a version line plus a summary
+ * section.
+ *
+ * This component logs a summary of the AI integration layer once startup completes: for Spring
+ * AI the model factory cache size, the chat gateway in both non-streaming and streaming forms,
+ * the observation advisor, and the routing switch, and for LangChain4j the embedding model
+ * factory, the vector store service, and the outstanding work on the retrieval side. The output
+ * reaches both the console and the log file, so that the readiness of the AI layer is visible at
+ * a glance.
+ *
+ * Versions inside the summary come from the package implementation version when available and
+ * otherwise fall back to the constants below, which stay in step with spring-ai.version and
+ * langchain4j.version in backend/pom.xml.
  */
 @Slf4j
 @Component
@@ -54,53 +63,55 @@ import org.springframework.stereotype.Component;
 @RequiredArgsConstructor
 public class SpringAiStartupReporter implements ApplicationRunner {
 
-    /** Spring AI 版本回退常量（与 backend/pom.xml spring-ai.version 保持同步） */
+    /** Fallback Spring AI version, kept in sync with spring-ai.version in backend/pom.xml. */
     private static final String SPRING_AI_VERSION_FALLBACK = "2.0.1";
 
-    /** LangChain4j 版本回退常量（与 backend/pom.xml langchain4j.version 保持同步） */
+    /** Fallback LangChain4j version, kept in sync with langchain4j.version in backend/pom.xml. */
     private static final String LANGCHAIN4J_VERSION_FALLBACK = "1.19.0";
 
-    /** 动态模型工厂（缓存状态可观测） */
+    /** Dynamic model factory whose cache state is observable. */
     private final DynamicChatModelFactory chatModelFactory;
 
     /**
-     * Spring AI 对话网关。
+     * Spring AI chat gateway.
      *
-     * <p><b>为什么这里用具体类型而不是 {@code AiGateway}</b>：本类要做的是「启动时自省网关内部状态」
-     * （模型缓存、并发闸、向量库），不是业务调用。更重要的是 ArchUnit R01
-     * （{@code common} 不得依赖 {@code ai}）是<b>冻结规则</b>，冻结库按违规文本记账——
-     * 只把签名里的一个类型换成契约，违规条目就从「已冻结」变成「新增」，
-     * 相当于给冻结库凭空加债。等 B15 把它搬进 ops，这条依赖才会真正消失。</p>
+     * The concrete type is used instead of the AiGateway contract because this class inspects the
+     * internal state of the gateway at startup, namely the model cache, the concurrency gate, and
+     * the vector store, rather than performing business calls. More importantly, ArchUnit R01,
+     * which forbids common from depending on ai, is a frozen rule and the frozen store records
+     * violations by text: replacing a single type in the signature with the contract turns a
+     * frozen entry into a new violation and effectively adds debt to the store out of nowhere.
+ * The dependency disappears only when moves this class into ops.
      */
     private final AiSpringChatGateway chatGateway;
 
-    /** LangChain4j 动态 embedding 模型工厂 */
+    /** LangChain4j dynamic embedding model factory. */
     private final DynamicEmbeddingModelFactory embeddingModelFactory;
 
-    /** LangChain4j 向量库服务 */
+    /** LangChain4j vector store service. */
     private final VectorStoreService vectorStoreService;
 
     /**
-     * 启动完成后输出 AI 接入层初始化状态摘要（版本行已由 banner.txt 在启动 banner 中输出）。
-     *
-     * @param args 启动参数（未使用）
+     * Logs the AI integration layer summary after startup. The version lines are already written
+     * by banner.txt within the startup banner.
      */
     @Override
     public void run(ApplicationArguments args) {
         try {
             printSummary();
         } catch (Exception e) {
-            // 报告失败不影响启动（纯展示）
+            // A failed report does not affect startup: the output is purely informational.
             log.warn("[SpringAI] 初始化报告输出失败（不影响启动）: {}", e.getMessage());
         }
     }
 
     /**
-     * 输出 AI 接入层初始化状态摘要（log.info，进控制台与日志文件）。
-     * <ul>
-     * <li>Spring AI 段：动态模型工厂 / 对话网关（业务方直接注入）/ 观测 Advisor；</li>
-     * <li>LangChain4j 段：DynamicEmbeddingModelFactory / VectorStoreService / RAG 检索侧直连。</li>
-     * </ul>
+     * Logs the AI integration layer summary through log.info, so that it reaches both the console
+     * and the log file.
+     *
+     * The Spring AI section covers the dynamic model factory, the chat gateway that business code
+     * injects directly, and the observation advisor; the LangChain4j section covers the dynamic
+     * embedding model factory, the vector store service, and the direct retrieval path.
      */
     private void printSummary() {
         log.info("[SpringAI] ==============================================================");
@@ -119,9 +130,8 @@ public class SpringAiStartupReporter implements ApplicationRunner {
     }
 
     /**
-     * 解析 Spring AI 版本：优先包实现版本，失败回退常量。
-     *
-     * @return 版本字符串（永不为 null/空）
+     * Resolves the Spring AI version from the package implementation version and falls back to
+     * the constant. The result is never null or blank.
      */
     private static String resolveSpringAiVersion() {
         try {
@@ -131,15 +141,15 @@ public class SpringAiStartupReporter implements ApplicationRunner {
                 return v;
             }
         } catch (Exception ignored) {
-            // 包版本解析失败（个别类加载器）回退常量
+            // Package version resolution can fail under some class loaders; fall back to the
+            // constant.
         }
         return SPRING_AI_VERSION_FALLBACK;
     }
 
     /**
-     * 解析 LangChain4j 版本：优先包实现版本，失败回退常量。
-     *
-     * @return 版本字符串（永不为 null/空）
+     * Resolves the LangChain4j version from the package implementation version and falls back to
+     * the constant. The result is never null or blank.
      */
     private static String resolveLangChain4jVersion() {
         try {
@@ -149,7 +159,8 @@ public class SpringAiStartupReporter implements ApplicationRunner {
                 return v;
             }
         } catch (Exception ignored) {
-            // 包版本解析失败（个别类加载器）回退常量
+            // Package version resolution can fail under some class loaders; fall back to the
+            // constant.
         }
         return LANGCHAIN4J_VERSION_FALLBACK;
     }

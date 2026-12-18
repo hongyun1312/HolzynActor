@@ -20,8 +20,8 @@ package com.holzyn.actor.domain.mapgen.plugin;
 
 import com.holzyn.actor.domain.worldmap.entity.ActorMovement;
 import com.holzyn.actor.domain.worldmap.service.MovementService;
-import com.holzyn.actor.shared.dto.MapMovementView;
-import com.holzyn.actor.shared.port.MovementPort;
+import com.holzyn.actor.shared.dto.map.MapMovementView;
+import com.holzyn.actor.shared.port.map.MovementPort;
 
 /**
  * {@link MovementPort} 的实现（P69）。

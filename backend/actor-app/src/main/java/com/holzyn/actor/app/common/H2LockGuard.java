@@ -29,22 +29,28 @@ import java.sql.DriverManager;
 import java.sql.SQLException;
 
 /**
- * H2 数据库文件锁启动守卫。
- * <p>职责：在 Spring 上下文 / Hibernate 初始化之前，探测本地 H2 文件库是否已被另一个
- * HolzynActor 实例独占（H2 单实例文件锁），命中时输出**清晰中文提示**并退出，
- * 避免抛一屏 H2 原始堆栈（"Database may be already in use" / "The file is locked"）
- * 让用户误以为是代码故障。</p>
- * <p>设计：</p>
- * <ul>
- * <li>监听 {@link ApplicationEnvironmentPreparedEvent}（环境已就绪、数据源 URL 已解析含环境变量），
- * 仅对 {@code jdbc:h2:file:} 路径探测（本地文件库独占锁；内存库/远程 MySQL 不检查）；</li>
- * <li>探测方式：用同一 URL 建立一次 JDBC 连接，能连上即未被占用（关闭后放行）；
- * 连不上且错误为「already in use / locked / 90020」→ 判定被另一实例占用 → 中文提示 + System.exit(1)；</li>
- * <li><b>fail-open</b>：任何其他异常（驱动缺失/路径无效等）一律放行，交由启动流程给出更准确的错误，
- * 绝不阻塞正常启动。</li>
- * </ul>
- * <p>背景：本地 H2 文件库被运行进程独占锁定（OS 级文件锁），两个后端实例无法共用同一份数据；
- * 常见误触发场景为「IntelliJ 与 java -jar / run.bat 同时运行」或「遗留的后台 jar 未退出」。</p>
+ * Startup guard for the H2 database file lock.
+ *
+ * Before the Spring context and Hibernate initialize, it probes whether the local H2 file
+ * database is already held exclusively by another HolzynActor instance and, if so, prints a
+ * clear message and exits instead of surfacing a screenful of raw H2 stack trace such as
+ * "Database may be already in use" or "The file is locked", which users misread as a code
+ * defect.
+ *
+ * The guard listens to ApplicationEnvironmentPreparedEvent, where the environment is ready
+ * and the datasource URL has been resolved including environment variables, and inspects
+ * only jdbc:h2:file: URLs, because the exclusive lock exists only for file databases while
+ * in-memory stores and remote MySQL are skipped. The probe opens one JDBC connection with
+ * the same URL: success proves the database is free, and closing the probe releases its
+ * lock so startup continues. A failure reporting already in use, locked, or 90020 means
+ * another instance holds the database, so a clear message is printed and System.exit(1) is
+ * called. Every other failure, such as a missing driver or an invalid path, fails open and
+ * leaves the precise error to the regular startup path, so the guard never blocks a
+ * legitimate start.
+ *
+ * The lock is an OS-level file lock, which is why two backends cannot share one dataset.
+ * Typical triggers are IntelliJ and java -jar or run.bat running at the same time, or a
+ * leftover background jar that never exited.
  */
 public class H2LockGuard implements ApplicationListener<ApplicationEnvironmentPreparedEvent> {
 
@@ -54,25 +60,29 @@ public class H2LockGuard implements ApplicationListener<ApplicationEnvironmentPr
     public void onApplicationEvent(ApplicationEnvironmentPreparedEvent event) {
         Environment env = event.getEnvironment();
         String url = env.getProperty("spring.datasource.url", "");
-        // 仅检查本地 H2 文件库（单实例独占锁只发生在文件库；内存库/远程 MySQL 跳过）
+        // Only local H2 file databases are checked: the exclusive lock applies to files,
+        // while in-memory stores and remote MySQL are skipped.
         if (url == null || !url.startsWith("jdbc:h2:file:")) {
             return;
         }
         try {
             Class.forName("org.h2.Driver");
         } catch (ClassNotFoundException e) {
-            return; // H2 驱动缺失（正常运行时不会发生）：放行，由后续启动流程处理
+            return; // The H2 driver is missing, which cannot happen in normal operation:
+                    // fail open and let the subsequent startup path report the failure.
         }
         String user = env.getProperty("spring.datasource.username", "sa");
         String pass = env.getProperty("spring.datasource.password", "");
         try (Connection ignored = DriverManager.getConnection(url, user, pass)) {
-            // 能连上 = 未被占用：正常关闭连接释放探针锁后放行
+            // A successful connection means the database is free; closing the probe releases
+            // its lock and startup continues.
         } catch (SQLException e) {
             String msg = e.getMessage() == null ? "" : e.getMessage();
             boolean locked = msg.contains("already in use") || msg.contains("locked")
                     || msg.contains("90020");
             if (locked) {
-                // 被另一实例占用：清晰中文提示并退出（H2 单实例文件锁，属预期行为而非代码故障）
+                // Another instance holds the database: print a clear message and exit. This is
+                // the expected outcome of the single-instance file lock, not a code defect.
                 System.err.println();
                 System.err.println("============================================================");
                 System.err.println("[HolzynActor] 启动失败：H2 数据库被另一个实例占用");
@@ -84,7 +94,8 @@ public class H2LockGuard implements ApplicationListener<ApplicationEnvironmentPr
                 System.err.println();
                 System.exit(1);
             } else {
-                // 其他连接错误（如路径无效）：仅告警，放行交给启动流程给出更准确的错误
+                // Any other connection error, such as an invalid path: warn only and let the
+                // regular startup path report the precise cause.
                 log.warn("H2 连接预检异常（放行，交由启动流程处理）: {}", msg);
             }
         }

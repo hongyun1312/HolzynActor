@@ -18,12 +18,14 @@
 
 package com.holzyn.actor.domain.growth.space;
 
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiChatResult;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
 import com.holzyn.actor.shared.port.AiGateway;
+import com.holzyn.actor.shared.util.PromptPhrases;
+import com.holzyn.actor.shared.util.PromptSections;
 import com.holzyn.actor.shared.util.NpcRefs;
-import com.holzyn.actor.shared.dto.MemoryEntryView;
-import com.holzyn.actor.shared.port.MemoryQueryPort;
+import com.holzyn.actor.shared.dto.memory.MemoryEntryView;
+import com.holzyn.actor.shared.port.memory.MemoryQueryPort;
 import com.holzyn.actor.domain.growth.config.GrowthProperties;
 import com.holzyn.actor.domain.growth.lod.BrainTierService;
 import com.holzyn.actor.domain.growth.metrics.GrowthMetricsService;
@@ -31,16 +33,16 @@ import com.holzyn.actor.domain.growth.persona.service.PersonaService;
 import com.holzyn.actor.domain.growth.stage.GrowthGateService;
 import com.holzyn.actor.domain.growth.stage.GrowthStage;
 import com.holzyn.actor.domain.growth.stage.HardGateResult;
-import com.holzyn.actor.shared.dto.MapPlaceView;
-import com.holzyn.actor.shared.dto.NpcDiagnosticView;
-import com.holzyn.actor.shared.dto.NpcStateDiagnosticView;
-import com.holzyn.actor.shared.port.NpcDiagnosticsPort;
-import com.holzyn.actor.shared.port.NpcStatePort;
-import com.holzyn.actor.shared.dto.AiUsageRecord;
-import com.holzyn.actor.shared.dto.PromptVars;
+import com.holzyn.actor.shared.dto.map.MapPlaceView;
+import com.holzyn.actor.shared.dto.character.NpcDiagnosticView;
+import com.holzyn.actor.shared.dto.character.NpcStateDiagnosticView;
+import com.holzyn.actor.shared.port.character.NpcDiagnosticsPort;
+import com.holzyn.actor.shared.port.character.NpcStatePort;
+import com.holzyn.actor.shared.dto.ai.AiUsageRecord;
+import com.holzyn.actor.shared.dto.platform.PromptVars;
 import com.holzyn.actor.shared.port.IdentityPort;
 import com.holzyn.actor.shared.port.PromptCatalog;
-import com.holzyn.actor.shared.port.PromptMetricsPort;
+import com.holzyn.actor.shared.port.platform.PromptMetricsPort;
 import com.holzyn.actor.shared.port.TraceContextPort;
 import com.holzyn.actor.shared.port.UsageMeter;
 import com.holzyn.actor.shared.util.WorldTimeText;
@@ -106,8 +108,10 @@ public class GrowthSpaceService {
     private final UsageMeter usageLogService;
     private final PromptMetricsPort promptMetrics;
 
-    /** AI 调用埋点（原 AiCallContext；null=未装配直接执行）。 */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    /**
+ * AI 调用埋点（原 AiCallContext）。
+     */
+    @org.springframework.beans.factory.annotation.Autowired
     private TraceContextPort traceContextPort;
 
     /**
@@ -120,20 +124,16 @@ public class GrowthSpaceService {
     private com.holzyn.actor.domain.growth.attention.AttentionLevelProvider attentionLevelProvider;
 
     /**
-     * 统一 AI 上下文注入器（角色视角调用注入世界观简报；null=未装配跳过）。
-     * <p>2026-10-07 上下文注入根治：空间生成此前只有角色骨架/档案分片/硬门控/状态/记忆，
-     * 缺世界观简报——「此刻可发生空间」应贴合世界（地理/势力/规则/文化），补注入。</p>
+     * 统一 AI 上下文注入器（角色视角调用注入世界观简报）。
      */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.holzyn.actor.shared.port.AgentContextPort agentContext;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.holzyn.actor.shared.port.agent.AgentContextPort agentContext;
 
     /**
-     * 角色当前地点读口（权威坐标 → 要素 → 归属住户；null=未装配按未知地点处理）。
-     * <p>2026-11-05：空间一次生成、TTL 6~12 游戏小时，角色走动后候选动作仍属于旧地点——
-     * 「环境」于是只活在 prompt 叙述里。用这个读口判断「空间是否已经离开了生成它的那个地方」。</p>
+     * 角色当前地点读口（权威坐标 → 要素 → 归属住户）。
      */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.holzyn.actor.shared.port.SpatialQueryPort npcPlaceView;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.holzyn.actor.shared.port.map.SpatialQueryPort npcPlaceView;
 
     //
     // 消费入口
@@ -160,7 +160,7 @@ public class GrowthSpaceService {
             // 位置变化：空间是「上一个地点」里生成的 → 按新地点零 AI 重算，候选集跟着身体走。
             // 只在已到达（arrived）之后重算：还在路上时他既不在旧地也不在新地，
             // 每走一步就重算既无意义也浪费（步行途中每几秒就换一次坐标）。
-            if (npcPlaceView != null && npcPlaceView.arrivedAfter(projectId, npcRef, existing.getGameSecond())) {
+            if (npcPlaceView.arrivedAfter(projectId, npcRef, existing.getGameSecond())) {
                 GrowthSpace moved = programmaticSpace(projectId, npcRef, gameSecond,
                         GrowthSpaceTrigger.LOCATION_CHANGED, true);
                 if (moved != null) {
@@ -192,15 +192,15 @@ public class GrowthSpaceService {
             // 硬约束（发育阶段 + 禁止/受限）
             String hard = growthGateService.renderStageBlock(projectId, npcRef);
             if (hard != null && !hard.isBlank()) {
-                sb.append("【发育阶段约束】\n").append(hard);
+                sb.append("【Growth stage】\n").append(hard);
             }
             // 空间块
             GrowthSpace space = spaceRepository.findByProjectIdAndNpcRef(projectId, npcRef).orElse(null);
             String block;
-            // 2026-11-05：库里那行可能是「上一个地点」的空间（位置刚变、还没到下一次决策）。
+            // 库里那行可能是「上一个地点」的空间（位置刚变、还没到下一次决策）。
             // 感知是决策的输入，滞后一个 tick 就会让模型拿旧地点的选项做判断——这里读时按
             // 当前位置现算（只读，不写库），库里的重算仍由 ensureSpace 负责。
-            if (space != null && npcPlaceView != null
+            if (space != null
                     && npcPlaceView.arrivedAfter(projectId, npcRef, space.getGameSecond())) {
                 block = livePlaceBlock(npcPlaceView.placeAt(projectId, npcRef));
                 if (block == null || block.isBlank()) {
@@ -331,7 +331,7 @@ public class GrowthSpaceService {
         String prompt = renderGeneratePrompt(uid, projectId, ch, npcRef, gameSecond);
         String system = promptTemplateService.systemMessage(uid, projectId, SCENE_SPACE_GENERATE, null);
         if (system.isBlank()) {
-            system = "你只输出严格的 JSON，不输出任何其他文字。DO NOT OUTPUT ANYTHING OTHER THAN VALID JSON.";
+            system = PromptPhrases.JSON_ONLY;
         }
         try {
             AiChatRequest req = new AiChatRequest(null, List.of(
@@ -340,9 +340,7 @@ public class GrowthSpaceService {
                     promptTemplateService.temperatureOf(SCENE_SPACE_GENERATE),
                     promptTemplateService.maxOutputTokensOf(SCENE_SPACE_GENERATE),
                     true);
-            AiChatResult result = traceContextPort == null
-                    ? aiChatGateway.chatCompletion(uid, projectId, null, req)
-                    : traceContextPort.traceAiCall(SCENE_SPACE_GENERATE, ch.characterId(), 1,
+            AiChatResult result = traceContextPort.traceAiCall(SCENE_SPACE_GENERATE, ch.characterId(), 1,
                             () -> aiChatGateway.chatCompletion(uid, projectId, null, req));
             try {
                 usageLogService.record(new AiUsageRecord(uid, projectId, ch.characterId(), result.providerId(),
@@ -397,7 +395,7 @@ public class GrowthSpaceService {
         HardGateResult gate = growthGateService.gate(projectId, npcRef);
         NpcStateDiagnosticView state = npcDiagnosticsPort.stateOf(projectId, npcRef);
         // 地点快照（未知地点 → buildAt 退回阶段池，与既有行为一致）
-        MapPlaceView place = npcPlaceView == null ? null : npcPlaceView.placeAt(projectId, npcRef);
+        MapPlaceView place = npcPlaceView.placeAt(projectId, npcRef);
         SpaceNeedSnapshot needs = SpaceNeedSnapshot.of(state);
         GrowthSpaceParse.GrowthSpaceDoc doc = ProgrammaticSpaceFactory.buildAt(
                 place, ch == null ? null : ch.name(), ch == null ? null : GrowthStage.of(ch.stage()),
@@ -454,7 +452,7 @@ public class GrowthSpaceService {
      * <p><b>为什么版本号也要抄</b>：{@code GrowthSpace.rowVersion} 是 {@code @Version} 乐观锁列。
      * draft 是 {@code new} 出来的对象（rowVersion=0），只抄 id 就去 {@code save}（JPA merge），
      * Hibernate 会拿 0 与库里的真实版本比对 → {@code StaleObjectStateException: Row was already
-     * updated or deleted by another transaction}。2026-11-21 P6 七日验收实测：空间候选挑选整片
+ * updated or deleted by another transaction}。 P6 七日验收实测：空间候选挑选整片
      * 失败（每人每小时一条 WARN），决策全部退回 {@code programmatic_fallback}，窗口内 AI 决策为 0。
      * 抄版本后 merge 才会正常更新。</p>
      *
@@ -474,51 +472,59 @@ public class GrowthSpaceService {
     private String renderGeneratePrompt(Long uid, Long projectId, NpcDiagnosticView ch, String npcRef,
                                         Long gameSecond) {
         Map<String, Object> ph = new LinkedHashMap<>();
-        // 骨架（姓名/年龄/阶段/地点/当前活动）
+        // Skeleton: name, age, stage, place, current activity.
         StringBuilder skeleton = new StringBuilder();
-        skeleton.append("姓名：").append(nullTo(ch.name(), "无名"));
+        skeleton.append("name: ").append(nullTo(ch.name(), "unnamed"));
         if (ch.age() != null) {
-            skeleton.append("｜年龄：").append(ch.age()).append(" 岁");
+            skeleton.append(" | age: ").append(ch.age());
         }
         if (ch.stage() != null) {
             GrowthStage st = GrowthStage.of(ch.stage());
-            skeleton.append("｜阶段：").append(st == null ? ch.stage() : st.label());
+            skeleton.append(" | stage: ").append(st == null ? ch.stage() : st.label());
         }
-        // 所在（权威口径优先）：ch.location() 是语义位置，可能是「正走在去某地的路上」这类旧叙述。
-        // 2026-11-05 实测：人站在镇中心广场，AI 生成的候选却是「进米行柜台讨碗水喝」「看米行门口堆的粮袋」——
-        // 空间生成跟着语义叙述走，而不是跟着身体走。这里以权威坐标为准，语义位置只在坐标缺失时兜底。
-        MapPlaceView place = npcPlaceView == null ? null : npcPlaceView.placeAt(projectId, npcRef);
+        // The authoritative position wins: ch.location() is a semantic position and may be stale
+        // narration such as "on the way to somewhere". Candidates must follow the body, not the story.
+        MapPlaceView place = npcPlaceView.placeAt(projectId, npcRef);
         if (place != null && place.known()) {
-            skeleton.append("｜所在：").append(place.name());
+            skeleton.append(" | at: ").append(place.name());
             StringBuilder tags = new StringBuilder();
             if (place.category() != null && !place.category().isBlank()) {
                 tags.append(place.category());
             }
             if (place.atOwnHome()) {
-                tags.append(tags.length() > 0 ? "·" : "").append("自家");
+                tags.append(tags.length() > 0 ? " - " : "").append("own home");
             } else if (place.atOthersHome()) {
-                tags.append(tags.length() > 0 ? "·" : "").append("别人家");
+                tags.append(tags.length() > 0 ? " - " : "").append("someone else's home");
             }
             if (tags.length() > 0) {
-                skeleton.append("（").append(tags).append("）");
+                skeleton.append(" (").append(tags).append(")");
             }
         } else if (ch.location() != null && !ch.location().isBlank()) {
-            skeleton.append("｜位置：").append(ch.location());
+            skeleton.append(" | position: ").append(ch.location());
         }
         if (ch.currentActivity() != null && !ch.currentActivity().isBlank()) {
-            skeleton.append("｜当前在做：").append(ch.currentActivity());
+            skeleton.append(" | doing: ").append(ch.currentActivity());
         }
         ph.put("character_skeleton", skeleton.toString());
-        // 世界观简报（2026-10-07 上下文注入根治：让「此刻可发生空间」贴合世界地理/势力/规则/文化）
-        String worldBrief = agentContext == null ? ""
-                : agentContext.worldBrief(projectId);
-        ph.put("world_brief", worldBrief == null || worldBrief.isBlank() ? "（无世界观设定）" : worldBrief);
-        // 档案分片 S1S2S4S5S8（对齐设计 §5.8 空间生成默认组合；2026-10-10 决策：不设字数硬边界）
+        // World brief: the shared contract and the world setting already open every rendered prompt
+        // (PromptTemplateService.withProjectContext), so filling this placeholder as well sends the same
+        // setting twice per call - measured at about 8.4k characters inside a 29.7k-character
+        // growth_space_generate prompt, and the second copy sits past the first divergence point, so it
+        // is paid at full price and can never be cached. compose(projectId, null) hands back the inline
+        // copy only when the stable block is unavailable, which is exactly when the template needs it.
+        String sharedWorld = "";
+        try {
+            sharedWorld = agentContext.compose(projectId, null);
+        } catch (Exception e) {
+            log.debug("[可发生空间] 世界观段装配失败（模板占位留空）: {}", e.getMessage());
+        }
+        ph.put("world_brief", sharedWorld == null ? "" : sharedWorld);
+        // 档案分片 S1S2S4S5S8（对齐设计 §5.8 空间生成默认组合； 决策：不设字数硬边界）
         String shards = personaService.renderShardsForScene(ch.characterId(), SCENE_SPACE_GENERATE);
-        ph.put("persona_shards", shards == null || shards.isBlank() ? "（档案分片缺失）" : shards);
-        // 硬门控（发育阶段约束）
+        ph.put("persona_shards", shards == null || shards.isBlank() ? "(profile shards missing)" : shards);
+        // Hard gate: developmental-stage constraints.
         String hard = growthGateService.renderStageBlock(projectId, npcRef);
-        ph.put("hard_gate", hard == null || hard.isBlank() ? "（无硬约束）" : hard);
+        ph.put("hard_gate", hard == null || hard.isBlank() ? "(no hard constraint)" : hard);
         // 当前状态
         String state = "";
         if (npcStatePort != null) {
@@ -528,37 +534,37 @@ public class GrowthSpaceService {
                 log.debug("[可发生空间] 状态段组装失败（跳过）: {}", e.getMessage());
             }
         }
-        // 2026-11-05 实测：状态段里的「当前所在：河神庙」来自角色语义位置（NPC 运行态），
-        // 人已经被摆到阿珍家门口，模型仍按河神庙写候选（「在河神庙附近走走」）。所以在状态段前面
-        // 压一句权威所在，并明确「以此为准」——否则同一份 prompt 里两个地点，模型挑错的那个。
+        // The state segment carries the character's semantic position, which goes stale as soon as the
+        // body is moved. Prefixing the authoritative place, and saying it wins, keeps one prompt from
+        // describing two locations and the model from picking the wrong one.
         if (place != null && place.known()) {
-            StringBuilder anchor = new StringBuilder("【所在】").append(place.name());
+            StringBuilder anchor = new StringBuilder("【Location】").append(place.name());
             if (place.category() != null && !place.category().isBlank()) {
-                anchor.append("（").append(place.category());
+                anchor.append(" (").append(place.category());
                 if (place.atOwnHome()) {
-                    anchor.append("，自家");
+                    anchor.append(", own home");
                 } else if (place.atOthersHome()) {
-                    anchor.append("，别人家");
+                    anchor.append(", someone else's home");
                 }
-                anchor.append("）");
+                anchor.append(")");
             }
-            anchor.append("——此刻就在这里，以此为准；下面的旧叙述或记忆里若有别的地点，以本行为准。\n");
+            anchor.append(" - you are here right now, and this wins; if older narration or memory names"
+                    + " another place, this line is the one to trust.\n");
             state = anchor + (state == null ? "" : state);
         }
-        ph.put("current_state", state == null || state.isBlank() ? "（状态未知）" : state);        // 相关记忆 ≤3
+        ph.put("current_state", state == null || state.isBlank() ? "(state unknown)" : state);
         String memories = renderMemories(projectId, npcRef);
         ph.put("memories", memories);
-        // 游戏时刻
-        String time = gameSecond == null ? "（时刻未知）"
+        // Game time
+        String time = gameSecond == null ? "(time unknown)"
                 : WorldTimeText.formatGameTime(gameSecond / 3600L);
         ph.put("game_time", time);
         String rendered = promptTemplateService.render(uid, projectId, SCENE_SPACE_GENERATE,
                 PromptVars.fromMap(ph));
-        // 批5 世界与叙事（2026-10-10）：空间生成前置 V2.0 段1A+1C+2D+2E——
+        // 批5 世界与叙事：空间生成前置 V2.0 段1A+1C+2D+2E——
         // compose（世界观+角色核心卡）+ decisionStatePrefix（当前世界动态+当前状态），
         // AI 生成「此刻可发生空间」时知道世界与自身处境（未装配/无数据空串零阻断）
-        String prefix = agentContext == null ? ""
-                : agentContext.memoryChainContext(projectId, npcRef, gameSecond);
+        String prefix = agentContext.memoryChainContext(projectId, npcRef, gameSecond);
         prefix = prefix == null ? "" : prefix;
         return prefix.isBlank() ? rendered : prefix + "\n\n" + rendered;
     }
@@ -569,16 +575,16 @@ public class GrowthSpaceService {
      */
     private String renderMemories(Long projectId, String npcRef) {
         if (memoryQueryPort == null) {
-            return "（无相关记忆）";
+            return "(no relevant memories)";
         }
         try {
             int topK = spaceMemoryTopK(projectId, npcRef);
             if (topK <= 0) {
-                return "（无近期相关记忆）";
+                return "(no recent relevant memories)";
             }
             List<MemoryEntryView> mems = memoryQueryPort.retrieve(projectId, npcRef, null, topK);
             if (mems == null || mems.isEmpty()) {
-                return "（无近期相关记忆）";
+                return "(no recent relevant memories)";
             }
             StringBuilder sb = new StringBuilder();
             for (MemoryEntryView m : mems) {
@@ -590,10 +596,10 @@ public class GrowthSpaceService {
                 }
                 sb.append("- ").append(truncate(m.content(), 120));
             }
-            return sb.length() == 0 ? "（无近期相关记忆）" : sb.toString();
+            return sb.length() == 0 ? "(no recent relevant memories)" : sb.toString();
         } catch (Exception e) {
             log.debug("[可发生空间] 记忆检索失败（跳过）: {}", e.getMessage());
-            return "（无相关记忆）";
+            return "(no relevant memories)";
         }
     }
 
@@ -750,12 +756,12 @@ public class GrowthSpaceService {
 
     /** 渲染空间注入块（Prompt 消费；上限 {@code space.inject-max-chars} 截断）。 */
     /**
-     * 按当前位置现算的「此刻可发生空间」块（只读，不写库；2026-11-05）。
+ * 按当前位置现算的「此刻可发生空间」块（只读，不写库）。
      *
      * <p>用于「库里的空间属于上一个地点」这一刻：感知是决策输入，宁可现算一份地点池，
      * 也不让模型拿旧地点的选项做判断。地点未知时返回空串，由调用方回退旧块。</p>
      */
-    private String livePlaceBlock(com.holzyn.actor.shared.dto.MapPlaceView place) {
+    private String livePlaceBlock(com.holzyn.actor.shared.dto.map.MapPlaceView place) {
         if (place == null || !place.known()) {
             return "";
         }
@@ -763,9 +769,10 @@ public class GrowthSpaceService {
         if (pool.isEmpty()) {
             return "";
         }
-        StringBuilder sb = new StringBuilder("【此刻可发生空间】（按当前位置现算：")
-                .append(place.name() == null ? "此处" : place.name()).append("）");
-        sb.append("\n此刻可发生的行动：");
+        StringBuilder sb = new StringBuilder(PromptSections.CAN_HAPPEN_NOW)
+                .append(" (worked out from where you are now: ")
+                .append(place.name() == null ? "here" : place.name()).append(")");
+        sb.append("\nWhat you could do right now:");
         int n = 0;
         for (String a : pool) {
             if (n >= 6) {
@@ -775,70 +782,73 @@ public class GrowthSpaceService {
         }
         List<GrowthSpaceParse.ForbiddenItem> forbid = ProgrammaticSpaceFactory.forbiddenAt(place);
         if (forbid != null && !forbid.isEmpty()) {
-            sb.append("\n此处不宜：");
+            sb.append("\nOut of place here:");
             int m = 0;
             for (GrowthSpaceParse.ForbiddenItem f : forbid) {
                 if (m >= 3) {
                     break;
                 }
-                sb.append(m == 0 ? "" : "；").append(f.what());
+                sb.append(m == 0 ? "" : "; ").append(f.what());
                 m++;
             }
         }
         return sb.toString();
     }
 
-    public String renderBlock(GrowthSpace space) {        if (space == null || space.getSpaceJson() == null) {
+    /** Render a generated space as an injectable block. */
+    public String renderBlock(GrowthSpace space) {
+        if (space == null || space.getSpaceJson() == null) {
             return "";
         }
         GrowthSpaceParse.GrowthSpaceDoc doc = GrowthSpaceParse.parse(space.getSpaceJson());
         if (doc == null) {
             return "";
         }
-        StringBuilder sb = new StringBuilder("【此刻可发生空间】");
+        StringBuilder sb = new StringBuilder(PromptSections.CAN_HAPPEN_NOW);
         if (doc.inner() != null) {
             if (doc.inner().dominantThought() != null && !doc.inner().dominantThought().isBlank()) {
-                sb.append("\n内心念头：").append(doc.inner().dominantThought());
+                sb.append("\nThought on your mind: ").append(doc.inner().dominantThought());
             }
             if (doc.inner().bodyFeel() != null && !doc.inner().bodyFeel().isBlank()) {
-                sb.append("\n身体感受：").append(doc.inner().bodyFeel());
+                sb.append("\nHow your body feels: ").append(doc.inner().bodyFeel());
             }
         }
         if (doc.possibleStates() != null && !doc.possibleStates().isEmpty()) {
-            sb.append("\n此刻可能的心理状态：");
+            sb.append("\nStates you could be in right now:");
             for (int i = 0; i < doc.possibleStates().size(); i++) {
                 GrowthSpaceParse.StateItem s = doc.possibleStates().get(i);
                 sb.append("\n").append(i + 1).append(". ").append(s.state());
                 if (s.weight() != null) {
-                    sb.append("（倾向 ").append(Math.round(s.weight() * 100)).append("%）");
+                    sb.append(" (leaning ").append(Math.round(s.weight() * 100)).append("%)");
                 }
                 if (s.precondition() != null && !s.precondition().isBlank()) {
-                    sb.append("【若 ").append(s.precondition()).append("】");
+                    sb.append("【if ").append(s.precondition()).append("】");
                 }
             }
         }
         if (doc.possibleActions() != null && !doc.possibleActions().isEmpty()) {
-            sb.append("\n此刻可发生的行动：");
+            sb.append("\nWhat you could do right now:");
             for (int i = 0; i < doc.possibleActions().size(); i++) {
                 GrowthSpaceParse.ActionItem a = doc.possibleActions().get(i);
                 sb.append("\n").append(i + 1).append(". ").append(a.action());
                 if (a.target() != null && !a.target().isBlank()) {
-                    sb.append("（目标：").append(a.target()).append("）");
+                    sb.append(" (aimed at ").append(a.target()).append(")");
                 }
                 if (a.precondition() != null && !a.precondition().isBlank()) {
-                    sb.append("【若 ").append(a.precondition()).append("】");
+                    sb.append("【if ").append(a.precondition()).append("】");
                 }
             }
-            sb.append("\n说明：优先从上述可发生行动中选择，但允许反常（真实的人会做意外之事），"
-                    + "唯独「不可发生」与【发育阶段约束】绝不可违逆。");
+            sb.append("\nNote: prefer one of the actions above, but odd turns are allowed (real people do"
+                    + " unexpected things); only the impossible actions and the growth stage may never be"
+                    + " violated.");
         }
         if (doc.forbidden() != null && !doc.forbidden().isEmpty()) {
-            sb.append("\n此刻不可发生：");
+            sb.append("\nWhat cannot happen right now:");
             for (int i = 0; i < doc.forbidden().size(); i++) {
                 GrowthSpaceParse.ForbiddenItem f = doc.forbidden().get(i);
                 sb.append("\n").append(i + 1).append(". ").append(f.what());
                 if (f.reason() != null && !f.reason().isBlank()) {
-                    sb.append("（").append(f.reason()).append("）");
+                    sb.append(" (").append(f.reason()).append(")");
                 }
             }
         }

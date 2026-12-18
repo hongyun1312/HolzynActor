@@ -3,10 +3,10 @@ package com.holzyn.actor.domain.agent.learning;
 import com.holzyn.actor.shared.port.IdentityPort;
 import com.holzyn.actor.domain.agent.event.EventSpec;
 import com.holzyn.actor.domain.agent.event.WorldEventBus;
-import com.holzyn.actor.shared.dto.CharacterEdgeDraft;
-import com.holzyn.actor.shared.dto.CharacterRefView;
-import com.holzyn.actor.shared.dto.CharacterRelationView;
-import com.holzyn.actor.shared.port.CharacterEdgePort;
+import com.holzyn.actor.shared.dto.character.CharacterEdgeDraft;
+import com.holzyn.actor.shared.dto.character.CharacterRefView;
+import com.holzyn.actor.shared.dto.character.CharacterRelationView;
+import com.holzyn.actor.shared.port.character.CharacterEdgePort;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -31,16 +31,19 @@ import static org.mockito.Mockito.when;
 import com.holzyn.actor.domain.agent.learning.service.RelationDynamicsService;
 
 /**
- * 动态关系/好感服务（D1 F6，domain/agent/learning）单元测试。
- * <p>验证：互动增减好感（创建行/双向/钳制边界/中性 0 仅刷新）、信任随动、
- * 状态机（affinity+trust 双维度）、relation 事件发布（kind=relation/source=learning）、
- * 行动目标名称解析、普通型（common）端点支持（Q6 完全覆盖）、开关关闭跳过。</p>
+ * Unit tests for the dynamic relationship and affinity service (D1 F6, domain/agent/learning).
  *
- * <p><b> 改造</b>：本服务已不再持有关系/角色仓储，改为消费
- * {@link CharacterQueryPort}（读角色与关系行）与 {@link CharacterEdgePort}（写关系数值）。
- * 测试因此用「内存关系表 + 两个端口桩」替代原先的「内存实体表 + 仓储 mock」：
- * 断言的仍是同一批数字（好感/信任/状态/双向/钳制），只是落点从实体 getter 换成视图分量。
- * {@code writes} 保留每次写入的草稿，用来断言「只刷新互动时间」这类实体上才看得见的细节。</p>
+ * It verifies affinity changes from interactions (row creation, both directions, clamping at the boundaries, and a
+ * neutral delta of 0 that only refreshes the timestamp), trust following along, the state machine over the affinity and
+ * trust dimensions, relation event publication with kind=relation and source=learning, the resolution of action target
+ * names, support for ordinary endpoints (full Q6 coverage), and skipping when the switch is off.
+ *
+ * changed the design: this service no longer holds relationship or character repositories and consumes
+ * CharacterQueryPort to read characters and relationship rows and CharacterEdgePort to write relationship values. The
+ * tests therefore replace the in-memory entity table and repository mock with an in-memory relationship table and two
+ * port stubs. The same numbers are asserted, affinity, trust, state, both directions and clamping, but they now come
+ * from view components instead of entity getters. The writes list keeps the draft of every write, which makes details
+ * such as "only the interaction time was refreshed" visible.
  */
 class RelationDynamicsServiceTest {
 
@@ -52,11 +55,12 @@ class RelationDynamicsServiceTest {
     private CharacterEdgePort characterEdgePort;
     private WorldEventBus worldEventBus;
     private IdentityPort currentUserProvider;
+    private com.holzyn.actor.shared.port.world.WorldSettingPort languagePort;
     private RelationDynamicsService service;
 
-    /** 关系行内存存储（模拟 find-or-create 语义：写入后 relationBetween 可再命中） */
+    /** In-memory storage for relationship rows, simulating find-or-create so that relationBetween hits again after a write. */
     private final List<CharacterRelationView> store = new ArrayList<>();
-    /** 每次写入的草稿（中性互动只刷新时间，这种差别只能从草稿上看出来） */
+    /** The draft of every write; a neutral interaction only refreshes the timestamp, and that difference is visible only in the draft. */
     private final List<CharacterEdgeDraft> writes = new ArrayList<>();
     private final AtomicLong seq = new AtomicLong(1);
 
@@ -66,11 +70,17 @@ class RelationDynamicsServiceTest {
         characterEdgePort = Mockito.mock(CharacterEdgePort.class);
         worldEventBus = Mockito.mock(WorldEventBus.class);
         currentUserProvider = Mockito.mock(IdentityPort.class);
+        // Language stub: a null language renders the Chinese default, which is what these rows pin.
+        languagePort = Mockito.mock(com.holzyn.actor.shared.port.world.WorldSettingPort.class);
         service = new RelationDynamicsService(characterQueryPort, characterEdgePort,
-                worldEventBus, currentUserProvider);
+                worldEventBus, currentUserProvider, languagePort);
         ReflectionTestUtils.setField(service, "relationsEnabled", true);
+        // The merge tests below describe the mechanics of the window at a fixed width, so the width stays pinned here
+        // instead of following the production default; defaultCoalescingThresholdIsTen guards that default.
+        ReflectionTestUtils.setField(service, "eventMinDelta", 8);
         when(currentUserProvider.currentUserId()).thenReturn(1L);
-        // 角色档案：特殊角色 3/4 + 普通 NPC 7（单表后端点 id 恒为 actor_profile.id）
+        // Character profiles: special characters 3 and 4 plus ordinary NPC 7; after the single-table change the endpoint
+        // id is always actor_profile.id.
         for (Long id : NAMES.keySet()) {
             when(characterQueryPort.profileOf(id))
                     .thenReturn(profile().id(id).name(NAMES.get(id)).projectId(PROJECT).build());
@@ -107,7 +117,7 @@ class RelationDynamicsServiceTest {
         });
     }
 
-    /** 内存关系表按「角色对」查一行（与服务端口的定位键一致：有向、不看类型）。 */
+    /** Looks up one row of the in-memory relationship table by character pair, using the same key as the service port: directed, and independent of the type. */
     private CharacterRelationView findByPair(long fromId, long toId) {
         for (CharacterRelationView r : store) {
             if (r.fromCharacterId() != null && r.toCharacterId() != null
@@ -118,7 +128,7 @@ class RelationDynamicsServiceTest {
         return null;
     }
 
-    /** 首次互动：自动创建关系行（formal ref 落库）+ 好感增量 + 状态机 + 发布 relation 事件 */
+    /** A first interaction creates the relationship row automatically, storing the formal ref, applies the affinity delta, advances the state machine and publishes the relation event. */
     @Test
     void updateRelationCreatesRowAndAppliesDelta() {
         service.updateRelation(PROJECT, "npc:3", "npc:4", 20, "共同行动");
@@ -134,7 +144,7 @@ class RelationDynamicsServiceTest {
         assertEquals("acquaintance", saved.relationState(), "好感 20 → 相识");
         assertNotNull(writes.get(0).lastInteractionAt());
 
-        // 发布 kind=relation 事件（拓扑实时反映）
+        // A kind=relation event is published, so the topology reflects the change immediately.
         ArgumentCaptor<EventSpec> eventCaptor = ArgumentCaptor.forClass(EventSpec.class);
         verify(worldEventBus).publish(anyLong(), anyLong(), eventCaptor.capture());
         EventSpec spec = eventCaptor.getValue();
@@ -145,7 +155,7 @@ class RelationDynamicsServiceTest {
         assertEquals("global", spec.getVisibility());
     }
 
-    /** 好感/信任越界钳制（同一行连续互动）：不超 ±100 / 0~100；状态机联动 */
+    /** Affinity and trust are clamped for repeated interactions on one row: affinity stays within plus or minus 100 and trust within 0 to 100, with the state machine following. */
     @Test
     void updateRelationClampsAffinityAndTrust() {
         service.updateRelation(PROJECT, "npc:3", "npc:4", 100, "极限互动");
@@ -161,11 +171,13 @@ class RelationDynamicsServiceTest {
     }
 
     /**
-     * D11：数值贴顶（好感/信任已满、状态未变）时，即使调用方给了正 delta，也不得发布关系事件。
+     * D11: when the values are already at the ceiling, with affinity and trust full and the state unchanged, no
+     * relationship event may be published even if the caller passed a positive delta.
      *
-     * <p><b>复验缺陷</b>：动态流里刷满「好感 100→100（Δ0）」——用户读到的是一次没有任何变化的
-     * 变化。判据只看「最终结果是否与原来完全一致」，不看入参 delta：钳制、整形、双向基线都可能
-     * 把 delta 吃掉，只看入参就会漏判。</p>
+     * The defect found on re-verification was a dynamic feed full of "affinity 100 to 100, delta 0", which reads to the
+     * user as a change that changes nothing. The criterion therefore only looks at whether the final result is exactly
+     * what it was before, never at the incoming delta: clamping, shaping and the two-way baseline can all swallow the
+     * delta, so looking only at the argument would let such cases slip through.
      */
     @Test
     void saturatedRelationDoesNotPublishRelationEvent() {
@@ -185,7 +197,8 @@ class RelationDynamicsServiceTest {
     }
 
     /**
-     * D11 反向守卫：真的变了就必须发事件（防止把「无变化」判定写成「永远不发」）。
+     * The D11 counterpart guard: a real change must publish an event, which prevents the no-change check from turning
+     * into never publishing at all.
      */
     @Test
     void realChangeStillPublishesRelationEvent() {
@@ -198,16 +211,17 @@ class RelationDynamicsServiceTest {
         verify(worldEventBus).publish(anyLong(), anyLong(), any());
     }
 
-    /** 中性互动（delta=0）：不新建行不发布事件；已有行仅刷新互动时间 */
+    /** A neutral interaction with delta=0 creates no row and publishes no event, and an existing row only has its interaction time refreshed. */
     @Test
     void zeroDeltaOnlyTouchesExistingRelation() {
         service.updateRelation(PROJECT, "npc:3", "npc:4", 0, "中性行动");
-        // 不新建（无落库）
+        // Nothing is created, so nothing is persisted.
         assertEquals(0, store.size());
         assertEquals(0, writes.size(), "中性互动且无既有行时不写表");
         verify(worldEventBus, never()).publish(anyLong(), anyLong(), any());
 
-        // 已有行：中性互动刷新 lastInteractionAt（无好感变化、无事件）
+        // An existing row has lastInteractionAt refreshed by the neutral interaction, with no affinity change and no
+        // event.
         service.updateRelation(PROJECT, "npc:3", "npc:4", 5, "先互动");
         assertEquals(1, store.size());
         int writesBefore = writes.size();
@@ -216,13 +230,15 @@ class RelationDynamicsServiceTest {
         assertNotNull(writes.get(writes.size() - 1).lastInteractionAt());
         assertEquals(null, writes.get(writes.size() - 1).affinity(), "中性互动不得改好感");
         assertEquals(Integer.valueOf(5), store.get(0).affinity(), "中性互动不改好感");
-        // 建行那一次是「结识」，之后的中性互动不再上报（一笔小幅往来并入合并窗口）
+        // The row creation counts as befriending, and later neutral interactions are not reported again, since the
+        // small exchange joins the merge window.
         verify(worldEventBus, Mockito.times(1)).publish(anyLong(), anyLong(), any());
     }
 
-    /** 对话双向：applyDialogPairDelta 对 A→B 与 B→A 各应用一次（各自落一行）。
-     * <p>镜像基线 + 本次修复：先按基线把两方向行都建好，再统一叠加 delta，
-     *  同一次互动不会被反向行重复计入（两边都是 1，而不是 1/2）。</p> */
+    /** Dialogue both ways: applyDialogPairDelta applies once from A to B and once from B to A, each on its own row.
+     *  The mirrored baseline plus this fix create both directional rows from the baseline first and then add the delta
+     *  on top, so a single interaction is not counted twice through the reverse row; both sides read 1 instead of 1 and
+     *  2. */
     @Test
     void dialogPairAppliesBothDirections() {
         service.applyDialogPairDelta(PROJECT, "npc:3", "npc:4", 1, "群聊互动");
@@ -238,7 +254,20 @@ class RelationDynamicsServiceTest {
         assertEquals("相识", store.get(1).relationType(), "反向行继承同一类型");
     }
 
-    /** 行动挂钩：target 命中项目内角色（名称解析）→ 单向好感（行动方→目标方） */
+    /** An English world stores the English starting type: the column is display text, so the Chinese
+     *  default would surface in the relation panel and in every prompt quoting the tie. */
+    @Test
+    void defaultTypeFollowsTheWorldLanguage() {
+        when(languagePort.contentLanguage(PROJECT))
+                .thenReturn(com.holzyn.actor.shared.view.ContentLanguage.EN_US);
+
+        service.applyDialogPairDelta(PROJECT, "npc:3", "npc:4", 1, "群聊互动");
+
+        assertEquals("acquaintance", store.get(0).relationType());
+        assertEquals("acquaintance", store.get(1).relationType(), "反向行继承同一类型");
+    }
+
+    /** Action hook: when the target resolves to a character inside the project by name, a one-way affinity applies from the actor to the target. */
     @Test
     void actionDeltaResolvesTargetByName() {
         service.applyActionDelta(PROJECT, "npc:3", "沈夜", 3, "行动：帮助沈夜");
@@ -248,14 +277,14 @@ class RelationDynamicsServiceTest {
         assertEquals(Integer.valueOf(3), store.get(0).affinity());
     }
 
-    /** 行动挂钩：target 为地点/未知名称 → 不建模（不新建行） */
+    /** Action hook: a target that is a location or an unknown name is not modelled, so no row is created. */
     @Test
     void actionDeltaSkipsUnknownTarget() {
         service.applyActionDelta(PROJECT, "npc:3", "城东市场", 3, "行动：前往市场");
         assertEquals(0, store.size());
     }
 
-    /** 自环/同端点 → 跳过 */
+    /** A self-loop or identical endpoints is skipped. */
     @Test
     void updateRelationSkipsSelfLoop() {
         service.updateRelation(PROJECT, "npc:3", "npc:3", 10, "自环");
@@ -263,7 +292,7 @@ class RelationDynamicsServiceTest {
         assertEquals(0, store.size());
     }
 
-    /** 开关关闭：互动不增减好感（不创建行不发布事件） */
+    /** With the switch off an interaction changes no affinity, creates no row and publishes no event. */
     @Test
     void disabledSwitchIsNoOp() {
         ReflectionTestUtils.setField(service, "relationsEnabled", false);
@@ -272,7 +301,7 @@ class RelationDynamicsServiceTest {
         verify(worldEventBus, never()).publish(anyLong(), anyLong(), any());
     }
 
-    /** 状态机：affinity+trust 双维度阈值映射（纯逻辑） */
+    /** State machine: the threshold mapping over the affinity and trust dimensions as pure logic. */
     @Test
     void stateMachineThresholds() {
         assertEquals("hostile", RelationDynamicsService.stateOf(-80, 0));
@@ -283,34 +312,35 @@ class RelationDynamicsServiceTest {
         assertEquals("acquaintance", RelationDynamicsService.stateOf(50, 10), "高好感低信任 → 相识");
         assertEquals("friend", RelationDynamicsService.stateOf(60, 40));
         assertEquals("intimate", RelationDynamicsService.stateOf(80, 60));
-        // 中文标签
+        // Chinese labels.
         assertEquals("敌对", RelationDynamicsService.stateLabel("hostile"));
         assertEquals("亲密", RelationDynamicsService.stateLabel("intimate"));
     }
 
-    /** 普通型（common）端点互动：普通 NPC 参与（Q6 完全覆盖） */
+    /** An ordinary endpoint interaction: an ordinary NPC takes part, which is the full Q6 coverage. */
     @Test
     void updateRelationSupportsCrowdRef() {
         service.updateRelation(PROJECT, "npc:3", "npc:7", 5, "与居民互动");
         assertEquals(1, store.size());
         CharacterRelationView saved = store.get(0);
         assertEquals("npc:7", saved.toRef());
-        // G1a：单表后端点 id 恒为 actor_profile.id（原「crowd 端点不占角色表 id」的特例已消失）
+        // G1a: after the single-table change the endpoint id is always actor_profile.id, so the old special case where a
+        // crowd endpoint did not occupy a character table id is gone.
         assertEquals(Long.valueOf(7L), saved.toCharacterId(), "单表后端点 id 恒为 actor_profile.id");
         assertEquals("小二", saved.toName());
         assertEquals("npc:3", saved.fromRef());
     }
 
-    /** 幽灵端点（名称不命中）互动：不建模（无法关联真实角色） */
+    /** A ghost endpoint interaction, where the name does not match, is not modelled because no real character can be associated. */
     @Test
     void updateRelationSkipsGhostEndpoint() {
         service.updateRelation(PROJECT, "npc:3", "阿明", 5, "与幽灵互动");
         assertEquals(0, store.size(), "幽灵端点无正式角色，不建立关系行");
     }
 
-    // ==================== P0-2 关系显著性整形（shapeShift） ====================
+    // ==================== P0-2 relationship salience shaping through shapeShift ====================
 
-    /** 负向通道：冲突/失信类触发源 → +1 小增量强制取负，且重要度随之上调。 */
+    /** Negative channel: a small delta of +1 from a conflict or broken-trust trigger is forced negative, and the importance is raised accordingly. */
     @Test
     void shapeShift_conflictFlipsSmallPositiveToNegative() {
         var s = RelationDynamicsService.shapeShift(40, 1, 0, "共同经历事件：两人为水渠吵了一架，翻脸");
@@ -319,7 +349,7 @@ class RelationDynamicsServiceTest {
         assertEquals(4, s.importance(), "冲突事件重要度应高于日常: " + s);
     }
 
-    /** 重大冲击：一次性 -8（高于阈值允许的负向幅度）。 */
+    /** A major shock: a one-off -8, which exceeds the negative magnitude allowed by the threshold. */
     @Test
     void shapeShift_majorConflictReachesMinusEight() {
         var s = RelationDynamicsService.shapeShift(60, 1, 0, "共同经历事件：老吴与阿福当场绝交");
@@ -327,7 +357,7 @@ class RelationDynamicsServiceTest {
         assertEquals(5, s.importance(), "重大冲突重要度 5: " + s);
     }
 
-    /** 显著加权：互助/照拂的 +1 → +2（日常寒暄仍 +1，不被放大）。 */
+    /** Salience weighting: +1 for mutual help or care becomes +2, while everyday small talk stays at +1 and is not amplified. */
     @Test
     void shapeShift_careUpgradesUnitDeltaOnly() {
         assertEquals(2, RelationDynamicsService.shapeShift(40, 1, 0, "行动：帮助沈夜").affinity());
@@ -336,7 +366,7 @@ class RelationDynamicsServiceTest {
                 "±3 已有明确动作量级，不再放大");
     }
 
-    /** 饱和转维：好感 100 之后不再空转 +1，增量转成信任。 */
+    /** Saturation transfer: after affinity reaches 100 the +1 no longer spins idle and the delta becomes trust. */
     @Test
     void shapeShift_saturationRoutesToTrust() {
         var s = RelationDynamicsService.shapeShift(100, 1, 0, "群聊互动");
@@ -345,14 +375,14 @@ class RelationDynamicsServiceTest {
         assertEquals(2, s.importance(), "空转的小变化重要度下调: " + s);
     }
 
-    /** 显式量级放行：效果层/显式惩罚给的 |Δ|>3 原样透传（口径不被整形改写）。 */
+    /** Explicit magnitudes pass through: an absolute delta above 3 from the effect layer or an explicit penalty is passed on unchanged, so shaping does not rewrite it. */
     @Test
     void shapeShift_keepsExplicitMagnitude() {
         assertEquals(20, RelationDynamicsService.shapeShift(0, 20, 10, "共同行动").affinity());
         assertEquals(-200, RelationDynamicsService.shapeShift(100, -200, -100, "翻脸").affinity());
     }
 
-    /** 端到端：+1 冲突互动落库后好感真的下降，事件带非 3 的重要度。 */
+    /** End to end: after a conflict interaction with +1 is persisted, affinity really drops and the event carries an importance other than 3. */
     @Test
     void updateRelationConflictLowersAffinityAndTagsImportance() {
         service.updateRelation(PROJECT, "npc:3", "npc:4", 20, "共同行动");
@@ -365,11 +395,12 @@ class RelationDynamicsServiceTest {
                 "冲突型关系事件重要度应 ≥4: " + last.getImportance());
     }
 
-    // ==================== 关系事件合并（时间线不再被逐笔 Δ1 淹没） ====================
+    // ==================== Relationship event merging, so the timeline is no longer flooded by single deltas ====================
 
     /**
-     * 小幅往来先累计、攒够阈值才落一条：同一对 4 次互助（每次 +2）只产生 1 条事件，
-     * 且叙述是「从哪儿到哪儿 + 累计幅度 + 往来次数」，不是最后一次的 +2。
+     * Small exchanges accumulate and produce a single row only once the threshold is reached: four mutual helps of +2
+     * each between the same pair yield one event, whose narrative gives the starting and ending values, the accumulated
+     * magnitude and the number of exchanges rather than the +2 of the last one.
      */
     @Test
     void smallShiftsCoalesceIntoOneNarrativeEvent() {
@@ -392,18 +423,18 @@ class RelationDynamicsServiceTest {
         assertTrue(spec.getContent().contains("4 次往来"), "叙述带往来次数: " + spec.getContent());
     }
 
-    /** 跨档立即上报，且把窗口里挂着的零碎变化一并冲掉（不丢事件，也不碎成多条）。 */
+    /** Crossing a tier is reported immediately and flushes the pending fragments in the window, so no change is lost and the result does not fragment into several rows. */
     @Test
     void stateTransitionPublishesImmediatelyAndFlushesPending() {
         service.updateRelation(PROJECT, "npc:3", "npc:4", 20, "共同行动");
         service.updateRelation(PROJECT, "npc:3", "npc:4", 20, "共同行动");
         service.updateRelation(PROJECT, "npc:3", "npc:4", 20, "共同行动");
         Mockito.clearInvocations(worldEventBus);
-        // 挂一笔小往来（不足以单独上报）
+        // Pending one small exchange, which is not enough to be reported on its own.
         service.updateRelation(PROJECT, "npc:3", "npc:4", 1, "闲聊");
         verify(worldEventBus, never()).publish(anyLong(), anyLong(), any());
 
-        // 好感 61→81、信任 31→41 → 跨入「朋友」
+        // Affinity goes from 61 to 81 and trust from 31 to 41, which crosses into friend.
         service.updateRelation(PROJECT, "npc:3", "npc:4", 20, "共同行动");
 
         ArgumentCaptor<EventSpec> captor = ArgumentCaptor.forClass(EventSpec.class);
@@ -413,7 +444,7 @@ class RelationDynamicsServiceTest {
         assertTrue(spec.getContent().contains("累计 Δ21"), "挂起的小往来要并进这一条: " + spec.getContent());
     }
 
-    /** 冲突/失信（重要度 4）绕开合并窗口立即上报——翻脸不能被几条寒暄淹没。 */
+    /** A conflict or broken trust carries importance 4 and bypasses the merge window to report immediately, because a falling-out must not be drowned by a few pleasantries. */
     @Test
     void conflictBypassesCoalescing() {
         service.updateRelation(PROJECT, "npc:3", "npc:4", 20, "共同行动");
@@ -428,7 +459,7 @@ class RelationDynamicsServiceTest {
                 + captor.getValue().getTitle());
     }
 
-    /** 合并按「关系对」分账：两对各自累计，一对攒够只冲它自己那条，不串账也不互相触发。 */
+    /** Merging is accounted per relationship pair: the two pairs accumulate separately, and one pair reaching the threshold flushes only its own row, with no cross-accounting and no mutual triggering. */
     @Test
     void coalescingKeysArePerPair() {
         service.updateRelation(PROJECT, "npc:3", "npc:4", 1, "初次照面");
@@ -441,7 +472,7 @@ class RelationDynamicsServiceTest {
         }
         verify(worldEventBus, never()).publish(anyLong(), anyLong(), any());
 
-        // 只让 (林晚→沈夜) 再攒两点：只有这一对跨过阈值
+        // Only the pair from Lin Wan to Shen Ye accumulates two more points, so only that pair crosses the threshold.
         service.updateRelation(PROJECT, "npc:3", "npc:4", 1, "行动：帮助沈夜");
         ArgumentCaptor<EventSpec> captor = ArgumentCaptor.forClass(EventSpec.class);
         verify(worldEventBus, Mockito.times(1)).publish(anyLong(), anyLong(), captor.capture());
@@ -449,7 +480,84 @@ class RelationDynamicsServiceTest {
                 "上报的应是攒够的那一对: " + captor.getValue().getTitle());
     }
 
-    /** 好感软顶随信任抬升：信任 0 → 60，信任 50 → 80，信任 100 → 100；越界按边界算。 */
+    /**
+     * Ordinary creep is narrated once per pair per game day: the second window inside the same day is dropped, and the
+     * next day tells its own span. The cap is what keeps the timeline from turning back into a ledger.
+     */
+    @Test
+    void narrationIsCappedToOneLinePerPairPerGameDay() {
+        service.updateRelation(PROJECT, "npc:3", "npc:4", 20, 20, "共同行动");
+        Mockito.clearInvocations(worldEventBus);
+        com.holzyn.actor.shared.kernel.SimClock clock = Mockito.mock(com.holzyn.actor.shared.kernel.SimClock.class);
+        long dayOne = 100L * 86400L;
+        when(clock.gameSecond(PROJECT)).thenReturn(dayOne);
+        service.setSimClock(clock);
+
+        for (int i = 0; i < 8; i++) {
+            service.updateRelation(PROJECT, "npc:3", "npc:4", 1, "行动：帮助沈夜");
+        }
+        verify(worldEventBus, Mockito.times(1)).publish(anyLong(), anyLong(), any());
+
+        for (int i = 0; i < 8; i++) {
+            service.updateRelation(PROJECT, "npc:3", "npc:4", 1, "行动：帮助沈夜");
+        }
+        verify(worldEventBus, Mockito.times(1)).publish(anyLong(), anyLong(), any());
+
+        when(clock.gameSecond(PROJECT)).thenReturn(dayOne + 86400L);
+        for (int i = 0; i < 8; i++) {
+            service.updateRelation(PROJECT, "npc:3", "npc:4", 1, "行动：帮助沈夜");
+        }
+        verify(worldEventBus, Mockito.times(2)).publish(anyLong(), anyLong(), any());
+    }
+
+    /**
+     * Relations are stored per direction, so one dialog round moves two rows. The gate sits on the pair, otherwise every
+     * line would be told twice on the same day with the names swapped.
+     */
+    @Test
+    void bothDirectionsOfAPairShareOneLine() {
+        service.updateRelation(PROJECT, "npc:3", "npc:4", 20, 20, "共同行动");
+        Mockito.clearInvocations(worldEventBus);
+        com.holzyn.actor.shared.kernel.SimClock clock = Mockito.mock(com.holzyn.actor.shared.kernel.SimClock.class);
+        when(clock.gameSecond(PROJECT)).thenReturn(100L * 86400L);
+        service.setSimClock(clock);
+
+        for (int i = 0; i < 8; i++) {
+            service.applyDialogPairDelta(PROJECT, "npc:3", "npc:4", 1, "闲聊");
+        }
+
+        verify(worldEventBus, Mockito.times(1)).publish(anyLong(), anyLong(), any());
+    }
+
+    /** A turning point may speak outside the daily allowance, but two conflicts inside one game hour are one scene. */
+    @Test
+    void milestoneSpeakingIsCappedToOneLinePerPairPerGameHour() {
+        service.updateRelation(PROJECT, "npc:3", "npc:4", 20, 20, "共同行动");
+        Mockito.clearInvocations(worldEventBus);
+        com.holzyn.actor.shared.kernel.SimClock clock = Mockito.mock(com.holzyn.actor.shared.kernel.SimClock.class);
+        long hourTen = 100L * 86400L + 10L * 3600L;
+        when(clock.gameSecond(PROJECT)).thenReturn(hourTen);
+        service.setSimClock(clock);
+
+        service.updateRelation(PROJECT, "npc:3", "npc:4", 1, "为水渠的事争执不下");
+        service.updateRelation(PROJECT, "npc:3", "npc:4", 1, "又吵了一架");
+        verify(worldEventBus, Mockito.times(1)).publish(anyLong(), anyLong(), any());
+
+        when(clock.gameSecond(PROJECT)).thenReturn(hourTen + 3600L);
+        service.updateRelation(PROJECT, "npc:3", "npc:4", 1, "再次争执");
+        verify(worldEventBus, Mockito.times(2)).publish(anyLong(), anyLong(), any());
+    }
+
+    /** The production default is 10 points of accumulated change: an 8-point window still let a day of a small world emit about a hundred "往来渐密" rows. */
+    @Test
+    void defaultCoalescingThresholdIsTen() {
+        RelationDynamicsService fresh = new RelationDynamicsService(characterQueryPort, characterEdgePort,
+                worldEventBus, currentUserProvider, languagePort);
+        assertEquals(10, ReflectionTestUtils.getField(fresh, "eventMinDelta"),
+                "合并阈值默认值应保持 10（D3 实跑 8 点时占到当日事件 44%）");
+    }
+
+    /** The model-free ceiling of affinity rises with trust: trust 0 gives 60, trust 50 gives 80 and trust 100 gives 100, with out-of-range values clamped to the boundary. */
     @Test
     void affinityCeilingGrowsWithTrust() {
         assertEquals(60, RelationDynamicsService.affinityCeiling(0));
@@ -459,7 +567,7 @@ class RelationDynamicsServiceTest {
         assertEquals(100, RelationDynamicsService.affinityCeiling(180), "信任上限钳制");
     }
 
-    /** 好感到了「信任撑得起的高度」：小增量不再堆好感，转成信任。 */
+    /** Once affinity reaches the height that trust can support, a small delta no longer stacks affinity and becomes trust instead. */
     @Test
     void smallDeltaAtCeilingSpillsIntoTrust() {
         service.updateRelation(PROJECT, "npc:3", "npc:4", 74, 35, "多年的往来");
@@ -471,7 +579,7 @@ class RelationDynamicsServiceTest {
         assertEquals(Integer.valueOf(36), store.get(0).trust(), "多出来的喜欢转成信任");
     }
 
-    /** 软顶之下不受影响：好感照常上涨。 */
+    /** Below the soft ceiling nothing changes and affinity rises as usual. */
     @Test
     void smallDeltaBelowCeilingStillRaisesAffinity() {
         service.updateRelation(PROJECT, "npc:3", "npc:4", 70, 35, "多年的往来");
@@ -482,7 +590,7 @@ class RelationDynamicsServiceTest {
         assertEquals(Integer.valueOf(35), store.get(0).trust());
     }
 
-    /** 增量不越过软顶：只补到上限为止，不多涨。 */
+    /** A delta that does not cross the soft ceiling fills up to the cap and no further. */
     @Test
     void deltaIsTrimmedToRemainingHeadroom() {
         service.updateRelation(PROJECT, "npc:3", "npc:4", 73, 35, "多年的往来");
@@ -492,7 +600,7 @@ class RelationDynamicsServiceTest {
         assertEquals(Integer.valueOf(74), store.get(0).affinity(), "只剩 1 点空间就只涨 1 点");
     }
 
-    /** 显式大增量是真事件（救人/翻脸/效果层），不被软顶吸收。 */
+    /** An explicit large delta is a real event, such as saving a life, a falling-out or the effect layer, so the soft ceiling does not absorb it. */
     @Test
     void explicitLargeDeltaIgnoresCeiling() {
         service.updateRelation(PROJECT, "npc:3", "npc:4", 74, 35, "多年的往来");
@@ -502,7 +610,7 @@ class RelationDynamicsServiceTest {
         assertEquals(Integer.valueOf(82), store.get(0).affinity(), "救命之恩不受日常天花板约束");
     }
 
-    /** 到顶之后的往来仍算数，但慢得多：10 次往来只让好感涨 2（此前会涨 10），其余转成信任。 */
+    /** Exchanges after reaching the top still count, but far slower: ten exchanges raise affinity by only 2, where they used to raise it by 10, and the rest becomes trust. */
     @Test
     void trustSpillSlowsAffinityGrowth() {
         service.updateRelation(PROJECT, "npc:3", "npc:4", 60, 0, "初次照面");
@@ -521,7 +629,7 @@ class RelationDynamicsServiceTest {
                 "叙述给的是真实累计，不是 8 次往来: " + captor.getValue().getContent());
     }
 
-    /** 好感打满之后只剩信任可涨：这时候不能读成「什么都没变」。 */
+    /** Once affinity is full only trust can still rise, and that must not be read as nothing having changed. */
     @Test
     void saturatedAffinityOnlyGrowsTrust() {
         service.updateRelation(PROJECT, "npc:3", "npc:4", 100, 0, "多年相伴");

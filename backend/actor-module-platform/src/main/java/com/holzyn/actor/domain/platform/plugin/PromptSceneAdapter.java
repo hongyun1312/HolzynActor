@@ -19,13 +19,13 @@
 package com.holzyn.actor.domain.platform.plugin;
 
 import com.holzyn.actor.domain.settings.service.PromptService;
-import com.holzyn.actor.shared.port.PromptScenePort;
+import com.holzyn.actor.shared.port.platform.PromptScenePort;
 
 /**
  * {@link PromptScenePort} 的过渡实现：六个场景的组装 1:1 转发到 legacy 的 {@code PromptService}。
  *
  * <p><b>为什么只是转发</b>：段落顺序、占位符名、兜底文案都在 {@code PromptService} 里，迁出一个方法就抄一遍
- * 正文等于造第二份提示词工程。R7 把 {@code PromptService} 搬进 platform 构件后，本类由该服务直接实现。</p>
+ * 正文等于造第二份提示词工程。 把 {@code PromptService} 搬进 platform 构件后，本类由该服务直接实现。</p>
  */
 public class PromptSceneAdapter implements PromptScenePort {
 

@@ -18,16 +18,16 @@
 
 package com.holzyn.actor.domain.growth.infant;
 
-import com.holzyn.actor.shared.dto.NpcDiagnosticView;
-import com.holzyn.actor.shared.dto.NpcNeedDraft;
-import com.holzyn.actor.shared.dto.NpcStateDiagnosticView;
-import com.holzyn.actor.shared.port.CharacterCommandPort;
-import com.holzyn.actor.shared.port.NpcDiagnosticsPort;
-import com.holzyn.actor.shared.port.NpcStatePort;
+import com.holzyn.actor.shared.dto.character.NpcDiagnosticView;
+import com.holzyn.actor.shared.dto.character.NpcNeedDraft;
+import com.holzyn.actor.shared.dto.character.NpcStateDiagnosticView;
+import com.holzyn.actor.shared.port.character.CharacterCommandPort;
+import com.holzyn.actor.shared.port.character.NpcDiagnosticsPort;
+import com.holzyn.actor.shared.port.character.NpcStatePort;
 import com.holzyn.actor.shared.util.NpcRefs;
 import com.holzyn.actor.shared.port.IdentityPort;
-import com.holzyn.actor.shared.dto.WorldEventCommand;
-import com.holzyn.actor.shared.port.WorldEventPublishPort;
+import com.holzyn.actor.shared.dto.world.WorldEventCommand;
+import com.holzyn.actor.shared.port.world.WorldEventPublishPort;
 import com.holzyn.actor.domain.growth.config.GrowthProperties;
 import com.holzyn.actor.domain.growth.lineage.LineageService;
 import com.holzyn.actor.domain.growth.stage.GrowthStage;
@@ -141,7 +141,7 @@ public class InfantBehaviorService {
             int energy = state.energy() == null ? 80 : state.energy();
             activity = energy < 40 ? "襁褓中安睡" : "醒来咿呀学语，手脚乱蹬";
         }
-        npcStatePort.applyNeeds(projectId, childRef, new NpcNeedDraft(hunger, null, null, bladder, null, null));
+        npcStatePort.applyNeeds(projectId, childRef, new NpcNeedDraft(hunger, null, null, bladder, null));
         // ⑤ 位置跟随母亲（母亲 = 谱系母亲；无母亲行则不动）
         String location = child.location();
         Long locationId = child.locationId();

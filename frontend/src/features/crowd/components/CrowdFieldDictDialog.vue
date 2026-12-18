@@ -11,53 +11,50 @@
   limitations under the License.
   SPDX-License-Identifier: Apache-2.0
 
-  CrowdFieldDictDialog：标准字段数据（字段字典）管理弹窗（features/crowd/components）。
-  纯提取自 CrowdView.vue 的「字段字典管理对话框（AI 一次性拟定 → 预览确认 → 整体保存；手动增删）」：
-  提示文案、字段树分组、placeholder、空态与按钮文案逐字保留。
-  行/主次字段是本组件的编辑态；AI 拟定与保存由父级请求，父级通过 seed（每次新对象）灌初始快照，
-  「AI 生成」「保存」只发事件，因此弹窗内零请求。
+  Field dictionary dialog. Rows and classification fields are local edit state;
+  the parent supplies an initial snapshot and handles generation and saving.
 -->
 <template>
   <el-dialog
     :model-value="modelValue"
-    :title="mode === 'preview' ? 'AI 拟定字段字典 · 预览确认' : '标准字段数据（字段字典）管理'"
+    :title="mode === 'preview' ? t('crowd.dict.previewTitle') : t('crowd.dict.manageTitle')"
     width="820px"
     :close-on-click-modal="false"
     @update:model-value="(v) => emit('update:modelValue', v)"
   >
     <el-alert type="info" :closable="false" show-icon class="cat-tip">
-      标准字段数据由 AI 依据世界观一次性拟定（种族含次级种族 / 归属 / 职业，每条含出处、禁止编造），
-      供居民生成时选取；同时选出主/次分类字段（一主一次，供人群分组与调度）。
+      {{ t('crowd.dict.desc1') }}
+      {{ t('crowd.dict.desc2') }}
     </el-alert>
     <el-alert v-if="mode === 'preview'" type="warning" :closable="false" show-icon class="cat-tip">
-      以下为 AI 拟定预览，请核对出处与主/次分类字段；「确认并保存」将<strong>整体替换</strong>当前字段字典。
+      {{ t('crowd.dict.previewHintBefore') }}<strong>{{ t('crowd.dict.replaceWord') }}</strong>{{ t('crowd.dict.previewHintAfter') }}
     </el-alert>
     <div class="cat-ops">
       <el-button type="primary" :loading="generating" @click="emit('generate')">
-        <el-icon><HIcon name="Highlight" /></el-icon>&nbsp;{{ mode === 'preview' ? '重新生成' : 'AI 拟定 / 重新生成' }}
+        <el-icon><HIcon name="Highlight" /></el-icon>&nbsp;{{ mode === 'preview' ? t('crowd.dict.reGenerate') : t('crowd.dict.aiDraft') }}
       </el-button>
       <el-button :loading="saving" @click="submitSave">
-        <el-icon><HIcon name="FolderOpened" /></el-icon>&nbsp;{{ mode === 'preview' ? '确认并保存' : '保存当前' }}
+        <el-icon><HIcon name="FolderOpened" /></el-icon>&nbsp;{{ mode === 'preview' ? t('crowd.dict.confirmSave') : t('crowd.dict.saveCurrent') }}
       </el-button>
-      <span class="muted">当前 {{ fieldDictTotal }} 条</span>
+      <span class="muted">{{ t('crowd.dict.total', { count: fieldDictTotal }) }}</span>
     </div>
     <div class="classify-row">
-      <span class="classify-label">主分类字段</span>
+      <span class="classify-label">{{ t('crowd.dict.primaryField') }}</span>
       <el-select v-model="primaryField" style="width: 150px">
-        <el-option v-for="o in CLASSIFY_FIELD_OPTIONS" :key="o.value" :label="o.label" :value="o.value" />
+        <el-option v-for="o in CLASSIFY_FIELD_OPTIONS" :key="o.value" :label="fieldLabel(o.value)" :value="o.value" />
       </el-select>
-      <span class="classify-label">次分类字段</span>
+      <span class="classify-label">{{ t('crowd.dict.secondaryField') }}</span>
       <el-select v-model="secondaryField" style="width: 150px">
-        <el-option v-for="o in CLASSIFY_FIELD_OPTIONS" :key="o.value" :label="o.label" :value="o.value" />
+        <el-option v-for="o in CLASSIFY_FIELD_OPTIONS" :key="o.value" :label="fieldLabel(o.value)" :value="o.value" />
       </el-select>
     </div>
-    <!-- 字段树：种族（含次级种族）/ 归属 / 职业 -->
+    <!-- Field tree: races (with subraces), affiliations, occupations -->
     <div class="dict-group" v-for="grp in DICT_GROUPS" :key="grp.field">
       <div class="dict-group-title">
-        {{ grp.title }}
-        <span class="muted dict-count">{{ rows[grp.field].length }} 条</span>
+        {{ fieldGroupTitle(grp.field) }}
+        <span class="muted dict-count">{{ t('crowd.dict.groupCount', { count: rows[grp.field].length }) }}</span>
         <el-button size="small" text type="primary" @click="addDictRow(grp.field)">
-          <el-icon><HIcon name="Plus" /></el-icon>&nbsp;新增
+          <el-icon><HIcon name="Plus" /></el-icon>&nbsp;{{ t('common.action.add') }}
         </el-button>
       </div>
       <div class="dict-table">
@@ -68,10 +65,10 @@
             maxlength="50"
             :placeholder="
               grp.field === 'race'
-                ? '种族大类（如 人族）'
+                ? t('crowd.dict.placeholderRace')
                 : grp.field === 'affiliation'
-                  ? '归属名（如 会馆）'
-                  : '职业名（如 渔夫）'
+                  ? t('crowd.dict.placeholderAffiliation')
+                  : t('crowd.dict.placeholderOccupation')
             "
             style="width: 180px"
           />
@@ -80,64 +77,67 @@
             v-model="row.level2"
             size="small"
             maxlength="50"
-            placeholder="次级种族（如 汉族/猫妖）"
+            :placeholder="t('crowd.dict.placeholderSubRace')"
             style="width: 170px"
           />
           <el-input
             v-model="row.source"
             size="small"
             maxlength="1000"
-            placeholder="出处（引用世界观具体字段/段落）"
+            :placeholder="t('crowd.dict.placeholderSource')"
             style="flex: 1"
           />
           <el-button size="small" text type="danger" @click="removeDictRow(grp.field, row)">
             <el-icon><HIcon name="Delete" /></el-icon>
           </el-button>
         </div>
-        <EmptyState v-if="!rows[grp.field].length" size="inline" title="这一组还没有词条——可「新增」或让 AI 拟定" />
+        <EmptyState v-if="!rows[grp.field].length" size="inline" :title="t('crowd.dict.empty')" />
       </div>
     </div>
     <template #footer>
-      <el-button @click="emit('update:modelValue', false)">关闭</el-button>
+      <el-button @click="emit('update:modelValue', false)">{{ t('common.action.close') }}</el-button>
     </template>
   </el-dialog>
 </template>
 
 <script setup>
 /**
- * 字段字典管理弹窗。
- * <p>props：modelValue（可见性）、seed（父级给的初始快照 { mode, rows, primaryField, secondaryField }，每次新对象）、
- * generating/saving（父级请求态）；emits：update:modelValue（关闭）、generate（AI 拟定）、save（校验后的整体保存 payload）。</p>
- * <p>主/次分类字段的缺省与去重口径跟着「当前选择」走，所以放在本组件 applySeed；管理态快照已由父级补齐，原样采用。</p>
+ * Field dictionary dialog.
+ *
+ * The defaulted primary and secondary fields follow the current selection, so they
+ * are resolved in applySeed; managed snapshots already contain defaults from the parent.
  */
 import { computed, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import EmptyState from '@/shared/components/EmptyState.vue'
-import { CLASSIFY_FIELD_OPTIONS, DICT_GROUPS } from '../crowdMeta'
+import { CLASSIFY_FIELD_OPTIONS, DICT_GROUPS, fieldGroupTitle, fieldLabel } from '../crowdMeta'
+
+const { t } = useI18n()
 
 const props = defineProps({
-  /** 弹窗可见性（v-model） */
+  /** Dialog visibility. */
   modelValue: { type: Boolean, default: false },
-  /** 初始快照：{ mode: 'manage'|'preview', rows, primaryField, secondaryField }；每次打开/AI 拟定都是新对象 */
+  /** Initial snapshot; a new object per open or AI draft. */
   seed: { type: Object, default: null },
-  /** AI 拟定中（父级请求态） */
+  /** AI draft in progress. */
   generating: { type: Boolean, default: false },
-  /** 保存中（父级请求态） */
+  /** Save in progress. */
   saving: { type: Boolean, default: false }
 })
 
 const emit = defineEmits(['update:modelValue', 'generate', 'save'])
 
-/** manage=当前已保存；preview=AI 拟定预览待确认 */
+/** manage shows saved data; preview shows an AI draft awaiting confirmation. */
 const mode = ref('manage')
 const primaryField = ref('')
 const secondaryField = ref('')
 const rows = ref({ race: [], affiliation: [], occupation: [] })
 
-/** 字段字典总条数。 */
+/** Total dictionary entries. */
 const fieldDictTotal = computed(() => DICT_GROUPS.reduce((n, g) => n + rows.value[g.field].length, 0))
 
-/** seed 变化（打开 / AI 拟定完成）时重置编辑态。 */
+/** Reset edit state when the dialog opens or a new draft arrives. */
 watch(
   () => [props.modelValue, props.seed],
   () => {
@@ -145,7 +145,7 @@ watch(
   }
 )
 
-/** 应用父级快照（行做浅拷贝，避免编辑动作改到父级对象）。 */
+/** Apply the parent snapshot using shallow row copies. */
 function applySeed(seed) {
   mode.value = seed.mode || 'manage'
   rows.value = {
@@ -154,25 +154,25 @@ function applySeed(seed) {
     occupation: cloneRows(seed.rows?.occupation)
   }
   if (mode.value === 'preview') {
-    // AI 预览：AI 未给出的字段回落到当前选择，再保证主/次分类字段不同（与拆分前逐字一致）
+    // Preview: fall back to the current selection and keep primary and secondary different.
     primaryField.value = seed.primaryField || primaryField.value || 'race'
     secondaryField.value = seed.secondaryField || secondaryField.value || 'affiliation'
     if (primaryField.value === secondaryField.value) {
       secondaryField.value = CLASSIFY_FIELD_OPTIONS.find((o) => o.value !== primaryField.value)?.value || 'affiliation'
     }
   } else {
-    // 管理态：父级已按 runtime 补齐默认值，原样采用（拆分前此处不做去重）
+    // Managed snapshot: take the parent defaults as-is.
     primaryField.value = seed.primaryField || 'race'
     secondaryField.value = seed.secondaryField || 'affiliation'
   }
 }
 
-/** 行列表浅拷贝。 */
+/** Shallow-copy a row list. */
 function cloneRows(list) {
   return (list || []).map((r) => ({ ...r }))
 }
 
-/** 新增一行（field 由分组决定）。 */
+/** Add a row in the given field group. */
 function addDictRow(field) {
   rows.value[field].push({
     _key: `new-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -183,21 +183,21 @@ function addDictRow(field) {
   })
 }
 
-/** 删除一行。 */
+/** Remove a row. */
 function removeDictRow(field, row) {
   rows.value[field] = rows.value[field].filter((r) => r._key !== row._key)
 }
 
-/** 校验并 emit 保存 payload（校验口径与提示文案与拆分前 saveFieldDictAll 一致）。 */
+/** Validate and emit the save payload. */
 function submitSave() {
   const primary = primaryField.value
   const secondary = secondaryField.value
   if (!primary || !secondary) {
-    ElMessage.warning('请选择主/次分类字段（从 种族/归属/职业 中各选一个）')
+    ElMessage.warning(t('crowd.dict.warnPrimary'))
     return
   }
   if (primary === secondary) {
-    ElMessage.warning('主分类字段与次分类字段不能相同')
+    ElMessage.warning(t('crowd.dict.warnSame'))
     return
   }
   const fields = { race: [], affiliation: [], occupation: [] }
@@ -214,7 +214,7 @@ function submitSave() {
     }
   }
   if (!fields.race.length || !fields.affiliation.length) {
-    ElMessage.warning('至少需要种族（含次级种族）与归属各一条标准值')
+    ElMessage.warning(t('crowd.dict.warnRequired'))
     return
   }
   emit('save', { primaryField: primary, secondaryField: secondary, fields })
@@ -233,7 +233,7 @@ function submitSave() {
 }
 .muted {
   color: var(--text-secondary);
-  font-size: 0.8rem;
+  font-size: var(--fs-body);
 }
 .classify-row {
   display: flex;
@@ -243,7 +243,7 @@ function submitSave() {
 }
 .classify-label {
   color: var(--text-secondary);
-  font-size: 0.82rem;
+  font-size: var(--fs-body);
 }
 .dict-group {
   margin-bottom: 14px;
@@ -260,7 +260,7 @@ function submitSave() {
 }
 .dict-table {
   border: 1px solid var(--border-l1);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   padding: 8px;
 }
 .dict-row {

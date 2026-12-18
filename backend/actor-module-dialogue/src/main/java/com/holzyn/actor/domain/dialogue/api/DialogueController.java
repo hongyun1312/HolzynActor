@@ -90,31 +90,31 @@ public class DialogueController {
     @Autowired(required = false)
     private DialogueChatService chatService;
 
-    /** 群聊成员服务（M5：场景化成员/换场/拉人） */
+    /** 群聊成员服务（场景化成员/换场/拉人） */
     @Lazy
     @Autowired(required = false)
     private DialogueGroupService groupService;
 
-    /** 群聊编排服务（M5：SSE 串行流式逐角色回应） */
+    /** 群聊编排服务（SSE 串行流式逐角色回应） */
     @Lazy
     @Autowired(required = false)
     private DialogueGroupChatService groupChatService;
 
-    /** 沉淀服务（M6：确认卡片 preview + 应用 apply） */
+    /** 沉淀服务（确认卡片 preview + 应用 apply） */
     @Lazy
     @Autowired(required = false)
     private DialogueConsolidationService consolidationService;
 
-    /** 世界书服务（M4：会话级关键词触发条目 CRUD） */
+    /** 世界书服务（会话级关键词触发条目 CRUD） */
     @Autowired(required = false)
     private DialogueWorldbookService worldbookService;
 
-    /** 上下文配置/用量服务（M4） */
+    /** 上下文配置/用量服务 */
     @Autowired(required = false)
     private DialogueUsageService usageService;
 
     /** 当前用户（P16 身份契约） */
-    @Autowired(required = false)
+    @Autowired
     private com.holzyn.actor.shared.port.IdentityPort currentUserProvider;
 
     /** SSE 生命周期 */
@@ -122,8 +122,8 @@ public class DialogueController {
     private SseLifecycle sseLifecycle;
 
     /** 项目契约（P17，项目校验不再直连仓储） */
-    @Autowired(required = false)
-    private com.holzyn.actor.shared.port.ProjectPort projectPort;
+    @Autowired
+    private com.holzyn.actor.shared.port.project.ProjectPort projectPort;
 
     // ==================== 会话 CRUD ====================
 
@@ -143,7 +143,7 @@ public class DialogueController {
         return R.ok(sessionService.create(projectId, currentUserProvider.currentUserId(), type, characterRef, title));
     }
 
-    /** 项目对谈会话列表（按更新时间倒序；keyword 可空=全量，M6 支持按标题/角色名/地点名搜索）。 */
+    /** 项目对谈会话列表（按更新时间倒序；keyword 可空=全量， 支持按标题/角色名/地点名搜索）。 */
     @GetMapping("/sessions")
     public R<List<DialogueSessionVO>> sessions(@PathVariable Long projectId,
                                                @RequestParam(required = false) String keyword) {
@@ -285,7 +285,7 @@ public class DialogueController {
         return emitter;
     }
 
-    // ==================== 群聊（M5：场景化成员 / 换场 / 拉人 / 群聊对话） ====================
+    // ==================== 群聊（场景化成员 / 换场 / 拉人 / 群聊对话） ====================
 
     /** 群聊成员列表（present 在场在前、manual 拉人在后）。 */
     @GetMapping("/sessions/{sessionId}/group/members")
@@ -346,7 +346,7 @@ public class DialogueController {
         return emitter;
     }
 
-    // ==================== 沉淀（M6：确认卡片 preview + 应用 apply） ====================
+    // ==================== 沉淀（确认卡片 preview + 应用 apply） ====================
 
     /** 沉淀确认卡片：AI 抽取每位对谈角色的关系 delta + NPC 记忆要点（只读不落库，供确认展示）。 */
     @PostMapping("/sessions/{sessionId}/consolidate/preview")
@@ -368,7 +368,7 @@ public class DialogueController {
                 sessionId, candidates));
     }
 
-    // ==================== 世界书（M4：会话级关键词触发条目） ====================
+    // ==================== 世界书（会话级关键词触发条目） ====================
 
     /** 会话世界书条目列表（含停用；按 priority 升序）。 */
     @GetMapping("/sessions/{sessionId}/worldbook")
@@ -407,7 +407,7 @@ public class DialogueController {
         return R.ok(Map.of("deleted", true));
     }
 
-    // ==================== 上下文配置 / 用量（M4） ====================
+    // ==================== 上下文配置 / 用量 ====================
 
     /** 上下文配置（作者注释 + 滚动窗口摘要水位 + 世界书条目数）。 */
     @GetMapping("/sessions/{sessionId}/context-config")
@@ -438,9 +438,6 @@ public class DialogueController {
 
     /** 项目校验（不存在/已删除 → 404）。 */
     private void requireProject(Long projectId) {
-        if (projectPort == null) {
-            return;
-        }
         if (!projectPort.exists(projectId)) {
             throw new BizException(404, "项目不存在或已删除");
         }

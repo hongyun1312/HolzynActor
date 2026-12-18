@@ -1,5 +1,6 @@
 package com.holzyn.actor.domain.worldgen.service;
 
+import com.holzyn.actor.shared.view.WorldMode;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -12,10 +13,11 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * WorldGenRenderer（M2：6 维 JSON → world_foundation.md 渲染，移植 render_worldview.py 语义）单元测试。
+ * WorldGenRenderer（6 维 JSON → world_foundation.md 渲染，移植 render_worldview.py 语义）单元测试。
  * <p>职责：验证——prose 段落 / table 表格 / list 列表渲染、essence 引用定调句、空字段跳过、
  * 维度包裹解析、缺维度文件跳过、输出 meta/world_foundation.md。</p>
  */
@@ -120,5 +122,53 @@ class WorldGenRendererTest {
         assertTrue(content.contains("## 一、核心法则"));
         assertTrue(content.contains("## 六、信息传播"));
         assertTrue(content.contains("---"));
+    }
+
+    @Test
+    void dailyDimensionRendersUnderItsOwnTitle() {
+        String json = """
+                {
+                  "daily_life": {
+                    "essence": "一户人家、半条街、两门手艺",
+                    "household": "三代同住，长兄管账。",
+                    "neighbors": "前街卖豆腐，后巷打铁。",
+                    "trades": "镇上多半靠水吃饭。",
+                    "crafts": [
+                      {"name": "竹编", "who": "李家阿婆", "where": "巷口", "when": "晴天的下午"}
+                    ],
+                    "daily_route": "井台—市集—河边",
+                    "manners": "进门先问吃过了没。"
+                  }
+                }
+                """;
+        String md = renderer.renderDimension(parse(json), "daily_life", WorldMode.DAILY);
+        assertTrue(md.contains("## 三、人际与营生"), "日常版第三维是人际与营生");
+        assertTrue(md.contains("### 家庭结构"));
+        assertTrue(md.contains("| 名称 | 谁在做 | 在哪 | 什么时候 |"));
+        assertFalse(md.contains("社会权力"), "日常版不能出现社会权力标题");
+        // 同一份产物按正常版渲染时不认识 daily_life，退化成键名标题（保证不是崩溃而是可见的降级）
+        String fallback = renderer.renderDimension(parse(json), "daily_life", WorldMode.NORMAL);
+        assertTrue(fallback.startsWith("## daily life"));
+    }
+
+    @Test
+    void renderDailyModeReadsDailyWorkflowDimensions() throws IOException {
+        Path ws = archiveService.taskWorkspace(5L, 8L);
+        archiveService.writeJson(ws, "world/core_laws.json",
+                "{\"core_laws\":{\"essence\":\"日子有日子的规矩\",\"common_sense\":\"水要挑、柴要劈\","
+                        + "\"rules\":[],\"taboos\":[],\"rhythm\":\"天亮即起\"}}");
+        archiveService.writeJson(ws, "world/daily_life.json",
+                "{\"daily_life\":{\"essence\":\"一亩三分地\",\"household\":\"三口之家\"}}");
+        // 正常版才有的 society：日常版渲染时既不会读它，也不该出现在输出里
+        archiveService.writeJson(ws, "world/society.json",
+                "{\"society\":{\"essence\":\"宗门林立\",\"forces\":[{\"name\":\"青云宗\"}]}}");
+
+        WorldGenRenderer.RenderResult result = renderer.render(ws, "小镇日常", WorldMode.DAILY);
+        assertEquals(2, result.sections(), "只渲染日常版维度档里的两个文件");
+        String md = result.markdown();
+        assertTrue(md.contains("## 三、人际与营生"));
+        assertTrue(md.contains("### 生活常识"), "日常版核心法则的小节换成生活向字段");
+        assertFalse(md.contains("青云宗"), "日常版不读 society 文件");
+        assertFalse(md.contains("力量体系"));
     }
 }

@@ -46,24 +46,24 @@ import com.holzyn.actor.domain.agent.runtime.EnvironmentStimulusService;
 import com.holzyn.actor.domain.agent.runtime.RealTimeDecisionService;
 import com.holzyn.actor.domain.agent.runtime.service.DecisionLedgerService;
 import com.holzyn.actor.domain.agent.runtime.service.DecisionRetryService;
-import com.holzyn.actor.shared.port.ActionExecutionPort;
-import com.holzyn.actor.shared.port.ActionResolutionPort;
-import com.holzyn.actor.shared.port.MemoryPort;
-import com.holzyn.actor.shared.port.AgentActionTriggerPort;
-import com.holzyn.actor.shared.port.AgentBrainPort;
-import com.holzyn.actor.shared.port.AgentContextPort;
-import com.holzyn.actor.shared.port.AgentDecisionPort;
-import com.holzyn.actor.shared.port.AgentRelationPort;
-import com.holzyn.actor.shared.port.AgentRuntimePort;
-import com.holzyn.actor.shared.port.CharacterRelationPort;
-import com.holzyn.actor.shared.port.DecisionLedgerPort;
-import com.holzyn.actor.shared.port.DecisionRetryPort;
-import com.holzyn.actor.shared.port.EvolutionPlayPort;
-import com.holzyn.actor.shared.port.NpcArrivalPort;
-import com.holzyn.actor.shared.port.PerceptionTextPort;
-import com.holzyn.actor.shared.port.RoleplayChatPort;
-import com.holzyn.actor.shared.port.StimulusPort;
-import com.holzyn.actor.shared.port.WorldEngineConfigPort;
+import com.holzyn.actor.shared.port.agent.ActionExecutionPort;
+import com.holzyn.actor.shared.port.agent.ActionResolutionPort;
+import com.holzyn.actor.shared.port.memory.MemoryPort;
+import com.holzyn.actor.shared.port.agent.AgentActionTriggerPort;
+import com.holzyn.actor.shared.port.agent.AgentBrainPort;
+import com.holzyn.actor.shared.port.agent.AgentContextPort;
+import com.holzyn.actor.shared.port.agent.AgentDecisionPort;
+import com.holzyn.actor.shared.port.agent.AgentRelationPort;
+import com.holzyn.actor.shared.port.agent.AgentRuntimePort;
+import com.holzyn.actor.shared.port.character.CharacterRelationPort;
+import com.holzyn.actor.shared.port.decision.DecisionLedgerPort;
+import com.holzyn.actor.shared.port.decision.DecisionRetryPort;
+import com.holzyn.actor.shared.port.world.EvolutionPlayPort;
+import com.holzyn.actor.shared.port.map.NpcArrivalPort;
+import com.holzyn.actor.shared.port.agent.PerceptionTextPort;
+import com.holzyn.actor.shared.port.dialogue.RoleplayChatPort;
+import com.holzyn.actor.shared.port.agent.StimulusPort;
+import com.holzyn.actor.shared.port.world.WorldEngineConfigPort;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.context.annotation.Bean;
@@ -71,28 +71,24 @@ import org.springframework.context.annotation.Configuration;
 import tools.jackson.databind.ObjectMapper;
 
 /**
- * agent 侧端口的过渡装配。
+ * Transitional assembly of the agent side ports.
  *
- * <p>{@code RealTimeDecisionService} 走 {@link ObjectProvider}：它是 agent 的运行时门面，装配期
- * 可能因决策层 fail-closed（未配置模型/开关）而不存在。缺了它时端口实现仍要能被构造出来——
- * 由调用方（Unity 感知通道）在投递时兜住异常，而不是让整个 Unity 插件起不来。</p>
+ * RealTimeDecisionService is resolved through an ObjectProvider because it is the runtime facade of agent and may be
+ * absent during assembly when the decision layer fails closed through missing model configuration or a disabled switch.
+ * The port implementation must still be constructible without it, so the caller, which is the perception channel of
+ * Unity, handles the exception at delivery time rather than preventing the whole Unity plugin from starting.
  *
- * <p>{@code EnvironmentStimulusService} 同样走 {@link ObjectProvider}：它在本类里只是
- * {@link StimulusPort} 的一个可选协作者（Unity 上报天气时的帧 diff）。而「世界帧 → 环境刺激」
- * 那条挂钩已不再需要适配器——{@code EnvironmentStimulusService} 自身实现了
- * {@code EnvironmentStimulusPort}，帧 JSON 的解析由 world 侧的 {@code WorldFramePort} 承担。</p>
+ * EnvironmentStimulusService is resolved the same way because it is only an optional collaborator of StimulusPort here,
+ * used for the frame difference when Unity reports weather. The hook from world frames to environment stimuli no longer
+ * needs an adapter: EnvironmentStimulusService implements EnvironmentStimulusPort itself, and parsing of the frame JSON
+ * belongs to WorldFramePort on the world side.
  */
 @Configuration
 public class AgentPortConfiguration {
 
     /**
-     * 外部感知刺激端口。
-     *
-     * @param realTimeDecisionServiceProvider 即时决策服务（可能不存在）
-     *
-     * @param environmentStimulusServiceProvider 环境刺激服务（可能不存在）
-     *
-     * @return 端口实现
+     * External perception stimulus port, backed by the optional real-time decision service and environment stimulus
+     * service.
      */
     @Bean
     @ConditionalOnMissingBean(StimulusPort.class)
@@ -103,14 +99,11 @@ public class AgentPortConfiguration {
     }
 
     /**
-     * 世界视角提示词前缀端口（第三批：world 的 7 个 AI 服务收口）。
+ * World view prompt prefix port (third batch), which collects the seven AI services of world.
      *
-     * <p>注入器走 {@link ObjectProvider}：它读世界索引/角色/近期事件，而世界侧 AI 服务在它下游，
-     * 构造注入会在装配阶段连成环。</p>
-     *
-     * @param injectorProvider 上下文注入器（可能不存在）
-     *
-     * @return 端口实现
+     * The injector is resolved through an ObjectProvider because it reads the world index, the characters, and recent
+     * events while the world AI services sit downstream of it, so constructor injection would close a cycle during
+     * assembly.
      */
     @Bean
     @ConditionalOnMissingBean(AgentContextPort.class)
@@ -119,13 +112,8 @@ public class AgentPortConfiguration {
     }
 
     /**
-     * NPC 到达通知端口（沙盘到达 → 实时决策刺激③ + 主动性到达回调）。
-     *
-     * @param realtimeDecisionProvider 实时决策服务（可能不存在）
-     *
-     * @param initiativeProvider 主动性 NPC 服务（可能不存在）
-     *
-     * @return 端口实现
+ * NPC arrival notification port, which turns a sandbox arrival into stimulus three of real-time decision and
+     * into the arrival callback of proactivity. Both providers may be absent.
      */
     @Bean
     @ConditionalOnMissingBean(NpcArrivalPort.class)
@@ -135,14 +123,12 @@ public class AgentPortConfiguration {
     }
 
     /**
-     * 行动执行端口（world 裁决/效果层的执行入口；P4 收窄为「只执行行动本体」）。
+ * Action execution port, the execution entry point of the adjudication and effect layer in world, narrowed
+     * by P4 to executing the action itself.
      *
-     * <p>行动组件走 {@link ObjectProvider}：装配受决策/fail-closed 开关影响，缺席时端口
-     * 仍要存在，由 {@code available()} 回答「能不能执行」（与迁移前 {@code == null} 同义）。</p>
-     *
-     * @param agentActionServiceProvider 行动组件（可能不存在）
-     *
-     * @return 端口实现
+     * The action component is resolved through an ObjectProvider because its assembly depends on the decision switches and
+     * on fail-closed behaviour, and the port must still exist when it is absent, with available() answering whether
+     * execution is possible, which means the same as the null check used before the migration.
      */
     @Bean
     @ConditionalOnMissingBean(ActionExecutionPort.class)
@@ -151,16 +137,12 @@ public class AgentPortConfiguration {
     }
 
     /**
-     * 行动结论回送端口（P4/P165：世界裁决的「没成」回到角色记忆）。
+     * Action outcome feedback port (P4 and P165), which carries a failed world adjudication back into character memory.
      *
-     * <p>记忆端口走 {@link ObjectProvider}：记忆实现在
-     * {@code holzyn.actor.plugins.memory.implementation} 二选一，写错值时两个实现都不装配且
-     * 启动即失败（{@code MemoryImplementationGuard}）。适配器自身必须能被构造出来，
-     * 否则世界侧的结论回送会把 agent 插件拖垮。</p>
-     *
-     * @param memoryProvider 记忆写入端口（可能不存在）
-     *
-     * @return 端口实现
+     * The memory port is resolved through an ObjectProvider because the memory implementation is selected by
+     * holzyn.actor.plugins.memory.implementation, and a wrong value assembles neither implementation and fails at startup
+     * through MemoryImplementationGuard. The adapter itself must remain constructible, otherwise the feedback path on the
+     * world side would drag the agent plugin down.
      */
     @Bean
     @ConditionalOnMissingBean(ActionResolutionPort.class)
@@ -169,11 +151,7 @@ public class AgentPortConfiguration {
     }
 
     /**
-     * 角色关系动态端口（world 效果层 {@code relation.delta}）。
-     *
-     * @param relationDynamicsService 关系动态学服务
-     *
-     * @return 端口实现
+ * Character relation dynamics port, used by the relation.delta effect of the world effect layer.
      */
     @Bean
     @ConditionalOnMissingBean(CharacterRelationPort.class)
@@ -182,13 +160,7 @@ public class AgentPortConfiguration {
     }
 
     /**
-     * 演化 AI 编排端口（世界演化播放循环）。
-     *
-     * @param roleplayService 角色扮演组件
-     *
-     * @param objectMapper JSON 映射器
-     *
-     * @return 端口实现
+ * Evolution AI orchestration port, used by the world evolution playback loop.
      */
     @Bean
     @ConditionalOnMissingBean(EvolutionPlayPort.class)
@@ -197,14 +169,12 @@ public class AgentPortConfiguration {
     }
 
     /**
-     * 手动触发行动端口（沙盘干预「让他去做点什么」）。
+ * Manual action trigger port, which supports the sandbox intervention that tells a character to do
+     * something.
      *
-     * <p>运行时走 {@link ObjectProvider}：沙盘干预是调试/演示能力，不该成为整机启动的必需依赖；
-     * 缺席时适配器返回「未生成计划」的摘要，调用方无需区分。</p>
-     *
-     * @param agentRuntimeProvider 智能体运行时（可能不存在：决策层 fail-closed 时）
-     *
-     * @return 端口实现
+     * The runtime is resolved through an ObjectProvider because sandbox intervention is a debugging and demonstration
+     * capability and should not become a required dependency of the whole application. When it is absent the adapter
+     * returns a summary stating that no plan was produced, which the caller does not have to distinguish.
      */
     @Bean
     @ConditionalOnMissingBean(AgentActionTriggerPort.class)
@@ -213,14 +183,11 @@ public class AgentPortConfiguration {
     }
 
     /**
-     * 角色扮演发言端口（沙盘插话的唯一入口）。
+ * Roleplay speech port, the only entry point for sandbox interjections.
      *
-     * <p>服务走 {@link ObjectProvider}：插话发生在用户点击时，装配期只要拿到端口即可；
-     * 真正缺席时适配器抛「未装配」，不让界面显示一条并不存在的消息。</p>
-     *
-     * @param roleplayServiceProvider 角色扮演组件（可能不存在）
-     *
-     * @return 端口实现
+     * The service is resolved through an ObjectProvider because an interjection happens on a user click and only the port
+     * is needed at assembly time; when the service really is absent the adapter reports that it is not assembled rather
+     * than letting the interface display a message that does not exist.
      */
     @Bean
     @ConditionalOnMissingBean(RoleplayChatPort.class)
@@ -229,24 +196,11 @@ public class AgentPortConfiguration {
     }
 
     /**
-     * 代理运行时端口（npc 状态推进的四类运行时副作用）。
+ * Agent runtime port, covering the four kinds of runtime side effects of npc state advancement.
      *
-     * <p>六个协作者全部走 {@link ObjectProvider}：即时决策/小动作/屏障/引擎/预算闸在裁剪装配
-     * 与判定层 fail-closed 下都可能缺席，而 npc 的状态推进必须照常跑。</p>
-     *
-     * @param realtimeProvider 即时决策服务（可能不存在）
-     *
-     * @param microMotionProvider 生理小动作服务（可能不存在）
-     *
-     * @param tickBarrierProvider 窄 tick 屏障（可能不存在）
-     *
-     * @param engineRepositoryProvider 世界引擎仓储（可能不存在）
-     *
-     * @param budgetGuardProvider AI 预算闸（可能不存在）
-     *
-     * @param statePortProvider 角色状态契约（可能不存在）
-     *
-     * @return 端口实现
+     * All collaborators are resolved through ObjectProviders because real-time decision, micro motion, the tick barrier,
+     * the engine configuration, the budget guard, and the state port may all be absent in trimmed assemblies and while
+     * the decision layer fails closed, whereas npc state advancement must keep running.
      */
     @Bean
     @ConditionalOnMissingBean(AgentRuntimePort.class)
@@ -256,20 +210,17 @@ public class AgentPortConfiguration {
             ObjectProvider<com.holzyn.actor.support.tick.TickBarrier> tickBarrierProvider,
             ObjectProvider<WorldEngineConfigPort> engineConfigPortProvider,
             ObjectProvider<com.holzyn.actor.domain.agent.runtime.BudgetGuard> budgetGuardProvider,
-            ObjectProvider<com.holzyn.actor.shared.port.NpcStatePort> statePortProvider) {
+            ObjectProvider<com.holzyn.actor.shared.port.character.NpcStatePort> statePortProvider) {
         return new AgentRuntimePortAdapter(realtimeProvider, microMotionProvider, tickBarrierProvider,
                 engineConfigPortProvider, budgetGuardProvider, statePortProvider);
     }
 
     /**
-     * 世界 tick 到点决策端口（P151；P2a 世界推进端口化）。
+     * World tick due decision port (P151, ported as part of the P2a world advancement work).
      *
-     * <p>运行时是<b>必需</b>依赖：世界引擎迁移前的构造器就要求 {@code AgentRuntime}，改端口后
-     * 仍应在缺失时启动失败，不能把 fail-fast 变成静默 no-op。</p>
-     *
-     * @param agentRuntime 智能体运行时
-     *
-     * @return 端口实现
+     * The runtime is a required dependency because the world engine required AgentRuntime in its constructor before the
+     * migration, and after porting it must still fail at startup when the dependency is missing, so fail-fast must not
+     * become a silent no-op.
      */
     @Bean
     @ConditionalOnMissingBean(AgentDecisionPort.class)
@@ -278,14 +229,11 @@ public class AgentPortConfiguration {
     }
 
     /**
-     * 决策用感知文本端口（P152；P2a 世界推进端口化）。
+     * Perception text port used for decisions (P152, ported as part of the P2a world advancement work).
      *
-     * <p>感知服务是<b>必需</b>依赖：世界引擎迁移前就要求它；且这条路径有沙盘副作用，
-     * 缺失时静默返回空串会让决策看到的世界失真。</p>
-     *
-     * @param perceptionService 感知服务
-     *
-     * @return 端口实现
+     * The perception service is a required dependency because the world engine required it before the migration and
+     * because this path has sandbox side effects, so silently returning an empty string would distort the world the
+     * decision sees.
      */
     @Bean
     @ConditionalOnMissingBean(PerceptionTextPort.class)
@@ -294,14 +242,10 @@ public class AgentPortConfiguration {
     }
 
     /**
-     * 决策台账端口（P153；P2a 世界推进端口化）。
+     * Decision ledger port (P153, ported as part of the P2a world advancement work).
      *
-     * <p>台账服务走 {@link ObjectProvider}：世界引擎原本就是 {@code required=false} 字段，
-     * 台账是观测旁路，缺席时世界仍要推进。</p>
-     *
-     * @param ledgerProvider 决策台账服务（可能不存在）
-     *
-     * @return 端口实现
+     * The ledger service is resolved through an ObjectProvider because the world engine originally held it as a
+     * required=false field, and because the ledger is an observability bypass, the world must keep advancing without it.
      */
     @Bean
     @ConditionalOnMissingBean(DecisionLedgerPort.class)
@@ -310,13 +254,8 @@ public class AgentPortConfiguration {
     }
 
     /**
-     * 决策重试端口（P154；P2a 世界推进端口化）。
-     *
-     * <p>重试服务走 {@link ObjectProvider}：缺席时退回「失败直接落缺失」的止血行为。</p>
-     *
-     * @param retryProvider 决策重试服务（可能不存在）
-     *
-     * @return 端口实现
+     * Decision retry port (P154, ported as part of the P2a world advancement work). The retry service is resolved through
+     * an ObjectProvider, and an absent service falls back to recording a failure as a miss immediately.
      */
     @Bean
     @ConditionalOnMissingBean(DecisionRetryPort.class)
@@ -325,15 +264,8 @@ public class AgentPortConfiguration {
     }
 
     /**
-     * 决策策略链端口（npc 的普通居民/人群行动决策）。
-     *
-     * @param routerProvider 策略链路由（可能不存在）
-     *
-     * @param brainProfileProvider 脑力档位服务（可能不存在）
-     *
-     * @param characterRepositoryProvider 角色仓储（可能不存在）
-     *
-     * @return 端口实现
+ * Decision strategy chain port, which serves the ordinary resident and crowd action decisions of npc. Every
+     * provider may be absent.
      */
     @Bean
     @ConditionalOnMissingBean(AgentBrainPort.class)
@@ -346,11 +278,8 @@ public class AgentPortConfiguration {
     }
 
     /**
-     * 关系动力学端口（npc 的关系状态口径与人工改关系事件）。
-     *
-     * @param dynamicsProvider 关系动力学服务（可能不存在）
-     *
-     * @return 端口实现
+ * Relation dynamics port, which provides the relation state semantics of npc and the manual relation change
+     * event.
      */
     @Bean
     @ConditionalOnMissingBean(AgentRelationPort.class)

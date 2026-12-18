@@ -12,8 +12,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
- * DataDirResolver 单测（2026-08-19 克隆即用数据一致性：IntelliJ backend 工作目录重定向到仓库根；
- * 2026-10-10 桌面端封装：打包桌面模式 LOCALAPPDATA 数据目录）。
+ * DataDirResolver 单测（克隆即用数据一致性：IntelliJ backend 工作目录重定向到仓库根；
+ * 桌面端封装：打包桌面模式 LOCALAPPDATA 数据目录）。
  * <p>覆盖：redirectRoot 纯函数各分支——backend 末段重定向到父目录 / 其他目录不重定向 / 空与 null /
  * Windows 风格路径 / backend 同名但不在末段（backend-tools）不误伤；打包桌面模式
  * （{@code -Dholzyn.actor.packaged=true}）isPackaged 判定与 packagedRoot 数据根目录推导。
@@ -64,7 +64,7 @@ class DataDirResolverTest {
         assertNull(DataDirResolver.redirectRoot(Path.of("/repo", "backendx").toString()));
     }
 
-    // ---- 打包桌面模式（2026-10-10 桌面端封装）----
+    // --- 打包桌面模式（桌面端封装）----
 
     /** 未设置 holzyn.actor.packaged → 非打包模式（默认） */
     @Test

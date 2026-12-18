@@ -13,35 +13,33 @@
  */
 
 /**
- * 高亮片段（Spotlight）语义的唯一实现。
+ * Single implementation of spotlight (search highlight) semantics.
  *
- * <p>**为什么要有这个模块**：高亮（"我搜的词在文本哪里"）本来是各页各写一遍的小逻辑，
- * 于是同名关键词在不同页面出现不同口径——有的区分大小写、有的用 `v-html` 拼字符串（关键词里带
- * `<` 或 `&` 就能注入 HTML）、有的遇到正则元字符（`[`、`(`、`\`）直接抛异常让整页白屏。
- * 本模块把口径固定下来，组件层只负责渲染：</p>
+ * Highlighting used to be reimplemented per page, so the same keyword matched
+ * differently in different places: some were case sensitive, some concatenated
+ * `v-html` strings so a keyword containing `<` or `&` injected markup, and some threw
+ * on regular expression metacharacters such as `[` or `(` and blanked the page.
+ * This module fixes the rules and leaves rendering to the component layer:
  *
- * <ol>
- *   <li>**大小写不敏感**（中英文一致：`QING` 能命中 `qing`）；</li>
- *   <li>**多关键词**：以空白切分，逐个标记（"灵脉 封印" 两个词都亮）；</li>
- *   <li>**正则元字符安全**：关键词一律按字面量处理（`[`、`(`、`\`、`*` 都不会当正则用）；</li>
- *   <li>**纯数据输出**：返回 `{ text, hit }` 片段数组，调用方用 `<mark>` 渲染，
- *       **不生成 HTML 字符串**，因此关键词天然无法注入标记；</li>
- *   <li>**重叠取最长**：多个关键词命中同一段时合并为一段，避免嵌套标记；</li>
- *   <li>**窗口化**：`maxLength` 大于 0 时不是"砍头截断"，而是**以首个命中为中心截取窗口**
- *       并加省略号——否则命中在文本中后部时用户看不到"为什么命中"。</li>
- * </ol>
+ * - Case insensitive, in both Chinese and Latin text, so QING matches qing.
+ * - Multiple keywords, split on whitespace, each marked independently.
+ * - Metacharacters are literal, never interpreted as a pattern.
+ * - Output is plain data (`{ text, hit }` segments) for the caller to render with
+ *   `<mark>`; no HTML string is ever produced, so injection is impossible.
+ * - Overlapping matches merge into one range, which also avoids nested marks.
+ * - Windowing centres the first hit instead of truncating the head, otherwise a hit
+ *   late in the text would look like it never matched.
  *
  * @module shared/components/spotlight
  */
 
-/** 省略号（与中文排版一致，用单个字符而非三个点） */
+/** Single-character ellipsis, matching CJK typography rather than three dots */
 const ELLIPSIS = '…'
 
 /**
- * 把关键词串/数组归一化成去重后的关键词数组。
+ * Normalise a keyword string or array into a de-duplicated list.
  *
- * @param {string|Array<string>} keywords 关键词（字符串按空白切分）
- * @returns {Array<string>} 关键词数组（保持出现顺序，忽略空串）
+ * A string is split on whitespace; empty entries are dropped and order is preserved.
  */
 export function normalizeKeywords(keywords) {
   const raw = Array.isArray(keywords) ? keywords : String(keywords ?? '').split(/\s+/)
@@ -54,21 +52,19 @@ export function normalizeKeywords(keywords) {
 }
 
 /**
- * 转义正则元字符（本模块不把关键词当正则用，但保留该工具供将来"正则模式"复用）。
+ * Escape regular expression metacharacters.
  *
- * @param {string} s 原串
- * @returns {string} 转义后的串
+ * Keywords are treated as literals here; this helper exists for a future regex mode.
  */
 export function escapeRegExp(s) {
   return String(s ?? '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
 /**
- * 把文本按关键词切成片段（纯数据，不做任何 HTML 拼接）。
+ * Split text into segments by keyword. Returns data only, never HTML.
  *
- * @param {string} text 原文本
- * @param {string|Array<string>} keywords 关键词
- * @returns {Array<{text: string, hit: boolean}>} 片段数组；无关键词时返回单个非命中片段
+ * Without keywords the whole text comes back as one non-matching segment; empty text
+ * yields an empty array.
  */
 export function splitHighlights(text, keywords) {
   const src = String(text ?? '')
@@ -78,7 +74,7 @@ export function splitHighlights(text, keywords) {
   const lower = src.toLowerCase()
   const lowerTerms = terms.map((t) => t.toLowerCase())
 
-  // 收集所有命中区间（大小写不敏感的字面量匹配）
+  // Collect every hit range using case insensitive literal matching
   const ranges = []
   for (const term of lowerTerms) {
     let from = 0
@@ -91,7 +87,7 @@ export function splitHighlights(text, keywords) {
   }
   if (!ranges.length) return [{ text: src, hit: false }]
 
-  // 排序 + 合并重叠/相邻（重叠取最长：合并后即最长覆盖，且不会产生嵌套标记）
+  // Sort then merge overlapping or adjacent ranges; merging yields the longest coverage
   ranges.sort((a, b) => a[0] - b[0] || b[1] - a[1])
   const merged = [ranges[0]]
   for (let i = 1; i < ranges.length; i++) {
@@ -113,34 +109,38 @@ export function splitHighlights(text, keywords) {
 }
 
 /**
- * 以首个命中为中心截取窗口（命中在窗口内必可见），并在两端加省略号。
+ * Window the segments around the first hit and add ellipses at the cut edges.
  *
- * @param {Array<{text: string, hit: boolean}>} segments {@link splitHighlights} 的产物
- * @param {number} maxLength 最大字符数（<=0 表示不截断）
- * @returns {Array<{text: string, hit: boolean}>} 截断后的片段数组
+ * `maxLength` of zero or less disables truncation.
  */
 export function windowSegments(segments, maxLength) {
   if (!maxLength || maxLength <= 0) return segments
   const total = segments.reduce((n, s) => n + s.text.length, 0)
   if (total <= maxLength) return segments
 
-  // 找到首个命中片段的绝对起点
+  // Locate the absolute offset of the first matching segment
   let firstHitAt = -1
   let acc = 0
   for (const s of segments) {
-    if (s.hit) { firstHitAt = acc; break }
+    if (s.hit) {
+      firstHitAt = acc
+      break
+    }
     acc += s.text.length
   }
-  // 无命中：直接头部截断
+  // No hit at all: fall back to a plain head truncation
   if (firstHitAt < 0) {
     const head = segments[0].text.slice(0, Math.max(0, maxLength - ELLIPSIS.length))
     return [{ text: head + ELLIPSIS, hit: false }]
   }
 
-  // 命中居中：前面留 1/4 上下文，其余给命中与后文
+  // Centre the hit: a quarter of the window goes to leading context, the rest follows
   const lead = Math.floor(maxLength / 4)
   const start = Math.max(0, firstHitAt - lead)
-  const end = Math.min(total, start + maxLength - (start > 0 ? ELLIPSIS.length : 0) - (start + maxLength < total ? ELLIPSIS.length : 0))
+  const end = Math.min(
+    total,
+    start + maxLength - (start > 0 ? ELLIPSIS.length : 0) - (start + maxLength < total ? ELLIPSIS.length : 0)
+  )
 
   const out = []
   let acc2 = 0
@@ -159,23 +159,18 @@ export function windowSegments(segments, maxLength) {
 }
 
 /**
- * 一步到位：文本 + 关键词 → 渲染片段（截断 + 高亮）。
+ * Convenience wrapper: text plus keywords to renderable segments, truncated and marked.
  *
- * @param {string} text 原文本
- * @param {string|Array<string>} keywords 关键词
- * @param {number} [maxLength=0] 最大字符数（<=0 不截断）
- * @returns {Array<{text: string, hit: boolean}>} 片段数组
+ * `maxLength` defaults to zero, which disables truncation.
  */
 export function spotlight(text, keywords, maxLength = 0) {
   return windowSegments(splitHighlights(text, keywords), maxLength)
 }
 
 /**
- * 文本是否命中任一关键词（列表筛选用；与高亮同一口径，避免"筛出来了但一个都不亮"）。
+ * Whether the text matches any keyword, for list filtering.
  *
- * @param {string} text 文本
- * @param {string|Array<string>} keywords 关键词
- * @returns {boolean} 是否命中
+ * Shares the highlight rules so a filtered row can never fail to show a mark.
  */
 export function matchesKeywords(text, keywords) {
   const terms = normalizeKeywords(keywords)

@@ -20,8 +20,8 @@ package com.holzyn.actor.app.smoke;
 
 import com.holzyn.actor.domain.item.config.ItemDbProviderCondition;
 import com.holzyn.actor.domain.item.model.InsufficientItemException;
-import com.holzyn.actor.shared.dto.ItemView;
-import com.holzyn.actor.shared.port.InventoryPort;
+import com.holzyn.actor.shared.dto.item.ItemView;
+import com.holzyn.actor.shared.port.item.InventoryPort;
 import com.holzyn.actor.domain.item.service.InventoryService;
 import com.holzyn.actor.domain.worldstore.WorldContext;
 import com.holzyn.actor.domain.worldstore.WorldLifecycleService;
@@ -49,22 +49,18 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * I1 真库冒烟（仅 {@code i1-smoke} profile 启用）。
+ * I1 smoke test against a real database, enabled only by the i1-smoke profile.
  *
- * <p><b>为什么放在主代码而不是测试里</b>：本仓库没有任何 {@code @SpringBootTest}，
- * 而 I1 要验的恰恰是「真实 H2 文件库 + 真实 Flyway + 真实世界数据」下的
- * 唯一索引、幂等与堆叠合并。用一个 profile 门控的 Runner 跑真实链路，
- * 既不动测试套件惯例，也能在 I2/I3 复用。</p>
+ * It lives in main code rather than in tests because this repository has no @SpringBootTest, and I1 verifies exactly
+ * what a real H2 file database, real Flyway, and real world data can show: unique indexes, idempotency, and stack
+ * merging. A profile-gated runner exercises the real path without breaking the conventions of the test suite, and I2
+ * and I3 can reuse it.
  *
- * <p><b>安全边界</b>：只在 {@code HOLOZYN_ACTOR_DATA_DIR} 指向的副本上跑
- * （约定 {@code tmp/i1-smoke/data}），绝不碰真实存档；产物写
- * {@code target/assertion-baseline/i1/smoke-<ts>.json}。</p>
+ * Safety boundary: it runs only on the copy named by HOLOZYN_ACTOR_DATA_DIR, conventionally tmp/i1-smoke/data, and
+ * never touches a real save. Evidence is written to target/assertion-baseline/i1/smoke-<ts>.json.
  *
- * <p>启用方式：</p>
- * <pre>
- * mvn spring-boot:run -Dspring-boot.run.profiles=i1-smoke
- *   （env：HOLOZYN_ACTOR_DATA_DIR=tmp/i1-smoke/data、HOLOZYN_ACTOR_ITEM_ENABLED=true）
- * </pre>
+ * To enable it, run mvn spring-boot:run -Dspring-boot.run.profiles=i1-smoke with
+ * HOLOZYN_ACTOR_DATA_DIR=tmp/i1-smoke/data and HOLOZYN_ACTOR_ITEM_ENABLED=true.
  */
 @Slf4j
 @Component
@@ -83,19 +79,16 @@ public class ItemSmokeRunner implements ApplicationRunner {
 
     private final InventoryService inventory;
 
-    /** 生产链路走端口（EffectApplier/裁决读的就是它），冒烟也必须走同一条 */
+    /** Production goes through the port, which EffectApplier and adjudication read, so the smoke run must use the same path. */
     private final InventoryPort port;
 
     private final JdbcTemplate jdbc;
 
     /**
-     * 构造。
-     *
-     * @param registry  世界索引
-     * @param lifecycle 世界生命周期（打开/关闭唯一入口）
-     * @param inventory 物品唯一写入口（产出场景用）
-     * @param port      物品端口（转移/查询场景用，验证 DbInventoryService 装配）
-     * @param jdbc      路由数据源（打开世界后指向世界库）
+     * Creates the runner with the world index, the lifecycle open and close entry point, the inventory writer used by
+     * the production scenario, the inventory port used by the transfer and query scenarios to prove that
+     * DbInventoryService is wired, and the routed JdbcTemplate that points at the world database once the world is
+     * open.
      */
     public ItemSmokeRunner(WorldRegistryService registry, WorldLifecycleService lifecycle,
                            InventoryService inventory, InventoryPort port, JdbcTemplate jdbc) {
@@ -126,7 +119,7 @@ public class ItemSmokeRunner implements ApplicationRunner {
         }
     }
 
-    // ==================== 场景 ====================
+    // ==================== Scenarios ====================
 
     private Map<String, Object> runScenarios(long worldId, String worldUid) {
         List<Map<String, Object>> rows = jdbc.queryForList(
@@ -149,16 +142,16 @@ public class ItemSmokeRunner implements ApplicationRunner {
         List<Map<String, Object>> steps = new ArrayList<>();
         long gs = 100_000L;
 
-        // ① 产出 5 袋麦子给 A
+        // 1. Produce five bags of grain for A.
         inventory.add(worldId, "grain", 5, actorA, "initial", null, gs, "i1:add:a");
         steps.add(check("产出 5 袋麦子给 A", 5, port.quantityOf(worldId, actorA, "grain")));
 
-        // ② 转移 3 袋 A → B
+        // 2. Move three bags from A to B.
         port.transfer(worldId, "grain", 3, actorA, actorB, "trade", null, gs, "i1:tr:1");
         steps.add(check("转移 3 袋后 A 剩 2", 2, port.quantityOf(worldId, actorA, "grain")));
         steps.add(check("转移 3 袋后 B 有 3", 3, port.quantityOf(worldId, actorB, "grain")));
 
-        // ③ 同幂等键重放：数量不变、账本只一条
+        // 3. Replay the same idempotency key: the quantities stay and the ledger keeps a single row.
         port.transfer(worldId, "grain", 3, actorA, actorB, "trade", null, gs, "i1:tr:1");
         steps.add(check("重放后 A 仍 2（幂等）", 2, port.quantityOf(worldId, actorA, "grain")));
         steps.add(check("重放后 B 仍 3（幂等）", 3, port.quantityOf(worldId, actorB, "grain")));
@@ -167,7 +160,7 @@ public class ItemSmokeRunner implements ApplicationRunner {
                 Integer.class, worldId, "i1:tr:1");
         steps.add(check("同幂等键账本只有 1 条", 1, ledgerRows == null ? -1 : ledgerRows));
 
-        // ④ 数量不足：必须抛异常且数量不变
+        // 4. Insufficient quantity must raise an exception and leave the quantities unchanged.
         boolean rejected = false;
         try {
             port.transfer(worldId, "grain", 10, actorA, actorB, "trade", null, gs, "i1:tr:insufficient");
@@ -177,7 +170,7 @@ public class ItemSmokeRunner implements ApplicationRunner {
         steps.add(check("超量转移被拒绝（无负库存）", true, rejected));
         steps.add(check("拒绝后 A 仍 2", 2, port.quantityOf(worldId, actorA, "grain")));
 
-        // ⑤ 再转移 1 袋：堆叠合并（同一 (holder,item,quality) 只有一行）
+        // 5. Move one more bag to prove stack merging: the same holder, item, and quality keeps a single row.
         port.transfer(worldId, "grain", 1, actorA, actorB, "trade", null, gs, "i1:tr:2");
         steps.add(check("再转 1 袋后 A 剩 1", 1, port.quantityOf(worldId, actorA, "grain")));
         steps.add(check("再转 1 袋后 B 有 4", 4, port.quantityOf(worldId, actorB, "grain")));
@@ -186,7 +179,7 @@ public class ItemSmokeRunner implements ApplicationRunner {
                 Integer.class, worldId, actorB);
         steps.add(check("B 的麦子只有 1 个栈行（合并）", 1, bRows == null ? -1 : bRows));
 
-        // ⑥ 未知物品：懒建最小定义
+        // 6. An unknown item gets a minimal definition created lazily.
         inventory.add(worldId, "短刀", 1, actorA, "initial", null, gs, "i1:add:knife");
         Integer defRows = jdbc.queryForObject(
                 "select count(*) from eco.item_def where project_id = ? and item_key = ?",
@@ -197,23 +190,23 @@ public class ItemSmokeRunner implements ApplicationRunner {
                 String.class, worldId, "短刀");
         steps.add(check("懒建分类为 material", "material", category));
 
-        // ⑦ 货架持有者 loc:{id}
+        // 7. The shelf holder is loc:{id}.
         if (shelf != null) {
             port.transfer(worldId, "短刀", 1, actorA, shelf, "trade", null, gs, "i1:tr:shelf");
             steps.add(check("刀转到货架 " + shelf, 1, port.quantityOf(worldId, shelf, "短刀")));
             steps.add(check("A 身上刀已清空", 0, port.quantityOf(worldId, actorA, "短刀")));
         }
 
-        // ⑧ 自己转给自己：无操作
+        // 8. Transferring from a character to itself is a no-op.
         port.transfer(worldId, "grain", 1, actorA, actorA, "trade", null, gs, "i1:tr:self");
         steps.add(check("自转不改变数量", 1, port.quantityOf(worldId, actorA, "grain")));
 
-        // ⑨ 读模型
+        // 9. Read model.
         List<ItemView> bItems = port.list(worldId, actorB);
         steps.add(check("B 的清单可读且含麦子", true,
                 bItems.stream().anyMatch(i -> "grain".equals(i.itemKey()) && i.quantity() == 4)));
 
-        // ⑩ 库级不变量
+        // 10. Database-level invariants.
         Integer negative = jdbc.queryForObject(
                 "select count(*) from eco.item_stack where project_id = ? and quantity < 0",
                 Integer.class, worldId);
@@ -252,7 +245,7 @@ public class ItemSmokeRunner implements ApplicationRunner {
         return step;
     }
 
-    // ==================== 辅助 ====================
+    // ==================== Helpers ====================
 
     private long resolveWorldId() {
         String forced = System.getenv("HOLOZYN_I1_SMOKE_WORLD_ID");

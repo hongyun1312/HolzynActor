@@ -18,7 +18,7 @@
 
 package com.holzyn.actor.domain.agent.runtime;
 
-import com.holzyn.actor.shared.dto.NpcInnerStateView;
+import com.holzyn.actor.shared.dto.character.NpcInnerStateView;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -87,16 +87,18 @@ public class MicroMotionService {
     private final RealtimeDecisionProperties props;
 
     /**
-     * 确定性随机源（R4b-B2；施工图 §4.6 / P150）。
+ * 确定性随机源（施工图 §4.6 / P150）。
      *
      * <p>构造器注入：本类构造点只有 1 处（{@code MicroMotionServiceTest}），按 AGENTS §8.1.2
      * 选「改构造器」——加 {@code @Autowired} 字段会多一条 R03 违规，而冻结库只减不增。</p>
      */
     private final com.holzyn.actor.shared.kernel.DeterministicRandom deterministicRandom;
 
-    /** 沙盘状态端口（thought_text 写入 + SSE 广播；null=未装配跳过落点，仅判定零成本） */
-    @Autowired(required = false)
-    private com.holzyn.actor.shared.port.SandboxStatePort sandboxStateService;
+    /**
+     * 沙盘状态端口（thought_text 写入 + SSE 广播）。
+     */
+    @Autowired
+    private com.holzyn.actor.shared.port.map.SandboxStatePort sandboxStateService;
 
     /**
      * 按当前状态程序化生成小动作并落点（零 AI）。
@@ -141,7 +143,7 @@ public class MicroMotionService {
      * 随机点缀门控（无状态触发时按 micro-motion-random-probability 概率点缀；
      * 概率 <=0 关闭、>=1 恒开）。
      *
-     * <p><b>R4b-B2</b>：原来用 {@code Math.random()}，同一角色同一游戏秒重跑会得到不同结果。
+ * <p><b></b>：原来用 {@code Math.random}，同一角色同一游戏秒重跑会得到不同结果。
      * 现在按 {@code (角色, 游戏秒, agent.motion)} 派生——点缀是「氛围」而不是「状态」，
      * 但氛围也得可重放，否则两次基线对比永远对不上。</p>
      *
@@ -224,9 +226,6 @@ public class MicroMotionService {
 
     /** 落点：thought_text（想法气泡）+ SSE；沙盘服务未装配/失败静默（小动作为旁路增强）。 */
     private void publish(Long projectId, String npcRef, String motion, Long gameSecond) {
-        if (sandboxStateService == null) {
-            return;
-        }
         try {
             sandboxStateService.publishThought(projectId, npcRef, motion, "m4_micro", gameSecond);
         } catch (Exception e) {

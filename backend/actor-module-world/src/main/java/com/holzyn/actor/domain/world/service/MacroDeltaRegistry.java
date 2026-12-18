@@ -91,7 +91,7 @@ public class MacroDeltaRegistry {
     private static final String[] SOCIAL_KW = {"社交", "聊天", "闲谈", "串门", "叙话", "唠嗑", "茶馆"};
     private static final String[] TREAT_KW = {"治疗", "行医", "诊脉", "煎药", "配药", "看诊", "问诊"};
     private static final String[] STUDY_KW = {"研习", "练功", "修炼", "读书", "学艺", "炼气", "研究"};
-    /** 移动类关键词（M3：移动行为按文本入账——纯移动措辞，避免与 trade/treat 等业务词重叠） */
+    /** 移动类关键词（移动行为按文本入账——纯移动措辞，避免与 trade/treat 等业务词重叠） */
     private static final String[] MOVE_KW = {"赶路", "走路", "步行", "散步", "出行", "走在路上", "回家路上", "出门"};
 
     /**
@@ -135,7 +135,7 @@ public class MacroDeltaRegistry {
             new Seed("treat", TREAT_KW, "tech", "medicine", 0.05),
             // study → 法阵科技累积
             new Seed("study", STUDY_KW, "tech", "array", 0.03),
-            // move（M3：移动行为按文本入账——走路/赶路/前往 → 交通流动入账）
+            // move（移动行为按文本入账——走路/赶路/前往 → 交通流动入账）
             new Seed("move", MOVE_KW, "economy", "market_activity", 0.05)
     );
 

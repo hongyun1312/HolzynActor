@@ -11,40 +11,23 @@
   limitations under the License.
   SPDX-License-Identifier: Apache-2.0
 
-  世界直播（WorldLiveView）：把「此刻世界正在发生什么」变成一页可看的东西。
+  World live view: one page answering "what is happening in this world right now".
 
-  为什么要有这一页（实测依据，V2.0 §4.1）：
-    改造前回答「现在世界在发生什么」只有一处入口——沙盘地图右栏一小块「世界实时事件流」，
-    而且必须先进入地图页、还要在 3D 画布旁边挤着看 8 行小字。
-    对一个目标是「让世界像真的在运行」的产品，这与「观测优先」原则直接冲突。
-    §4.2 P4 的方案是：把「世界实时事件流 + 主要角色当前行动 + 宏观指标 + 世界时钟」
-    聚合为一页，作为侧栏置顶第 3 项。
-
-  数据来源（全部复用既有端点，不新增后端接口）：
-    · 沙盘总览  GET /api/worlds/:id/sandbox/overview   → 角色当前状态快照（states[]）
-    · 沙盘实时流 GET /api/worlds/:id/sandbox/stream     → 13 类事件（SSE，与沙盘同一契约）
-    · 世界时钟  GET /api/worlds/:id/world-clock         → 时间锚点（前端每秒自行推算）
-    · 宏观状态  GET /api/worlds/:id/macro/state         → 人口/粮价/民怨/季节收成
-    · 因果链    GET /api/worlds/:id/world-events/:eventId/causality → 父链/直接后果（M6）
-
-  设计取舍：
-    · 本页**只读观测 + 两个时间控制**（开始推进 / 推进一轮），不做干预注入——干预属于沙盘页的职责，
-      同一功能两处入口正是本方案要消除的问题（§3 原则 4「同一件事只有一个入口」）。
-    · 事件流保留 200 条上限：长时间挂机不会把内存吃满，也不会让用户觉得「刷不完」。
-    · 时间控制按钮的初始状态是「未知」而不是假装「运行中」——pause 状态来自 SSE 的 clock 事件，
-      在首个事件到达前显示「连接中」，避免错误地告诉用户世界正在推进。
+  Reads only, plus the two time controls; intervening belongs to the map page, and a second entry
+  for the same action is the duplication this page exists to remove. Sources: sandbox overview,
+  the sandbox SSE stream, the world clock, macro state, and the causality endpoint.
 -->
 <template>
-  <PageShell width="wide" fill title="世界直播">
+  <PageShell width="wide" fill :title="t('nav.item.live.name')">
     <template #actions>
       <RuntimeStatusPill
         :status="runStatus"
         :status-label="runStatusLabel"
         :time-text="clockText"
         :time-tooltip="clockTooltip"
-        :primary-text="runStatus === 'stopped' ? '开启世界运行' : '开始推进'"
-        pause-text="暂停"
-        advance-text="推进一轮"
+        :primary-text="runStatus === 'stopped' ? t('world.clock.startRun') : t('world.clock.resume')"
+        :pause-text="t('world.clock.pause')"
+        :advance-text="t('world.clock.advance')"
         :busy="clockBusy"
         @primary="toggleRun"
         @advance="advanceOne"
@@ -55,16 +38,15 @@
     <div class="wl-bar">
       <span class="wl-live" :class="{ 'is-off': !liveConnected }">
         <i class="wl-dot" aria-hidden="true"></i>
-        {{ liveConnected ? '实时连接中' : '未连接实时流（正在重试）' }}
+        {{ liveConnected ? t('world.live.connected') : t('world.live.disconnected') }}
       </span>
       <span class="wl-bar-sep"></span>
-      <span class="wl-bar-item">世界时钟速率 ×{{ clock.rate ?? '—' }}</span>
-      <span class="wl-bar-item">世界第 {{ (clock.gameDay || 0) + 1 }} 日</span>
+      <span class="wl-bar-item">{{ t('world.live.rate', { rate: clock.rate ?? '—' }) }}</span>
       <span class="wl-bar-spacer"></span>
-      <span class="wl-bar-item wl-muted">点击一条事件可看因果链</span>
+      <span class="wl-bar-item wl-muted">{{ t('world.live.chainHint') }}</span>
     </div>
 
-    <!-- ===== 实时因果浮层：仅 importance≥3 且带 cause 的事件（V1.2 M6） ===== -->
+    <!-- ===== 实时因果浮层：仅 importance≥3 且带 cause 的事件（V1.2） ===== -->
     <transition name="wl-cause">
       <div
         v-if="causeOverlay"
@@ -74,11 +56,20 @@
         @click="openCauseDrawer"
         @keyup.enter="openCauseDrawer"
       >
-        <button type="button" class="wl-cause-close" title="收起" @click.stop="causeOverlay = null">×</button>
-        <div class="wl-cause-kicker">因为…所以…</div>
-        <div class="wl-cause-title">{{ causeOverlay.title || '世界上发生了一件事' }}</div>
-        <div class="wl-cause-cause">因为「{{ causeOverlay.causeTitle }}」</div>
-        <div class="wl-cause-action">查看因果链 →</div>
+        <button
+          type="button"
+          class="wl-cause-close"
+          :title="t('world.live.collapse')"
+          @click.stop="causeOverlay = null"
+        >
+          ×
+        </button>
+        <div class="wl-cause-kicker">{{ t('world.live.causeKicker') }}</div>
+        <div class="wl-cause-title">{{ causeOverlay.title || t('world.live.causeTitleFallback') }}</div>
+        <div class="wl-cause-cause">
+          {{ t('world.live.causeOf', { title: causeOverlay.causeTitle }) }}
+        </div>
+        <div class="wl-cause-action">{{ t('world.live.causeAction') }}</div>
       </div>
     </transition>
 
@@ -87,18 +78,20 @@
       <!-- 左：此刻动态流 -->
       <section class="wl-card wl-feed-card">
         <header class="wl-card-head">
-          <h2 class="wl-card-title">此刻动态</h2>
-          <el-tag size="small" effect="plain">{{ feed.length }} 条</el-tag>
+          <h2 class="wl-card-title">{{ t('world.live.feedTitle') }}</h2>
+          <el-tag size="small" effect="plain">{{ t('world.live.feedCount', { count: feed.length }) }}</el-tag>
           <span class="wl-card-spacer"></span>
-          <el-button size="small" text :disabled="!feed.length" @click="feed = []">清空</el-button>
+          <el-button size="small" text :disabled="!feed.length" @click="feed = []">{{
+            t('world.live.clear')
+          }}</el-button>
         </header>
 
         <EmptyState
           v-if="!feed.length"
           size="panel"
-          title="还没有动态"
-          desc="世界每推进一步，角色做了什么、说了什么，会出现在这里。"
-          primary-text="去世界地图推进世界"
+          :title="t('world.live.feedEmptyTitle')"
+          :desc="t('world.live.feedEmptyDesc')"
+          :primary-text="t('world.live.feedEmptyAction')"
           @primary="go('/sandbox')"
         />
         <ol v-else class="wl-feed">
@@ -107,12 +100,12 @@
             :key="i"
             class="wl-feed-item"
             :class="{ 'is-clickable': it.eventId != null }"
-            :title="it.fullTime || (it.eventId != null ? '点击查看这件事的因果链' : '')"
+            :title="it.fullTime || (it.eventId != null ? t('world.live.clickForChain') : '')"
             @click="openFeedItem(it)"
           >
             <span v-if="it.showDay" class="wl-feed-day">{{ it.dayLabel }}</span>
             <span class="wl-feed-time">{{ it.time }}</span>
-            <el-tag size="small" effect="plain" class="wl-feed-badge">{{ it.badge }}</el-tag>
+            <el-tag size="small" effect="plain" class="wl-feed-badge">{{ badgeLabel(it) }}</el-tag>
             <span class="wl-feed-text">{{ it.text }}</span>
           </li>
         </ol>
@@ -122,16 +115,16 @@
       <div class="wl-side">
         <section class="wl-card">
           <header class="wl-card-head">
-            <h2 class="wl-card-title">角色当前行动</h2>
+            <h2 class="wl-card-title">{{ t('world.live.actorsTitle') }}</h2>
             <el-tag size="small" effect="plain">{{ actorTotal }}</el-tag>
             <span class="wl-card-spacer"></span>
-            <el-button size="small" text @click="go('/characters')">全部角色 →</el-button>
+            <el-button size="small" text @click="go('/characters')">{{ t('world.live.allActors') }}</el-button>
           </header>
           <EmptyState
             v-if="!actors.length"
             size="panel"
-            title="没有在场景里的角色"
-            desc="世界开始推进后，角色会进入场景并产生行动。"
+            :title="t('world.live.actorsEmptyTitle')"
+            :desc="t('world.live.actorsEmptyDesc')"
           />
           <ul v-else class="wl-actors">
             <li
@@ -140,16 +133,21 @@
               class="wl-actor"
               :title="
                 a.count > 1
-                  ? `同名且当前状态相同的 ${a.count} 个角色（本页合并显示：${a.refs.join('、')}）；完整名单见「普通人群」页`
+                  ? t('world.live.duplicateHint', {
+                      count: a.count,
+                      refs: a.refs.join(t('common.text.listSeparator'))
+                    })
                   : ''
               "
               @click="go('/characters')"
             >
               <span class="wl-actor-name">{{ a.npcName || a.npcRef }}</span>
-              <el-tag v-if="a.npcType !== 'common'" size="small" effect="plain" type="warning">特殊</el-tag>
+              <el-tag v-if="a.npcType !== 'common'" size="small" effect="plain" type="warning">{{
+                t('world.live.special')
+              }}</el-tag>
               <span v-if="a.count > 1" class="wl-actor-dup">×{{ a.count }}</span>
               <span class="wl-actor-action" :title="a.actionText || a.statusText || ''">{{
-                a.actionText || a.statusText || '暂无行动记录'
+                a.actionText || a.statusText || t('world.live.noAction')
               }}</span>
             </li>
           </ul>
@@ -157,29 +155,38 @@
 
         <section class="wl-card">
           <header class="wl-card-head">
-            <h2 class="wl-card-title">宏观快照</h2>
+            <h2 class="wl-card-title">{{ t('world.live.macroTitle') }}</h2>
             <span class="wl-card-spacer"></span>
-            <el-button size="small" text @click="go('/graph')">世界图谱 →</el-button>
+            <el-button size="small" text @click="go('/graph')">{{ t('world.live.worldGraph') }}</el-button>
           </header>
           <div class="wl-metrics">
-            <MetricCard label="人口" :value="macro?.population" unit="口" hint="宏观人口池总量" />
             <MetricCard
-              label="粮价"
+              :label="t('world.live.population')"
+              :value="macro?.population"
+              :unit="t('world.live.populationUnit')"
+              :hint="t('world.live.populationHint')"
+            />
+            <MetricCard
+              :label="t('world.live.grainPrice')"
+              :unit="t('world.live.grainPriceUnit')"
               :value="macro?.grainPrice != null ? Math.round(macro.grainPrice) : null"
-              unit="文/石"
-              :hint="macro?.marketActivity != null ? `市集活跃度 ${Math.round(macro.marketActivity)}` : '市集活跃度 —'"
+              :hint="
+                macro?.marketActivity != null
+                  ? t('world.live.marketActivity', { value: Math.round(macro.marketActivity) })
+                  : t('world.live.marketActivityUnknown')
+              "
             />
             <MetricCard
-              label="民怨"
+              :label="t('world.live.grievance')"
               :value="macro?.grievance != null ? Math.round(macro.grievance) : null"
-              :hint="macro?.topIssue ? `当前主要议题：${macro.topIssue}` : '暂无显著议题'"
+              :hint="macro?.topIssue ? t('world.live.topIssue', { issue: macro.topIssue }) : t('world.live.noIssue')"
             />
             <MetricCard
-              label="季节 · 收成"
+              :label="t('world.live.seasonHarvest')"
               :value="seasonText"
               :missing="!macro?.season"
-              missing-reason="世界运行满 1 天后生成"
-              :hint="macro?.topFaction ? `主导势力：${macro.topFaction}` : ''"
+              :missing-reason="t('world.live.seasonMissing')"
+              :hint="macro?.topFaction ? t('world.live.topFaction', { faction: macro.topFaction }) : ''"
             />
           </div>
         </section>
@@ -199,12 +206,20 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
+import { useI18n } from 'vue-i18n'
 import PageShell from '@/shared/layout/PageShell.vue'
 import EmptyState from '@/shared/components/EmptyState.vue'
 import MetricCard from '@/shared/components/MetricCard.vue'
 import RuntimeStatusPill from '@/shared/components/RuntimeStatusPill.vue'
 import { createSubscription } from '@/shared/sse/sseClient'
-import { engineSecondNow, gameSecondNow, formatWorldTimeMinute, calendarNameOf } from '@/shared/worldClock'
+import {
+  engineSecondNow,
+  gameSecondNow,
+  formatWorldTimeMinute,
+  formatWorldDateLabel,
+  parseWorldTimeText,
+  calendarNameOf
+} from '@/shared/worldClock'
 import {
   fetchSandboxOverview,
   sandboxStreamUrl,
@@ -219,6 +234,7 @@ import CausalityDrawer from '@/features/causality/CausalityDrawer.vue'
 
 const route = useRoute()
 const router = useRouter()
+const { t } = useI18n()
 const projectId = Number(route.params.id)
 
 /** 实时连接状态（false 时顶部条会明说「未连接」，而不是让用户对着空列表猜） */
@@ -247,7 +263,7 @@ const liveGameSecond = ref(null)
 const macro = ref(null)
 /** 此刻动态流（最新在前，上限 200 条） */
 const feed = ref([])
-/** 因果抽屉（V1.2 M6） */
+/** 因果抽屉（V1.2） */
 const causalityVisible = ref(false)
 const causalityEventId = ref(null)
 /** 实时因果浮层（仅 importance≥3 且带 cause；6 秒自动收起） */
@@ -275,40 +291,55 @@ const runStatus = computed(() => {
   return clock.paused ? 'paused' : 'running'
 })
 const runStatusLabel = computed(() =>
-  runStatus.value === 'idle' ? '连接中' : runStatus.value === 'stopped' ? '已停止' : ''
+  runStatus.value === 'idle'
+    ? t('world.live.statusConnecting')
+    : runStatus.value === 'stopped'
+      ? t('world.live.statusStopped')
+      : ''
 )
 
-/** 世界时间文本（沙盘页同款格式：青禾村历 0420年05月15日 06时00分） */
+/**
+ * 世界时间文本（沙盘页同款格式：世界历 0420年05月15日 06时00分）。
+ *
+ * <p>前面加「现在」：本页同时显示两类时间——胶囊是<b>此刻</b>的推算时钟，事件行是<b>那件事发生</b>
+ * 时的时刻。两者都带 HH:mm 却不标语义时，玩家会以为系统有两个时钟在互相打脸（实测「世界历 15:36」
+ * 与「15:56」并存）。</p>
+ */
 const clockText = computed(() => {
   if (liveGameSecond.value == null) return ''
-  return formatWorldTimeMinute(liveGameSecond.value, clock.calendarName || '世界历')
+  return t('world.live.now', {
+    time: formatWorldTimeMinute(liveGameSecond.value, clock.calendarName)
+  })
 })
 const clockTooltip = computed(() => {
-  if (liveGameSecond.value == null) return '正在从实时流获取世界时间…'
-  return `${clockText.value}（世界时钟速率 ×${clock.rate ?? '—'}；时间由锚点 + 速率在前端推算，每秒刷新）`
+  if (liveGameSecond.value == null) return t('world.live.clockTooltipPending')
+  return t('world.live.clockTooltip', { time: clockText.value, rate: clock.rate ?? '—' })
 })
 
-/** 季节枚举（后端按 spring/summer/autumn/winter 存）→ 中文；未知值原样返回，不编造 */
-const SEASON_LABEL = { spring: '春季', summer: '夏季', autumn: '秋季', winter: '冬季' }
+/** 季节枚举（后端按 spring/summer/autumn/winter 存）→ 本语言；未知值原样返回，不编造 */
+const seasonLabel = (key) =>
+  ({
+    spring: t('world.live.seasonSpring'),
+    summer: t('world.live.seasonSummer'),
+    autumn: t('world.live.seasonAutumn'),
+    winter: t('world.live.seasonWinter')
+  })[key]
 
 /** 季节 · 收成文本（缺一不可，避免出现「— · 」这类半截值） */
 const seasonText = computed(() => {
   const s = macro.value?.season
   const h = macro.value?.harvestFactor
   if (!s) return null
-  const label = SEASON_LABEL[String(s).toLowerCase()] || s
+  const label = seasonLabel(String(s).toLowerCase()) || s
   return h ? `${label} · ${Number(h).toFixed(2)}` : label
 })
 
 /**
- * 角色当前行动：特殊 NPC 优先，其次按紧迫度、最后按名字稳定排序。
+ * Current actions: named characters first, then urgency, then name.
  *
- * <p>先按「名字 + 当前行动」合并同名同状态的角色。这不是为了少显示几行，而是因为
- * 实测样例世界里 10 个普通 NPC 只有 5 个不同名字（`npc:8..17` → 沈穗/柳三娘/铁柱/陈墨/林小竹 各两个），
- * 两行完全一样时读者无法判断是同一人被列了两次、还是真有两个人，只好去数名单——
- * 合并后标注「×N」并给出 ref 列表 tooltip，信息不减、歧义消除。</p>
- *
- * <p>排序必须稳定，否则每次 SSE 覆盖状态都会让列表跳动，读者无法连续追踪某个角色。</p>
+ * Identical name and action are merged into one row with a ×N count and a tooltip listing the
+ * refs, because sample worlds reuse names and two identical rows read as a duplicate and send the
+ * reader back to the roster. The order is stable so an SSE state overwrite does not reshuffle rows.
  */
 const actors = computed(() => {
   const byKey = new Map()
@@ -339,14 +370,11 @@ const actors = computed(() => {
 const actorTotal = computed(() => Object.keys(statesMap).length)
 
 /**
- * 角色此刻在做什么。
+ * What a character is doing right now.
  *
- * <p>状态表里的 {@code actionText} 只有「正在移动/正在说话」时才有值，平时是空的，
- * 于是整列退化成同一个「空闲」——看起来像 14 个人都站着不动。这里按优先级取：
- * 状态表行动 → 最近一次行动流里做过的事 → 状态短句（过滤掉「空闲」这类无信息值）。</p>
- *
- * @param {object} a 角色状态
- * @returns {string} 可读的行动短语（可能为空）
+ * `actionText` is only filled while moving or speaking, so the column otherwise collapses into
+ * one idle label. Priority: state action, then the last action from the stream, then the short
+ * state phrase, dropping values that carry no information such as idle.
  */
 function activityOf(a) {
   const clean = (v) => (v && !/^空闲$/.test(String(v).trim()) ? String(v).trim() : '')
@@ -404,15 +432,14 @@ function applyStates(list) {
   }
 }
 
-function mkItem(time, badge, text, meta = {}) {
-  // 世界时间文本形如「青禾村历 0420年05月15日 06时00分」：日期进分组标题，行内只留 HH:mm。
-  // 逐行写全历法名+年月日时分会把事件本身挤出视线，同一屏里这些字段还完全重复。
-  const m = /^(.*?)\s*(\d{4})年(\d{2})月(\d{2})日\s*(\d{2})时(\d{2})分$/.exec(String(time || ''))
+function mkItem(time, badgeKey, text, meta = {}) {
+  // Calendar dates move into the group label and the row only shows the time of day.
+  const parts = parseWorldTimeText(time)
   return {
-    time: m ? `${m[5]}:${m[6]}` : String(time || ''),
-    dayLabel: m ? `${m[2]}年${m[3]}月${m[4]}日` : '',
-    fullTime: m ? String(time || '') : '',
-    badge,
+    time: parts ? `${parts.hour}:${parts.minute}` : String(time || ''),
+    dayLabel: parts ? formatWorldDateLabel(parts) : '',
+    fullTime: parts ? String(time || '') : '',
+    badgeKey,
     text: humanize(toDisplayText(text).slice(0, 300)),
     eventId: meta.eventId ?? null,
     causeEventId: meta.causeEventId ?? null,
@@ -446,27 +473,34 @@ function timeOf(v) {
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`
 }
 
+function badgeLabel(it) {
+  return it.badgeKey ? t(it.badgeKey) : it.badge || ''
+}
+
 /**
  * 关系事件的正文带内部数值（实测直接上屏成「好感 5→13（累计 Δ8，8 次往来），信任 0→0，状态=陌生」）：
  * 直播是给玩家看的，只留人话部分（关系变化 + 起因），数值留给因果抽屉与调试页。
  */
 function readable(text) {
   if (!text) return text
-  const cut = text.indexOf('好感 ')
-  if (cut < 0) return text
+  const cuts = ['好感 ', 'Affection '].map((marker) => text.indexOf(marker)).filter((index) => index >= 0)
+  if (!cuts.length) return text
+  const cut = Math.min(...cuts)
   const head = text.slice(0, cut).replace(/[；;，,]\s*$/, '')
-  const reason = text.match(/起因：(.+)$/)
-  const merged = [head, reason ? `起因：${reason[1]}` : ''].filter(Boolean).join('；')
+  const reason = text.match(/(?:起因|Reason|reason)[：:]\s*(.+)$/)
+  const merged = [head, reason ? t('narrative.feed.reason', { reason: reason[1] }) : '']
+    .filter(Boolean)
+    .join(t('narrative.feed.clauseSeparator'))
   return merged || head || text
 }
 
 /** 追加一条动态（最新在前；超出上限丢弃最旧的；同一条文案连着来两次只留一条） */
-function pushFeed(badge, text, meta = {}) {
+function pushFeed(badgeKey, text, meta = {}) {
   if (!text) return
   const shown = readable(humanize(text))
   const head = feed.value[0]
-  if (head && head.badge === badge && head.text === shown) return
-  feed.value.unshift(mkItem(timeOf(new Date()), badge, shown, meta))
+  if (head && head.badgeKey === badgeKey && head.text === shown) return
+  feed.value.unshift(mkItem(timeOf(new Date()), badgeKey, shown, meta))
   if (feed.value.length > FEED_LIMIT) feed.value.length = FEED_LIMIT
   if (Number(meta.importance || 0) >= 3 && meta.causeEventId != null && meta.eventId != null) {
     showCauseOverlay(meta, shown)
@@ -483,7 +517,7 @@ async function showCauseOverlay(meta, text) {
   causeOverlay.value = {
     eventId,
     title: meta.title || text,
-    causeTitle: '先前发生的事',
+    causeTitle: t('world.live.causeEarlier'),
     causeEventId: meta.causeEventId
   }
   if (causeTimer) {
@@ -520,14 +554,9 @@ function openFeedItem(it) {
 }
 
 /**
- * 首屏铺最近的历史事件。
- *
- * <p>必要性（实测）：世界默认是暂停的，只订阅 SSE 的话「此刻动态」在用户第一次进页时永远是空面板——
- * 用户第一眼看到的不是「世界已经运行过」的证据，而是一个空框，反而削弱了「世界在真实运行」的感受。</p>
- *
- * <p><b>为什么按类别分别取</b>：事件表里 93% 是关系数值（好感 100→100（Δ0）），一次取 30 条
- * 最近事件几乎全是账本行。这里只请求「有人做了什么」的六类事件，再在前端按世界时间合并、
- * 压成一句话（见 {@code shared/narrative/worldFeed}）。</p>
+ * Seeds the feed with recent history: the world is paused by default, so SSE alone would leave the
+ * panel empty on first visit. Only the five kinds that mean "someone did something" are requested,
+ * because 93% of the event table is relation deltas that read as ledger lines.
  */
 const FEED_KINDS = ['action', 'move_encounter', 'dialog', 'fact', 'world']
 
@@ -566,19 +595,36 @@ function handleSseEvent(name, data) {
       break
     }
     case 'npc:thought':
-      pushFeed('想法', `${nameOf(data.npcRef)}：${data.text}`)
+      pushFeed(
+        'narrative.badge.thought',
+        t('narrative.feed.spokenLine', { name: nameOf(data.npcRef), text: data.text || '' })
+      )
       break
     case 'npc:talk':
-      pushFeed('对话', `${nameOf(data.npcRef)}：${data.text || ''}`)
+      pushFeed(
+        'narrative.badge.talk',
+        t('narrative.feed.spokenLine', { name: nameOf(data.npcRef), text: data.text || '' })
+      )
       break
     case 'npc:encounter':
-      pushFeed('相遇', data.greet || data.message || '')
+      pushFeed('narrative.badge.encounter', data.greet || data.message || '')
       break
     case 'npc:walking':
-      pushFeed('移动', `${data.npcName || nameOf(data.npcRef)} 正走向 ${data.targetLocationName || '某处'}`)
+      pushFeed(
+        'narrative.badge.walking',
+        t('narrative.feed.walkingTo', {
+          name: data.npcName || nameOf(data.npcRef),
+          target: data.targetLocationName || t('narrative.feed.somewhere')
+        })
+      )
       break
     case 'npc:arrived':
-      pushFeed('到达', `${nameOf(data.npcRef)} 到达${data.locationName ? `（${data.locationName}）` : ''}`)
+      pushFeed(
+        'narrative.badge.arrived',
+        data.locationName
+          ? t('narrative.feed.arrivedAt', { name: nameOf(data.npcRef), place: data.locationName })
+          : t('narrative.feed.arrived', { name: nameOf(data.npcRef) })
+      )
       break
     case 'npc:join':
       if (data.npcRef)
@@ -588,17 +634,17 @@ function handleSseEvent(name, data) {
           npcName: data.name,
           npcType: data.npcType
         }
-      pushFeed('登场', `${data.name || data.npcRef} 进入场景`)
+      pushFeed('narrative.badge.join', t('narrative.feed.enteredScene', { name: data.name || data.npcRef }))
       break
     case 'npc:leave':
       delete statesMap[data.npcRef]
-      pushFeed('退场', `${data.name || data.npcRef} 离开场景`)
+      pushFeed('narrative.badge.leave', t('narrative.feed.leftScene', { name: data.name || data.npcRef }))
       break
     case 'scene:event': {
       // 与历史事件同一口径：关系数值/传播过程不进用户视野，只留「有人做了什么」
       const described = describeEvent(data, { resolveName: resolveNpcName })
       if (described) {
-        pushFeed(described.badge, described.text, {
+        pushFeed(described.badgeKey, described.text, {
           eventId: data.id ?? data.eventId,
           causeEventId: data.causeEventId,
           importance: data.importance,
@@ -610,11 +656,19 @@ function handleSseEvent(name, data) {
     case 'clock': {
       const was = clock.paused
       applyClockPayload(data)
-      if (was !== data.paused) pushFeed('时钟', data.paused ? '世界已暂停' : '世界继续运行')
+      if (was !== data.paused) {
+        pushFeed(
+          'narrative.badge.clock',
+          data.paused ? t('narrative.feed.worldPaused') : t('narrative.feed.worldContinued')
+        )
+      }
       break
     }
     case 'weather':
-      pushFeed('天气', data.message || `天气变化：${data.condition || ''}`)
+      pushFeed(
+        'narrative.badge.weather',
+        data.message || t('narrative.feed.weatherChanged', { condition: data.condition || '' })
+      )
       break
     default:
       break
@@ -623,7 +677,7 @@ function handleSseEvent(name, data) {
 
 /** npcRef → 可读名字（状态表里没有时回落到 ref 本身，绝不显示 undefined） */
 function nameOf(ref) {
-  if (!ref) return '未知角色'
+  if (!ref) return t('narrative.feed.unknownCharacter')
   return statesMap[ref]?.npcName || ref
 }
 
@@ -635,24 +689,24 @@ function nameOf(ref) {
  */
 async function toggleRun() {
   if (runStatus.value === 'idle') {
-    ElMessage.info('正在连接世界实时流，稍后再试')
+    ElMessage.info(t('world.live.message.connecting'))
     return
   }
   clockBusy.value = true
   try {
     if (runStatus.value === 'stopped') {
       await sandboxInterveneClock(projectId, { worldRunning: 1, paused: false })
-      ElMessage.success('世界运行已开启：世界开始推进')
+      ElMessage.success(t('world.live.message.runStarted'))
     } else if (runStatus.value === 'paused') {
       await sandboxInterveneClock(projectId, { paused: false })
-      ElMessage.success('世界已恢复推进')
+      ElMessage.success(t('world.live.message.resumed'))
     } else {
       await sandboxInterveneClock(projectId, { paused: true })
-      ElMessage.success('世界已暂停（时间冻结）')
+      ElMessage.success(t('world.live.message.paused'))
     }
     await refreshClock()
   } catch (e) {
-    ElMessage.error(`时间控制失败：${e?.message || '未知错误'}`)
+    ElMessage.error(t('world.live.message.clockFailed', { message: e?.message || t('common.text.unknownError') }))
   } finally {
     clockBusy.value = false
   }
@@ -665,7 +719,7 @@ async function advanceOne() {
     await sandboxInterveneClock(projectId, { advance: true })
     await refreshClock()
   } catch (e) {
-    ElMessage.error(`推进失败：${e?.message || '未知错误'}`)
+    ElMessage.error(t('world.live.message.advanceFailed', { message: e?.message || t('common.text.unknownError') }))
   } finally {
     clockBusy.value = false
   }
@@ -723,7 +777,7 @@ function connectStream() {
       },
       onGiveUp: () => {
         liveConnected.value = false
-        ElMessage.warning('实时连接重试达上限：本页数据已停止刷新，可刷新页面重连')
+        ElMessage.warning(t('world.live.message.streamGaveUp'))
       }
     })
   } catch (_) {
@@ -776,8 +830,8 @@ onBeforeUnmount(() => {
   padding: 8px 12px;
   background: var(--bg-layer-1);
   border: 1px solid var(--border-l1);
-  border-radius: var(--radius-md, 10px);
-  font-size: 0.78rem;
+  border-radius: var(--radius-md);
+  font-size: var(--fs-body-sm);
   color: var(--text-secondary);
   white-space: nowrap;
   overflow: hidden;
@@ -796,7 +850,7 @@ onBeforeUnmount(() => {
 .wl-dot {
   width: 6px;
   height: 6px;
-  border-radius: 50%;
+  border-radius: var(--radius-circle);
   background: currentColor;
 }
 .wl-bar-sep {
@@ -818,7 +872,18 @@ onBeforeUnmount(() => {
   text-overflow: ellipsis;
 }
 
-/* ===== 实时因果浮层（V1.2 M6）：只对 importance≥3 且带 cause 的实时事件出现 ===== */
+/* Phone portrait: the bar opts every item out of shrinking, so the trailing hint ran past the
+   clipped edge instead of ellipsising. On this tier the items may shrink and the ellipsis works. */
+html[data-viewport='phone'] .wl-bar-item {
+  flex-shrink: 1;
+  min-width: 0;
+}
+html[data-viewport='phone'] .wl-bar {
+  gap: 8px;
+  padding: 8px 10px;
+}
+
+/* ===== 实时因果浮层（V1.2）：只对 importance≥3 且带 cause 的实时事件出现 ===== */
 .wl-cause {
   position: fixed;
   right: 24px;
@@ -829,7 +894,7 @@ onBeforeUnmount(() => {
   background: var(--bg-layer-1, #fff);
   border: 1px solid var(--border-l1, #e5e7eb);
   border-left: 3px solid var(--color-primary, #2563eb);
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   box-shadow: 0 10px 30px rgba(15, 23, 42, 0.14);
   cursor: pointer;
   text-align: left;
@@ -844,41 +909,41 @@ onBeforeUnmount(() => {
   border: 0;
   background: transparent;
   color: var(--text-tertiary, #9ca3af);
-  font-size: 16px;
+  font-size: var(--fs-subtitle);
   line-height: 1;
   cursor: pointer;
   padding: 4px;
 }
 .wl-cause-kicker {
-  font-size: 10px;
+  font-size: var(--fs-caption);
   letter-spacing: 0.14em;
   color: var(--color-primary, #2563eb);
   font-weight: 700;
 }
 .wl-cause-title {
   margin-top: 5px;
-  font-size: 13px;
+  font-size: var(--fs-body-sm);
   line-height: 1.5;
   font-weight: 650;
   color: var(--text-primary, #111827);
 }
 .wl-cause-cause {
   margin-top: 4px;
-  font-size: 11.5px;
+  font-size: var(--fs-meta);
   line-height: 1.55;
   color: var(--text-secondary, #6b7280);
 }
 .wl-cause-action {
   margin-top: 8px;
-  font-size: 11px;
+  font-size: var(--fs-caption);
   color: var(--color-primary, #2563eb);
   font-weight: 600;
 }
 .wl-cause-enter-active,
 .wl-cause-leave-active {
   transition:
-    opacity 0.18s ease,
-    transform 0.18s ease;
+    opacity var(--duration-control) var(--ease-standard),
+    transform var(--duration-control) var(--ease-standard);
 }
 .wl-cause-enter-from,
 .wl-cause-leave-to {
@@ -887,7 +952,7 @@ onBeforeUnmount(() => {
 }
 
 /* ===== 两栏栅格：左宽右窄；1024 档以下由外壳进入 medium，本页随之收成单栏 =====
-   2026-11-27 重构：两栏改为**吃满页头之后的剩余高度**（原先卡片各自 max-height:62vh/34vh，
+ 重构：两栏改为**吃满页头之后的剩余高度**（原先卡片各自 max-height:62vh/34vh，
    1440×960 下右栏「角色当前行动」列表被切在半行上，页面底部还空着 100px 背景）。
    现在整页不滚动，事件流与角色列表各自在卡片内滚动。 */
 .wl-grid {
@@ -921,7 +986,7 @@ onBeforeUnmount(() => {
   flex-direction: column;
   background: var(--surface-content, var(--bg-layer-1));
   border: 1px solid var(--border-l1);
-  border-radius: var(--radius-md, 12px);
+  border-radius: var(--radius-md);
   padding: 12px 14px;
   min-width: 0;
   min-height: 0;
@@ -934,7 +999,7 @@ onBeforeUnmount(() => {
 }
 .wl-card-title {
   margin: 0;
-  font-size: 0.92rem;
+  font-size: var(--fs-subtitle);
   font-weight: 700;
   color: var(--text-primary);
 }
@@ -961,7 +1026,7 @@ onBeforeUnmount(() => {
   gap: 8px;
   padding: 6px 2px;
   border-bottom: 1px dashed var(--border-l1);
-  font-size: 0.8rem;
+  font-size: var(--fs-body);
   line-height: 1.6;
 }
 .wl-feed-item:last-child {
@@ -977,7 +1042,7 @@ onBeforeUnmount(() => {
 .wl-feed-day {
   flex-shrink: 0;
   color: var(--text-placeholder);
-  font-size: 0.72rem;
+  font-size: var(--fs-meta);
   font-weight: 600;
   white-space: nowrap;
 }
@@ -985,7 +1050,7 @@ onBeforeUnmount(() => {
   flex-shrink: 0;
   color: var(--text-tertiary);
   font-variant-numeric: tabular-nums;
-  font-size: 0.72rem;
+  font-size: var(--fs-meta);
   white-space: nowrap;
 }
 .wl-feed-badge {
@@ -1013,7 +1078,7 @@ onBeforeUnmount(() => {
   padding: 6px 2px;
   cursor: pointer;
   border-bottom: 1px dashed var(--border-l1);
-  font-size: 0.8rem;
+  font-size: var(--fs-body);
 }
 .wl-actor:last-child {
   border-bottom: none;
@@ -1029,10 +1094,10 @@ onBeforeUnmount(() => {
 /* 同名同状态合并标记：弱化但可见，鼠标悬停给出 ref 列表 */
 .wl-actor-dup {
   flex-shrink: 0;
-  font-size: 0.7rem;
+  font-size: var(--fs-meta);
   font-weight: 600;
   padding: 0 5px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   color: var(--text-tertiary);
   background: var(--bg-layer-2);
   border: 1px solid var(--border-l1);

@@ -129,7 +129,7 @@ class WorldClockServiceTest {
     }
 
     /**
-     * 世界历时间点 → 游戏总秒数（2026-08-19 世界初始化第 5 步）：按 1年=12月=30日=360日 换算。
+ * 世界历时间点 → 游戏总秒数（世界初始化第 5 步）：按 1年=12月=30日=360日 换算。
      */
     @Test
     void calendarToGameSecondConverts() {
@@ -159,7 +159,7 @@ class WorldClockServiceTest {
         assertEquals(86400L + 59L, WorldClockService.calendarToGameSecond(1, 1, 2, 0, 0, 60), "second=60 夹到 59");
     }
 
-    // ==================== M1 前端实时时钟便捷字段（世界演化与游戏时间系统，2026-09-03） ====================
+    // ==================== 前端实时时钟便捷字段（世界演化与游戏时间系统） ====================
 
     /**
      * 当日小时内分钟：floor(gameSecond/60)%60，跨小时/跨日自动进位。

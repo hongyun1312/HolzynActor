@@ -20,7 +20,7 @@ package com.holzyn.actor.domain.world.adjudicate.service;
 
 import com.holzyn.actor.domain.world.adjudicate.model.ActionIntent;
 import com.holzyn.actor.domain.world.adjudicate.model.IntentKind;
-import com.holzyn.actor.shared.dto.ActionPlanView;
+import com.holzyn.actor.shared.dto.agent.ActionPlanView;
 import com.holzyn.actor.shared.util.ActionTexts;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
@@ -43,7 +43,7 @@ import tools.jackson.databind.ObjectMapper;
  *   <li>动作类型先读 {@code actionType}、空则读 {@code type}。只读 {@code type} 会把
  *       {@code start_action}/{@code move_to} 这类<b>动作类型</b>当成「语义分类」，于是
  *       {@code rest}/{@code custom}/{@code move}/{@code speak} 全部落进 {@code OTHER}，
- *       规则链整条形同虚设（2026-11-08 整世界长跑：8 个角色 3 游戏小时零 consume / 零 trade）；</li>
+ * 规则链整条形同虚设（整世界长跑：8 个角色 3 游戏小时零 consume / 零 trade）；</li>
  *   <li>动作文本先 {@link ActionTexts#unwrap} 再分类——模型偶尔把内层契约套成字符串，
  *       不解包就是拿整段 JSON 去认买卖词；</li>
  *   <li>词表分类落空、且计划<b>没有</b> {@code actionType} 时，再按自由文本认一次。

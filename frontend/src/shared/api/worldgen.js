@@ -17,7 +17,7 @@
  */
 
 // 工作流世界观生成 API：创意发散生成任务 / 节点操作 / 6 维预览确认 / SSE 进度
-// 后端 WorldGenController（/api/worldgen）。R6-A3：普通请求换成生成客户端；两条 SSE 走 streamFetch。
+// 后端 WorldGenController（api/worldgen）。：普通请求换成生成客户端；两条 SSE 走 streamFetch。
 import { configuration, unwrap } from './client'
 import { WorldGenApi } from './generated/api/world-gen-api'
 import { streamFetch, SSE_EVENTS } from '@/shared/sse/sseClient'
@@ -53,10 +53,20 @@ export const confirmWorldgenTask = (taskId) => unwrap(worldGenApi.worldgenConfir
 // ==================== SSE 进度流（生成型，GET） ====================
 // 事件约定：log={level,message,time}（控制台行）、stage={name,index,total}（阶段进度）、
 // result=任务结果（{taskId,status,nodeCount}）、error={message}（任务失败）。
-// 返回 Promise<result>；error 事件抛 Error。断线不重连（生成型语义：防重复执行）。
-export const worldgenStream = async (taskId, handlers = {}) => {
+// error 事件抛 Error。断线不重连（生成型语义：防重复执行）。
+//
+// 返回可取消句柄 { promise, cancel }：调用方在「换任务 / 离开页面」时必须 cancel，
+// 否则旧任务的流仍会把日志推进同一个控制台，看起来像新一轮还在输出上一次的内容。
+/**
+ * 打开任务进度流（可取消）。
+ *
+ * @param taskId 任务 ID
+ * @param handlers { onLog, onStage, onResult }
+ * @return {{promise: Promise<object|null>, cancel: Function}}
+ */
+export const openWorldgenStream = (taskId, handlers = {}) => {
   let lastErr = null
-  const { promise } = streamFetch({
+  const handle = streamFetch({
     url: `/api/v1/worldgen/tasks/${taskId}/stream`,
     method: 'GET',
     onEvent: (name, data) => {
@@ -68,18 +78,30 @@ export const worldgenStream = async (taskId, handlers = {}) => {
       lastErr = err
     }
   })
-  const result = await promise
-  if (lastErr) throw lastErr
-  return result
+  const promise = handle.promise.then((result) => {
+    if (lastErr) throw lastErr
+    return result
+  })
+  return { promise, cancel: handle.cancel }
 }
+
+/** 任务进度流（只关心结果的旧入口；需要中途取消请用 {@link openWorldgenStream}） */
+export const worldgenStream = (taskId, handlers = {}) => openWorldgenStream(taskId, handlers).promise
 
 // ==================== 完整项目流水线 SSE ====================
 // key=build 任务 ID；后端 WorldGenPipelineService 编排「角色生成 → 角色落库 → 故事规划 →
 // 世界初始化 6 步 → 世界诞生编年史」，事件约定与任务 SSE 一致（log/stage/result/error）。
 // result={status:'succeeded', projectId, characterTaskId}；断线不重连（生成型语义）。
-export const worldgenPipelineStream = async (buildTaskId, handlers = {}) => {
+/**
+ * 打开完整项目流水线进度流（可取消）。
+ *
+ * @param buildTaskId build 任务 ID
+ * @param handlers { onLog, onStage, onResult }
+ * @return {{promise: Promise<object|null>, cancel: Function}}
+ */
+export const openWorldgenPipelineStream = (buildTaskId, handlers = {}) => {
   let lastErr = null
-  const { promise } = streamFetch({
+  const handle = streamFetch({
     url: `/api/v1/worldgen/pipelines/${buildTaskId}/stream`,
     method: 'GET',
     onEvent: (name, data) => {
@@ -91,10 +113,16 @@ export const worldgenPipelineStream = async (buildTaskId, handlers = {}) => {
       lastErr = err
     }
   })
-  const result = await promise
-  if (lastErr) throw lastErr
-  return result
+  const promise = handle.promise.then((result) => {
+    if (lastErr) throw lastErr
+    return result
+  })
+  return { promise, cancel: handle.cancel }
 }
+
+/** 完整项目流水线（只关心结果的旧入口；需要中途取消请用 {@link openWorldgenPipelineStream}） */
+export const worldgenPipelineStream = (buildTaskId, handlers = {}) =>
+  openWorldgenPipelineStream(buildTaskId, handlers).promise
 
 // ==================== 故事规划档案 ====================
 // 项目故事规划列表（版本链升序）：每版含 storyPlanJson/styleProfileJson JSON 原文 +

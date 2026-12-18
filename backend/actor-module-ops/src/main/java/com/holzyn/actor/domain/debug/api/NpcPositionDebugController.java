@@ -21,7 +21,7 @@ package com.holzyn.actor.domain.debug.api;
 import com.holzyn.actor.shared.error.BizException;
 import com.holzyn.actor.shared.error.R;
 import com.holzyn.actor.domain.evaluation.service.TestRunService;
-import com.holzyn.actor.shared.dto.MapNpcPosition;
+import com.holzyn.actor.shared.dto.map.MapNpcPosition;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -37,7 +37,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 角色坐标的测试操作接口（反事实环境实验专用，2026-11-04）。
+ * 角色坐标的测试操作接口（反事实环境实验专用）。
  *
  * <p><b>为什么需要它</b>：要验证「同一角色、同一目标，只换环境时行为分布是否改变」，
  * 必须能把同一个角色依次摆到三个真实地点上再触发决策；而坐标的唯一写入口
@@ -57,7 +57,7 @@ import java.util.Map;
 public class NpcPositionDebugController {
 
     /** 坐标唯一写入口（只调它，不直接碰表） */
-    private final com.holzyn.actor.shared.port.MapRuntimePort positionService;
+    private final com.holzyn.actor.shared.port.map.MapRuntimePort positionService;
 
     /** 测试门控 */
     private final TestRunService testRunService;
@@ -65,14 +65,14 @@ public class NpcPositionDebugController {
     /**
      * 移动状态机（可选依赖）：摆位时取消在途移动，避免旧路径行继续被感知念成「正走在去某地」。
      */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.holzyn.actor.shared.port.MovementPort movementService;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.holzyn.actor.shared.port.map.MovementPort movementService;
 
     /**
      * 目标解析器（可选依赖）：验证「AI 说去哪 → 服务端换坐标」这一跳是否真的成立。
      */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.holzyn.actor.shared.port.SpatialQueryPort targetResolver;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.holzyn.actor.shared.port.map.SpatialQueryPort targetResolver;
 
     /**
      * 只读：把一句口语目标解析成落点（测试门控）。
@@ -94,12 +94,7 @@ public class NpcPositionDebugController {
         testRunService.requireTestEnabled();
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("q", q);
-        m.put("destination", targetResolver == null ? "" : targetResolver.destinationText(q));
-        if (targetResolver == null) {
-            m.put("resolved", false);
-            m.put("reason", "TargetResolver 未装配");
-            return R.ok(m);
-        }
+        m.put("destination", targetResolver.destinationText(q));
         var r = targetResolver.resolveTarget(projectId, q).orElse(null);
         m.put("resolved", r != null);
         if (r != null) {
@@ -167,13 +162,11 @@ public class NpcPositionDebugController {
         boolean indoor = body.get("indoor") != null && Boolean.parseBoolean(String.valueOf(body.get("indoor")));
         long gameSecond = body.get("gameSecond") == null ? 0L : ((Number) body.get("gameSecond")).longValue();
         // 摆位前先取消该角色的在途移动：留着旧路径行，感知会继续念「正走在去X的路上」，
-        // 而人已经被摆到别处——实验数据立刻被这句假叙述污染（2026-11-04 实测踩过一次）。
-        if (movementService != null) {
-            try {
-                movementService.cancelMove(projectId, npcRef, gameSecond);
-            } catch (Exception e) {
-                log.warn("[反事实实验] 取消失败（继续摆位）: ref={} : {}", npcRef, e.getMessage());
-            }
+        // 而人已经被摆到别处——实验数据立刻被这句假叙述污染（实测踩过一次）。
+        try {
+            movementService.cancelMove(projectId, npcRef, gameSecond);
+        } catch (Exception e) {
+            log.warn("[反事实实验] 取消失败（继续摆位）: ref={} : {}", npcRef, e.getMessage());
         }
         MapNpcPosition row = new MapNpcPosition(projectId, mapId, npcRef,
                 body.get("npcName") == null ? null : str(body.get("npcName")),

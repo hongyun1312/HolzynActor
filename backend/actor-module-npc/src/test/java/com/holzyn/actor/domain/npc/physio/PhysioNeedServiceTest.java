@@ -1,7 +1,7 @@
 package com.holzyn.actor.domain.npc.physio;
 
-import com.holzyn.actor.shared.dto.SpaceCandidateView;
-import com.holzyn.actor.shared.port.ProvisionQueryPort;
+import com.holzyn.actor.shared.dto.agent.SpaceCandidateView;
+import com.holzyn.actor.shared.port.project.ProvisionQueryPort;
 import com.holzyn.actor.domain.npc.profile.entity.ActorCharacter;
 import com.holzyn.actor.domain.npc.state.config.NpcStateProperties;
 import com.holzyn.actor.domain.npc.state.entity.ActorNpcState;
@@ -39,13 +39,13 @@ class PhysioNeedServiceTest {
     void setUp() {
         props = new NpcStateProperties();
         //：物资/地名读面走契约（构造器注入），测试用默认桩（无背包物品 → 走默认行动文本）
-        // R4b-B2：确定性随机源也是构造器注入（本类两处地点抽样经它派生，桩返回固定流）
+        // 确定性随机源也是构造器注入（本类两处地点抽样经它派生，桩返回固定流）
         service = new PhysioNeedService(Mockito.mock(ProvisionQueryPort.class), randomSource());
         ReflectionTestUtils.setField(service, "stateProperties", props);
     }
 
     /**
-     * 确定性随机源桩（R4b-B2）：所有派生返回同一颗固定种子的流。
+ * 确定性随机源桩：所有派生返回同一颗固定种子的流。
      *
      * <p>断言的是「抽样结果落在候选集里」这类行为，不依赖具体取值；需要固定取值时用例直接调
      * 静态方法并传 {@code new Random(1)}（那些方法收的就是流）。</p>
@@ -132,7 +132,7 @@ class PhysioNeedServiceTest {
                 st, props.getPhysio(), 12, List.of("云来茶馆", "青禾集市"), new Random(1));
         assertEquals(1, c.size());
         assertEquals("eat", PhysioNeedService.actionTypeOf("饥饿"), "候选行动类型与恢复关键词对齐");
-        // 2026-11-08：集市也算吃饭的地方（集市上有柜台，得掏钱买），所以目标可能是茶馆也可能是集市。
+        // 集市也算吃饭的地方（集市上有柜台，得掏钱买），所以目标可能是茶馆也可能是集市。
         // 去集市时的行动文本是「前往青禾集市买些吃食」——文本里必须有「买」字，
         // 否则裁决器不会走 TRADE，人到了集市也只是站着（整世界长跑实测 0 笔成交）。
         assertTrue(c.get(0).action().contains("用餐") || c.get(0).action().contains("充饥")
@@ -246,6 +246,33 @@ class PhysioNeedServiceTest {
         assertEquals("云来茶馆", c.get(0).target(), "含目标地点 → 决策层会翻成 move_to");
         assertTrue(c.get(0).action().contains("用餐") || c.get(0).action().contains("充饥"));
         assertTrue(service.hasDangerNeed(100L, ch), "0/1 候选的便捷判定与列表同源");
+    }
+
+    @Test
+    void dangerCandidates_healthAlertOutranksNeeds() {
+        // 实跑里健康 0~28 的角色照样巡渠、跑外勤，「急需就医」只是面板上的一行文案。
+        // 这里钉住：四需都在安全区、只有健康跌破告警线时，也必须产出「去医馆诊治」的强制候选。
+        ActorNpcState st = state();
+        st.setHealth(12); // < urgency.health-alert（默认 25）
+        NpcStateService npcStateService = Mockito.mock(NpcStateService.class);
+        when(npcStateService.stateFor(anyLong(), org.mockito.ArgumentMatchers.any()))
+                .thenReturn(st);
+        when(npcStateService.locationNames(anyLong())).thenReturn(List.of("云来茶馆", "济仁医馆"));
+        ReflectionTestUtils.setField(service, "npcStateService", npcStateService);
+
+        ActorCharacter ch = new ActorCharacter();
+        ch.setId(3L);
+        ch.setProjectId(100L);
+
+        List<SpaceCandidateView> c = service.dangerCandidates(100L, ch);
+        assertEquals(1, c.size());
+        assertEquals("physio_danger", c.get(0).key());
+        assertEquals("济仁医馆", c.get(0).target(), "健康告急 → 先去医馆（保命先于吃饭）");
+        assertTrue(c.get(0).action().contains("诊治"), "行动文本要说清是去诊治：" + c.get(0).action());
+
+        st.setHealth(60);
+        assertTrue(service.dangerCandidates(100L, ch).isEmpty(),
+                "健康回到安全区且四需正常 → 无危险（不误伤常规决策链）");
     }
 
     @Test

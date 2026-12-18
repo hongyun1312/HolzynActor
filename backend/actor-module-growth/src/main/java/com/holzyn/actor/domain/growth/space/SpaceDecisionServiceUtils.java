@@ -18,13 +18,13 @@
 
 package com.holzyn.actor.domain.growth.space;
 
-import com.holzyn.actor.shared.dto.ChoiceVerdictView;
-import com.holzyn.actor.shared.dto.DecisionOptionView;
-import com.holzyn.actor.shared.dto.DecisionSubjectView;
-import com.holzyn.actor.shared.dto.DecisionWeightView;
-import com.holzyn.actor.shared.dto.SpaceSemanticVerdictView;
-import com.holzyn.actor.shared.dto.SubjectBooleanVerdictView;
-import com.holzyn.actor.shared.port.DecisionGatePort;
+import com.holzyn.actor.shared.dto.decision.ChoiceVerdictView;
+import com.holzyn.actor.shared.dto.decision.DecisionOptionView;
+import com.holzyn.actor.shared.dto.decision.DecisionSubjectView;
+import com.holzyn.actor.shared.dto.decision.DecisionWeightView;
+import com.holzyn.actor.shared.dto.decision.SpaceSemanticVerdictView;
+import com.holzyn.actor.shared.dto.decision.SubjectBooleanVerdictView;
+import com.holzyn.actor.shared.port.decision.DecisionGatePort;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -196,7 +196,7 @@ public final class SpaceDecisionServiceUtils {
             }
         }
         if (keptWeights.isEmpty()) {
-            // R4b-B2：分布不可用时「按可接受集的内容定序」选取，不再 new Random()。
+            // 分布不可用时「按可接受集的内容定序」选取，不再 new Random。
             // 这里没有世界时刻/角色上下文可用来派生种子，候选集本身就是唯一稳定的熵源；
             // 用内容哈希的好处是同一个候选集永远选到同一个——改造前同一份输入两次跑可能选到不同项，
             // 回放「为什么这次去了集市」时无法解释。

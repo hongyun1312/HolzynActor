@@ -16,46 +16,73 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import { t } from '@/i18n'
+
 /**
- * 快捷键表（**唯一权威**：AppShell 的按键分发与 ShortcutHelp 速查面板共用同一份数据）。
+ * Shortcut table, the single authority shared by AppShell's key dispatch and the shortcut help panel.
  *
- * <p>设计取舍：酒馆把快捷键分散在三处脚本里、且大量使用单键（↑/Enter/ArrowLeft），
- * 本项目输入框（对话/Prompt/搜索）密集，单键极易误触——因此全局快捷键统一带 Ctrl/Alt 修饰，
- * 仅对话页的「Enter 发送 / ↑ 编辑最后一条」这类**输入框内**的键位按酒馆习惯保留，
- * 且由对话页自己处理（不在全局表内，避免页面外误触发）。</p>
+ * Global shortcuts all carry Ctrl or Alt. The tavern layout spreads its shortcuts over three scripts
+ * and leans on bare keys such as Up or Enter, but this app has inputs everywhere (dialogue, prompt,
+ * search) where a bare key is too easy to hit by accident. Keys that belong inside an input, like
+ * Enter to send or Up to edit the last message, stay with the dialogue page and are listed here only
+ * so the help panel can show them.
  *
- * <p>`id` 与 AppShell 的分发 switch 一一对应；`when` 描述生效条件（仅供速查面板展示）。</p>
+ * The id matches the dispatch branch in AppShell; labels and conditions live in the message catalog
+ * so the table stays language-neutral.
  */
 export const SHORTCUTS = [
-  { id: 'command', group: '全局', keys: ['Ctrl', 'K'], title: '命令面板', desc: '搜索页面、动作与命令', when: '任意页面' },
-  { id: 'help', group: '全局', keys: ['?'], title: '快捷键速查', desc: '打开/关闭本面板', when: '不在输入框内' },
-  { id: 'sidebar', group: '全局', keys: ['Ctrl', 'B'], title: '收起 / 展开侧栏', desc: '窄屏下为滑入 / 滑出', when: '任意页面' },
-  { id: 'theme', group: '全局', keys: ['Ctrl', 'Shift', 'L'], title: '浅色 / 深色主题', desc: '与顶栏主题按钮等效', when: '任意页面' },
-  { id: 'density', group: '全局', keys: ['Ctrl', 'Shift', 'D'], title: '循环信息密度', desc: '紧凑 → 舒适 → 宽松', when: '任意页面' },
-  { id: 'escape', group: '全局', keys: ['Esc'], title: '逐层关闭', desc: '命令面板 → 右键菜单 → 未固定面板（固定的不关）', when: '任意页面' },
-  { id: 'domain', group: '全局', keys: ['Alt', '1–5'], title: '跳到第 N 个功能域', desc: '世界 / 角色 / 心智 / 观测 / 设置', when: '项目空间内' },
-  { id: 'tour', group: '全局', keys: ['Ctrl', 'Shift', 'T'], title: '重看界面导览', desc: '新布局上手引导', when: '任意页面' },
-  { id: 'assistant', group: '全局', keys: ['Ctrl', 'Shift', 'A'], title: '项目级 AI 助手', desc: '唤起 / 收起世界讲解助手（项目页内）', when: '项目空间内' },
+  { id: 'command', group: 'global', keys: ['Ctrl', 'K'] },
+  { id: 'help', group: 'global', keys: ['?'] },
+  { id: 'sidebar', group: 'global', keys: ['Ctrl', 'B'] },
+  { id: 'theme', group: 'global', keys: ['Ctrl', 'Shift', 'L'] },
+  { id: 'density', group: 'global', keys: ['Ctrl', 'Shift', 'D'] },
+  { id: 'escape', group: 'global', keys: ['Esc'] },
+  { id: 'domain', group: 'global', keys: ['Alt', '1–5'] },
+  { id: 'tour', group: 'global', keys: ['Ctrl', 'Shift', 'T'] },
+  { id: 'assistant', group: 'global', keys: ['Ctrl', 'Shift', 'A'] },
 
-  // ===== 以下为「页面内键位」，由各页自行实现（列在此处只为速查面板可见） =====
-  { id: 'chat-send', group: '对话页', keys: ['Enter'], title: '发送消息', desc: '输入框聚焦时（Shift+Enter 换行）', when: '对话页输入框' },
-  { id: 'chat-regen', group: '对话页', keys: ['Ctrl', 'Enter'], title: '重新生成', desc: '对最后一条 AI 回复', when: '对话页' },
-  { id: 'chat-continue', group: '对话页', keys: ['Alt', 'Enter'], title: '续写', desc: '让角色继续往下写', when: '对话页' },
-  { id: 'chat-jump', group: '对话页', keys: ['Ctrl', 'Shift', '↑ / ↓'], title: '跳到上下文分隔行 / 底部', desc: '长对话快速定位', when: '对话页' },
-  { id: 'chat-edit', group: '对话页', keys: ['↑ / Ctrl+↑'], title: '编辑最后一条消息', desc: '输入框为空时；Ctrl+↑ 仅最后一条用户消息', when: '对话页输入框为空' }
+  // In-page keys owned by their pages; listed here only so the help panel can document them
+  { id: 'chat-send', group: 'chat', keys: ['Enter'] },
+  { id: 'chat-regen', group: 'chat', keys: ['Ctrl', 'Enter'] },
+  { id: 'chat-continue', group: 'chat', keys: ['Alt', 'Enter'] },
+  { id: 'chat-jump', group: 'chat', keys: ['Ctrl', 'Shift', '↑ / ↓'] },
+  { id: 'chat-edit', group: 'chat', keys: ['↑ / Ctrl+↑'] }
 ]
 
+/** Shortcut group order, used by the help panel to keep a stable section sequence */
+export const SHORTCUT_GROUPS = [{ key: 'global' }, { key: 'chat' }]
+
 /**
- * 事件 → 快捷键 id 匹配。
- * @param {KeyboardEvent} ev
- * @returns {string|null} 命中的快捷键 id
+ * Convert a shortcut id into the camelCase segment used in message keys, so `chat-send`
+ * resolves as `shell.shortcuts.chatSend.title`.
+ */
+export function shortcutKey(id) {
+  return String(id || '').replace(/-([a-z0-9])/g, (_, c) => c.toUpperCase())
+}
+
+/**
+ * Read one localized field of a shortcut: title, desc or when.
+ */
+export function shortcutText(id, field) {
+  return t(`shell.shortcuts.${shortcutKey(id)}.${field}`)
+}
+
+/** Localized group label */
+export function shortcutGroupName(groupKey) {
+  return t(`shell.shortcutGroup.${groupKey}`)
+}
+
+/**
+ * Map a keyboard event to a shortcut id.
+ *
+ * Returns null when nothing matches.
  */
 export function matchShortcut(ev) {
   const ctrl = ev.ctrlKey || ev.metaKey
   const key = ev.key
   const lower = typeof key === 'string' ? key.toLowerCase() : ''
 
-  // ?（Shift+/ 在多数键盘布局下产生 '?'）
+  // '?' comes from Shift+/ on most layouts
   if (!ctrl && !ev.altKey && key === '?') return 'help'
   if (ctrl && !ev.shiftKey && !ev.altKey && lower === 'k') return 'command'
   if (ctrl && !ev.shiftKey && !ev.altKey && lower === 'b') return 'sidebar'
@@ -68,8 +95,8 @@ export function matchShortcut(ev) {
 }
 
 /**
- * 判断事件是否来自可编辑控件（输入框/文本域/富文本）。
- * <p>用于：全局快捷键在用户打字时必须让位（Ctrl+K / Esc / Ctrl+B 等系统键除外）。</p>
+ * Whether the event came from an editable control (input, textarea, rich text).
+ * Global shortcuts step aside while the user is typing, except the modified system keys.
  */
 export function isEditableTarget(target) {
   if (!target || !target.tagName) return false
@@ -78,7 +105,7 @@ export function isEditableTarget(target) {
   return !!target.isContentEditable
 }
 
-/** 渲染用：把 keys 数组格式化为展示串 */
+/** Render a key array as the string shown in the help panel */
 export function formatKeys(keys) {
   return (keys || []).join(' + ')
 }

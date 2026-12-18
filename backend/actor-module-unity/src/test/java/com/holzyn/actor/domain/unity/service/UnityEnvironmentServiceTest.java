@@ -1,11 +1,11 @@
 package com.holzyn.actor.domain.unity.service;
 
 import com.holzyn.actor.shared.port.IdentityPort;
-import com.holzyn.actor.shared.port.SandboxSsePort;
-import com.holzyn.actor.shared.port.StimulusPort;
-import com.holzyn.actor.shared.port.WorldEnvironmentPort;
-import com.holzyn.actor.shared.port.WorldEventPublishPort;
-import com.holzyn.actor.shared.port.WorldRuntimePort;
+import com.holzyn.actor.shared.port.map.SandboxSsePort;
+import com.holzyn.actor.shared.port.agent.StimulusPort;
+import com.holzyn.actor.shared.port.world.WorldEnvironmentPort;
+import com.holzyn.actor.shared.port.world.WorldEventPublishPort;
+import com.holzyn.actor.shared.port.world.WorldRuntimePort;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;

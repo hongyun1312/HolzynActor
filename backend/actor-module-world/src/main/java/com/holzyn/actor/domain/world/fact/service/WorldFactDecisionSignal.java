@@ -79,7 +79,7 @@ public class WorldFactDecisionSignal {
      *
      * @return 事实；无待处理事实/服务未装配/异常返回 null
      */
-    public com.holzyn.actor.shared.dto.WorldFactView nearestDueFact(
+    public com.holzyn.actor.shared.dto.world.WorldFactView nearestDueFact(
             Long projectId, String ref, Long gameSecond) {
         if (worldFactQuery == null || projectId == null || ref == null || ref.isBlank()) {
             return null;

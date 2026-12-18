@@ -16,20 +16,23 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 
 /**
- * P0-2 记忆写并发治理（2026-09-28）的<b>正向</b>守护：写阶段短事务方法必须保留
- * {@code @Transactional}。
+ * Positive counterpart of the memory write concurrency guard: the short transaction methods of the write phase must
+ * keep their transactional annotation.
  *
- * <p>与 {@link AiCallOutsideTransactionTest}（含 AI 方法一律无事务）互为镜像——
- * 「AI 在事务外、写阶段短事务在事务内」是治理后的标准分层：有人日后把写阶段方法的事务
- * 摘掉，会立刻红（毫秒级短事务被拆成多次隐式提交，半截失败重跑产生重复行的风险回归）。</p>
+ * It mirrors the guard that forbids transactions around AI calls, since the standard layering after the fix keeps
+ * the AI outside transactions and the write phase inside short ones. Removing the annotation from a write method
+ * turns this red immediately, because the millisecond transaction would otherwise be split into several implicit
+ * commits and a half-finished retry could again produce duplicate rows.
  *
- * <p>所属模块：config（跨域架构约束的回归测试，与被约束的域解耦）</p>
+ * The class belongs to the config module, which holds regression tests of cross-domain architecture constraints and
+ * stays decoupled from the domains it constrains.
  */
 class MemoryWritePhaseShortTransactionTest {
 
     /**
-     * 反思写阶段：洞察落库 + staleness 复核 + 证据降级归档——反思链 AI 全部移出事务后，
-     * 这三个下游方法是写阶段唯一的事务边界，必须保持短事务。
+     * Reflection write phase: persisting the insights, rechecking staleness, and downgrading evidence into the
+     * archive. With every AI call moved out of the transaction, these three downstream methods are the only
+     * transaction boundary of the write phase and must stay short.
      */
     @Test
     @DisplayName("反思写阶段下游短事务方法必须带 @Transactional")
@@ -39,28 +42,29 @@ class MemoryWritePhaseShortTransactionTest {
         assertHasTransaction(AgentMemoryService.class, "recheckMemories", Long.class, List.class);
         assertHasTransaction(MemoryArchiveService.class, "downgradeEvidence",
                 Long.class, String.class, List.class);
-        // 反思节奏计数落库（BrainProfileService.save 已移除，写面收口到
-        // AgentProfilePort.applyReflectCounter；短事务由 Spring Data 仓储层
-        // （SimpleJpaRepository.save 自带 @Transactional）承担，端口实现自身不得开事务
-        // ——§5.4 T2，由 ArchitectureTest 的 T2 规则守护）。
-        // 这里锁「方法仍存在」：签名漂移时 getMethod 抛 NoSuchMethodException，测试照样红。
+        // Persistence of the reflection cadence counter. The dedicated service was removed and the write surface
+        // now goes through the profile port, whose short transaction is supplied by the Spring Data repository
+        // layer, since the save method of the base repository is already transactional, and a port implementation
+        // must never open a transaction itself, a rule the architecture test enforces.
+        // Only the existence of the method is locked here, so that a signature drift fails the test as well.
         assertNotNull(com.holzyn.actor.domain.npc.plugin.AgentProfilePortAdapter.class.getMethod(
                         "applyReflectCounter", long.class, long.class, int.class),
                 "反思节奏计数写面已收口到 AgentProfilePort.applyReflectCounter（短事务下沉到仓储层）");
     }
 
     /**
-     * 蒸馏/模糊/编年史链路：无 AI 的写入方法保持短事务（调用方已拆事务，
-     * 这些方法是被事务外编排调用的唯一事务边界）。
+     * Distillation, fuzzing, and chronicle chain: the write methods that call no AI keep their short transaction,
+     * since the caller already split its own transaction and these methods are the only boundary it relies on.
      */
     @Test
     @DisplayName("蒸馏/模糊/编年史写阶段短事务方法必须带 @Transactional")
     void distillFuzzChronicleWritePhaseMethodsAreTransactional() throws Exception {
-        // L1 工作记忆写入/巩固（无 AI，保持短事务）
+        // L1 working memory write and consolidation, which call no AI and keep their short transaction.
         assertHasTransaction(MemoryWorkingService.class, "writeDraft",
                 Long.class, String.class, String.class, String.class, Integer.class);
         assertHasTransaction(MemoryWorkingService.class, "consolidateSession", String.class);
-        // 编年史：实体状态失效更新（Zep 式版本链）与对话抽取双通道路由（无 AI，保持短事务）
+        // Chronicle: invalidation of entity state, which keeps a version chain, and the routing of dialogue
+        // extraction over two channels; neither calls AI and both keep their short transaction.
         assertHasTransaction(WorldMemoryService.class, "upsertEntityState",
                 Long.class, String.class, String.class, String.class, String.class, String.class,
                 Long.class, String.class, Long.class);
@@ -68,7 +72,7 @@ class MemoryWritePhaseShortTransactionTest {
                 Long.class, Long.class, Long.class, List.class);
     }
 
-    /** 断言指定公开方法存在且标注了 @Transactional（方法不存在则测试失败，防止签名漂移后静默放过）。 */
+    /** Asserts that the named public method exists and is transactional; a missing method fails the test, so a signature change cannot silently let it through. */
     private void assertHasTransaction(Class<?> type, String name, Class<?>... params) throws Exception {
         Method m = type.getMethod(name, params);
         assertNotNull(m.getAnnotation(Transactional.class),

@@ -1,7 +1,7 @@
 package com.holzyn.actor.domain.growth.genetic;
 
 import com.holzyn.actor.shared.port.IdentityPort;
-import com.holzyn.actor.shared.port.WorldEventPublishPort;
+import com.holzyn.actor.shared.port.world.WorldEventPublishPort;
 import com.holzyn.actor.domain.memory.service.AgentMemoryService;
 import com.holzyn.actor.domain.growth.config.GrowthProperties;
 import com.holzyn.actor.domain.growth.lineage.ActorGrowthLineage;
@@ -10,17 +10,17 @@ import com.holzyn.actor.domain.growth.milestone.GrowthMilestoneRepository;
 import com.holzyn.actor.domain.growth.persona.service.PersonaService;
 import com.holzyn.actor.domain.growth.romance.AiDecisionSourceSupport;
 import com.holzyn.actor.domain.growth.stage.GrowthStage;
-import com.holzyn.actor.shared.port.MemoryQueryPort;
-import com.holzyn.actor.shared.dto.NewbornDraft;
-import com.holzyn.actor.shared.dto.NpcDiagnosticView;
-import com.holzyn.actor.shared.dto.NpcNeedDraft;
-import com.holzyn.actor.shared.port.CharacterCommandPort;
-import com.holzyn.actor.shared.port.CharacterEdgePort;
+import com.holzyn.actor.shared.port.memory.MemoryQueryPort;
+import com.holzyn.actor.shared.dto.character.NewbornDraft;
+import com.holzyn.actor.shared.dto.character.NpcDiagnosticView;
+import com.holzyn.actor.shared.dto.character.NpcNeedDraft;
+import com.holzyn.actor.shared.port.character.CharacterCommandPort;
+import com.holzyn.actor.shared.port.character.CharacterEdgePort;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
-import com.holzyn.actor.shared.port.NpcDiagnosticsPort;
-import com.holzyn.actor.shared.port.NpcStatePort;
-import com.holzyn.actor.shared.port.SandboxSsePort;
-import com.holzyn.actor.shared.port.WorldEventQueryPort;
+import com.holzyn.actor.shared.port.character.NpcDiagnosticsPort;
+import com.holzyn.actor.shared.port.character.NpcStatePort;
+import com.holzyn.actor.shared.port.map.SandboxSsePort;
+import com.holzyn.actor.shared.port.world.WorldEventQueryPort;
 import com.holzyn.actor.testsupport.ViewFixtures;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -50,13 +50,13 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * 新生儿生成器单元测试（O6 G4：七步流程全链路——校验/遗传合成/人格基底/关系模板/阶段初始化/
- * 初始记忆/世界广播）。
+ * Unit tests of the newborn generator for O6 G4, covering the whole seven-step flow: validation, genetic synthesis, the
+ * personality base, the relation template, stage initialisation, initial memory and the world broadcast.
  *
- * <p> 起本类只碰契约：档案读 {@link NpcDiagnosticsPort}、档案写
- * {@link CharacterCommandPort}、状态写 {@link NpcStatePort}、关系写
- * {@link CharacterEdgePort}——所以断言从「实体被改成什么样」变成
- * 「toward npc 的那次写入带了什么」（视图不可变，实体不再跨模块流动）。</p>
+ * Since this class touches contracts only, reading the profile through NpcDiagnosticsPort and writing it through
+ * CharacterCommandPort, the state through NpcStatePort and relations through CharacterEdgePort. The assertions therefore
+ * moved from what the entity was changed into to what the write toward a given npc carried, because views are immutable
+ * and entities no longer cross module boundaries.
  */
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
@@ -82,7 +82,7 @@ class OffspringGeneratorTest {
     private OffspringGenerator generator;
     private NpcDiagnosticView mother;
     private NpcDiagnosticView father;
-    /** 新生儿登记草稿（stub 的答案里回读，保证「写进去什么」与「读回来什么」一致）。 */
+    /** The newborn registration draft, read back from the stubbed answer so that what was written and what is read back stay consistent. */
     private final AtomicReference<NewbornDraft> draft = new AtomicReference<>();
 
     @BeforeEach
@@ -91,14 +91,14 @@ class OffspringGeneratorTest {
         generator = new OffspringGenerator(npcDiagnosticsPort, npcStatePort, genomeRepository,
                 characterEdgePort, eventRepository, memoryQueryPort,
                 milestoneRepository, lineageService, personaService, props, ViewFixtures.memoryPort(agentMemoryService),
-                worldEventBus, sandboxSseHub, org.mockito.Mockito.mock(com.holzyn.actor.shared.port.SandboxStatePort.class),
+                worldEventBus, sandboxSseHub, org.mockito.Mockito.mock(com.holzyn.actor.shared.port.map.SandboxStatePort.class),
                 currentUserProvider, aiSupport, characterCommandPort, characterQueryPort,
                 ViewFixtures.fixedRandomSource());
         mother = ch(2L, "白小满", "女", 22, GrowthStage.YOUTH.name(), "家中");
         father = ch(1L, "沈青禾", "男", 25, GrowthStage.YOUTH.name(), "家中");
-        // 人口计数（默认只母亲+父亲）
+        // Population count, by default only the mother and the father
         npcDiagnosticsPortStubs();
-        // 新生儿登记：分配 id=60，并把草稿记下来供 characterOf(60) 回读
+        // Newborn registration: allocate id=60 and record the draft so that characterOf(60) reads it back
         lenient().when(characterCommandPort.registerNewborn(any(NewbornDraft.class))).thenAnswer(inv -> {
             draft.set(inv.getArgument(0));
             return 60L;
@@ -119,7 +119,7 @@ class OffspringGeneratorTest {
         lenient().when(lineageService.childrenOf(anyLong(), anyString())).thenReturn(List.of());
         lenient().when(lineageService.motherOf(anyLong(), anyString())).thenReturn(Optional.empty());
         lenient().when(lineageService.parentEdgesOf(anyLong(), anyString())).thenReturn(List.of());
-        // AI 起名失败 → 程序化兜底（不阻塞）
+        // The AI naming fails, so the programmatic fallback applies without blocking
         lenient().when(aiSupport.call(anyLong(), anyLong(), anyString(), any())).thenReturn(null);
     }
 
@@ -129,7 +129,7 @@ class OffspringGeneratorTest {
         lenient().when(npcDiagnosticsPort.characterOf(1L)).thenReturn(father);
     }
 
-    /** 27 列投影：只填与出生链路相关的列。 */
+    /** A 27-column projection, filling only the columns relevant to the birth path. */
     private NpcDiagnosticView ch(Long id, String name, String gender, int age, String stage, String location) {
         return new NpcDiagnosticView(id, 1L, name, "special", null, null, null, gender, null, null,
                 null, null, age, null, stage, null, 3, null, null, null, null, null, location, null,
@@ -146,7 +146,7 @@ class OffspringGeneratorTest {
         assertTrue("男".equals(child.gender()) || "女".equals(child.gender()),
                 "新生儿性别 50/50 随机：" + child.gender());
         assertTrue(child.name().startsWith("沈"), "姓氏随父：沈");
-        // 档案行：登记草稿一次写对 stage/age/birth 三列
+        // The profile row: the registration draft sets stage, age and birth correctly in one write
         NewbornDraft d = draft.get();
         assertNotNull(d, "必须走 registerNewborn 登记（而不是自己拼实体）");
         assertEquals(1L, d.projectId());
@@ -154,7 +154,8 @@ class OffspringGeneratorTest {
         assertEquals(GrowthStage.INFANT.name(), d.stage());
         assertEquals(1_000_000L, d.birthGameSecond());
         assertEquals(mother.location(), d.location(), "出生地跟随母亲");
-        // 基因行（父母推断各 1 行 + 子代 inherited 1 行；取 inherited 断言）
+        // Genome rows: one inferred row per parent plus one inherited row for the child, of which the inherited row is
+        // the one asserted
         ArgumentCaptor<ActorGrowthGenome> genomeCaptor = ArgumentCaptor.forClass(ActorGrowthGenome.class);
         verify(genomeRepository, org.mockito.Mockito.atLeast(3)).save(genomeCaptor.capture());
         ActorGrowthGenome childGenome = genomeCaptor.getAllValues().stream()
@@ -164,12 +165,12 @@ class OffspringGeneratorTest {
         assertEquals(2L, childGenome.getSourceParentA());
         assertEquals(1L, childGenome.getSourceParentB());
         assertEquals("inherited", childGenome.getSource());
-        // 谱系亲子边（父 + 母）
+        // Lineage parent-child edges, one for the father and one for the mother
         verify(lineageService).addParentChild(1L, "npc:2", "npc:60",
                 ActorGrowthLineage.REL_MOTHER, 1_000_000L);
         verify(lineageService).addParentChild(1L, "npc:1", "npc:60",
                 ActorGrowthLineage.REL_FATHER, 1_000_000L);
-        // 运行态（婴儿需求列 + 阶段码 + 生理 JSON）
+        // Runtime state: the infant need columns, the stage code and the physiological JSON
         ArgumentCaptor<NpcNeedDraft> needCaptor = ArgumentCaptor.forClass(NpcNeedDraft.class);
         verify(npcStatePort).applyNeeds(org.mockito.ArgumentMatchers.anyLong(),
                 org.mockito.ArgumentMatchers.eq("npc:60"), needCaptor.capture());
@@ -179,9 +180,9 @@ class OffspringGeneratorTest {
         verify(npcStatePort).applyPhysioJson(org.mockito.ArgumentMatchers.anyLong(),
                 org.mockito.ArgumentMatchers.eq("npc:60"),
                 org.mockito.ArgumentMatchers.contains("sleep_need_hours"));
-        // 里程碑（birth）
+        // The birth milestone
         verify(milestoneRepository).save(any());
-        // 母亲产后：孕期清空 + 冷却基准
+        // The mother after delivery: the pregnancy is cleared and the cooldown baseline set
         verify(npcStatePort).endPregnancy(1L, "npc:2", 1_000_000L);
     }
 
@@ -210,13 +211,14 @@ class OffspringGeneratorTest {
     @Test
     @DisplayName("Step2/3：遗传合成与人格基底——子代 OCEAN 由父母 midparent 回归派生")
     void geneticSynthesisAndOcean() {
-        // 父母基因行缺失 → 程序化推断（任何角色可成为父母）
+        // The genome rows of the parents are missing, so the parents are inferred programmatically and any character can
+        // become a parent
         when(genomeRepository.findByProjectIdAndNpcRef(anyLong(), anyString())).thenReturn(Optional.empty());
         NpcDiagnosticView child = generator.createOffspring(1L, "npc:2", "npc:1", 1_000_000L);
         assertNotNull(child);
-        // 基因行已落库（推断出的父母基因 + 合成的子代基因）
+        // The genome rows are persisted: the inferred parent genomes plus the synthesised child genome
         verify(genomeRepository, org.mockito.Mockito.atLeast(3)).save(any(ActorGrowthGenome.class));
-        // 档案落库（出生只填 ①②③④⑩；Q4）
+        // The profile is persisted and birth fills dimensions 1 to 4 and 10 only, per Q4
         ArgumentCaptor<com.holzyn.actor.domain.growth.persona.PersonaProfile> personaCaptor =
                 ArgumentCaptor.forClass(com.holzyn.actor.domain.growth.persona.PersonaProfile.class);
         verify(personaService).savePersona(org.mockito.ArgumentMatchers.eq(60L), personaCaptor.capture(),
@@ -232,16 +234,20 @@ class OffspringGeneratorTest {
     }
 
     /**
-     * G-GENOME-02（卡9 守护断言，起始 PASS）：出生路径 actor_growth_genome 表侧写入不受 detach 剥离影响。
-     * <p>与 G-GENOME-01 互为对照：档案侧剥离 genome（不落 persona_json） / 表侧保留（出生数据仍完整）。
-     * detach 剥离只作用于档案保存管线，不得波及 {@link OffspringGenerator#createOffspring} 的基因行写入。</p>
+     * G-GENOME-02, a guard assertion of card 9 that already starts out passing: the table-side write into
+     * actor_growth_genome on the birth path is not stripped by the detach step.
+     *
+     * It pairs with G-GENOME-01: the profile side strips genome so it never reaches persona_json while the table side
+     * keeps it so the birth data stays complete. Detach stripping applies only to the profile save pipeline and must not
+     * reach the genome row write of OffspringGenerator.createOffspring.
      */
     @Test
     @DisplayName("G-GENOME-02: 出生路径 actor_growth_genome 表侧写入不受档案 detach 剥离影响")
     void createOffspring_genomeTableSideUnaffectedByArchiveDetach() {
         NpcDiagnosticView child = generator.createOffspring(1L, "npc:2", "npc:1", 1_000_000L);
         assertNotNull(child, "新生儿应创建成功");
-        // 基因行（父母推断各 1 行 + 子代 inherited 1 行；取 inherited 断言）
+        // Genome rows: one inferred row per parent plus one inherited row for the child, of which the inherited row is
+        // the one asserted
         ArgumentCaptor<ActorGrowthGenome> genomeCaptor = ArgumentCaptor.forClass(ActorGrowthGenome.class);
         verify(genomeRepository, org.mockito.Mockito.atLeast(3)).save(genomeCaptor.capture());
         ActorGrowthGenome childGenome = genomeCaptor.getAllValues().stream()

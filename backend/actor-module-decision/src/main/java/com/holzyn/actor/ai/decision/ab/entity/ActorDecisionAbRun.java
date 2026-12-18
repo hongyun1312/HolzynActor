@@ -33,7 +33,7 @@ import java.time.LocalDateTime;
 /**
  * 决策模型 A/B 质量评估 · 批跑主表。
  * <p>职责：承载一次「决策模型 vs Qwen 同题型重问」对照批跑的元信息与聚合报告——
- * 样本来自青禾村真实运行记录（actor_ai_call_log 抽取真实情境 → 构造三题型判定题），
+ * 样本来自真实世界运行记录（actor_ai_call_log 抽取真实情境 → 构造三题型判定题），
  * 逐样本跑 决策模型（evaluate 分布）+ Qwen（同题型重问选中项）+ Judge（四维合理性评分），
  * 输出一致率 / 分布合理性 / 延迟表 / 按场景分桶的置信度升级阈值标定。</p>
  * <p>设计依据：《HolzynActor_决策模型接入_开发路径.md》§6 A/B 评估
@@ -42,7 +42,7 @@ import java.time.LocalDateTime;
  * top-1 一致率定义干净）；③ 人工标注=机器对照先行，报告后按需补标；④ 置信度阈值=用
  * Qwen 一致率做代理标定（决策模型 top-1 == Qwen top-1 为近似真值）；⑤ 交付=纯后端+报告
  * 落库（不动前端）；⑥ 存储=新建专用表 + 复用 JudgeChatClient；⑦ 样本来源=短跑
- * 青禾村世界攒真实情境；⑧ 配额=情绪 ~75 / 候选选择 ~75 / 社交意愿 ~50；⑨ 出口条件=
+ * 真实世界攒真实情境；⑧ 配额=情绪 ~75 / 候选选择 ~75 / 社交意愿 ~50；⑨ 出口条件=
  * 先看结果再调门槛；⑩ 阈值粒度=按场景分桶标定；⑪ judge=全量四维评分；⑫ 模板=三类
  * 场景实际编写并升版登记（decision_* version 1→2）；⑬ 批跑=异步 + 轮询；⑭ 升级机制=
  * 只标定 + 参数化（holzyn.actor.ai.decision.escalation.*），不接线任何业务插拔点；⑮ 候选集=
@@ -120,11 +120,11 @@ public class ActorDecisionAbRun {
     private LocalDateTime finishedAt;
 
     /** 插入前回调：填充时间与默认值。 */
-    /** 世界时间轴（游戏秒）：R5 起由 {@code WorldTimeListener} 统一填充，读不到时钟写 0 并告警。 */
+    /** 世界时间轴（游戏秒）： 起由 {@code WorldTimeListener} 统一填充，读不到时钟写 0 并告警。 */
     @Column(name = "game_second")
     private Long gameSecond;
 
-    /** 乐观锁版本号（R5 标准列）：JPA {@code @Version} 维护，每次更新 +1。 */
+    /** 乐观锁版本号（标准列）：JPA {@code @Version} 维护，每次更新 +1。 */
     @Version
     @Column(name = "row_version", nullable = false)
     private long rowVersion;

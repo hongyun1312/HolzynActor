@@ -122,19 +122,29 @@ public final class PersonaSchema {
             Shards.S1, Shards.S2, Shards.S3, Shards.S4, Shards.S5, Shards.S6,
             Shards.S7, Shards.S8, Shards.S9, Shards.S10, Shards.S11);
 
-    /** 分片标题。 */
+    /**
+     * 分片标题（Prompt 段头）。
+     *
+     * <p>Structural labels are English in every world: they name a slot, not a fact, and a fixed
+     * vocabulary keeps the prefix identical across languages and across a language switch. Content
+     * under them still follows the world's content language. Keep each label within 19 characters -
+     * {@code PromptSegments.HEADER} only recognises {@code 【…】} up to that width, and the dedupe
+     * pass keys sections by this exact text.</p>
+     *
+     * <p>Chinese labels live in {@link #DIM_TITLES}, which is the UI/display vocabulary.</p>
+     */
     public static final Map<String, String> SHARD_TITLES = Map.ofEntries(
-            Map.entry(Shards.S1, "身份锚定"),
-            Map.entry(Shards.S2, "人格与价值观"),
-            Map.entry(Shards.S3, "语言指纹"),
-            Map.entry(Shards.S4, "身体与生理"),
-            Map.entry(Shards.S5, "能力与知识"),
-            Map.entry(Shards.S6, "习惯与日常"),
-            Map.entry(Shards.S7, "经历与创伤"),
-            Map.entry(Shards.S8, "社会面具"),
-            Map.entry(Shards.S9, "遗传谱系"),
-            Map.entry(Shards.S10, "外貌与体质"),
-            Map.entry(Shards.S11, "社会身份与资源"));
+            Map.entry(Shards.S1, "Identity anchor"),
+            Map.entry(Shards.S2, "Traits and values"),
+            Map.entry(Shards.S3, "Voice print"),
+            Map.entry(Shards.S4, "Body & physiology"),
+            Map.entry(Shards.S5, "Ability & knowledge"),
+            Map.entry(Shards.S6, "Habits & routine"),
+            Map.entry(Shards.S7, "Experience & wounds"),
+            Map.entry(Shards.S8, "Social mask"),
+            Map.entry(Shards.S9, "Lineage"),
+            Map.entry(Shards.S10, "Looks & build"),
+            Map.entry(Shards.S11, "Standing & means"));
 
     /** 维 → 参与分片。 */
     public static final Map<String, List<String>> DIM_SHARDS = Map.ofEntries(
@@ -163,6 +173,9 @@ public final class PersonaSchema {
             Map.entry("group_reply", List.of(Shards.S1, Shards.S2, Shards.S3, Shards.S7, Shards.S8)),
             // 自主对话：与群聊同（无玩家在场，语言与经历最相关）
             Map.entry("autonomous_reply", List.of(Shards.S1, Shards.S2, Shards.S3, Shards.S7, Shards.S8)),
+            // 居民对话：普通型 NPC 作为会话参与者的 system prompt——分片口径与群聊逐角色回复一致，
+            // 语言指纹必须在内。居民与特殊角色的差别只在档案完整度，不在「有没有自己的腔调」。
+            Map.entry("crowd_dialog_system", List.of(Shards.S1, Shards.S2, Shards.S3, Shards.S7, Shards.S8)),
             // 计划：身份+人格价值+身体生理+能力知识+习惯（约 700 token）
             Map.entry("plan_day", List.of(Shards.S1, Shards.S2, Shards.S4, Shards.S5, Shards.S6)),
             Map.entry("plan_replan", List.of(Shards.S1, Shards.S2, Shards.S4, Shards.S5, Shards.S6)),
@@ -173,7 +186,7 @@ public final class PersonaSchema {
             // 人群归属级批量决策：与实时决策同口径
             Map.entry("npc_crowd_decision", List.of(Shards.S1, Shards.S2, Shards.S4, Shards.S6, Shards.S8)),
             // 决策模型精简判定（0.6B 判定层）：只取身份锚定+人格价值，供「特质摘要」一行——
-            // 2026-11-04 实跑事故：全量 5 分片 1049 字符 × 12 states 把单请求撑到 20KB，模型 120s 不返回
+            // 实跑事故：全量 5 分片 1049 字符 × 12 states 把单请求撑到 20KB，模型 120s 不返回
             Map.entry("decision_compact", List.of(Shards.S1, Shards.S2)));
 
     /** 未登记场景的回退分片组合（身份+人格价值；最小可用、信息密度最高）。 */

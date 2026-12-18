@@ -18,8 +18,10 @@
 
 package com.holzyn.actor.ai.decision;
 
+import com.holzyn.actor.shared.dto.ai.AiProviderConfig;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.stereotype.Component;
@@ -50,6 +52,19 @@ public class DecisionLayerSelfCheck implements ApplicationRunner {
     /** 判定层配置（{@code holzyn.actor.ai.decision.*}） */
     private final DecisionProperties properties;
 
+    /** 判定层可用性判据（模型配置里有决策模型即自动开启；可空=未装配只看配置） */
+    private DecisionAvailability availability;
+
+    /**
+     * 注入可用性判据（判定层可能由「模型配置里配了决策模型」自动开启，自检日志要如实反映）。
+     *
+     * @param availability 可用性判据
+     */
+    @Autowired(required = false)
+    public void setAvailability(DecisionAvailability availability) {
+        this.availability = availability;
+    }
+
     @Override
     public void run(ApplicationArguments args) {
         if (properties == null) {
@@ -57,22 +72,35 @@ public class DecisionLayerSelfCheck implements ApplicationRunner {
                     "holzyn.actor.ai.decision.*");
             return;
         }
-        String hint = "；环境变量名：HOLOZYN_ACTOR_AI_DECISION_ENABLED / _BASE_URL / _API_KEY / _MODEL_ID";
-        if (!properties.isEnabled()) {
+        String hint = "；环境变量名：HOLOZYN_ACTOR_AI_DECISION_ENABLED / _BASE_URL / _API_KEY / _MODEL_ID"
+                + "（也可以不改环境变量：在「设置-API 配置」里给供应商加一个决策模型即可自动开启）";
+        boolean explicit = properties.isEnabled();
+        AiProviderConfig auto = availability == null ? null : availability.configuredModel();
+        if (!explicit && auto == null) {
             log.warn("[判定层自检] 判定层【未启用】{}——决策模型判定点全部 fail-closed："
                     + "AI 零调用、无异常、无告警，行为等价于「只有规则兜底」。"
-                    + "若这不是预期，请设置 holzyn.actor.ai.decision.enabled=true 并配好端点{}",
-                    "holzyn.actor.ai.decision.enabled=false", hint);
+                    + "若这不是预期：要么在设置页的模型配置里加一个决策模型（自动开启），"
+                    + "要么设置 holzyn.actor.ai.decision.enabled=true 并配好端点{}",
+                    "enabled=false 且模型配置里没有 role=decision 的模型", hint);
             return;
         }
-        if (properties.getBaseUrl() == null || properties.getBaseUrl().isBlank()) {
+        if (!explicit) {
+            log.info("[判定层自检] 判定层已由【模型配置】自动开启：model={} baseUrl={} adapter={}"
+                            + "（无需环境变量；要关闭请停用该决策模型）",
+                    auto.model(), auto.baseUrl(), blank(properties.getAdapter()));
+            return;
+        }
+        boolean hasExplicitBase = properties.getBaseUrl() != null && !properties.getBaseUrl().isBlank();
+        if (!hasExplicitBase && auto == null) {
             log.warn("[判定层自检] 判定层已开启但端点为空（holzyn.actor.ai.decision.base-url）——"
                     + "客户端 isEnabled()=false，调用仍会静默降级为规则兜底{}", hint);
             return;
         }
-        log.info("[判定层自检] 判定层已启用：mode={} adapter={} model={} baseUrl={} 并发上限={}",
-                properties.getMode(), blank(properties.getAdapter()), blank(properties.getModelId()),
-                properties.getBaseUrl(), properties.getMaxConcurrent());
+        log.info("[判定层自检] 判定层已启用：mode={} adapter={} model={} baseUrl={} 并发上限={} 端点来源={}",
+                properties.getMode(), blank(properties.getAdapter()),
+                blank(hasExplicitBase ? properties.getModelId() : auto.model()),
+                hasExplicitBase ? properties.getBaseUrl() : auto.baseUrl(),
+                properties.getMaxConcurrent(), hasExplicitBase ? "手工配置" : "模型配置（自动）");
     }
 
     /**

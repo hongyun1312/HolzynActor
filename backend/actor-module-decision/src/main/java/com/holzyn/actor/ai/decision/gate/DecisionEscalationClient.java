@@ -18,10 +18,10 @@
 
 package com.holzyn.actor.ai.decision.gate;
 
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiChatResult;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
 import com.holzyn.actor.ai.decision.DecisionQuestion;
-import com.holzyn.actor.shared.dto.AiUsageRecord;
+import com.holzyn.actor.shared.dto.ai.AiUsageRecord;
 import com.holzyn.actor.shared.port.AiGateway;
 import com.holzyn.actor.shared.port.IdentityPort;
 import com.holzyn.actor.shared.port.TraceContextPort;
@@ -75,13 +75,13 @@ public class DecisionEscalationClient {
      */
     private final TraceContextPort traceContextPort;
 
-    @Autowired(required = false)
+    @Autowired
     private AiGateway chatGateway;
 
-    @Autowired(required = false)
+    @Autowired
     private IdentityPort currentUserProvider;
 
-    @Autowired(required = false)
+    @Autowired
     private UsageMeter usageLogService;
 
     /**
@@ -103,25 +103,20 @@ public class DecisionEscalationClient {
      */
     public ParsedAnswer ask(Long projectId, Long characterId, String scene,
                             String npcName, String stateText, DecisionQuestion question) {
-        if (chatGateway == null) {
-            return null;
-        }
-        Long uid = currentUserProvider == null ? null : currentUserProvider.currentUserId();
+        Long uid = currentUserProvider.currentUserId();
         String sceneCode = scene == null ? "decision_escalation" : scene;
         return inCallContext(sceneCode, characterId, () -> {
             try {
                 AiChatRequest req = buildRequest(npcName, stateText, question);
                 AiChatResult result = chatGateway.chatCompletionJson(uid, projectId, null, req);
-                if (usageLogService != null) {
-                    try {
-                        usageLogService.record(new AiUsageRecord(uid, projectId, characterId,
-                                result.providerId(), result.model(),
-                                sceneCode,
-                                result.promptTokens(), result.completionTokens(),
-                                result.cacheHitTokens(), result.cacheMissTokens(), 0));
-                    } catch (Exception e) {
-                        log.warn("[决策模型升级] 用量入账失败（忽略）: {}", e.getMessage());
-                    }
+                try {
+                    usageLogService.record(new AiUsageRecord(uid, projectId, characterId,
+                            result.providerId(), result.model(),
+                            sceneCode,
+                            result.promptTokens(), result.completionTokens(),
+                            result.cacheHitTokens(), result.cacheMissTokens(), 0));
+                } catch (Exception e) {
+                    log.warn("[决策模型升级] 用量入账失败（忽略）: {}", e.getMessage());
                 }
                 return parse(result.content(), question);
             } catch (Exception e) {
@@ -155,39 +150,39 @@ public class DecisionEscalationClient {
         return (T) out[0];
     }
 
-    /** 构造 Qwen 判定提示词（同题型同判据；jsonMode 输出选中项）。 */
+    /** Build the escalation prompt: same question and criteria, JSON mode with the chosen answer. */
     private AiChatRequest buildRequest(String npcName, String stateText, DecisionQuestion question) {
-        String sys = "你是判定评估对照模型。给定一段角色情境与一道判定题，"
-                + "按题目要求选出你的答案，只输出 JSON 对象，禁止输出其他任何文字。";
+        String sys = "You are the comparison judge model. A character situation and one judging question follow:"
+                + " pick your answer as the question asks, and output one JSON object only, with no other text.";
         StringBuilder sb = new StringBuilder();
-        sb.append("—— 角色情境 ——\n");
-        sb.append(npcName == null || npcName.isBlank() ? "（无名角色）" : npcName);
-        sb.append("\n").append(stateText == null ? "（无情境）" : stateText).append("\n\n");
-        sb.append("—— 判定题 ——\n");
-        sb.append("题目：").append(question.instructions()).append("\n");
+        sb.append("-- situation --\n");
+        sb.append(npcName == null || npcName.isBlank() ? "(unnamed character)" : npcName);
+        sb.append("\n").append(stateText == null ? "(no situation)" : stateText).append("\n\n");
+        sb.append("-- question --\n");
+        sb.append("Question: ").append(question.instructions()).append("\n");
         switch (question.type()) {
             case DecisionQuestion.TYPE_CHOICE -> {
-                sb.append("候选（选一个）：\n");
+                sb.append("Candidates (pick one):\n");
                 sb.append(question.criteria().entrySet().stream()
                         .map(e -> "[" + e.getKey() + "] " + e.getValue())
                         .collect(Collectors.joining("\n")));
-                sb.append("\n\n—— 输出契约 ——\n只输出：{\"answer\": \"<候选键>\"}\n");
+                sb.append("\n\n-- output --\nOutput only: {\"answer\": \"<candidate key>\"}\n");
             }
             case DecisionQuestion.TYPE_BOOLEAN -> {
                 if (question.criteria() != null) {
-                    sb.append("判据：false=").append(question.criteria().get("false"))
-                            .append("；true=").append(question.criteria().get("true")).append("\n");
+                    sb.append("Criteria: false=").append(question.criteria().get("false"))
+                            .append("; true=").append(question.criteria().get("true")).append("\n");
                 }
-                sb.append("\n—— 输出契约 ——\n只输出：{\"answer\": true} 或 {\"answer\": false}\n");
+                sb.append("\n-- output --\nOutput only: {\"answer\": true} or {\"answer\": false}\n");
             }
             case DecisionQuestion.TYPE_SCORE -> {
-                sb.append("档位（选一个，档位索引从 0 起）：\n");
+                sb.append("Levels (pick one, index starting at 0):\n");
                 for (int i = 0; i < question.scoreCriteria().size(); i++) {
                     sb.append("[").append(i).append("] ").append(question.scoreCriteria().get(i)).append("\n");
                 }
-                sb.append("\n—— 输出契约 ——\n只输出：{\"answer\": <档位索引>}\n");
+                sb.append("\n-- output --\nOutput only: {\"answer\": <level index>}\n");
             }
-            default -> sb.append("（未知题型）");
+            default -> sb.append("(unknown question type)");
         }
         return new AiChatRequest(null,
                 List.of(new AiChatRequest.ChatMessage("system", sys),

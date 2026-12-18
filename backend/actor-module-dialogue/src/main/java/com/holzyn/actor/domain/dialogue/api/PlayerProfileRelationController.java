@@ -21,7 +21,7 @@ package com.holzyn.actor.domain.dialogue.api;
 import com.holzyn.actor.shared.error.BizException;
 import com.holzyn.actor.shared.error.R;
 import com.holzyn.actor.shared.port.IdentityPort;
-import com.holzyn.actor.shared.port.ProjectPort;
+import com.holzyn.actor.shared.port.project.ProjectPort;
 import com.holzyn.actor.domain.dialogue.service.PlayerProfileService;
 import com.holzyn.actor.domain.dialogue.vo.PlayerRelationVO;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -36,9 +36,9 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 玩家-角色关系接口（M3：项目级）。
+ * 玩家-角色关系接口（项目级）。
  * <p>职责：某项目内全部「玩家-角色关系行」读取 + 单角色关系行保存（好感/信任/阶段/备注——
- * 用户可编辑基线；state_summary/version 归 M6 沉淀写回，只读展示）。</p>
+ * 用户可编辑基线；state_summary/version 归 沉淀写回，只读展示）。</p>
  * <p>架构纪律：零 AI 短事务（见 {@link PlayerProfileService}）；项目不存在抛 404。</p>
  */
 @RestController
@@ -50,11 +50,11 @@ public class PlayerProfileRelationController {
     private PlayerProfileService playerProfileService;
 
     /** 当前用户（P16 身份契约） */
-    @Autowired(required = false)
+    @Autowired
     private IdentityPort currentUserProvider;
 
     /** 项目契约（P17，项目校验不再直连仓储） */
-    @Autowired(required = false)
+    @Autowired
     private ProjectPort projectPort;
 
     /**
@@ -95,9 +95,6 @@ public class PlayerProfileRelationController {
 
     /** 项目校验（不存在/已删除 → 404）。 */
     private void requireProject(Long projectId) {
-        if (projectPort == null) {
-            return;
-        }
         if (!projectPort.exists(projectId)) {
             throw new BizException(404, "项目不存在或已删除");
         }

@@ -12,17 +12,20 @@
   SPDX-License-Identifier: Apache-2.0
 -->
 <!--
-  网格方块「生成爆点」层（`z-index: var(--z-fx)`，25）。
+  Grid tile burst layer, stacked at `z-index: var(--z-fx)`.
 
-  <p>只做三件事：铺满视口的透明宿主、挂载时把宿主登记给单例 `gridFx`、卸载时注销。
-  方块本身由 `gridTileFx.js`（`mode:'overlay'`）生成，样式复用 `global.css` 的 `.gtb-tile`。</p>
+  It only does three things: fill the viewport with a transparent host, register that
+  host with the `gridFx` singleton on mount, and unregister on unmount. The tiles
+  themselves come from `gridTileFx.js` with `mode:'overlay'`, and their styles reuse
+  `.gtb-tile` from global.css.
 
-  <p><b>与背景选择解耦</b>：本层在 AppShell 里常驻，纯色 / 云间列车 / 网格方块三种背景下都挂——
-  它是"阶段完成的反馈"，不是背景装饰，所以不跟随「界面背景」开关（设计文档 §0.4）。</p>
+  The layer is independent of the background choice: it stays mounted in AppShell for
+  the solid, cloud train and grid tile backgrounds alike. It reports stage completion
+  rather than decorating the background, so the appearance toggle does not affect it.
 
-  <p>层级语义：25 位于页面内容（1）之上、侧栏（30）/抽屉（40）/顶栏（50）之下——
-  方块从面板、进度条上亮起来，但不会盖住导航 chrome；`pointer-events: none` 保证这一层
-  永远不抢点击。</p>
+  Stacking: above page content, below sidebar, drawers and topbar, so tiles light up
+  over panels and progress bars without covering navigation chrome. `pointer-events:
+  none` keeps the layer from ever swallowing a click.
 -->
 <template>
   <div ref="hostEl" class="gfx" aria-hidden="true" />
@@ -40,14 +43,15 @@ onBeforeUnmount(() => gridFx.unmount())
 </script>
 
 <style scoped>
-/* 固定铺满视口：爆点位置用视口坐标（元素外接矩形中心）直接换算，不受容器滚动影响 */
+/* Pinned to the viewport: burst positions use viewport coordinates taken from each
+   element's bounding box centre, so container scrolling cannot shift them */
 .gfx {
   position: fixed;
   inset: 0;
   z-index: var(--z-fx, 25);
   overflow: hidden;
   pointer-events: none;
-  /* 把方块的布局/绘制影响限制在本层：200+ 个节点插入不会触发整页重排 */
+  /* Confine layout and paint work to this layer; 200+ inserted nodes must not reflow the page */
   contain: layout style paint;
 }
 </style>

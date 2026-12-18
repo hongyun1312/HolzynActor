@@ -64,7 +64,7 @@ public class OperatingModeGate {
      *
      * @param projectId 项目 ID
      *
-     * @return true=允许（世界模式）；false=被聊天/陪伴模式拦截
+     * @return true=允许（世界模式）；false=被聊天模式拦截
      */
     public boolean allowsWorldAdvance(long projectId) {
         return blockingModeOf(projectId).isEmpty();

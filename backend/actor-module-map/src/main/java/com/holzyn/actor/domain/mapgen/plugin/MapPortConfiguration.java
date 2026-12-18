@@ -33,13 +33,13 @@ import com.holzyn.actor.domain.sandbox.service.WorldSandboxStateService;
 import com.holzyn.actor.domain.worldmap.service.MovementService;
 import com.holzyn.actor.domain.worldmap.service.WorldMapGenerationService;
 import com.holzyn.actor.domain.worldmap.service.WorldMapQueryService;
-import com.holzyn.actor.shared.port.MapGenerationPort;
-import com.holzyn.actor.shared.port.MapQueryPort;
-import com.holzyn.actor.shared.port.MapRuntimePort;
-import com.holzyn.actor.shared.port.MovementPort;
-import com.holzyn.actor.shared.port.NpcMovementPort;
-import com.holzyn.actor.shared.port.SandboxStatePort;
-import com.holzyn.actor.shared.port.SpatialQueryPort;
+import com.holzyn.actor.shared.port.map.MapGenerationPort;
+import com.holzyn.actor.shared.port.map.MapQueryPort;
+import com.holzyn.actor.shared.port.map.MapRuntimePort;
+import com.holzyn.actor.shared.port.map.MovementPort;
+import com.holzyn.actor.shared.port.map.NpcMovementPort;
+import com.holzyn.actor.shared.port.map.SandboxStatePort;
+import com.holzyn.actor.shared.port.map.SpatialQueryPort;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.context.annotation.Bean;
@@ -55,8 +55,8 @@ import org.springframework.context.annotation.Configuration;
  * 坐标服务）、纯对话单测、{@code @WebMvcTest} 切片都可能只装配其中一部分；缺席时读返回空、
  * 写 no-op，而不是启动失败。这与 legacy 调用点的 {@code if (x != null)} 口径一致。</p>
  *
- * <p><b>为什么用 {@code @ConditionalOnMissingBean}</b>：端口实现随批次搬家（B5 在 legacy transition、
- * B6 已搬进本构件）。保留这个条件，两个实现同时存在时由后装配者让位，不会出现「同一类型两个 bean」
+ * <p><b>为什么用 {@code @ConditionalOnMissingBean}</b>：端口实现随批次搬家（在 legacy transition、
+ * 已搬进本构件）。保留这个条件，两个实现同时存在时由后装配者让位，不会出现「同一类型两个 bean」
  * 的启动失败。</p>
  */
 @Configuration

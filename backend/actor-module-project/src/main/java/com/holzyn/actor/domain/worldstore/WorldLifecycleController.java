@@ -62,7 +62,7 @@ import java.util.Map;
  * <p>为什么只有读 + 生命周期动作，没有业务接口：世界内业务（时钟/角色/记忆…）挂在各自的
  * {@code /api/worlds/{id}/…} 下，走世界库；本类只管"存档这个对象本身"。</p>
  *
- * <p>导入 / 导出（M6）也在本类：它们与列表/打开/关闭一样是"对着存档"的动作，
+ * <p>导入 / 导出也在本类：它们与列表/打开/关闭一样是"对着存档"的动作，
  * 拆到第二个控制器就会出现"两个入口都能改索引"的局面（AGENTS §8.1.3）。真正的实现
  * （zip 打包、脱敏、uid 冲突改写）在 {@link WorldArchiveService}。</p>
  *
@@ -84,7 +84,7 @@ public class WorldLifecycleController {
     private final WorldPaths paths;
 
     /**
-     * 导入/导出实现（M6）。
+ * 导入/导出实现。
      *
      * <p>字段注入而非进构造器：本类是既有控制器，构造器签名不动（AGENTS §8.1.2）；
      * {@code required=false} 让只读单测不必装配整个归档服务。</p>
@@ -98,7 +98,7 @@ public class WorldLifecycleController {
      * <p>字段注入而非进构造器：本类是既有控制器，构造器签名不动（AGENTS §8.1.2）；
      * {@code required=false} 让只读单测（list/open/close）不必装配账户体系。</p>
      */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @org.springframework.beans.factory.annotation.Autowired
     private com.holzyn.actor.shared.port.IdentityPort identityPort;
 
     /**
@@ -259,7 +259,7 @@ public class WorldLifecycleController {
             throw new BizException(400, "请选择要导入的 .holzyn 文件");
         }
         WorldArchiveService service = requireArchive();
-        Long userId = identityPort == null ? 1L : identityPort.currentUserId();
+        Long userId = identityPort.currentUserId();
         try (InputStream in = file.getInputStream()) {
             WorldArchiveService.ImportResult result =
                     service.importPackage(in, file.getOriginalFilename(), userId);
@@ -305,16 +305,26 @@ public class WorldLifecycleController {
      * <p>已经有世界挂载时**不**自动挂载（不替用户关掉当前世界，那会丢它未保存的状态）；
      * 返回 {@code opened=false}，前端据此提示"先返回存档列表再进新世界"。</p>
      *
-     * @param body 请求体：{@code {"name": "世界名"}}（可空，空则"未命名世界"）
+     * <p><b>世界模式在这里一次定下</b>：日常 / 正常决定创意发散走哪套工作流、初始化有哪些步骤、
+     * 页面是哪一套，而这些都是创建时就要成型的（见 {@code WorldMode} 类注释）。若等到第一次
+     * 保存世界观设定再写，中间那段时间索引行没有模式，前端只能按正常画页面，日常世界会先闪一套
+     * 完整页面再换掉。故创建时落库，缺省（不传）按正常——与历史世界零回归。</p>
      *
-     * @return 新建结果（worldId / worldUid / opened / open 详情）
+     * @param body 请求体：{@code {"name": "...", "summary": "...", "coverUrl": "...", "worldMode": "daily|normal"}}
+     *
+     * @return 新建结果（worldId / worldUid / worldMode / opened / open 详情）
      */
     @PostMapping
     public R<Map<String, Object>> create(@RequestBody(required = false) Map<String, Object> body) {
         Object rawName = body == null ? null : body.get("name");
         String name = rawName == null ? null : String.valueOf(rawName);
-        Long userId = identityPort == null ? 1L : identityPort.currentUserId();
-        WorldLifecycleService.CreateOutcome created = lifecycle.create(name, userId);
+        Long userId = identityPort.currentUserId();
+        String worldMode = text(body, "worldMode");
+        if (worldMode != null && com.holzyn.actor.shared.view.WorldMode.find(worldMode).isEmpty()) {
+            throw new BizException(400, "世界模式取值非法：" + worldMode + "（只接受 daily / normal）");
+        }
+        WorldLifecycleService.CreateOutcome created = lifecycle.create(name, userId,
+                com.holzyn.actor.shared.view.WorldMode.ofCode(worldMode).code());
         // 概要与封面：索引里已有列，但创建时一次给全比"建完再 PUT 一次"少一次往返
         String summary = text(body, "summary");
         String coverUrl = text(body, "coverUrl");
@@ -328,6 +338,8 @@ public class WorldLifecycleController {
         data.put("worldId", created.worldId());
         data.put("worldUid", created.worldUid());
         data.put("name", created.name());
+        // 前端拿到就能直接种进 worldMode 缓存（省一次 /api/worlds/{id} 往返），也便于冒烟核对
+        data.put("worldMode", com.holzyn.actor.shared.view.WorldMode.ofCode(worldMode).code());
         // id 是 worldId 的兼容别名：新建世界页（ManualAddPanel / WorldgenPanel）沿用
         // "POST 回来就是一个项目对象、读 p.id" 的老写法，这里不改前端也能继续工作
         data.put("id", created.worldId());

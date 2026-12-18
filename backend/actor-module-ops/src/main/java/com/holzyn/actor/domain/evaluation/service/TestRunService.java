@@ -20,22 +20,22 @@ package com.holzyn.actor.domain.evaluation.service;
 
 import com.holzyn.actor.shared.error.BizException;
 import com.holzyn.actor.shared.util.NpcRefs;
-import com.holzyn.actor.shared.port.AgentActionTriggerPort;
-import com.holzyn.actor.shared.port.AiIntensityPort;
-import com.holzyn.actor.shared.port.AutonomousChatPort;
+import com.holzyn.actor.shared.port.agent.AgentActionTriggerPort;
+import com.holzyn.actor.shared.port.ai.AiIntensityPort;
+import com.holzyn.actor.shared.port.dialogue.AutonomousChatPort;
 import com.holzyn.actor.shared.port.IdentityPort;
-import com.holzyn.actor.shared.port.TestGatePort;
-import com.holzyn.actor.shared.port.WorldAdvancePort;
+import com.holzyn.actor.shared.port.platform.TestGatePort;
+import com.holzyn.actor.shared.port.world.WorldAdvancePort;
 import com.holzyn.actor.domain.evaluation.entity.ActorTestRun;
 import com.holzyn.actor.domain.evaluation.entity.ActorTestRunEvent;
 import com.holzyn.actor.domain.evaluation.repository.ActorTestRunEventRepository;
 import com.holzyn.actor.domain.evaluation.repository.ActorTestRunRepository;
 import com.holzyn.actor.domain.evaluation.vo.TestRunEventVO;
 import com.holzyn.actor.domain.evaluation.vo.TestRunVO;
-import com.holzyn.actor.shared.dto.NpcDiagnosticView;
+import com.holzyn.actor.shared.dto.character.NpcDiagnosticView;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
-import com.holzyn.actor.shared.port.NpcDiagnosticsPort;
-import com.holzyn.actor.shared.port.WorldRuntimePort;
+import com.holzyn.actor.shared.port.character.NpcDiagnosticsPort;
+import com.holzyn.actor.shared.port.world.WorldRuntimePort;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -78,7 +78,7 @@ public class TestRunService implements TestGatePort {
     private final WorldAdvancePort worldAdvancePort;
     /** AI 强度档位（P28 加宽 setIntensity） */
     private final AiIntensityPort aiIntensityPort;
-    private final com.holzyn.actor.shared.port.WorldTimelinePort worldTimelinePort;
+    private final com.holzyn.actor.shared.port.world.WorldTimelinePort worldTimelinePort;
     /** 手动触发行动（P72 取代 AgentRuntime#triggerActionBrief） */
     private final AgentActionTriggerPort agentActionTriggerPort;
     /** 群聊剧集（P139 取代 AutonomousChatService） */
@@ -90,16 +90,9 @@ public class TestRunService implements TestGatePort {
     private final NpcDiagnosticsPort npcDiagnosticsPort;
 
     /**
-     * NPC 类型解析入口（：npc:{id} 不再编码类型，"是否特殊型"改查 actor_profile.type；
-     * 字段注入避免改构造器破坏存量单测，null=回退特殊型——与历史前缀判定行为一致）。
-     *
-     * <p>：类型换成契约 {@link CharacterQueryPort}（由 npc 适配器桥接同一个
-     * {@code NpcTypeResolver}），<b>字段名保持 {@code npcTypeResolver} 不变</b>——
-     * ArchUnit R03 按 {@code 类.字段} 记账，改名字会在冻结库里凭空多出一条「新增违规」，
-     * 而这次改动的语义只是「换个入口拿同一个判定」。鉴权对象（{@code null=回退特殊型}）
-     * 与历史行为逐字一致，单测里反射未注入时仍走回退分支。</p>
+     * NPC 类型解析入口（：npc:{id} 不再编码类型，"是否特殊型"改查 actor_profile.type）。
      */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @org.springframework.beans.factory.annotation.Autowired
     private CharacterQueryPort npcTypeResolver;
 
     
@@ -213,7 +206,7 @@ public class TestRunService implements TestGatePort {
                 String npcRef = str(safeParams.get("npcRef"));
                 // ：npc:{id} 不再编码类型，此处按意图 B 处理（仅特殊型支持手动触发行动；解析器未装配按引用合法即放行）
                 if (npcRef == null || !NpcRefs.isNpcRef(npcRef)
-                        || (npcTypeResolver != null && !npcTypeResolver.isSpecialNpc(projectId, npcRef))) {
+                        || ( !npcTypeResolver.isSpecialNpc(projectId, npcRef))) {
                     throw new BizException(400, "intervene_action 需参数 npcRef（npc:{id}，仅特殊角色）");
                 }
                 Long characterId = NpcRefs.idOf(npcRef);
@@ -222,9 +215,9 @@ public class TestRunService implements TestGatePort {
                     throw new BizException(404, "角色不存在或不属于该项目");
                 }
                 String reason = str(safeParams.get("reason"));
-                //：走返回契约摘要的重载，避免 ops 侧从返回值推断出 npc 的计划实体类型
+                // 走返回契约摘要的重载，避免 ops 侧从返回值推断出 npc 的计划实体类型
                 // （七个入参与原调用逐一相同，行为不变；planId 语义一致）
-                //：改走 P72 契约（三参入口，其余四参由适配器固定为 manual/null）。
+                // 改走 P72 契约（三参入口，其余四参由适配器固定为 manual/null）。
                 var plan = agentActionTriggerPort.triggerAction(characterId, userId, reason);
                 result.put("planId", plan.planId());
                 result.put("characterName", ch.name());

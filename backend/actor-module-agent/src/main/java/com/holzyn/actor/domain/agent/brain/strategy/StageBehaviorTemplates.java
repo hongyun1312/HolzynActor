@@ -242,7 +242,7 @@ public final class StageBehaviorTemplates {
     /**
      * 选一个行为骨架（均匀；无候选返回 null——调用方链继续）。
      *
-     * <p><b>R4b-B2：{@code rng} 由调用方传入</b>。原来 {@code rng == null} 时内部
+ * <p><b>：{@code rng} 由调用方传入</b>。原来 {@code rng == null} 时内部
      * {@code new Random()}——静态方法拿不到容器，唯一能做确定性随机的写法就是
      * 「由调用方传入派生好的流」。{@code rng} 为 {@code null} 时（未装配随机源 / 单测裁剪装配）
      * <b>不再抛异常、也不造随机</b>，而是按「阶段码 × 时段」的内容哈希定序取一项：

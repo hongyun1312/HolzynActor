@@ -22,7 +22,7 @@ import com.holzyn.actor.domain.item.entity.ActorItemLedger;
 import com.holzyn.actor.domain.item.repository.ActorItemLedgerRepository;
 import com.holzyn.actor.domain.item.repository.ActorItemStackRepository;
 import com.holzyn.actor.domain.item.service.InventoryService;
-import com.holzyn.actor.shared.port.ResourceLedgerPort;
+import com.holzyn.actor.shared.port.world.ResourceLedgerPort;
 import com.holzyn.actor.shared.view.ItemFlowView;
 import com.holzyn.actor.shared.view.ResourceBalance;
 import lombok.extern.slf4j.Slf4j;

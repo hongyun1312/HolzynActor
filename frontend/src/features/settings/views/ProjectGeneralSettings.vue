@@ -13,48 +13,69 @@
 -->
 <template>
   <div class="settings-stack">
-    <!-- 统一页头（项目/全局两态说明不同；内嵌设置弹窗时由弹窗标题与 Tab 标签承担，不再重复） -->
+    <!-- One header per page; when embedded, the dialog title and tabs already name it. -->
     <PageHeader
       v-if="!embedded"
-      title="通用设置"
-      :desc="
-        projectId
-          ? '项目级设置：基本信息、世界时钟、导入导出与危险区操作；用户级偏好（账户、主题外观）在此一并可达。'
-          : '用户级全局设置：本地账户、主题与外观、群聊回复上限。项目专属设置请进对应项目空间 → 设置。'
-      "
+      :title="t('settings.general.page.title')"
+      :desc="projectId ? t('settings.general.page.descProject') : t('settings.general.page.descGlobal')"
     />
 
-    <!-- ⓪ 本地账户（本地单用户；按钮唤起独立填写弹窗——字段与新用户引导「我的形象」页一致：基本信息 + NPC 眼中的你 + 玩家 persona 六维 + AI 补充生成） -->
+    <!-- Local account: the dialog mirrors the onboarding profile page field by field. -->
     <div class="set-card">
-      <div class="set-card-title">本地账户</div>
-      <div class="set-card-desc">
-        本地个人账户信息（昵称 / 头像 / 个性签名 + 「NPC 眼中的你」：身份 / 职业 / 喜好 / 禁忌 / 个人档案 + 对谈「玩家
-        persona」六维）。 这些信息会注入 NPC
-        对话上下文，让角色基于对你的了解做出定制化回应；所有字段选填，与新用户引导「我的形象」页填写一致。
-      </div>
+      <div class="set-card-title">{{ t('settings.general.account.title') }}</div>
+      <div class="set-card-desc">{{ t('settings.general.account.desc') }}</div>
       <el-button type="primary" plain @click="openAccountEditor"
-        ><el-icon><HIcon name="User" /></el-icon>&nbsp;编辑本地账户</el-button
+        ><el-icon><HIcon name="User" /></el-icon>&nbsp;{{ t('settings.general.account.edit') }}</el-button
       >
     </div>
 
-    <!-- ⓪.5 主题与外观（双主题分层 + 可换肤主色 + 世界题材联动） -->
+    <!-- World output language: prompts and instructions stay English, generated content follows this. -->
+    <div v-if="projectId" class="set-card">
+      <div class="set-card-title">{{ t('settings.general.contentLanguage.title') }}</div>
+      <div class="set-card-desc">{{ t('settings.general.contentLanguage.desc') }}</div>
+      <el-form label-width="140px" class="set-form">
+        <el-form-item :label="t('settings.general.contentLanguage.label')">
+          <el-radio-group
+            :model-value="contentLanguage"
+            :disabled="contentLanguageSaving || !contentLanguageEditable"
+            @update:model-value="onContentLanguageChange"
+          >
+            <el-radio-button v-for="l in CONTENT_LANGUAGES" :key="l.code" :value="l.code">{{
+              l.label
+            }}</el-radio-button>
+          </el-radio-group>
+          <span class="set-hint">{{ t('settings.general.contentLanguage.hint') }}</span>
+          <span v-if="!contentLanguageEditable" class="set-hint">{{
+            t('settings.general.contentLanguage.noSetting')
+          }}</span>
+        </el-form-item>
+      </el-form>
+    </div>
+
+    <!-- Theme and appearance: two tier theming, accent colour, interface language, genre palettes. -->
     <div class="set-card">
-      <div class="set-card-title">主题与外观</div>
-      <div class="set-card-desc" v-if="projectId">
-        深浅主题（可跟随系统）、个性化主色，以及按本项目世界观题材自动换肤（恋爱→粉、科幻→蓝青、奇幻→紫…）。
-      </div>
-      <div class="set-card-desc" v-else>
-        深浅主题（可跟随系统）、个性化主色（全局默认）；世界题材联动在进入项目时按题材自动应用。
+      <div class="set-card-title">{{ t('settings.general.appearance.title') }}</div>
+      <div class="set-card-desc">
+        {{ projectId ? t('settings.general.appearance.descProject') : t('settings.general.appearance.descGlobal') }}
       </div>
       <el-form label-width="140px" class="set-form">
-        <el-form-item label="深浅模式">
+        <!-- Language sits first because it changes the wording of every row below it. -->
+        <el-form-item :label="t('settings.general.appearance.language')">
+          <el-radio-group :model-value="locale" @update:model-value="onLocaleChange">
+            <el-radio-button v-for="l in SUPPORTED_LOCALES" :key="l.code" :value="l.code">{{
+              l.label
+            }}</el-radio-button>
+          </el-radio-group>
+          <span class="set-hint">{{ t('settings.general.appearance.languageHint') }}</span>
+        </el-form-item>
+        <el-form-item :label="t('settings.general.appearance.mode')">
           <el-radio-group v-model="theme.mode" @change="onModeChange">
-            <el-radio-button value="system">跟随系统</el-radio-button>
-            <el-radio-button value="light">浅色</el-radio-button>
-            <el-radio-button value="dark">深色</el-radio-button>
+            <el-radio-button value="system">{{ t('settings.general.appearance.modeSystem') }}</el-radio-button>
+            <el-radio-button value="light">{{ t('settings.general.appearance.modeLight') }}</el-radio-button>
+            <el-radio-button value="dark">{{ t('settings.general.appearance.modeDark') }}</el-radio-button>
           </el-radio-group>
         </el-form-item>
-        <el-form-item label="个性化主色">
+        <el-form-item :label="t('settings.general.appearance.accent')">
           <div class="theme-swatches">
             <button
               v-for="p in presets"
@@ -66,41 +87,38 @@
               @click="onPickAccent(p.color)"
             ></button>
             <el-color-picker v-model="accentModel" size="small" @change="onPickAccent" />
-            <span class="set-hint"
-              >当前主色：<b class="accent-text">{{ projectOverride || theme.accent }}</b></span
-            >
+            <span class="set-hint">
+              {{ t('settings.general.appearance.accentCurrent', { color: projectOverride || theme.accent }) }}
+            </span>
           </div>
         </el-form-item>
-        <el-form-item label="世界题材换肤">
+        <el-form-item :label="t('settings.general.appearance.genreFollow')">
           <el-switch v-model="theme.genreFollow" @change="onGenreFollow" />
-          <span class="set-hint" v-if="worldGenre"
-            >当前题材：<b>{{ worldGenre }}</b
-            >{{ theme.genreFollow ? '（已自动应用题材主色）' : '（未启用）' }}</span
-          >
-          <span class="set-hint" v-else-if="projectId">本项目暂无世界观题材</span>
-          <span class="set-hint" v-else>进入项目后按世界观题材自动换肤</span>
+          <span class="set-hint" v-if="worldGenre">{{ genreHint }}</span>
+          <span class="set-hint" v-else-if="projectId">{{ t('settings.general.appearance.genreNone') }}</span>
+          <span class="set-hint" v-else>{{ t('settings.general.appearance.genreGlobal') }}</span>
         </el-form-item>
-        <el-form-item v-if="projectId" label="本项目主色">
+        <el-form-item v-if="projectId" :label="t('settings.general.appearance.projectAccent')">
           <div class="theme-swatches">
             <el-color-picker v-model="projectOverrideModel" size="small" @change="onProjectOverride" />
-            <el-button v-if="projectOverride" size="small" text type="danger" @click="onResetProjectOverride"
-              >重置为默认/题材色</el-button
-            >
-            <span class="set-hint">仅影响本项目的界面主色（覆盖题材联动）</span>
+            <el-button v-if="projectOverride" size="small" text type="danger" @click="onResetProjectOverride">
+              {{ t('settings.general.appearance.resetAccent') }}
+            </el-button>
+            <span class="set-hint">{{ t('settings.general.appearance.projectAccentHint') }}</span>
           </div>
         </el-form-item>
-        <el-form-item label="界面背景">
+        <el-form-item :label="t('settings.general.appearance.background')">
           <el-radio-group v-model="background" @change="onBackgroundChange">
-            <el-radio-button value="solid">纯色</el-radio-button>
-            <el-radio-button value="cloud">云间列车</el-radio-button>
-            <el-radio-button value="grid">网格方块</el-radio-button>
+            <el-radio-button value="solid">{{ t('settings.general.appearance.bgSolid') }}</el-radio-button>
+            <el-radio-button value="cloud">{{ t('settings.general.appearance.bgCloud') }}</el-radio-button>
+            <el-radio-button value="grid">{{ t('settings.general.appearance.bgGrid') }}</el-radio-button>
           </el-radio-group>
           <span class="set-hint">{{ backgroundHint }}</span>
           <span v-if="background === 'grid' && reducedMotion" class="set-hint set-hint-blocked">
-            系统已开启「减少动态效果」，方块动效已停用（静态网格线保留）
+            {{ t('settings.general.appearance.bgReduced') }}
           </span>
         </el-form-item>
-        <el-form-item v-if="background === 'cloud'" label="背景渲染分辨率">
+        <el-form-item v-if="background === 'cloud'" :label="t('settings.general.appearance.resolution')">
           <el-slider
             v-model="cloudTrainResolution"
             :min="0.25"
@@ -111,45 +129,41 @@
             style="width: 260px"
             @change="onCloudTrainResolution"
           />
-          <span class="set-hint"
-            >{{ Math.round(cloudTrainResolution * 100) }}%（调低可降低 GPU 负担；GPU
-            吃力时渲染器还会自动降低噪点细节）</span
-          >
+          <span class="set-hint">{{
+            t('settings.general.appearance.resolutionHint', { percent: Math.round(cloudTrainResolution * 100) })
+          }}</span>
         </el-form-item>
       </el-form>
     </div>
 
-    <!-- ① 基本信息（仅项目空间） -->
+    <!-- Basics: project space only. -->
     <div v-if="projectId" class="set-card">
-      <div class="set-card-title">基本信息</div>
+      <div class="set-card-title">{{ t('settings.general.info.title') }}</div>
       <el-form :model="infoForm" label-width="140px" class="set-form">
-        <el-form-item label="项目名称" required>
+        <el-form-item :label="t('settings.general.info.name')" required>
           <el-input v-model="infoForm.name" maxlength="100" show-word-limit />
         </el-form-item>
-        <el-form-item label="项目编码">
+        <el-form-item :label="t('settings.general.info.code')">
           <el-input v-model="infoForm.code" maxlength="50" />
         </el-form-item>
-        <el-form-item label="项目概要">
+        <el-form-item :label="t('settings.general.info.summary')">
           <el-input v-model="infoForm.summary" type="textarea" :rows="3" />
         </el-form-item>
         <el-form-item>
-          <el-button type="primary" :loading="savingInfo" @click="saveInfo">保存项目信息</el-button>
+          <el-button type="primary" :loading="savingInfo" @click="saveInfo">
+            {{ t('settings.general.info.save') }}
+          </el-button>
         </el-form-item>
       </el-form>
     </div>
 
-    <!-- ② 世界时钟（仅项目空间）
-         V2.2 重构：原先「持续运行」与「模拟状态」两个开关都描述"世界是否在推进"，语义重叠、用户无法分辨谁说了算。
-         收敛为单一开关「世界运行」——开=常驻自转，关=完全停止（引擎不再推进本项目）；
-         「暂停」只在世界地图页顶栏作为随手冻结的快捷按钮（从属于世界运行），设置页不再重复放一个暂停开关。 -->
+    <!-- World clock: project space only. World running is the single switch; pause stays on the
+         world map topbar as a quick freeze so the two controls cannot contradict each other. -->
     <div v-if="projectId" class="set-card">
-      <div class="set-card-title">世界时钟</div>
-      <div class="set-card-desc">
-        「世界运行」是唯一的世界开关：开启后世界按「时间流速」自动运转（即使不打开页面也在推进）；关闭后引擎完全停止推进本项目。想临时冻结一下，用世界地图顶栏的「⏸
-        暂停」。锚点校准折叠在「高级设置」中，一般无需修改。
-      </div>
+      <div class="set-card-title">{{ t('settings.general.clock.title') }}</div>
+      <div class="set-card-desc">{{ t('settings.general.clock.desc') }}</div>
 
-      <!-- 世界运行状态条：唯一权威状态（运行中 / 已暂停 / 已停止） -->
+      <!-- Authoritative status bar: running, paused or stopped. -->
       <div class="clock-status-bar" :class="'is-' + clockStatus.kind">
         <span class="clock-status-dot" aria-hidden="true" />
         <b class="clock-status-text">{{ clockStatus.text }}</b>
@@ -157,131 +171,125 @@
       </div>
 
       <el-form label-width="140px" class="set-form">
-        <!-- 主开关：世界运行（常驻自转），立即生效 -->
-        <el-form-item label="世界运行">
+        <el-form-item :label="t('settings.general.clock.worldRunning')">
           <el-switch v-model="clockForm.worldRunning" :loading="savingClock" @change="onWorldRunningChange" />
           <span class="set-hint">
             {{
-              clockForm.worldRunning ? '开启：关闭页面世界也会按流速自动推进' : '关闭：引擎完全不推进本项目，需重新开启'
+              clockForm.worldRunning ? t('settings.general.clock.runningOn') : t('settings.general.clock.runningOff')
             }}
           </span>
         </el-form-item>
 
-        <!-- 时间流速：立即生效 -->
-        <el-form-item label="时间流速">
+        <el-form-item :label="t('settings.general.clock.rate')">
           <el-input-number v-model="clockForm.rate" :min="1" :max="240" style="width: 140px" @change="onRateChange" />
-          <span class="set-hint"
-            >×{{ clockForm.rate }}：1 真实小时推进 {{ clockForm.rate }} 个游戏小时（默认 24 = 1 真实小时推进 1
-            游戏日）</span
-          >
+          <span class="set-hint">{{ t('settings.general.clock.rateHint', { rate: clockForm.rate }) }}</span>
         </el-form-item>
 
-        <!-- 高级设置：锚点校准（需点保存生效） -->
+        <!-- Advanced anchor calibration: needs an explicit save. -->
         <el-collapse class="clock-adv" v-model="clockAdvOpen">
-          <el-collapse-item title="高级设置：世界时间锚点" name="adv">
-            <div class="set-tip clock-adv-tip">
-              一般无需修改。锚点用于校准「真实时刻 ↔
-              世界时间」的对应关系：修改「起始游戏时刻」会把世界时间直接拨到指定时刻。
-            </div>
-            <el-form-item label="锚点真实时刻">
+          <el-collapse-item :title="t('settings.general.clock.adv')" name="adv">
+            <div class="set-tip clock-adv-tip">{{ t('settings.general.clock.advTip') }}</div>
+            <el-form-item :label="t('settings.general.clock.anchorAt')">
               <el-date-picker
                 v-model="clockForm.worldStartAt"
                 type="datetime"
                 value-format="YYYY-MM-DDTHH:mm:ss"
-                placeholder="锚点时间（世界时间起算点）"
+                :placeholder="t('settings.general.clock.anchorPlaceholder')"
                 style="width: 240px"
               />
             </el-form-item>
-            <el-form-item label="起始游戏时刻">
+            <el-form-item :label="t('settings.general.clock.startHour')">
               <el-input-number v-model="clockForm.worldStartGameHour" :min="0" style="width: 140px" />
-              <span class="set-hint">锚点对应的游戏起始小时数</span>
+              <span class="set-hint">{{ t('settings.general.clock.startHourHint') }}</span>
             </el-form-item>
             <el-form-item>
-              <el-button type="primary" :loading="savingClock" @click="saveClock">保存锚点设置</el-button>
+              <el-button type="primary" :loading="savingClock" @click="saveClock">
+                {{ t('settings.general.clock.save') }}
+              </el-button>
             </el-form-item>
           </el-collapse-item>
         </el-collapse>
       </el-form>
     </div>
 
-    <!-- ②.5 智能体运行模式（，仅项目空间） -->
+    <!-- Agent engine mode and AI intensity: project space only. -->
     <div v-if="projectId" class="set-card">
-      <div class="set-card-title">智能体运行模式</div>
-      <div class="set-card-desc">
-        项目级世界引擎运行模式三档，控制「该项目下的 AI 投入」：
-        <b>极简</b>=系统自动能力降级/关闭（目标/日计划/反思机制化，预算压到最低，省钱优先）； <b>普通（默认）</b>=现状 +
-        机制化日计划（普通 NPC 机制，特殊 NPC 正常 AI）； <b>极致</b>=全量 AI（普通 NPC 也 AI
-        生成当日计划，预算拉满、反思优先）。特殊 NPC 仍尊重各自的脑力配置（不强制覆盖）。 <br /><b>M5 AI 强度</b
-        >为独立四档维度（与运行模式正交可叠加：运行模式管引擎节奏，AI 强度管智能体 AI 使用密度）： <b>纯规则</b>=零
-        AI（宏观层全机制化）；<b>轻 AI</b>=预算减半；<b>标准（默认）</b>=阈值 AI 叙事 + 常规 AI；
-        <b>全 AI</b>=宏观事件全部 AI 叙事、叙事拉满。微观层（实时决策/记忆提炼等）全量接线列入 M5.5 阶段。
-      </div>
+      <div class="set-card-title">{{ t('settings.general.engine.title') }}</div>
+      <div class="set-card-desc">{{ t('settings.general.engine.desc') }}</div>
       <el-form label-width="140px" class="set-form">
-        <el-form-item label="运行模式">
+        <el-form-item :label="t('settings.general.engine.runMode')">
           <el-select v-model="engineForm.runMode" style="width: 220px" :loading="engineLoading">
-            <el-option v-for="m in RUN_MODES" :key="m.value" :label="m.label" :value="m.value" />
+            <el-option v-for="m in runModes" :key="m.value" :label="m.label" :value="m.value" />
           </el-select>
-          <span class="set-hint" v-if="engineForm.runModeLabel"
-            >当前：<b>{{ engineForm.runModeLabel }}</b></span
-          >
+          <span class="set-hint">{{ t('settings.general.engine.current', { name: runModeLabel }) }}</span>
         </el-form-item>
-        <el-form-item label="AI 强度（M5）">
+        <el-form-item :label="t('settings.general.engine.aiIntensity')">
           <el-select v-model="engineForm.aiIntensity" style="width: 220px" :loading="engineLoading">
-            <el-option v-for="l in AI_INTENSITY_LEVELS" :key="l.value" :label="l.label" :value="l.value" />
+            <el-option v-for="l in aiIntensityLevels" :key="l.value" :label="l.label" :value="l.value" />
           </el-select>
-          <span class="set-hint" v-if="engineForm.aiIntensityLabel"
-            >当前：<b>{{ engineForm.aiIntensityLabel }}</b></span
-          >
+          <span class="set-hint">{{ t('settings.general.engine.current', { name: aiIntensityLabel }) }}</span>
         </el-form-item>
         <el-form-item>
-          <el-button type="primary" :loading="savingEngine" @click="saveEngine">保存运行模式 / AI 强度</el-button>
+          <el-button type="primary" :loading="savingEngine" @click="saveEngine">
+            {{ t('settings.general.engine.save') }}
+          </el-button>
         </el-form-item>
       </el-form>
     </div>
 
-    <!-- ③ 群聊配置 -->
+    <!-- Group chat: the cap is global, so the card shows in both modes. -->
     <div class="set-card">
-      <div class="set-card-title">群聊配置</div>
-      <div class="set-card-desc">群聊每轮回复上限（1~20）。</div>
+      <div class="set-card-title">{{ t('settings.general.group.title') }}</div>
+      <div class="set-card-desc">{{ t('settings.general.group.desc') }}</div>
       <el-form label-width="140px" class="set-form">
-        <el-form-item label="每轮回复上限">
+        <el-form-item :label="t('settings.general.group.maxReplies')">
           <el-input-number v-model="groupReplies" :min="1" :max="20" style="width: 140px" />
-          <el-button class="set-hint-btn" type="primary" text @click="saveGroupReplies">保存</el-button>
+          <el-button class="set-hint-btn" type="primary" text @click="saveGroupReplies">
+            {{ t('common.action.save') }}
+          </el-button>
         </el-form-item>
       </el-form>
     </div>
 
-    <!-- ④ 世界备份（仅项目空间）：v1.1.2 起导出/导入在世界画廊里做（导出要求世界已关闭） -->
+    <!-- Reply suggestions: cost switch for the three candidates above the composer. -->
+    <div class="set-card">
+      <div class="set-card-title">{{ t('settings.general.suggestions.title') }}</div>
+      <div class="set-card-desc">{{ t('settings.general.suggestions.desc') }}</div>
+      <el-form label-width="140px" class="set-form">
+        <el-form-item :label="t('settings.general.suggestions.label')">
+          <el-switch v-model="suggestionsEnabled" :loading="savingSuggestions" @change="onSuggestionsChange" />
+          <span class="set-hint">
+            {{ suggestionsEnabled ? t('settings.general.suggestions.on') : t('settings.general.suggestions.off') }}
+          </span>
+        </el-form-item>
+      </el-form>
+    </div>
+
+    <!-- World backup: export and import live in the gallery because export requires a closed world. -->
     <div v-if="projectId" class="set-card">
-      <div class="set-card-title">世界备份（导出 / 导入）</div>
-      <div class="set-card-desc">
-        世界以「世界目录」为单位打包成 <code>.holzyn</code>（世界库 + 向量库 + 地图图块 + 清单）。
-        导出要求世界已关闭——请先「返回画廊」再用卡片菜单里的「导出世界」；导入同在该页（会把包作为一个<b>新世界</b>加入，不影响已有世界）。
-      </div>
+      <div class="set-card-title">{{ t('settings.general.backup.title') }}</div>
+      <div class="set-card-desc">{{ t('settings.general.backup.desc') }}</div>
       <div class="io-ops">
         <el-button type="primary" @click="goToLibrary"
-          ><el-icon><HIcon name="Back" /></el-icon>&nbsp;返回世界画廊</el-button
+          ><el-icon><HIcon name="Back" /></el-icon>&nbsp;{{ t('settings.general.backup.action') }}</el-button
         >
       </div>
     </div>
 
-    <!-- ⑤ 危险区（仅项目空间） -->
+    <!-- Danger zone: project space only. -->
     <div v-if="projectId" class="set-card is-danger">
-      <div class="set-card-title">危险区</div>
-      <div class="set-card-desc">
-        删除项目为软删（不可恢复），删除后该项目的世界观/角色/对话/知识/记忆等数据将不可访问。
-      </div>
+      <div class="set-card-title">{{ t('settings.general.danger.title') }}</div>
+      <div class="set-card-desc">{{ t('settings.general.danger.desc') }}</div>
       <el-button type="danger" plain @click="doDeleteProject"
-        ><el-icon><HIcon name="Delete" /></el-icon>&nbsp;删除项目</el-button
+        ><el-icon><HIcon name="Delete" /></el-icon>&nbsp;{{ t('settings.general.danger.delete') }}</el-button
       >
     </div>
 
-    <!-- 本地账户填写弹窗（独立弹窗，避免内嵌表单挤占设置页版式；字段与首次引导「我的形象」页一致）。
-         尺寸与其它设置弹窗统一：.settings-dialog（同宽同高、正文独立滚动、头脚常驻）；
-         append-to-body 让它逃出设置弹窗正文的 overflow 裁剪；align-center 保证小屏垂直居中。 -->
+    <!-- Account dialog: a separate dialog so the embedded form does not crowd the settings layout.
+         append-to-body escapes the settings dialog overflow; align-center centres it on small screens. -->
     <el-dialog
       v-model="accountDialog"
-      title="编辑本地账户"
+      :title="t('settings.general.account.dialogTitle')"
       width="900px"
       align-center
       append-to-body
@@ -289,12 +297,10 @@
       class="h-dialog settings-dialog account-editor-dialog"
       destroy-on-close
     >
-      <div class="ac-dialog-desc">
-        与首次引导「我的形象」页填写一致：基本信息 + NPC 眼中的你 + 玩家 persona 六维 + AI 补充生成。保存后即时生效。
-      </div>
+      <div class="ac-dialog-desc">{{ t('settings.general.account.dialogDesc') }}</div>
       <LocalAccountForm @saved="onAccountSaved" />
       <template #footer>
-        <el-button @click="accountDialog = false">取消</el-button>
+        <el-button @click="accountDialog = false">{{ t('common.action.cancel') }}</el-button>
       </template>
     </el-dialog>
   </div>
@@ -302,15 +308,16 @@
 
 <script setup>
 /**
- * 设置-通用设置。
- * <p>职责：项目/全局双模式通用设置——
- * 项目模式（/world/:id/settings/general）：本地账户 + 主题与外观 + 基本信息 + 世界时钟 + 群聊配置 + 导入/导出 + 危险区；
- * 全局模式（/settings/general，首页顶栏「设置」进入）：仅本地账户 + 主题与外观（无项目覆盖）+ 群聊配置（全局），
- * 并提示项目专属设置在项目空间内配置。</p>
- * <p>数据来源：projects、world-clock、group-chat/config 现有接口；主题配置走本地 localStorage（useTheme）。</p>
+ * Settings, general page.
+ *
+ * Serves both modes: the project space shows account, theme, basics, world clock, engine mode,
+ * group chat, backup and danger zone, while the global route keeps only the user level cards.
+ * Theme preferences live in localStorage through useTheme; everything else reads the existing
+ * project, world clock, engine and group chat endpoints.
  */
 import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   fetchProject,
@@ -321,77 +328,128 @@ import {
   fetchGroupChatConfig,
   saveGroupChatConfig,
   fetchWorldSetting,
+  updateContentLanguage,
   fetchWorldEngineConfig,
   updateWorldEngineConfig
 } from '@/shared/api'
 import { useTheme, THEME_PRESETS } from '@/shared/theme'
 import { leaveToLibrary } from '@/shared/worldSession'
+import { genreLabel } from '@/shared/worldGenres'
+import { SUPPORTED_LOCALES, setLocale } from '@/i18n'
+import { localeInfo } from '@/i18n/locale'
+import { CONTENT_LANGUAGES } from '@/i18n/locale'
 import PageHeader from '@/shared/layout/PageHeader.vue'
 import LocalAccountForm from '@/shared/components/LocalAccountForm.vue'
 
+const { t, locale } = useI18n()
 const route = useRoute()
 const router = useRouter()
-/** 当前项目 ID：项目空间内存在；全局设置（首页 /settings）为 null（隐藏项目专属卡片） */
+
+/** Project id, or null on the global settings route where project cards stay hidden. */
 const projectId = computed(() => (route.params.id ? Number(route.params.id) : null))
 
-// embedded：内嵌到设置弹窗（GlobalSettingsDialog）时隐藏「全局设置（首页）」引导卡片，避免与弹窗说明重复
+// Embedded mode hides the page header because the hosting dialog already names the section.
 defineProps({ embedded: { type: Boolean, default: false } })
 
-// ===== 主题与外观 =====
+// ===== World output language =====
+/** Language the model writes content in; the interface language stays independent of it. */
+const contentLanguage = ref('zh-CN')
+/** False until a world setting exists — the language lives on that row, not on the project. */
+const contentLanguageEditable = ref(false)
+const contentLanguageSaving = ref(false)
+
+/** Persist one language switch; the backend applies it to the next AI call, nothing is rewritten. */
+async function onContentLanguageChange(code) {
+  if (!code || !projectId.value || code === contentLanguage.value) return
+  contentLanguageSaving.value = true
+  try {
+    const saved = await updateContentLanguage(projectId.value, code)
+    contentLanguage.value = saved?.contentLanguage || code
+    ElMessage.success(t('settings.general.contentLanguage.saved'))
+  } catch (e) {
+    ElMessage.error(e.message || t('settings.general.contentLanguage.failed'))
+  } finally {
+    contentLanguageSaving.value = false
+  }
+}
+
+// ===== Theme and appearance =====
 const themeApi = useTheme()
 const theme = themeApi.theme
-const presets = THEME_PRESETS
 const worldGenre = ref(null)
-/** 当前项目主色覆盖（存在时为该值，否则空；全局设置无项目覆盖） */
+
+/** Preset swatches with translated tooltips; the stored value stays the colour itself. */
+const presets = computed(() => THEME_PRESETS.map((p) => ({ ...p, label: t(`settings.general.preset.${p.id}`) })))
+/** Accent override of this project, empty when the project follows the global accent. */
 const projectOverride = computed(() => (projectId.value ? theme.value.overrides[String(projectId.value)] || '' : ''))
 const accentModel = ref(theme.value.accent)
 const projectOverrideModel = ref(projectOverride.value || theme.value.accent)
 
-/** 切换深浅模式（radio change 触发） */
+/** Switch language through the runtime so persistence, Element Plus and the shell all follow. */
+function onLocaleChange(code) {
+  if (!code || code === locale.value) return
+  setLocale(code)
+  ElMessage.success(t('shell.locale.switched', { language: localeInfo(code).label }))
+}
+
+/** Hint under the genre switch: the applied palette, or the reason it does not apply. */
+const genreHint = computed(() =>
+  t(
+    theme.value.genreFollow
+      ? 'settings.general.appearance.genreCurrentApplied'
+      : 'settings.general.appearance.genreCurrentOff',
+    {
+      genre: genreLabel(worldGenre.value)
+    }
+  )
+)
+
+/** Apply the light or dark mode picked in the radio group. */
 function onModeChange() {
   themeApi.setMode(theme.value.mode)
 }
 
-/** 选择个性化主色（预设或自由取色） */
+/** Apply a preset or free pick accent colour. */
 function onPickAccent(color) {
   if (!color) return
   themeApi.setAccent(color)
   accentModel.value = color
 }
 
-/** 开关题材联动 */
+/** Toggle the world genre palette linkage. */
 function onGenreFollow() {
   themeApi.setGenreFollow(theme.value.genreFollow)
 }
 
-/** 设置本项目主色覆盖 */
+/** Override the accent colour for this project only. */
 function onProjectOverride(color) {
   if (!color || !projectId.value) return
   themeApi.setProjectOverride(projectId.value, color)
   projectOverrideModel.value = color
 }
 
-/** 重置本项目主色覆盖（回退到题材联动/默认色） */
+/** Drop the project override so the genre palette or the global accent applies again. */
 function onResetProjectOverride() {
   if (!projectId.value) return
   themeApi.removeProjectOverride(projectId.value)
   projectOverrideModel.value = theme.value.accent
 }
 
-// ===== 界面背景（三选一，全站偏好；互斥渲染）：纯色 / 云间列车 / 网格方块 =====
-/** 各模式的说明文案（与设置页 hint 同口径） */
-const BACKGROUND_HINTS = {
-  solid: '背景为纯色（跟随深浅主题），最省性能',
-  cloud: '全站动态背景：浅色=落日云间 / 深色=夜空',
-  grid: '10px 网格 + 鼠标掠过留下的彩色方块（约 0.6 秒消散），方块颜色跟随当前主色'
+// ===== Background: one of three mutually exclusive site wide layers =====
+const BACKGROUND_HINT_KEYS = {
+  solid: 'settings.general.appearance.bgSolidHint',
+  cloud: 'settings.general.appearance.bgCloudHint',
+  grid: 'settings.general.appearance.bgGridHint'
 }
 const background = ref(theme.value.background || 'cloud')
-const backgroundHint = computed(() => BACKGROUND_HINTS[background.value] || '')
+const backgroundHint = computed(() => t(BACKGROUND_HINT_KEYS[background.value] || BACKGROUND_HINT_KEYS.cloud))
 const cloudTrainResolution = ref(theme.value.cloudTrain?.resolution ?? 0.25)
 
 /**
- * 系统「减少动态效果」偏好：开启时网格背景只留静态格线，不生成任何方块。
- * <p>设置页需要如实告诉用户「选了网格却没动」是系统偏好挡掉的，否则会以为功能坏了。</p>
+ * System reduce motion preference.
+ *
+ * When it is on the grid layer keeps only static lines, and the page has to say so:
+ * otherwise a user who picked the tiles sees nothing move and assumes the feature broke.
  */
 const reducedMotionQuery = window.matchMedia('(prefers-reduced-motion: reduce)')
 const reducedMotion = ref(reducedMotionQuery.matches)
@@ -400,22 +458,22 @@ function onReducedMotionChange(e) {
 }
 reducedMotionQuery.addEventListener?.('change', onReducedMotionChange)
 
-/** 切换界面背景（三选一；同一时刻只渲染一层，切换即热更新，不需要重载页面） */
+/** Switch the background layer; it hot swaps without a reload. */
 function onBackgroundChange() {
   themeApi.setBackground(background.value)
 }
 
-/** 设置背景渲染分辨率（0.25~1，仅云间列车模式可见） */
+/** Set the render resolution, only shown for the cloud train layer. */
 function onCloudTrainResolution(v) {
   themeApi.setCloudTrainResolution(v)
 }
 
-/** 本地账户表单保存完成（弹窗内已提示成功并回填最新值 → 关闭弹窗） */
+/** Account form saved: the dialog already reported success, so just close it. */
 function onAccountSaved() {
   accountDialog.value = false
 }
 
-/** 打开本地账户填写弹窗 */
+/** Open the local account dialog. */
 function openAccountEditor() {
   accountDialog.value = true
 }
@@ -425,59 +483,71 @@ const savingInfo = ref(false)
 
 const clockForm = reactive({ rate: 24, worldRunning: true, paused: false, worldStartAt: null, worldStartGameHour: 0 })
 const savingClock = ref(false)
-/** 「高级设置：世界时间锚点」折叠是否展开（默认收起，避免高级校准干扰常规操作） */
+
+/** Advanced anchor section, collapsed by default so calibration never blocks routine use. */
 const clockAdvOpen = ref([])
 
 /**
- * 世界时钟唯一权威状态（V2.2 收敛「持续运行/模拟状态」双开关的重叠语义）。
- * worldRunning=0 → 已停止（引擎完全不推进）；运行中且 paused → 已暂停（在世界地图页顶栏临时冻结的）；
- * 否则运行中。「暂停」不再有独立开关——世界运行关闭与暂停效果相同，暂停仅作为地图页的快捷冻结保留。
+ * Authoritative world clock status.
+ *
+ * World running off means stopped; running with paused means frozen from the world map topbar;
+ * otherwise the world advances on its own. Pause has no switch of its own because stopping and
+ * pausing have the same effect on the engine.
  */
+const CLOCK_STATUS_KEYS = {
+  running: { text: 'settings.general.clock.status.running.text', desc: 'settings.general.clock.status.running.desc' },
+  paused: { text: 'settings.general.clock.status.paused.text', desc: 'settings.general.clock.status.paused.desc' },
+  stopped: { text: 'settings.general.clock.status.stopped.text', desc: 'settings.general.clock.status.stopped.desc' }
+}
 const clockStatus = computed(() => {
-  if (!clockForm.worldRunning) {
-    return { kind: 'stopped', text: '已停止', desc: '世界运行已关闭：引擎完全不推进本项目' }
-  }
-  if (clockForm.paused) {
-    return { kind: 'paused', text: '已暂停', desc: '世界时间已暂停（在世界地图页顶栏点「▶ 开始推进」恢复）' }
-  }
-  return { kind: 'running', text: '运行中', desc: '世界正在按流速自动推进（关闭页面也在运行）' }
+  const kind = !clockForm.worldRunning ? 'stopped' : clockForm.paused ? 'paused' : 'running'
+  return { kind, text: t(CLOCK_STATUS_KEYS[kind].text), desc: t(CLOCK_STATUS_KEYS[kind].desc) }
 })
 
-// ===== 智能体运行模式（：minimal/standard/ultimate 三档，actor_world_engine.run_mode） =====
-const RUN_MODES = [
-  { value: 'minimal', label: '极简（省钱优先）' },
-  { value: 'standard', label: '普通（标准）' },
-  { value: 'ultimate', label: '极致（全量 AI）' }
-]
-// ===== AI 强度（独立四档维度，与 runMode 正交：runMode=引擎节奏，AI 强度=智能体 AI 使用密度） =====
-const AI_INTENSITY_LEVELS = [
-  { value: 'programmatic', label: '纯规则（零 AI）' },
-  { value: 'light', label: '轻 AI（预算减半）' },
-  { value: 'full', label: '标准（默认）' },
-  { value: 'max', label: '全 AI（叙事拉满）' }
-]
-const engineForm = reactive({ runMode: 'standard', runModeLabel: '', aiIntensity: 'full', aiIntensityLabel: '' })
+// ===== Engine mode and AI intensity: two orthogonal axes on actor_world_engine =====
+const RUN_MODE_VALUES = ['minimal', 'standard', 'ultimate']
+const AI_INTENSITY_VALUES = ['programmatic', 'light', 'full', 'max']
+
+/** Mode options; labels resolve per render so a locale switch relabels the select. */
+const runModes = computed(() =>
+  RUN_MODE_VALUES.map((value) => ({ value, label: t(`settings.general.engine.mode.${value}`) }))
+)
+
+/** Intensity options, same reasoning as the mode options. */
+const aiIntensityLevels = computed(() =>
+  AI_INTENSITY_VALUES.map((value) => ({ value, label: t(`settings.general.engine.intensity.${value}`) }))
+)
+
+const engineForm = reactive({ runMode: 'standard', aiIntensity: 'full' })
 const engineLoading = ref(false)
 const savingEngine = ref(false)
 
-/** 加载世界引擎运行模式 + AI 强度 */
+/** Label of the current mode, resolved locally so an unknown backend value still reads. */
+const runModeLabel = computed(
+  () => runModes.value.find((m) => m.value === engineForm.runMode)?.label || engineForm.runMode
+)
+
+/** Label of the current intensity. */
+const aiIntensityLabel = computed(
+  () => aiIntensityLevels.value.find((l) => l.value === engineForm.aiIntensity)?.label || engineForm.aiIntensity
+)
+
+/** Load engine mode and AI intensity; the engine row is created lazily, so keep defaults on failure. */
 async function loadEngineConfig() {
   if (!projectId.value) return
   engineLoading.value = true
   try {
     const c = await fetchWorldEngineConfig(projectId.value)
     engineForm.runMode = c.runMode || 'standard'
-    engineForm.runModeLabel = c.runModeLabel || ''
     engineForm.aiIntensity = c.aiIntensity || 'full'
-    engineForm.aiIntensityLabel = c.aiIntensityLabel || ''
   } catch (_) {
-    /* 引擎行懒创建，读取失败保持默认 */
+    /* Keep the defaults when the row does not exist yet. */
   } finally {
     engineLoading.value = false
   }
 }
 
-/** 保存运行模式 / AI 强度 */
+/** Save engine mode and AI intensity. */
 async function saveEngine() {
   if (!projectId.value) return
   savingEngine.value = true
@@ -487,12 +557,12 @@ async function saveEngine() {
       aiIntensity: engineForm.aiIntensity
     })
     engineForm.runMode = c.runMode
-    engineForm.runModeLabel = c.runModeLabel
     engineForm.aiIntensity = c.aiIntensity
-    engineForm.aiIntensityLabel = c.aiIntensityLabel
-    ElMessage.success(`运行模式「${c.runModeLabel}」· AI 强度「${c.aiIntensityLabel}」已保存`)
+    ElMessage.success(
+      t('settings.general.engine.saved', { runMode: runModeLabel.value, intensity: aiIntensityLabel.value })
+    )
   } catch (e) {
-    ElMessage.error(e.message || '保存失败')
+    ElMessage.error(e.message || t('settings.general.message.saveFailed'))
   } finally {
     savingEngine.value = false
   }
@@ -500,46 +570,52 @@ async function saveEngine() {
 
 const groupReplies = ref(12)
 
-/** 本地账户填写弹窗（独立弹窗，字段与首次引导「我的形象」页一致） */
+/** Reply suggestion switch (user-level, same settings row as the reply cap). */
+const suggestionsEnabled = ref(true)
+const savingSuggestions = ref(false)
+
+/** Local account dialog visibility. */
 const accountDialog = ref(false)
 
-/** 加载全部通用设置数据 */
+/** Load everything the page shows; the global route only needs the group chat cap. */
 async function loadAll() {
-  // 全局设置（无项目）仅加载用户级/全局项：群聊配置；项目专属数据由项目空间内设置页承载
   if (projectId.value) {
     try {
       const p = await fetchProject(projectId.value)
       Object.assign(infoForm, { name: p.name, code: p.code, summary: p.summary })
     } catch (_) {
-      /* 忽略 */
+      /* Leave the form empty. */
     }
     try {
       const c = await fetchWorldClock(projectId.value)
       if (c) syncClockForm(c)
     } catch (_) {
-      /* 忽略 */
+      /* Leave the clock defaults. */
     }
-    // 当前项目世界观题材（主题联动展示）
+    // Genre drives the palette preview, so read it before rendering the hint.
     try {
       const w = await fetchWorldSetting(projectId.value)
       worldGenre.value = w?.genre || null
+      contentLanguage.value = w?.contentLanguage || 'zh-CN'
+      contentLanguageEditable.value = !!w
     } catch (_) {
-      /* 忽略 */
+      /* No genre means the hint stays hidden. */
     }
     await loadEngineConfig()
   }
   try {
     const r = await fetchGroupChatConfig()
     groupReplies.value = r.maxReplies || 12
+    suggestionsEnabled.value = r.suggestionsEnabled !== false
   } catch (_) {
-    /* 默认 12 */
+    /* Default of 12 replies stands. */
   }
 }
 
-/** 保存项目信息 */
+/** Save project basics. */
 async function saveInfo() {
   if (!projectId.value) return
-  if (!infoForm.name.trim()) return ElMessage.warning('项目名称不能为空')
+  if (!infoForm.name.trim()) return ElMessage.warning(t('settings.general.info.nameRequired'))
   savingInfo.value = true
   try {
     await updateProject(projectId.value, {
@@ -547,15 +623,15 @@ async function saveInfo() {
       code: infoForm.code || null,
       summary: infoForm.summary || null
     })
-    ElMessage.success('项目信息已保存')
+    ElMessage.success(t('settings.general.info.saved'))
   } catch (e) {
-    ElMessage.error(e.message || '保存失败')
+    ElMessage.error(e.message || t('settings.general.message.saveFailed'))
   } finally {
     savingInfo.value = false
   }
 }
 
-/** 把世界时钟 VO 同步回表单（加载 / 保存 / 失败回滚共用） */
+/** Copy a world clock payload into the form; shared by load, save and rollback. */
 function syncClockForm(c) {
   if (!c) return
   clockForm.rate = c.rate || 24
@@ -565,50 +641,52 @@ function syncClockForm(c) {
   clockForm.worldStartGameHour = c.worldStartGameHour || 0
 }
 
-/** 重新拉取时钟（失败回滚为服务端实际状态） */
+/** Re-read the clock after a failed write so the form matches the server again. */
 async function reloadClock() {
   try {
     syncClockForm(await fetchWorldClock(projectId.value))
   } catch (_) {
-    /* 忽略 */
+    /* Keep the current form when the read also fails. */
   }
 }
 
 /**
- * 世界运行主开关：立即生效（无需点保存）。
- * 关闭 = 引擎完全不推进本项目；开启 = 常驻自转（同时把暂停一并恢复，避免开启后仍卡在暂停态）。
+ * World running switch, applied immediately.
+ *
+ * Turning it on also clears pause, otherwise a previously paused world would stay frozen
+ * even though the switch reads as running.
  */
 async function onWorldRunningChange(v) {
   savingClock.value = true
   try {
     const c = await updateWorldClock(projectId.value, { worldRunning: v ? 1 : 0, paused: v ? false : undefined })
     syncClockForm(c)
-    ElMessage.success(v ? '世界运行已开启：世界常驻自转' : '世界运行已关闭：引擎不再推进本项目')
+    ElMessage.success(t(v ? 'settings.general.message.runningOn' : 'settings.general.message.runningOff'))
   } catch (e) {
-    ElMessage.error(e.message || '操作失败')
+    ElMessage.error(e.message || t('settings.general.message.actionFailed'))
     await reloadClock()
   } finally {
     savingClock.value = false
   }
 }
 
-/** 时间流速：立即生效 */
+/** Time rate, applied immediately. */
 async function onRateChange(v) {
   if (v == null) return
   savingClock.value = true
   try {
     const c = await updateWorldClock(projectId.value, { rate: Number(v) })
     syncClockForm(c)
-    ElMessage.success(`时间流速已设为 ×${Number(v)}`)
+    ElMessage.success(t('settings.general.message.rateSaved', { rate: Number(v) }))
   } catch (e) {
-    ElMessage.error(e.message || '操作失败')
+    ElMessage.error(e.message || t('settings.general.message.actionFailed'))
     await reloadClock()
   } finally {
     savingClock.value = false
   }
 }
 
-/** 保存锚点设置（高级校准；同时回传全部时钟字段做回声容忍，未变更字段不触发校准） */
+/** Save the anchor fields; unchanged values are echoed back and do not trigger a re-anchor. */
 async function saveClock() {
   if (!projectId.value) return
   savingClock.value = true
@@ -621,78 +699,98 @@ async function saveClock() {
       worldStartGameHour: clockForm.worldStartGameHour
     })
     syncClockForm(c)
-    ElMessage.success('世界时钟锚点已保存')
+    ElMessage.success(t('settings.general.clock.saved'))
   } catch (e) {
-    ElMessage.error(e.message || '保存失败')
+    ElMessage.error(e.message || t('settings.general.message.saveFailed'))
   } finally {
     savingClock.value = false
   }
 }
 
-/** 保存群聊回复上限（当前为全局配置） */
+/** Save the group chat reply cap, which is a global setting. */
 async function saveGroupReplies() {
   try {
     const r = await saveGroupChatConfig({ maxReplies: groupReplies.value })
     groupReplies.value = r.maxReplies
-    ElMessage.success(`每轮回复上限已设为 ${r.maxReplies}`)
+    ElMessage.success(t('settings.general.group.saved', { count: r.maxReplies }))
   } catch (e) {
-    ElMessage.error(e.message || '保存失败')
+    ElMessage.error(e.message || t('settings.general.message.saveFailed'))
   }
 }
 
 /**
- * 回到世界画廊（导出/导入都在那里做：导出要求世界已关闭，所以本页不能直接导）。
+ * Save the reply suggestion switch immediately; a switch that needs a separate Save click reads
+ * as "did it work?" on a setting whose whole point is saving tokens.
+ */
+async function onSuggestionsChange(value) {
+  savingSuggestions.value = true
+  try {
+    const r = await saveGroupChatConfig({ suggestionsEnabled: value })
+    suggestionsEnabled.value = r.suggestionsEnabled !== false
+    ElMessage.success(t('settings.general.suggestions.saved'))
+  } catch (e) {
+    suggestionsEnabled.value = !value
+    ElMessage.error(e.message || t('settings.general.message.saveFailed'))
+  } finally {
+    savingSuggestions.value = false
+  }
+}
+
+/**
+ * Go back to the world gallery, where export and import live.
  *
- * <p>走 {@link leaveToLibrary}：它会先 {@code POST /close} 压盘当前世界再跳，
- * 直接从设置页 `router.push('/')` 会让世界保持挂载——世界画廊里那张卡片会显示"运行中"，
- * 且用户再点"继续"时后端会回 409 WORLD_BUSY。</p>
+ * Uses leaveToLibrary so the world is closed and flushed first: a plain router push would leave
+ * it mounted, the gallery card would still read running, and resuming would answer 409 WORLD_BUSY.
  */
 function goToLibrary() {
   leaveToLibrary(router)
 }
 
-/** 删除项目（二次确认，软删）后返回画廊 */
+/** Delete the project after a confirmation, then return to the gallery. */
 async function doDeleteProject() {
   if (!projectId.value) return
   try {
-    await ElMessageBox.confirm(`确认删除项目「${infoForm.name}」？此操作不可恢复。`, '删除确认', { type: 'warning' })
+    await ElMessageBox.confirm(
+      t('settings.general.danger.confirm', { name: infoForm.name }),
+      t('settings.general.danger.confirmTitle'),
+      { type: 'warning' }
+    )
     await deleteProject(projectId.value)
-    ElMessage.success('项目已删除')
+    ElMessage.success(t('settings.general.danger.deleted'))
     router.replace('/')
   } catch (_) {
-    /* 用户取消或失败 */
+    /* Cancelled by the user or the delete failed. */
   }
 }
 
 onMounted(loadAll)
-// 设置页会被反复进出：媒体查询监听必须随组件卸载解绑，否则每进一次设置就多一个常驻监听
+// Settings is entered repeatedly, so the media query listener has to be removed on unmount.
 onBeforeUnmount(() => reducedMotionQuery.removeEventListener?.('change', onReducedMotionChange))
 </script>
 
 <style scoped>
-/* V2.1：卡片/标题/描述/表单/提示一律走全局设置页规范（.settings-stack/.set-card 等），
-   此处仅保留本页特有的控件样式。 */
-/* 主题色板 */
+/* Cards, titles, descriptions and hints come from the global settings page rules; only the
+   controls specific to this page are styled here. */
 .theme-swatches {
   display: flex;
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
 }
-/* 「减少动态效果」把网格方块停用时的提示：用警示色，避免被当成普通说明漏看 */
+/* Warning colour: a blocked grid animation must not read as ordinary help text. */
 .set-hint-blocked {
   color: var(--el-color-warning);
 }
 .swatch {
   width: 24px;
   height: 24px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   border: 2px solid transparent;
   cursor: pointer;
   padding: 0;
   transition:
-    transform 0.15s var(--dsw-ease),
-    box-shadow 0.15s var(--dsw-ease);
+    transform var(--duration-hover) var(--ease-standard),
+    box-shadow var(--duration-hover) var(--ease-standard);
   box-shadow: var(--shadow-lv1);
 }
 .swatch:hover {
@@ -711,7 +809,7 @@ onBeforeUnmount(() => reducedMotionQuery.removeEventListener?.('change', onReduc
 .set-hint-btn {
   margin-left: 10px;
 }
-/* 世界时钟：状态条（V2.2 唯一权威状态：运行中 / 已暂停 / 已停止） */
+/* World clock status bar: running, paused or stopped. */
 .clock-status-bar {
   display: flex;
   align-items: center;
@@ -726,7 +824,7 @@ onBeforeUnmount(() => reducedMotionQuery.removeEventListener?.('change', onReduc
 .clock-status-dot {
   width: 9px;
   height: 9px;
-  border-radius: 50%;
+  border-radius: var(--radius-circle);
   flex-shrink: 0;
 }
 .clock-status-bar.is-running {
@@ -749,15 +847,15 @@ onBeforeUnmount(() => reducedMotionQuery.removeEventListener?.('change', onReduc
   background: var(--text-tertiary);
 }
 .clock-status-text {
-  font-size: 0.9rem;
+  font-size: var(--fs-subtitle);
   font-weight: 700;
   color: var(--text-primary);
 }
 .clock-status-desc {
-  font-size: 0.78rem;
+  font-size: var(--fs-body-sm);
   color: var(--text-secondary);
 }
-/* 高级锚点折叠：去默认描边，头部与常规行控件同高 */
+/* Anchor section: no default border, header height matching a normal row. */
 .clock-adv {
   border: none;
   margin-top: 2px;
@@ -766,7 +864,7 @@ onBeforeUnmount(() => reducedMotionQuery.removeEventListener?.('change', onReduc
   height: auto;
   line-height: 1.5;
   padding: 6px 0;
-  font-size: var(--density-font-sm, 0.82rem);
+  font-size: var(--fs-body);
   font-weight: 600;
   color: var(--text-secondary);
   border-bottom: 1px dashed var(--border-l1);
@@ -778,9 +876,9 @@ onBeforeUnmount(() => reducedMotionQuery.removeEventListener?.('change', onReduc
   display: block;
   margin-bottom: 12px;
 }
-/* 本地账户填写弹窗：顶部说明小字 */
+/* Account dialog: small explanatory line above the form. */
 .ac-dialog-desc {
-  font-size: 0.82rem;
+  font-size: var(--fs-body);
   color: var(--text-secondary);
   line-height: 1.7;
   margin-bottom: 4px;

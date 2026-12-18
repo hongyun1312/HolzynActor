@@ -33,7 +33,7 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.when;
 
 /**
- * WorldGenTaskRunner 并行执行（M5 并行维度优化，2026-09-29_05 适配轮）单元测试。
+ * WorldGenTaskRunner 并行执行（并行维度优化，_05 适配轮）单元测试。
  * <p>职责：验证——同层节点并行执行（并发观测 ≥2）、层间同步与上游产物注入、
  * 并行层失败停链（同层已成功产物保留）、续跑从失败节点继续且跳过已成功同层兄弟
  * （防重复执行/重复付 AI 费）。</p>
@@ -78,7 +78,7 @@ class WorldGenParallelExecutionTest {
     /** 内存尝试列表（模拟仓库持久化；并行层内多线程并发写 → CopyOnWriteArrayList 线程安全） */
     private final List<ActorWorldgenNodeAttempt> attempts = new java.util.concurrent.CopyOnWriteArrayList<>();
     /** 模拟仓库 ID 序列（AtomicLong 保证并行保存下 ID 唯一——避免 size()+1 并发读重号导致
-     *  更新就位覆盖他节点记录的全量套件竞态，2026-09-30 修复） */
+ * 更新就位覆盖他节点记录的全量套件竞态， 修复） */
     private final java.util.concurrent.atomic.AtomicLong attemptIdSeq = new java.util.concurrent.atomic.AtomicLong(0);
     private ActorWorldgenTask task;
 

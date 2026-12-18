@@ -1,10 +1,10 @@
 package com.holzyn.actor.domain.conversation.service;
 
-import com.holzyn.actor.shared.dto.KnowledgeHit;
-import com.holzyn.actor.shared.port.CharacterKnowledgePort;
+import com.holzyn.actor.shared.dto.memory.KnowledgeHit;
+import com.holzyn.actor.shared.port.memory.CharacterKnowledgePort;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
-import com.holzyn.actor.shared.port.CrowdRuntimePort;
-import com.holzyn.actor.shared.port.MemoryQueryPort;
+import com.holzyn.actor.shared.port.character.CrowdRuntimePort;
+import com.holzyn.actor.shared.port.memory.MemoryQueryPort;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -21,7 +21,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
- * ConversationContextService 单元测试（知识库 RAG 适配，2026-09-29_03：对话【知识参考】注入带来源标题）。
+ * ConversationContextService 单元测试（知识库 RAG 适配，_03：对话【知识参考】注入带来源标题）。
  * <p>职责：验证 RAG 命中片段注入格式——①命中 → 【知识参考】段逐条带 {@code [标题]} 前缀
  * （对齐感知路径「标题：文本」，AI 可识别知识类别，便于核对引用来源）；②标题为空回退「知识」；
  * ③无命中不注入知识段；④RAG 关闭不检索。</p>
@@ -68,7 +68,7 @@ class ConversationContextServiceTest {
 
         String ctx = svc.buildContext(7L, 1L, 3L, "青禾村地形如何");
 
-        assertTrue(ctx.contains("【知识参考】"));
+        assertTrue(ctx.contains("[Knowledge]"));
         assertTrue(ctx.contains("- [世界设定·地理] 青禾村坐落在青岳山东麓、灵溪河畔。"));
         assertTrue(ctx.contains("- [世界地点志] 云来茶馆（茶馆）：临街二层小楼。"));
     }
@@ -116,7 +116,7 @@ class ConversationContextServiceTest {
 
     /**
      * 记忆注入 query=最近用户消息（tier 判定与 L2 语义检索的情境文本）——修复
-     * 「对话注入空查询→memory_tier 空跑 + L2 相关性=0」缺陷（2026-09-30 长跑实测 72/72 空查询）。
+ * 「对话注入空查询→memory_tier 空跑 + L2 相关性=0」缺陷（长跑实测 72/72 空查询）。
      */
     @Test
     void buildContextThreadsLastUserTextAsMemoryQuery() {

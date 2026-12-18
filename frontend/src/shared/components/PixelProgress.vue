@@ -12,27 +12,26 @@
   SPDX-License-Identifier: Apache-2.0
 -->
 <!--
-  像素块进度条：一整片「像素矩阵」（默认 4 行 × 若干列，像素 6px、紧连无缝），
-  按百分比从左到右逐列点亮，代替常见的单色细进度条。
+  Pixel block progress bar: a matrix of pixels, four rows by however many columns fit, each pixel 6px and
+  butted against its neighbours, lighting up column by column as the percentage grows.
 
-  <p>为什么是矩阵而不是一排大方块：一排 20px 方块更像"分段进度"，而像素矩阵把进度做成
-  「一块正在被填满的像素屏」，与全站 10px 网格方块的视觉语言同源，也不会因为格数少而一格一跳。</p>
+  A matrix reads as a pixel screen filling up, which shares the 10px grid language of the rest of the site,
+  where a row of large blocks would read as a segmented meter and jump a whole block at a time.
 
-  <p>实现要点：</p>
-  <ul>
-  <li>列数 = 容器宽度 ÷ 像素边长（`ResizeObserver` 实时算）；像素紧贴、无间距，整条高度 = 行数 × 像素；</li>
-  <li>点亮顺序按**列优先**：第 c 列从上到下 4 颗填满，再进入第 c+1 列——所以右边缘始终是一条正在生长的竖边，
-      而不是"先铺满第一行再铺第二行"的走纸感；</li>
-  <li>颜色取主色的「同色系色阶」（8 档，色相绕主色 ±24° + 明度/饱和度交错，明暗跟随主题），
-      逐颗确定性随机散布：整条是蓝色系像素屏，但不会只有一种主色；同一颗像素永远同色，重渲染不闪色；</li>
-  <li>只有**当前列**做一次弹入（`is-front`），避免一次点亮几百颗时同时跑几百个动画；</li>
-  <li>无障碍：容器 `role="progressbar"` + `aria-valuenow`；`prefers-reduced-motion` 下无动画无过渡。</li>
-  <li><b>设备像素对齐</b>：Windows 125%/150% 缩放下，相邻像素块的边界会落在半个设备像素上，
-      两块各按 50% 覆盖同一物理像素时中间会透出一道 1px 亮缝。因此整条矩阵按 `translateX`
-      把左边缘吸附到整数设备像素：100%（6px = 6 设备像素）与 150%（6px = 9 设备像素）下像素块严丝合缝；
-      125% 下单元格是 7.5 设备像素、而 CSS 布局单位只有 1/64px，无法表示整数设备像素，
-      每隔一格的边界仍会有 1 设备像素的柔化（放大 8 倍可见，原生比例下不可辨）。</li>
-  </ul>
+  Columns come from container width divided by pixel size through a ResizeObserver, and the bar is exactly
+  rows times pixel height with no gaps. Lighting is column first, so the right edge is always one growing
+  vertical line rather than a line that fills across before starting the next row. Colours come from eight
+  shades of the accent, scattered per pixel by a deterministic hash so a pixel never changes colour on
+  re-render. Unlit pixels stay empty and the whole bar sits on a very faint track, because outlining hundreds
+  of 6px cells turns the bar into a grid at a glance. Only the current column animates in, so lighting
+  hundreds of pixels never starts hundreds of animations. The host exposes role progressbar with
+  aria-valuenow and drops animation and transitions under prefers-reduced-motion.
+
+  Device pixel alignment matters on Windows at 125 and 150 percent: a boundary landing on half a device pixel
+  makes both neighbours cover the same physical pixel at 50 percent and leaks a 1px seam. The matrix is
+  therefore nudged with translateX so its left edge lands on a whole device pixel, which is exact at 100 and
+  150 percent. At 125 percent a cell is 7.5 device pixels and CSS layout units only go down to 1/64px, so
+  every other boundary keeps a one device pixel softening, visible at 8x zoom but not at native scale.
 -->
 <template>
   <div
@@ -42,7 +41,7 @@
     :aria-valuenow="Math.round(safePercent)"
     aria-valuemin="0"
     aria-valuemax="100"
-    :aria-label="label"
+    :aria-label="label || t('common.text.progress')"
     :style="{ '--pp-pixel': `${pixelSize}px`, '--pp-cols': columns }"
   >
     <div
@@ -64,17 +63,20 @@
 
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { DEFAULT_ACCENT, useTheme } from '@/shared/theme'
 import { buildAccentShades } from './gridTileFx'
 
+const { t } = useI18n()
+
 const props = defineProps({
-  /** 进度百分比（0~100） */
+  /** Progress percentage from 0 to 100 */
   percentage: { type: Number, default: 0 },
-  /** 无障碍名称（读屏用，例如「初始化进度」） */
-  label: { type: String, default: '进度' },
-  /** 单颗像素边长 px（像素紧连，不留间距） */
+  /** Accessible name for screen readers, such as the init progress label; falls back to a generic one */
+  label: { type: String, default: '' },
+  /** Edge length of one pixel in px; pixels are butted together with no gap */
   pixel: { type: Number, default: 6 },
-  /** 像素矩阵的行数（3~4 行是"像素条"的观感甜点） */
+  /** Matrix rows; three or four rows is the sweet spot for reading as a pixel strip */
   rows: { type: Number, default: 4 }
 })
 
@@ -85,17 +87,18 @@ const gridRef = ref(null)
 const hostWidth = ref(0)
 let resizeObserver = null
 
-/** 设备像素比（浏览器缩放/换显示器会变，只作吸附用，不参与业务） */
+/** Device pixel ratio, tracked for snapping only; it changes with browser zoom and monitors */
 const dpr = ref(typeof window === 'undefined' ? 1 : window.devicePixelRatio || 1)
-/** 整条像素矩阵的横向补偿（单位 CSS px），把左边缘对到整数设备像素 */
+/** Horizontal compensation in CSS px that puts the left edge on a whole device pixel */
 const shift = ref(0)
 
 /**
- * 把矩阵左边缘吸附到整数设备像素。
+ * Snap the matrix left edge to a whole device pixel.
  *
- * <p>相邻背景色在半个设备像素上会各自按 50% 覆盖，叠加后透出底色，形成 1px 亮缝；
- * 起点 + 整数边长都在设备像素栅格上时才不会出现。`getBoundingClientRect` 含当前
- * transform，所以先用 `- shift` 还原成布局位置再算补偿量（幂等，重复调用不会漂移）。</p>
+ * Two neighbouring background colours each cover half a device pixel and the blend leaks the base through,
+ * which shows as a 1px seam; it only disappears when both the origin and the whole edge length sit on the
+ * device pixel grid. getBoundingClientRect already includes the current transform, so subtract shift to
+ * recover the layout position before measuring, which keeps repeated calls idempotent.
  */
 function syncShift() {
   const el = gridRef.value
@@ -131,12 +134,14 @@ onBeforeUnmount(() => {
   resizeObserver = null
 })
 
-/** 深浅切换没有响应式依赖（主题写在 html[data-theme] 上），用观察器记一个版本号来触发重算 */
+/** The theme lives on html[data-theme] with no reactive dependency, so an observer bumps a version instead */
 const themeVersion = ref(0)
 let themeObserver = null
 
 onMounted(() => {
-  themeObserver = new MutationObserver(() => { themeVersion.value += 1 })
+  themeObserver = new MutationObserver(() => {
+    themeVersion.value += 1
+  })
   themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
 })
 
@@ -149,17 +154,17 @@ const safePercent = computed(() => Math.max(0, Math.min(100, Number(props.percen
 const rowCount = computed(() => Math.max(1, Math.min(8, Math.round(props.rows) || 4)))
 const pixelSize = computed(() => Math.max(2, Math.min(24, Number(props.pixel) || 6)))
 
-/** 当前宽度能放下多少列（不足一颗像素的余量丢弃，保证每颗像素完整） */
+/** Columns that fit the current width, dropping any remainder too narrow for a whole pixel */
 const columns = computed(() => {
   const width = hostWidth.value
   if (!width) return 1
   return Math.max(1, Math.floor(width / pixelSize.value))
 })
 
-/** 列数变化会重排整条矩阵，重排后重新吸附一次左边缘 */
+/** A column count change relays out the whole matrix, so snap the left edge again afterwards */
 watch(columns, () => nextTick(syncShift))
 
-/** 点亮总颗数（四舍五入：1% 也会亮第一颗，避免"没开始"的错觉） */
+/** Total pixels to light, rounded so one percent still lights the first pixel instead of looking idle */
 const filledPixels = computed(() => {
   const percent = safePercent.value
   const total = columns.value * rowCount.value
@@ -168,23 +173,20 @@ const filledPixels = computed(() => {
   return Math.max(1, Math.min(total, Math.round((percent / 100) * total)))
 })
 
-/** 同色系色阶：8 种"看着都像主色"的颜色（色相 ±24° + 明度/饱和度交错），供逐颗随机散布 */
+/** Eight shades that all read as the accent, scattered per pixel: hue within 24 degrees plus alternating
+    lightness and saturation */
 const palette = computed(() => {
-  // 依赖 themeVersion：切深浅后重算（主色本身是响应式依赖，会自动触发）
+  // Depends on themeVersion so a theme flip recomputes; the accent itself is already reactive
   themeVersion.value
   const dark = document.documentElement.hasAttribute('data-theme')
   return buildAccentShades(themeApi.effectiveAccent.value, { dark, fallback: DEFAULT_ACCENT, count: 8 })
 })
 
 /**
- * 稳定的 0~1 伪随机（同一坐标永远同值）。
+ * Stable pseudo random value in [0,1) that stays the same for a coordinate.
  *
- * <p>用整数散列而不是 `Math.random()`：颜色与毛边必须"看起来随机、重渲染不变"，
- * 否则每刷新一次进度条就重新洗牌，观感像故障。</p>
- *
- * @param {number} a 列/块坐标
- * @param {number} b 行/盐值
- * @returns {number} [0,1) 之间的确定性伪随机数
+ * An integer hash rather than Math.random, because colours and jitter must look random yet survive a
+ * re-render; reshuffling on every render makes the bar look broken.
  */
 function hash01(a, b) {
   let h = (a * 73856093) ^ (b * 19349663)
@@ -193,12 +195,12 @@ function hash01(a, b) {
 }
 
 /**
- * 每行点亮到第几列（右侧边界）。
+ * Column each row lights up to.
  *
- * <p>约束（用户 2026-11-20 明确）：① 每行必须"从左连续点亮"，不允许出现空白像素后面还有像素；
- * ② 四行的右端点最多相差 2 格。所以这里只给每行一个 ±0.6 列的相位差，
- * 四舍五入后行与行最多差 2 列——边界有 1~2 格的参差，但不会出现"锯齿大斜坡"。
- * 相位随边界位置缓慢变化，进度推进时台阶会自然换形。</p>
+ * Rows must fill continuously from the left with no gaps, and their right ends may differ by at most two
+ * columns. Each row therefore gets a phase offset within 0.6 of a column, which after rounding leaves one to
+ * two columns of raggedness without turning into a slope. The phase moves slowly with the edge so the steps
+ * reshape as progress advances.
  */
 const rowEnds = computed(() => {
   const cols = columns.value
@@ -222,12 +224,12 @@ const rowEnds = computed(() => {
 })
 
 /**
- * 颜色轮转相位：每 ~0.5 秒自增一次，所有已点亮像素重新抽一档同色系颜色。
+ * Colour rotation phase, bumped roughly every half second so lit pixels pick a fresh shade.
  *
- * <p>为什么用定时器改相位而不是 CSS 动画：要让**每一颗**像素的颜色各自随机变化，
- * CSS 只能给每颗挂一条动画（700+ 个动画/图层，代价高）；而每 0.5 秒整体重算一次、
- * 配合 `transition: background-color` 的插值，视觉上就是"整条像素在微微流动"，
- * 一帧只写一次样式，代价可控（进度条只在初始化页出现）。</p>
+ * A timer rather than a CSS animation: making every pixel shift colour on its own would need one animation per
+ * pixel, hundreds of them, while recomputing the whole bar every half second and letting
+ * transition background-color interpolate reads as a gentle drift at the cost of one style write per frame.
+ * The bar only appears on the init page.
  */
 const colorPhase = ref(0)
 let colorTimer = null
@@ -248,10 +250,10 @@ onBeforeUnmount(() => {
 })
 
 /**
- * 生成像素矩阵（行优先铺进 DOM）。
+ * Build the pixel matrix, laid out row first.
  *
- * <p><b>配色</b>：逐颗取色（不是成块），从主色的同色系色阶里随机挑一档——整条是"蓝色系的像素屏"，
- * 色相小幅游走、明度有亮有暗，但都在同一个色系里，所以有层次而不花。</p>
+ * Colour is picked per pixel rather than per block, choosing a shade at random from the accent family, so the
+ * bar reads as one hue drifting in lightness without turning busy.
  */
 const cells = computed(() => {
   const cols = columns.value
@@ -266,9 +268,9 @@ const cells = computed(() => {
     for (let col = 0; col < cols; col++) {
       const i = row * cols + col
       const isFilled = col < end
-      // 每行最右一颗做一次弹入（整条最多 4 颗，不会几百颗同时动画）
+      // Only the last pixel of a row pops in, so at most four animate at once instead of hundreds
       const isFront = isFilled && col === end - 1 && end < cols
-      // 相位一变，每颗都重新抽一档：整条像素的颜色持续随机变化（配合 CSS 过渡，不跳变）
+      // A new phase resamples every pixel, and the CSS transition turns the jump into a gradual shift
       const seed = hash01(col + 11 + phase * 37, row * 5 + 3 + phase * 13)
       const color = shades[Math.floor(seed * shades.length) % shades.length]
       list[i] = { i, filled: isFilled, front: isFront, color }
@@ -284,25 +286,19 @@ const cells = computed(() => {
   padding: 2px 0;
 }
 
-/* 像素矩阵：像素尺寸固定、彼此紧贴（没有 gap），整体高度 = 行数 × 像素边长。
-   宽度由 JS 按列数算好后写进 --pp-cols（列数不参与 CSS 变量计算，避免 repeat(var()) 兼容问题）。 */
+/* Pixel matrix: fixed pixel size butted together with no gap, so height is rows times pixel edge. JS writes
+   the column count into --pp-cols because repeat(var()) is not reliable, and the faint background is the
+   track that shows how long the bar is, with lit pixels covering it opaquely. */
 .pp-grid {
   display: flex;
   flex-wrap: wrap;
   width: calc(var(--pp-cols) * var(--pp-pixel));
   max-width: 100%;
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   overflow: hidden;
   position: relative;
-}
-
-/* 顶亮底暗的一层极淡渐变：让整条像素屏有"玻璃屏"的体积感，而不是一张纯色纸片 */
-.pp-grid::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0) 45%, rgba(0, 0, 0, 0.1));
+  /* No outline anywhere: a 1px border would push the first cell off the device pixel grid and reopen the seam */
+  background: rgba(15, 17, 21, 0.055);
 }
 
 .pp-pixel {
@@ -310,31 +306,39 @@ const cells = computed(() => {
   width: var(--pp-pixel);
   height: var(--pp-pixel);
   flex: 0 0 auto;
-  /* 未点亮：极淡的实心像素 + 1px 内描边，远看是一块"待点亮的像素屏" */
-  background: var(--bg-hover);
-  box-shadow: inset 0 0 0 1px var(--border-l1);
-  /* 颜色每 0.5s 重抽一次，靠这行过渡把跳变变成"呼吸式"渐变——没有它就会闪 */
-  transition: background-color 0.55s linear;
+  /* Unlit means empty: transparent and unbordered, since outlines would turn the bar into a grid of cells */
+  background: transparent;
+  /* Colours are resampled every half second and this transition turns the jump into a breathing fade */
+  transition: background-color var(--duration-page) var(--ease-standard);
 }
 
-.pp-pixel.is-filled {
-  box-shadow: none;
-}
-
-/* 前端列弹一下：只做 transform/opacity，走合成器 */
+/* The leading column pops in using transform and opacity only, so it stays on the compositor */
 .pp-pixel.is-front {
-  animation: pp-fill 0.26s cubic-bezier(0.2, 0.8, 0.3, 1);
+  animation: pp-fill var(--duration-panel) var(--ease-enter);
 }
 
 @keyframes pp-fill {
-  0% { transform: scale(0.55); opacity: 0.4; }
-  65% { transform: scale(1.18); opacity: 1; }
-  100% { transform: scale(1); opacity: 1; }
+  0% {
+    transform: scale(0.55);
+    opacity: 0.4;
+  }
+  65% {
+    transform: scale(1.18);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
 }
 
-/* 系统减少动态效果：停掉逐颗变色与弹入，只留静态进度 */
+/* Reduced motion: drop the colour drift and the pop, keeping only static progress */
 @media (prefers-reduced-motion: reduce) {
-  .pp-pixel { transition: none; }
-  .pp-pixel.is-front { animation: none; }
+  .pp-pixel {
+    transition: none;
+  }
+  .pp-pixel.is-front {
+    animation: none;
+  }
 }
 </style>

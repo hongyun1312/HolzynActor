@@ -422,7 +422,7 @@ import { ref, computed, onMounted } from 'vue'
 import { get, post, del } from '../api'
 
 /**
- * 生命与人格 O6 调试页（2026-09-21，O6 轨道 G2）。
+ * 生命与人格 O6 调试页（O6 轨道 G2）。
  * 职责：全生命周期阶段机 + 此刻可发生空间的可视化——角色生命状态表（阶段/年龄/LOD/空间）、
  * 空间四段式渲染、里程碑时间线、阶段门控表热更新、G2 指标卡、测试操作
  * （年龄快进/强制死亡/手动重算/日检，均受 holzyn.actor.evaluation.test-enabled 门控）。

@@ -21,12 +21,13 @@ package com.holzyn.actor.domain.mapgen.service;
 import com.holzyn.actor.domain.mapgen.algo.TerrainParams;
 import com.holzyn.actor.domain.mapgen.config.MapGenProperties;
 import com.holzyn.actor.domain.mapgen.model.MapProfile;
-import com.holzyn.actor.shared.dto.PromptVars;
-import com.holzyn.actor.shared.dto.WorldLocationView;
-import com.holzyn.actor.shared.dto.WorldSettingView;
-import com.holzyn.actor.shared.port.LocationQueryPort;
+import com.holzyn.actor.shared.dto.platform.PromptVars;
+import com.holzyn.actor.shared.dto.world.WorldLocationView;
+import com.holzyn.actor.shared.dto.world.WorldSettingView;
+import com.holzyn.actor.shared.port.world.LocationQueryPort;
 import com.holzyn.actor.shared.port.PromptCatalog;
-import com.holzyn.actor.shared.port.WorldSeedPort;
+import com.holzyn.actor.shared.port.worldgen.WorldSeedPort;
+import com.holzyn.actor.shared.util.WorldProfile;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -90,9 +91,10 @@ public class WorldMapProfileService {
         try {
             long start = System.currentTimeMillis();
             String content = ai.content(projectId, prompt(projectId, worldSetting, locations, size));
-            MapProfile parsed = parse(content, seed, size);
-            log.info("[mapgen] S0 世界档案：map={}, genre={}, {}ms",
-                    parsed.mapName(), parsed.genreProfile(), System.currentTimeMillis() - start);
+            MapProfile parsed = parse(content, seed, size, worldSetting, sacredSites(projectId));
+            log.info("[mapgen] S0 世界档案：map={}, genre={}, era={}, 海岸={}, {}ms",
+                    parsed.mapName(), parsed.genreProfile(), parsed.eraLevel(), parsed.coastal(),
+                    System.currentTimeMillis() - start);
             return parsed;
         } catch (Exception e) {
             log.warn("[mapgen] S0 世界档案生成失败，回落确定性兜底档案：{}", e.getMessage());
@@ -109,8 +111,10 @@ public class WorldMapProfileService {
         Long userId = ai.currentUserId();
         Map<String, Object> vars = new HashMap<>();
         vars.put("world_setting", worldSetting);
-        vars.put("locations", locations.isBlank() ? "（未设定具体地点）" : locations);
-        vars.put("genre_hint", "暖色调治愈系海岛小镇；请按世界观本身判断题材，世界观若已写明以它为准");
+        vars.put("locations", locations.isBlank() ? "(no specific place has been set)" : locations);
+        // The genre hint is taken from the world itself. It used to be a fixed "warm-toned healing island
+        // town", which steered every world that did not spell out its own genre into one warm rural island.
+        vars.put("genre_hint", "read the genre from the world setting, and follow the age and technology it declares");
         vars.put("size_meters", String.valueOf((int) Math.round(size * props.getMetersPerCell())));
         String systemPrompt = promptCatalog.systemMessage(userId, projectId,
                 PromptCatalog.CODE_WORLD_MAP_PROFILE, PromptVars.fromMap(vars));
@@ -132,11 +136,53 @@ public class WorldMapProfileService {
      * @throws Exception JSON 完全不可解析（由调用方回落兜底）
      */
     MapProfile parse(String content, long seed, int size) throws Exception {
+        return parse(content, seed, size, "");
+    }
+
+    /**
+     * 解析 AI 输出为档案；任何字段缺失/越界都按「题材档默认值 + 夹取」处理，绝不抛异常。
+     *
+     * <p>时代档优先取 AI 回声的 {@code eraLevel}，取不到就退回世界设定文本里声明的
+     * {@code tech_level}。两者都没有时按 premodern 处理——宁可少画现代设施，也不让旧世界凭空长电梯楼。</p>
+     *
+     * @param content   AI 原文
+     * @param seed      种子
+     * @param size      边长
+     * @param worldText 世界设定文本（用于兜底读取时代档，可空）
+     *
+     * @return 档案（{@code aiGenerated=true}）
+     * @throws Exception JSON 完全不可解析（由调用方回落兜底）
+     */
+    MapProfile parse(String content, long seed, int size, String worldText) throws Exception {
+        return parse(content, seed, size, worldText, List.of());
+    }
+
+    /**
+     * 解析 AI 输出为档案；任何字段缺失/越界都按「题材档默认值 + 夹取」处理，绝不抛异常。
+     *
+     * <p>时代档优先取 AI 回声的 {@code eraLevel}，取不到就退回世界设定文本里声明的
+     * {@code tech_level}。两者都没有时按 premodern 处理——宁可少画现代设施，也不让旧世界凭空长电梯楼。</p>
+     *
+     * <p>地形基线按 {@code genreProfile} 选：海岛档有湾有滩，其余（河谷/山村/平原城市）从无海的
+     * 河谷基线起算。此前一律从海岛基线起算，于是内陆城市也长出码头、渔具棚与灯塔。</p>
+     *
+     * @param content     AI 原文
+     * @param seed        种子
+     * @param size        边长
+     * @param worldText   世界设定文本（用于兜底读取时代档，可空）
+     * @param sacredSites 世界自己写明的宗教场所名（可空）
+     *
+     * @return 档案（{@code aiGenerated=true}）
+     * @throws Exception JSON 完全不可解析（由调用方回落兜底）
+     */
+    MapProfile parse(String content, long seed, int size, String worldText, List<String> sacredSites)
+            throws Exception {
         JsonNode root = MapGenAiJson.read(content, null);
         String json = root.toString();
-        TerrainParams p = TerrainParams.island(seed, size);
+        String genre = text(root, "genreProfile", "");
+        TerrainParams p = terrainBase(genre, seed, size);
         p.metersPerCell = props.getMetersPerCell();
-        p.genreProfile = text(root, "genreProfile", p.genreProfile);
+        p.genreProfile = genre.isBlank() ? p.genreProfile : genre;
         // 海陆
         p.islandRadiusRatio = num(root, "islandRadiusRatio", 0.18, 1.05, p.islandRadiusRatio);
         p.elongation = num(root, "elongation", 0.70, 2.0, p.elongation);
@@ -181,41 +227,110 @@ public class WorldMapProfileService {
                         text(n, "sit", "聚落边缘"), text(n, "note", "")));
             }
         }
-        List<String> forbidden = strings(root.path("forbidden"));
-        if (forbidden.isEmpty()) {
-            forbidden = MapProfile.DEFAULT_FORBIDDEN;
+        // The era level decides which facility bans apply downstream, so it must never be blank when the
+        // world itself declared one: the AI echo wins, the world setting is the fallback.
+        String eraLevel = WorldProfile.normaliseLevel(text(root, "eraLevel", ""));
+        if (eraLevel.isBlank()) {
+            eraLevel = WorldProfile.levelOf(worldText);
         }
-        List<String> categories = strings(root.path("allowedCategories"));
+        if (eraLevel.isBlank()) {
+            eraLevel = WorldProfile.LEVEL_PREMODERN;
+        }
+        List<String> forbidden = strings(root.path("forbidden"));
+        boolean coastal = MapProfile.coastalOf(p.genreProfile);
+        if (forbidden.isEmpty()) {
+            // Era-aware defaults: a pre-modern world is told not to propose mains power at all, while a
+            // modern one is not told to avoid telephones. Listing the wrong ones here is how the prompt
+            // and the gate ended up pulling in opposite directions.
+            forbidden = com.holzyn.actor.domain.mapgen.model.MapAssetBans.defaultsFor(eraLevel, coastal);
+        }
+        List<String> categories = new ArrayList<>();
+        for (String raw : strings(root.path("allowedCategories"))) {
+            // Canonicalise here as well: this list is handed onward to the asset stage, and an English
+            // label that never matches the whitelist is worse than no list at all.
+            String canonical = com.holzyn.actor.domain.mapgen.model.MapAssetBans.canonicalCategory(raw);
+            if (!canonical.isEmpty() && !categories.contains(canonical)) {
+                categories.add(canonical);
+            }
+        }
         if (categories.isEmpty()) {
             categories = MapProfile.DEFAULT_CATEGORIES;
         }
         return new MapProfile(text(root, "mapName", "未命名之地"),
                 text(root, "genreProfile", p.genreProfile), text(root, "climate", null),
-                text(root, "narrative", null), p, marks, forbidden, categories, json, true);
+                text(root, "narrative", null), p, marks, forbidden, categories, json, true, eraLevel,
+                sacredSites == null ? List.of() : List.copyOf(sacredSites));
+    }
+
+    // ==================== 地形基线与宗教场所 ====================
+
+    /**
+     * Terrain baseline for a landform.
+     *
+     * An island starts from bays and beaches; anything else starts from the river valley, which has
+     * no sea at all. The model's own numbers still override relief, water count and climate, so one
+     * inland baseline serves a plain city and a mountain hamlet alike.
+     */
+    private static TerrainParams terrainBase(String genre, long seed, int size) {
+        return MapProfile.coastalOf(genre) ? TerrainParams.island(seed, size) : TerrainParams.riverValley(seed, size);
+    }
+
+    /**
+     * Places of worship the world itself declares.
+     *
+     * The asset gate bans worship by default, so a world whose own place list names a shrine had it
+     * deleted from the map. Reading the names here lets the gate tell "invented cult site" apart from
+     * "the temple the setting says stands there".
+     */
+    private List<String> sacredSites(Long projectId) {
+        List<String> out = new ArrayList<>();
+        try {
+            for (WorldLocationView loc : locationQueryPort.locationsOf(projectId)) {
+                if (loc == null) {
+                    continue;
+                }
+                if (isSacred(loc.name()) || isSacred(loc.type())) {
+                    out.add(loc.name());
+                }
+            }
+        } catch (RuntimeException e) {
+            log.warn("[mapgen] 读取世界地点失败，宗教场所放行名单为空：{}", e.getMessage());
+        }
+        return out;
+    }
+
+    /** Tokens that mark a place as a site of worship, in the names a Chinese setting uses. */
+    private static final List<String> SACRED_TOKENS = List.of(
+            "庙", "祠", "寺", "庵", "道观", "教堂", "神殿", "神社", "祭坛", "庙宇", "经堂", "礼拜");
+
+    /** Whether a name or type names a site of worship. */
+    private static boolean isSacred(String text) {
+        if (text == null || text.isBlank()) {
+            return false;
+        }
+        for (String token : SACRED_TOKENS) {
+            if (text.contains(token)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     // ==================== 上下文（世界观 + 地点） ====================
 
     /**
-     * 世界观正文（与旧地图管线同一数据源，保证「地图」和「世界观」说的是同一件事）。
+     * World setting text for the map profile prompt.
+     *
+     * Delegates to the shared digest instead of picking fields here. The earlier hand-assembled
+     * version sent the history as its summary and dropped the rules section, which is where the
+     * technology profile lives, so a world that declared mains power and multi-storey buildings
+     * still produced a pre-industrial village layout. The digest cannot drop it: the profile sits in
+     * the head, ahead of every section, and no budget tier clips the head.
      */
     private String worldSettingText(Long projectId) {
-        WorldSettingView ws = worldSeedPort.latestSetting(projectId);
-        if (ws == null) {
-            return "";
-        }
-        StringBuilder sb = new StringBuilder();
-        sb.append("名称：").append(nvl(ws.name())).append('\n');
-        sb.append("题材：").append(nvl(ws.genre())).append('\n');
-        sb.append("时代：").append(nvl(ws.era())).append('\n');
-        String body = nvl(ws.history());
-        if (body.isBlank()) {
-            body = nvl(ws.freeText());
-        }
-        if (!body.isBlank()) {
-            sb.append("概要：").append(body.replace('\n', ' '));
-        }
-        return sb.toString().trim();
+        return com.holzyn.actor.shared.util.WorldSettingDigest.render(
+                worldSeedPort.latestSetting(projectId),
+                com.holzyn.actor.shared.util.WorldSettingDigest.Budget.FULL);
     }
 
     /**

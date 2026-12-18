@@ -8,13 +8,13 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
 /**
- * HolzynCrypto 密码加密单元测试（V2.0 .holzyn 敏感数据密码加密）。
- * <p>职责：验证 PBKDF2 + AES-GCM 加解密往返、错误密码返回 null、salt/iv 随机性
- * 与空入参保护。</p>
+ * Unit test of the password based encryption helper used for sensitive data in world packages.
+ * It covers the PBKDF2 and AES-GCM round trip, a null result for a wrong password, the randomness of the salt
+ * and initialisation vector, and the guard on empty input.
  */
 class HolzynCryptoTest {
 
-    /** 加解密往返：正确密码可还原明文。 */
+    /** Round trip: the correct password restores the plaintext. */
     @Test
     void encryptDecryptRoundTrip() {
         HolzynCrypto crypto = new HolzynCrypto();
@@ -23,7 +23,7 @@ class HolzynCryptoTest {
         assertEquals(plain, crypto.decrypt(cipher, "mypassword123"));
     }
 
-    /** 错误密码：解密返回 null（敏感配置置空 + 提示）。 */
+    /** A wrong password yields null on decryption, which clears the sensitive configuration and reports it. */
     @Test
     void decryptWithWrongPasswordReturnsNull() {
         HolzynCrypto crypto = new HolzynCrypto();
@@ -31,7 +31,7 @@ class HolzynCryptoTest {
         assertNull(crypto.decrypt(cipher, "wrong-password"));
     }
 
-    /** 随机性：同一明文两次加密结果不同（salt/iv 每次随机）。 */
+    /** Randomness: encrypting the same plaintext twice yields different results, because the salt and the initialisation vector are fresh each time. */
     @Test
     void encryptIsRandomized() {
         HolzynCrypto crypto = new HolzynCrypto();
@@ -40,7 +40,7 @@ class HolzynCryptoTest {
         assertNotEquals(c1, c2);
     }
 
-    /** 空入参保护：明文/密码为空不加密，返回 null。 */
+    /** Guard on empty input: an empty plaintext or password is not encrypted and yields null. */
     @Test
     void emptyInputsReturnNull() {
         HolzynCrypto crypto = new HolzynCrypto();

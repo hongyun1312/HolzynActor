@@ -26,7 +26,7 @@ import java.time.LocalDateTime;
 /**
  * 权威状态写入口（{@code actor_world_authority_state} 的唯一写者）。
  *
- * <p>M0 只提供「落定模式 / 记连接 / 记交接」三件事；E1 的 hydrate/drift 编排复用同一入口。</p>
+ * <p> 只提供「落定模式 / 记连接 / 记交接」三件事；E1 的 hydrate/drift 编排复用同一入口。</p>
  */
 public interface WorldAuthorityService {
 

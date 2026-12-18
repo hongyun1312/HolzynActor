@@ -41,6 +41,9 @@ backend/.env
 tests/browser-verify/node_modules/
 tests/browser-verify/*.log
 tests/browser-verify/*.png
+tests/browser-verify/**/*.png
+tests/browser-verify/gallery-check-report.json
+tests/browser-verify/orbit-angles.json
 
 
 # ???/???????????
@@ -87,6 +90,10 @@ __pycache__/
 # ---- 桌面端（Electron）----
 desktop/node_modules/
 desktop/release/
+# 闪屏字体：由 desktop/scripts/sync-splash-fonts.mjs 从 frontend/src/assets/fonts 生成
+# （同一批 woff2 不在版本库存两遍；npm start 与打包脚本前会自动同步）
+desktop/build/fonts/
+desktop/build/splash-fonts.css
 packaging/runtime/
 
 # ---- 本地恢复临时目录（不入库）----

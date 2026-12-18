@@ -1,10 +1,11 @@
 package com.holzyn.actor.domain.world.service;
 
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiChatResult;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
 import com.holzyn.actor.domain.world.entity.ActorWorldMacroSnapshot;
 import com.holzyn.actor.domain.world.repository.ActorWorldMacroSnapshotRepository;
 import com.holzyn.actor.shared.port.TraceContextPort;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -43,6 +44,12 @@ class WorldOutlookServiceTest {
     private final ObjectMapper mapper = new ObjectMapper();
     private final TraceContextPort traceContextPort = tracePort();
     private final WorldOutlookService service = new WorldOutlookService(repo, mapper, traceContextPort);
+
+    @BeforeEach
+    void fillPorts() {
+        // The instance is built by hand, so every port the service requires is stubbed before the case runs.
+        com.holzyn.actor.testsupport.PortStubs.fill(service);
+    }
 
     // ==================== 程序化趋势摘要 ====================
 
@@ -170,9 +177,9 @@ class WorldOutlookServiceTest {
         String seg = service.outlookSegment(100L);
 
         assertNotNull(seg);
-        assertTrue(seg.startsWith("【未来一天世界走向】"), "段含标题: " + seg);
+        assertTrue(seg.startsWith("【World outlook】"), "段含标题: " + seg);
         assertTrue(seg.contains("明日粮价恐再涨"), "段含 AI 预测: " + seg);
-        assertTrue(seg.length() <= "【未来一天世界走向】".length() + 80 + 1, "预测段 ≤80 字截断");
+        assertTrue(seg.length() <= "【World outlook】".length() + 80 + 1, "预测段 ≤80 字截断");
         verify(gateway).chatCompletion(anyLong(), eq(100L), any(), any());
     }
 
@@ -198,7 +205,7 @@ class WorldOutlookServiceTest {
         service.outlookSegment(100L);
 
         verify(gateway, times(1)).chatCompletion(anyLong(), anyLong(), any(), any());
-        assertEquals("【未来一天世界走向】预测文本", service.outlookSegment(100L), "同日缓存复用");
+        assertEquals("【World outlook】预测文本", service.outlookSegment(100L), "同日缓存复用");
     }
 
     /** 缓存失效：世界时钟推进到下一游戏日 → 重新 AI（verify 次数=2）。 */
@@ -265,7 +272,7 @@ class WorldOutlookServiceTest {
         assertTrue(seg.contains("粮价上升"), "回退段含趋势: " + seg);
     }
 
-    /** 批6 收口：world_outlook 属「世界视角」——AI 预测请求前置 段2D【当前世界动态】。 */
+    /** 批6 收口：world_outlook 属「世界视角」——AI 预测请求前置 段2D【World now】。 */
     @Test
     void outlookSegmentPrependsWorldDynamicsSegment2D() throws Exception {
         stubTrendAndClock(100L, 489600L);
@@ -281,10 +288,10 @@ class WorldOutlookServiceTest {
                 .thenReturn(new AiChatResult("预测文本", "test-model", 40, 20, 60, 1L));
         com.holzyn.actor.shared.port.UsageMeter usage =
                 mock(com.holzyn.actor.shared.port.UsageMeter.class);
-        com.holzyn.actor.shared.port.AgentContextPort injector =
-                mock(com.holzyn.actor.shared.port.AgentContextPort.class);
+        com.holzyn.actor.shared.port.agent.AgentContextPort injector =
+                mock(com.holzyn.actor.shared.port.agent.AgentContextPort.class);
         when(injector.worldContextPrefix(100L, null))
-                .thenReturn("【世界观】青禾村\n\n【当前世界动态】\n世界历 0420年05月15日 06时00分 · 夏 · 天气晴");
+                .thenReturn("【World setting】青禾村\n\n【World now】\n世界历 0420年05月15日 06时00分 · 夏 · 天气晴");
         ReflectionTestUtils.setField(service, "promptTemplateService", tpl);
         ReflectionTestUtils.setField(service, "aiChatGateway", gateway);
         ReflectionTestUtils.setField(service, "usageLogService", usage);
@@ -295,8 +302,8 @@ class WorldOutlookServiceTest {
         ArgumentCaptor<AiChatRequest> cap = ArgumentCaptor.forClass(AiChatRequest.class);
         verify(gateway).chatCompletion(anyLong(), eq(100L), any(), cap.capture());
         String userMsg = cap.getValue().messages().get(1).content();
-        assertTrue(userMsg.startsWith("【世界观】"), "world_outlook 请求必须前置 段1A【世界观】: " + userMsg);
-        assertTrue(userMsg.contains("【当前世界动态】"), "应含段2D 当前世界动态: " + userMsg);
+        assertTrue(userMsg.startsWith("【World setting】"), "world_outlook 请求必须前置 段1A【World setting】: " + userMsg);
+        assertTrue(userMsg.contains("【World now】"), "应含段2D 当前世界动态: " + userMsg);
         assertTrue(userMsg.contains("世界走向预测 Prompt"), "模板正文须保留在段 2D 之后");
     }
 
@@ -398,7 +405,7 @@ class WorldOutlookServiceTest {
         String seg = service.outlookSegment(100L);
 
         assertNotNull(seg);
-        assertTrue(seg.length() <= "【未来一天世界走向】".length() + 80 + 1, "超长截断: len=" + seg.length());
+        assertTrue(seg.length() <= "【World outlook】".length() + 80 + 1, "超长截断: len=" + seg.length());
     }
 
     /** 清空缓存（调试/冒烟用）后同日重新 AI。 */

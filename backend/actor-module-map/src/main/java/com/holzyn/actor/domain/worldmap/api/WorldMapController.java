@@ -35,10 +35,10 @@ import org.springframework.web.bind.annotation.*;
 import java.util.List;
 
 /**
- * 世界地图控制器（位置移动与地图生成系统 · M1~M2）。
+ * 世界地图控制器（位置移动与地图生成系统 · ~）。
  * <p>端点：POST generate（AI 生成/重生成，幂等可重跑）/ GET world-map（只读概览）/
  * GET world-map/location/{id}（地点区域详情）/ GET world-map/npc/{ref}/home（单角色住所）/
- * GET movements（M2 当前在途移动列表）。供新首页 2D 世界地图 / 图谱消费。</p>
+ * GET movements（当前在途移动列表）。供新首页 2D 世界地图 / 图谱消费。</p>
  */
 @RestController
 @RequestMapping("/api/worlds/{projectId}/world-map")
@@ -79,7 +79,7 @@ public class WorldMapController {
         return R.ok(queryService.npcHome(projectId, ref));
     }
 
-    /** 当前在途移动列表（M2 连续移动状态机；供沙盘/新首页渲染移动中角色与轨迹）。 */
+    /** 当前在途移动列表（连续移动状态机；供沙盘/新首页渲染移动中角色与轨迹）。 */
     @GetMapping("/movements")
     public R<List<MovementVO>> movements(@PathVariable("projectId") Long projectId) {
         return R.ok(movementService.listMovements(projectId));

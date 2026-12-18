@@ -4,7 +4,7 @@ import com.holzyn.actor.domain.world.entity.ActorWorldClock;
 import com.holzyn.actor.domain.world.repository.ActorWorldClockRepository;
 import com.holzyn.actor.domain.world.repository.ActorWorldSettingRepository;
 import com.holzyn.actor.domain.world.vo.WorldClockVO;
-import com.holzyn.actor.shared.port.ProjectPort;
+import com.holzyn.actor.shared.port.project.ProjectPort;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 import org.springframework.dao.IncorrectResultSizeDataAccessException;
@@ -17,12 +17,14 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * 世界时钟「一项目多行」兜底读回归。
+ * Regression for the fallback read that copes with several world clock rows for one project.
  *
- * <p><b>守护的缺陷</b>：{@code uk_world_clock_project} 是后补的唯一索引。索引生效之前的存量世界
- * （以及补齐前的任何一次并发首读）会留下多行 {@code wld.world_clock}，而所有调用方都走单行查询
- * ——一旦查到 3 行就抛 {@code NonUniqueResultException}：世界引擎每轮推进失败、初始化第 9 步
- * 「世界时间」直接卡死、时钟接口整片 500。兜底读只保证「世界还能继续跑」，真正的收敛由迁移完成。</p>
+ * The defect being guarded: uk_world_clock_project is a unique index added later, so worlds that existed before the
+ * index took effect, along with any concurrent first read before it was backfilled, left several rows in
+ * wld.world_clock while every caller performs a single row query. Finding three rows threw
+ * NonUniqueResultException, so each world engine tick failed, the world time step of initialisation hung outright, and
+ * the clock endpoints returned 500 across the board. The fallback read only keeps a world running, and the actual
+ * convergence is left to the migration.
  */
 class WorldClockDuplicateRowTest {
 
@@ -34,7 +36,7 @@ class WorldClockDuplicateRowTest {
         return new WorldClockService(clockRepo, projectRepo, settingRepo);
     }
 
-    /** 位置最靠前的一行（迁移保留的那一行口径）。 */
+    /** The row at the furthest position, which is the row the migration keeps. */
     private ActorWorldClock advancedRow() {
         ActorWorldClock c = new ActorWorldClock();
         c.setProjectId(1L);

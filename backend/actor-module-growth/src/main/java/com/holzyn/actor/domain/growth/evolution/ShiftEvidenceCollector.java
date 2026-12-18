@@ -18,9 +18,9 @@
 
 package com.holzyn.actor.domain.growth.evolution;
 
-import com.holzyn.actor.shared.dto.CoreMemoryView;
-import com.holzyn.actor.shared.dto.MemoryEntryView;
-import com.holzyn.actor.shared.port.MemoryQueryPort;
+import com.holzyn.actor.shared.dto.memory.CoreMemoryView;
+import com.holzyn.actor.shared.dto.memory.MemoryEntryView;
+import com.holzyn.actor.shared.port.memory.MemoryQueryPort;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;

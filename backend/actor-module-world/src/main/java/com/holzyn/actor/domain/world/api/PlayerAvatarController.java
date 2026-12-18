@@ -20,8 +20,8 @@ package com.holzyn.actor.domain.world.api;
 
 import com.holzyn.actor.domain.world.dto.PlayerRequests;
 import com.holzyn.actor.domain.world.player.PlayerAvatarService;
-import com.holzyn.actor.shared.dto.AvatarDraft;
-import com.holzyn.actor.shared.dto.AvatarView;
+import com.holzyn.actor.shared.dto.character.AvatarDraft;
+import com.holzyn.actor.shared.dto.character.AvatarView;
 import com.holzyn.actor.shared.error.R;
 import com.holzyn.actor.shared.util.ModeCapabilities;
 import com.holzyn.actor.support.web.RequiresModeCapability;
@@ -46,7 +46,7 @@ import java.util.Optional;
  * 安静地显示「进入世界」这一个动作。</p>
  *
  * <p><b>为什么写接口都声明 {@code player.avatar} 能力</b>：进入与移动会改变世界里能被感知到的事实，
- * 属于「动过之后的世界被改写」那一类。聊天/陪伴模式下这类请求应当被拦成 409 并说明原因，
+ * 属于「动过之后的世界被改写」那一类。聊天模式下这类请求应当被拦成 409 并说明原因，
  * 而不是让人以为按钮坏了。读接口不声明——界面要靠它决定要不要显示「进入世界」。</p>
  */
 @RestController
@@ -185,7 +185,7 @@ public class PlayerAvatarController {
      * @return 物品列表
      */
     @GetMapping("/items")
-    public R<List<com.holzyn.actor.shared.dto.PlayerItemView>> items(@PathVariable Long projectId) {
+    public R<List<com.holzyn.actor.shared.dto.item.PlayerItemView>> items(@PathVariable Long projectId) {
         return R.ok(playerAvatarService.itemsOf(projectId));
     }
 }

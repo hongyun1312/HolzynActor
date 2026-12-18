@@ -3,7 +3,7 @@ import globals from 'globals'
 import pluginVue from 'eslint-plugin-vue'
 import prettier from 'eslint-config-prettier'
 
-// 前端 lint 配置（R6-A1，施工图 §4.1.2）。
+// 前端 lint 配置（施工图 §4.1.2）。
 //
 // 规则集选择：flat/essential 而不是 flat/recommended。
 // recommended 多出的 1 万条告警几乎全是 vue/max-attributes-per-line 这类格式规则，

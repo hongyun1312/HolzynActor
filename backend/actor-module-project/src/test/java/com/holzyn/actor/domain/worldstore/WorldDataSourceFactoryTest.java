@@ -15,7 +15,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 世界库连接池生命周期（V1.1.2-beta.1 M2）。
+ * 世界库连接池生命周期（V1.1.2-beta.1）。
  *
  * <p>这里用**真实文件库**而不是内存库，因为要验证的正是文件层面的行为：
  * 目录自动创建、V200 基线在空文件上真的建出 113 张表、关池后文件还在（存档不丢）、
@@ -37,7 +37,7 @@ class WorldDataSourceFactoryTest {
     }
 
     @Test
-    @DisplayName("首次打开：自动建目录 + 在空文件上跑 10 个 schema 基线，得到 146 张表")
+    @DisplayName("首次打开：自动建目录 + 在空文件上跑 10 个 schema 基线，得到 140 张表")
     void createsWorldDatabaseWithFullSchema(@TempDir Path tmp) {
         WorldPaths paths = WorldStoreTestSupport.paths(tmp);
         WorldDataSourceFactory factory = factory(tmp);
@@ -46,8 +46,9 @@ class WorldDataSourceFactoryTest {
 
         assertTrue(Files.isRegularFile(paths.worldDbFile(UID)),
                 "世界库文件应落在 worlds/<uid>/world.mv.db：" + paths.worldDbFile(UID));
-        assertEquals(146, userTables(ds),
-                "世界库应含 146 张表（136 张旧结构 + 生活记忆 10 张 life_*），"
+        assertEquals(140, userTables(ds),
+                "世界库应含 140 张表（10 个 schema 的基线合计，life_* 已随 V2011 下线；V2024 起含 3 张叙事表，"
+                        + "sct 基线含 2 张关系网表），"
                         + "分布在 10 个 schema（act/eco/mnd/ops/per/sct/soc/spc/sys/wld）");
         assertEquals(10, WorldStoreTestSupport.scalar(ds,
                 "select count(distinct table_schema) from information_schema.tables "

@@ -1,11 +1,11 @@
-【任务】
-把最近对话提炼成一段会话摘要。
-【写作口径】
-这段摘要会作为你自己的记忆存下来，以后由你在对话里回忆。用第一人称「我」写你自己这一天经历了什么、说了什么、答应或决定了什么；不要写第三人称的性格评价（「他为人……」「该角色性格……」），也不要写别人的心理活动；只写你确实在场、确实知道的事。
-【输入】
+[Task]
+Distil the recent conversation into one session summary.
+[Voice]
+This summary is stored as your own memory and you will recall it later in conversation. Write in the first person "I": what you went through today, what you said, what you agreed to or decided. Do not write third-person character assessments ("he is the sort of person who ...") and do not write other people's inner thoughts; only what you were actually present for and actually know.
+[Input]
 
-最近对话：{{recent_dialog}}
-【要求】
-写清谁和谁、聊了什么、达成什么、关键进展与约定；不复述原文；摘要用于超窗后的上下文承接。
-【输出】
-只输出 JSON：{"content":"会话摘要，150 字以内"}
+Recent conversation: {{recent_dialog}}
+[Requirements]
+Make clear who spoke to whom, what they talked about, what was settled, and the key developments and arrangements; do not retell the original wording; the summary carries context forward once the window overflows.
+[Output]
+Output JSON only: {"content":"session summary, within 150 characters"}

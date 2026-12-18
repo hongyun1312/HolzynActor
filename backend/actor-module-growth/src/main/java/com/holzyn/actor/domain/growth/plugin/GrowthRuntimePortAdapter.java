@@ -19,11 +19,11 @@
 package com.holzyn.actor.domain.growth.plugin;
 
 import com.holzyn.actor.domain.growth.config.GrowthProperties;
-import com.holzyn.actor.shared.port.GrowthRuntimePort;
+import com.holzyn.actor.shared.port.growth.GrowthRuntimePort;
 import org.springframework.beans.factory.ObjectProvider;
 
 /**
- * 成长域运行期开关的过渡实现（R7 随 growth 构件收口）。
+ * 成长域运行期开关的过渡实现（随 growth 构件收口）。
  *
  * <p><b>为什么缺省返回 {@code false}/"未全员"} 而不是抛异常</b>：这两个开关只影响人群调度
  * 的<b>频率</b>（是否逐人按小时 AI 推进），不是业务正确性的前提。配置 Bean 缺席（裁剪装配）

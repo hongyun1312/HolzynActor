@@ -1,9 +1,9 @@
 package com.holzyn.actor.domain.worldgen.service;
 
-import com.holzyn.actor.shared.dto.WorldSettingView;
+import com.holzyn.actor.shared.dto.world.WorldSettingView;
 import com.holzyn.actor.shared.error.BizException;
-import com.holzyn.actor.shared.port.ProjectPort;
-import com.holzyn.actor.shared.port.WorldSeedPort;
+import com.holzyn.actor.shared.port.project.ProjectPort;
+import com.holzyn.actor.shared.port.worldgen.WorldSeedPort;
 import com.holzyn.actor.domain.worldgen.dto.CreateWorldGenTaskRequest;
 import com.holzyn.actor.domain.worldgen.entity.ActorWorldgenNodeAttempt;
 import com.holzyn.actor.domain.worldgen.entity.ActorWorldgenTask;
@@ -40,7 +40,7 @@ import com.holzyn.actor.domain.worldgen.service.WorldGenCharacterService;
 import com.holzyn.actor.domain.worldgen.service.WorldGenPersistService;
 
 /**
- * WorldGenTaskService（M1 引擎骨架：任务创建/查询/失败节点重试·跳过 CAS）单元测试。
+ * WorldGenTaskService（引擎骨架：任务创建/查询/失败节点重试·跳过 CAS）单元测试。
  * <p>职责：验证——创建任务（项目/工作流/必填输入校验 + 输入冻结 + 异步执行）、任务 VO 组装
  * （节点进度 + Token 汇总）、retry/skip 前置守卫（运行中/已成功/仅失败节点/CAS 尝试数不匹配→409）、
  * retry 续跑起点=节点自身序号、skip 追加 skipped 尝试行且续跑起点=下一序号。</p>
@@ -183,6 +183,38 @@ class WorldGenTaskServiceTest {
         verify(taskRunner).runAsync(10L);
     }
 
+    @Test
+    void createCharacterTaskFreezesCohortAndKinPairPlans() throws Exception {
+        workflow.setCode(WorldGenCharacterService.CODE_CHARACTER_V1);
+        workflow.setName("角色生成");
+        when(workflowRepository.findByCode(WorldGenCharacterService.CODE_CHARACTER_V1)).thenReturn(Optional.of(workflow));
+        when(worldSeedPort.latestSetting(5L)).thenReturn(new WorldSettingView(
+                null, 5L, 1, "雾锁铁谷", null, null, null, "一条锈蚀的峡谷贯穿大陆", null, null,
+                null, null, null, null, null, null, null, null, null));
+        WorldGenCharacterService characterService = Mockito.mock(WorldGenCharacterService.class);
+        when(characterService.buildCharacterInputs(5L)).thenReturn(Map.of(
+                "worldSetting", "雾锁铁谷", "genre", "科幻末世", "language", "中文"));
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "characterService", characterService);
+
+        service.createTask(new CreateWorldGenTaskRequest(5L, WorldGenCharacterService.CODE_CHARACTER_V1,
+                Map.of("premise", "废土之上", "genre", "科幻末世", "castCount", "8")));
+
+        // 两段计划都必须进冻结输入：只算不注入，模型看不到，守卫再按它校验就是两套口径
+        tools.jackson.databind.JsonNode stored =
+                new tools.jackson.databind.ObjectMapper().readTree(task.getInputJson());
+        assertTrue(stored.get("agePlan").asText().contains("[Cohort plan]"),
+                "缺少年龄结构计划：" + stored.get("agePlan"));
+        assertTrue(stored.get("pairPlan").asText().contains("[Kin pairs]"),
+                "缺少亲缘对计划：" + stored.get("pairPlan"));
+        assertTrue(stored.get("relationCatalog").asText().contains("PARENT"),
+                "缺少关系目录：" + stored.get("relationCatalog"));
+        assertTrue(stored.get("relationCatalog").asText().contains("never write an age"),
+                "关系目录必须写明年龄由代码推导：" + stored.get("relationCatalog"));
+        // 8 人阵容的年龄计划必须恰好 8 行
+        int lines = stored.get("agePlan").asText().split("\n  ").length - 1;
+        assertEquals(8, lines, "年龄计划行数应与 castCount 一致：" + stored.get("agePlan").asText());
+    }
+
     // ==================== 创建任务 ====================
 
     @Test
@@ -308,7 +340,7 @@ class WorldGenTaskServiceTest {
         verify(taskRunner).resumeFromAsync(10L, 4);
     }
 
-    // ==================== 预览 / 确认（M2-3） ====================
+    // ==================== 预览 / 确认（3） ====================
 
     @Test
     void previewTaskDelegatesToPersistService() {

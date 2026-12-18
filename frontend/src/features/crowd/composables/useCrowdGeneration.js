@@ -17,27 +17,18 @@
  */
 
 /**
- * 普通型人群页：AI 批量生成居民（SSE 进度）与预览确认入库（features/crowd/composables）。
+ * AI resident generation (SSE progress) and preview confirmation.
  *
- * <p>纯提取自 CrowdView.vue：SSE 留在 composable（弹窗只展示 props 与 emit 意图），
- * 流式回调累加口径、失败批次提示与入库后刷新顺序逐字保留。</p>
+ * SSE stays in this composable; the dialogs only render props and emit intents.
  */
 import { ref, reactive } from 'vue'
 import { ElMessage } from 'element-plus'
+import { t } from '@/i18n'
 import { generateOrdinaryNpcsStream, batchSaveOrdinaryNpcs } from '@/shared/api'
 
-/**
- * @param {string|number} projectId 项目 ID
- * @param {object} deps 字段字典前置校验与生成/入库后的页面刷新
- * @param {object} deps.hasFieldDict 已保存字段字典的 computed
- * @param {Function} deps.openFieldDict 缺字段字典时打开的弹窗
- * @param {Function} deps.reloadPage 列表刷新
- * @param {Function} deps.reloadStats 统计刷新
- * @param {Function} deps.reloadEnv 环境摘要刷新
- * @returns 生成弹窗/预览弹窗状态与动作
- */
+/** Generation and preview dialog state plus actions. */
 export function useCrowdGeneration(projectId, { hasFieldDict, openFieldDict, reloadPage, reloadStats, reloadEnv }) {
-  // ===== AI 生成（SSE 进度 + 预览确认） =====
+  // ===== AI generation (SSE progress and preview) =====
   const gen = reactive({
     visible: false,
     running: false,
@@ -51,10 +42,10 @@ export function useCrowdGeneration(projectId, { hasFieldDict, openFieldDict, rel
   const preview = reactive({ visible: false, items: [], failedBatches: 0 })
   const saving = ref(false)
 
-  /** 打开生成对话框（前置校验：已保存字段字典）。 */
+  /** Open the generation dialog after checking for a saved field dictionary. */
   function openGen() {
     if (!hasFieldDict.value) {
-      ElMessage.warning('请先在「字段字典」中 AI 拟定并确认保存标准字段数据，再生成居民')
+      ElMessage.warning(t('crowd.messages.generation.needDict'))
       openFieldDict()
       return
     }
@@ -67,7 +58,7 @@ export function useCrowdGeneration(projectId, { hasFieldDict, openFieldDict, rel
     gen.visible = true
   }
 
-  /** 开始 AI 生成（SSE 流式进度）。 */
+  /** Start AI generation over SSE. */
   async function startGen() {
     gen.generating = true
     gen.running = true
@@ -91,22 +82,22 @@ export function useCrowdGeneration(projectId, { hasFieldDict, openFieldDict, rel
             preview.failedBatches = gen.failedBatches
             preview.visible = true
           } else {
-            ElMessage.warning('AI 未生成有效居民，请检查世界观/字段字典后重试')
+            ElMessage.warning(t('crowd.messages.generation.noneGenerated'))
           }
         },
         onError: (msg) => {
-          ElMessage.error(msg || 'AI 生成失败')
+          ElMessage.error(msg || t('crowd.messages.generation.generateFailed'))
         }
       })
     } catch (e) {
-      ElMessage.error(e.message || 'AI 生成失败')
+      ElMessage.error(e.message || t('crowd.messages.generation.generateFailed'))
     } finally {
       gen.running = false
       gen.generating = false
     }
   }
 
-  /** 生成结果预览确认入库（勾选行由弹窗按当前选择 emit）。 */
+  /** Store the confirmed preview rows. */
   async function confirmGen(rows) {
     const items = (rows || []).map((r) => ({
       name: r.name,
@@ -120,20 +111,20 @@ export function useCrowdGeneration(projectId, { hasFieldDict, openFieldDict, rel
       detail: r.detail || undefined
     }))
     if (!items.length) {
-      ElMessage.warning('请至少勾选一名居民')
+      ElMessage.warning(t('crowd.messages.generation.selectOne'))
       return
     }
     saving.value = true
     try {
       const res = await batchSaveOrdinaryNpcs(projectId, items)
-      ElMessage.success(`已入库 ${res.saved || 0} 名居民`)
+      ElMessage.success(t('crowd.messages.generation.stored', { count: res.saved || 0 }))
       preview.visible = false
       gen.visible = false
       await reloadPage()
       await reloadStats()
       await reloadEnv()
     } catch (e) {
-      ElMessage.error(e.message || '入库失败')
+      ElMessage.error(e.message || t('crowd.messages.generation.storeFailed'))
     } finally {
       saving.value = false
     }

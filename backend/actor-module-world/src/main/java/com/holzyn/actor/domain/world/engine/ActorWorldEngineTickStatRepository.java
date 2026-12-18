@@ -23,22 +23,36 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 
 import java.util.List;
+import java.util.Optional;
 
 /**
- * 世界引擎 tick 预算统计仓库（actor_world_engine_tick_stat，P0-03 度量基座）。
- * <p>职责：持久化每轮推进的预算消耗（修 BudgetGuard 内存态 endTick 即丢），供预算
- * 与决策来源统计面板查询。</p>
+ * Repository for the per-tick engine budget statistics (P0-03 measurement base).
+ *
+ * <p>Owns the persistent form of "how much AI budget this tick spent", which used to live only in
+ * the in-memory BudgetGuard and was gone at endTick.</p>
  */
 public interface ActorWorldEngineTickStatRepository extends JpaRepository<ActorWorldEngineTickStat, Long> {
 
     /**
-     * 查询某项目最近 N 轮 tick 统计（按游戏时刻倒序=最新在前）。
+     * Most recent N ticks, newest first.
      *
-     * @param projectId 项目 ID
+     * @param projectId project id
      *
-     * @param pageable 分页（取前 N 条）
+     * @param pageable page request (takes the first N rows)
      *
-     * @return 最近统计（倒序）
+     * @return ticks in descending game time
      */
     List<ActorWorldEngineTickStat> findByProjectIdOrderByGameSecondDesc(Long projectId, Pageable pageable);
+
+    /**
+     * One tick row by its window end, used to update a window that is re-derived after closing.
+     *
+     * @param projectId project id
+     *
+     * @param gameSecond game second the window advanced to
+     *
+     * @return the newest row of that window, or empty when the window was never recorded
+     */
+    Optional<ActorWorldEngineTickStat> findTopByProjectIdAndGameSecondOrderByIdDesc(Long projectId,
+                                                                                    Long gameSecond);
 }

@@ -33,7 +33,7 @@ public interface ActorAssistantMessageRepository extends JpaRepository<ActorAssi
 
     /**
      * 会话消息列表（按 id 倒序；供上下文窗口，Java 侧截取）。
-     * <p><b>M5 收尾抓修</b>：旧签名 {@code findTopNBySessionIdOrderByIdDesc(sessionId, n)} 与
+ * <p><b> 收尾抓修</b>：旧签名 {@code findTopNBySessionIdOrderByIdDesc(sessionId, n)} 与
      * {@code findTopBySessionIdOrderByIdDesc(sessionId, Pageable)} 的 limit 语义在实测中均未生效
      * （恒返回 1 条）→ 多轮上下文丢失（模型看不到上一条回答）。
      * 改回普通全量查询 + Java 侧 subList 截取（单会话消息量有界，100% 确定性）。</p>

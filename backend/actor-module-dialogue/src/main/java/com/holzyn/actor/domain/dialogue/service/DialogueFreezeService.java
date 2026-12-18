@@ -19,12 +19,12 @@
 package com.holzyn.actor.domain.dialogue.service;
 
 import com.holzyn.actor.shared.util.NpcRefs;
-import com.holzyn.actor.shared.dto.ClockView;
-import com.holzyn.actor.shared.dto.CharacterProfileView;
-import com.holzyn.actor.shared.dto.NpcInnerStateView;
+import com.holzyn.actor.shared.dto.world.ClockView;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
+import com.holzyn.actor.shared.dto.character.NpcInnerStateView;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
-import com.holzyn.actor.shared.port.NpcStatePort;
-import com.holzyn.actor.shared.port.WorldRuntimePort;
+import com.holzyn.actor.shared.port.character.NpcStatePort;
+import com.holzyn.actor.shared.port.world.WorldRuntimePort;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Lazy;
@@ -52,23 +52,29 @@ import java.util.List;
 @Service
 public class DialogueFreezeService {
 
-    /** 世界推进运行时（读运行态 + 暂停/恢复 + 冻结时刻；null=跳过暂停与时间快照） */
+    /**
+     * 世界推进运行时（读运行态 + 暂停/恢复 + 冻结时刻）。
+     */
     @Lazy
-    @Autowired(required = false)
+    @Autowired
     private WorldRuntimePort worldClockService;
 
-    /** 上下文注入契约（P120，世界动态行=时间·季节·天气；null=跳过动态行） */
+    /**
+ * 上下文注入契约（P120，世界动态行=时间·季节·天气）。
+     */
     @Lazy
-    @Autowired(required = false)
-    private com.holzyn.actor.shared.port.AgentContextPort contextInjector;
+    @Autowired
+    private com.holzyn.actor.shared.port.agent.AgentContextPort contextInjector;
 
     /** 角色只读契约（角色名 + 位置 + 同地点在场快照全部改走 P01） */
-    @Autowired(required = false)
+    @Autowired
     private CharacterQueryPort characterQueryPort;
 
-    /** 状态契约（冻结角色的情绪走 P02；null=跳过状态位） */
+    /**
+ * 状态契约（冻结角色的情绪走 P02）。
+     */
     @Lazy
-    @Autowired(required = false)
+    @Autowired
     private NpcStatePort npcStatePort;
 
     /**
@@ -79,7 +85,7 @@ public class DialogueFreezeService {
      * @param characterName     对谈角色名
      * @param characterLocation 角色冻结位置
      * @param characterMood     角色冻结心情
-     * @param presentRefs       同地点在场角色引用（M5 群聊场景用）
+ * @param presentRefs 同地点在场角色引用（群聊场景用）
      * @param wasRunning        进入前世界是否运行中（诊断）
      */
     public record FreezeSnapshot(Long gameSecond, String worldDynamics, String characterName,
@@ -100,19 +106,17 @@ public class DialogueFreezeService {
     public FreezeSnapshot freeze(Long projectId, String characterRef) {
         boolean wasRunning = false;
         // ① 读取运行态：paused / worldRunning（诊断用：冻结快照要记下「进来之前世界在不在跑」）
-        if (worldClockService != null) {
-            try {
-                ClockView clock = worldClockService.clockView(projectId);
-                wasRunning = clock != null
-                        && Integer.valueOf(0).equals(clock.paused())
-                        && Integer.valueOf(1).equals(clock.worldRunning());
-            } catch (Exception e) {
-                log.warn("[对谈冻结] 读取世界运行态失败（跳过）: project={} : {}", projectId, e.getMessage());
-            }
+        try {
+            ClockView clock = worldClockService.clockView(projectId);
+            wasRunning = clock != null
+                    && Integer.valueOf(0).equals(clock.paused())
+                    && Integer.valueOf(1).equals(clock.worldRunning());
+        } catch (Exception e) {
+            log.warn("[对谈冻结] 读取世界运行态失败（跳过）: project={} : {}", projectId, e.getMessage());
         }
         // ② 快照：权威引擎位置 + 世界动态行 + 角色状态 + 在场
-        Long gameSecond = worldClockService == null ? null : safeGameSecond(projectId);
-        String worldDynamics = contextInjector == null ? "" : safeWorldDynamics(projectId);
+        Long gameSecond = safeGameSecond(projectId);
+        String worldDynamics = safeWorldDynamics(projectId);
         String characterName = characterNameOf(characterRef);
         String location = locationOf(projectId, characterRef);
         String mood = moodOf(projectId, characterRef);
@@ -150,7 +154,7 @@ public class DialogueFreezeService {
 
     /** 角色名（解析失败返回 null）。 */
     private String characterNameOf(String characterRef) {
-        if (characterQueryPort == null || characterRef == null) {
+        if (characterRef == null) {
             return null;
         }
         Long id = NpcRefs.idOf(characterRef);
@@ -166,7 +170,7 @@ public class DialogueFreezeService {
 
     /** 角色冻结位置（读角色主表 location；读取失败返回 null）。 */
     private String locationOf(Long projectId, String characterRef) {
-        if (characterQueryPort == null || characterRef == null) {
+        if (characterRef == null) {
             return null;
         }
         Long id = NpcRefs.idOf(characterRef);
@@ -193,7 +197,7 @@ public class DialogueFreezeService {
 
     /** 角色内部状态（读取失败返回 null）。 */
     private NpcInnerStateView innerStateOf(Long projectId, String characterRef) {
-        if (npcStatePort == null || characterRef == null) {
+        if (characterRef == null) {
             return null;
         }
         try {
@@ -204,9 +208,9 @@ public class DialogueFreezeService {
         }
     }
 
-    /** 同地点在场角色引用（M5 群聊场景快照；best-effort，失败返回空表）。 */
+    /** 同地点在场角色引用（群聊场景快照；best-effort，失败返回空表）。 */
     private List<String> presentRefsOf(Long projectId, String characterRef, String location) {
-        if (characterQueryPort == null || location == null || location.isBlank()) {
+        if (location == null || location.isBlank()) {
             return List.of();
         }
         Long selfId = NpcRefs.idOf(characterRef);

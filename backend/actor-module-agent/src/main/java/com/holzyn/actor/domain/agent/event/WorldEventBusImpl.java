@@ -19,11 +19,11 @@
 package com.holzyn.actor.domain.agent.event;
 
 import com.holzyn.actor.domain.agent.runtime.DecisionSources;
-import com.holzyn.actor.shared.dto.WorldEventQuery;
-import com.holzyn.actor.shared.dto.WorldEventView;
-import com.holzyn.actor.shared.port.WorldEventListener;
-import com.holzyn.actor.shared.port.WorldEventPublishPort;
-import com.holzyn.actor.shared.port.WorldEventQueryPort;
+import com.holzyn.actor.shared.dto.world.WorldEventQuery;
+import com.holzyn.actor.shared.dto.world.WorldEventView;
+import com.holzyn.actor.shared.port.world.WorldEventListener;
+import com.holzyn.actor.shared.port.world.WorldEventPublishPort;
+import com.holzyn.actor.shared.port.world.WorldEventQueryPort;
 import com.holzyn.actor.shared.util.WorldEventCommands;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;

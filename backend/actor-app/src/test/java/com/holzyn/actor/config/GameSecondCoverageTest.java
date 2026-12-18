@@ -13,25 +13,28 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * L7-2 守卫：世界库除 7 张字典/工程元表外，每张表都有 {@code game_second bigint not null}。
+ * Guard requiring that every table of the world database except the seven dictionary and engineering metadata
+ * tables carries a game second column.
  *
- * <p>为什么这条要单独守着：「一行数据属于哪个游戏秒」是 R5 之后所有时间线查询（世界纪事、记忆衰减、
- * 账本回放）的唯一排序依据。少一列不会让任何用例变红，只会让一处业务悄悄落回「按真实时间排」，
- * 于是暂停的世界里时间线继续往前走——这正是历史事故（两个时间源相差约 120 游戏日）的形态。</p>
+ * The rule needs its own guard because the game second of a row is the only ordering key for every timeline query
+ * after the schema split, including the world chronicle, memory decay, and journal replay. A missing column turns
+ * no test red; it only makes one feature quietly fall back to ordering by real time, so the timeline keeps moving
+ * in a paused world, which is exactly the shape of the historical incident where two time sources diverged by
+ * about 120 game days.
  *
- * <p>7 张豁免表（施工图 §4.4）：{@code sys_user}、{@code local_account}、{@code model_provider}、
- * {@code field_dict}、{@code schema_meta}、{@code map_asset_type}、{@code project}。其中
- * {@code sys.project.game_second} 是既有列，语义是「该世界最后一次关闭时的快照」，不是时间轴，
- * 所以只判「存在」不判「非空」。</p>
+ * The seven exempt tables are the user, local account, model provider, field dictionary, schema metadata, map
+ * asset type, and project tables. The project table does have a game second column already, but its meaning is the
+ * snapshot taken when the world last closed rather than a timeline position, so the test only requires it to
+ * exist and not to be mandatory.
  *
- * <p>所属模块：test/config（系统底层 schema 治理）</p>
+ * The class belongs to the schema governance tests of the config test module.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class GameSecondCoverageTest {
 
     private static final String DB = "r5_game_second";
 
-    /** 豁免表（不加时间轴列）。 */
+    /** Exempt tables, which carry no timeline column. */
     private static final List<String> EXEMPT = List.of(
             "sys.sys_user", "sys.local_account", "sys.model_provider", "act.field_dict",
             "sys.schema_meta", "spc.map_asset_type", "sys.project");
@@ -118,10 +121,17 @@ class GameSecondCoverageTest {
                 "select distinct lower(table_schema) || '.' || lower(table_name) from information_schema.columns "
                         + "where lower(table_schema) in (" + registryIn + ") and lower(column_name) = 'game_second'"));
 
+        java.util.Set<String> worldTables = new java.util.HashSet<>(R5Baseline.rows(url(),
+                "select lower(table_schema) || '.' || lower(table_name) from information_schema.tables "
+                        + "where lower(table_schema) in (" + worldIn + ") and lower(table_name) not like 'flyway%'"));
         java.util.Set<String> mismatch = new java.util.TreeSet<>();
         for (String table : R5Baseline.rows(R5Baseline.registryUrl(DB),
                 "select lower(table_schema) || '.' || lower(table_name) from information_schema.tables "
                         + "where lower(table_schema) in (" + registryIn + ") and lower(table_name) not like 'flyway%'")) {
+            // Catalog-only tables are not mirrors of a world table, so there is nothing to keep in sync.
+            if (!worldTables.contains(table)) {
+                continue;
+            }
             boolean inWorld = worldWithSeconds.contains(table);
             boolean inRegistry = registryWithSeconds.contains(table);
             if (inWorld != inRegistry) {

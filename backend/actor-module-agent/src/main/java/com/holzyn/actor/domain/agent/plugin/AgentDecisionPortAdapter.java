@@ -21,11 +21,11 @@ package com.holzyn.actor.domain.agent.plugin;
 import com.holzyn.actor.domain.agent.runtime.AgentRuntime;
 import com.holzyn.actor.domain.agent.runtime.AgentTrigger;
 import com.holzyn.actor.domain.agent.runtime.DecisionContext;
-import com.holzyn.actor.shared.dto.EngineDecisionCommand;
-import com.holzyn.actor.shared.port.AgentDecisionPort;
+import com.holzyn.actor.shared.dto.agent.EngineDecisionCommand;
+import com.holzyn.actor.shared.port.agent.AgentDecisionPort;
 
 /**
- * 世界 tick 到点决策端口的过渡实现（P151；R7 随 agent 构件收口）。
+ * 世界 tick 到点决策端口的过渡实现（P151； 随 agent 构件收口）。
  *
  * <p><b>为什么 trigger 结果被丢弃</b>：{@code AgentRuntime.trigger} 返回的 {@code AgentResult}
  * 世界引擎当前不使用——推进是否成功由「有没有抛异常」判定，动作/事件/台账都在决策链内部落库。

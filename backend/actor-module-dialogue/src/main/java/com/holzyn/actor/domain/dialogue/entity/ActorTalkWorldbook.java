@@ -33,7 +33,7 @@ import org.hibernate.annotations.DynamicUpdate;
 import java.time.LocalDateTime;
 
 /**
- * 对谈世界书条目实体，对应表 actor_talk_worldbook（M4 记忆/世界书等价物）。
+ * 对谈世界书条目实体，对应表 actor_talk_worldbook（记忆/世界书等价物）。
  * <p>职责：承载「关键词 → 知识片段」的<b>会话级</b>世界书条目（对齐 SillyTavern Lorebook
  * 关键词激活的轻量版）：关键词命中最近 N 条消息 → 注入对应片段到对谈上下文 L1 动态段
  * （【世界书片段】，标注触发关键词〔来源〕）。与既有知识库（actor_knowledge_doc）互补——
@@ -87,11 +87,11 @@ public class ActorTalkWorldbook {
     /** 更新时间 */
     @Column(name = "updated_at")
     private LocalDateTime updatedAt;
-    /** 世界时间轴（游戏秒）：R5 起由 {@code WorldTimeListener} 统一填充，读不到时钟写 0 并告警。 */
+    /** 世界时间轴（游戏秒）： 起由 {@code WorldTimeListener} 统一填充，读不到时钟写 0 并告警。 */
     @Column(name = "game_second")
     private Long gameSecond;
 
-    /** 乐观锁版本号（R5 标准列）：JPA {@code @Version} 维护，每次更新 +1。 */
+    /** 乐观锁版本号（标准列）：JPA {@code @Version} 维护，每次更新 +1。 */
     @Version
     @Column(name = "row_version", nullable = false)
     private long rowVersion;

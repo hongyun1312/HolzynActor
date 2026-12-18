@@ -17,79 +17,91 @@
  */
 
 /**
- * 创意发散生成的进度流编排（从 WorldgenPanel.vue 纯提取）。
+ * Progress stream orchestration for the creative draft, extracted from the panel.
  *
- * <p>职责：任务控制台与完整项目流水线的「状态 + 订阅 + 清理」——
- * 任务节点轮询（GET /api/worldgen/tasks/{taskId}，2s 一次，终态自停）、
- * 任务 SSE（log/stage/result，断线且任务仍在运行则自动重连）、
- * 节点列表合并（已执行节点取任务产物，未执行节点按工作流定义补占位）、
- * 完整项目流水线 SSE（key=build 任务 ID，按日志 / 阶段事件推进 5 步）、
- * 以及离开页面时的定时器与订阅标记清理。</p>
+ * Owns state, subscriptions and cleanup for both consoles: task node polling every two seconds
+ * until a terminal state, the task SSE stream with reconnect while the task is still running, node
+ * list merging that fills unexecuted nodes from the workflow definition, the pipeline SSE stream
+ * that advances five steps from log and stage events, and timer cleanup on leave.
  *
- * <p>两条 SSE 仍各只由本组合式发起一次：组件侧只把返回值绑定到模板与对话框，不重复建连。</p>
+ * Each stream is opened once here; the component only binds the returned refs.
  *
  * @param {object} [options]
- * @param {import('vue').Ref<object>} [options.consoleRef] 任务控制台组件 ref（模板 ref 由面板持有）
- * @param {import('vue').Ref<object>} [options.pipelineConsoleRef] 流水线控制台组件 ref（同上）
- * @param {() => void} [options.onTaskSucceeded] 任务成功后的回调（面板据此加载 6 维预览）
+ * @param {import('vue').Ref<object>} [options.consoleRef] Task console ref, held by the panel
+ * @param {import('vue').Ref<object>} [options.pipelineConsoleRef] Pipeline console ref, same owner
+ * @param {() => void} [options.onTaskSucceeded] Called on success so the panel loads the preview
  */
 import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { fetchWorldgenTask, worldgenStream, worldgenPipelineStream } from '@/shared/api'
+import { fetchWorldgenTask, openWorldgenPipelineStream, openWorldgenStream } from '@/shared/api'
 import { gridFx } from '@/shared/components/gridFx'
 
-/** 生成链路 5 步（初始态：世界观已落库，角色生成进行中） */
+/** The five pipeline steps in their initial state: setting saved, cast generation running */
 function initialPipelineSteps() {
   return [
-    { label: '世界观设定（6 维生成 + 落库）', status: 'succeeded' },
-    { label: '核心角色生成（character 工作流）', status: 'running' },
-    { label: '故事规划（三层力学 + 风格档案）', status: 'pending' },
-    { label: '世界初始化（地基 / 角色 / 居民 / 落成 / 补全）', status: 'pending' },
-    { label: '世界诞生编年史记录', status: 'pending' }
+    { labelKey: 'gallery.worldgen.pipeline.step1', status: 'succeeded' },
+    { labelKey: 'gallery.worldgen.pipeline.step2', status: 'running' },
+    { labelKey: 'gallery.worldgen.pipeline.step3', status: 'pending' },
+    { labelKey: 'gallery.worldgen.pipeline.step4', status: 'pending' },
+    { labelKey: 'gallery.worldgen.pipeline.step5', status: 'pending' }
   ]
 }
 
 export function useWorldgenSSE(options = {}) {
   const router = useRouter()
-  // 模板 ref 由面板持有（template ref="consoleRef"），组合式只负责往里追加日志行
+  const { t } = useI18n()
+  // The panel owns the template refs; this composable only appends log lines into them
   const consoleRef = options.consoleRef || ref(null)
   const pipelineConsoleRef = options.pipelineConsoleRef || ref(null)
   const onTaskSucceeded = options.onTaskSucceeded
 
-  // ==================== 控制台状态 ====================
+  // ==================== Console state ====================
   const taskId = ref(null)
   const projectId = ref(null)
   const projectName = ref('')
   const workflowName = ref('')
   const workflowNodeCount = ref(0)
-  /** 工作流节点定义（顺序=执行顺序；来自 GET /api/worldgen/workflows 的 nodes 字段） */
+  /** Workflow node definitions in execution order, from the nodes field of the workflow list */
   const workflowNodes = ref([])
-  const task = ref(null) // 最近一次轮询到的任务 VO
-  const taskDone = ref(false) // 任务成功 → 展示预览区
-  let pollTimer = null // 节点状态轮询定时器
-  let streamRunning = false // SSE 订阅运行标记（防重复订阅）
+  const task = ref(null) // Most recently polled task VO
+  const taskDone = ref(false) // Task succeeded, so the preview area shows
+  let pollTimer = null // Node status poll timer
+  let streamRunning = false // Stream subscription flag, which prevents a second subscription
+  /**
+   * Token of the current task stream, incremented when the task changes or the page is left so
+   * late events from an abandoned stream are dropped instead of writing into the new log.
+   */
+  let streamToken = 0
+  /** Current stream handle, cancelled on the way out so it stops holding the connection */
+  let streamHandle = null
+  /** Pipeline stream token and handle, same rules */
+  let pipelineToken = 0
+  let pipelineHandle = null
 
-  // ==================== 完整项目流水线状态（pipeline 视图） ====================
+  // ==================== Pipeline state ====================
   const pipelineRunning = ref(false)
-  const pipelineStatusText = ref('') // 运行中 / 已完成 / 已中断
+  /** Pipeline phase: running, done or interrupted, resolved to text on every language switch */
+  const pipelineStatus = ref('')
+  const pipelineStatusText = computed(() =>
+    pipelineStatus.value ? t(`gallery.worldgen.pipelineStatus.${pipelineStatus.value}`) : ''
+  )
   const pipelineStatusTag = ref('primary')
-  // 生成链路 5 步
   const pipelineSteps = ref(initialPipelineSteps())
   /**
-   * 已爆过点的阶段序号（网格方块爆点防重复）。
-   * <p>SSE 断线重连会把阶段事件重放一遍（后端回放日志补齐），若不记住上次序号，
-   * 每次重连都会在同一个阶段再亮一次；同时它也让「同一阶段只爆一次」与阶段总数无关。</p>
+   * Last stage index that already burst.
+   *
+   * A reconnecting stream replays stage events, so remembering the index keeps one stage from
+   * flashing again on every reconnect, and it also makes the burst independent of the stage count.
    */
   let lastBurstStageIndex = -1
 
-  // ==================== 计算属性 ====================
+  // ==================== Computed ====================
   /**
-   * 控制台节点列表：已执行节点取任务产物，未执行节点按工作流定义补占位。
-   *
-   * <p>为什么用定义补而不是空占位：空占位只能显示「等待执行」，用户看不出接下来会发生什么；
-   * 有定义就能显示真实阶段名（记录策划/世界骨架/时空/…）。定义缺失（老数据/解析失败）时
-   * 退回旧行为——按 nodeCount 补空占位。</p>
+   * Console node list: executed nodes come from the task, unexecuted ones are filled from the
+   * workflow definition so the user can see what runs next instead of a row of empty placeholders.
+   * Without a definition it falls back to padding by nodeCount.
    */
   const displayNodes = computed(() => {
     const nodes = task.value?.nodes || []
@@ -111,84 +123,158 @@ export function useWorldgenSSE(options = {}) {
         list.push({ nodeId: def.nodeId, label: def.label, stepType: def.stepType, status: 'pending' })
       }
     }
-    // 定义里没有、任务里却有的节点（老定义/后加节点）：追加在末尾，绝不丢执行记录
+    // Nodes the task has but the definition lacks are appended so no execution record is lost
     for (const n of nodes) {
       if (!defs.some((d) => d.nodeId === n.nodeId)) list.push(n)
     }
     return list
   })
 
-  /** 失败节点（任务失败时展示失败卡片） */
+  /** Failed nodes, which drive the failure card while the task is failed */
   const failedNodes = computed(() => {
     if (!task.value || task.value.status !== 'failed') return []
     return (task.value.nodes || []).filter((n) => n.status === 'failed')
   })
 
-  // ==================== 工具 ====================
-  /** 当前时间 HH:mm:ss */
+  // ==================== Helpers ====================
+  /** Current time as HH:mm:ss */
   function now() {
     return new Date().toTimeString().slice(0, 8)
   }
 
-  /** 向任务控制台追加一行日志（面板的重试 / 跳过提示复用，时间戳口径一致） */
+  /** Append a log line to the task console, reusing one timestamp format for retry and skip */
   function pushLog(message, level = 'info') {
     consoleRef.value?.push({ level, time: now(), message })
   }
 
-  // ==================== 控制台：SSE + 轮询 ====================
+  // ==================== Console: stream and polling ====================
+
+  /**
+   * Reset the whole run before a new submission.
+   *
+   * The task id, node list, terminal flags and log all belong to the previous run, and any leftover
+   * makes the new run look as if it never started. The old stream is cancelled at the same time so
+   * its late events cannot land in the new log.
+   */
+  function resetRun() {
+    stopPolling()
+    streamToken += 1
+    pipelineToken += 1
+    if (streamHandle) {
+      try {
+        streamHandle.cancel()
+      } catch (_) {
+        /* Cancelling a finished stream is a no-op */
+      }
+      streamHandle = null
+    }
+    if (pipelineHandle) {
+      try {
+        pipelineHandle.cancel()
+      } catch (_) {
+        /* Same as above */
+      }
+      pipelineHandle = null
+    }
+    streamRunning = false
+    taskId.value = null
+    projectId.value = null
+    projectName.value = ''
+    workflowName.value = ''
+    workflowNodeCount.value = 0
+    workflowNodes.value = []
+    task.value = null
+    taskDone.value = false
+    consoleRef.value?.clear()
+    consoleRef.value?.setRunning(false)
+    pipelineConsoleRef.value?.clear()
+    pipelineConsoleRef.value?.setRunning(false)
+    resetPipeline()
+  }
+
   function startConsole() {
     stopPolling()
     subscribeStream()
     startPolling()
   }
 
-  /** 订阅任务 SSE 进度流（log/stage/result/error，断线且任务仍在运行则自动重连——SSE 回放补齐日志） */
+  /**
+   * Subscribe to the task progress stream, which reconnects while the task still runs and replays
+   * the log on reconnect.
+   *
+   * Every subscription starts from a cleared console and records a token, so events from an old
+   * stream are dropped instead of mixing into the current run.
+   */
   async function subscribeStream() {
     if (!taskId.value || streamRunning) return
     streamRunning = true
+    const token = ++streamToken
+    if (streamHandle) {
+      try {
+        streamHandle.cancel()
+      } catch (_) {
+        /* Ignored */
+      }
+      streamHandle = null
+    }
     consoleRef.value?.clear()
     consoleRef.value?.setRunning(true)
     consoleRef.value?.push({
       level: 'info',
       time: now(),
-      message: `[世界观生成] 任务开始：项目「${projectName.value}」，工作流「${workflowName.value}」（任务 #${taskId.value}）`
+      message: t('gallery.worldgen.message.streamStarted', {
+        project: projectName.value,
+        workflow: workflowName.value,
+        id: taskId.value
+      })
+    })
+    streamHandle = openWorldgenStream(taskId.value, {
+      onLog: (log) => {
+        if (token !== streamToken) return
+        consoleRef.value?.push({ level: log?.level || 'info', time: log?.time || now(), message: log?.message })
+      },
+      onStage: () => {
+        /* Stages show up in the log; the progress bar belongs to the setup page */
+      },
+      onResult: () => {
+        /* The refresh after the stream ends handles the outcome */
+      }
     })
     try {
-      await worldgenStream(taskId.value, {
-        onLog: (log) =>
-          consoleRef.value?.push({ level: log.level || 'info', time: log.time || now(), message: log.message }),
-        onStage: () => {
-          /* 阶段由日志体现；进度条用于初始化页 */
-        },
-        onResult: () => {
-          /* 收尾由流结束后的任务刷新处理 */
-        }
-      })
-      streamRunning = false
-      consoleRef.value?.setRunning(false)
-      // 流正常结束（result 事件）→ 刷新任务收尾
-      const t = await refreshTask()
-      if (t && t.status === 'succeeded') {
+      await streamHandle.promise
+      if (token !== streamToken) return
+      // The stream ended with a result event, so refresh the task to settle it
+      const latest = await refreshTask()
+      if (latest && latest.status === 'succeeded') {
         taskDone.value = true
         onTaskSucceeded?.()
       }
     } catch (e) {
-      streamRunning = false
-      consoleRef.value?.setRunning(false)
+      if (token !== streamToken) return
       consoleRef.value?.push({
         level: 'error',
         time: now(),
-        message: `[世界观生成] 进度流中断：${e.message || '连接失败'}`
+        message: t('gallery.worldgen.message.streamInterrupted', {
+          message: e.message || t('gallery.worldgen.message.connectFailed')
+        })
       })
-      const t = await refreshTask()
-      // 任务仍在运行（断线 / 重试发起后）→ 自动重连订阅（SSE 回放补齐日志）；终态（failed）不重连
-      if (t && t.status === 'running') {
-        setTimeout(subscribeStream, 800)
+      const latest = await refreshTask()
+      // A running task reconnects after a drop; a terminal one does not
+      if (latest && latest.status === 'running') {
+        setTimeout(() => {
+          if (token === streamToken) subscribeStream()
+        }, 800)
+      }
+    } finally {
+      if (token === streamToken) {
+        streamRunning = false
+        streamHandle = null
+        consoleRef.value?.setRunning(false)
       }
     }
   }
 
-  /** 轮询任务详情（每 2s 刷新节点状态；终态自动停止） */
+  /** Poll the task every two seconds and stop on a terminal state */
   function startPolling() {
     stopPolling()
     pollTimer = setInterval(refreshTask, 2000)
@@ -200,136 +286,179 @@ export function useWorldgenSSE(options = {}) {
     }
   }
 
-  /** 刷新任务详情；终态（succeeded/failed/canceled）停止轮询；成功时触发预览加载 */
+  /** Refresh the task, stop polling once it settles and load the preview when it succeeded */
   async function refreshTask() {
     if (!taskId.value) return task.value
     try {
-      const t = await fetchWorldgenTask(taskId.value)
-      task.value = t
-      if (t && (t.status === 'succeeded' || t.status === 'failed' || t.status === 'canceled')) {
+      const latest = await fetchWorldgenTask(taskId.value)
+      task.value = latest
+      if (latest && (latest.status === 'succeeded' || latest.status === 'failed' || latest.status === 'canceled')) {
         stopPolling()
       }
-      if (t && t.status === 'succeeded' && !taskDone.value) {
+      if (latest && latest.status === 'succeeded' && !taskDone.value) {
         taskDone.value = true
         onTaskSucceeded?.()
       }
-      return t
+      return latest
     } catch (_) {
       return task.value
     }
   }
 
-  /** 停止控制台（返回表单/离开页面时清理定时器与订阅标记） */
+  /** Stop the console: clear timers, subscription flags and any stream still open */
   function stopConsole() {
     stopPolling()
+    streamToken += 1
+    pipelineToken += 1
     streamRunning = false
+    if (streamHandle) {
+      try {
+        streamHandle.cancel()
+      } catch (_) {
+        /* Ignored */
+      }
+      streamHandle = null
+    }
+    if (pipelineHandle) {
+      try {
+        pipelineHandle.cancel()
+      } catch (_) {
+        /* Ignored */
+      }
+      pipelineHandle = null
+    }
+    consoleRef.value?.setRunning(false)
+    pipelineConsoleRef.value?.setRunning(false)
   }
 
-  /** 重置完整项目流水线状态（返回表单/重新开始） */
+  /** Reset the pipeline state, used when returning to the form or starting over */
   function resetPipeline() {
     pipelineRunning.value = false
-    pipelineStatusText.value = ''
+    pipelineStatus.value = ''
     pipelineStatusTag.value = 'primary'
     pipelineSteps.value = initialPipelineSteps()
     lastBurstStageIndex = -1
   }
 
-  // ==================== 完整项目流水线（pipeline SSE） ====================
+  // ==================== Full project pipeline stream ====================
 
   /**
-   * 订阅完整项目流水线进度（key=build 任务 ID）：log/stage/result/error。
-   * 阶段推进：
-   * 日志「开始故事规划」→ 角色步 done + 故事步 running；「故事规划完成/未完成」→ 故事步 done；
-   * 收到首个初始化 stage → 初始化步 running；流正常结束（result）→ 全步 done + 跳转世界详情；
-   * error → 标记中断并提示手动补齐路径。
+   * Subscribe to the full project pipeline stream, keyed by the build task id.
+   *
+   * Stage progression follows the backend log wording: cast saved moves the cast step to done and
+   * story planning to running, the story result settles that step, the first setup stage starts the
+   * setup step, a normal end marks every step done and opens the world, and an error marks the run
+   * interrupted and lists the manual paths.
    */
   async function startPipeline() {
     if (!taskId.value || pipelineRunning.value) return
     pipelineRunning.value = true
+    const token = ++pipelineToken
+    if (pipelineHandle) {
+      try {
+        pipelineHandle.cancel()
+      } catch (_) {
+        /* Ignored */
+      }
+      pipelineHandle = null
+    }
     lastBurstStageIndex = -1
-    pipelineStatusText.value = '运行中'
+    pipelineStatus.value = 'running'
     pipelineStatusTag.value = 'primary'
     pipelineConsoleRef.value?.clear()
     pipelineConsoleRef.value?.setRunning(true)
     pipelineConsoleRef.value?.push({
       level: 'info',
       time: now(),
-      message: `[完整项目] 已确认落库，开始串接：角色工作流 → 故事规划 → 世界初始化 5 阶段（build 任务 #${taskId.value}）`
+      message: t('gallery.worldgen.message.pipelineLog', { id: taskId.value })
+    })
+    pipelineHandle = openWorldgenPipelineStream(taskId.value, {
+      onLog: (log) => {
+        if (token !== pipelineToken) return
+        pipelineConsoleRef.value?.push({ level: log.level || 'info', time: log.time || now(), message: log.message })
+        const msg = (log && log.message) || ''
+        // Cast saved moves the cast step to done, and story planning follows immediately
+        if (msg.includes('角色落库完成') && pipelineSteps.value[1].status !== 'succeeded') {
+          pipelineSteps.value[1].status = 'succeeded'
+          pipelineSteps.value[2].status = 'running'
+        }
+        // Story planning start and result drive that step; an unfinished plan is a warn, not a done,
+        // because the UI must show that it can still be rerun instead of pretending it finished
+        if (msg.includes('开始故事规划')) {
+          pipelineSteps.value[2].status = 'running'
+        }
+        if (msg.includes('故事规划完成')) {
+          pipelineSteps.value[2].status = 'succeeded'
+          pipelineSteps.value[3].status = 'running'
+        }
+        if (msg.includes('故事规划未完成')) {
+          pipelineSteps.value[2].status = 'warn'
+          pipelineSteps.value[3].status = 'running'
+        }
+      },
+      onStage: (st) => {
+        if (token !== pipelineToken) return
+        // The first setup stage event starts the setup step, story planning having settled
+        if (pipelineSteps.value[3].status !== 'succeeded') {
+          pipelineSteps.value[3].status = 'running'
+        }
+        // Burst a few tiles on the pipeline card, once per stage even when events replay
+        const stageIndex = Number(st?.index)
+        if (!Number.isFinite(stageIndex) || stageIndex === lastBurstStageIndex) return
+        lastBurstStageIndex = stageIndex
+        gridFx.burstAt('[data-fx-anchor="worldgen-pipeline"]', 16)
+      }
     })
     try {
-      await worldgenPipelineStream(taskId.value, {
-        onLog: (log) => {
-          pipelineConsoleRef.value?.push({ level: log.level || 'info', time: log.time || now(), message: log.message })
-          const msg = (log && log.message) || ''
-          // 角色落库完成 → 角色步 done（故事规划紧随其后）
-          if (msg.includes('角色落库完成') && pipelineSteps.value[1].status !== 'succeeded') {
-            pipelineSteps.value[1].status = 'succeeded'
-            pipelineSteps.value[2].status = 'running'
-          }
-          // 故事规划开始/完成/未完成 → 故事步状态推进
-          // （失败不阻塞世界创建，但 UI 须如实显示「未完成（可补跑）」而非「已完成」）
-          if (msg.includes('开始故事规划')) {
-            pipelineSteps.value[2].status = 'running'
-          }
-          if (msg.includes('故事规划完成')) {
-            pipelineSteps.value[2].status = 'succeeded'
-            pipelineSteps.value[3].status = 'running'
-          }
-          if (msg.includes('故事规划未完成')) {
-            pipelineSteps.value[2].status = 'warn'
-            pipelineSteps.value[3].status = 'running'
-          }
-        },
-        onStage: (st) => {
-          // 收到初始化阶段事件 → 初始化步运行中（故事规划已收尾）
-          if (pipelineSteps.value[3].status !== 'succeeded') {
-            pipelineSteps.value[3].status = 'running'
-          }
-          // 阶段推进：在流水线卡上亮一小片（16 粒）；同一阶段重放只算一次
-          const stageIndex = Number(st?.index)
-          if (!Number.isFinite(stageIndex) || stageIndex === lastBurstStageIndex) return
-          lastBurstStageIndex = stageIndex
-          gridFx.burstAt('[data-fx-anchor="worldgen-pipeline"]', 16)
-        }
-      })
+      await pipelineHandle.promise
+      if (token !== pipelineToken) return
       pipelineRunning.value = false
       pipelineConsoleRef.value?.setRunning(false)
-      pipelineStatusText.value = '已完成'
+      pipelineStatus.value = 'done'
       pipelineStatusTag.value = 'success'
-      // 故事步保留实际状态（succeeded=已完成 / warn=未完成可补跑），不再强制置为已完成
+      // The story step keeps its real state: succeeded, or warn when it can still be rerun
       pipelineSteps.value[3].status = 'succeeded'
       pipelineSteps.value[4].status = 'succeeded'
-      // 流水线收尾：这一片整体亮一下（30 粒）。爆点层挂在 AppShell 上、跨路由常驻，
-      // 紧接着的跳转不会把它扫掉（方块已在固定层里，位置与页面无关）
+      // Closing burst. The effect layer lives on AppShell and survives the redirect that follows,
+      // because the tiles sit in a fixed layer independent of the page
       gridFx.burstAt('[data-fx-anchor="worldgen-pipeline"]', 30)
       const storyDone = pipelineSteps.value[2].status === 'succeeded'
       ElMessage.success(
-        storyDone
-          ? '完整项目已生成：世界观 + 核心角色 + 故事规划 + 居民 + 关系 + 时钟 + 知识库全部就绪'
-          : '完整项目已生成（故事规划未完成、不阻塞运行，可到世界详情「生成故事规划」补跑）：世界观 + 核心角色 + 居民 + 关系 + 时钟 + 知识库已就绪'
+        storyDone ? t('gallery.worldgen.message.pipelineDone') : t('gallery.worldgen.message.pipelineDoneStory')
       )
       router.push(`/world/${projectId.value}/world`)
     } catch (e) {
+      if (token !== pipelineToken) return
       pipelineRunning.value = false
       pipelineConsoleRef.value?.setRunning(false)
-      pipelineStatusText.value = '已中断'
+      pipelineStatus.value = 'interrupted'
       pipelineStatusTag.value = 'danger'
-      const msg = e && e.message ? e.message : '连接中断'
-      pipelineConsoleRef.value?.push({ level: 'error', time: now(), message: `[完整项目] 流水线中断：${msg}` })
+      const msg = e && e.message ? e.message : t('gallery.worldgen.message.disconnected')
+      pipelineConsoleRef.value?.push({
+        level: 'error',
+        time: now(),
+        message: t('gallery.worldgen.message.pipelineInterrupted', { message: msg })
+      })
       ElMessageBox.confirm(
-        `完整项目生成中断：${msg}\n\n已生成部分保留。可返回本项目空间手动补齐：\n① 角色任务（任务控制台）\n② 故事规划（世界详情「生成故事规划」）\n③ 「世界初始化」按钮\n④ 重试「确认落库」续跑串接。`,
-        '生成中断',
-        { confirmButtonText: '去项目空间', cancelButtonText: '留在本页', type: 'warning' }
+        t('gallery.worldgen.message.pipelineFailedBody', { message: msg }),
+        t('gallery.worldgen.message.pipelineFailedTitle'),
+        {
+          confirmButtonText: t('gallery.worldgen.message.pipelineGo'),
+          cancelButtonText: t('gallery.worldgen.message.pipelineStay'),
+          type: 'warning'
+        }
       )
         .then(() => router.push(`/world/${projectId.value}/world`))
         .catch(() => {
-          /* 留在本页 */
+          /* Stay on this page */
         })
+    } finally {
+      if (token === pipelineToken) pipelineHandle = null
     }
   }
 
   return {
-    // 任务 / 控制台状态
+    // Task and console state
     taskId,
     projectId,
     projectName,
@@ -340,13 +469,14 @@ export function useWorldgenSSE(options = {}) {
     taskDone,
     displayNodes,
     failedNodes,
-    // 订阅与轮询（面板的重试 / 跳过需要重启控制台）
+    // Subscription and polling, which the panel restarts after a retry or skip
     startConsole,
     stopConsole,
+    resetRun,
     startPolling,
     subscribeStream,
     pushLog,
-    // 完整项目流水线
+    // Full project pipeline
     pipelineStatusText,
     pipelineStatusTag,
     pipelineSteps,

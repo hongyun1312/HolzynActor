@@ -20,21 +20,23 @@ package com.holzyn.actor.domain.project.service;
 
 import com.holzyn.actor.shared.error.BizException;
 import com.holzyn.actor.shared.util.JsonUtil;
-import com.holzyn.actor.shared.dto.CharacterDraft;
-import com.holzyn.actor.shared.port.CharacterCommandPort;
+import com.holzyn.actor.shared.util.PromptPhrases;
+import com.holzyn.actor.shared.dto.character.CharacterDraft;
+import com.holzyn.actor.shared.port.character.CharacterCommandPort;
 import com.holzyn.actor.domain.project.dto.ProjectDTO;
 import com.holzyn.actor.domain.project.dto.ProjectImportDTO;
 import com.holzyn.actor.domain.project.dto.WorldSettingRequest;
 import com.holzyn.actor.domain.project.vo.ProjectImportPreviewVO;
 import com.holzyn.actor.domain.project.vo.ProjectVO;
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiChatResult;
-import com.holzyn.actor.shared.dto.AiUsageRecord;
-import com.holzyn.actor.shared.dto.PromptVars;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
+import com.holzyn.actor.shared.dto.ai.AiUsageRecord;
+import com.holzyn.actor.shared.dto.platform.PromptVars;
 import com.holzyn.actor.shared.port.AiGateway;
 import com.holzyn.actor.shared.port.PromptCatalog;
 import com.holzyn.actor.shared.port.TraceContextPort;
 import com.holzyn.actor.shared.port.UsageMeter;
+import com.holzyn.actor.shared.view.WorldMode;
 import com.holzyn.actor.domain.project.service.ProjectService;
 import com.holzyn.actor.domain.worldstore.WorldLifecycleService;
 import lombok.RequiredArgsConstructor;
@@ -109,10 +111,12 @@ public class ProjectImportService {
     private final PromptCatalog promptCatalog;
     /** 用量记账（P22；：替代 UsageLogService） */
     private final UsageMeter usageMeter;
-    /** AI 追踪（P25；：替代 AiCallContext 静态调用；未装配时直调网关） */
-    @Autowired(required = false)
+    /**
+ * AI 追踪（P25；：替代 AiCallContext 静态调用）。
+     */
+    @Autowired
     private TraceContextPort traceContextPort;
-    private final com.holzyn.actor.shared.port.WorldSeedPort worldSeedPort;
+    private final com.holzyn.actor.shared.port.worldgen.WorldSeedPort worldSeedPort;
     private final ObjectMapper objectMapper;
 
     /**
@@ -125,11 +129,11 @@ public class ProjectImportService {
      * @return 调用结果
      */
     private AiChatResult callAi(String scene, java.util.function.Supplier<AiChatResult> body) {
-        return traceContextPort == null ? body.get() : traceContextPort.traceAiCall(scene, null, body);
+        return traceContextPort.traceAiCall(scene, null, body);
     }
 
     /**
-     * 世界存档壳（V1.1.2-beta.1 M5，字段注入而非构造器注入：AGENTS §8.1.2 禁止改既有构造器）。
+ * 世界存档壳（V1.1.2-beta.1，字段注入而非构造器注入：AGENTS §8.1.2 禁止改既有构造器）。
      *
      * <p>用它的原因：本服务走老的 {@code ProjectService.create}，插进 {@code actor_project} 的行没有
      * {@code project_uid}／{@code data_dir_name}，分档存储下打不开；{@link WorldLifecycleService#mountNewWorld}
@@ -212,7 +216,7 @@ public class ProjectImportService {
             return List.of();
         }
         try {
-            List<com.holzyn.actor.shared.dto.WorldLocationView> list = worldSeedPort.extractLocationsFromGeography(userId, source);
+            List<com.holzyn.actor.shared.dto.world.WorldLocationView> list = worldSeedPort.extractLocationsFromGeography(userId, source);
             if (progress != null) progress.onProgress(STAGE_LOCATIONS, STAGE_TOTAL, "地点提取", list.size());
             log.info("[文件导入-地点提取] 成功：输入 {} 字，提取地点 {} 个", source.length(), list.size());
             return list.stream()
@@ -261,7 +265,7 @@ public class ProjectImportService {
                 String prompt = promptCatalog.render(userId, null, PromptCatalog.CODE_PROJECT_IMPORT,
                         PromptVars.fromMap(Map.of("files_content", filesContent)));
                 AiChatRequest req = new AiChatRequest(null, List.of(
-                        new AiChatRequest.ChatMessage("system", "你只输出严格的 JSON，不输出任何其他文字。"),
+                        new AiChatRequest.ChatMessage("system", PromptPhrases.JSON_ONLY),
                         new AiChatRequest.ChatMessage("user", prompt)), 0.3, WORLD_MAX_TOKENS, true);
                 AiChatResult result = callAi("import", () ->
                         aiChatGateway.chatCompletion(userId, null, null, req));
@@ -314,7 +318,7 @@ public class ProjectImportService {
                 String prompt = promptCatalog.render(userId, null, PromptCatalog.CODE_PROJECT_IMPORT_CHARACTERS,
                         PromptVars.fromMap(Map.of("files_content", filesContent)));
                 AiChatRequest req = new AiChatRequest(null, List.of(
-                        new AiChatRequest.ChatMessage("system", "你只输出严格的 JSON，不输出任何其他文字。"),
+                        new AiChatRequest.ChatMessage("system", PromptPhrases.JSON_ONLY),
                         new AiChatRequest.ChatMessage("user", prompt)), 0.3, CHAR_MAX_TOKENS, true);
                 AiChatResult result = callAi("import", () ->
                         aiChatGateway.chatCompletion(userId, null, null, req));
@@ -410,7 +414,7 @@ public class ProjectImportService {
                                 "project_name", nvl(projectName), "world_name", nvl(worldName),
                                 "current", nvl(current), "files_content", resolveFieldSource(filesContent, fieldKey))));
                 AiChatRequest req = new AiChatRequest(null, List.of(
-                        new AiChatRequest.ChatMessage("system", "你只输出严格的 JSON，不输出任何其他文字。"),
+                        new AiChatRequest.ChatMessage("system", PromptPhrases.JSON_ONLY),
                         new AiChatRequest.ChatMessage("user", prompt)), 0.3, WORLD_MAX_TOKENS, true);
                 AiChatResult result = callAi("import", () ->
                         aiChatGateway.chatCompletion(userId, null, null, req));
@@ -734,23 +738,25 @@ public class ProjectImportService {
         int n = count == null ? 5 : Math.max(1, Math.min(20, count));
         long taskStart = System.currentTimeMillis();
         log.info("[文件导入-角色生成] 任务开始：数量 {}，项目={}，世界观输入 {} 字", n, projectName, worldFreeText == null ? 0 : worldFreeText.length());
-        String situation = (projectName == null || projectName.isBlank() ? "" : "项目：「" + projectName + "」")
+        String situation = (projectName == null || projectName.isBlank() ? "" : "Project: \"" + projectName + "\"")
                 + (worldFreeText == null || worldFreeText.isBlank() ? ""
-                : "；世界观：" + truncate(worldFreeText, 6000));
+                : "; world setting: " + truncate(worldFreeText, 6000));
         String prompt = """
-                你是一位世界角色设计师。请基于给定的世界观，生成 %d 个符合世界设定的角色档案，输出为 JSON 数组。
-                输出结构：[ { "type": "special", "name": "角色名", "title": "头衔", "detail": "角色详细信息（背景/性格/目标/关系，300字以内）", "isProtagonist": 0, "importance": 3 } ]
-                要求：姓名与世界观一致；重要性分布合理（可含 1 个主角）；只输出 JSON 数组，不要 Markdown 代码块。
+                You are a character designer for a fictional world. From the world setting given below, create
+                %d character profiles that fit that world, as a JSON array.
+                Output shape: [ { "type": "special", "name": "角色名", "title": "头衔", "detail": "角色详细信息（背景/性格/目标/关系，300字以内）", "isProtagonist": 0, "importance": 3 } ]
+                Rules: names must fit the world; spread the importance levels sensibly (at most one protagonist);
+                output the JSON array only, with no Markdown fence.
 
-                —— 世界观情境 ——
+                —— World context ——
                 %s
-                """.formatted(n, situation.isBlank() ? "（未提供，请给出合理泛化的奇幻世界设定）" : situation);
+                """.formatted(n, situation.isBlank() ? "(not provided; invent a reasonable generic fantasy setting)" : situation);
 
         Exception lastError = null;
         for (int attempt = 1; attempt <= MAX_RETRY; attempt++) {
             try {
                 AiChatRequest req = new AiChatRequest(null, List.of(
-                        new AiChatRequest.ChatMessage("system", "你只输出严格的 JSON，不输出任何其他文字。"),
+                        new AiChatRequest.ChatMessage("system", PromptPhrases.JSON_ONLY),
                         new AiChatRequest.ChatMessage("user", prompt)), 0.8, GEN_MAX_TOKENS, true);
                 long startMs = System.currentTimeMillis();
                 AiChatResult result = callAi("import", () ->
@@ -795,11 +801,12 @@ public class ProjectImportService {
                 dto.worldSetting().geography(), dto.worldSetting().factions(), dto.worldSetting().magicSystem(),
                 dto.worldSetting().culture(), dto.worldSetting().history(), dto.worldSetting().freeText());
 
-        // 1) 创建项目
-        ProjectDTO projectDto = new ProjectDTO(truncate(dto.project().name(), 100), null, truncate(dto.project().summary(), 2000), null);
+        // 1) 创建项目（导入包没有模式字段：按正常模式建，与导入前的行为一致）
+        ProjectDTO projectDto = new ProjectDTO(truncate(dto.project().name(), 100), null,
+                truncate(dto.project().summary(), 2000), null, WorldMode.NORMAL.code());
         ProjectVO project = projectService.create(projectDto);
 
-        // 1b) 分档存储（M5）：补世界壳（uid + 世界目录 + 清单 + 索引列）并挂载，
+        // 1b) 分档存储：补世界壳（uid + 世界目录 + 清单 + 索引列）并挂载，
         //     否则下面写 worldview / 角色 / 地点时脚下这个"世界"根本不存在
         if (worldLifecycleService != null) {
             worldLifecycleService.mountNewWorld(project.id());
@@ -810,6 +817,7 @@ public class ProjectImportService {
                 truncate(w.name(), 100),
                 // 导入包里的题材可能是自由文本：收窄到固定八类，映射不到留空由用户补选
                 worldSeedPort.normalizeGenre(w.genre()),
+                null,
                 null,
                 truncate(w.era(), 50),
                 truncate(w.geography(), 5000), truncate(w.factions(), 5000), truncate(w.magicSystem(), 5000),
@@ -837,9 +845,9 @@ public class ProjectImportService {
         // 3.5) 批量创建地点（解析流程「地点提取」结果，随项目入库；空名称行跳过）
         int locCount = 0;
         if (dto.locations() != null) {
-            List<com.holzyn.actor.shared.dto.WorldLocationCommand> locDtos = dto.locations().stream()
+            List<com.holzyn.actor.shared.dto.world.WorldLocationCommand> locDtos = dto.locations().stream()
                     .filter(loc -> loc != null && loc.name() != null && !loc.name().isBlank())
-                    .map(loc -> new com.holzyn.actor.shared.dto.WorldLocationCommand(project.id(),
+                    .map(loc -> new com.holzyn.actor.shared.dto.world.WorldLocationCommand(project.id(),
                             truncate(loc.name(), 100), truncate(loc.type(), 50), truncate(loc.intro(), 2000),
                             loc.importance() == null ? 3 : Math.max(1, Math.min(5, loc.importance())), null))
                     .toList();

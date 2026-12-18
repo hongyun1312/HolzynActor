@@ -35,7 +35,7 @@ import com.holzyn.actor.shared.contract.FrozenApi;
  * {@code com.holzyn.actor.runtime.random}，插件只依赖 {@code actor-shared}；② 全仓只允许一个实现
  * （两个实现意味着两个世界口径）；③ 消费方是 10 个模块，不属于任何单一方。</p>
  *
- * <p><b>四条规则（B2 全量替换时逐条遵守）</b>：</p>
+ * <p><b>四条规则（全量替换时逐条遵守）</b>：</p>
  * <ol>
  *   <li><b>AI 调用不进此路</b>。模型温度、judge 采样属于「模型行为」而非「世界状态」，走
  *       {@code AiGateway}。把一个 {@code temperature} 塞进确定性派生里，会得到「同参同值但结果
@@ -147,7 +147,7 @@ public interface DeterministicRandom {
     /**
      * 已有显式种子的兼容重载：与 {@code new Random(explicitSeed)} 完全同序列。
      *
-     * <p><b>为什么保留它</b>：B2 的 8 处显式种子调用点（{@code PlanningService} /
+ * <p><b>为什么保留它</b>： 的 8 处显式种子调用点（{@code PlanningService} /
      * {@code TemporalAuditSupport} / {@code FamilyGraphPlanner} / {@code FamilyGenesisService} /
      * {@code GenomeService} / {@code MemoryVectorService} / {@code WorldMapMechanismGenerator} /
      * {@code OrdinaryNpcService}）已经自带种子。让它们改走四参派生会换掉整条序列、让既有断言全红，

@@ -24,12 +24,12 @@ import com.holzyn.actor.domain.mapgen.entity.ActorWorldMap;
 import com.holzyn.actor.domain.mapgen.model.WorldMapBrief;
 import com.holzyn.actor.shared.port.AiGateway;
 import com.holzyn.actor.shared.port.IdentityPort;
-import com.holzyn.actor.shared.port.LocationQueryPort;
+import com.holzyn.actor.shared.port.world.LocationQueryPort;
 import com.holzyn.actor.shared.port.PromptCatalog;
 import com.holzyn.actor.shared.port.TraceContextPort;
 import com.holzyn.actor.shared.port.UsageMeter;
-import com.holzyn.actor.shared.port.WorldRuntimePort;
-import com.holzyn.actor.shared.port.WorldSeedPort;
+import com.holzyn.actor.shared.port.world.WorldRuntimePort;
+import com.holzyn.actor.shared.port.worldgen.WorldSeedPort;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -52,7 +52,7 @@ import com.holzyn.actor.domain.mapgen.service.MapPersistService;
 /**
  * 地图布局<b>确定性</b>回归（交付判据：同一颗种子 → 同一个布局哈希）。
  *
- * <p><b>为什么这条断言必须存在</b>：B6 把地图模块从「靠 Spring 上下文 + 数据库 + AI 才能跑」
+ * <p><b>为什么这条断言必须存在</b>： 把地图模块从「靠 Spring 上下文 + 数据库 + AI 才能跑」
  * 变成了一个<b>可以单独验证</b>的插件。插件化的第一验收不是「能启动」，而是
  * <b>「同样的输入给同样的输出」</b>——否则任何一次重构都无法证明「我只改了结构，没改行为」：
  * AI 有温度、数据库有自增 ID、上下文有装配顺序，三者都会掩盖真实差异。所以这里把

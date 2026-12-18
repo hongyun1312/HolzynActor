@@ -5,7 +5,7 @@ import com.holzyn.actor.domain.dialogue.entity.ActorDialogueSession;
 import com.holzyn.actor.domain.dialogue.repository.ActorDialogueMessageRepository;
 import com.holzyn.actor.domain.dialogue.repository.ActorDialogueSessionRepository;
 import com.holzyn.actor.domain.dialogue.vo.DialogueSessionVO;
-import com.holzyn.actor.shared.dto.CharacterProfileView;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -79,7 +79,7 @@ class DialogueSessionServiceTest {
      *
      * @return 装配好的服务
      */
-    private DialogueSessionService newServiceWith(com.holzyn.actor.shared.port.OperatingModePort modes) {
+    private DialogueSessionService newServiceWith(com.holzyn.actor.shared.port.world.OperatingModePort modes) {
         DialogueSessionService s = new DialogueSessionService(modes);
         ReflectionTestUtils.setField(s, "sessionRepository", sessionRepository);
         ReflectionTestUtils.setField(s, "messageRepository", messageRepository);
@@ -108,8 +108,8 @@ class DialogueSessionServiceTest {
     void createEntersChatModeBeforeSnapshot() {
         stubCharacter(1L, "沈守拙");
         when(freezeService.freeze(eq(1L), eq("npc:1"))).thenReturn(snapshot());
-        com.holzyn.actor.shared.port.OperatingModePort modes =
-                mock(com.holzyn.actor.shared.port.OperatingModePort.class);
+        com.holzyn.actor.shared.port.world.OperatingModePort modes =
+                mock(com.holzyn.actor.shared.port.world.OperatingModePort.class);
         when(modes.modeOf(1L)).thenReturn(com.holzyn.actor.shared.util.OperatingMode.WORLD);
         DialogueSessionService chatBound = newServiceWith(modes);
 
@@ -124,8 +124,8 @@ class DialogueSessionServiceTest {
     void createInChatModeDoesNotSwitchAgain() {
         stubCharacter(1L, "沈守拙");
         when(freezeService.freeze(eq(1L), eq("npc:1"))).thenReturn(snapshot());
-        com.holzyn.actor.shared.port.OperatingModePort modes =
-                mock(com.holzyn.actor.shared.port.OperatingModePort.class);
+        com.holzyn.actor.shared.port.world.OperatingModePort modes =
+                mock(com.holzyn.actor.shared.port.world.OperatingModePort.class);
         when(modes.modeOf(1L)).thenReturn(com.holzyn.actor.shared.util.OperatingMode.CHAT);
         DialogueSessionService chatBound = newServiceWith(modes);
 
@@ -214,7 +214,7 @@ class DialogueSessionServiceTest {
         assertEquals("closed", service.get(1L, vo.id()).status());
     }
 
-    // ==================== M6 打磨：会话搜索 + 沉淀版本留痕 ====================
+    // ==================== 打磨：会话搜索 + 沉淀版本留痕 ====================
 
     @Test
     void searchByTitleMatchesOnlyKeyword() {

@@ -18,17 +18,19 @@
 
 package com.holzyn.actor.domain.world.service;
 
-import com.holzyn.actor.shared.dto.CharacterProfileView;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
 import com.holzyn.actor.shared.error.BizException;
 import com.holzyn.actor.shared.util.JsonUtil;
-import com.holzyn.actor.shared.dto.AiUsageRecord;
+import com.holzyn.actor.shared.util.PromptPhrases;
+import com.holzyn.actor.shared.util.PromptSections;
+import com.holzyn.actor.shared.dto.ai.AiUsageRecord;
 import com.holzyn.actor.shared.port.IdentityPort;
 import com.holzyn.actor.shared.port.UsageMeter;
 import com.holzyn.actor.shared.util.WorldEventCommands;
-import com.holzyn.actor.shared.dto.WorldEventView;
-import com.holzyn.actor.shared.port.EvolutionPlayPort;
-import com.holzyn.actor.shared.port.EvolutionStream;
-import com.holzyn.actor.shared.port.WorldEventPublishPort;
+import com.holzyn.actor.shared.dto.world.WorldEventView;
+import com.holzyn.actor.shared.port.world.EvolutionPlayPort;
+import com.holzyn.actor.shared.port.world.EvolutionStream;
+import com.holzyn.actor.shared.port.world.WorldEventPublishPort;
 import com.holzyn.actor.domain.world.entity.ActorEvent;
 import com.holzyn.actor.domain.world.entity.ActorEvolution;
 import com.holzyn.actor.domain.world.entity.ActorEvolutionParticipant;
@@ -41,12 +43,12 @@ import com.holzyn.actor.domain.world.repository.ActorEvolutionRepository;
 import com.holzyn.actor.domain.world.repository.ActorEvolutionTurnRepository;
 import com.holzyn.actor.domain.world.repository.ActorSceneRepository;
 import com.holzyn.actor.domain.world.repository.ActorWorldSettingRepository;
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiChatResult;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
 import com.holzyn.actor.shared.port.AiGateway;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
 import com.holzyn.actor.shared.port.TraceContextPort;
-import com.holzyn.actor.shared.port.WorldClockReadPort;
+import com.holzyn.actor.shared.port.world.WorldClockReadPort;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -104,11 +106,11 @@ public class WorldEvolutionMechanismService {
     private final ActorEvolutionTurnRepository turnRepository;
     private final ActorSceneRepository sceneRepository;
     private final ActorEventRepository eventRepository;
-    private final com.holzyn.actor.shared.port.MemoryPort memoryRepository;
+    private final com.holzyn.actor.shared.port.memory.MemoryPort memoryRepository;
     private final CharacterQueryPort characterQueryPort;
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.holzyn.actor.shared.port.PersonaPort personaService;
-    private final com.holzyn.actor.shared.port.ProjectPort projectRepository;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.holzyn.actor.shared.port.growth.PersonaPort personaService;
+    private final com.holzyn.actor.shared.port.project.ProjectPort projectRepository;
     private final ActorWorldSettingRepository worldSettingRepository;
     private final WorldClockReadPort worldClockService;
     private final AiGateway aiChatGateway;
@@ -169,10 +171,11 @@ public class WorldEvolutionMechanismService {
             throw new BizException(400, "至少选择一位参与角色（或使用 AI 自动选择）");
         }
         if (background == null || background.isBlank()) {
-            background = "默认情境：角色们因各自的原因聚集在这里，展开一段自然的故事。";
+            background = "Default situation: the characters have gathered here for reasons of their"
+                    + " own and a story unfolds naturally.";
         }
         if (title == null || title.isBlank()) {
-            title = sceneName(sceneId) + " · 世界演化";
+            title = sceneName(sceneId) + " · world evolution";
         }
 
         // 校验角色属于项目
@@ -195,10 +198,10 @@ public class WorldEvolutionMechanismService {
             p.setStatus("active");
             participantRepository.save(p);
         }
-        // 初始系统消息
+        // Opening system turn
         addTurn(evolution.getId(), null, "system", "system",
-                "演化开始：" + title + "\n场景：" + (sceneName(sceneId)) + "\n背景：" + background
-                        + "\n在场角色：" + characterNames(characterIds));
+                "Evolution begins: " + title + "\nScene: " + (sceneName(sceneId)) + "\nBackground: "
+                        + background + "\nCharacters present: " + characterNames(characterIds));
 
         log.info("[演化] 开始：项目={} 演化={} 场景={} 角色={}", projectId, evolution.getId(),
                 sceneName(sceneId), characterIds);
@@ -271,7 +274,7 @@ public class WorldEvolutionMechanismService {
         // 场景环境变化
         String sceneEvent = str(plan.get("sceneEvent"));
         if (sceneEvent != null && !sceneEvent.isBlank()) {
-            addTurn(evolutionId, null, "system", "system", "【环境】" + sceneEvent.trim());
+            addTurn(evolutionId, null, "system", "system", PromptSections.ENVIRONMENT + sceneEvent.trim());
         }
 
         // 加入/退场（带理由，有理有据）
@@ -292,7 +295,8 @@ public class WorldEvolutionMechanismService {
             participantRepository.save(p);
             String reason = str(j.get("reason"));
             addTurn(evolutionId, cid, "system", "system",
-                    (charName(cid) + " 登场：" + (reason == null || reason.isBlank() ? "来到了现场。" : reason)));
+                    (charName(cid) + " joins: "
+                            + (reason == null || reason.isBlank() ? "walked onto the scene." : reason)));
         }
         List<Map<String, Object>> leaves = castList(plan.get("leaves"));
         for (Map<String, Object> l : leaves) {
@@ -306,7 +310,8 @@ public class WorldEvolutionMechanismService {
                 participantRepository.save(p);
                 String reason = str(l.get("reason"));
                 addTurn(evolutionId, cid, "system", "system",
-                        (charName(cid) + " 退场：" + (reason == null || reason.isBlank() ? "离开了现场。" : reason)));
+                        (charName(cid) + " leaves: "
+                                + (reason == null || reason.isBlank() ? "walked off the scene." : reason)));
             }
         }
 
@@ -321,13 +326,15 @@ public class WorldEvolutionMechanismService {
         String finishReason = str(plan.get("finishReason"));
         if (shouldFinish) {
             if (remaining <= 1 && (finishReason == null || finishReason.isBlank())) {
-                finishReason = "场景中只剩下一位角色，对话难以继续，故事自然收束。";
+                finishReason = "Only one character is left, so the conversation cannot go on and the"
+                        + " story closes naturally.";
             }
             if (nextCount >= maxTurns && (finishReason == null || finishReason.isBlank())) {
-                finishReason = "本轮演化已达到剧情上限，就此收尾。";
+                finishReason = "This evolution has reached its turn limit and closes here.";
             }
             addTurn(evolutionId, null, "system", "system",
-                    "【收尾】" + (finishReason == null || finishReason.isBlank() ? "剧情自然收束。" : finishReason));
+                    PromptSections.CLOSING + " " + (finishReason == null || finishReason.isBlank()
+                            ? "The story closes naturally." : finishReason));
         }
 
         Map<String, Object> out = new LinkedHashMap<>();
@@ -478,7 +485,8 @@ public class WorldEvolutionMechanismService {
         p.setStatus("active");
         p.setLeaveAt(null);
         participantRepository.save(p);
-        addTurn(evolutionId, characterId, "system", "system", charName(characterId) + " 受邀加入现场（玩家操作）。");
+        addTurn(evolutionId, characterId, "system", "system",
+                charName(characterId) + " was invited onto the scene (player action).");
         log.info("[演化] 手动加入角色：演化={} 角色={}", evolutionId, characterId);
     }
 
@@ -504,7 +512,8 @@ public class WorldEvolutionMechanismService {
             p.setStatus("left");
             p.setLeaveAt(LocalDateTime.now());
             participantRepository.save(p);
-            addTurn(evolutionId, characterId, "system", "system", charName(characterId) + " 离开现场（玩家操作）。");
+            addTurn(evolutionId, characterId, "system", "system",
+                    charName(characterId) + " walked off the scene (player action).");
         }
         log.info("[演化] 手动退场角色：演化={} 角色={}", evolutionId, characterId);
     }
@@ -535,33 +544,45 @@ public class WorldEvolutionMechanismService {
 
     // ==================== 群聊式连续演化 ====================
 
+    /** Event output used by both the legacy emitter and backend-owned playback tasks. */
+    @FunctionalInterface
+    public interface EventSink {
+        boolean send(String name, Object data);
+    }
+
+    private static final class SseEmitterSink implements EventSink {
+        private final SseEmitter emitter;
+
+        SseEmitterSink(SseEmitter emitter) {
+            this.emitter = emitter;
+        }
+
+        @Override
+        public boolean send(String name, Object data) {
+            try {
+                emitter.send(SseEmitter.event().name(name).data(data));
+                return true;
+            } catch (Exception disconnected) {
+                return false;
+            }
+        }
+    }
+
     /**
-     * 连续演化流式播放（与群聊运行逻辑一致）：
-     * <p>循环「调度 → 选最有发言/行动欲望的角色 → 该角色流式发言或行动 → 可选场景变化/加入退场」，
-     * 一拍一拍持续推进，<b>不按轮次计算</b>。停止条件仅两个：
-     * ① 用户手动停止（SSE 连接关闭）；② 场景只剩 1 名角色（自动收尾归档）。
-     * 每个调度决策与每条发言/行动都通过 SSE 事件推给前端（schedule/message-start/token/done/system/finished/error）。</p>
+     * Runs continuous evolution playback directly against an event sink.
      *
-     * @param emitter SSE 发射器
-     *
-     * @param evolutionId 演化会话 ID
-     *
-     * @param userId 归属用户 ID（请求线程捕获传入，流式线程无 SecurityContext）
-     *
-     * @param alive 连接存活标志（超时/断开后置 false，循环据此停止）
+     * The caller owns ownership and cancellation through alive. A false sink result stops this playback
+     * view; task cancellation is signalled through alive so explicit stops unwind generation at beat boundaries.
      */
-    public void stream(SseEmitter emitter, Long evolutionId, Long userId, AtomicBoolean alive) {
+    public void runStream(Long evolutionId, Long userId, EventSink sink, AtomicBoolean alive) {
         ActorEvolution evolution = requireEvolution(evolutionId, userId);
         if (!"running".equals(evolution.getStatus())) {
-            pushEventSafe(emitter, "error", Map.of("message", "演化已结束，无法继续播放"));
-            emitter.complete();
+            pushEventSafe(sink, "error", Map.of("message", "演化已结束，无法继续播放"));
             return;
         }
-        // 并发互斥：同一演化只允许一个播放流推进（防多 Tab/双击重复推进）
         AtomicBoolean lock = streamLocks.computeIfAbsent(evolutionId, k -> new AtomicBoolean(false));
         if (!lock.compareAndSet(false, true)) {
-            pushEventSafe(emitter, "error", Map.of("message", "该演化已在播放中，请先停止"));
-            emitter.complete();
+            pushEventSafe(sink, "error", Map.of("message", "该演化已在播放中，请先停止"));
             return;
         }
         long streamStart = System.currentTimeMillis();
@@ -569,22 +590,18 @@ public class WorldEvolutionMechanismService {
         log.info("[演化-流] 任务开始：演化={} 标题={}", evolutionId, evolution.getTitle());
         try {
             while (alive.get()) {
-                // 停止条件①：场景只剩 1 名角色 → 自动收尾归档（用户需求：除手动停止或只剩一人外不停止）
                 List<ActorEvolutionParticipant> active = participantRepository
                         .findByEvolutionIdOrderByIdAsc(evolutionId).stream()
                         .filter(p -> "active".equals(p.getStatus())).toList();
                 if (active.size() <= 1) {
                     log.info("[演化-流] 场景只剩 {} 名角色，自动收尾归档：演化={}", active.size(), evolutionId);
                     Map<String, Object> archive = finish(userId, evolutionId);
-                    pushEventSafe(emitter, "finished", archive == null ? Map.of() : archive);
+                    pushEventSafe(sink, "finished", archive == null ? Map.of() : archive);
                     break;
                 }
                 if (!alive.get()) {
                     break;
                 }
-                // ① 调度：选发言人 + 决定对话/行动 + 可选场景变化/加入退场（一次 AI 调用）
-                // 接线：逐拍调度恒委托角色扮演组件（六组件架构 AI 编排收敛 agent 域，旧壳已删）
-                // 场景化演化重构：逐拍调度注入当前世界帧「今日世界状态」（导演上帝视角事实源）
                 Map<String, Object> decision = parseOrchestrationJson(evolutionPlayPort.scheduleBeat(userId,
                         evolution.getProjectId(), evolution.getId(), evolution.getSceneId(),
                         evolution.getBackground(),
@@ -594,31 +611,27 @@ public class WorldEvolutionMechanismService {
                 if (decision == null || !alive.get()) {
                     break;
                 }
-                pushEvent(emitter, "schedule", decision);
-                // ② 场景环境变化（低频：模型仅在有意义变化时输出）→ 系统消息
+                pushEvent(sink, "schedule", decision);
                 String sceneEvent = str(decision.get("sceneEvent"));
                 if (sceneEvent != null && !sceneEvent.isBlank()) {
-                    String sys = "【环境】" + sceneEvent.trim();
+                    String sys = PromptSections.ENVIRONMENT + sceneEvent.trim();
                     addTurn(evolutionId, null, "system", "system", sys);
-                    pushEvent(emitter, "system", Map.of("content", sys));
+                    pushEvent(sink, "system", Map.of("content", sys));
                 }
-                // ③ 加入/退场（低频、有理有据）→ 系统消息
-                applyJoinsLeaves(userId, evolution, castList(decision.get("joins")), castList(decision.get("leaves")), emitter);
-                // ④ 该角色发言/行动（流式，与群聊一致； 接线：本拍生成恒委托角色扮演组件）
+                applyJoinsLeaves(userId, evolution, castList(decision.get("joins")),
+                        castList(decision.get("leaves")), sink);
                 Long cid = asLong(decision.get("characterId"));
                 if (cid != null) {
                     String beatType = "action".equals(str(decision.get("beatType"))) ? "action" : "text";
                     boolean ok = evolutionPlayPort.generateBeat(
-                            new SseEvolutionStream(emitter, alive), evolution.getId(),
+                            new SseEvolutionStream(sink, alive), evolution.getId(),
                             evolution.getProjectId(), evolution.getSceneId(), evolution.getBackground(),
                             cid, userId, beatType, str(decision.get("reason")),
                             frameSummary(evolution.getProjectId()));
                     if (!ok) {
-                        // 连接已断开或本拍生成失败：停止本流（避免对断开的连接继续推送/空转）
                         break;
                     }
                 }
-                // ⑤ 推进计数（节拍数，非轮次上限——演化不会因达到上限而停止）
                 beats++;
                 int nextCount = (evolution.getTurnCount() == null ? 0 : evolution.getTurnCount()) + 1;
                 evolution.setTurnCount(nextCount);
@@ -634,11 +647,25 @@ public class WorldEvolutionMechanismService {
             String errMsg = e.getMessage() == null ? "" : e.getMessage();
             if (!errMsg.contains("SSE 连接已断开")) {
                 log.warn("[演化-流] 任务异常：演化={} : {}", evolutionId, e.getMessage());
-                pushEventSafe(emitter, "error", Map.of("message", friendlyEvolutionError(e)));
+                pushEventSafe(sink, "error", Map.of("message", friendlyEvolutionError(e)));
             }
         } finally {
             lock.set(false);
-            emitter.complete();
+        }
+    }
+
+    /**
+     * Legacy SSE entry point; the connection only displays playback and closing it still stops the old caller.
+     */
+    public void stream(SseEmitter emitter, Long evolutionId, Long userId, AtomicBoolean alive) {
+        try {
+            runStream(evolutionId, userId, new SseEmitterSink(emitter), alive);
+        } finally {
+            try {
+                emitter.complete();
+            } catch (Exception ignored) {
+                // Already closed by the container.
+            }
         }
     }
 
@@ -653,10 +680,10 @@ public class WorldEvolutionMechanismService {
      *
      * @param leaves 退场列表
      *
-     * @param emitter SSE 发射器
+     * @param sink Event output for this playback.
      */
     private void applyJoinsLeaves(Long userId, ActorEvolution evolution, List<Map<String, Object>> joins,
-                                  List<Map<String, Object>> leaves, SseEmitter emitter) {
+                                  List<Map<String, Object>> leaves, EventSink sink) {
         for (Map<String, Object> j : joins) {
             Long cid = asLong(j.get("characterId"));
             if (cid == null) {
@@ -674,9 +701,10 @@ public class WorldEvolutionMechanismService {
             p.setLeaveAt(null);
             participantRepository.save(p);
             String reason = str(j.get("reason"));
-            String sys = charName(cid) + " 登场：" + (reason == null || reason.isBlank() ? "来到了现场。" : reason);
+            String sys = charName(cid) + " joins: "
+                    + (reason == null || reason.isBlank() ? "walked onto the scene." : reason);
             addTurn(evolution.getId(), cid, "system", "system", sys);
-            pushEvent(emitter, "system", Map.of("content", sys));
+            pushEvent(sink, "system", Map.of("content", sys));
         }
         for (Map<String, Object> l : leaves) {
             Long cid = asLong(l.get("characterId"));
@@ -690,39 +718,28 @@ public class WorldEvolutionMechanismService {
                 p.setLeaveAt(LocalDateTime.now());
                 participantRepository.save(p);
                 String reason = str(l.get("reason"));
-                String sys = charName(cid) + " 退场：" + (reason == null || reason.isBlank() ? "离开了现场。" : reason);
+                String sys = charName(cid) + " leaves: "
+                        + (reason == null || reason.isBlank() ? "walked off the scene." : reason);
                 addTurn(evolution.getId(), cid, "system", "system", sys);
-                pushEvent(emitter, "system", Map.of("content", sys));
+                pushEvent(sink, "system", Map.of("content", sys));
             }
         }
     }
 
     /**
-     * 推送 SSE 事件（连接断开时抛出 RuntimeException 终止循环）。
-     *
-     * @param emitter SSE 发射器
-     *
-     * @param name 事件名
-     *
-     * @param data 事件数据
+     * Publishes one playback event; false from the sink aborts the loop.
      */
-    private void pushEvent(SseEmitter emitter, String name, Map<String, Object> data) {
-        try {
-            emitter.send(SseEmitter.event().name(name).data(data));
-        } catch (Exception e) {
-            throw new RuntimeException("SSE 连接已断开", e);
+    private void pushEvent(EventSink sink, String name, Map<String, Object> data) {
+        if (!sink.send(name, data)) {
+            throw new RuntimeException("SSE 连接已断开");
         }
     }
 
     /**
-     * 推送 SSE 事件（安全版：忽略连接断开异常，供开始/锁冲突等前置校验使用）。
+     * Publishes an event without letting a detached display break early validation paths.
      */
-    private void pushEventSafe(SseEmitter emitter, String name, Map<String, Object> data) {
-        try {
-            emitter.send(SseEmitter.event().name(name).data(data));
-        } catch (Exception ignored) {
-            // 前端已断开时忽略推送失败
-        }
+    private void pushEventSafe(EventSink sink, String name, Map<String, Object> data) {
+        sink.send(name, data);
     }
 
     /**
@@ -759,17 +776,18 @@ public class WorldEvolutionMechanismService {
      */
     @Transactional
     public Map<String, Object> startDramatization(Long projectId, WorldEventView event) {
-        String title = "【演绎】" + (event.title() == null || event.title().isBlank()
-                ? "世界帧事件" : event.title().trim());
-        StringBuilder background = new StringBuilder("演绎目标：");
+        String title = PromptSections.STAGING + " " + (event.title() == null || event.title().isBlank()
+                ? "world frame event" : event.title().trim());
+        StringBuilder background = new StringBuilder("Staging goal: ");
         if (event.content() != null && !event.content().isBlank()) {
             background.append(event.content().trim());
         } else {
-            background.append("重现并展开这场世界事件（事件详情缺失，请基于事件标题与当前世界状态编排）。");
+            background.append("Re-enact and develop this world event. The event details are missing;"
+                    + " stage it from the title and the current world state.");
         }
         String summary = frameSummary(projectId);
         if (!summary.isBlank()) {
-            background.append("\n\n【当前世界状态】\n").append(summary);
+            background.append("\n\n").append(PromptSections.WORLD_STATE).append('\n').append(summary);
         }
         log.info("[演化] 重大世界帧事件触发演绎：project={} event={} 标题={}", projectId, event.id(), title);
         return start(currentUserProvider.currentUserId(), projectId,
@@ -811,11 +829,11 @@ public class WorldEvolutionMechanismService {
                 com.holzyn.actor.domain.world.event.ActorEventFields.TITLE_MAX));
         event.setContent(str(com.holzyn.actor.domain.world.support.JsonField.extractField(archiveJson, "content")));
         if (event.getContent() == null || event.getContent().isBlank()) {
-            event.setContent("（该次世界演化未留下明确记录）");
+            event.setContent("(this evolution left no clear record)");
         }
         event.setGameHour(currentGameHour(evolution.getProjectId()));
 
-        // B1（世界事件总线）：演化归档统一经 publish（含 visibility=global + 参与者 character_refs +
+        // （世界事件总线）：演化归档统一经 publish（含 visibility=global + 参与者 character_refs +
         // payload=归档摘要 + 幂等键 evolution:{id}，修断链2 归档侧）——时间线多出演化节点、事件流广播。
         // 事件发布开关关闭时 publish 返回 null → 直写落库兜底（演化归档必须持久化，不依赖开关）。
         List<ActorEvolutionParticipant> participants = participantRepository
@@ -825,8 +843,8 @@ public class WorldEvolutionMechanismService {
 
         // ② 给每位参与者（含已退场）写角色级事实记忆（仅当事人，participants 已在上方取出）
         int memoryCount = 0;
-        String memoryContent = "【演化事件】" + (event.getTitle() == null ? "" : event.getTitle() + "：")
-                + event.getContent();
+        String memoryContent = PromptSections.EVOLUTION_MARK + " "
+                + (event.getTitle() == null ? "" : event.getTitle() + ": ") + event.getContent();
         for (ActorEvolutionParticipant p : participants) {
             Long evolutionProjectId = evolution.getProjectId();
             Long participantId = p.getCharacterId();
@@ -853,7 +871,7 @@ public class WorldEvolutionMechanismService {
     }
 
     /**
-     * 演化归档发布到世界事件总线（B1）。
+ * 演化归档发布到世界事件总线。
      * <p>（主方案 §4.5）：kind 统一为 <b>world_frame</b>子类、source=<b>evolution</b>（保留区分）、
      * visibility=global（大事记级，全项目知晓）、characterRefs=参与者（special:{id}，含已退场）、
      * sceneId/evolutionId 追溯保留、payload=归档 JSON（title/content）、game_hour 沿用归档时刻、
@@ -912,34 +930,35 @@ public class WorldEvolutionMechanismService {
     private String archiveEvent(Long userId, ActorEvolution evolution) {
         List<ActorEvolutionTurn> turns = turnRepository.findByEvolutionIdOrderByIdAsc(evolution.getId());
         String transcript = turns.stream()
-                .map(t -> (t.getCharacterId() == null ? "【" + typeLabel(t.getType()) + "】" : charName(t.getCharacterId()))
-                        + "：" + t.getContent())
+                .map(t -> (t.getCharacterId() == null ? "[" + typeLabel(t.getType()) + "] "
+                        : charName(t.getCharacterId()) + ": ") + t.getContent())
                 .collect(Collectors.joining("\n"));
         if (transcript.length() > 6000) {
             transcript = transcript.substring(transcript.length() - 6000);
         }
         String prompt = """
-                你是一位世界编年史官。请根据下列【演化经过】，将这次世界演化整理归档为一条「世界事件」，输出一个 JSON 对象，禁止输出其他文字。
+                You are the chronicler of this world. Archive the evolution below as one world event.
+                Output a single JSON object and nothing else.
 
-                —— 输出结构 ——
-                { "title": "事件标题（一句话，如：深夜咖啡馆里的密谈）", "content": "事件内容（120字内：时间地点、发生了什么、关键对话/行为、结果与后续）" }
+                - Output shape -
+                { "title": "event title, one sentence (e.g. a quiet talk in a late-night cafe)", "content": "event content, at most 120 words: time and place, what happened, the key exchange or action, and how it ended" }
 
-                —— 要求 ——
-                1. 只整理客观发生的事，不添加未发生的设定。
-                2. content 要能让一个「当时在场的人」据此回忆并讲述，不必复述全部对话。
+                - Rules -
+                1. Record only what objectively happened; add no setting that did not occur.
+                2. The content must let someone who was present recall and retell it; do not replay every line.
 
-                —— 世界观 ——
+                - World setting -
                 %s
 
-                —— 演化经过 ——
+                - Evolution transcript -
                 %s
                 """.formatted(
                 worldSettingRepository.findTopByProjectIdOrderByVersionDesc(evolution.getProjectId())
-                        .map(s -> s.getFreeText()).orElse("（未提供）"),
-                transcript.isBlank() ? "（无内容）" : transcript);
+                        .map(s -> s.getFreeText()).orElse("(not provided)"),
+                transcript.isBlank() ? "(empty)" : transcript);
 
         AiChatRequest req = new AiChatRequest(null, List.of(
-                new AiChatRequest.ChatMessage("system", "你只输出严格的 JSON，不输出任何其他文字。"),
+                new AiChatRequest.ChatMessage("system", PromptPhrases.JSON_ONLY),
                 new AiChatRequest.ChatMessage("user", prompt)), ARCHIVE_TEMPERATURE, ARCHIVE_MAX_TOKENS, true);
         try {
             AiChatResult result = traceContextPort.traceAiCall("world_event", null, () ->
@@ -1149,81 +1168,81 @@ public class WorldEvolutionMechanismService {
     private String personaSummary(Long characterId) {
         CharacterProfileView ch = characterQueryPort.profileOf(characterId);
         if (ch == null) return "";
-        com.holzyn.actor.shared.dto.PersonaBriefView brief =
-                personaService == null ? null : personaService.personaBrief(characterId);
+        com.holzyn.actor.shared.dto.growth.PersonaBriefView brief =
+                 personaService.personaBrief(characterId);
         if (brief != null) {
             StringBuilder sb = new StringBuilder();
-            sb.append("身份：").append(brief.identityTitle())
-                    .append("；社会阶层：").append(brief.socialClass());
-            sb.append("\n性格特质：").append(String.join("、", brief.traitsSummary()));
-            sb.append("\n目标：").append(String.join("、", brief.lifeGoals()));
-            sb.append("\n说话风格：").append(brief.register());
+            sb.append("Standing: ").append(brief.identityTitle())
+                    .append("; social class: ").append(brief.socialClass());
+            sb.append("\nTraits: ").append(String.join(", ", brief.traitsSummary()));
+            sb.append("\nGoals: ").append(String.join(", ", brief.lifeGoals()));
+            sb.append("\nSpeech style: ").append(brief.register());
             return sb.toString();
         }
-        return "档案：" + (ch.detail() == null ? "" : ch.detail());
+        return "Profile: " + (ch.detail() == null ? "" : ch.detail());
     }
 
     /**
-     * 组装场景背景（演化场景 + 演化背景叠加）。
+     * Scene background: the evolution scene plus the evolution's own setting.
      */
     private String buildSceneBackground(ActorEvolution evolution) {
         StringBuilder sb = new StringBuilder();
         if (evolution.getSceneId() != null) {
             sceneRepository.findById(evolution.getSceneId()).ifPresent(s -> {
-                sb.append("地点：").append(s.getName());
-                if (s.getDescription() != null) sb.append("（").append(s.getDescription()).append("）");
-                if (s.getBackground() != null) sb.append("\n场景背景：").append(s.getBackground());
+                sb.append("Place: ").append(s.getName());
+                if (s.getDescription() != null) sb.append(" (").append(s.getDescription()).append(")");
+                if (s.getBackground() != null) sb.append("\nScene background: ").append(s.getBackground());
             });
         } else {
-            sb.append("全局（世界）演化，无固定地点。");
+            sb.append("World-wide evolution, with no fixed place.");
         }
         if (evolution.getBackground() != null && !evolution.getBackground().isBlank()) {
-            sb.append("\n本场设定：").append(evolution.getBackground());
+            sb.append("\nSetting for this evolution: ").append(evolution.getBackground());
         }
         return sb.toString();
     }
 
     /**
-     * 场景名解析。
+     * Resolve a scene name.
      *
-     * @param sceneId 场景 ID（可空）
+     * @param sceneId scene id (nullable)
      *
-     * @return 场景名（无则「全局」）
+     * @return scene name, or the world-wide label when there is none
      */
     private String sceneName(Long sceneId) {
-        if (sceneId == null) return "全局（世界）";
-        return sceneRepository.findById(sceneId).map(ActorScene::getName).orElse("场景 " + sceneId);
+        if (sceneId == null) return "world-wide";
+        return sceneRepository.findById(sceneId).map(ActorScene::getName).orElse("scene " + sceneId);
     }
 
     /**
-     * 角色名解析。
+     * Resolve a character name.
      *
-     * @param characterId 角色 ID
+     * @param characterId character id
      *
-     * @return 角色名（无则「角色」）
+     * @return character name, or a placeholder when the profile is missing
      */
     private String charName(Long characterId) {
-        if (characterId == null) return "系统";
+        if (characterId == null) return "system";
         CharacterProfileView ch = characterQueryPort.profileOf(characterId);
-        return ch == null || ch.name() == null ? "角色 " + characterId : ch.name();
+        return ch == null || ch.name() == null ? "character " + characterId : ch.name();
     }
 
     /**
-     * 角色名列表（中文顿号连接）。
+     * Join a list of character names.
      */
     private String characterNames(List<Long> ids) {
-        return ids.stream().map(this::charName).collect(Collectors.joining("、"));
+        return ids.stream().map(this::charName).collect(Collectors.joining(", "));
     }
 
     /**
-     * 消息类型中文标签。
+     * Turn type label as it appears in the transcript handed to the model.
      */
     private String typeLabel(String type) {
         return switch (type == null ? "" : type) {
-            case "action" -> "行动";
-            case "system" -> "系统";
-            case "event" -> "事件";
-            default -> "对话";
+            case "action" -> "action";
+            case "system" -> "system";
+            case "event" -> "event";
+            default -> "speech";
         };
     }
 
@@ -1375,50 +1394,32 @@ public class WorldEvolutionMechanismService {
         }
     }
 
-    /**
-     * 演化播放流的 SSE 出口（把连接包成 {@link EvolutionStream} 的最小实现）。
-     *
-     * <p>连接由本服务持有（控制器交给播放循环），AI 编排只负责产生内容——方向与迁移前相反，
-     * 见 {@link EvolutionStream} 的类注释。</p>
-     */
+    /** Adapts playback events to the {@link EvolutionStream} contract consumed by agent orchestration. */
     private static final class SseEvolutionStream implements EvolutionStream {
 
-        /** SSE 发射器（连接）。 */
-        private final SseEmitter emitter;
-
-        /** 连接存活标志（超时/断开后置 false）。 */
+        private final EventSink sink;
         private final AtomicBoolean alive;
 
-        /**
-         * 构造。
-         *
-         * @param emitter SSE 发射器
-         *
-         * @param alive 连接存活标志
-         */
-        SseEvolutionStream(SseEmitter emitter, AtomicBoolean alive) {
-            this.emitter = emitter;
+        SseEvolutionStream(EventSink sink, AtomicBoolean alive) {
+            this.sink = sink;
             this.alive = alive;
         }
 
         @Override
         public void pushEvent(String name, String payloadJson) {
-            send(SseEmitter.event().name(name).data(payloadJson));
+            if (!sink.send(name, payloadJson)) {
+                throw new RuntimeException("SSE 连接已断开");
+            }
         }
 
         @Override
         public void pushToken(String delta, long characterId) {
-            send(SseEmitter.event().name("token").data(Map.of("delta", delta, "characterId", characterId)));
+            pushEvent("token", delta, characterId);
         }
 
         @Override
         public void pushError(String message) {
-            try {
-                emitter.send(SseEmitter.event().name("error").data(Map.of("message", message)));
-            } catch (Exception ignored) {
-                // 前端已断开时忽略推送失败（与迁移前 sendError 同口径）
-            }
-            emitter.complete();
+            sink.send("error", Map.of("message", message));
         }
 
         @Override
@@ -1426,12 +1427,9 @@ public class WorldEvolutionMechanismService {
             return alive.get();
         }
 
-        /** 推送单个事件（连接断开抛 RuntimeException 终止生成循环）。 */
-        private void send(SseEmitter.SseEventBuilder event) {
-            try {
-                emitter.send(event);
-            } catch (java.io.IOException | IllegalStateException e) {
-                throw new RuntimeException("SSE 连接已断开", e);
+        private void pushEvent(String name, String delta, long characterId) {
+            if (!sink.send(name, Map.of("delta", delta, "characterId", characterId))) {
+                throw new RuntimeException("SSE 连接已断开");
             }
         }
     }

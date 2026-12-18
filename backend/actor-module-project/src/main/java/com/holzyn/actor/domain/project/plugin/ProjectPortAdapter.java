@@ -21,9 +21,9 @@ package com.holzyn.actor.domain.project.plugin;
 import com.holzyn.actor.domain.project.entity.ActorProject;
 import com.holzyn.actor.domain.project.repository.ActorProjectRepository;
 import com.holzyn.actor.domain.worldstore.WorldIndexDao;
-import com.holzyn.actor.shared.dto.ProjectView;
-import com.holzyn.actor.shared.dto.WorldIndexView;
-import com.holzyn.actor.shared.port.ProjectPort;
+import com.holzyn.actor.shared.dto.project.ProjectView;
+import com.holzyn.actor.shared.dto.project.WorldIndexView;
+import com.holzyn.actor.shared.port.project.ProjectPort;
 
 import java.util.List;
 import java.util.Objects;
@@ -32,8 +32,8 @@ import java.util.Objects;
  * {@link ProjectPort} 的遗留实现桥接（前置）。
  *
  * <p><b>为什么它住在 legacy</b>：{@code ActorProjectRepository} 是 JPA 仓库，属 {@code project} 构件；
- * 插件不允许依赖 legacy，所以「port → 仓库」这段胶水只能暂时放这边，随 B2b/B3 逐文件迁移，
- * R7 删 legacy 时本包必须清空（与 {@code transition.clock} / {@code transition.memory} 同形态）。</p>
+ * 插件不允许依赖 legacy，所以「port → 仓库」这段胶水只能暂时放这边，随 / 逐文件迁移，
+ * 删 legacy 时本包必须清空（与 {@code transition.clock} / {@code transition.memory} 同形态）。</p>
  *
  * <p><b>行为等价性</b>：三个方法都是 1:1 直调既有查询，唯一加工是
  * {@link #allProjectIds()} 排除了 {@code null} 主键并按 ID 升序——未落库实体不可能出现在
@@ -154,7 +154,7 @@ public class ProjectPortAdapter implements ProjectPort {
             return null;
         }
         return worldIndexDao.readById(projectId)
-                .map(row -> new WorldIndexView(row.genre(), row.tone()))
+                .map(row -> new WorldIndexView(row.genre(), row.worldMode()))
                 .orElse(null);
     }
 
@@ -188,19 +188,19 @@ public class ProjectPortAdapter implements ProjectPort {
     }
 
     @Override
-    public com.holzyn.actor.shared.dto.ProjectDetailView detailOf(long projectId) {
+    public com.holzyn.actor.shared.dto.project.ProjectDetailView detailOf(long projectId) {
         return projectRepository.findById(projectId).map(ProjectPortAdapter::toDetail).orElse(null);
     }
 
     @Override
-    public List<com.holzyn.actor.shared.dto.ProjectDetailView> detailsOf(long userId) {
+    public List<com.holzyn.actor.shared.dto.project.ProjectDetailView> detailsOf(long userId) {
         return projectRepository.findByUserIdAndDeletedOrderByUpdatedAtDesc(userId, 0).stream()
                 .map(ProjectPortAdapter::toDetail)
                 .toList();
     }
 
     @Override
-    public List<com.holzyn.actor.shared.dto.ProjectDetailView> searchByKeyword(long projectId, String keyword,
+    public List<com.holzyn.actor.shared.dto.project.ProjectDetailView> searchByKeyword(long projectId, String keyword,
                                                                                int limit) {
         if (keyword == null || keyword.isBlank() || limit <= 0) {
             return List.of();
@@ -212,8 +212,8 @@ public class ProjectPortAdapter implements ProjectPort {
     }
 
     /** 实体 → 详情投影（保留空值语义，不把「没有」抹成默认值）。 */
-    private static com.holzyn.actor.shared.dto.ProjectDetailView toDetail(ActorProject p) {
-        return new com.holzyn.actor.shared.dto.ProjectDetailView(p.getId(), p.getUserId(), p.getName(),
+    private static com.holzyn.actor.shared.dto.project.ProjectDetailView toDetail(ActorProject p) {
+        return new com.holzyn.actor.shared.dto.project.ProjectDetailView(p.getId(), p.getUserId(), p.getName(),
                 p.getCode(), p.getStatus(), p.getSummary(), p.getCreatedAt(), p.getUpdatedAt());
     }
 }

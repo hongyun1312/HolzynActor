@@ -19,65 +19,61 @@
 import { reactive } from 'vue'
 
 /**
- * 全局右键上下文菜单（模块级单例状态）。
+ * Global right-click context menu, module-level singleton state.
  *
- * <p>职责：把「右键某处 → 弹出与该处相关的动作」这件事收敛成**一处菜单渲染 + 一份动作数组**，
- * 避免各页面各写一个浮层菜单（上一版就有 3 处各自实现的右键/长按菜单，动作名与样式都不一致）。</p>
+ * It collapses the idea of right-clicking somewhere to get the actions for that place into one
+ * renderer plus one action array, so pages stop writing their own floating menus. An earlier
+ * version had three separate right-click and long-press menus with different labels and styling.
  *
- * <p>设计要点：</p>
- * <ul>
- *   <li>**动作由调用方给**：菜单不预设业务动作，只负责渲染与交互（图标/文案/禁用/危险色/分隔线/快捷键提示）。</li>
- *   <li>**坐标已夹取**：接近视口右/下边时会自动回收，避免菜单被裁切（菜单尺寸按 items 估算，无需等 DOM）。</li>
- *   <li>**关闭时机**：点击任意项、Esc、点击菜单外、滚动、窗口尺寸变化、路由切换（调用方可在 navigate 后自行关闭）。</li>
- *   <li>**零依赖**：不引入第三方右键菜单库，样式与主题令牌一致。</li>
- * </ul>
+ * Design points:
+ * - The caller supplies the actions. The menu presets no business action and only renders and
+ *   handles interaction: icon, label, disabled, danger color, divider and shortcut hint.
+ * - Coordinates are already clamped. Near the right or bottom edge the menu folds back so it is
+ *   never clipped, and its size is estimated from the item count rather than measured from the DOM.
+ * - It closes on selection, Escape, outside click, scroll, resize and route change.
+ * - No third-party menu library, and styling follows the theme tokens.
  *
- * <p>用法：</p>
- * <pre>
+ * Usage:
  * import { openContextMenu } from '@/shared/layout/useContextMenu'
  * openContextMenu(event, {
- *   title: 'NPC 角色',
+ *   title: 'NPC',
  *   items: [
- *     { key: 'a', label: '打开详情', icon: 'ic_public_arrow_right', run: () =&gt; ... },
+ *     { key: 'a', label: 'Open details', icon: 'ic_public_arrow_right', run: () => ... },
  *     { divider: true },
- *     { key: 'b', label: '删除', danger: true, run: () =&gt; ... }
+ *     { key: 'b', label: 'Delete', danger: true, run: () => ... }
  *   ]
  * })
- * </pre>
  */
 
-/** 菜单单项高度估算（px），用于坐标夹取；与实际渲染尺寸一致（CSS 里同一数值） */
+/** Estimated row height in px, used for clamping and matching the CSS value */
 const ITEM_H = 32
-/** 菜单内边距（上下合计）+ 标题高度估算 */
+/** Estimated padding plus title height */
 const CHROME_H = 26
-/** 菜单宽度（与 CSS 一致） */
+/** Menu width, matching the CSS */
 const MENU_W = 210
-/** 距视口边缘的最小留白 */
+/** Minimum gap to the viewport edge */
 const EDGE = 8
 
-/** 单例状态（ContextMenu.vue 渲染它） */
+/** Singleton state rendered by ContextMenu.vue */
 const state = reactive({
-  /** 是否展开 */
+  /** Whether the menu is open */
   open: false,
-  /** 视口坐标（已夹取） */
+  /** Clamped viewport coordinates */
   x: 0,
   y: 0,
-  /** 菜单标题（可空） */
+  /** Optional menu title */
   title: '',
-  /** 动作数组（见文件头注释） */
+  /** Action array, described at the top of this file */
   items: [],
-  /** 调用方上下文（原样回传，便于动作里取用；不参与渲染） */
+  /** Caller context, passed back untouched and never rendered */
   context: null
 })
 
 /**
- * 在鼠标位置打开菜单。
+ * Open the menu at the pointer position.
  *
- * @param {MouseEvent} event 触发事件（用于取 clientX/clientY）
- * @param {object} options 菜单配置
- * @param {Array} options.items 动作数组
- * @param {string} [options.title] 菜单标题
- * @param {*} [options.context] 调用方上下文
+ * The event supplies clientX and clientY; options carries items, an optional title and an optional
+ * caller context.
  */
 export function openContextMenu(event, options = {}) {
   const items = Array.isArray(options.items) ? options.items.filter(Boolean) : []
@@ -98,15 +94,15 @@ export function openContextMenu(event, options = {}) {
   state.open = true
 }
 
-/** 关闭菜单（保留 items 以便淡出动画；不置空避免渲染时闪空） */
+/** Close the menu; items are kept so the fade-out animation has content and the render does not flash empty */
 export function closeContextMenu() {
   state.open = false
 }
 
 /**
- * 读取菜单状态（组件内使用）。
+ * Read the menu state from a component.
  *
- * @returns {object} 单例状态
+ * Returns the singleton state.
  */
 export function useContextMenu() {
   return state

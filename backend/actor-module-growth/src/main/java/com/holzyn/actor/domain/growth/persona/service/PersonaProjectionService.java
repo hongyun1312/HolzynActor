@@ -19,15 +19,15 @@
 package com.holzyn.actor.domain.growth.persona.service;
 
 import com.holzyn.actor.shared.util.NpcRefs;
-import com.holzyn.actor.shared.dto.KnowledgeDocView;
-import com.holzyn.actor.shared.port.CharacterKnowledgePort;
-import com.holzyn.actor.shared.dto.CharacterRelationView;
-import com.holzyn.actor.shared.dto.NpcDiagnosticView;
-import com.holzyn.actor.shared.dto.NpcGoalDiagnosticView;
-import com.holzyn.actor.shared.dto.NpcStateDiagnosticView;
+import com.holzyn.actor.shared.dto.memory.KnowledgeDocView;
+import com.holzyn.actor.shared.port.memory.CharacterKnowledgePort;
+import com.holzyn.actor.shared.dto.character.CharacterRelationView;
+import com.holzyn.actor.shared.dto.character.NpcDiagnosticView;
+import com.holzyn.actor.shared.dto.character.NpcGoalDiagnosticView;
+import com.holzyn.actor.shared.dto.character.NpcStateDiagnosticView;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
-import com.holzyn.actor.shared.port.NpcDiagnosticsPort;
-import com.holzyn.actor.shared.port.WorldClockReadPort;
+import com.holzyn.actor.shared.port.character.NpcDiagnosticsPort;
+import com.holzyn.actor.shared.port.world.WorldClockReadPort;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -140,27 +140,28 @@ public class PersonaProjectionService {
 
     /**
      * 年龄与出生标签派生。
-     * <p>年龄 = (当前游戏秒 − 出生游戏秒) / 游戏年；出生标签由世界日历服务格式化（未装配时退化为相对描述）。</p>
+     *
+     * <p><b>口径</b>：年龄 = (当前游戏秒 − 出生游戏秒) / 游戏年；出生标签同样由这两个值派生，
+     * 因此标签里的岁数永远等于年龄列，不会出现「档案写 45 岁、出生标签写今 1079 岁」。</p>
+     *
+     * <p><b>为什么必须拒绝负的出生时刻</b>：建档时世界时钟可能还没锚定（当前秒=0），于是
+     * 「出生 = 当前 − 年龄×年」被算成了负数（实测 −45 年）。这类值一旦按纪元绝对秒参与换算，
+     * 就会把 45 岁的人算成上千岁；它同时也让阶段机的判定跟着错。遇到这种历史行一律回落到
+     * 档案缓存列 {@code age}，并如实标注「出生年份不详」，而不是硬算一个数。</p>
      */
     private void fillAge(PersonaRenderContext ctx, NpcDiagnosticView ch) {
         Long birth = ch.birthGameSecond();
-        if (birth == null) {
-            // 无出生时刻：退化为档案缓存列 age
+        Long now = birth == null ? null : currentGameSecond(ch.projectId());
+        boolean usable = birth != null && birth > 0 && now != null && now >= birth;
+        if (!usable) {
             ctx.setAgeYears(ch.age());
+            ctx.setBirthLabel(ch.age() == null ? "出生年份不详" : "今 " + ch.age() + " 岁（出生年份不详）");
             return;
         }
-        Long now = currentGameSecond(ch.projectId());
-        if (now == null) {
-            ctx.setAgeYears(ch.age());
-            return;
-        }
-        double years = (now - birth) / (double) GAME_SECONDS_PER_YEAR;
-        if (years < 0) {
-            years = 0;
-        }
-        ctx.setAgeYears((int) Math.floor(years));
-        ctx.setBirthLabel("青禾历前 " + Math.max(0, (int) Math.round(GAME_SECONDS_PER_YEAR > 0
-                ? Math.abs(birth) / (double) GAME_SECONDS_PER_YEAR : 0)) + " 年（世界纪元相对值）");
+        int age = (int) Math.floor(Math.max(0, (now - birth) / (double) GAME_SECONDS_PER_YEAR));
+        ctx.setAgeYears(age);
+        long birthYear = birth / GAME_SECONDS_PER_YEAR + 1;
+        ctx.setBirthLabel("今 " + age + " 岁（世界历第 " + birthYear + " 年出生）");
     }
 
     /**

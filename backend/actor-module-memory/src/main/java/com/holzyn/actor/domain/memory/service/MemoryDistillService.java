@@ -18,20 +18,21 @@
 
 package com.holzyn.actor.domain.memory.service;
 
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiChatResult;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
 import com.holzyn.actor.shared.util.TokenEstimator;
 import com.holzyn.actor.shared.port.AiGateway;
 import com.holzyn.actor.shared.util.JsonUtil;
+import com.holzyn.actor.shared.util.PromptPhrases;
 import com.holzyn.actor.shared.util.NpcRefs;
 import com.holzyn.actor.shared.port.IdentityPort;
-import com.holzyn.actor.shared.dto.AiUsageRecord;
+import com.holzyn.actor.shared.dto.ai.AiUsageRecord;
 import com.holzyn.actor.shared.kernel.SimClock;
-import com.holzyn.actor.shared.dto.PromptVars;
-import com.holzyn.actor.shared.port.ActionPlanPort;
-import com.holzyn.actor.shared.port.AfterCommitPort;
-import com.holzyn.actor.shared.port.ContextSegmentPort;
-import com.holzyn.actor.shared.port.AiIntensityPort;
+import com.holzyn.actor.shared.dto.platform.PromptVars;
+import com.holzyn.actor.shared.port.agent.ActionPlanPort;
+import com.holzyn.actor.shared.port.kernel.AfterCommitPort;
+import com.holzyn.actor.shared.port.agent.ContextSegmentPort;
+import com.holzyn.actor.shared.port.ai.AiIntensityPort;
 import com.holzyn.actor.shared.port.PromptCatalog;
 import com.holzyn.actor.shared.port.UsageMeter;
 import com.holzyn.actor.shared.port.TraceContextPort;
@@ -156,7 +157,7 @@ public class MemoryDistillService {
     private final ObjectMapper objectMapper;
 
     /** 当前用户端口（AI 凭据归属；P16 后半） */
-    @Autowired(required = false)
+    @Autowired
     private IdentityPort identityPort;
 
     /** 记忆向量服务（蒸馏后 L1 向量清理） */
@@ -533,13 +534,37 @@ public class MemoryDistillService {
         }
         String s = sourceContent.trim();
         int keep = Math.max(12, (int) Math.round(s.length() * 0.6));
-        String cut = s.length() <= keep ? s : s.substring(0, keep) + "…";
+        // 在句末断开：记忆被拦腰截断（「碰见吴老六，他问起我腌鱼…」）比多留半句更伤可用性，
+        // 因为读的人不知道后半句是没发生，还是没记住。找不到句末才退回硬截断。
+        String cut = cutAtSentence(s, keep);
         String out = TIER_L3.equals(targetTier) ? "长期来看，" + cut : cut;
         // 源已带模糊限定词/或为模糊版本时，保留"记不清"语义
         if (s.contains("记不太清") || s.contains("好像") || s.contains("可能")) {
             out = out + "（细节记不清）";
         }
         return out;
+    }
+
+    /**
+     * 在不超过 {@code keep} 的前提下取到最近的句末；没有句末才硬截断。
+     *
+     * @param s 原文
+     *
+     * @param keep 目标长度
+     *
+     * @return 截断结果（不以省略号结尾）
+     */
+    private static String cutAtSentence(String s, int keep) {
+        if (s.length() <= keep) {
+            return s;
+        }
+        for (int i = Math.min(keep, s.length() - 1); i >= Math.max(0, keep / 3); i--) {
+            char c = s.charAt(i);
+            if (c == '。' || c == '！' || c == '？' || c == '；' || c == '!' || c == '?' || c == ';') {
+                return s.substring(0, i + 1).trim();
+            }
+        }
+        return s.substring(0, keep).trim();
     }
 
     /**
@@ -550,7 +575,7 @@ public class MemoryDistillService {
     private String aiJson(Long projectId, String characterRef, Long gameSecond,
                           String scene, String templateCode, Map<String, Object> placeholders) {
         try {
-            Long uid = identityPort == null ? 1L : identityPort.currentUserId();
+            Long uid = identityPort.currentUserId();
             String prompt = promptCatalog.render(uid, projectId, templateCode, PromptVars.fromMap(placeholders));
             // 批6 收口：带角色引用+游戏时刻——前置 段1A+1C+2D+2E（memoryChainContext；fail-open）
             final String finalPrompt;
@@ -562,7 +587,7 @@ public class MemoryDistillService {
             }
             String sys = promptCatalog.systemMessage(uid, projectId, templateCode, null);
             if (sys == null || sys.isBlank()) {
-                sys = "你只输出严格的 JSON 对象，不输出任何其他文字。";
+                sys = PromptPhrases.JSON_ONLY;
             }
             final String sysFinal = sys;
             AiChatResult result = traceContextPort.traceAiCall(scene, null, () ->

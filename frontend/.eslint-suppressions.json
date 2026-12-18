@@ -19,11 +19,6 @@
       "count": 2
     }
   },
-  "src/features/character/topology/lib/g6Adapter.js": {
-    "no-unused-vars": {
-      "count": 1
-    }
-  },
   "src/features/character/topology/lib/relationGraphModel.js": {
     "no-unused-vars": {
       "count": 2
@@ -89,7 +84,7 @@
   },
   "src/shared/components/WorldSettingForm.vue": {
     "vue/no-mutating-props": {
-      "count": 10
+      "count": 9
     }
   },
   "src/shared/components/cloudTrainRenderer.js": {

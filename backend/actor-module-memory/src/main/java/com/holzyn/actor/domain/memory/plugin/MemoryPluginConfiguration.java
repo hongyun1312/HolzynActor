@@ -18,13 +18,13 @@
 
 package com.holzyn.actor.domain.memory.plugin;
 
-import com.holzyn.actor.shared.port.MemoryPort;
+import com.holzyn.actor.shared.port.memory.MemoryPort;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 /**
- * 记忆插件的装配（B2）：{@link MemoryPort} 的<b>可替换实现</b>在这里注册。
+ * 记忆插件的装配：{@link MemoryPort} 的<b>可替换实现</b>在这里注册。
  *
  * <p><b>插件自己装配自己</b>（设计文档 §4.6 装配点思路）：本类不 import 任何 app/legacy 类型，
  * 由 app 的组件扫描顺带发现。这就是「插件只依赖契约」的可执行含义——

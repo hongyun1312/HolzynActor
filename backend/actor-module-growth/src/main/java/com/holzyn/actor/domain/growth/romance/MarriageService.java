@@ -20,9 +20,9 @@ package com.holzyn.actor.domain.growth.romance;
 
 import com.holzyn.actor.shared.util.NpcRefs;
 import com.holzyn.actor.shared.port.IdentityPort;
-import com.holzyn.actor.shared.dto.WorldEventCommand;
-import com.holzyn.actor.shared.port.WorldEventPublishPort;
-import com.holzyn.actor.shared.port.MemoryPort;
+import com.holzyn.actor.shared.dto.world.WorldEventCommand;
+import com.holzyn.actor.shared.port.world.WorldEventPublishPort;
+import com.holzyn.actor.shared.port.memory.MemoryPort;
 import com.holzyn.actor.domain.growth.config.GrowthProperties;
 import com.holzyn.actor.domain.growth.lineage.ActorGrowthLineage;
 import com.holzyn.actor.domain.growth.lineage.ActorGrowthLineageRepository;
@@ -30,14 +30,14 @@ import com.holzyn.actor.domain.growth.lineage.LineageService;
 import com.holzyn.actor.domain.growth.milestone.GrowthMilestone;
 import com.holzyn.actor.domain.growth.milestone.GrowthMilestoneRepository;
 import com.holzyn.actor.domain.growth.stage.GrowthStage;
-import com.holzyn.actor.shared.dto.CharacterEdgeDraft;
-import com.holzyn.actor.shared.dto.CharacterProfileView;
-import com.holzyn.actor.shared.dto.CharacterRelationView;
-import com.holzyn.actor.shared.dto.NpcDiagnosticView;
-import com.holzyn.actor.shared.dto.NpcStateDiagnosticView;
-import com.holzyn.actor.shared.port.CharacterEdgePort;
+import com.holzyn.actor.shared.dto.character.CharacterEdgeDraft;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
+import com.holzyn.actor.shared.dto.character.CharacterRelationView;
+import com.holzyn.actor.shared.dto.character.NpcDiagnosticView;
+import com.holzyn.actor.shared.dto.character.NpcStateDiagnosticView;
+import com.holzyn.actor.shared.port.character.CharacterEdgePort;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
-import com.holzyn.actor.shared.port.NpcDiagnosticsPort;
+import com.holzyn.actor.shared.port.character.NpcDiagnosticsPort;
 import com.holzyn.actor.shared.port.PromptCatalog;
 import com.holzyn.actor.shared.port.UsageMeter;
 import lombok.RequiredArgsConstructor;
@@ -108,7 +108,7 @@ public class MarriageService {
     private final UsageMeter usageLogService;
     private final AiDecisionSourceSupport aiSupport;
     /** 项目读面：婚礼叙事取世界名（通用世界观——不预设任何特定文化/聚落形态） */
-    private final com.holzyn.actor.shared.port.ProjectPort projectPort;
+    private final com.holzyn.actor.shared.port.project.ProjectPort projectPort;
 
     private final ObjectMapper objectMapper = new ObjectMapper();
 
@@ -516,6 +516,12 @@ public class MarriageService {
             if (!fertile(wife) || !fertile(husband)) {
                 continue;
             }
+            // 性别前置：只有「女 + 男」的配偶组合才可能受孕。旧实现只筛育龄阶段，
+            // 同性配偶（族谱规划、档案补齐把性别改写过）会落到 PregnancyService 落孕期，
+            // 于是出现「男性配偶有了身孕」这种玩家可见的硬错乱。
+            if (!"女".equals(wife.gender()) || !"男".equals(husband.gender())) {
+                continue;
+            }
             NpcStateDiagnosticView state = npcDiagnosticsPort.stateOf(projectId, refOf(wife));
             if (state == null || state.pregnancyFromRef() != null) {
                 continue;
@@ -571,7 +577,7 @@ public class MarriageService {
     private boolean romanceEligible(NpcDiagnosticView ch) {
         if (ch == null || "DECEASED".equalsIgnoreCase(ch.stage())
                 || (ch.deleted() != null && ch.deleted() != 0)
-                // V1.2 M0（§7.2）：玩家不参与 NPC 自主恋爱/求婚（玩家关系由人驱动）
+                // V1.2 （§7.2）：玩家不参与 NPC 自主恋爱/求婚（玩家关系由人驱动）
                 || isPlayer(ch)) {
             return false;
         }
@@ -585,7 +591,7 @@ public class MarriageService {
         if (ch == null || "DECEASED".equalsIgnoreCase(ch.stage())) {
             return false;
         }
-        // V1.2 M0（§7.2）：玩家不参与 NPC 自主生育链路
+        // V1.2 （§7.2）：玩家不参与 NPC 自主生育链路
         if (isPlayer(ch)) {
             return false;
         }

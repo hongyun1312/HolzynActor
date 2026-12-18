@@ -22,9 +22,11 @@ import com.holzyn.actor.shared.error.BizException;
 import com.holzyn.actor.shared.kernel.DomainEventBus;
 import com.holzyn.actor.shared.kernel.SimClock;
 import com.holzyn.actor.shared.util.NpcRefs;
+import com.holzyn.actor.shared.util.PromptPhrases;
+import com.holzyn.actor.shared.util.PromptSections;
 import com.holzyn.actor.shared.error.PageResult;
 import com.holzyn.actor.shared.port.IdentityPort;
-import com.holzyn.actor.shared.port.AgentContextPort;
+import com.holzyn.actor.shared.port.agent.AgentContextPort;
 import com.holzyn.actor.shared.port.TraceContextPort;
 import com.holzyn.actor.domain.memory.common.ActorMemoryTypes;
 import com.holzyn.actor.shared.util.MemoryDedup;
@@ -39,14 +41,14 @@ import com.holzyn.actor.domain.memory.service.MemoryArchiveService;
 import com.holzyn.actor.domain.memory.service.L1FuzzificationService;
 import com.holzyn.actor.domain.memory.vo.MemoryVO;
 import com.holzyn.actor.domain.memory.vo.MemoryWorkingVO;
-import com.holzyn.actor.shared.port.ProjectPort;
-import com.holzyn.actor.shared.dto.AiUsageRecord;
-import com.holzyn.actor.shared.dto.PromptVars;
+import com.holzyn.actor.shared.port.project.ProjectPort;
+import com.holzyn.actor.shared.dto.ai.AiUsageRecord;
+import com.holzyn.actor.shared.dto.platform.PromptVars;
 import com.holzyn.actor.shared.port.PromptCatalog;
 import com.holzyn.actor.shared.port.UsageMeter;
-import com.holzyn.actor.shared.port.WorldClockReadPort;
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiChatResult;
+import com.holzyn.actor.shared.port.world.WorldClockReadPort;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
 import com.holzyn.actor.shared.port.AiGateway;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -70,7 +72,7 @@ import com.holzyn.actor.domain.memory.service.MemoryInjectorService;
 import com.holzyn.actor.shared.event.DomainEvent;
 
 /**
- * 记忆组件（B4 记忆沉淀 + 阶段 C MemoryService 收编，domain/agent/memory）。
+ * 记忆组件（记忆沉淀 + 阶段 C MemoryService 收编，domain/agent/memory）。
  * <p>定位：把「对话日志式记忆」升级为
  * <b>记忆流</b>——多类记忆（observation/fact/summary，reflection/plan 留 D 阶段）、检索评分、
  * 非对话经历沉淀、项目级大事记写入方、<b>对话抽取/注入/管理（收编 MemoryService）</b>。</p>
@@ -83,7 +85,7 @@ import com.holzyn.actor.shared.event.DomainEvent;
  * <li><b>管理</b>：{@link #list}/{@link #delete}（归属校验 + 分页 + character_ref 双轨）。</li>
  * </ul>
  * <p>依赖注入约定：对话侧依赖（ConversationService/仓库/AI 路由等）用<b>字段注入</b>（非 final），
- * 保持构造器仅 {@code memoryRepository}——B4 存量单测（AgentMemoryServiceTest 单参构造）零改动；
+ * 保持构造器仅 {@code memoryRepository}—— 存量单测（AgentMemoryServiceTest 单参构造）零改动；
  * 纯静态工具（rankForInjection/evictToBudget/isDuplicate/门控判定）<b>起迁入本组件</b>
  * （旧 MemoryService 已物理删除）。</p>
  * <p>character_ref 双轨：特殊型 → 双写
@@ -121,11 +123,11 @@ public class AgentMemoryService {
     @Value("${holzyn.actor.memory.recency-basis:event}")
     private String recencyBasis;
 
-    /** R3 staleness：高重要事实标记「可能过时」的重要度阈值（默认 3，重要度≥该值才参与 staleness 判定） */
+    /** staleness：高重要事实标记「可能过时」的重要度阈值（默认 3，重要度≥该值才参与 staleness 判定） */
     @Value("${holzyn.actor.memory.stale-importance-threshold:3}")
     private int staleImportanceThreshold;
 
-    /** R3 staleness：超期判定（游戏日，默认 3：距上次复核超 3 游戏日的高重要事实标记「可能过时」） */
+    /** staleness：超期判定（游戏日，默认 3：距上次复核超 3 游戏日的高重要事实标记「可能过时」） */
     @Value("${holzyn.actor.memory.stale-after-game-days:3}")
     private int staleAfterGameDays;
 
@@ -204,13 +206,13 @@ public class AgentMemoryService {
     /** 虚拟线程执行器：异步抽取不阻塞对话主流程 */
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
 
-    /** 记忆仓库（构造器唯一依赖，B4 存量单测兼容） */
+    /** 记忆仓库（构造器唯一依赖， 存量单测兼容） */
     private final ActorMemoryRepository memoryRepository;
 
     // 对话侧依赖（收编 MemoryService，字段注入保持构造器不变）
     /** 旧对话读写面（P125 契约；消息/成员/会话不再直连三个仓储与服务） */
     @Autowired
-    private com.holzyn.actor.shared.port.ConversationPort conversationPort;
+    private com.holzyn.actor.shared.port.dialogue.ConversationPort conversationPort;
     @Autowired
     private com.holzyn.actor.shared.port.CharacterQueryPort characterRepository;
     @Autowired
@@ -221,10 +223,10 @@ public class AgentMemoryService {
      * character_ref 还是 character_id，必须查 actor_profile.type；字段注入保持构造器单参不变，
      * 纯单测直构时为 null → 按特殊型处理[与 NpcTypeResolver 解析失败回退 special 同口径]）
      */
-    @Autowired(required = false)
+    @Autowired
     private com.holzyn.actor.shared.port.CharacterQueryPort npcTypeResolver;
     @Autowired
-    private com.holzyn.actor.shared.port.ProjectPort projectPort;
+    private com.holzyn.actor.shared.port.project.ProjectPort projectPort;
     @Autowired
     private PromptCatalog promptTemplateService;
     @Autowired
@@ -234,7 +236,7 @@ public class AgentMemoryService {
     @Autowired
     private IdentityPort currentUserProvider;
 
-    /** 世界时钟（R3 staleness 游戏时间换算，字段注入保持构造器单参不变） */
+    /** 世界时钟（staleness 游戏时间换算，字段注入保持构造器单参不变） */
     @Autowired
     private WorldClockReadPort worldClockService;
 
@@ -272,11 +274,10 @@ public class AgentMemoryService {
     private com.holzyn.actor.domain.memory.service.MemoryInjectorService injectorService;
 
     /**
-     * 项目记忆端口（记忆系统重构：双通道路由 target=world/both → 编年史/实体状态；
-     * 字段注入保持构造器单参不变；null=未装配跳过路由不阻断抽取）
+     * 项目记忆端口（记忆系统重构：双通道路由 target=world/both → 编年史/实体状态）。
      */
-    @Autowired(required = false)
-    private com.holzyn.actor.shared.port.WorldMemoryPort worldMemoryPort;
+    @Autowired
+    private com.holzyn.actor.shared.port.world.WorldMemoryPort worldMemoryPort;
 
     /**
      * AI 强度闸门（微层接线， 记忆抽取按项目档位生效——
@@ -284,8 +285,8 @@ public class AgentMemoryService {
      * （候选按初判执行，省一半抽取链 AI 成本）/ full=标准 / max=全 AI 必调；
      * 字段注入保持构造器单参不变）
      */
-    @Autowired(required = false)
-    private com.holzyn.actor.shared.port.AiIntensityPort aiIntensityGate;
+    @Autowired
+    private com.holzyn.actor.shared.port.ai.AiIntensityPort aiIntensityGate;
 
     /** 决策链路追踪端口（记忆抽取/摘要的各次 AI 调用带 scene=memory 落 trace；可空）。 */
     private final TraceContextPort traceContextPort;
@@ -298,7 +299,7 @@ public class AgentMemoryService {
     private final org.springframework.beans.factory.ObjectProvider<AgentContextPort> agentContextProvider;
 
     /**
-     * 域事件总线（R4a-A4：长期记忆写入后留痕 {@code MemoryRecorded}；可空＝不发布）。
+ * 域事件总线（长期记忆写入后留痕 {@code MemoryRecorded}；可空＝不发布）。
      *
      * <p>它与其说是「总线」不如说是「事实出口」：记忆是本项目最值得回放的事实之一，
      * 而账本要能回答「这个世界里角色记住了什么、什么时候记住的」。</p>
@@ -306,22 +307,22 @@ public class AgentMemoryService {
     private final DomainEventBus domainEventBus;
 
     /**
-     * 世界时钟（R4a-A4：事件的世界时刻；{@code SimClock} 是唯一读口径；可空＝不发布）。
+ * 世界时钟（事件的世界时刻；{@code SimClock} 是唯一读口径；可空＝不发布）。
      *
      * <p>刻意不用本类既有的 {@code worldClockService}（{@code WorldClockReadPort}）取时间：
-     * 那是 R3 之前的历史口径，事件的世界时刻必须与引擎推进同源，否则账本里的记忆时刻会整体偏。</p>
+ * 那是 之前的历史口径，事件的世界时刻必须与引擎推进同源，否则账本里的记忆时刻会整体偏。</p>
      */
     private final SimClock simClock;
 
     /**
-     * 构造器（保持单参，B4 存量单测零改动；对话侧依赖经字段注入）。
+ * 构造器（保持单参， 存量单测零改动；对话侧依赖经字段注入）。
      */
     public AgentMemoryService(ActorMemoryRepository memoryRepository) {
         this(memoryRepository, null, null, null, null);
     }
 
     /**
-     * 构造器（补追踪端口与上下文端口；R4a-A4：补域事件总线与世界时钟）。
+ * 构造器（补追踪端口与上下文端口；：补域事件总线与世界时钟）。
      *
      * <p>为什么事件总线与时钟走构造参数而其余依赖仍走字段注入：本服务既有构造点只有下面这个
      * 单参委托（{@code new AgentMemoryService(repo)} 的 5 处单测都不受影响），加参数的成本是
@@ -384,7 +385,7 @@ public class AgentMemoryService {
         return text == null ? "" : text;
     }
 
-    // ==================== 非对话经历沉淀（，B4） ====================
+    // ==================== 非对话经历沉淀（） ====================
 
     /**
      * 为当事人写一条经历记忆（kind=observation，）。
@@ -413,11 +414,19 @@ public class AgentMemoryService {
                 || content == null || content.isBlank()) {
             return;
         }
+        // 运输标记（【事件经历】…）只说明这条记忆从哪条通道来，不是角色记得的内容；
+        // 未发生/规划 JSON 则根本不是经历。两者都在入库前归一，避免污染注入与检索。
+        String text = com.holzyn.actor.shared.util.NarrativeTexts.memoryText(content);
+        if (text.isBlank() || com.holzyn.actor.shared.util.NarrativeTexts.isNonExperience(text)) {
+            log.debug("[记忆沉淀] observation 正文不是经历，跳过：project={} ref={} 原文={}",
+                    projectId, characterRef, content.length() > 60 ? content.substring(0, 60) : content);
+            return;
+        }
         String ref = characterRef.trim();
-        int imp = calibrateImportance(content, importance);
+        int imp = calibrateImportance(text, importance);
         List<String> existing = loadMemories(projectId, ref).stream()
                 .map(ActorMemory::getContent).toList();
-        if (isDuplicate(content, existing, dedupThreshold)) {
+        if (isDuplicate(text, existing, dedupThreshold)) {
             log.debug("[记忆沉淀] observation 去重命中，跳过：project={} ref={}", projectId, ref);
             return;
         }
@@ -426,7 +435,7 @@ public class AgentMemoryService {
         if (fuzzService != null && fuzzService.isWriteShortTermFirst()) {
             try {
                 Long gs = worldClockService == null ? null : worldClockService.currentEngineGameSecond(projectId);
-                if (fuzzService.writeShortTerm(projectId, ref, content, imp, gs)) {
+                if (fuzzService.writeShortTerm(projectId, ref, text, imp, gs)) {
                     log.debug("[记忆沉淀] observation 先进 L1 short_term：project={} ref={} 重要度={}", projectId, ref, imp);
                     evictOverBudget(projectId, ref);
                     return;
@@ -441,16 +450,44 @@ public class AgentMemoryService {
         m.setCharacterId(NpcRefs.idOf(ref));
         m.setCharacterRef(ref);
         m.setType(ActorMemoryTypes.TYPE_EPISODIC);
-        m.setContent(content);
+        m.setContent(text);
         m.setImportance(imp);
-        // P0-03 决策源可追溯：经历记忆打标来源（兜底/预算降级产出进学习管线被过滤）
-        if (source != null) {
+        // P0-03 决策源可追溯：经历记忆打标来源（兜底/预算降级产出进学习管线被过滤）。
+        // 来源列此前从未赋值，整表落成默认值 dialog——行动沉淀、事件沉淀全被当成对话记忆，
+        // 按来源统计/检索时口径全错。这里按来源归一：已知记忆来源直接用，其余（AI/兜底等
+        // 决策来源标记）归为 action，原标记仍写 decision_source。
+        String memorySource = memorySourceOf(source);
+        m.setSource(memorySource);
+        if (source != null && !source.isBlank() && !memorySource.equals(source.trim())) {
             m.setDecisionSource(source);
         }
         memoryRepository.save(m);
         log.debug("[记忆沉淀] 写入 observation：project={} ref={} 重要度={}", projectId, ref, imp);
         publishMemoryRecorded(projectId, ref, m);
         evictOverBudget(projectId, ref);
+    }
+
+    /** 已知的记忆来源取值（其余值视为决策来源标记，不是记忆来源）。 */
+    private static final Set<String> MEMORY_SOURCES = Set.of(
+            ActorMemoryTypes.SOURCE_DIALOG, ActorMemoryTypes.SOURCE_ACTION, ActorMemoryTypes.SOURCE_EVENT,
+            ActorMemoryTypes.SOURCE_PLANNING, ActorMemoryTypes.SOURCE_REFLECTION,
+            ActorMemoryTypes.SOURCE_CONSOLIDATION, ActorMemoryTypes.SOURCE_IMPORT,
+            ActorMemoryTypes.SOURCE_MANUAL, ActorMemoryTypes.SOURCE_PERCEPTION);
+
+    /**
+     * 来源归一：调用方传的可能是记忆来源（dialog/action/event…），也可能是决策来源标记
+     * （AI / FALLBACK_PROGRAMMATIC / BUDGET_DEGRADED）——后者说明这条是行动沉淀。
+     *
+     * @param source 调用方来源（可空）
+     *
+     * @return 记忆来源（永不为 {@code null}）
+     */
+    private static String memorySourceOf(String source) {
+        if (source == null || source.isBlank()) {
+            return ActorMemoryTypes.SOURCE_ACTION;
+        }
+        String s = source.trim();
+        return MEMORY_SOURCES.contains(s) ? s : ActorMemoryTypes.SOURCE_ACTION;
     }
 
     /**
@@ -480,7 +517,7 @@ public class AgentMemoryService {
         m.setImportance(clampImportance(importance));
         memoryRepository.save(m);
         log.debug("[记忆沉淀] 写入项目级大事记：project={} 重要度={}", projectId, m.getImportance());
-        // R4a-A4：项目级记忆也是长期事实（characterRef=null，回放靠 projectId + type 分辨）
+        // 项目级记忆也是长期事实（characterRef=null，回放靠 projectId + type 分辨）
         publishMemoryRecorded(projectId, null, m);
         List<ActorMemory> proj = memoryRepository
                 .findByProjectIdAndCharacterIdIsNullAndDeletedOrderByCreatedAtDesc(projectId, 0);
@@ -559,7 +596,7 @@ public class AgentMemoryService {
         m.setCharacterRef(characterRef.trim());
         m.setType(ActorMemoryTypes.TYPE_PLAN);
         m.setSource(ActorMemoryTypes.SOURCE_PLANNING);
-        m.setContent(content);
+        m.setContent(planDigest(content));
         m.setImportance(clampImportance(importance));
         memoryRepository.save(m);
         log.debug("[记忆] 写入日计划 type=plan：project={} ref={} 内容={}", projectId, characterRef,
@@ -567,19 +604,55 @@ public class AgentMemoryService {
         publishMemoryRecorded(projectId, characterRef.trim(), m);
         evictOverBudget(projectId, characterRef.trim());
         // L1 工作记忆：日计划生成时同步写一条 task 关注点（来源 planning，供会话热缓冲注入）
-        recordWorkingTask(projectId, characterRef.trim(), "今日计划：" + compactPlan(content), 3);
+        recordWorkingTask(projectId, characterRef.trim(), "Today's plan: " + compactPlan(content), 3);
     }
 
     /**
-     * 压缩日计划 JSON 为一行摘要（L1 task 内容用；解析失败回退原文）。
-     * <p>2026-10-10 决策：不设字数硬边界，日计划全量保留（不再截断 80 字——
-     * 此前截断会让 L1 工作记忆里的今日计划残缺，影响对话/决策感知）。</p>
+     * Compress a daily-plan JSON into one line for the L1 task entry (falls back to the raw text
+     * when parsing fails). The plan is kept in full: truncating it left the working-memory copy of
+     * the day's plan incomplete, which then skewed dialogue and decision perception.
      */
     private static String compactPlan(String planJson) {
         if (planJson == null || planJson.isBlank()) {
             return "";
         }
         return planJson.replaceAll("\\s+", " ").trim();
+    }
+
+    /** 计划项：{@code "hour":8,"action":"…"}（计划 JSON 由本仓 PlanningService 生成，形状固定）。 */
+    private static final java.util.regex.Pattern PLAN_ITEM = java.util.regex.Pattern.compile(
+            "\"hour\"\\s*:\\s*(\\d{1,2})\\s*,\\s*\"action\"\\s*:\\s*\"([^\"]{1,60})");
+
+    /**
+     * 日计划记忆正文：把计划 JSON 读成「几点做什么」的一句话，而不是把整段 JSON 存进记忆。
+     *
+     * <p>记忆库是给角色自己回想用的，存 {@code {"date_game_day":377711,"items":[…]} } 这种原文，
+     * 注入上下文时既占 token 又读不懂；实跑里这类计划记忆还会带着世界开始前的日期进入检索。</p>
+     *
+     * @param planJson 计划 JSON（可空）
+     *
+     * @return 一行摘要（永不为 {@code null}）
+     */
+    static String planDigest(String planJson) {
+        if (planJson == null || planJson.isBlank()) {
+            return "";
+        }
+        java.util.regex.Matcher m = PLAN_ITEM.matcher(planJson);
+        StringBuilder sb = new StringBuilder("Today's plan: ");
+        int n = 0;
+        while (m.find() && n < 6) {
+            if (n > 0) {
+                sb.append("; ");
+            }
+            sb.append(m.group(1)).append(":00 ")
+                    .append(m.group(2).trim().replaceAll("[。；;，,、\\s]+$", ""));
+            n++;
+        }
+        if (n == 0) {
+            String flat = compactPlan(planJson);
+            return flat.length() <= 80 ? flat : flat.substring(0, 80) + "…";
+        }
+        return sb.append("。").toString();
     }
 
     /**
@@ -692,7 +765,7 @@ public class AgentMemoryService {
     }
 
     /**
-     * R3 staleness 复核：反思优先复核被标记记忆后，刷新其最近访问时间（视为已复核、清除「可能过时」标记）。
+ * staleness 复核：反思优先复核被标记记忆后，刷新其最近访问时间（视为已复核、清除「可能过时」标记）。
      * <p><b>记忆写并发治理</b>：补 {@code @Transactional} 作为「反思写阶段」
      * 短事务——证据行 UPDATE 循环一次毫秒级提交，被事务外的反思编排调用，不跨 AI 存活。</p>
      *
@@ -719,7 +792,7 @@ public class AgentMemoryService {
         }
     }
 
-    // ==================== 检索（Smallville 评分：重要度 + recency + relevance，B4） ====================
+    // ==================== 检索（Smallville 评分：重要度 + recency + relevance） ====================
 
     /**
      * 检索某角色的记忆流（fact + observation），按「重要度 + recency 指数衰减 + relevance」评分取 top-K。
@@ -758,7 +831,7 @@ public class AgentMemoryService {
     }
 
     /**
-     * R3 staleness 判定（实例级）：重要度≥阈值 且 距上次复核（last_access_at 优先/created_at 兜底）
+ * staleness 判定（实例级）：重要度≥阈值 且 距上次复核（last_access_at 优先/created_at 兜底）
      * 超过 {@code staleAfterGameDays} 个游戏日的 fact/observation 高重要事实 → 标记「可能过时」。
      * <p>时间基准=游戏时间（WorldClockService.gameHourAt 换算，统一口径）；复核=反思优先复核后
      * 刷新 last_access_at（{@link #recheckMemories}），标记自然清除。</p>
@@ -796,7 +869,7 @@ public class AgentMemoryService {
     }
 
     /**
-     * R3 staleness 纯逻辑（静态可测）：是否超 {@code afterDays} 个游戏日未复核。
+ * staleness 纯逻辑（静态可测）：是否超 {@code afterDays} 个游戏日未复核。
      *
      * @param baseGameDay 上次复核所在游戏日编号（floorDiv(gameHour,24)）
      *
@@ -917,7 +990,7 @@ public class AgentMemoryService {
      * @param userId 归属用户 ID
      */
     public void maybeExtractAfterIdleAsync(Long conversationId, Long userId) {
-        com.holzyn.actor.shared.dto.ConversationView conv = conversationPort.conversationOf(
+        com.holzyn.actor.shared.dto.dialogue.ConversationView conv = conversationPort.conversationOf(
                 conversationId == null ? 0L : conversationId);
         maybeExtractAfterIdleAsync(conversationId, conv == null ? null : conv.lastMessageAt(), userId);
     }
@@ -960,7 +1033,7 @@ public class AgentMemoryService {
         if (!memoryEnabled) {
             return;
         }
-        com.holzyn.actor.shared.dto.ConversationView conv =
+        com.holzyn.actor.shared.dto.dialogue.ConversationView conv =
                 conversationPort.conversationOfOwned(conversationId, userId == null ? 1L : userId);
         if (conv == null) {
             throw new BizException(404, "会话不存在或无权访问");
@@ -977,7 +1050,7 @@ public class AgentMemoryService {
             return;
         }
         // ② 强制会话摘要直写 L2
-        List<com.holzyn.actor.shared.dto.ConversationTurnView> history = conversationPort.turnsOf(conversationId);
+        List<com.holzyn.actor.shared.dto.dialogue.ConversationTurnView> history = conversationPort.turnsOf(conversationId);
         if (history.isEmpty()) {
             return;
         }
@@ -1029,18 +1102,18 @@ public class AgentMemoryService {
         if (!memoryEnabled) {
             return;
         }
-        com.holzyn.actor.shared.dto.ConversationView conv =
+        com.holzyn.actor.shared.dto.dialogue.ConversationView conv =
                 conversationPort.conversationOfOwned(conversationId, userId == null ? 1L : userId);
         if (conv == null) {
             throw new BizException(404, "会话不存在或无权访问");
         }
         // 微层接线：programmatic 档零 AI——抽取整体跳过（记忆不沉淀，机制兜底=不抽取；
         // 对话主流程不受影响，行为与 memory.enabled=false 同语义）
-        if (aiIntensityGate != null && !aiIntensityGate.allowsAi(conv.projectId())) {
+        if (!aiIntensityGate.allowsAi(conv.projectId())) {
             log.debug("[记忆抽取] AI 强度档位 programmatic，跳过抽取（零 AI）: conversation={}", conversationId);
             return;
         }
-        List<com.holzyn.actor.shared.dto.ConversationTurnView> history = conversationPort.turnsOf(conversationId);
+        List<com.holzyn.actor.shared.dto.dialogue.ConversationTurnView> history = conversationPort.turnsOf(conversationId);
         if (history.isEmpty()) {
             return;
         }
@@ -1094,7 +1167,7 @@ public class AgentMemoryService {
                 .toList();
         Map<Integer, MemoryExtractReviewParse.ReviewDecision> review =
                 // 微层接线：light 档跳过「按需 AI 复核」（候选按初判执行，省一半抽取链 AI 成本）
-                aiIntensityGate != null && aiIntensityGate.isLight(conv.projectId())
+                 aiIntensityGate.isLight(conv.projectId())
                         ? Map.of()
                         : reviewCandidates(userId, conv.projectId(), characterId, characterRef, charItems, existing);
         int added = 0, dropped = 0, updated = 0, invalidated = 0;
@@ -1232,21 +1305,21 @@ public class AgentMemoryService {
             return 0;
         }
         Long userId = currentUserProvider.currentUserId();
-        com.holzyn.actor.shared.dto.CharacterProfileView ch = characterRepository.profileOf(characterId);
+        com.holzyn.actor.shared.dto.character.CharacterProfileView ch = characterRepository.profileOf(characterId);
         if (ch == null) {
             throw new BizException(404, "角色不存在或无权访问");
         }
         requireProject(ch.projectId(), userId);
-        List<com.holzyn.actor.shared.dto.ConversationMemberView> members =
+        List<com.holzyn.actor.shared.dto.dialogue.ConversationMemberView> members =
                 conversationPort.membersOfCharacter(characterId);
         if (members.isEmpty()) {
             log.info("[记忆补抽] 角色={} 无参与会话，跳过", characterId);
             return 0;
         }
-        com.holzyn.actor.shared.dto.ConversationView target = null;
+        com.holzyn.actor.shared.dto.dialogue.ConversationView target = null;
         LocalDateTime latest = null;
-        for (com.holzyn.actor.shared.dto.ConversationMemberView m : members) {
-            com.holzyn.actor.shared.dto.ConversationView c =
+        for (com.holzyn.actor.shared.dto.dialogue.ConversationMemberView m : members) {
+            com.holzyn.actor.shared.dto.dialogue.ConversationView c =
                     conversationPort.conversationOfOwned(m.conversationId(), userId);
             if (c == null) {
                 continue;
@@ -1271,7 +1344,7 @@ public class AgentMemoryService {
     /**
      * 生成「长期记忆」注入片段（character_id 路径）：角色级 fact+observation top-K + 项目级大事记 top-K。
      * <p>注入前对 top-K 结果做「与历史窗口文本重叠过滤」（{@link #filterAgainstTexts}），
-     * 剔除与刚说过内容重叠的记忆，避免上下文冗余/token 浪费； R3：注入渲染带「（可能过时）」标记。</p>
+ * 剔除与刚说过内容重叠的记忆，避免上下文冗余/token 浪费；：注入渲染带「（可能过时）」标记。</p>
      */
     public String memoryContext(Long userId, Long projectId, Long characterId) {
         return memoryContext(userId, projectId, characterId, null, null);
@@ -1330,7 +1403,7 @@ public class AgentMemoryService {
     }
 
     /**
-     * 生成「长期记忆」注入片段（character_ref 版，B5 普通 NPC 进会话用； /R3 同上）。
+ * 生成「长期记忆」注入片段（character_ref 版， 普通 NPC 进会话用； / 同上）。
      */
     public String memoryContextByRef(Long userId, Long projectId, String characterRef) {
         return memoryContextByRef(userId, projectId, characterRef, null, null);
@@ -1583,11 +1656,11 @@ public class AgentMemoryService {
         memoryRepository.save(m);
     }
 
-    // ==================== 私有辅助（B4 检索/沉淀） ====================
+    // ==================== 私有辅助（检索/沉淀） ====================
 
     /**
      * 加载某角色 ref 的全部记忆（去重/检索/淘汰共用）：
-     * ① 按 character_ref 查询（B4 新写双轨统一走 ref）；② ref 能解析出 actor_profile.id 时额外并入
+ * ① 按 character_ref 查询（新写双轨统一走 ref）；② ref 能解析出 actor_profile.id 时额外并入
      * 仅 character_id 的存量旧记忆。
      */
     private List<ActorMemory> loadMemories(Long projectId, String characterRef) {
@@ -1615,7 +1688,7 @@ public class AgentMemoryService {
     }
 
     /**
-     * 超预算滚动淘汰（character_ref 版，B4）：按「重要度低+旧」软删超预算部分（复用 MemoryService.evictToBudget）。
+ * 超预算滚动淘汰（character_ref 版）：按「重要度低+旧」软删超预算部分（复用 MemoryService.evictToBudget）。
      */
     private void evictOverBudget(Long projectId, String characterRef) {
         List<ActorMemory> all = loadMemories(projectId, characterRef);
@@ -1674,7 +1747,7 @@ public class AgentMemoryService {
      * 回退 {@code special} 同口径，保守走 character_id 路径不误判普通型。</p>
      */
     private boolean isCommonNpc(Long projectId, String characterRef) {
-        return npcTypeResolver != null && npcTypeResolver.isCommonNpc(projectId, characterRef);
+        return npcTypeResolver.isCommonNpc(projectId, characterRef);
     }
 
     /**
@@ -1755,13 +1828,10 @@ public class AgentMemoryService {
     // ==================== 私有辅助（收编 MemoryService 对话侧） ====================
 
     /**
-     * 角色级记忆注入段（【长期记忆】； R3：staleness 标记的记忆渲染带「（可能过时）」提示）。
-     *
-     * <p><b>D32/D34：口径必须是「你的」而不是「该角色的」</b>——旧头部写「以下是该角色
-     * 过往经历中值得记住的事实」，等于把这些句子交给模型当<b>第三人称资料</b>读；实测
-     * 模型会把它当成玩家说的话回读（「咳了两声，翻身接着睡？哪有这时候还问话的……」），
-     * 也会把人格分析当成「有个这样的人」而不是「我自己」。改成第一人称，并明说
-     * 「这是你自己经历过、亲口说过的事，不是对方说的话」。</p>
+     * Character-level memory section. The framing must be "yours", never "this character's": a
+     * third-person header hands the lines to the model as material about someone else, and the
+     * model then reads them back as the player's words or as a character sketch of a stranger
+     * rather than as its own past.
      */
     private void appendCharSection(StringBuilder sb, List<ActorMemory> ranked) {
         if (ranked == null || ranked.isEmpty()) {
@@ -1769,13 +1839,14 @@ public class AgentMemoryService {
         }
         sb.append(MemoryVoice.SECTION_LONG_TERM);
         for (ActorMemory m : ranked) {
-            String stale = m.isStale() ? "（可能过时，需以最新情况为准）" : "";
-            sb.append("- [重要度").append(m.getImportance()).append("] ").append(m.getContent()).append(stale).append("\n");
+            String stale = m.isStale() ? " (possibly outdated; trust the latest situation)" : "";
+            sb.append("- [importance ").append(m.getImportance()).append("] ")
+                    .append(m.getContent()).append(stale).append("\n");
         }
     }
 
     /**
-     * 项目级记忆注入段（【世界大事记】，所有角色可见）。
+     * Project-level memory section: the chronicle every character knows.
      */
     private void appendProjectSection(StringBuilder sb, Long projectId, int topK) {
         List<ActorMemory> projMemories = memoryRepository
@@ -1787,9 +1858,11 @@ public class AgentMemoryService {
         if (sb.length() > 0) {
             sb.append("\n");
         }
-        sb.append("【世界大事记】以下是本项目近期发生的重大事件，所有角色都知晓：\n");
+        sb.append(PromptSections.WORLD_CHRONICLE)
+                .append("What has recently happened in this project; every character knows it:\n");
         for (ActorMemory m : projRanked) {
-            sb.append("- [重要度").append(m.getImportance()).append("] ").append(m.getContent()).append("\n");
+            sb.append("- [importance ").append(m.getImportance()).append("] ")
+                    .append(m.getContent()).append("\n");
         }
     }
 
@@ -1797,22 +1870,22 @@ public class AgentMemoryService {
      * 解析记忆归属角色：群聊取最近一条 assistant 消息的归属角色，否则取会话首个成员角色。
      */
     private Long resolveMemoryCharacter(Long conversationId,
-                                        List<com.holzyn.actor.shared.dto.ConversationTurnView> history) {
+                                        List<com.holzyn.actor.shared.dto.dialogue.ConversationTurnView> history) {
         for (int i = history.size() - 1; i >= 0; i--) {
-            com.holzyn.actor.shared.dto.ConversationTurnView m = history.get(i);
+            com.holzyn.actor.shared.dto.dialogue.ConversationTurnView m = history.get(i);
             if ("assistant".equals(m.role()) && m.characterId() != null) {
                 return m.characterId();
             }
         }
         return conversationPort.activeMembersOf(conversationId).stream()
-                .findFirst().map(com.holzyn.actor.shared.dto.ConversationMemberView::characterId).orElse(null);
+                .findFirst().map(com.holzyn.actor.shared.dto.dialogue.ConversationMemberView::characterId).orElse(null);
     }
 
     /**
      * 解析记忆归属成员的统一角色引用。
      */
     private String resolveMemoryCharacterRef(Long conversationId,
-                                             List<com.holzyn.actor.shared.dto.ConversationTurnView> history) {
+                                             List<com.holzyn.actor.shared.dto.dialogue.ConversationTurnView> history) {
         Long memberId = resolveMemoryCharacter(conversationId, history);
         if (memberId == null) {
             return null;
@@ -1823,7 +1896,7 @@ public class AgentMemoryService {
     }
 
     /**
-     * 抽取去重用已有记忆清单（B5）：普通型 NPC 按 character_ref 查（类型查 actor_profile.type），
+ * 抽取去重用已有记忆清单：普通型 NPC 按 character_ref 查（类型查 actor_profile.type），
      * 否则按 character_id。
      */
     private List<ActorMemory> loadExistingForExtract(Long projectId, Long characterId, String characterRef) {
@@ -1887,7 +1960,7 @@ public class AgentMemoryService {
     }
 
     /**
-     * 发布一条「记忆已写入」域事件（R4a-A4，E04）。
+ * 发布一条「记忆已写入」域事件（E04）。
      *
      * <p><b>只对长期记忆（L2）发</b>：{@code actor_memory} 的每一行是一条会长期存在、会被检索、
      * 会被回放的事实；L1 {@code short_term}（{@link L1FuzzificationService}）是 3~4 游戏时的暂存区，
@@ -1933,13 +2006,13 @@ public class AgentMemoryService {
      */
     private void routeWorldCandidates(Long userId, Long projectId,
                                       List<MemoryExtractParse.ExtractedMemory> extracted) {
-        if (worldMemoryPort == null || extracted == null || extracted.isEmpty()) {
+        if (extracted == null || extracted.isEmpty()) {
             return;
         }
-        List<com.holzyn.actor.shared.dto.WorldMemoryRouteCandidate> world = new ArrayList<>();
+        List<com.holzyn.actor.shared.dto.world.WorldMemoryRouteCandidate> world = new ArrayList<>();
         for (MemoryExtractParse.ExtractedMemory em : extracted) {
             if (em.isWorldTargeted() && em.content() != null && !em.content().isBlank()) {
-                world.add(new com.holzyn.actor.shared.dto.WorldMemoryRouteCandidate(
+                world.add(new com.holzyn.actor.shared.dto.world.WorldMemoryRouteCandidate(
                         em.kind(), em.content(), em.importance()));
             }
         }
@@ -1992,11 +2065,11 @@ public class AgentMemoryService {
             StringBuilder cand = new StringBuilder();
             for (int idx : candidateIdx) {
                 MemoryExtractParse.ExtractedMemory em = charItems.get(idx);
-                cand.append(idx).append(". [操作=").append(em.operation())
-                        .append(" 重要度=").append(em.importance())
+                cand.append(idx).append(". [op=").append(em.operation())
+                        .append(" importance=").append(em.importance())
                         .append("] ").append(em.content()).append("\n");
             }
-            String existingText = existing == null || existing.isEmpty() ? "（暂无）"
+            String existingText = existing == null || existing.isEmpty() ? "(none yet)"
                     : "- " + String.join("\n- ", existing);
             String prompt = promptTemplateService.render(userId, projectId,
                     PromptCatalog.CODE_MEMORY_EXTRACT_REVIEW,
@@ -2010,7 +2083,7 @@ public class AgentMemoryService {
             AiChatResult result = traceMemoryCall(characterId, () ->
                     aiChatGateway.chatCompletion(userId, projectId, null,
                             new AiChatRequest(null, List.of(
-                                    new AiChatRequest.ChatMessage("system", "你只输出严格的 JSON，不输出任何其他文字。"),
+                                    new AiChatRequest.ChatMessage("system", PromptPhrases.JSON_ONLY),
                                     new AiChatRequest.ChatMessage("user", finalPrompt)),
                                     EXTRACT_TEMPERATURE, EXTRACT_MAX_TOKENS, true)));
             usageLogService.record(new AiUsageRecord(userId, projectId, characterId, result.providerId(),
@@ -2111,41 +2184,44 @@ public class AgentMemoryService {
     /**
      * 取最近消息子列表。
      */
-    private List<com.holzyn.actor.shared.dto.ConversationTurnView> recentMessages(
-            List<com.holzyn.actor.shared.dto.ConversationTurnView> history) {
+    private List<com.holzyn.actor.shared.dto.dialogue.ConversationTurnView> recentMessages(
+            List<com.holzyn.actor.shared.dto.dialogue.ConversationTurnView> history) {
         int from = Math.max(0, history.size() - RECENT_DIALOG_LIMIT);
         return new ArrayList<>(history.subList(from, history.size()));
     }
 
     /**
-     * 组装对话文本（抽取/摘要输入）：user 标「玩家：」，assistant 标角色名，事件标「【世界事件】」。
+     * Assemble the dialog transcript used by extraction and summarisation: player lines, character
+     * lines, and world events tagged with the shared event prefix.
      */
-    private String buildDialogText(List<com.holzyn.actor.shared.dto.ConversationTurnView> recent) {
+    private String buildDialogText(List<com.holzyn.actor.shared.dto.dialogue.ConversationTurnView> recent) {
         StringBuilder sb = new StringBuilder();
-        for (com.holzyn.actor.shared.dto.ConversationTurnView m : recent) {
+        for (com.holzyn.actor.shared.dto.dialogue.ConversationTurnView m : recent) {
             String content = m.content() == null ? "" : m.content().trim();
             if (content.isEmpty()) {
                 continue;
             }
             if ("event".equals(m.type())) {
-                sb.append("【世界事件】").append(content).append("\n");
+                sb.append(com.holzyn.actor.shared.dto.dialogue.ConversationTurnView.EVENT_CONTEXT_PREFIX)
+                        .append(content).append("\n");
             } else if ("user".equals(m.role())) {
-                sb.append("玩家：").append(content).append("\n");
+                sb.append("Player: ").append(content).append("\n");
             } else if ("assistant".equals(m.role()) && "done".equals(m.status())) {
-                sb.append(characterName(m.characterId())).append("：").append(content).append("\n");
+                sb.append(characterName(m.characterId())).append(": ").append(content).append("\n");
             }
         }
         return sb.toString().trim();
     }
 
     /**
-     * 角色姓名解析（用于对话文本标注；缺失返回「角色」）。
+     * Resolve a character's display name for the dialogue transcript ("Character" when unknown).
      */
     private String characterName(Long characterId) {
         if (characterId == null) {
-            return "角色";
+            return "Character";
         }
-        return characterRepository.nameOf(characterId) == null ? "角色" : characterRepository.nameOf(characterId);
+        return characterRepository.nameOf(characterId) == null ? "Character"
+                : characterRepository.nameOf(characterId);
     }
 
     /**
@@ -2155,7 +2231,7 @@ public class AgentMemoryService {
                                                                   String characterRef, String dialogText,
                                                                   List<String> existing) {
         try {
-            String existingText = existing.isEmpty() ? "（暂无）"
+            String existingText = existing.isEmpty() ? "(none yet)"
                     : "- " + String.join("\n- ", existing);
             String prompt = promptTemplateService.render(userId, projectId, PromptCatalog.CODE_MEMORY_EXTRACT,
                     PromptVars.fromMap(Map.of("recent_dialog", dialogText, "existing_memories", existingText)));
@@ -2167,7 +2243,7 @@ public class AgentMemoryService {
             AiChatResult result = traceMemoryCall(null, () ->
                     aiChatGateway.chatCompletion(userId, projectId, null,
                             new AiChatRequest(null, List.of(
-                                    new AiChatRequest.ChatMessage("system", "你只输出严格的 JSON，不输出任何其他文字。"),
+                                    new AiChatRequest.ChatMessage("system", PromptPhrases.JSON_ONLY),
                                     new AiChatRequest.ChatMessage("user", finalPrompt)),
                                     EXTRACT_TEMPERATURE, EXTRACT_MAX_TOKENS, true)));
             usageLogService.record(new AiUsageRecord(userId, projectId, null, result.providerId(),
@@ -2201,7 +2277,7 @@ public class AgentMemoryService {
             AiChatResult result = traceMemoryCall(characterId, () ->
                     aiChatGateway.chatCompletion(userId, projectId, null,
                             new AiChatRequest(null, List.of(
-                                    new AiChatRequest.ChatMessage("system", "你只输出严格的 JSON，不输出任何其他文字。"),
+                                    new AiChatRequest.ChatMessage("system", PromptPhrases.JSON_ONLY),
                                     new AiChatRequest.ChatMessage("user", finalPrompt)),
                                     EXTRACT_TEMPERATURE, EXTRACT_MAX_TOKENS, true)));
             usageLogService.record(new AiUsageRecord(userId, projectId, characterId, result.providerId(),
@@ -2221,22 +2297,23 @@ public class AgentMemoryService {
     /**
      * AI 复核（可选，默认关闭）：让 AI 判断最近对话是否有值得长期记住的事实。失败回退为允许提取。
      */
-    private boolean aiReviewHasSubstance(com.holzyn.actor.shared.dto.ConversationView conv,
-                                         List<com.holzyn.actor.shared.dto.ConversationTurnView> history,
+    private boolean aiReviewHasSubstance(com.holzyn.actor.shared.dto.dialogue.ConversationView conv,
+                                         List<com.holzyn.actor.shared.dto.dialogue.ConversationTurnView> history,
                                          Long userId) {
         try {
             String dialogText = buildDialogText(recentMessages(history));
             if (dialogText.isBlank()) {
                 return false;
             }
-            String prompt = "请判断下面这段玩家与 NPC 的对话中，是否存在值得长期记住的信息"
-                    + "（新事实、约定、关键事件、玩家偏好等）。若只是寒暄/闲聊/无实质信息，输出 false。\n\n"
-                    + "只输出 JSON，格式：{\"has_memorable\": true 或 false}\n\n"
-                    + "对话：\n" + dialogText;
+            String prompt = "Does the exchange below between the player and this character contain anything "
+                    + "worth remembering long term (a new fact, an agreement, a key event, a player preference)? "
+                    + "Small talk carries nothing memorable - answer false for it.\n\n"
+                    + "Output JSON only, shaped {\"has_memorable\": true|false}\n\n"
+                    + "Conversation:\n" + dialogText;
             AiChatResult result = traceMemoryCall(null, () ->
                     aiChatGateway.chatCompletion(userId, conv.projectId(), null,
                             new AiChatRequest(null, List.of(
-                                    new AiChatRequest.ChatMessage("system", "你只输出严格的 JSON，不输出任何其他文字。"),
+                                    new AiChatRequest.ChatMessage("system", PromptPhrases.JSON_ONLY),
                                     new AiChatRequest.ChatMessage("user", prompt)),
                                     EXTRACT_TEMPERATURE, 32, true)));
             String content = result.content() == null ? "" : result.content();
@@ -2267,7 +2344,7 @@ public class AgentMemoryService {
     }
 
     /** 按「ID + 项目」取档案（不存在/已软删/不属于该项目 → null）。 */
-    private com.holzyn.actor.shared.dto.CharacterProfileView characterQueryPortProfileInProject(
+    private com.holzyn.actor.shared.dto.character.CharacterProfileView characterQueryPortProfileInProject(
             Long characterId, Long projectId) {
         if (characterId == null || projectId == null) {
             return null;
@@ -2483,13 +2560,13 @@ public class AgentMemoryService {
      *
      * @return true=最近一轮有实质内容应提取
      */
-    public static boolean lastRoundHasSubstance(List<com.holzyn.actor.shared.dto.ConversationTurnView> history,
+    public static boolean lastRoundHasSubstance(List<com.holzyn.actor.shared.dto.dialogue.ConversationTurnView> history,
                                                 boolean group, int greetingMaxLen, int groupGreetingMaxLen) {
         if (history == null || history.isEmpty()) {
             return false;
         }
         for (int i = history.size() - 1; i >= 0; i--) {
-            com.holzyn.actor.shared.dto.ConversationTurnView m = history.get(i);
+            com.holzyn.actor.shared.dto.dialogue.ConversationTurnView m = history.get(i);
             if ("user".equals(m.role())) {
                 int maxLen = group ? groupGreetingMaxLen : greetingMaxLen;
                 return !isGreetingText(m.content(), maxLen);
@@ -2511,13 +2588,13 @@ public class AgentMemoryService {
      *
      * @return true=窗口内存在实质内容
      */
-    public static boolean segmentHasSubstance(List<com.holzyn.actor.shared.dto.ConversationTurnView> history,
+    public static boolean segmentHasSubstance(List<com.holzyn.actor.shared.dto.dialogue.ConversationTurnView> history,
                                               boolean group, int greetingMaxLen, int groupGreetingMaxLen) {
         if (history == null || history.isEmpty()) {
             return false;
         }
         int maxLen = group ? groupGreetingMaxLen : greetingMaxLen;
-        for (com.holzyn.actor.shared.dto.ConversationTurnView m : history) {
+        for (com.holzyn.actor.shared.dto.dialogue.ConversationTurnView m : history) {
             if ("user".equals(m.role()) && !isGreetingText(m.content(), maxLen)) {
                 return true;
             }

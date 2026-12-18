@@ -95,7 +95,9 @@ public class MacroLedgerService {
      */
     public void recordAction(Long projectId, String npcRef, String npcName, String actionText,
                              String actionType, String target, int urgency, Long gameSecond) {
-        if (projectId == null || !props.isEnabled()) {
+        // 日常世界没有宏观指标可入账：这一步不拦，一次「村民卖菜」就会落一行 macro_delta，
+        // 并在惰性初始化里派生骨架势力——势力就是从这种边角路径长出来的
+        if (projectId == null || !props.isEnabled() || !macroStateService.macroVisible(projectId)) {
             return;
         }
         try {
@@ -121,7 +123,7 @@ public class MacroLedgerService {
      */
     public void recordCrowdAction(Long projectId, String npcRef, String npcName, String actionText,
                                   String actionType, Long gameSecond) {
-        if (projectId == null || !props.isEnabled()) {
+        if (projectId == null || !props.isEnabled() || !macroStateService.macroVisible(projectId)) {
             return;
         }
         try {

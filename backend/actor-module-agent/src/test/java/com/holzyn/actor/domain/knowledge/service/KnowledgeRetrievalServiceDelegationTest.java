@@ -1,10 +1,10 @@
 package com.holzyn.actor.domain.knowledge.service;
 
-import com.holzyn.actor.shared.dto.KnowledgeHit;
-import com.holzyn.actor.shared.port.KnowledgeVectorPort;
+import com.holzyn.actor.shared.dto.memory.KnowledgeHit;
+import com.holzyn.actor.shared.port.memory.KnowledgeVectorPort;
 import com.holzyn.actor.domain.knowledge.entity.ActorKnowledgeDoc;
 import com.holzyn.actor.domain.knowledge.repository.ActorKnowledgeDocRepository;
-import com.holzyn.actor.shared.port.AiProviderPort;
+import com.holzyn.actor.shared.port.platform.AiProviderPort;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -18,8 +18,8 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * KnowledgeRetrievalService 检索委托单元测试（AI 接入层重构 M5，2026-09-XX）。
- * <p>职责：验证 M5 简化壳（A/B 开关与旧余弦路径已随 EmbeddingService/旧 embedding 列物理删除）——
+ * KnowledgeRetrievalService 检索委托单元测试（AI 接入层重构，2026-09-XX）。
+ * <p>职责：验证 简化壳（A/B 开关与旧余弦路径已随 EmbeddingService/旧 embedding 列物理删除）——
  * ①直接委托 {@link RagSearchService}（唯一向量检索路径），命中直接返回（不查库）；
  * ②新路径命中为空 → 文本关键词检索降级；③新路径异常 → 文本关键词检索降级（不阻断）；
  * ④无知识文档 → 文本降级返回空。</p>
@@ -46,7 +46,7 @@ class KnowledgeRetrievalServiceDelegationTest {
 
     /**
      * 直接委托 RagSearchService，命中直接返回（不查库/不 resolve embedding）。
-     * <p>2026-09-29_04 适配：多路召回开启时命中路径会查库构建话题词索引（知识检索质量深化），
+ * <p>_04 适配：多路召回开启时命中路径会查库构建话题词索引（知识检索质量深化），
      * 本用例验证的是「纯委托」语义 → 显式关闭多路召回后再断言不查库。</p>
      */
     @Test

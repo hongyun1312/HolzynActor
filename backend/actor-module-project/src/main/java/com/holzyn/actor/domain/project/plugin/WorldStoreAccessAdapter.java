@@ -24,7 +24,7 @@ import com.holzyn.actor.domain.worldstore.WorldPaths;
 import com.holzyn.actor.domain.worldstore.WorldRegistryService;
 import com.holzyn.actor.domain.worldstore.WorldSummaryVO;
 import com.holzyn.actor.shared.error.BizException;
-import com.holzyn.actor.shared.port.WorldStoreAccessPort;
+import com.holzyn.actor.shared.port.project.WorldStoreAccessPort;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;

@@ -20,18 +20,20 @@ package com.holzyn.actor.domain.world.service;
 
 import com.holzyn.actor.shared.error.BizException;
 import com.holzyn.actor.shared.util.NpcRefs;
+import com.holzyn.actor.shared.util.PromptPhrases;
+import com.holzyn.actor.shared.util.PromptSections;
 import com.holzyn.actor.shared.error.PageResult;
-import com.holzyn.actor.shared.dto.AiUsageRecord;
-import com.holzyn.actor.shared.dto.PromptVars;
+import com.holzyn.actor.shared.dto.ai.AiUsageRecord;
+import com.holzyn.actor.shared.dto.platform.PromptVars;
 import com.holzyn.actor.shared.port.IdentityPort;
 import com.holzyn.actor.shared.port.PromptCatalog;
 import com.holzyn.actor.shared.port.TraceContextPort;
 import com.holzyn.actor.shared.port.UsageMeter;
-import com.holzyn.actor.shared.port.WorldEventPublishPort;
-import com.holzyn.actor.shared.port.WorldEventListener;
-import com.holzyn.actor.shared.dto.WorldEventView;
-import com.holzyn.actor.shared.dto.CharacterProfileView;
-import com.holzyn.actor.shared.dto.CharacterRelationView;
+import com.holzyn.actor.shared.port.world.WorldEventPublishPort;
+import com.holzyn.actor.shared.port.world.WorldEventListener;
+import com.holzyn.actor.shared.dto.world.WorldEventView;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
+import com.holzyn.actor.shared.dto.character.CharacterRelationView;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
 import com.holzyn.actor.domain.world.entity.ActorEvent;
 import com.holzyn.actor.domain.world.entity.ActorWorldChronicle;
@@ -48,8 +50,8 @@ import com.holzyn.actor.domain.world.repository.WorldLocationRepository;
 import com.holzyn.actor.domain.world.vo.WorldChronicleVO;
 import com.holzyn.actor.domain.world.vo.WorldEntityVO;
 import com.holzyn.actor.domain.world.vo.WorldMemoryOverviewVO;
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiChatResult;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
 import com.holzyn.actor.shared.port.AiGateway;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -211,8 +213,10 @@ public class WorldMemoryService implements WorldEventListener {
     private final CharacterQueryPort characterQueryPort;
     private final WorldEventPublishPort worldEventPublishPort;
 
-    /** 当前用户解析（本地单用户 id=1；null=回退 1L） */
-    @Autowired(required = false)
+    /**
+     * 当前用户解析（本地单用户 id=1）。
+     */
+    @Autowired
     private IdentityPort currentUserProvider;
 
     /** 世界时钟（当前游戏秒/游戏日解析） */
@@ -224,34 +228,31 @@ public class WorldMemoryService implements WorldEventListener {
     private SeasonService seasonService;
 
     /** Prompt 模板服务（chronicle_distill / entity_state_update 渲染） */
-    @Autowired(required = false)
+    @Autowired
     private PromptCatalog promptTemplateService;
 
     /** AI 网关（spring AI 通道） */
-    @Autowired(required = false)
+    @Autowired
     private AiGateway aiChatGateway;
 
     /** 用量记账（scene=chronicle_distill / entity_state_update） */
-    @Autowired(required = false)
+    @Autowired
     private UsageMeter usageLogService;
 
     /**
-     * 统一上下文注入器（V2.0 段位装配；字段注入保持构造器不变）。
-     * <p>批 6 收口（chronicle_distill / entity_state_update 属「世界视角」）：AI 请求前置
-     * 段1A【世界观】+ 段2D【当前世界动态】（`worldContextPrefix`，世界历时刻/季节/天气），
-     * 提炼/判定贴合世界设定与当下世界；
-     * null=未装配 → 原样渲染（fail-open 零阻断）。</p>
+     * 统一上下文注入器（V2.0 段位装配；字段注入保持构造器不变）。批 6 收口（chronicle_distill / entity_state_update 属「世界视角」）：AI 请求前置 段1A【World
+     * setting】+ 段2D【World now】（`worldContextPrefix`，世界历时刻/季节/天气），提炼/判定贴合世界设定与当下世界；。
      */
-    @Autowired(required = false)
-    private com.holzyn.actor.shared.port.AgentContextPort agentContextPort;
+    @Autowired
+    private com.holzyn.actor.shared.port.agent.AgentContextPort agentContextPort;
 
     /**
      * AI 强度闸门（微层接线， 编年史提炼/实体判定按项目档位生效——
      * programmatic=零 AI 全机制兜底[事件原文成条] / light=每日预算减半 / full=标准 / max=无预算上限；
      * 字段注入避免改构造器破坏存量测试）
      */
-    @Autowired(required = false)
-    private com.holzyn.actor.shared.port.AiIntensityPort aiIntensityGate;
+    @Autowired
+    private com.holzyn.actor.shared.port.ai.AiIntensityPort aiIntensityGate;
 
     /** 决策链路上下文（构造器注入：R03 只禁字段注入，不禁构造器）。 */
     private final TraceContextPort traceContextPort;
@@ -481,7 +482,7 @@ public class WorldMemoryService implements WorldEventListener {
             log.debug("[项目记忆] 事件已提炼过，跳过即时提炼: event={}", event.getId());
             return;
         }
-        Long userId = currentUserProvider == null ? 1L : currentUserProvider.currentUserId();
+        Long userId = currentUserProvider.currentUserId();
         List<ChronicleDistillParse.ChronicleEntry> entries = List.of();
         if (distillAiEnabled && tryConsumeDailyAi(projectId, day)) {
             entries = aiDistillInstant(userId, projectId, day, event);
@@ -536,7 +537,7 @@ public class WorldMemoryService implements WorldEventListener {
             log.debug("[项目记忆] 当日编年史已提炼，跳过: project={} day={}", projectId, gameDay);
             return;
         }
-        Long userId = currentUserProvider == null ? 1L : currentUserProvider.currentUserId();
+        Long userId = currentUserProvider.currentUserId();
         List<ChronicleDistillParse.ChronicleEntry> entries = List.of();
         if (distillAiEnabled && tryConsumeDailyAi(projectId, gameDay)) {
             entries = aiDistillDaily(userId, projectId, gameDay);
@@ -572,9 +573,18 @@ public class WorldMemoryService implements WorldEventListener {
             if (e.getImportance() == null || e.getImportance() < 3) {
                 continue;
             }
+            // 编年史是「世界发生了什么」，不是行动流水：行动日志原文（kind=action）逐条抄进来，
+            // 读的人看到的是「某某去集市买了盐」这类流水账；兜底/未成文案更是把实现层直接印到世界史上。
+            if (!isChronicleWorthy(e)) {
+                continue;
+            }
             String content = e.getContent() != null && !e.getContent().isBlank()
                     ? e.getContent() : e.getTitle();
             if (content == null || content.isBlank()) {
+                continue;
+            }
+            content = com.holzyn.actor.shared.util.NarrativeTexts.scrub(content);
+            if (content.isBlank()) {
                 continue;
             }
             out.add(new ChronicleDistillParse.ChronicleEntry(abbreviate(content, 40), content,
@@ -583,6 +593,32 @@ public class WorldMemoryService implements WorldEventListener {
             n++;
         }
         return out;
+    }
+
+    /**
+     * 一条事件是否值得进编年史（机制兜底路径的准入判据）。
+     *
+     * <p>三条排除：<b>行动流水</b>（{@code kind=action}，属于角色日志不属于世界史）、
+     * <b>未成事件</b>（玩家读到「他没去成」只会困惑）、<b>实现层文案</b>
+     * （兜底/降级/解析失败——它是引擎的诊断信息）。</p>
+     *
+     * @param e 事件
+     *
+     * @return true=可以成条
+     */
+    static boolean isChronicleWorthy(ActorEvent e) {
+        if (e == null) {
+            return false;
+        }
+        if ("action".equals(e.getKind())) {
+            return false;
+        }
+        String content = (e.getContent() == null ? "" : e.getContent())
+                + (e.getTitle() == null ? "" : e.getTitle());
+        if (content.contains("（未成）") || content.contains("(未成)")) {
+            return false;
+        }
+        return !com.holzyn.actor.shared.util.NarrativeTexts.isEngineeringLeak(content);
     }
 
     /** 落库单条编年史（event_ids 幂等：含已提炼事件 id 的条目跳过防重复）。 */
@@ -597,6 +633,17 @@ public class WorldMemoryService implements WorldEventListener {
             // 而编年史是给用户读的世界史。这类条目一律不成条（只记日志，便于回头查模型漂移）。
             log.info("[项目记忆] 库存/余量型文案不成条（不是事件）: project={} day={} 文案={}",
                     projectId, day, abbreviate(e.content(), 40));
+            return null;
+        }
+        if (com.holzyn.actor.shared.util.NarrativeTexts.isEngineeringLeak(e.content())) {
+            // 模型偶尔把实现层句子（「确定性兜底」「程序化骨架」）当成事件写回来——
+            // 世界史上出现工程词是直接的沉浸破坏，这条宁可不记。
+            log.info("[项目记忆] 实现层文案不成条: project={} day={} 文案={}",
+                    projectId, day, abbreviate(e.content(), 40));
+            return null;
+        }
+        String narrative = com.holzyn.actor.shared.util.NarrativeTexts.scrub(e.content());
+        if (narrative == null || narrative.isBlank()) {
             return null;
         }
         // 幂等：条目引用的事件 id 若已有编年史提炼过 → 跳过该条（防即时/每日双写）。
@@ -621,8 +668,9 @@ public class WorldMemoryService implements WorldEventListener {
         // 编年史联动：季节=按游戏日固定绑定派生；天气快照=当日帧主区域（缺帧/解析失败保持 null）
         ch.setSeason(seasonOfDay(day));
         ch.setWeatherSnapshot(weatherSnapshotOf(projectId, day));
-        ch.setTitle(e.title() == null || e.title().isBlank() ? abbreviate(e.content(), 40) : e.title());
-        ch.setContent(e.content());
+        ch.setTitle(e.title() == null || e.title().isBlank() ? abbreviate(narrative, 40)
+                : com.holzyn.actor.shared.util.NarrativeTexts.scrub(e.title()));
+        ch.setContent(narrative);
         ch.setImportance(e.importance());
         ch.setInvolvedEntities(toJson(e.involvedEntities()));
         ch.setInvolvedCharacters(toJson(e.involvedCharacters()));
@@ -789,7 +837,7 @@ public class WorldMemoryService implements WorldEventListener {
         if (!enabled || projectId == null || gameDay == null) {
             return;
         }
-        Long userId = currentUserProvider == null ? 1L : currentUserProvider.currentUserId();
+        Long userId = currentUserProvider.currentUserId();
         // ① 补漏：近 3 游戏日（含当日）已过提炼时刻且无 daily 条目 → 补提炼
         for (long d = Math.max(0, gameDay - 2); d <= gameDay; d++) {
             if (!chronicleRepository.findByProjectIdAndGameDayAndSource(projectId, d,
@@ -884,23 +932,19 @@ public class WorldMemoryService implements WorldEventListener {
     /** AI 编年史提炼调用（chronicle_distill 模板，重试≤2；失败返回空列表）。 */
     private List<ChronicleDistillParse.ChronicleEntry> callAiChronicle(Long userId, Long projectId,
                                                                         Map<String, Object> placeholders) {
-        if (promptTemplateService == null || aiChatGateway == null || usageLogService == null) {
-            return List.of();
-        }
         for (int attempt = 1; attempt <= MAX_RETRY; attempt++) {
             try {
                 long startMs = System.currentTimeMillis();
                 AiChatResult result = traceContextPort.traceAiCall(SCENE_CHRONICLE, null, attempt, () -> {
                     String prompt = promptTemplateService.render(userId, projectId,
                             PromptCatalog.CODE_CHRONICLE_DISTILL, PromptVars.fromMap(placeholders));
-                    // 批6 收口（编年史提炼属「世界视角」）：前置 段1A【世界观】+ 段2D 当前世界动态（零阻断）
-                    String prefix = agentContextPort == null ? ""
-                            : agentContextPort.worldContextPrefix(projectId, null);
+                    // 批6 收口（编年史提炼属「世界视角」）：前置 段1A【World setting】+ 段2D 当前世界动态（零阻断）
+                    String prefix = agentContextPort.worldContextPrefix(projectId, null);
                     String finalPrompt = prefix.isBlank() ? prompt : prefix + "\n\n" + prompt;
                     String sys = promptTemplateService.systemMessage(userId, projectId,
                             PromptCatalog.CODE_CHRONICLE_DISTILL, null);
                     if (sys == null || sys.isBlank()) {
-                        sys = "你只输出严格的 JSON 对象，不输出任何其他文字。";
+                        sys = PromptPhrases.JSON_ONLY;
                     }
                     AiChatRequest req = new AiChatRequest(null, List.of(
                             new AiChatRequest.ChatMessage("system", sys),
@@ -926,9 +970,6 @@ public class WorldMemoryService implements WorldEventListener {
                                                                      List<ActorWorldChronicle> chronicles,
                                                                      List<String> entityKeys,
                                                                      Map<String, ActorWorldEntity> current) {
-        if (promptTemplateService == null || aiChatGateway == null || usageLogService == null) {
-            return List.of();
-        }
         // 输入：条目摘要 + 实体键清单 + 当前状态基线
         StringBuilder entriesText = new StringBuilder();
         for (int i = 0; i < chronicles.size() && i < 5; i++) {
@@ -952,14 +993,13 @@ public class WorldMemoryService implements WorldEventListener {
                 AiChatResult result = traceContextPort.traceAiCall(SCENE_ENTITY, null, attempt, () -> {
                     String prompt = promptTemplateService.render(userId, projectId,
                             PromptCatalog.CODE_ENTITY_STATE_UPDATE, PromptVars.fromMap(ph));
-                    // 批6 收口（实体状态更新属「世界视角」）：前置 段1A【世界观】+ 段2D 当前世界动态（零阻断）
-                    String prefix = agentContextPort == null ? ""
-                            : agentContextPort.worldContextPrefix(projectId, null);
+                    // 批6 收口（实体状态更新属「世界视角」）：前置 段1A【World setting】+ 段2D 当前世界动态（零阻断）
+                    String prefix = agentContextPort.worldContextPrefix(projectId, null);
                     String finalPrompt = prefix.isBlank() ? prompt : prefix + "\n\n" + prompt;
                     String sys = promptTemplateService.systemMessage(userId, projectId,
                             PromptCatalog.CODE_ENTITY_STATE_UPDATE, null);
                     if (sys == null || sys.isBlank()) {
-                        sys = "你只输出严格的 JSON 对象，不输出任何其他文字。";
+                        sys = PromptPhrases.JSON_ONLY;
                     }
                     AiChatRequest req = new AiChatRequest(null, List.of(
                             new AiChatRequest.ChatMessage("system", sys),
@@ -1155,23 +1195,27 @@ public class WorldMemoryService implements WorldEventListener {
             return "";
         }
         StringBuilder sb = new StringBuilder();
-        sb.append("【世界近闻】以下是流传于世界中的消息（编年史，按近期排序），回答时自然引用：\n");
+        sb.append(PromptSections.WORLD_NEWS)
+                .append("Messages circulating in the world (chronicle, most recent first); cite them"
+                        + " naturally when you answer:\n");
         int k = 0;
         for (ActorWorldChronicle c : recent) {
-            // 适配（_05）：世界诞生记录（source=worldgen）是「世界视角背景存档」，
-            // 不是世界内流传的消息——过滤掉，防角色 OOC 感知「世界被创建」。
+            // Filtering rule: the world-creation record (source=worldgen) is a world-level archive
+            // entry, not news circulating inside the world; injecting it lets a character sense
+            // that the world was created.
             if (ActorWorldChronicle.SOURCE_WORLDGEN.equals(c.getSource())) {
                 continue;
             }
             if (k >= n) {
                 break;
             }
-            // 2026-10-10 决策：不设字数硬边界，编年史条目全量注入（不再 abbreviate 截断）
-            sb.append("- [第").append(c.getGameDay() + 1).append("日] ")
+            // Chronicle entries are injected whole; there is no character cap on the text.
+            sb.append("- [day ").append(c.getGameDay() + 1).append("] ")
                     .append(c.getContent()).append("\n");
             k++;
         }
-        // 全部被过滤（如仅 worldgen 条目）→ 零注入（空段），防「空前缀」误导
+        // Everything filtered out (for example only worldgen rows) yields an empty section rather
+        // than a bare header that would mislead the model.
         return k == 0 ? "" : sb.toString().trim();
     }
 
@@ -1184,7 +1228,7 @@ public class WorldMemoryService implements WorldEventListener {
      *
      * @param projectId 项目 ID
      *
-     * @param title 标题（如「世界「青禾村」诞生」）
+     * @param title 标题（如「世界「某某」诞生」）
      *
      * @param content 内容（世界创建摘要）
      *
@@ -1218,6 +1262,69 @@ public class WorldMemoryService implements WorldEventListener {
     }
 
     /**
+     * 叙事导演的「今日故事」写入编年史（source=narrative，一天一条）。
+     *
+     * <p>幂等口径是 (project, gameDay, source)：同一天重跑只更新正文，不产生第二条——
+     * 日界 tick 可能因为重启或补算重跑，重复成条会让世界史一天出现两段不同的「今天」。
+     * 这里是 {@code sct.world_chronicle} 的唯一写入口之一（另一个是提炼批量），
+     * 叙事侧不自行 save。</p>
+     *
+     * @param projectId 项目 ID
+     *
+     * @param gameDay 故事所属游戏日
+     *
+     * @param gameHour 故事写入时刻（游戏小时，可空）
+     *
+     * @param title 标题
+     *
+     * @param content 正文（3~5 句）
+     */
+    @Transactional
+    public void appendNarrativeChronicle(Long projectId, Long gameDay, Long gameHour, String title, String content) {
+        if (!enabled || projectId == null || gameDay == null || content == null || content.isBlank()) {
+            return;
+        }
+        ActorWorldChronicle ch = chronicleRepository
+                .findByProjectIdAndGameDayAndSource(projectId, gameDay, ActorWorldChronicle.SOURCE_NARRATIVE)
+                .stream().findFirst().orElseGet(ActorWorldChronicle::new);
+        boolean isNew = ch.getId() == null;
+        ch.setProjectId(projectId);
+        ch.setGameDay(gameDay);
+        ch.setGameHour(gameHour);
+        ch.setSeason(seasonOfDay(gameDay));
+        ch.setWeatherSnapshot(weatherSnapshotOf(projectId, gameDay));
+        ch.setTitle(title == null || title.isBlank() ? "第 " + (gameDay + 1) + " 日" : title.trim());
+        ch.setContent(content.trim());
+        ch.setImportance(4);
+        ch.setSource(ActorWorldChronicle.SOURCE_NARRATIVE);
+        chronicleRepository.save(ch);
+        log.info("[叙事] 今日故事已入编年史: project={} day={} 新建={} 字数={}",
+                projectId, gameDay, isNew, ch.getContent().length());
+    }
+
+    /**
+     * 最新一条「今日故事」编年史（source=narrative）。
+     *
+     * <p>供叙事今日页读取：只取最近 10 条里最新的叙事条目，不扫全表——故事一天一条，
+     * 十条窗口足够覆盖「最新一条」。</p>
+     *
+     * @param projectId 项目 ID
+     *
+     * @return 故事（无则 null）
+     */
+    public com.holzyn.actor.domain.world.narrative.vo.NarrativeStoryVO latestNarrativeStory(Long projectId) {
+        if (projectId == null) {
+            return null;
+        }
+        return chronicleRepository.findTop10ByProjectIdOrderByGameDayDescIdDesc(projectId).stream()
+                .filter(c -> ActorWorldChronicle.SOURCE_NARRATIVE.equals(c.getSource()))
+                .findFirst()
+                .map(c -> new com.holzyn.actor.domain.world.narrative.vo.NarrativeStoryVO(
+                        c.getGameDay(), c.getTitle(), c.getContent(), c.getSource()))
+                .orElse(null);
+    }
+
+    /**
      * 【世界动态】注入段：相关实体状态变化（默认 nearby 过滤——按注入角色的所在地/关系网过滤，
      * 普通 NPC 仅注入其归属地实体；无相关实体时零注入，最真实）。
      *
@@ -1242,7 +1349,9 @@ public class WorldMemoryService implements WorldEventListener {
         boolean nearby = !"all".equalsIgnoreCase(entityInjectScope);
         Set<String> nearbyKeys = nearby ? nearbyEntityKeys(projectId, characterRef) : null;
         StringBuilder sb = new StringBuilder();
-        sb.append("【世界动态】以下是与你相关的世界实体最新变化（近期变化，回答时自然参考）：\n");
+        sb.append(PromptSections.WORLD_CHANGES)
+                .append("Latest changes in the world entities around you; draw on them naturally"
+                        + " when you answer:\n");
         int k = 0;
         for (ActorWorldEntity e : changes) {
             if (k >= n) {
@@ -1251,8 +1360,8 @@ public class WorldMemoryService implements WorldEventListener {
             if (nearby && !nearbyKeys.contains(e.getEntityKey())) {
                 continue;
             }
-            sb.append("- ").append(typeLabel(e.getEntityType())).append("·").append(e.getName())
-                    .append("：").append(e.getRecentChange()).append("\n");
+            sb.append("- ").append(typeLabel(e.getEntityType())).append(" · ").append(e.getName())
+                    .append(": ").append(e.getRecentChange()).append("\n");
             k++;
         }
         if (k == 0) {
@@ -1263,18 +1372,18 @@ public class WorldMemoryService implements WorldEventListener {
 
     // ==================== 私有辅助 ====================
 
-    /** 实体类型显示名（注入标签）。 */
+    /** Display name of an entity type as it appears in the injected label. */
     private static String typeLabel(String entityType) {
         if (ActorWorldEntity.TYPE_LOCATION.equals(entityType)) {
-            return "地点";
+            return "Place";
         }
         if (ActorWorldEntity.TYPE_PERSON.equals(entityType)) {
-            return "人物";
+            return "Person";
         }
         if (ActorWorldEntity.TYPE_FACTION.equals(entityType)) {
-            return "势力";
+            return "Faction";
         }
-        return entityType == null ? "实体" : entityType;
+        return entityType == null ? "Entity" : entityType;
     }
 
     /**
@@ -1614,14 +1723,14 @@ public class WorldMemoryService implements WorldEventListener {
             return "";
         }
         int month = (int) ((day / 30L) % 12L) + 1;
-        StringBuilder sb = new StringBuilder("当前季节：").append(SeasonService.seasonDisplayName(season))
-                .append("（游戏月 ").append(month).append("）");
+        StringBuilder sb = new StringBuilder("Current season: ").append(SeasonService.seasonDisplayName(season))
+                .append(" (game month ").append(month).append(")");
         if (seasonService != null) {
             try {
                 SeasonService.SeasonSkeleton sk = seasonService.skeletonOf(projectId, season);
-                sb.append("；日出 ").append(SeasonService.minuteToText(
+                sb.append("; sunrise ").append(SeasonService.minuteToText(
                                 SeasonService.sunriseMinuteOf(sk, season, day)))
-                        .append(" 日落 ").append(SeasonService.minuteToText(
+                        .append(" sunset ").append(SeasonService.minuteToText(
                                 SeasonService.sunsetMinuteOf(sk, season, day)));
             } catch (Exception e) {
                 log.debug("[项目记忆] 季节上下文日出日落计算失败（降级省略）: {}", e.getMessage());
@@ -1653,8 +1762,7 @@ public class WorldMemoryService implements WorldEventListener {
      * programmatic=0（零 AI，编年史全走机制兜底）/ full=原值。
      */
     private synchronized boolean tryConsumeDailyAi(Long projectId, Long gameDay) {
-        int cap = aiIntensityGate == null ? dailyAiCap
-                : Math.max(0, aiIntensityGate.effectiveCap(projectId, dailyAiCap));
+        int cap = Math.max(0, aiIntensityGate.effectiveCap(projectId, dailyAiCap));
         if (cap <= 0) {
             return false;
         }

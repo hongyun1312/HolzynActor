@@ -1,20 +1,20 @@
 {
   "name": "holzynactor-desktop",
   "productName": "HolzynActor",
-  "version": "1.1.4-beta.1",
+  "version": "1.1.5-beta.1",
   "description": "HolzynActor 全境众生 · 浮生 —— AI 世界模拟引擎桌面端（Electron 壳 + Spring Boot 后端 sidecar + 内置裁剪 JRE）",
   "main": "main.js",
   "author": "HONGYUN",
   "license": "Apache-2.0",
   "private": true,
   "scripts": {
-    "start": "electron .",
+    "start": "node scripts/sync-splash-fonts.mjs && electron .",
     "build:backend": "call ..\\build.bat",
-    "pack": "electron-builder --win nsis",
-    "pack:portable": "electron-builder --win portable",
-    "pack:dir": "electron-builder --win dir",
-    "publish:stable": "electron-builder --win nsis --publish always",
-    "publish:beta": "electron-builder --win nsis --publish always --config.publish.channel=beta"
+    "pack": "node scripts/sync-splash-fonts.mjs && electron-builder --win nsis",
+    "pack:portable": "node scripts/sync-splash-fonts.mjs && electron-builder --win portable",
+    "pack:dir": "node scripts/sync-splash-fonts.mjs && electron-builder --win dir",
+    "publish:stable": "node scripts/sync-splash-fonts.mjs && electron-builder --win nsis --publish always",
+    "publish:beta": "node scripts/sync-splash-fonts.mjs && electron-builder --win nsis --publish always --config.publish.channel=beta"
   },
   "dependencies": {
     "electron-updater": "^6.8.10"
@@ -37,11 +37,13 @@
       "preload.js",
       "splash.html",
       "splash-preload.js",
-      "build/icon.png"
+      "build/icon.png",
+      "build/splash-fonts.css",
+      "build/fonts/*.woff2"
     ],
     "extraResources": [
       {
-        "from": "../backend/actor-app/target/holzyn-actor-1.1.4-beta.1.jar",
+        "from": "../backend/actor-app/target/holzyn-actor-1.1.5-beta.1.jar",
         "to": "backend/holzyn-actor.jar"
       },
       {

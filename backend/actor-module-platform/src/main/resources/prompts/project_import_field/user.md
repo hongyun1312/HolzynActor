@@ -1,14 +1,14 @@
-【任务】
-为这个项目生成【{{field}}】的详细设定内容。
-【输入】
+[Task]
+Generate the detailed setting content for [{{field}}] of this project.
+[Input]
 
-项目：{{project_name}}
-世界：{{world_name}}
-已有初稿：{{current}}
-上传文件内容：{{files_content}}
-【要求】
-1. content 内容{{requirement}}，展开具体细节，不得与上传文件原文矛盾。
-2. 若提供了已有初稿，必须保留并扩展，不要丢弃。
-3. 篇幅以 1000–3000 字为佳，最多不超过 4000 字；内容过多时提炼浓缩、删冗余，宁精勿长。
-【输出】
-只输出 JSON：{ "content": "{{field}} 的详细设定内容" }
+Project: {{project_name}}
+World: {{world_name}}
+Existing draft: {{current}}
+Uploaded file content: {{files_content}}
+[Requirements]
+1. The content must {{requirement}}; expand it into concrete detail and never contradict the uploaded file.
+2. If an existing draft is given, keep it and extend it; never discard it.
+3. Aim for 1000-3000 characters and never exceed 4000; when there is too much material, distil it and cut the redundancy - precise beats long.
+[Output]
+Output JSON only: { "content": "the detailed setting content for {{field}}" }

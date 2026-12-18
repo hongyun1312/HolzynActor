@@ -1,7 +1,7 @@
 package com.holzyn.actor.domain.settings.service;
 
 import com.holzyn.actor.shared.util.PromptSegments;
-import com.holzyn.actor.shared.port.AgentContextPort;
+import com.holzyn.actor.shared.port.agent.AgentContextPort;
 import com.holzyn.actor.shared.port.PromptCatalog;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -23,7 +23,7 @@ import static org.mockito.Mockito.when;
 
 /**
  * PromptService 单测（domain/settings/service，同包——随被测类从 domain/character/service 迁来）。
- * <p>职责：锁定「本场背景」占位符契约（2026-09-25 社会对话层说话意愿修复 A 层）——
+ * <p>职责：锁定「本场背景」占位符契约（社会对话层说话意愿修复 A 层）——
  * 群聊编排 Prompt 必须把触发本次交谈的缘由（世界事件文本 / 日常闲聊说明）传给模板，
  * 缺失时给兜底文案（不得留空占位符）。</p>
  */
@@ -84,10 +84,10 @@ class PromptServiceTest {
      * 占位符捕获视图（契约参数是 {@code PromptVars}，测试仍按「键 → 值」断言，
      * 免得每条断言都写一遍 items() 遍历）。
      */
-    private static Map<String, Object> asMap(com.holzyn.actor.shared.dto.PromptVars vars) {
+    private static Map<String, Object> asMap(com.holzyn.actor.shared.dto.platform.PromptVars vars) {
         Map<String, Object> out = new java.util.LinkedHashMap<>();
         if (vars != null && vars.items() != null) {
-            for (com.holzyn.actor.shared.dto.PromptVar v : vars.items()) {
+            for (com.holzyn.actor.shared.dto.platform.PromptVar v : vars.items()) {
                 if (v != null) {
                     out.put(v.key(), v.value());
                 }
@@ -98,21 +98,21 @@ class PromptServiceTest {
 
     @SuppressWarnings("unchecked")
     private Map<String, Object> capturePlaceholders() {
-        ArgumentCaptor<com.holzyn.actor.shared.dto.PromptVars> cap =
-                ArgumentCaptor.forClass(com.holzyn.actor.shared.dto.PromptVars.class);
+        ArgumentCaptor<com.holzyn.actor.shared.dto.platform.PromptVars> cap =
+                ArgumentCaptor.forClass(com.holzyn.actor.shared.dto.platform.PromptVars.class);
         verify(templateService).render(anyLong(), any(), eq(PromptCatalog.CODE_GROUP), cap.capture());
         return asMap(cap.getValue());
     }
 
-    // ==================== 主动记忆检索注入（P1 ②-1，2026-10-03） ====================
+    // ==================== 主动记忆检索注入（P1 ②-1） ====================
 
     /** action_gen 6 参重载：主动段传入 → {{proactive_memory}} 占位符 = 段原文。 */
     @Test
     void actionGenPromptPassesProactiveMemory() {
         service.buildActionGenPrompt(1L, 1L, "人设", "情境", "tom", "【主动想起】此刻你主动想起…");
 
-        ArgumentCaptor<com.holzyn.actor.shared.dto.PromptVars> cap =
-                ArgumentCaptor.forClass(com.holzyn.actor.shared.dto.PromptVars.class);
+        ArgumentCaptor<com.holzyn.actor.shared.dto.platform.PromptVars> cap =
+                ArgumentCaptor.forClass(com.holzyn.actor.shared.dto.platform.PromptVars.class);
         verify(templateService).render(anyLong(), any(), eq(PromptCatalog.CODE_ACTION), cap.capture());
         Map<String, Object> ph = asMap(cap.getValue());
         assertEquals("【主动想起】此刻你主动想起…", ph.get("proactive_memory"));
@@ -125,8 +125,8 @@ class PromptServiceTest {
     void actionGenPromptFiveArgDelegatesWithEmptyProactive() {
         service.buildActionGenPrompt(1L, 1L, "人设", "情境", "tom");
 
-        ArgumentCaptor<com.holzyn.actor.shared.dto.PromptVars> cap =
-                ArgumentCaptor.forClass(com.holzyn.actor.shared.dto.PromptVars.class);
+        ArgumentCaptor<com.holzyn.actor.shared.dto.platform.PromptVars> cap =
+                ArgumentCaptor.forClass(com.holzyn.actor.shared.dto.platform.PromptVars.class);
         verify(templateService).render(anyLong(), any(), eq(PromptCatalog.CODE_ACTION), cap.capture());
         Map<String, Object> ph = asMap(cap.getValue());
         assertEquals("", ph.get("proactive_memory"), "5 参重载 proactive_memory 空占位");
@@ -137,13 +137,13 @@ class PromptServiceTest {
     void actionGenPromptBlankProactiveIsEmpty() {
         service.buildActionGenPrompt(1L, 1L, "人设", "情境", "tom", "   ");
 
-        ArgumentCaptor<com.holzyn.actor.shared.dto.PromptVars> cap =
-                ArgumentCaptor.forClass(com.holzyn.actor.shared.dto.PromptVars.class);
+        ArgumentCaptor<com.holzyn.actor.shared.dto.platform.PromptVars> cap =
+                ArgumentCaptor.forClass(com.holzyn.actor.shared.dto.platform.PromptVars.class);
         verify(templateService).render(anyLong(), any(), eq(PromptCatalog.CODE_ACTION), cap.capture());
         assertEquals("", asMap(cap.getValue()).get("proactive_memory"), "空白段 → 空占位");
     }
 
-    // ==================== MUSE 策略切换注入（P1 ①-3，2026-10-02） ====================
+    // ==================== MUSE 策略切换注入（P1 ①-3） ====================
 
     /** action_gen 7 参重载：策略偏好段传入 → {{strategy_preference}} 占位符 = 段原文。 */
     @Test
@@ -151,8 +151,8 @@ class PromptServiceTest {
         service.buildActionGenPrompt(1L, 1L, "人设", "情境", "tom", "【主动想起】…",
                 "【策略偏好】面对「农事耕作」这类事你自认把握不大，更倾向谨慎行事");
 
-        ArgumentCaptor<com.holzyn.actor.shared.dto.PromptVars> cap =
-                ArgumentCaptor.forClass(com.holzyn.actor.shared.dto.PromptVars.class);
+        ArgumentCaptor<com.holzyn.actor.shared.dto.platform.PromptVars> cap =
+                ArgumentCaptor.forClass(com.holzyn.actor.shared.dto.platform.PromptVars.class);
         verify(templateService).render(anyLong(), any(), eq(PromptCatalog.CODE_ACTION), cap.capture());
         Map<String, Object> ph = asMap(cap.getValue());
         assertEquals("【策略偏好】面对「农事耕作」这类事你自认把握不大，更倾向谨慎行事",
@@ -165,8 +165,8 @@ class PromptServiceTest {
     void actionGenPromptSixArgDelegatesWithEmptyStrategyPreference() {
         service.buildActionGenPrompt(1L, 1L, "人设", "情境", "tom", "【主动想起】…");
 
-        ArgumentCaptor<com.holzyn.actor.shared.dto.PromptVars> cap =
-                ArgumentCaptor.forClass(com.holzyn.actor.shared.dto.PromptVars.class);
+        ArgumentCaptor<com.holzyn.actor.shared.dto.platform.PromptVars> cap =
+                ArgumentCaptor.forClass(com.holzyn.actor.shared.dto.platform.PromptVars.class);
         verify(templateService).render(anyLong(), any(), eq(PromptCatalog.CODE_ACTION), cap.capture());
         Map<String, Object> ph = asMap(cap.getValue());
         assertEquals("", ph.get("strategy_preference"), "6 参重载 strategy_preference 空占位");
@@ -178,13 +178,13 @@ class PromptServiceTest {
     void actionGenPromptBlankStrategyPreferenceIsEmpty() {
         service.buildActionGenPrompt(1L, 1L, "人设", "情境", "tom", "", "   ");
 
-        ArgumentCaptor<com.holzyn.actor.shared.dto.PromptVars> cap =
-                ArgumentCaptor.forClass(com.holzyn.actor.shared.dto.PromptVars.class);
+        ArgumentCaptor<com.holzyn.actor.shared.dto.platform.PromptVars> cap =
+                ArgumentCaptor.forClass(com.holzyn.actor.shared.dto.platform.PromptVars.class);
         verify(templateService).render(anyLong(), any(), eq(PromptCatalog.CODE_ACTION), cap.capture());
         assertEquals("", asMap(cap.getValue()).get("strategy_preference"), "空白段 → 空占位");
     }
 
-    // ==================== 潜在世界预测注入（P1 ③-2，2026-10-03） ====================
+    // ==================== 潜在世界预测注入（P1 ③-2） ====================
 
     /** action_gen 8 参重载：世界走向段传入 → {{world_outlook}} 占位符 = 段原文。 */
     @Test
@@ -192,8 +192,8 @@ class PromptServiceTest {
         service.buildActionGenPrompt(1L, 1L, "人设", "情境", "tom", "【主动想起】…",
                 "【策略偏好】谨慎行事", "【未来一天世界走向】明日粮价恐再涨");
 
-        ArgumentCaptor<com.holzyn.actor.shared.dto.PromptVars> cap =
-                ArgumentCaptor.forClass(com.holzyn.actor.shared.dto.PromptVars.class);
+        ArgumentCaptor<com.holzyn.actor.shared.dto.platform.PromptVars> cap =
+                ArgumentCaptor.forClass(com.holzyn.actor.shared.dto.platform.PromptVars.class);
         verify(templateService).render(anyLong(), any(), eq(PromptCatalog.CODE_ACTION), cap.capture());
         Map<String, Object> ph = asMap(cap.getValue());
         assertEquals("【未来一天世界走向】明日粮价恐再涨", ph.get("world_outlook"));
@@ -207,8 +207,8 @@ class PromptServiceTest {
         service.buildActionGenPrompt(1L, 1L, "人设", "情境", "tom", "【主动想起】…",
                 "【策略偏好】谨慎行事");
 
-        ArgumentCaptor<com.holzyn.actor.shared.dto.PromptVars> cap =
-                ArgumentCaptor.forClass(com.holzyn.actor.shared.dto.PromptVars.class);
+        ArgumentCaptor<com.holzyn.actor.shared.dto.platform.PromptVars> cap =
+                ArgumentCaptor.forClass(com.holzyn.actor.shared.dto.platform.PromptVars.class);
         verify(templateService).render(anyLong(), any(), eq(PromptCatalog.CODE_ACTION), cap.capture());
         Map<String, Object> ph = asMap(cap.getValue());
         assertEquals("", ph.get("world_outlook"), "7 参重载 world_outlook 空占位");
@@ -221,15 +221,15 @@ class PromptServiceTest {
     void actionGenPromptBlankWorldOutlookIsEmpty() {
         service.buildActionGenPrompt(1L, 1L, "人设", "情境", "tom", "", "", "   ");
 
-        ArgumentCaptor<com.holzyn.actor.shared.dto.PromptVars> cap =
-                ArgumentCaptor.forClass(com.holzyn.actor.shared.dto.PromptVars.class);
+        ArgumentCaptor<com.holzyn.actor.shared.dto.platform.PromptVars> cap =
+                ArgumentCaptor.forClass(com.holzyn.actor.shared.dto.platform.PromptVars.class);
         verify(templateService).render(anyLong(), any(), eq(PromptCatalog.CODE_ACTION), cap.capture());
         assertEquals("", asMap(cap.getValue()).get("world_outlook"), "空白段 → 空占位");
     }
 
-    // ==================== 批 6 收口：段位骨架前缀（2026-10-10） ====================
+    // ==================== 批 6 收口：段位骨架前缀 ====================
 
-    /** action_gen 前置 段1A【世界观】稳定简报（决策骨架 段1A+1C+2D+2E 补齐）。 */
+    /** action_gen 前置 段1A【World setting】稳定简报（决策骨架 段1A+1C+2D+2E 补齐）。 */
     @Test
     void actionGenPromptPrependsWorldviewBrief() {
         //：npc/角色侧只认 AgentContextPort——不再换掉 setUp 的那个 mock，只补本用例的桩，
@@ -237,8 +237,8 @@ class PromptServiceTest {
         when(contextPort.worldBrief(1L)).thenReturn("青禾村四面环山，村西有溪，沈氏宗族掌村。");
 
         String prompt = service.buildActionGenPrompt(1L, 1L, "人设", "情境", "tom");
-        assertTrue(prompt.startsWith("【世界观】\n青禾村四面环山"),
-                "action_gen 必须前置 段1A【世界观】稳定简报");
+        assertTrue(prompt.startsWith("【World setting】\n青禾村四面环山"),
+                "action_gen 必须前置 段1A【World setting】稳定简报");
         assertTrue(prompt.contains("rendered"), "模板正文须保留在段 1A 之后");
     }
 
@@ -249,27 +249,27 @@ class PromptServiceTest {
         assertEquals("rendered", prompt, "注入器未装配时不得注入前缀");
     }
 
-    /** world_event 前置 段1A【世界观】+ 段2D【当前世界动态】（世界视角）。 */
+    /** world_event 前置 段1A【World setting】+ 段2D【World now】（世界视角）。 */
     @Test
     void worldEventPromptPrependsWorldDynamics() {
         when(contextPort.worldContextPrefix(1L, null))
-                .thenReturn("【世界观】青禾村\n\n【当前世界动态】\n世界历 0420年05月15日 06时00分 · 夏 · 天气晴");
+                .thenReturn("【World setting】青禾村\n\n【World now】\n世界历 0420年05月15日 06时00分 · 夏 · 天气晴");
 
         String prompt = service.buildWorldEventPrompt(1L, 1L, "世界观", "情境");
-        assertTrue(prompt.startsWith("【世界观】"), "world_event 必须前置 段1A 世界观");
-        assertTrue(prompt.contains("【当前世界动态】"), "world_event 应含段2D 世界动态");
+        assertTrue(prompt.startsWith("【World setting】"), "world_event 必须前置 段1A 世界观");
+        assertTrue(prompt.contains("【World now】"), "world_event 应含段2D 世界动态");
         assertTrue(prompt.contains("rendered"));
     }
 
-    /** group_orchestrator 前置 段1A【世界观】+ 段2D【当前世界动态】（世界视角统一收口）。 */
+    /** group_orchestrator 前置 段1A【World setting】+ 段2D【World now】（世界视角统一收口）。 */
     @Test
     void groupOrchestratorPromptPrependsWorldDynamics() {
         when(contextPort.worldContextPrefix(1L, null))
-                .thenReturn("【世界观】青禾村\n\n【当前世界动态】\n世界历 0420年05月15日 06时00分 · 夏 · 天气晴");
+                .thenReturn("【World setting】青禾村\n\n【World now】\n世界历 0420年05月15日 06时00分 · 夏 · 天气晴");
 
         String prompt = service.buildGroupOrchestratorPrompt(1L, 1L, "成员摘要", "最近消息");
-        assertTrue(prompt.startsWith("【世界观】"), "group_orchestrator 必须前置 段1A 世界观");
-        assertTrue(prompt.contains("【当前世界动态】"), "group_orchestrator 应含段2D 世界动态");
+        assertTrue(prompt.startsWith("【World setting】"), "group_orchestrator 必须前置 段1A 世界观");
+        assertTrue(prompt.contains("【World now】"), "group_orchestrator 应含段2D 世界动态");
         assertTrue(prompt.contains("rendered"));
     }
 
@@ -280,7 +280,7 @@ class PromptServiceTest {
         assertEquals("rendered", service.buildGroupOrchestratorPrompt(1L, 1L, "成员摘要", "最近消息"));
     }
 
-    // ==================== P1-6 段装配去重（2026-11-09） ====================
+    // ==================== P1-6 段装配去重 ====================
 
     /**
      * action_gen 出口按段头去重：人设段与感知段各注一次【当前环境】、事实段与感知段各带一行

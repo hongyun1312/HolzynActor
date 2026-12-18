@@ -18,9 +18,9 @@
 
 package com.holzyn.actor.domain.agent.plugin;
 
-import com.holzyn.actor.shared.dto.ActionResolved;
-import com.holzyn.actor.shared.dto.MemoryWrite;
-import com.holzyn.actor.shared.port.MemoryPort;
+import com.holzyn.actor.shared.dto.agent.ActionResolved;
+import com.holzyn.actor.shared.dto.memory.MemoryWrite;
+import com.holzyn.actor.shared.port.memory.MemoryPort;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;

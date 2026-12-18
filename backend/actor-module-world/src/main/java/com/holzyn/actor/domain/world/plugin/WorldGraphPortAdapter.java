@@ -19,7 +19,7 @@
 package com.holzyn.actor.domain.world.plugin;
 
 import com.holzyn.actor.domain.world.service.WorldGraphQueryService;
-import com.holzyn.actor.shared.port.WorldGraphPort;
+import com.holzyn.actor.shared.port.world.WorldGraphPort;
 import com.holzyn.actor.shared.view.WorldGraphVO;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;

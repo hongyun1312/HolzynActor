@@ -26,11 +26,11 @@ import com.holzyn.actor.domain.mapgen.model.MapProfile;
 import com.holzyn.actor.domain.mapgen.model.RoadTopology;
 import com.holzyn.actor.shared.port.AiGateway;
 import com.holzyn.actor.shared.port.IdentityPort;
-import com.holzyn.actor.shared.port.LocationQueryPort;
+import com.holzyn.actor.shared.port.world.LocationQueryPort;
 import com.holzyn.actor.shared.port.PromptCatalog;
 import com.holzyn.actor.shared.port.TraceContextPort;
 import com.holzyn.actor.shared.port.UsageMeter;
-import com.holzyn.actor.shared.port.WorldSeedPort;
+import com.holzyn.actor.shared.port.worldgen.WorldSeedPort;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -111,13 +111,18 @@ class MapGenStagesTest {
 
     /**
      * 世界观完全没给禁忌/大类时，必须落到默认清单（否则 S2 的三道闸门会少一道）。
+     *
+     * <p>默认清单带时代档：没声明时代的世界按前工业处理，因此「现代设施/摩天楼」两组也在其中，
+     * 免得提示词与闸门各说一套（前者让 AI 随便画、后者再默默拍掉）。</p>
      */
     @Test
-    @DisplayName("S0 解析：缺禁忌清单时回落默认清单")
+    @DisplayName("S0 解析：缺禁忌清单时回落默认清单（含时代档）")
     void profileParseFallsBackToDefaultForbidden() throws Exception {
         MapProfile p = newProfileService().parse("{\"mapName\":\"某地\"}", SEED, SIZE);
         assertFalse(p.forbidden().isEmpty());
-        assertEquals(MapProfile.DEFAULT_FORBIDDEN, p.forbidden());
+        assertTrue(p.forbidden().containsAll(MapProfile.DEFAULT_FORBIDDEN), "通用禁忌必须在内");
+        assertEquals(com.holzyn.actor.domain.mapgen.model.MapAssetBans.defaultsFor(p.eraLevel()), p.forbidden(),
+                "默认禁忌必须由时代档决定，而不是写死一版");
         assertEquals(MapProfile.DEFAULT_CATEGORIES, p.allowedCategories());
     }
 

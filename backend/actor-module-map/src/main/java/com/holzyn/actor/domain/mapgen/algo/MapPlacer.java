@@ -69,7 +69,7 @@ public final class MapPlacer {
    /**
     * 契约住所落位结果（homeRef → 图上那栋主屋）。
     *
-    * <p>这是 M6「一户一屋」在落位器里的账本：世界数据里的每个住所必须对应图上唯一一栋具名主屋，
+ * <p>这是 「一户一屋」在落位器里的账本：世界数据里的每个住所必须对应图上唯一一栋具名主屋，
     * 坐标要能顺着 {@code homeRef} 回写到 {@code actor_npc_home}，角色才知道「我家在哪」。
     * 附属房命名（「渔家小院·柴房」）、菜畦归属、日程落点也都从这里取。</p>
     */
@@ -88,6 +88,21 @@ public final class MapPlacer {
    private String harborAnchor;
    /** 世界→地图契约（S4 的锚定依据；null = 走旧的随机铺满逻辑）。 */
    private WorldMapBrief brief;
+   /**
+    * Declared world level (premodern / industrial / modern / future / fantasy), used for names only.
+    *
+    * The layout does not change with the age; the words do. A settlement keeps its courtyards and its
+    * kitchen gardens in every era, but calling the store behind a four-storey house a firewood shed is
+    * how a modern town starts reading as a historical village.
+    */
+   private String eraLevel;
+   /**
+    * Whether the landform has salt water, used for the words on a wharf bank only.
+    *
+    * Defaults to true so every caller that predates the landform split keeps the island naming; the
+    * orchestrator passes the profile's own answer.
+    */
+   private boolean coastal = true;
    /** 田埂土路序号。 */
    private int fieldTrackSeq;
    /** 聚落中心（米）——农田、广场、街巷都按它算「离镇里多远」。 */
@@ -148,6 +163,49 @@ public final class MapPlacer {
    public static Result place(TerrainData terrain, TerrainParams params, long seed, List<AssetSpec> assets, List<RoadSpec> roads, Map<String, MapSites.Site> sites, WorldMapBrief brief) {
       MapPlacer placer = new MapPlacer(terrain, params, seed, MapPlacer.PlacementBudget.from(brief));
       placer.brief = brief;
+      return placeWith(placer, terrain, params, seed, assets, roads, sites);
+   }
+
+   /**
+    * 主流程入口（带时代档）：几何照旧，命名按世界时代选词。
+    *
+    * @param terrain  地形
+    * @param params   地形参数
+    * @param seed     种子
+    * @param assets   资产类型库
+    * @param roads    初始路网
+    * @param sites    语义落位点
+    * @param brief    世界→地图契约
+    * @param eraLevel 世界声明的时代档（null 按前现代处理）
+    * @return 落位结果
+    */
+   public static Result place(TerrainData terrain, TerrainParams params, long seed, List<AssetSpec> assets, List<RoadSpec> roads, Map<String, MapSites.Site> sites, WorldMapBrief brief, String eraLevel) {
+      return place(terrain, params, seed, assets, roads, sites, brief, eraLevel, true);
+   }
+
+   /**
+    * Main entry with the world's age and landform.
+    *
+    * The landform decides what a wharf keeps on its bank: a sea harbour has a net shed, an inland
+    * river wharf has a goods shed. Geometry is unchanged either way - the pier is placed on whatever
+    * water the world has, and only the naming follows the coast.
+    *
+    * @param terrain   terrain
+    * @param params    terrain parameters
+    * @param seed      seed
+    * @param assets    asset type library
+    * @param roads     initial road network
+    * @param sites     semantic anchors
+    * @param brief     world to map contract
+    * @param eraLevel  declared tech level, null reads as pre-modern
+    * @param coastal   whether the landform has salt water to build on
+    * @return placement result
+    */
+   public static Result place(TerrainData terrain, TerrainParams params, long seed, List<AssetSpec> assets, List<RoadSpec> roads, Map<String, MapSites.Site> sites, WorldMapBrief brief, String eraLevel, boolean coastal) {
+      MapPlacer placer = new MapPlacer(terrain, params, seed, MapPlacer.PlacementBudget.from(brief));
+      placer.brief = brief;
+      placer.eraLevel = eraLevel;
+      placer.coastal = coastal;
       return placeWith(placer, terrain, params, seed, assets, roads, sites);
    }
 
@@ -1136,7 +1194,7 @@ public final class MapPlacer {
          if (this.canPlace(bx, bz, bw, bd, rot)) {
             this.commit(bx, bz, bw, bd, rot);
             boolean shed = this.rng.nextDouble() < 0.45;
-            String suffix = shed ? "柴房" : "灶房";
+            String suffix = MapEraNaming.annexName(shed, this.eraLevel);
             String name = homeName == null ? suffix : homeName + "·" + suffix;
             this.features.add(new PlacedFeature(this.nextCode(shed ? "f_shed" : "f_kitchen"), name, "民居", "building", spec.code(), bx, bz, bw, bd, rot, Math.max(2.2, mainHeight * 0.55), 1, this.elevationAt(bx, bz), spec.wallColor(), rearRoof(spec.roofColor()), shed ? "shed" : "gable", bx - nx * (bd / (double)2.0F), bz - nz * (bd / (double)2.0F), rot, this.rect(bx, bz, bw, bd, rot), "{\"annex\":true,\"owner\":\"" + homeRef + "\"}", (String)null, 0, 1));
             this.parcels.add(new PlacedParcel(this.nextCode("parcel_annex"), "homestead", bx, bz, bw * bd, (double)this.t.buildable[Math.max(0, this.cellIndex(bx, bz))], this.rect(bx, bz, bw, bd, rot), (String)null, (String)null));
@@ -1276,7 +1334,7 @@ public final class MapPlacer {
             String var10000;
             switch (kind) {
                case 0 -> var10000 = homeName != null ? homeName : nameOr(home, cx, cz);
-               case 1 -> var10000 = owner + (q[0] > (double)0.0F ? "东厢房" : "西厢房");
+               case 1 -> var10000 = owner + MapEraNaming.wingName(q[0] > (double)0.0F, this.eraLevel);
                case 2 -> var10000 = "院门";
                default -> var10000 = null;
             }
@@ -1330,7 +1388,7 @@ public final class MapPlacer {
 
          String parcelCode = this.nextCode("parcel_court");
          this.parcels.add(new PlacedParcel(parcelCode, "homestead", cx, cz, 283.86000000000007, (double)this.t.buildable[Math.max(0, this.cellIndex(cx, cz))], this.rect(cx, cz, (double)17.0F, 17.4, rot), road.code(), (String)codes.get(0)));
-         this.groups.add(new PlacedGroup(this.nextCode("grp_court"), "三合院", "courtyard", cx, cz, 9.2, rot, home.code(), "正屋坐北、东西厢房、院门朝巷"));
+         this.groups.add(new PlacedGroup(this.nextCode("grp_court"), MapEraNaming.courtyardName(this.eraLevel), "courtyard", cx, cz, 9.2, rot, home.code(), "正屋坐北、东西厢房、院门朝巷"));
          ++this.builtDwellings;
          this.builtOutbuildings += 2;
          return true;
@@ -1579,7 +1637,7 @@ public final class MapPlacer {
          this.commit(x, z, d, w, rot);
          int ci = this.rng.nextInt(crops.length);
          String ownerRef = owner == null ? "" : owner.homeRef();
-         this.features.add(new PlacedFeature(this.nextCode("f_garden"), owner == null ? "菜畦" : owner.homeName() + "·菜畦", "生产", "field", field == null ? null : field.code(), x, z, d, w, rot, 0.18, 1, this.elevationAt(x, z), (String)null, soil[ci], (String)null, x, z, rot, poly, "{\"crop\":\"" + crops[ci] + "\",\"garden\":true,\"ridge\":true" + (ownerRef.isEmpty() ? "" : ",\"owner\":\"" + ownerRef + "\"") + "}", (String)null, 0, 1));
+         this.features.add(new PlacedFeature(this.nextCode("f_garden"), owner == null ? MapEraNaming.gardenName(this.eraLevel) : owner.homeName() + "·" + MapEraNaming.gardenName(this.eraLevel), "生产", "field", field == null ? null : field.code(), x, z, d, w, rot, 0.18, 1, this.elevationAt(x, z), (String)null, soil[ci], (String)null, x, z, rot, poly, "{\"crop\":\"" + crops[ci] + "\",\"garden\":true,\"ridge\":true" + (ownerRef.isEmpty() ? "" : ",\"owner\":\"" + ownerRef + "\"") + "}", (String)null, 0, 1));
          this.parcels.add(new PlacedParcel(this.nextCode("parcel_garden"), "garden", x, z, polyArea(poly), (double)this.t.buildable[Math.max(0, this.cellIndex(x, z))], poly, (String)null, (String)null));
          return true;
       }
@@ -1843,7 +1901,7 @@ public final class MapPlacer {
                         this.commit(bx, bz, bw, bd, rot);
                         String rear = this.nextCode("f_rear");
                         var10000 = this.features;
-                        String var10004 = ownerPrefix + "厢房";
+                        String var10004 = ownerPrefix + MapEraNaming.rearWingName(this.eraLevel);
                         var10005 = spec.category();
                         var10007 = spec.code();
                         double var10013 = Math.max(2.6, height * 0.62);
@@ -2485,7 +2543,7 @@ public final class MapPlacer {
                } else {
                   int seq = this.fieldTrackSeq + 1;
                   this.fieldTrackSeq = seq;
-                  RoadSpec spec = new RoadSpec("farm_link_" + seq, "下地土路", "track", 0, 2.2, "dirt", link, 0);
+                  RoadSpec spec = new RoadSpec("farm_link_" + seq, MapEraNaming.fieldAccessName(this.eraLevel), "track", 0, 2.2, "dirt", link, 0);
                   net.add(spec);
                   this.blockRoads(List.of(spec));
                   this.diag.merge("下地土路", 1, Integer::sum);
@@ -2809,7 +2867,7 @@ public final class MapPlacer {
                   List<double[]> thin = RoadRouter.simplify(cur, (double)1.5F);
                   if (thin.size() >= 2) {
                      int var10004 = this.fieldTrackSeq + 1;
-                     RoadSpec track = new RoadSpec("farm_" + (this.fieldTrackSeq = var10004), "田埂土路" + this.fieldTrackSeq, "track", 0, 1.8, "dirt", thin, 0);
+                     RoadSpec track = new RoadSpec("farm_" + (this.fieldTrackSeq = var10004), MapEraNaming.farmTrackName(this.eraLevel) + this.fieldTrackSeq, "track", 0, 1.8, "dirt", thin, 0);
                      net.add(track);
                      this.blockRoads(List.of(track));
                      ++added;
@@ -3786,7 +3844,8 @@ public final class MapPlacer {
       }
       int placed = 0;
       String[] roles = new String[]{"warehouse", "shed"};
-      String[] names = new String[]{"仓栈", "渔具棚"};
+      // A net shed belongs on a sea harbour bank; an inland river wharf keeps goods, not nets.
+      String[] names = this.coastal ? new String[]{"仓栈", "渔具棚"} : new String[]{"仓栈", "货棚"};
       double span = (double)this.size * this.mpc;
       // 沿哪条路摆：优先码头引道；但村道本来就修到桥头时引道只有零两米（
       // 那种情况下"沿引道"没有空间），改沿<b>最近的那条路</b>的末段摆——它就是进出码头的路。
@@ -6109,13 +6168,14 @@ public final class MapPlacer {
       return null;
    }
 
-   private static String genericBuildingName(String category, double x, double z) {
-      String[] pool = (String[])GENERIC_BUILDING_NAMES.getOrDefault(category, GENERIC_FALLBACK_NAMES);
+   private String genericBuildingName(String category, double x, double z) {
+      String[] pool = MapEraNaming.buildingNames(category, this.eraLevel,
+              (String[])GENERIC_BUILDING_NAMES.getOrDefault(category, GENERIC_FALLBACK_NAMES));
       int h = Objects.hash(new Object[]{category, Math.round(x * (double)0.5F), Math.round(z * (double)0.5F)});
       return pool[Math.abs(h) % pool.length];
    }
 
-   private static String nameOr(AssetSpec spec, double x, double z) {
+   private String nameOr(AssetSpec spec, double x, double z) {
       String n = spec.name();
       return n != null && !n.isBlank() ? n : genericBuildingName(spec.category(), x, z);
    }

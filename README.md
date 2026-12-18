@@ -10,7 +10,7 @@
 >
 > — Gabriel García Márquez, *Living to Tell the Tale*
 
-![version](https://img.shields.io/badge/version-v1.1.4--beta.1-2F81F7?style=flat-square)
+![version](https://img.shields.io/badge/version-v1.1.5--beta.1-2F81F7?style=flat-square)
 ![license](https://img.shields.io/badge/license-Apache--2.0-blue?style=flat-square)
 ![java](https://img.shields.io/badge/Java-21-ED8B00?style=flat-square)
 ![desktop](https://img.shields.io/badge/desktop-Windows-6C7A89?style=flat-square)
@@ -90,13 +90,12 @@ An open-source AI world simulation engine: give it a lore brief, skip the script
 - **Groups organise themselves**: meso-level organisations form around affiliation and events; the macro society evolves with population, economy and factions. Harvests move grain prices, prices move livelihoods, livelihoods move factions.
 - **Families continue**: romance, marriage, childbirth, inheritance and bereavement memories all happen in world time.
 
-### Three ways to be there
+### Two ways to be there
 
 | Mode | Time basis | What you can do |
 |---|---|---|
 | **World** | World clock | Watch from the map, cut in, trigger actions, inject events, adjust time and weather |
 | **Conversation** | Frozen moment | Talk one-to-one or in a group with awake characters in the same place; on confirmation, relationships and memories settle — the conversation itself is not written into the world chronicle |
-| **Companion** | Real time | A companion character keeps their own schedule, mood, diary and private time, reaches out to you first, and can walk with you into a world |
 
 - **World live view**: real-time events, what each character is doing, macro snapshots and the world clock — without opening the map.
 - **World graph and decision traces**: time, places, characters, events, relations, factions and macro state are all queryable; a single decision's perception, thinking, action and learning can be opened segment by segment.
@@ -139,16 +138,16 @@ If all you want is good dialogue, a persona prompt over a chat model is cheaper 
 
 ## Architecture
 
-The backend is a single Spring Boot monolith split into 21 Maven modules around "shared contract + plugins + container + assembly root":
+The backend is a single Spring Boot monolith split into 19 Maven modules around "shared contract + plugins + container + assembly root":
 
 - `actor-shared` — the only cross-module contract layer: ports, read-only DTOs, domain events and the simulation kernel, with zero framework dependencies;
 - `actor-runtime` — a lightweight in-process container: plugin registry, port-binding self-check, tick scheduling and the event bus;
-- `actor-infra-ai` plus 16 `actor-module-*` modules — the AI gateway, 15 business plugins and 1 swappable memory implementation; plugins have no compile-time dependencies on each other;
+- `actor-infra-ai` plus 14 `actor-module-*` modules — the AI gateway and 14 business plugins; plugins have no compile-time dependencies on each other;
 - `actor-app` — the single assembly point and the single packaging point; the Spring context is assembled only here.
 
-The 16 plugins are grouped into three engines: the world engine (5 — world, map, item, worldgen, unity), the character engine (6 — npc, agent, growth, memory, dialogue, companion) and the shared layer (5 — project, decision, platform, ops, infra-ai).
+The 15 plugins are grouped into three engines: the world engine (5 — world, map, item, worldgen, unity), the character engine (5 — npc, agent, growth, memory, dialogue) and the shared layer (5 — project, decision, platform, ops, infra-ai).
 
-Cross-module calls go only through `shared.port`; every business table has exactly one write path; time is read only from `SimClock`; every AI call goes through `AiGateway`. Memory was the first swappable implementation: `legacy` (persisted), `life` (life memory) and `ephemeral` (in-process rehearsal) are selected by configuration, with no changes in calling code.
+Cross-module calls go only through `shared.port`; every business table has exactly one write path; time is read only from `SimClock`; every AI call goes through `AiGateway`. Memory was the first swappable implementation: `legacy` (persisted) and `ephemeral` (in-process rehearsal) are selected by configuration, with no changes in calling code.
 
 The frontend is Vue 3, organised as `features/<domain>`. The desktop app uses Electron to launch the backend sidecar and owns the window, tray and auto-update.
 

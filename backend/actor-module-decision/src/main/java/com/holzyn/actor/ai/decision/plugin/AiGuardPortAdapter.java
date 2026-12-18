@@ -21,7 +21,7 @@ package com.holzyn.actor.ai.decision.plugin;
 import com.holzyn.actor.ai.decision.gate.GuardSemanticJudge;
 import com.holzyn.actor.ai.guard.GuardRailPolicy;
 import com.holzyn.actor.ai.guard.GuardRailTracker;
-import com.holzyn.actor.shared.port.AiGuardPort;
+import com.holzyn.actor.shared.port.ai.AiGuardPort;
 
 /**
  * {@link AiGuardPort} 的过渡实现：转发到 legacy 的 {@code GuardRailPolicy} + {@code GuardRailTracker}。

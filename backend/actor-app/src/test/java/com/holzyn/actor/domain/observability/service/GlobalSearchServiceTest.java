@@ -19,9 +19,9 @@
 package com.holzyn.actor.domain.observability.service;
 
 import com.holzyn.actor.shared.error.BizException;
-import com.holzyn.actor.shared.dto.KnowledgeDocBrief;
-import com.holzyn.actor.shared.dto.NpcDiagnosticView;
-import com.holzyn.actor.shared.port.NpcDiagnosticsPort;
+import com.holzyn.actor.shared.dto.memory.KnowledgeDocBrief;
+import com.holzyn.actor.shared.dto.character.NpcDiagnosticView;
+import com.holzyn.actor.shared.port.character.NpcDiagnosticsPort;
 import com.holzyn.actor.domain.observability.vo.GlobalSearchVO;
 import com.holzyn.actor.domain.project.entity.ActorProject;
 import com.holzyn.actor.domain.project.repository.ActorProjectRepository;
@@ -45,50 +45,51 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * GlobalSearchService 单元测试（观测域·只读端点的行为断言）。
+ * Unit tests for GlobalSearchService, asserting the behaviour of the read-only observability endpoint.
  *
- * <p>职责：锁定「五类分组与顺序 / 类型过滤与非法类型回退 / 空关键词与超长关键词 /
- * limit 截断标记 / 单类型失败隔离 / 摘要截断 / 跳转路径 / 条数上限下传」。</p>
+ * Covers the five groups and their order, type filtering and the fallback for an unknown type, empty and over long
+ * keywords, the limit truncation flag, isolation of a single failing type, snippet truncation, the navigation routes,
+ * and the per-type cap passed down to the repositories.
  */
 class GlobalSearchServiceTest {
 
     private NpcDiagnosticsPort npcDiagnosticsPort;
-    private com.holzyn.actor.shared.port.LocationQueryPort locationRepository;
-    private com.holzyn.actor.shared.port.WorldEventQueryPort eventRepository;
-    private com.holzyn.actor.shared.port.CharacterKnowledgePort characterKnowledgePort;
-    private com.holzyn.actor.shared.port.ProjectPort projectPort;
+    private com.holzyn.actor.shared.port.world.LocationQueryPort locationRepository;
+    private com.holzyn.actor.shared.port.world.WorldEventQueryPort eventRepository;
+    private com.holzyn.actor.shared.port.memory.CharacterKnowledgePort characterKnowledgePort;
+    private com.holzyn.actor.shared.port.project.ProjectPort projectPort;
     private GlobalSearchService service;
 
     @BeforeEach
     void setUp() {
         npcDiagnosticsPort = Mockito.mock(NpcDiagnosticsPort.class);
-        locationRepository = Mockito.mock(com.holzyn.actor.shared.port.LocationQueryPort.class);
-        eventRepository = Mockito.mock(com.holzyn.actor.shared.port.WorldEventQueryPort.class);
-        characterKnowledgePort = Mockito.mock(com.holzyn.actor.shared.port.CharacterKnowledgePort.class);
-        projectPort = Mockito.mock(com.holzyn.actor.shared.port.ProjectPort.class);
+        locationRepository = Mockito.mock(com.holzyn.actor.shared.port.world.LocationQueryPort.class);
+        eventRepository = Mockito.mock(com.holzyn.actor.shared.port.world.WorldEventQueryPort.class);
+        characterKnowledgePort = Mockito.mock(com.holzyn.actor.shared.port.memory.CharacterKnowledgePort.class);
+        projectPort = Mockito.mock(com.holzyn.actor.shared.port.project.ProjectPort.class);
         service = new GlobalSearchService(npcDiagnosticsPort, locationRepository, eventRepository,
                 characterKnowledgePort, projectPort);
     }
 
-    /** 造一个角色诊断行 */
+    /** Builds a character diagnostic row. */
     private NpcDiagnosticView character(Long id, String name, String detail) {
         return character(id, name, detail, "青禾村村民");
     }
 
-    /** 造一个角色诊断行（可指定 title） */
+    /** Builds a character diagnostic row with an explicit title. */
     private NpcDiagnosticView character(Long id, String name, String detail, String title) {
         return new NpcDiagnosticView(id, 1L, name, "special", title, detail, null, null, null, null,
                 null, "药铺掌柜", null, null, null, null, null, null, null, null, null, null, null, null,
                 null, null, 0);
     }
 
-    /** 造一个地点 */
-    private com.holzyn.actor.shared.dto.WorldLocationView location(Long id, String name, String intro) {
-        return new com.holzyn.actor.shared.dto.WorldLocationView(
+    /** Builds a location. */
+    private com.holzyn.actor.shared.dto.world.WorldLocationView location(Long id, String name, String intro) {
+        return new com.holzyn.actor.shared.dto.world.WorldLocationView(
                 id, name, "outdoor", intro, null, null, null, null, null, null);
     }
 
-    /** 造一个事件 */
+    /** Builds an event. */
     private ActorEvent event(Long id, String title, String content) {
         ActorEvent e = new ActorEvent();
         e.setId(id);
@@ -98,17 +99,17 @@ class GlobalSearchServiceTest {
         return e;
     }
 
-    /** 造一个知识文档 */
-    private com.holzyn.actor.shared.dto.KnowledgeDocBrief knowledge(Long id, String title, String content) {
-        return new com.holzyn.actor.shared.dto.KnowledgeDocBrief(id, null, title, content);
+    /** Builds a knowledge document. */
+    private com.holzyn.actor.shared.dto.memory.KnowledgeDocBrief knowledge(Long id, String title, String content) {
+        return new com.holzyn.actor.shared.dto.memory.KnowledgeDocBrief(id, null, title, content);
     }
 
-    /** 造一个项目（全局搜索走 P17 的详情投影） */
-    private com.holzyn.actor.shared.dto.ProjectDetailView project(Long id, String name, String summary) {
-        return new com.holzyn.actor.shared.dto.ProjectDetailView(id, 5L, name, "qinghe", 0, summary, null, null);
+    /** Builds a project; from global search reads the detail projection of P17. */
+    private com.holzyn.actor.shared.dto.project.ProjectDetailView project(Long id, String name, String summary) {
+        return new com.holzyn.actor.shared.dto.project.ProjectDetailView(id, 5L, name, "qinghe", 0, summary, null, null);
     }
 
-    /** 五类全命中：分组顺序固定为 character → location → event → knowledge → project */
+    /** All five types hit, with the group order fixed at character, location, event, knowledge and project. */
     @Test
     void returnsGroupedHitsInTypeOrder() {
         Mockito.when(npcDiagnosticsPort.searchCharacters(Mockito.anyLong(), Mockito.any(), Mockito.anyInt()))
@@ -139,7 +140,7 @@ class GlobalSearchServiceTest {
         assertFalse(vo.truncated());
     }
 
-    /** 类型过滤：只查指定类型，其余仓库不被调用 */
+    /** Type filtering queries only the requested types and leaves the other repositories untouched. */
     @Test
     void typesFilterRestrictsSearch() {
         Mockito.when(npcDiagnosticsPort.searchCharacters(Mockito.anyLong(), Mockito.any(), Mockito.anyInt()))
@@ -154,25 +155,25 @@ class GlobalSearchServiceTest {
                 .search(Mockito.anyLong(), Mockito.any(), Mockito.anyInt());
     }
 
-    /** 非法类型字面量 → 回退为「全部类型」（不让用户因为拼错类型而搜不到东西） */
+    /** An unknown type literal falls back to every type, so a mistyped type never leaves the user with no results. */
     @Test
     void unknownTypesFallBackToAll() {
         GlobalSearchVO vo = service.search(5L, "沈", "npc,foobar", null);
-        // 全部仓库被调用（返回空 → 无分组），不抛异常
+        // Every repository is queried and returns nothing, so there are no groups and no exception is thrown
         Mockito.verify(npcDiagnosticsPort).searchCharacters(Mockito.anyLong(), Mockito.any(), Mockito.anyInt());
         Mockito.verify(eventRepository).search(Mockito.anyLong(), Mockito.any(), Mockito.anyInt());
         assertEquals(0, vo.total());
         assertTrue(vo.groups().isEmpty());
     }
 
-    /** 空白关键词 → 400 业务异常 */
+    /** A blank keyword raises a business exception that maps to HTTP 400. */
     @Test
     void blankQueryRejected() {
         assertThrows(BizException.class, () -> service.search(5L, null, null, null));
         assertThrows(BizException.class, () -> service.search(5L, "   ", null, null));
     }
 
-    /** 关键词两侧空白被去除；超长关键词截断到 64 字符（不报错） */
+    /** Whitespace around the keyword is trimmed and an over long keyword is cut to 64 characters without an error. */
     @Test
     void keywordIsTrimmedAndTruncated() {
         GlobalSearchVO vo = service.search(5L, "  沈砚秋  ", null, null);
@@ -183,7 +184,7 @@ class GlobalSearchServiceTest {
         assertEquals(64, vo2.q().length());
     }
 
-    /** limit 生效：单类型条数上限 8，并被总配额截断 */
+    /** The limit applies: a single type is capped at eight items and the total quota truncates the result as well. */
     @Test
     void limitCapsTotalAndMarksTruncated() {
         List<NpcDiagnosticView> many = java.util.stream.IntStream.rangeClosed(1, 20)
@@ -202,14 +203,14 @@ class GlobalSearchServiceTest {
         assertFalse(perType.truncated());
     }
 
-    /** 每类型条数上限被下传给仓储（limit 必须带下去，不得全表加载） */
+    /** The per-type cap is passed down to the repository, because the limit has to reach the query and never loads a whole table. */
     @Test
     void pageableLimitPassedDown() {
         service.search(5L, "角色", "character", 2);
         Mockito.verify(npcDiagnosticsPort).searchCharacters(Mockito.eq(5L), Mockito.eq("角色"), Mockito.eq(2));
     }
 
-    /** 单类型仓库异常 → 只丢该组，其余类型照常返回 */
+    /** A failing repository for one type drops only that group while the other types still return normally. */
     @Test
     void singleTypeFailureIsIsolated() {
         Mockito.when(npcDiagnosticsPort.searchCharacters(Mockito.anyLong(), Mockito.any(), Mockito.anyInt()))
@@ -223,10 +224,10 @@ class GlobalSearchServiceTest {
         assertEquals(1, vo.total());
     }
 
-    /** 摘要：去换行 + 超长截断（≤120 + 省略号）；空文本 → null */
+    /** Snippets drop line breaks and truncate long text to 120 characters plus an ellipsis, while empty text becomes null. */
     @Test
     void snippetIsFlattenedAndTruncated() {
-        // title 置空以逼出 detail 作为摘要（有 title 时优先用 title）
+        // The title is left empty so that detail becomes the snippet, since a present title takes priority
         NpcDiagnosticView c = character(1L, "沈砚秋", "第一行\n第二行\t第三行 " + "字".repeat(300), null);
         Mockito.when(npcDiagnosticsPort.searchCharacters(Mockito.anyLong(), Mockito.any(), Mockito.anyInt()))
                 .thenReturn(List.of(c));
@@ -239,11 +240,11 @@ class GlobalSearchServiceTest {
         assertFalse(snippet.contains("\n"), "换行已压平");
         assertTrue(snippet.length() <= 121, "截断到 120 + 省略号，实际 " + snippet.length());
         assertTrue(snippet.endsWith("…"));
-        // 无简介 → snippet 为 null（不是空串）
+        // With no intro the snippet is null rather than an empty string
         assertEquals(null, vo.groups().get(1).items().get(0).snippet());
     }
 
-    /** 元信息拼接：空值跳过、去重 */
+    /** Meta concatenation skips blank values and removes duplicates. */
     @Test
     void metaSkipsBlanks() {
         Mockito.when(npcDiagnosticsPort.searchCharacters(Mockito.anyLong(), Mockito.any(), Mockito.anyInt()))
@@ -251,14 +252,14 @@ class GlobalSearchServiceTest {
         GlobalSearchVO vo = service.search(5L, "沈", "character", null);
         assertEquals("特殊角色 · 药铺掌柜", vo.groups().get(0).items().get(0).meta());
 
-        // 项目类型：meta 取 code
+        // For the project type the meta carries the code
         Mockito.when(projectPort.searchByKeyword(Mockito.anyLong(), Mockito.any(), Mockito.anyInt()))
                 .thenReturn(List.of(project(5L, "青禾村", null)));
         GlobalSearchVO vo2 = service.search(5L, "青禾", "project", null);
         assertEquals("qinghe", vo2.groups().get(0).items().get(0).meta());
     }
 
-    /** 无命中 → 空分组 + total 0 + truncated false */
+    /** No hits produce an empty group list, a total of 0 and a false truncated flag. */
     @Test
     void noHitsProducesEmptyResult() {
         GlobalSearchVO vo = service.search(5L, "不存在的词", null, null);
@@ -268,7 +269,7 @@ class GlobalSearchServiceTest {
         assertEquals(5L, vo.projectId());
     }
 
-    /** 事件元信息：无 gameHour 时退回地点名 */
+    /** Event meta falls back to the location name when there is no game hour. */
     @Test
     void eventMetaFallsBackToLocation() {
         ActorEvent e = new ActorEvent();

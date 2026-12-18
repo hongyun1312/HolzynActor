@@ -101,7 +101,7 @@ public class WorldMirrorSyncService {
      * 只镜像「用户级（{@code project_id is null}）+ 本世界覆盖」的行：别的世界写在本表里的
      * 覆盖配置不许串进这个世界，否则会出现"世界 A 的自定义供应商改掉了世界 B 的模型"。</p>
      *
-     * <p>R5 起两侧表名不同：读 {@code entry.registryTable()}（旧名 + PUBLIC），
+ * <p> 起两侧表名不同：读 {@code entry.registryTable}（旧名 + PUBLIC），
      * 写 {@code entry.worldTable()}（新名 + 10 schema 之一）。列集合按世界库列序取交集，
      * 于是"目录库还没 A4 迁移、多出旧列"也不会让插入报列数不符。</p>
      *
@@ -133,7 +133,7 @@ public class WorldMirrorSyncService {
         List<String> columns = JdbcRowCopier.commonColumns(worldConn, entry.worldTable(),
                 regConn, entry.registryTable());
         if (columns.isEmpty()) {
-            // 世界库缺这张表：说明基线不完整（R5 基线应含全部镜像表）。直接失败更好，
+            // 世界库缺这张表：说明基线不完整（基线应含全部镜像表）。直接失败更好，
             // 否则会留下"镜像表不存在"的隐性缺口，等某条查询时才炸。
             throw new IllegalStateException("世界库缺少镜像表：" + entry.worldTable()
                     + "（世界库 schema 与该版本不匹配）");

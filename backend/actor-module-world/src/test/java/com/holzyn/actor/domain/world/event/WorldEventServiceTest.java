@@ -23,10 +23,10 @@ import com.holzyn.actor.domain.world.entity.ActorEventArchive;
 import com.holzyn.actor.domain.world.repository.ActorEventArchiveRepository;
 import com.holzyn.actor.domain.world.repository.ActorEventRepository;
 import com.holzyn.actor.domain.world.service.WorldClockService;
-import com.holzyn.actor.shared.dto.WorldEventCommand;
-import com.holzyn.actor.shared.dto.WorldEventQuery;
-import com.holzyn.actor.shared.dto.WorldEventView;
-import com.holzyn.actor.shared.port.WorldEventListener;
+import com.holzyn.actor.shared.dto.world.WorldEventCommand;
+import com.holzyn.actor.shared.dto.world.WorldEventQuery;
+import com.holzyn.actor.shared.dto.world.WorldEventView;
+import com.holzyn.actor.shared.port.world.WorldEventListener;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -94,7 +94,7 @@ class WorldEventServiceTest {
 
         ObjectProvider<com.holzyn.actor.domain.world.service.TimelineService> timelineProvider =
                 mock(ObjectProvider.class);
-        // R4a-A3：世界事件双写账本 + 秒级时刻来源（两者都是契约；本测试只关心「调没调、参数对不对」）
+        // 世界事件双写账本 + 秒级时刻来源（两者都是契约；本测试只关心「调没调、参数对不对」）
         eventJournal = mock(com.holzyn.actor.shared.kernel.EventJournal.class);
         simClock = mock(com.holzyn.actor.shared.kernel.SimClock.class);
         when(simClock.gameSecond(PROJECT_ID)).thenReturn(3600L);

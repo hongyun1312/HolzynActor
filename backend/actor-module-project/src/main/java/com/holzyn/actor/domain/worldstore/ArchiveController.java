@@ -29,7 +29,7 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 
 /**
- * 归档包的通用导入接口（{@code .holzyn}：世界 / 陪伴档案，按包内清单自动分派）。
+ * 归档包的通用导入接口（{@code .holzyn}：世界或其他插件内容，按包内清单自动分派）。
  *
  * <p><b>为什么另开一个 {@code /api/archives}</b>：原来的 {@code /api/worlds/import} 语义是
  * "导入一个世界"，返回结构也是世界专用的。容器化之后同一个文件可能是世界，也可能是角色档案，
@@ -55,8 +55,8 @@ public class ArchiveController {
      *
      * @param file 归档包（multipart）
      *
-     * @return 导入结果：世界包返回 {@code world}；角色档案返回 {@code reports}（冲突项为
-     *         {@code status=CONFLICT}，前端应询问用户后带模式重试陪伴导入端点）
+     * @return 导入结果：世界包返回 {@code world}；插件内容返回 {@code reports}（冲突项为
+     *         {@code status=CONFLICT}，由对应插件决定如何重试）
      *
      * @throws BizException 400 文件为空/包损坏；422 包里没有本版本认识的内容
      */

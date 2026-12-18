@@ -40,22 +40,20 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 目录库 / 世界库的「存档索引列」增量迁移校验（V1.1.2-beta.1 M2）。
+ * Validation of the incremental migration that adds the archive index columns to the catalog and world databases.
  *
- * <p>为什么必须真跑数据库：V101/V201 是手写的 {@code alter table ... add column if not exists}，
- * 语法错、列名少写、默认值写反都不会被任何编译期检查发现；而它们的失败方式极其难受——
- * 目录库缺列 → 存档列表 500；世界库缺列 → 进世界后随便点一个页面就 500（读实体缺列）。</p>
+ * The database must really run because the migrations are hand-written column additions, where a syntax error, a
+ * misspelled column, or an inverted default is caught by no compile-time check, and their failure modes are painful:
+ * a missing catalog column returns 500 on the save list, and a missing world column returns 500 on any page opened
+ * after entering the world, because reading the entity fails.
  *
- * <p>三条断言：</p>
- * <ol>
- *   <li>V100+V101 跑完后 12 个索引列齐全，{@code world_status} 默认 {@code closed}，
- *       {@code uk_project_uid} 是唯一索引；</li>
- *   <li>V200+V201 跑完后，两库 {@code actor_project} 的列集合<b>逐列相同</b>
- *       （同一个 Hibernate 实体在两个库里都要能读，缺一列就是运行期 500）；</li>
- *   <li>不指定 {@code world_status} 插入的行落到 {@code closed}（历史行被默认值补齐）。</li>
- * </ol>
+ * The three assertions are as follows. After the baseline and the index migration, all 12 index columns exist, the
+ * world status defaults to closed, and the unique index on the project identifier is unique. After the world baseline
+ * and its index migration, the column sets of the project table in the two databases are identical column by column,
+ * since the same entity must be readable in both and one missing column means a runtime error. A row inserted without
+ * a world status lands on closed, so historical rows are filled by the default.
  *
- * <p>所属模块：test/config（系统底层 schema 治理）</p>
+ * The class belongs to the schema governance tests of the config test module.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class WorldIndexColumnsTest {
@@ -64,11 +62,15 @@ class WorldIndexColumnsTest {
 
     private static final String DB_WORLD = "ws_index_world";
 
-    /** 世界库的 10 个 schema（每个 schema 一份基线） */
+    /** The 10 schemas of the world database, each with its own baseline. */
     private static final List<String> WORLD_SCHEMAS = List.of(
             "act", "eco", "mnd", "ops", "per", "sct", "soc", "spc", "sys", "wld");
 
-    /** V101/V201 新增的 12 列 */
+    /** The 7 schemas of the catalog database, each with its own baseline. */
+    private static final List<String> REGISTRY_SCHEMAS = List.of(
+            "sys", "ops", "soc", "act", "per", "sct", "cmp");
+
+    /** The 12 columns added by the index migrations. */
     private static final List<String> INDEX_COLUMNS = List.of(
             "data_dir_name", "last_opened_at", "last_closed_at", "game_second", "character_count",
             "size_bytes", "world_status", "manifest_json", "token_in_total", "token_out_total",
@@ -81,10 +83,18 @@ class WorldIndexColumnsTest {
 
     @BeforeAll
     void applyMigrations() {
-        // 不带 target：跑到最新（目录库含 V101），与真实启动一致
-        Flyway.configure().dataSource(url(DB_REGISTRY), "sa", "")
-                .locations("classpath:db/migration/registry").load().migrate();
-        // 世界库是 10 个 schema 基线的组合（与 WorldDataSourceFactory 的跑法一致）
+        // No target version, so the migration runs to the latest, which for the catalog database includes the index
+        // migration, matching a real startup. One instance per schema, as production does: every schema now has a
+        // V1 baseline, so a single instance scanning the root would see seven migrations sharing version 1.
+        for (String schema : REGISTRY_SCHEMAS) {
+            Flyway.configure().dataSource(url(DB_REGISTRY), "sa", "")
+                    .locations("classpath:db/migration/registry/" + schema)
+                    .schemas(schema).defaultSchema(schema)
+                    .table("flyway_history_" + schema)
+                    .load().migrate();
+        }
+        // The world database is the combination of the 10 schema baselines, applied the same way as the production
+        // factory does.
         for (String schema : WORLD_SCHEMAS) {
             Flyway.configure().dataSource(url(DB_WORLD), "sa", "")
                     .locations("classpath:db/migration/world/" + schema)
@@ -95,7 +105,7 @@ class WorldIndexColumnsTest {
     }
 
     @Test
-    @DisplayName("目录库 6 schema 基线：12 个索引列齐全 + world_status 默认 closed + uk_project_uid 唯一")
+    @DisplayName("目录库 7 schema 基线：12 个索引列齐全 + world_status 默认 closed + uk_project_uid 唯一")
     void registryHasIndexColumns() throws SQLException {
         Set<String> cols = columns(DB_REGISTRY, "sys.project");
         for (String c : INDEX_COLUMNS) {
@@ -140,9 +150,9 @@ class WorldIndexColumnsTest {
         }
     }
 
-    // ------------------------------------------------------------------ 元数据工具
+    // ------------------------------------------------------------------ metadata helpers
 
-    /** 把 {@code schema.table} 拆成 {@code [SCHEMA, table]}；不带点时按 {@code PUBLIC} */
+    /** Splits a schema qualified table name into its schema and table parts, assuming the public schema when no dot is present. */
     private static String[] split(String table) {
         int dot = table.indexOf('.');
         return dot > 0
@@ -170,7 +180,7 @@ class WorldIndexColumnsTest {
         }
     }
 
-    /** 唯一索引的"列序列"描述（忽略 H2 自动生成的索引名） */
+    /** Description of the column sequence of a unique index, ignoring the index names H2 generates automatically. */
     private static List<String> uniqueIndexes(String db, String table) throws SQLException {
         String[] sn = split(table);
         List<String> out = new ArrayList<>();

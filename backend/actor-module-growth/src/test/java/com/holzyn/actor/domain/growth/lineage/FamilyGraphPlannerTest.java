@@ -30,7 +30,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 开局家族图规划器单测（M2 验收 A1–A3）。
+ * 开局家族图规划器单测（验收 A1–A3）。
  *
  * <p>守的是"家族结构不能荒谬"这条底线：同性婚配、未成年婚配、父母比子女还小、
  * 夫妻变成父女、死人在家谱里继续结婚——这些一旦漏进世界库，后面所有剧情都会歪。</p>
@@ -67,7 +67,7 @@ class FamilyGraphPlannerTest {
     /**
      * 按默认婚龄/年秒跑一次规划。
      *
-     * <p>R4b-B2：随机流由调用方派生（原来是方法内 {@code new Random(seed)}）。
+ * <p>：随机流由调用方派生（原来是方法内 {@code new Random(seed)}）。
      * 种子值 33 保持不变——所有确定性断言（同 seed 两次结果相同）照旧成立。</p>
      */
     private static FamilyGraphPlanner.Plan plan(List<FamilyGraphPlanner.CharSnap> chars,

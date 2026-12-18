@@ -23,9 +23,9 @@ import lombok.Data;
 import java.time.LocalDateTime;
 
 /**
- * 群聊成员实体，对应表 actor_dialogue_member（九模块规范化重构 原 actor_conversation_member，B5 普通 NPC 参与通道扩展）。
+ * 群聊成员实体，对应表 actor_dialogue_member（九模块规范化重构 原 actor_conversation_member， 普通 NPC 参与通道扩展）。
  * <p>职责：记录一次会话包含哪些成员（单聊 1 个，群聊多个），供对话编排按成员加载角色卡与上下文。
- * <b>B5（成员类型化，方案 A）</b>：新增 member_type（special 特殊 NPC / crowd 普通 NPC）+
+ * <b>（成员类型化，方案 A）</b>：新增 member_type（special 特殊 NPC / crowd 普通 NPC）+
  * member_name（名称快照，crowd 无角色卡时展示/渲染用）；character_id 语义扩展为「成员对象 id」——
  * special → actor_character.id（存量兼容，member_type 缺省 special）、crowd → actor_ordinary_npc.id。</p>
  */
@@ -43,15 +43,15 @@ public class ActorConversationMember {
     @Column(name = "conversation_id", nullable = false)
     private Long conversationId;
 
-    /** 成员类型（B5：special 特殊 NPC 缺省 / crowd 普通 NPC） */
+    /** 成员类型（special 特殊 NPC 缺省 / crowd 普通 NPC） */
     @Column(name = "member_type", length = 10)
     private String memberType = "special";
 
-    /** 成员对象 ID（B5：special→actor_character.id / crowd→actor_ordinary_npc.id；存量缺省 special） */
+    /** 成员对象 ID（special→actor_character.id / crowd→actor_ordinary_npc.id；存量缺省 special） */
     @Column(name = "character_id", nullable = false)
     private Long characterId;
 
-    /** 成员名称快照（B5：crowd 渲染/展示用；special 可空=查角色表） */
+    /** 成员名称快照（crowd 渲染/展示用；special 可空=查角色表） */
     @Column(name = "member_name", length = 50)
     private String memberName;
 
@@ -62,11 +62,11 @@ public class ActorConversationMember {
     /**
      * 插入前回调：填充加入时间与默认成员类型。
      */
-    /** 世界时间轴（游戏秒）：R5 起由 {@code WorldTimeListener} 统一填充，读不到时钟写 0 并告警。 */
+    /** 世界时间轴（游戏秒）： 起由 {@code WorldTimeListener} 统一填充，读不到时钟写 0 并告警。 */
     @Column(name = "game_second")
     private Long gameSecond;
 
-    /** 乐观锁版本号（R5 标准列）：JPA {@code @Version} 维护，每次更新 +1。 */
+    /** 乐观锁版本号（标准列）：JPA {@code @Version} 维护，每次更新 +1。 */
     @Version
     @Column(name = "row_version", nullable = false)
     private long rowVersion;

@@ -25,7 +25,7 @@ package com.holzyn.actor.domain.assistant.vo;
  * @param projectId    项目 ID
  * @param title        会话标题
  * @param defaultMode  默认回答模式（narrative/fact）
- * @param confirmMode  干预确认粒度（strict/standard/trust，M4）
+ * @param confirmMode 干预确认粒度（strict/standard/trust）
  * @param messageCount 消息数（含用户与助手；可空=未统计）
  * @param createdAt    创建时间
  * @param updatedAt    更新时间

@@ -1,7 +1,7 @@
 package com.holzyn.actor.domain.world.service;
 
 import com.holzyn.actor.domain.world.entity.ActorWorldFrame;
-import com.holzyn.actor.shared.dto.WorldFrameSnapshot;
+import com.holzyn.actor.shared.dto.world.WorldFrameSnapshot;
 import org.junit.jupiter.api.Test;
 
 import java.util.LinkedHashMap;
@@ -14,7 +14,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 世界帧摘要组装单元测试（世界演化与游戏时间系统 M6：场景化演化重构，domain/world/service，同包）。
+ * 世界帧摘要组装单元测试（世界演化与游戏时间系统：场景化演化重构，domain/world/service，同包）。
  * <p>职责：验证「今日世界状态」紧凑摘要的组装——各段（天气/宏观事件/信息包/环境变化）齐全、
  * 条数上限截断、空段降级、总长预算截断、无帧/非法返回空串。</p>
  * <p>设计依据：《HolzynActor_世界演化与游戏时间系统_开发路径_V1.0》§4.5（输入世界帧作导演事实源）。</p>

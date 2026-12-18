@@ -18,7 +18,7 @@
 
 package com.holzyn.actor.domain.debug.api;
 
-import com.holzyn.actor.shared.port.PromptInspectionPort;
+import com.holzyn.actor.shared.port.platform.PromptInspectionPort;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.GetMapping;

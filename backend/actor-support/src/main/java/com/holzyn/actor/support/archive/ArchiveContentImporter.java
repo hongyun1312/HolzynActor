@@ -35,7 +35,7 @@ public interface ArchiveContentImporter {
     /**
      * 本导入器认识的内容类型（与 {@link ArchiveContent#kind()} 对应，大小写不敏感）。
      *
-     * @return 内容类型（如 {@code companion}）
+     * @return 内容类型（如 {@code world}）
      */
     String kind();
 

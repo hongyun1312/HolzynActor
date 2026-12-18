@@ -23,8 +23,8 @@ import com.holzyn.actor.domain.npc.profile.entity.ActorCharacter;
 import com.holzyn.actor.domain.npc.profile.repository.ActorCharacterRepository;
 import com.holzyn.actor.domain.npc.relation.entity.ActorCharacterRelation;
 import com.holzyn.actor.domain.npc.relation.repository.ActorCharacterRelationRepository;
-import com.holzyn.actor.shared.dto.CharacterEdgeDraft;
-import com.holzyn.actor.shared.port.CharacterEdgePort;
+import com.holzyn.actor.shared.dto.character.CharacterEdgeDraft;
+import com.holzyn.actor.shared.port.character.CharacterEdgePort;
 import com.holzyn.actor.shared.util.NpcRefs;
 
 import java.util.List;
@@ -35,11 +35,11 @@ import java.util.Objects;
  *
  * <p><b>为什么直接落仓储而不是走某个领域服务</b>：{@code actor_character_relation} 目前没有
  * 「唯一写入口」的领域服务——写入散在成长域与 npc 侧各处。这一批正好把成长域的三处收成一个口，
- * 等 R7 搬 npc 时再连同 npc 侧的写点一起升格为构件内的关系服务；此刻再造一个中间层只是搬运对象。</p>
+ * 等 搬 npc 时再连同 npc 侧的写点一起升格为构件内的关系服务；此刻再造一个中间层只是搬运对象。</p>
  *
  * <p><b>为什么按「项目内全量 → 内存过滤」而不是给仓储加派生查询</b>：关系表的规模是「项目内角色数 × 少量边」，
  * 一个中型世界几千行；加一个 {@code findByProjectIdAndFromCharacterId...} 派生方法会把这条 SQL 固化进
- * 仓储接口，而它只在低频的婚配/出生/死亡链路上用。等 R7 有了真实性能数据再优化，不为想象中的热点建索引。</p>
+ * 仓储接口，而它只在低频的婚配/出生/死亡链路上用。等 有了真实性能数据再优化，不为想象中的热点建索引。</p>
  */
 public class CharacterEdgePortAdapter implements CharacterEdgePort {
 

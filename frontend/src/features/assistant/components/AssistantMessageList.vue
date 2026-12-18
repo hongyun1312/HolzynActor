@@ -12,7 +12,7 @@
   SPDX-License-Identifier: Apache-2.0
 -->
 <template>
-  <!-- 消息列表：meta（模式）/ tool（工具调用）/ token（流式正文）三类事件的展示，纯 props 渲染 -->
+  <!-- Message list: mode chips, tool calls and streaming content -->
   <div ref="listEl" class="assistant-list" data-testid="assistant-list">
     <template v-if="messages.length">
       <div v-for="m in messages" :key="m.key" class="assistant-msg" :class="`is-${m.role}`">
@@ -37,17 +37,17 @@
         />
         <div class="assistant-msg-meta" v-if="m.role === 'assistant' && !m.streaming">
           <span v-if="m.mode" class="assistant-mode-chip" :class="`is-${m.mode}`">{{
-            m.mode === 'fact' ? '事实' : '叙事'
+            m.mode === 'fact' ? t('assistant.session.fact') : t('assistant.session.narrative')
           }}</span>
         </div>
         <div
           v-if="m.role === 'assistant'"
           class="assistant-msg-content markdown-body"
           :class="{ 'is-error': m.error }"
-          v-html="renderMarkdown(displayContent(m.content || (m.streaming ? '正在思考…' : '')))"
+          v-html="renderMarkdown(displayContent(m.content || (m.streaming ? t('assistant.message.thinking') : '')))"
         ></div>
         <div v-else class="assistant-msg-content" :class="{ 'is-error': m.error }">
-          {{ m.content || (m.streaming ? '正在思考…' : '') }}
+          {{ m.content || (m.streaming ? t('assistant.message.thinking') : '') }}
         </div>
         <div v-if="m.streaming" class="assistant-typing"></div>
         <div v-if="m.quickFollows && m.quickFollows.length" class="assistant-follows">
@@ -56,7 +56,7 @@
           </button>
         </div>
         <details v-if="m.sources && m.sources.length" class="assistant-sources">
-          <summary>来源（{{ m.sources.length }}）</summary>
+          <summary>{{ t('assistant.message.sources', { count: m.sources.length }) }}</summary>
           <div v-for="(s, i) in m.sources" :key="i" class="assistant-source">
             <span class="assistant-source-icon">{{ sourceIcon(s.source) }}</span>
             <span class="assistant-source-name">{{ s.source }}</span>
@@ -66,9 +66,9 @@
       </div>
     </template>
     <div v-else class="assistant-empty">
-      我是你的世界讲解助手：可以问我——
-      <br />「沈守拙现在在做什么？」 <br />「青屿镇最近发生了什么？」 <br />「介绍一下这个世界 / 这个项目怎么用？」
-      <br />「为什么沈守拙做了这个决定？」（运行观测） <br />「把天气切成雨天」（干预，需确认）
+      {{ t('assistant.message.emptyIntro') }}
+      <br />{{ t('assistant.message.example1') }} <br />{{ t('assistant.message.example2') }} <br />{{ t('assistant.message.example3') }}
+      <br />{{ t('assistant.message.example4') }} <br />{{ t('assistant.message.example5') }}
     </div>
     <div v-if="lastError" class="assistant-error">{{ lastError }}</div>
   </div>
@@ -76,30 +76,28 @@
 
 <script setup>
 /**
- * 助手消息列表（从 AssistantWidget.vue 纯提取）。
- *
- * <p>只做渲染与事件上抛：meta（模式 chip）/ tool（工具调用 chip）/ token（流式正文）
- * 三类事件的展示都在这里；数据全部来自 props，不发请求、不建 SSE。</p>
- *
- * <p>滚动容器由本组件持有并 expose scrollToBottom()，父级（AssistantPanel → Widget）
- * 在消息追加后转发调用，保持拆分前「nextTick 后滚到底部」的时序。</p>
+ * Assistant message list. Presentational: mode chips, tool calls and content come from
+ * props, and this component owns and exposes its scroll container.
  */
 import { nextTick, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import AssistantCard from './AssistantCard.vue'
 import AssistantConfirmCard from './AssistantConfirmCard.vue'
 import { renderMarkdown } from '@/shared/markdown'
 
+const { t } = useI18n()
+
 defineProps({
-  /** 当前项目的助手消息（user/assistant，含流式中的临时消息） */
+  /** Assistant messages, including streaming placeholders. */
   messages: { type: Array, default: () => [] },
-  /** 最近一次错误（列表底部提示） */
+  /** Latest error shown below the list. */
   lastError: { type: String, default: '' }
 })
 const emit = defineEmits(['follow', 'confirm', 'revise', 'cancel'])
 
 const listEl = ref(null)
 
-/** 滚到底部（父级在消息追加 / 会话切换后经 AssistantPanel 转发调用）。 */
+/** Scroll to the bottom. */
 function scrollToBottom() {
   nextTick(() => {
     if (listEl.value) listEl.value.scrollTop = listEl.value.scrollHeight
@@ -108,21 +106,22 @@ function scrollToBottom() {
 
 defineExpose({ scrollToBottom })
 
-/** 回答显示预处理：模型输出常为无换行的连续长句（如「…一件事：1. 讲解项目：…2. 播报世界：…」全在一行）→
- *  在句末标点后补换行以分句显示；内容本身已有换行（含代码块/列表）则原样交给 markdown-it（breaks:true 生效）。 */
+/** Insert line breaks after sentence punctuation when the model returns one long line. */
 function displayContent(src) {
   const s = src || ''
   if (!s || s.includes('\n')) return s
   return s.replace(/([。！？；!?;])\s*(?=\S)/g, '$1\n')
 }
 
-/** 来源类型图标（M5 来源标注强化：按数据源前缀归类，让来源更可读）。 */
+/** Source type icon based on the source label. */
 function sourceIcon(source) {
   const s = source || ''
-  if (s.includes('世界知识库') || s.includes('人物知识卡')) return '🔍'
+  if (s.includes('世界知识库') || s.includes('人物知识卡') || /knowledge/i.test(s)) return '🔍'
   if (s.includes('docs') || s.includes('项目文档')) return '📄'
-  if (s.includes('决策链路') || s.includes('actor_ai_call_log') || s.includes('统计')) return '⏱'
-  if (s.includes('沙盘干预')) return '🛠'
+  if (s.includes('决策链路') || s.includes('actor_ai_call_log') || s.includes('统计') || /decision|statistic/i.test(s)) {
+    return '⏱'
+  }
+  if (s.includes('沙盘干预') || /sandbox|intervention/i.test(s)) return '🛠'
   if (s.includes('WorldGraphQueryService')) return '🗺'
   if (s.includes('NpcStateService') || s.includes('actor_state')) return '👤'
   if (s.includes('actor_event')) return '📜'
@@ -142,7 +141,7 @@ function sourceIcon(source) {
 }
 .assistant-empty {
   color: var(--text-dim, #8a94a8);
-  font-size: 12.5px;
+  font-size: var(--fs-body-sm);
   line-height: 1.9;
   text-align: center;
   margin-top: 24px;
@@ -163,8 +162,8 @@ function sourceIcon(source) {
 }
 .assistant-msg-content {
   padding: 9px 12px;
-  border-radius: 12px;
-  font-size: 13px;
+  border-radius: var(--radius-md);
+  font-size: var(--fs-body-sm);
   line-height: 1.65;
   white-space: pre-wrap;
   word-break: break-word;
@@ -189,7 +188,7 @@ function sourceIcon(source) {
   padding-left: 20px;
 }
 .assistant-msg-content.markdown-body code {
-  font-size: 12px;
+  font-size: var(--fs-meta);
 }
 .assistant-msg-content.markdown-body pre {
   max-width: 100%;
@@ -214,9 +213,9 @@ function sourceIcon(source) {
   gap: 6px;
 }
 .assistant-mode-chip {
-  font-size: 12px;
+  font-size: var(--fs-meta);
   padding: 1px 8px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   color: var(--text-dim, #8a94a8);
   background: var(--bg-hover, #eef1f6);
 }
@@ -228,7 +227,7 @@ function sourceIcon(source) {
   width: 22px;
   height: 10px;
   background: radial-gradient(circle, var(--text-dim, #8a94a8) 3px, transparent 4px) 0 0 / 8px 10px;
-  animation: assistant-typing 0.9s linear infinite;
+  animation: assistant-typing var(--anim-quick) linear infinite;
 }
 @keyframes assistant-typing {
   to {
@@ -245,11 +244,11 @@ function sourceIcon(source) {
   gap: 4px;
 }
 .assistant-tool-chip {
-  font-size: 12.5px;
+  font-size: var(--fs-body-sm);
   color: var(--text-dim, #8a94a8);
   background: var(--bg-hover, #eef1f6);
   padding: 2px 8px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
 }
 .assistant-follows {
   display: flex;
@@ -257,11 +256,11 @@ function sourceIcon(source) {
   gap: 6px;
 }
 .assistant-follow {
-  font-size: 12px;
+  font-size: var(--fs-meta);
   border: 1px dashed var(--border-l2, #e5e9f2);
   background: transparent;
   color: var(--color-primary, #4f6ef7);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   padding: 2px 10px;
   cursor: pointer;
 }
@@ -269,7 +268,7 @@ function sourceIcon(source) {
   background: color-mix(in srgb, var(--color-primary, #4f6ef7) 8%, transparent);
 }
 .assistant-sources {
-  font-size: 13px;
+  font-size: var(--fs-body-sm);
   color: var(--text-dim, #8a94a8);
 }
 .assistant-sources summary {
@@ -293,6 +292,6 @@ function sourceIcon(source) {
 }
 .assistant-error {
   color: var(--color-danger, #e5484d);
-  font-size: 12px;
+  font-size: var(--fs-meta);
 }
 </style>

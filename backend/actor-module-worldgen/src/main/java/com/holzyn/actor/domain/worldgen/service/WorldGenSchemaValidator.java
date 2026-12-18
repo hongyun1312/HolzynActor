@@ -20,6 +20,8 @@ package com.holzyn.actor.domain.worldgen.service;
 
 import com.holzyn.actor.shared.error.BizException;
 import com.holzyn.actor.shared.util.JsonUtil;
+import com.holzyn.actor.shared.util.RelationCodes;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
@@ -44,6 +46,7 @@ import java.util.Map;
  * 供执行器写检查点与后续渲染/映射复用。</li>
  * </ul>
  */
+@Slf4j
 @Component
 public class WorldGenSchemaValidator {
 
@@ -58,13 +61,18 @@ public class WorldGenSchemaValidator {
     public static final int ERA_MAX_CHARS = 50;
 
     /**
-     * 按句读截断：优先断在 。；，、 之后，避免把「蒸汽前夜：齿轮与煤烟主导」砍成半句。
-     * 断点太靠前（不足上限 60%）时退化为硬截断。
+     * Cuts a one-line field to a cap without breaking its closing phrase.
      *
-     * @param text 原文
-     * @param max  上限字符数
+     * <p>Chinese text breaks after a sentence mark, which keeps the phrase readable. Latin text has no
+     * such marks, so the fallback hard cut landed mid-word and the era column read
+     * {@code ...travel by foot and ba}. For text with no CJK characters the cut therefore backs off to
+     * the last space; Chinese text keeps the historical behaviour byte for byte.</p>
      *
-     * @return 截断后的文本
+     * @param text source text
+     *
+     * @param max character cap
+     *
+     * @return the text, shortened when it exceeds the cap
      */
     public static String truncateAtSentence(String text, int max) {
         if (text == null || text.length() <= max) {
@@ -73,11 +81,64 @@ public class WorldGenSchemaValidator {
         String cut = text.substring(0, max);
         int best = Math.max(Math.max(cut.lastIndexOf('。'), cut.lastIndexOf('；')),
                 Math.max(cut.lastIndexOf('，'), cut.lastIndexOf('、')));
-        return best >= max * 0.6 ? cut.substring(0, best) : cut;
+        if (best >= max * 0.6) {
+            return cut.substring(0, best);
+        }
+        if (!hasCjk(cut) && hasLatinLetter(cut)) {
+            int space = lastSpaceWithin(cut, max);
+            if (space > 0) {
+                return trimTrailingPunctuation(cut.substring(0, space));
+            }
+        }
+        return cut;
+    }
+
+    /** Last space at or before the cap, avoiding cuts in the first half of the text. */
+    private static int lastSpaceWithin(String cut, int max) {
+        int space = cut.lastIndexOf(' ');
+        return space >= max * 0.6 ? space : -1;
+    }
+
+    /** Drops a dangling separator left by the word-boundary cut. */
+    private static String trimTrailingPunctuation(String text) {
+        int end = text.length();
+        while (end > 0 && ",;:.、，；。 ".indexOf(text.charAt(end - 1)) >= 0) {
+            end--;
+        }
+        return text.substring(0, end);
+    }
+
+    /** Whether the text contains any CJK character. */
+    private static boolean hasCjk(String text) {
+        for (int i = 0; i < text.length(); i++) {
+            if (Character.UnicodeScript.of(text.charAt(i)) == Character.UnicodeScript.HAN) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Whether the text contains a Latin letter. */
+    private static boolean hasLatinLetter(String text) {
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z') {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** 各维度 Schema（自写，字段语义对齐方案 §2.4 与渲染 Schema） */
     private static final Map<String, List<FieldSpec>> DIMENSION_SCHEMA = buildSchema();
+
+    /**
+     * 日常版维度 Schema（覆盖同名的通用维度）。
+     *
+     * <p>日常世界没有力量体系、公理铁律与权力显化，第三维也不是社会权力而是人际与营生；
+     * 用同一张表校验会让模型被迫编出「日常世界的力量体系」，那正是要避免的东西。</p>
+     */
+    private static final Map<String, List<FieldSpec>> DAILY_DIMENSION_SCHEMA = buildDailySchema();
 
     private static Map<String, List<FieldSpec>> buildSchema() {
         Map<String, List<FieldSpec>> map = new LinkedHashMap<>();
@@ -125,6 +186,63 @@ public class WorldGenSchemaValidator {
     }
 
     /**
+     * 日常版 Schema：只覆盖与正常版不同的四个维度（space_time / information 同形）。
+     *
+     * @return 维度键 → 字段规格
+     */
+    private static Map<String, List<FieldSpec>> buildDailySchema() {
+        Map<String, List<FieldSpec>> map = new LinkedHashMap<>();
+        map.put("core_laws", List.of(
+                new FieldSpec("essence", "prose", null),
+                new FieldSpec("common_sense", "prose", null),
+                new FieldSpec("rules", "table", List.of("name", "statement", "reason")),
+                new FieldSpec("taboos", "list", null),
+                new FieldSpec("rhythm", "prose", null)));
+        map.put("daily_life", List.of(
+                new FieldSpec("essence", "prose", null),
+                new FieldSpec("household", "prose", null),
+                new FieldSpec("neighbors", "prose", null),
+                new FieldSpec("trades", "prose", null),
+                new FieldSpec("crafts", "table", List.of("name", "who", "where", "when")),
+                new FieldSpec("daily_route", "prose", null),
+                new FieldSpec("manners", "prose", null)));
+        map.put("history_culture", List.of(
+                new FieldSpec("essence", "prose", null),
+                new FieldSpec("major_events", "table", List.of("event", "era", "lasting_impact")),
+                new FieldSpec("customs", "prose", null),
+                new FieldSpec("festivals", "table", List.of("name", "when", "what")),
+                new FieldSpec("food_and_talk", "prose", null),
+                new FieldSpec("economy", "prose", null)));
+        map.put("existence", List.of(
+                new FieldSpec("essence", "prose", null),
+                new FieldSpec("calendar", "prose", null),
+                new FieldSpec("lifespan", "prose", null),
+                new FieldSpec("death", "prose", null),
+                new FieldSpec("disease_and_birth", "prose", null),
+                new FieldSpec("daily_supplies", "prose", null)));
+        return map;
+    }
+
+    /**
+     * 取某模式下的维度 Schema（先查该模式表，再回落通用表）。
+     *
+     * @param mode   世界模式（可空按正常）
+     *
+     * @param dimKey 维度键
+     *
+     * @return 字段规格；未登记返回 {@code null}
+     */
+    private static List<FieldSpec> schemaOf(com.holzyn.actor.shared.view.WorldMode mode, String dimKey) {
+        if (mode == com.holzyn.actor.shared.view.WorldMode.DAILY) {
+            List<FieldSpec> daily = DAILY_DIMENSION_SCHEMA.get(dimKey);
+            if (daily != null) {
+                return daily;
+            }
+        }
+        return DIMENSION_SCHEMA.get(dimKey);
+    }
+
+    /**
      * 校验并规范化一个维度的输出。
      *
      * @param dimKey 维度键（core_laws/space_time/...；决定校验 Schema）
@@ -136,6 +254,24 @@ public class WorldGenSchemaValidator {
      * @throws BizException 校验失败（字段缺失/类型错误/JSON 无法修复）
      */
     public String validateAndRepair(String dimKey, String rawContent) {
+        return validateAndRepair(com.holzyn.actor.shared.view.WorldMode.NORMAL, dimKey, rawContent);
+    }
+
+    /**
+     * 按世界模式校验并规范化一个维度的输出。
+     *
+     * @param mode       世界模式（决定用哪套 Schema）
+     *
+     * @param dimKey     维度键（core_laws/space_time/daily_life/…）
+     *
+     * @param rawContent 模型输出的原始文本
+     *
+     * @return 规范化后的 JSON 文本（{@code {"&lt;dim&gt;": {...}}} 包裹形态）
+     *
+     * @throws BizException 校验失败（字段缺失/类型错误/JSON 无法修复）
+     */
+    public String validateAndRepair(com.holzyn.actor.shared.view.WorldMode mode, String dimKey,
+                                    String rawContent) {
         if (rawContent == null || rawContent.isBlank()) {
             throw new BizException("维度「" + dimKey + "」输出为空");
         }
@@ -144,12 +280,13 @@ public class WorldGenSchemaValidator {
             throw new BizException("维度「" + dimKey + "」未返回有效 JSON");
         }
         JsonNode root = parseWithRepair(json, dimKey);
+        List<FieldSpec> specs = schemaOf(mode, dimKey);
 
         // 结构归一：接受 {"dim": {...}} 包裹 或 裸维度对象，统一为包裹形态
         JsonNode dim;
         if (root.isObject() && root.has(dimKey) && root.get(dimKey).isObject()) {
             dim = root.get(dimKey);
-        } else if (root.isObject() && looksLikeDimension(root, dimKey)) {
+        } else if (root.isObject() && looksLikeDimension(root, specs)) {
             // 裸维度对象：自动补包裹（保持下游渲染/映射形态一致）
             dim = root;
         } else {
@@ -158,7 +295,6 @@ public class WorldGenSchemaValidator {
 
         // 字段级校验 + 类型修复
         ObjectNode dimNode = (ObjectNode) dim;
-        List<FieldSpec> specs = DIMENSION_SCHEMA.get(dimKey);
         if (specs == null) {
             throw new BizException("维度「" + dimKey + "」无校验 Schema");
         }
@@ -235,8 +371,7 @@ public class WorldGenSchemaValidator {
     /**
      * 判断裸对象是否「长得像本维度」（含 essence 或任一 Schema 字段）——避免把无关对象误当维度。
      */
-    private boolean looksLikeDimension(JsonNode obj, String dimKey) {
-        List<FieldSpec> specs = DIMENSION_SCHEMA.get(dimKey);
+    private boolean looksLikeDimension(JsonNode obj, List<FieldSpec> specs) {
         if (specs == null) {
             return false;
         }
@@ -251,7 +386,7 @@ public class WorldGenSchemaValidator {
     /**
      * 解析 JSON；失败时自动修复（清洗尾随逗号 + 弯引号→ASCII 直引号）后重试。
      */
-    private JsonNode parseWithRepair(String json, String dimKey) {
+    JsonNode parseWithRepair(String json, String dimKey) {
         try {
             return MAPPER.readTree(json);
         } catch (Exception first) {
@@ -427,6 +562,113 @@ public class WorldGenSchemaValidator {
             // 容错：解析失败按空列表
         }
         return out;
+    }
+
+    // ==================== character 工作流：关系网校验 ====================
+
+    /** 关系网边数组键（{"relations":[...],"attached":[...]}） */
+    public static final String RELATION_WEB_EDGES_KEY = "relations";
+
+    /** 关系网待补槽位数组键 */
+    public static final String RELATION_WEB_SLOTS_KEY = "attached";
+
+    /** 空关系网（末次尝试放行时使用：世界继续，只是没有关系网） */
+    public static final String EMPTY_RELATION_WEB = "{\"relations\":[],\"attached\":[]}";
+
+    /**
+     * Validates and normalizes the relation web output of the agent node.
+     *
+     * Tolerant in the same way as the roster: extract the JSON, repair it, then clean it element by
+     * element. A malformed element (missing from/to/type, an unknown code, a non object) costs that
+     * element and is counted, because one bad object in a long reply must not discard the whole web.
+     * Only a payload nothing can be recovered from raises: an empty reply, a non object root, or an
+     * object that carries neither array.
+     *
+     * Caps, anchor membership and age derivation are not enforced here. They need the cast, and they
+     * live in the parser so one rule has one home.
+     *
+     * Returns normalized JSON with both arrays present, and raises when the reply is unusable.
+     */
+    public String validateRelationWeb(String rawContent) {
+        if (rawContent == null || rawContent.isBlank()) {
+            throw new BizException("关系网输出为空");
+        }
+        String json = JsonUtil.extractJson(rawContent);
+        if (json == null) {
+            throw new BizException("关系网未返回有效 JSON");
+        }
+        JsonNode root = parseWithRepair(json, "relation_web");
+        if (!root.isObject()) {
+            throw new BizException("关系网输出结构非法：应为 {\"relations\": [...], \"attached\": [...]}");
+        }
+        JsonNode relations = root.path(RELATION_WEB_EDGES_KEY);
+        JsonNode attached = root.path(RELATION_WEB_SLOTS_KEY);
+        if (!relations.isArray() && !attached.isArray()) {
+            throw new BizException("关系网输出缺少 relations / attached 数组");
+        }
+        ObjectNode out = MAPPER.createObjectNode();
+        var edgeArray = out.putArray(RELATION_WEB_EDGES_KEY);
+        var slotArray = out.putArray(RELATION_WEB_SLOTS_KEY);
+        int droppedEdges = 0;
+        int droppedSlots = 0;
+        if (relations.isArray()) {
+            for (JsonNode item : relations) {
+                if (!item.isObject()) {
+                    droppedEdges++;
+                    continue;
+                }
+                String from = item.path("from").asText("").trim();
+                String to = item.path("to").asText("").trim();
+                String code = RelationCodes.normalize(item.path("type").asText(""));
+                if (from.isEmpty() || to.isEmpty() || code == null) {
+                    droppedEdges++;
+                    continue;
+                }
+                ObjectNode edge = edgeArray.addObject();
+                edge.put("from", from);
+                edge.put("to", to);
+                edge.put("type", code);
+                putText(edge, "label", item.path("label").asText(""));
+                putText(edge, "note", item.path("note").asText(""));
+                edge.put("cohabit", item.path("cohabit").asBoolean(false));
+            }
+        }
+        if (attached.isArray()) {
+            for (JsonNode item : attached) {
+                if (!item.isObject()) {
+                    droppedSlots++;
+                    continue;
+                }
+                String anchor = item.path("anchor").asText("").trim();
+                String code = RelationCodes.normalize(item.path("type").asText(""));
+                if (anchor.isEmpty() || code == null) {
+                    droppedSlots++;
+                    continue;
+                }
+                ObjectNode slot = slotArray.addObject();
+                slot.put("anchor", anchor);
+                slot.put("type", code);
+                putText(slot, "role", item.path("role").asText(""));
+                putText(slot, "gender", item.path("gender").asText(""));
+                putText(slot, "occupation", item.path("occupation").asText(""));
+                putText(slot, "affiliation", item.path("affiliation").asText(""));
+                putText(slot, "location", item.path("location").asText(""));
+                slot.put("required", item.path("required").asBoolean(false));
+                putText(slot, "note", item.path("note").asText(""));
+                slot.put("cohabit", item.path("cohabit").asBoolean(false));
+            }
+        }
+        if (droppedEdges > 0 || droppedSlots > 0) {
+            log.warn("[worldgen] 关系网输出清洗：丢弃不可用元素 {} 条边、{} 个槽位", droppedEdges, droppedSlots);
+        }
+        return writeJson(out);
+    }
+
+    /** 写入非空文本字段（空串不落键，省下游判空）。 */
+    private static void putText(ObjectNode node, String key, String value) {
+        if (value != null && !value.isBlank()) {
+            node.put(key, value.trim());
+        }
     }
 
     // ==================== story-plan 工作流校验 ====================

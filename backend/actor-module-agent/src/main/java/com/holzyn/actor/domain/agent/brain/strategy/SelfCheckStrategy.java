@@ -18,20 +18,21 @@
 
 package com.holzyn.actor.domain.agent.brain.strategy;
 
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiChatResult;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
 import com.holzyn.actor.shared.port.AiGateway;
 import com.holzyn.actor.shared.util.JsonUtil;
+import com.holzyn.actor.shared.util.PromptPhrases;
 import com.holzyn.actor.domain.agent.prompt.PromptSpecRegistry;
 import com.holzyn.actor.domain.agent.context.AgentCallContext;
-import com.holzyn.actor.shared.dto.MemoryEvidenceView;
-import com.holzyn.actor.shared.port.MemoryQueryPort;
-import com.holzyn.actor.shared.dto.AiUsageRecord;
-import com.holzyn.actor.shared.dto.PromptVars;
+import com.holzyn.actor.shared.dto.memory.MemoryEvidenceView;
+import com.holzyn.actor.shared.port.memory.MemoryQueryPort;
+import com.holzyn.actor.shared.dto.ai.AiUsageRecord;
+import com.holzyn.actor.shared.dto.platform.PromptVars;
 import com.holzyn.actor.shared.port.IdentityPort;
 import com.holzyn.actor.shared.port.PromptCatalog;
 import com.holzyn.actor.shared.port.UsageMeter;
-import com.holzyn.actor.shared.port.WorldClockReadPort;
+import com.holzyn.actor.shared.port.world.WorldClockReadPort;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -76,7 +77,7 @@ public class SelfCheckStrategy implements BrainStrategy, DecisionPostCheck {
 
     /** 抽样随机源（测试可经 ReflectionTestUtils 覆盖固定 seed 验证确定性）。 */
     /**
-     * 确定性随机源（R4b-B2；施工图 §4.6 / P150）。
+ * 确定性随机源（施工图 §4.6 / P150）。
      *
      * <p>setter 注入：本类被测试 {@code new} 出来，构造器注入会打断构造点（R03 只拦
      * {@code @Autowired} 字段）。未装配时自省抽样直接跳过——自省本来就是**采样观测**，
@@ -85,7 +86,7 @@ public class SelfCheckStrategy implements BrainStrategy, DecisionPostCheck {
     private com.holzyn.actor.shared.kernel.DeterministicRandom deterministicRandom;
 
     /**
-     * 注入确定性随机源（R4b-B2）。
+ * 注入确定性随机源。
      *
      * @param deterministicRandom 随机源
      */
@@ -110,40 +111,42 @@ public class SelfCheckStrategy implements BrainStrategy, DecisionPostCheck {
     @Value("${holzyn.actor.self-check.reflection-window-game-days:1}")
     private long reflectionWindowGameDays = 1;
 
-    /** 记忆仓库（直查 type=reflection 反思洞察；null=未装配跳过）。 */
-    @Autowired(required = false)
+    /**
+     * 记忆仓库（直查 type=reflection 反思洞察）。
+     */
+    @Autowired
     @Lazy
     private MemoryQueryPort memoryRepository;
 
     /** 世界时钟（反思窗口换算：actor_memory.createdAt 真实时刻 → 游戏小时）。 */
-    @Autowired(required = false)
+    @Autowired
     @Lazy
     private WorldClockReadPort worldClockService;
 
     /** Prompt 渲染（AI 判定）。 */
-    @Autowired(required = false)
+    @Autowired
     @Lazy
     private PromptCatalog promptTemplateService;
 
     /** AI 网关（AI 判定；真实网关/测试 mock）。 */
-    @Autowired(required = false)
+    @Autowired
     @Lazy
     private AiGateway aiChatGateway;
 
     /** 用量记账（AI 判定）。 */
-    @Autowired(required = false)
+    @Autowired
     @Lazy
     private UsageMeter usageLogService;
 
     /** 当前用户（AI 判定记账归属）。 */
-    @Autowired(required = false)
+    @Autowired
     @Lazy
     private IdentityPort currentUserProvider;
 
     /**
      * 统一上下文注入器（V2.0 段位装配；字段注入保持构造器不变）。
      * <p>批 6 收口（self_check 属批4 记忆链·角色视角）：一致性判定请求前置
-     * 段1A【世界观】+段1C【角色核心卡】+段2D【当前世界动态】+段2E【当前状态】
+     * 段1A【World setting】+段1C【角色核心卡】+段2D【World now】+段2E【Current state】
      * （{@code memoryChainContext}）；null=未装配 → 原样渲染（fail-open 零阻断）。</p>
      */
     @Autowired(required = false)
@@ -164,7 +167,7 @@ public class SelfCheckStrategy implements BrainStrategy, DecisionPostCheck {
     }
 
     /**
-     * 自省抽样（R4b-B2）：按 {@code (角色, 游戏秒, agent.selfcheck)} 派生，未装配随机源时返回 1.0
+ * 自省抽样：按 {@code (角色, 游戏秒, agent.selfcheck)} 派生，未装配随机源时返回 1.0
      * （抽样不命中 = 本次不校验，等价能力关闭）。
      *
      * @param ctx 决策上下文
@@ -260,7 +263,7 @@ public class SelfCheckStrategy implements BrainStrategy, DecisionPostCheck {
      * @return true=在窗口内
      */
     boolean withinReflectionWindow(Long projectId, LocalDateTime createdAt, Long currentGameHour) {
-        if (projectId == null || createdAt == null || currentGameHour == null || worldClockService == null) {
+        if (projectId == null || createdAt == null || currentGameHour == null ) {
             return false;
         }
         try {
@@ -304,7 +307,7 @@ public class SelfCheckStrategy implements BrainStrategy, DecisionPostCheck {
      * 无反思/仓库未装配 → 空列表（调用方跳过校验）。
      */
     private List<String> recentReflectionInsights(DecisionContext ctx) {
-        if (memoryRepository == null || ctx.character() == null) {
+        if (ctx.character() == null) {
             return List.of();
         }
         Long currentGameHour = currentGameHour(ctx);
@@ -333,9 +336,6 @@ public class SelfCheckStrategy implements BrainStrategy, DecisionPostCheck {
 
     /** 当前游戏小时（引擎位置口径；失败回退世界时钟当前值，再失败 null）。 */
     private Long currentGameHour(DecisionContext ctx) {
-        if (worldClockService == null) {
-            return null;
-        }
         try {
             Long gs = worldClockService.currentEngineGameSecond(ctx.projectId());
             if (gs != null) {
@@ -356,11 +356,8 @@ public class SelfCheckStrategy implements BrainStrategy, DecisionPostCheck {
      * {"consistent":bool,"reason":str}。失败/超时/解析失败 → null（fail-open）。
      */
     private SelfCheckVerdict judge(DecisionContext ctx, List<String> insights, Map<String, Object> decision) {
-        if (promptTemplateService == null || aiChatGateway == null || usageLogService == null) {
-            return null;
-        }
         try {
-            Long uid = currentUserProvider != null ? currentUserProvider.currentUserId() : 1L;
+            Long uid = currentUserProvider.currentUserId();
             Map<String, Object> placeholders = new LinkedHashMap<>();
             StringBuilder sb = new StringBuilder();
             for (int i = 0; i < insights.size(); i++) {
@@ -370,8 +367,9 @@ public class SelfCheckStrategy implements BrainStrategy, DecisionPostCheck {
             placeholders.put("decision", decisionTextOf(decision));
             String prompt = promptTemplateService.render(uid, ctx.projectId(), SCENE_SELF_CHECK,
                 PromptVars.fromMap(placeholders));
-            // 批6 收口（self_check 属批4 记忆链·角色视角）：前置 段1A+1C+2D+2E——
-            // 「反思与决策是否一致」先知道世界/身份/此刻处境；未装配 → 原样（fail-open）
+            // Batch 6 (self_check belongs to the character-perspective memory chain): prepend
+            // 1A+1C+2D+2E so "is my reflection consistent with my decision" sees world, identity and
+            // situation. Not wired -> keep the prompt as is (fail-open).
             if (aiContextInjector != null && ctx.character() != null) {
                 String cctx = aiContextInjector.memoryChainContext(ctx.projectId(), ctx.npcRef(), null);
                 if (cctx != null && !cctx.isBlank()) {
@@ -380,7 +378,7 @@ public class SelfCheckStrategy implements BrainStrategy, DecisionPostCheck {
             }
             String system = promptTemplateService.systemMessage(uid, ctx.projectId(), SCENE_SELF_CHECK, null);
             if (system == null || system.isBlank()) {
-                system = "你只输出严格的 JSON 对象，不输出任何其他文字。";
+                system = PromptPhrases.JSON_ONLY;
             }
             AiChatRequest req = new AiChatRequest(null, List.of(
                     new AiChatRequest.ChatMessage("system", system),

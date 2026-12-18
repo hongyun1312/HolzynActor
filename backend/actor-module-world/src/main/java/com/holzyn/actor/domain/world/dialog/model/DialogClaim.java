@@ -19,7 +19,7 @@
 package com.holzyn.actor.domain.world.dialog.model;
 
 /**
- * 对话抽取出的一条强声明（V1.2 M1）。
+ * 对话抽取出的一条强声明（V1.2）。
  * <p><b>PROMISE</b>：承诺/约定/借贷/雇佣——落 {@code contract} 事实（private），双方 knowledge；
  * <b>STATEMENT</b>：对已知世界事实的陈述——只有命中已有 {@code factKey} 才更新事实，
  * 否则只落“某人说过”的 knowledge，绝不把猜测/谎话写成世界真相。</p>

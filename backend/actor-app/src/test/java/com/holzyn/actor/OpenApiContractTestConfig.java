@@ -30,25 +30,28 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * 契约导出的稳定化配置（R6-A3；只在测试态生效）。
+ * Stabilisation settings for contract export, which apply in tests only.
  *
- * <p><b>为什么必须自定义 operationId</b>：springdoc 默认把 Java 方法名当 operationId，
- * 重名时补 {@code _1}/{@code _6}——后缀取决于扫描顺序，换一次构建就可能变。生成客户端的方法名
- * 直接来自 operationId，一旦它漂移，411 个手写函数的迁移结果就会「昨天能跑、今天对不上」。
- * 这里固定为 {@code <controller>_<method>}（controller 去掉 Controller 后缀、全小写）。</p>
+ * A custom operationId is mandatory because springdoc uses the Java method name by default and appends a
+ * numeric suffix on a clash, and that suffix depends on scan order and can change between builds. Generated
+ * client method names come straight from the operationId, so once it drifts the migration of 411 hand-written
+ * functions works yesterday and no longer matches today. The format is fixed here as <controller>_<method>,
+ * with the Controller suffix removed from the controller name and everything lowercased.
  *
- * <p><b>为什么必须加 tag</b>：springdoc 3.x 对没有 {@code @Tag} 的控制器不再自动打 tag，
- * 结果是 502 个操作全落进一个 {@code DefaultApi}——生成出来是一个巨型类，既无法按域迁移，
- * 也违背「一模块一出口」的读法。tag 取控制器名（去后缀），生成器据此产出 {@code XxxApi}。</p>
+ * A tag is mandatory because springdoc 3.x no longer tags a controller that has no @Tag annotation, so all 502
+ * operations land in a single DefaultApi and the generated code becomes one giant class that cannot be
+ * migrated domain by domain and breaks the one module one entry point rule. The tag is the controller name
+ * with the suffix removed, and the generator produces XxxApi from it.
  *
- * <p><b>为什么 info.version 写死</b>：{@code v0} 是 springdoc 的占位值，进 git 后每次升级版本
- * 都要改契约，纯噪声；这里固定为当前重构版本，发版时随 R7 统一更新。</p>
+ * The info version is hard-coded because v0 is a springdoc placeholder, and committing it would force the
+ * contract to change on every version bump for pure noise. The current refactor version is pinned here and is
+ * updated together with the release.
  */
 @TestConfiguration
 public class OpenApiContractTestConfig {
 
-    /** 契约里的 API 版本（与 pom 的 project.version 同源，R7 统一升级）。 */
-    private static final String API_VERSION = "1.1.4-beta.1";
+    /** API version carried in the contract, sourced from the project version of the POM and upgraded with the release. */
+    private static final String API_VERSION = "1.1.5-beta.1";
 
     @Bean
     public OpenAPI contractOpenApi() {
@@ -64,8 +67,9 @@ public class OpenApiContractTestConfig {
         return (operation, handlerMethod) -> {
             String controller = controllerName(handlerMethod);
             operation.setOperationId(controller.toLowerCase(Locale.ROOT) + "_" + handlerMethod.getMethod().getName());
-            // springdoc 会先塞一个 kebab-case 默认 tag（action-controller），必须覆盖而不是「为空才加」，
-            // 否则生成器的 Api 类名会变成 ActionControllerApi，而不是按域分组的 ActionApi
+            // springdoc first inserts a kebab-case default tag such as action-controller, so the tag must be
+            // overwritten rather than added only when absent, otherwise the generated API class is named
+            // ActionControllerApi instead of the domain grouped ActionApi.
             operation.setTags(new ArrayList<>(List.of(controller)));
             return operation;
         };

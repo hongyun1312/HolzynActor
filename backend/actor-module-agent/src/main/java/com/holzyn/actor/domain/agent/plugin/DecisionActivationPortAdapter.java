@@ -19,13 +19,13 @@
 package com.holzyn.actor.domain.agent.plugin;
 
 import com.holzyn.actor.domain.agent.runtime.RealtimeDecisionActivationService;
-import com.holzyn.actor.shared.port.DecisionActivationPort;
+import com.holzyn.actor.shared.port.decision.DecisionActivationPort;
 
 /**
  * {@link DecisionActivationPort} 的遗留实现桥接（P27）。
  *
  * <p><b>为什么它住在 legacy</b>：{@code RealtimeDecisionActivationService} 属 {@code agent} 构件，
- * 它读的是沙盘连接状态、手动开关与演化开关三源判定。B7 agent 构件落地后由其插件实现本端口。</p>
+ * 它读的是沙盘连接状态、手动开关与演化开关三源判定。 agent 构件落地后由其插件实现本端口。</p>
  *
  * <p><b>行为等价性</b>：1:1 直调 {@code isActive(projectId)}，不加工、不吞异常。
  * 实现方自己已处理 {@code null}（返回未激活），本类不得再补一层判断——两层判断迟早会分叉。</p>
@@ -73,6 +73,11 @@ public class DecisionActivationPortAdapter implements DecisionActivationPort {
     @Override
     public boolean isEvolutionActive(Long projectId) {
         return activationService.isEvolutionActive(projectId);
+    }
+
+    @Override
+    public void markPageClosed(long projectId, String reason) {
+        activationService.markClose(projectId, reason);
     }
 
     @Override

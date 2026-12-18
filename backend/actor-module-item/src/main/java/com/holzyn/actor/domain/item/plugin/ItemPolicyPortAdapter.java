@@ -20,8 +20,8 @@ package com.holzyn.actor.domain.item.plugin;
 
 import com.holzyn.actor.domain.item.config.ItemProperties;
 import com.holzyn.actor.domain.item.wear.WearProperties;
-import com.holzyn.actor.shared.dto.WearPolicyView;
-import com.holzyn.actor.shared.port.ItemPolicyPort;
+import com.holzyn.actor.shared.dto.item.WearPolicyView;
+import com.holzyn.actor.shared.port.item.ItemPolicyPort;
 
 /**
  * {@link ItemPolicyPort} 的过渡实现。

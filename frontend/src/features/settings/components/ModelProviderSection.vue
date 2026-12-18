@@ -11,10 +11,9 @@
   limitations under the License.
   SPDX-License-Identifier: Apache-2.0
 
-  ModelProviderSection：一个供应商一张卡（features/settings/components）。
-  纯提取自 ModelApiSettings 的供应商卡片：卡头（名称 / 默认·用户级标记 / 主机 · Key 尾 4 位 · 模型数 /
-  测试·编辑·更多）+ 卡内待导入区 + 模型表（ModelTable）+ 页脚（获取接口模型 / 添加模型 / 类别摘要）。
-  本组件不发请求：连通性测试、拉取接口模型、批量导入、编辑 / 删除供应商一律 emit 给页面。
+  One card per provider: head, pending import panel, model rows and footer. Extracted from
+  the settings page with no behaviour change. The component issues no requests; testing,
+  fetching endpoint models, bulk import and provider edit or delete are all emitted upward.
 -->
 <template>
   <section class="pv-card">
@@ -22,37 +21,47 @@
       <button
         type="button"
         class="pv-chev-btn"
-        :title="collapsed ? '展开模型' : '收起模型'"
+        :title="collapsed ? t('settings.modelApi.expand') : t('settings.modelApi.collapse')"
         @click="emit('collapse-toggle')"
       >
         <span class="pv-chev" :class="{ open: !collapsed }"></span>
       </button>
       <div class="pv-id">
         <span class="pv-name">{{ provider.name }}</span>
-        <el-tag v-if="provider.isDefault === 1" size="small" type="primary" effect="light">默认</el-tag>
-        <el-tag v-if="isUserScope && projectMode" size="small" type="info" effect="plain">用户级</el-tag>
-        <el-tag v-if="provider.enabled !== 1" size="small" type="warning" effect="plain">已停用</el-tag>
+        <el-tag v-if="provider.isDefault === 1" size="small" type="primary" effect="light">
+          {{ t('settings.modelApi.default') }}
+        </el-tag>
+        <el-tag v-if="isUserScope && projectMode" size="small" type="info" effect="plain">
+          {{ t('settings.modelApi.userScope') }}
+        </el-tag>
+        <el-tag v-if="provider.enabled !== 1" size="small" type="warning" effect="plain">
+          {{ t('settings.modelApi.disabled') }}
+        </el-tag>
       </div>
       <div class="pv-meta">
         <span class="mono">{{ hostOf(provider.baseUrl) }}</span>
         <span class="sep">·</span>
-        <span>API Key {{ provider.apiKeyMasked || '未设置' }}</span>
+        <span>{{
+          t('settings.modelApi.keyValue', { value: provider.apiKeyMasked || t('settings.modelApi.keyUnset') })
+        }}</span>
         <span class="sep">·</span>
-        <span>{{ models.length }} 个模型</span>
+        <span>{{ t('settings.modelApi.modelCount', { count: models.length }) }}</span>
       </div>
       <div class="pv-actions">
         <el-button size="small" :loading="testing" @click="emit('test')">
-          <el-icon><HIcon name="Connection" /></el-icon>&nbsp;测试连接
+          <el-icon><HIcon name="Connection" /></el-icon>&nbsp;{{ t('settings.modelApi.test') }}
         </el-button>
-        <el-button size="small" @click="emit('edit')">编辑</el-button>
+        <el-button size="small" @click="emit('edit')">{{ t('settings.modelApi.edit') }}</el-button>
         <el-dropdown trigger="click" @command="(cmd) => emit('provider-command', cmd)">
-          <button type="button" class="icon-btn" title="更多操作">
+          <button type="button" class="icon-btn" :title="t('settings.modelApi.more')">
             <el-icon><HIcon name="MoreFilled" /></el-icon>
           </button>
           <template #dropdown>
             <el-dropdown-menu>
-              <el-dropdown-item v-if="canSetDefault" command="default">设为默认供应商</el-dropdown-item>
-              <el-dropdown-item command="delete" divided>删除供应商</el-dropdown-item>
+              <el-dropdown-item v-if="canSetDefault" command="default">
+                {{ t('settings.modelApi.setDefault') }}
+              </el-dropdown-item>
+              <el-dropdown-item command="delete" divided>{{ t('settings.modelApi.deleteProvider') }}</el-dropdown-item>
             </el-dropdown-menu>
           </template>
         </el-dropdown>
@@ -60,19 +69,26 @@
     </header>
 
     <div v-show="!collapsed" class="pv-body">
-      <!-- 待导入区：「获取接口模型」成功后在这里展开，不再弹"添加模型"窗。
-           每行可选类别（默认按名字猜文本/向量）与上下文容量，勾选后批量添加。 -->
+      <!-- Pending import panel: expands here after a successful fetch instead of opening
+           another dialog. Each row carries a role guessed from the name and a context
+           window, and the ticked rows are added in one go. -->
       <div v-if="remote" class="imp">
         <div class="imp-head">
           <span class="imp-title">
-            接口返回 <b>{{ remote.ids.length }}</b> 个模型<template v-if="pendingCount"
-              >，待添加 {{ pendingCount }}</template
-            >
+            {{
+              pendingCount
+                ? t('settings.modelApi.import.titlePending', { count: remote.ids.length, pending: pendingCount })
+                : t('settings.modelApi.import.title', { count: remote.ids.length })
+            }}
           </span>
-          <span class="imp-hint muted">· 上下文容量可填 128K / 1M，留空表示未知</span>
+          <span class="imp-hint muted">{{ t('settings.modelApi.import.hint') }}</span>
           <div class="imp-actions">
-            <el-button link size="small" @click="emit('toggle-all')">{{ allChecked ? '取消全选' : '全选' }}</el-button>
-            <el-button size="small" @click="emit('close-remote')">收起</el-button>
+            <el-button link size="small" @click="emit('toggle-all')">
+              {{ allChecked ? t('settings.modelApi.import.clearAll') : t('settings.modelApi.import.selectAll') }}
+            </el-button>
+            <el-button size="small" @click="emit('close-remote')">
+              {{ t('settings.modelApi.import.collapse') }}
+            </el-button>
             <el-button
               size="small"
               type="primary"
@@ -80,7 +96,11 @@
               :disabled="!checkedCount"
               @click="emit('import')"
             >
-              添加所选<template v-if="checkedCount"> {{ checkedCount }}</template>
+              {{
+                checkedCount
+                  ? t('settings.modelApi.import.addSelectedCount', { count: checkedCount })
+                  : t('settings.modelApi.import.addSelected')
+              }}
             </el-button>
           </div>
         </div>
@@ -89,15 +109,21 @@
             <el-checkbox v-model="r.checked" />
             <span class="imp-name mono" :title="r.name">{{ r.name }}</span>
             <el-select v-model="r.role" size="small" class="imp-role">
-              <el-option v-for="role in roleOrder" :key="role" :label="ROLE_META[role].label" :value="role" />
+              <el-option v-for="role in roleOrder" :key="role" :label="roleLabel(role)" :value="role" />
             </el-select>
-            <el-input v-model="r.ctx" size="small" class="imp-ctx" placeholder="上下文，如 128K" />
+            <el-input
+              v-model="r.ctx"
+              size="small"
+              class="imp-ctx"
+              :placeholder="t('settings.modelApi.import.ctxPlaceholder')"
+            />
           </div>
-          <div v-if="!pendingCount" class="imp-none muted">接口返回的模型都已在下面了。</div>
+          <div v-if="!pendingCount" class="imp-none muted">{{ t('settings.modelApi.import.none') }}</div>
         </div>
       </div>
 
-      <!-- 单行模型表：模型 / 类别 / 上下文 / 启用 / 操作（操作收进 ⋯ 菜单，避免与信息重叠） -->
+      <!-- One row per model: name, role, context, enabled and actions, with the actions
+           folded into an overflow menu so they never overlap the information -->
       <ModelTable
         :provider-key="providerKey"
         :models="models"
@@ -113,10 +139,10 @@
 
       <footer class="pv-foot">
         <el-button size="small" :loading="fetching" @click="emit('fetch')">
-          <el-icon><HIcon name="Refresh" /></el-icon>&nbsp;获取接口模型
+          <el-icon><HIcon name="Refresh" /></el-icon>&nbsp;{{ t('settings.modelApi.footer.fetchRemote') }}
         </el-button>
         <el-button size="small" type="primary" @click="emit('add-model')">
-          <el-icon><HIcon name="Plus" /></el-icon>&nbsp;添加模型
+          <el-icon><HIcon name="Plus" /></el-icon>&nbsp;{{ t('settings.modelApi.footer.addModel') }}
         </el-button>
         <span class="pv-foot-hint muted">{{ roleSummary }}</span>
       </footer>
@@ -126,46 +152,48 @@
 
 <script setup>
 /**
- * 供应商卡片区块（一个供应商一张卡）。
+ * Provider card, one per provider.
  *
- * <p>props 全部只读：供应商本体、待导入面板状态、各类 loading 标记与上下文草稿都由页面传入；
- * 卡片内的折叠、类别计数摘要、主机名解析、用户级判定是纯展示映射，留在本组件内。
- * emits 见 defineEmits：请求一律由页面/composable 发出，本组件不 import 任何 api。</p>
+ * Every prop is read only: the provider itself, the pending panel state, the per action
+ * loading flags and the context drafts all come from the page. Collapse, the role summary,
+ * host parsing and the user level check are pure display mapping and stay local. Requests
+ * are always emitted upward, so this component imports no api module.
  */
 import { computed } from 'vue'
-import { ROLE_META, roleOrder, modelList, countByRole } from '../modelApiMeta'
+import { t } from '@/i18n'
+import { roleOrder, roleLabel, roleShort, modelList, countByRole } from '../modelApiMeta'
 import ModelTable from './ModelTable.vue'
 
 const props = defineProps({
-  /** 供应商（列表行，含 _scope / _projectId / models） */
+  /** Provider list row, including _scope, _projectId and models */
   provider: { type: Object, required: true },
-  /** 供应商稳定 key（`user:1` / `project:3`，拼草稿 key、比较 loading 用） */
+  /** Stable provider key such as `user:1` or `project:3`, used for draft keys and busy checks */
   providerKey: { type: String, default: '' },
-  /** 项目空间模式（用户级行的默认由全局设置管理） */
+  /** Project mode, where the default of a user level row belongs to global settings */
   projectMode: { type: Boolean, default: false },
-  /** 当前类别过滤（''=全部），透传给模型表 */
+  /** Active role filter, empty for all, passed through to the model table */
   roleFilter: { type: String, default: '' },
-  /** 模型区是否收起 */
+  /** Whether the model area is collapsed */
   collapsed: { type: Boolean, default: false },
-  /** 待导入面板状态（null=收起） */
+  /** Pending panel state, null when collapsed */
   remote: { type: Object, default: null },
-  /** 待导入行（已排除该供应商下已有的同名模型） */
+  /** Pending rows, already excluding same-name models of this provider */
   remoteRows: { type: Array, default: () => [] },
-  /** 待导入行数 */
+  /** Pending row count */
   pendingCount: { type: Number, default: 0 },
-  /** 已勾选的待导入行数 */
+  /** Ticked pending row count */
   checkedCount: { type: Number, default: 0 },
-  /** 待导入行是否全选 */
+  /** Whether every pending row is ticked */
   allChecked: { type: Boolean, default: false },
-  /** 「测试连接」进行中 */
+  /** Connectivity test in flight */
   testing: { type: Boolean, default: false },
-  /** 「获取接口模型」进行中 */
+  /** Endpoint model fetch in flight */
   fetching: { type: Boolean, default: false },
-  /** 批量导入进行中 */
+  /** Bulk import in flight */
   importing: { type: Boolean, default: false },
-  /** 正在行内保存的行 key */
+  /** Key of the row currently saving inline */
   busyKey: { type: String, default: '' },
-  /** 上下文容量草稿：`供应商key:模型id` -> 展示串 */
+  /** Context window drafts keyed by `providerKey:modelId` */
   drafts: { type: Object, default: () => ({}) }
 })
 
@@ -186,18 +214,18 @@ const emit = defineEmits([
   'model-command'
 ])
 
-/** 供应商下的模型数组（接口可能不返回） */
+/** Models under this provider; the API may omit them */
 const models = computed(() => modelList(props.provider))
 
-/** 行作用域：user / project */
+/** Row scope: user or project */
 function scopeOfRow(row) {
   return row._scope === 'user' ? 'user' : 'project'
 }
 
-/** 该行是否用户级（用户级行不设默认，标题上打「用户级」标记） */
+/** Whether this row is user level, which never carries a default and is tagged as such */
 const isUserScope = computed(() => scopeOfRow(props.provider) === 'user')
 
-/** Base URL 的主机名（卡片摘要用，解析失败退回原文） */
+/** Host of the Base URL for the card summary, falling back to the raw value */
 function hostOf(baseUrl) {
   if (!baseUrl) return '—'
   try {
@@ -207,21 +235,21 @@ function hostOf(baseUrl) {
   }
 }
 
-/** 「设为默认」仅非默认、且项目模式下用户级行不可（用户级默认由全局设置管理） */
+/** Default can only be set on a non-default row, and never on a user level row in project mode */
 const canSetDefault = computed(() => props.provider.isDefault !== 1 && !(props.projectMode && isUserScope.value))
 
-/** 页脚一行摘要："文本 2 · 向量 1 · 决策 0" */
+/** Footer summary, for example "Text 2 · Embedding 1 · Decision 0" */
 const roleSummary = computed(() =>
-  roleOrder.map((r) => `${ROLE_META[r].label.replace('模型', '')} ${countByRole(props.provider, r)}`).join(' · ')
+  roleOrder.map((r) => `${roleShort(r)} ${countByRole(props.provider, r)}`).join(' · ')
 )
 </script>
 
 <style scoped>
-/* ===== 供应商卡片 ===== */
+/* Provider card */
 .pv-card {
   background: var(--bg-layer-1);
   border: 1px solid var(--border-l1);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-md);
   overflow: hidden;
 }
 .pv-head {
@@ -243,7 +271,7 @@ const roleSummary = computed(() =>
   cursor: pointer;
   color: var(--text-secondary);
 }
-/* 折叠箭头用 CSS 雪佛龙：HIcon 的 ArrowDown/ArrowUp 被映射成抽屉图标（AGENTS §8.3.9） */
+/* CSS chevron because HIcon maps ArrowDown and ArrowUp to the drawer glyph */
 .pv-chev {
   display: inline-block;
   width: 7px;
@@ -251,7 +279,7 @@ const roleSummary = computed(() =>
   border-right: 1.6px solid currentColor;
   border-bottom: 1.6px solid currentColor;
   transform: rotate(-45deg);
-  transition: transform 0.15s ease;
+  transition: transform var(--duration-hover) var(--ease-standard);
   margin-bottom: 2px;
 }
 .pv-chev.open {
@@ -278,7 +306,7 @@ const roleSummary = computed(() =>
   gap: 6px;
   min-width: 0;
   flex: 1 1 220px;
-  font-size: var(--density-font-sm, 0.82rem);
+  font-size: var(--fs-body);
   color: var(--text-secondary);
   overflow: hidden;
   white-space: nowrap;
@@ -305,7 +333,7 @@ const roleSummary = computed(() =>
   height: 26px;
   padding: 0;
   border: 1px solid var(--border-l1);
-  border-radius: var(--radius-md, 8px);
+  border-radius: var(--radius-md);
   background: transparent;
   color: var(--text-secondary);
   cursor: pointer;
@@ -316,18 +344,18 @@ const roleSummary = computed(() =>
   border-color: var(--brand-primary, #165dff);
 }
 .icon-btn .dots {
-  font-size: 0.95rem;
+  font-size: var(--fs-subtitle);
   letter-spacing: 1px;
 }
 
-/* ===== 待导入列表 ===== */
-/* 待导入区：用比卡片更实的面（--bg-layer-1）+ 品牌色虚线框，避免在浅色玻璃背景上
-   一行行输入框和文字被背后的场景图吃掉对比度。 */
+/* Pending list */
+/* The panel uses a more solid surface than the card plus an accent dashed border, because
+   rows of inputs over a light glass background lose contrast against the scene behind. */
 .imp {
   margin: 2px 0 10px;
   padding: 8px 10px 6px;
   border: 1px dashed var(--brand-primary, #165dff);
-  border-radius: var(--radius-md, 8px);
+  border-radius: var(--radius-md);
   background: var(--bg-layer-1);
 }
 .imp-head {
@@ -337,7 +365,7 @@ const roleSummary = computed(() =>
   flex-wrap: wrap;
 }
 .imp-title {
-  font-size: var(--density-font-sm, 0.86rem);
+  font-size: var(--fs-body);
   color: var(--text-primary);
 }
 .imp-hint {
@@ -365,13 +393,13 @@ const roleSummary = computed(() =>
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 0.84rem;
+  font-size: var(--fs-body);
 }
 .imp-none {
   padding: 4px 0 2px;
 }
 
-/* ===== 页脚 ===== */
+/* Footer */
 .pv-foot {
   display: flex;
   align-items: center;
@@ -388,9 +416,21 @@ const roleSummary = computed(() =>
 
 .muted {
   color: var(--text-placeholder);
-  font-size: var(--density-font-sm, 0.82rem);
+  font-size: var(--fs-body);
 }
 .mono {
   font-family: var(--font-mono, ui-monospace, SFMono-Regular, Consolas, monospace);
+}
+
+/* Phone portrait: the header line is host, key mask and model count in one nowrap row, which ran
+   a couple of pixels past the card and cut the last item. It wraps here instead. */
+html[data-viewport='phone'] .pv-meta {
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+  white-space: normal;
+  overflow: visible;
+}
+html[data-viewport='phone'] .pv-name {
+  max-width: 100%;
 }
 </style>

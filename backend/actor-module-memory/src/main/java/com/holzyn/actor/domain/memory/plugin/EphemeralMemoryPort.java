@@ -18,12 +18,12 @@
 
 package com.holzyn.actor.domain.memory.plugin;
 
-import com.holzyn.actor.shared.dto.ConsolidateCommand;
-import com.holzyn.actor.shared.dto.MemoryBriefView;
-import com.holzyn.actor.shared.dto.MemoryHit;
-import com.holzyn.actor.shared.dto.MemoryQuery;
-import com.holzyn.actor.shared.dto.MemoryWrite;
-import com.holzyn.actor.shared.port.MemoryPort;
+import com.holzyn.actor.shared.dto.memory.ConsolidateCommand;
+import com.holzyn.actor.shared.dto.memory.MemoryBriefView;
+import com.holzyn.actor.shared.dto.memory.MemoryHit;
+import com.holzyn.actor.shared.dto.memory.MemoryQuery;
+import com.holzyn.actor.shared.dto.memory.MemoryWrite;
+import com.holzyn.actor.shared.port.memory.MemoryPort;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -36,14 +36,14 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * 进程内记忆实现（B2 的<b>第二实现</b>，用于「双实现可切换」演练）。
+ * 进程内记忆实现（的<b>第二实现</b>，用于「双实现可切换」演练）。
  *
  * <p><b>它不是玩具</b>：正因为不需要数据库、不需要 AI、结果完全确定，它可以做两件真实现做不到的事——</p>
  * <ol>
  *   <li><b>证明契约可替换</b>：切换 {@code holzyn.actor.plugins.memory.implementation=ephemeral}
  *       之后，所有经 {@link MemoryPort} 的记忆读写照常工作，而 legacy 的
  *       {@code AgentMemoryService}、6 张记忆表、全套抽取/巩固管线一次都没被调用。
- *       这是 R4「换掉记忆实现，其他模块零改动」的最低成本验证。</li>
+ * 这是 「换掉记忆实现，其他模块零改动」的最低成本验证。</li>
  *   <li><b>给回放/对比提供确定性基线</b>：{@code retrieve} 的排序只由「命中词数 → 重要度 → id」
  *       决定，同一输入永远同一输出；真实实现里混了向量相似度与 AI 摘要，无法回答
  *       「改了记忆策略后角色是否更真实」。</li>

@@ -22,39 +22,43 @@ import com.holzyn.actor.domain.memory.service.AgentMemoryService;
 import com.holzyn.actor.domain.agent.runtime.DecisionSource;
 import com.holzyn.actor.domain.memory.service.L1FuzzificationService;
 import com.holzyn.actor.domain.memory.entity.ActorMemory;
-import com.holzyn.actor.shared.dto.ConsolidateCommand;
-import com.holzyn.actor.shared.dto.MemoryBriefView;
-import com.holzyn.actor.shared.dto.MemoryHit;
-import com.holzyn.actor.shared.dto.MemoryQuery;
-import com.holzyn.actor.shared.dto.MemoryWrite;
-import com.holzyn.actor.shared.port.MemoryPort;
+import com.holzyn.actor.shared.dto.memory.ConsolidateCommand;
+import com.holzyn.actor.shared.dto.memory.MemoryBriefView;
+import com.holzyn.actor.shared.dto.memory.MemoryHit;
+import com.holzyn.actor.shared.dto.memory.MemoryQuery;
+import com.holzyn.actor.shared.dto.memory.MemoryWrite;
+import com.holzyn.actor.shared.port.memory.MemoryPort;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.List;
 
 /**
- * {@link MemoryPort} 的遗留实现桥接（B2 的<b>默认实现</b>）。
+ * Legacy bridge for MemoryPort, the default implementation of.
  *
- * <p><b>为什么它住在 legacy 而不是 memory 插件里</b>：它必须调用
- * {@code AgentMemoryService}（2,033 行，含抽取/巩固/预算淘汰/向量），而那 34 个类还没搬完——
- * 它们依赖角色实体、NPC 状态、世界时钟、AI 网关等一大堆尚未迁出的东西。插件不允许依赖 legacy
- * （星型拓扑只有 legacy → 插件 一个方向），所以这段胶水只能暂时放这边。
- * 这与 R2 的 {@code WorldClockSimClockAdapter} 是同一个过渡形态；R7 删 legacy 时本包必须清空。</p>
+ * It lives in the legacy tree rather than in the memory plugin because it has to call AgentMemoryService, which is
+ * 2,033 lines covering extraction, consolidation, budget eviction, and vectors, and the 34 classes behind it have
+ * not been migrated yet: they depend on the character entities, the NPC state, the world clock, and the AI gateway,
+ * none of which has moved out. A plugin may not depend on legacy, because the star topology allows only legacy to
+ * depend on plugins, so this glue has to stay here for now. It follows the same transitional shape as the
+ * WorldClockSimClockAdapter, and this package must be empty when deletes legacy.
  *
- * <p><b>行为等价性</b>：三个方法都是 1:1 直调，不做任何判断、不加工内容、不吞异常——
- * 任何"顺手优化"都会让「切换实现前后行为一致」这条判据失效（B2 的验收就是靠它证明的）。</p>
+ * Behaviour equivalence: the methods call straight through with no branching, no content processing, and no
+ * exception swallowing, because any convenient optimisation would invalidate the criterion that behaviour is
+ * identical before and after switching implementations, which is exactly how is accepted.
  *
- * <p><b>{@code write.source()} 的解释（起）</b>：遗留实现的
- * {@code recordObservation} 有 4 参与 5 参两个重载，第 5 参是<b>决策来源</b>
- * （{@code DecisionSource}，P0-03「决策源可追溯」：兜底/降级产出的记忆要在学习管线被过滤）。
- * 世界效果层的 {@code memory.add} 一直带着这个来源，因此适配器把契约里的自由文本
- * {@code source} 按枚举名解释：命中即走 5 参重载，缺失/未命中走 4 参重载（=旧行为）。
- * 这不是「按 source 做分支判断」，而是把调用方<b>已经明确给出的</b>语义原样传下去；
- * 未知值静默忽略，与迁移前 {@code decisionSource()} 的容错口径一致。</p>
+ * The meaning of write.source() since the 141st round: the legacy recordObservation has a four-argument and a
+ * five-argument overload, and the fifth argument is the decision source (DecisionSource, introduced by P0-03 so that
+ * memories produced by fallbacks and degradation are filtered in the learning pipeline). The world effect layer has
+ * always passed that source together with memory.add, so the adapter interprets the free-text source of the contract
+ * as an enum name: a match uses the five-argument overload, and a missing or unmatched value uses the four-argument
+ * overload, which is the old behaviour. This is not branching on source but passing on semantics the caller already
+ * stated explicitly; unknown values are ignored silently, matching the tolerance of decisionSource() before the
+ * migration.
  *
- * <p><b>事务</b>：本类不开事务（T2）。{@code recordObservation} 与调用方同事务（T3）；
- * {@code consolidate} 会触发 AI（摘要/提炼），必须由 app 层在事务外调用（T5）。</p>
+ * Transactions: this class opens none (T2). recordObservation joins the transaction of the caller (T3), while
+ * consolidate can trigger AI work for summarisation and distillation, so the app layer must call it outside a
+ * transaction (T5).
  */
 public class LegacyMemoryPortAdapter implements MemoryPort {
 
@@ -62,37 +66,34 @@ public class LegacyMemoryPortAdapter implements MemoryPort {
 
     private final AgentMemoryService agentMemoryService;
 
-    /** L1 隔夜清洗服务（可空=未装配，`isSleepAction` 按 false、`onSleepAction` 静默跳过）。 */
+    /** L1 overnight cleanup service, optional; when absent isSleepAction answers false and onSleepAction is skipped silently. */
     private final L1FuzzificationService fuzzificationService;
 
-    /** L3 核心记忆自编辑服务（可空=自编辑静默跳过）。 */
+    /** L3 core memory self-editing service, optional; self-editing is skipped silently when absent. */
     private final com.holzyn.actor.domain.memory.service.CoreMemoryService coreMemoryService;
 
-    /** 归档服务（证据降级；可空=降级静默跳过）。 */
+    /** Archive service used for the evidence downgrade, optional; the downgrade is skipped when absent. */
     private final com.holzyn.actor.domain.memory.service.MemoryArchiveService archiveService;
 
-    /** 批量巩固服务（游戏日边界巩固；可空=巩固静默跳过）。 */
+    /** Batch consolidation service for game-day boundaries, optional; consolidation is skipped when absent. */
     private final com.holzyn.actor.domain.memory.service.MemoryConsolidationService consolidationService;
 
     /**
-     * 构造适配器（B2 原形态；等价于不装 L1 清洗）。
+ * Creates the adapter in the original shape, which is equivalent to running without L1 cleanup.
      *
-     * @param agentMemoryService 遗留记忆实现（单一写入口，勿在此层再加事务）
+     * The legacy memory service is the single write entry point, and no transaction may be opened in this layer.
      */
     public LegacyMemoryPortAdapter(AgentMemoryService agentMemoryService) {
         this(agentMemoryService, null, null);
     }
 
     /**
-     * 构造适配器（带 L1 隔夜清洗协作者）。
+ * Creates the adapter with the L1 overnight cleanup collaborator.
      *
-     * <p><b>为什么保留单参构造</b>：本类有 3 个构造点（装配、事件订阅者、单测）。按
-     * AGENTS §8.1.2 的判定顺序（构造点 &gt; 2 → 不打断既有构造点），新增一条重载比改签名安全：
-     * 老调用方零改动，新装配显式传清洗服务。</p>
-     *
-     * @param agentMemoryService 遗留记忆实现（单一写入口，勿在此层再加事务）
-     *
-     * @param fuzzificationService L1 模糊化/隔夜清洗服务（可空）
+     * The single-argument constructor is kept because this class has three construction sites, in assembly, in an
+     * event subscriber, and in unit tests. Under the decision order of AGENTS section 8.1.2, where more than two
+     * construction sites mean existing sites must not be broken, adding an overload is safer than changing the
+     * signature: existing callers need no change and new assembly passes the cleanup service explicitly.
      */
     public LegacyMemoryPortAdapter(AgentMemoryService agentMemoryService,
                                    L1FuzzificationService fuzzificationService) {
@@ -100,13 +101,7 @@ public class LegacyMemoryPortAdapter implements MemoryPort {
     }
 
     /**
-     * 构造适配器（补 L3 核心记忆自编辑协作者）。
-     *
-     * @param agentMemoryService 遗留记忆实现（单一写入口，勿在此层再加事务）
-     *
-     * @param fuzzificationService L1 模糊化/隔夜清洗服务（可空）
-     *
-     * @param coreMemoryService L3 核心记忆服务（可空）
+ * Creates the adapter with the L3 core memory self-editing collaborator added.
      */
     public LegacyMemoryPortAdapter(AgentMemoryService agentMemoryService,
                                    L1FuzzificationService fuzzificationService,
@@ -115,15 +110,7 @@ public class LegacyMemoryPortAdapter implements MemoryPort {
     }
 
     /**
-     * 构造适配器（补归档服务）。
-     *
-     * @param agentMemoryService 遗留记忆实现（单一写入口，勿在此层再加事务）
-     *
-     * @param fuzzificationService L1 模糊化/隔夜清洗服务（可空）
-     *
-     * @param coreMemoryService L3 核心记忆服务（可空）
-     *
-     * @param archiveService 归档服务（可空）
+ * Creates the adapter with the archive service added.
      */
     public LegacyMemoryPortAdapter(AgentMemoryService agentMemoryService,
                                    L1FuzzificationService fuzzificationService,
@@ -133,20 +120,11 @@ public class LegacyMemoryPortAdapter implements MemoryPort {
     }
 
     /**
-     * 构造适配器（补批量巩固服务）。
+ * Creates the adapter with the batch consolidation service added.
      *
-     * <p><b>为什么继续加重载而不是改签位</b>：本类的构造点包括装配、单测替身与历史调用方，
-     * 已超过 2 个（AGENTS §8.1.2），新增一条尾部参数重载才能让老构造点零改动。</p>
-     *
-     * @param agentMemoryService 遗留记忆实现（单一写入口，勿在此层再加事务）
-     *
-     * @param fuzzificationService L1 模糊化/隔夜清洗服务（可空）
-     *
-     * @param coreMemoryService L3 核心记忆服务（可空）
-     *
-     * @param archiveService 归档服务（可空）
-     *
-     * @param consolidationService 批量巩固服务（可空）
+     * Overloads are added rather than the signature changed because the construction sites of this class, which
+     * include assembly, test doubles, and historical callers, already exceed two, so a new trailing-parameter
+     * overload is the way to leave existing sites untouched.
      */
     public LegacyMemoryPortAdapter(AgentMemoryService agentMemoryService,
                                    L1FuzzificationService fuzzificationService,
@@ -161,9 +139,7 @@ public class LegacyMemoryPortAdapter implements MemoryPort {
     }
 
     /**
-     * 记录一条观察；{@code characterRef} 为空时写项目级记忆（世界大事记）。
-     *
-     * @param write 写入请求
+     * Records one observation. An empty characterRef writes a project-level memory, which is the world chronicle.
      */
     @Override
     public void recordObservation(MemoryWrite write) {
@@ -185,14 +161,12 @@ public class LegacyMemoryPortAdapter implements MemoryPort {
     }
 
     /**
-     * 自由文本来源 → 决策来源枚举（缺失/未命中返回 {@code null}=按旧路径写入）。
+     * Maps the free-text source onto the decision source enum, returning null for a missing or unmatched value so
+     * that the old write path is used.
      *
-     * <p>容错口径与迁移前 {@code EffectApplierImpl#decisionSource} 一致：不认识的值不报错，
-     * 只是不带来源。记忆写入失败会牵连对话抽取的整体流程，为「标记不认识」而抛异常得不偿失。</p>
-     *
-     * @param source 调用方标记（可空）
-     *
-     * @return 决策来源；不认识返回 {@code null}
+     * The tolerance matches EffectApplierImpl#decisionSource before the migration: an unknown value raises no error
+     * and is simply recorded without a source. A failed memory write would disturb the whole dialogue extraction
+     * flow, so throwing in order to flag an unrecognised value is not worth the cost.
      */
     private static DecisionSource decisionSourceOf(String source) {
         if (source == null || source.isBlank()) {
@@ -206,15 +180,12 @@ public class LegacyMemoryPortAdapter implements MemoryPort {
     }
 
     /**
-     * 检索：把遗留实体映射为契约 DTO。
+     * Retrieves memories and maps the legacy entities onto the contract DTOs.
      *
-     * <p><b>{@code score} 恒为 0</b>：遗留实现的打分与排序在 service 内部完成（重要度 × 时近性 ×
-     * 相关度，含向量路径），端口层拿到的已经是排好序的列表。这里伪造一个分数只会让
-     * 「按 score 降序」的契约语义与真实排序不一致；顺序即排序结果，分数留给提供方自己解释。</p>
-     *
-     * @param query 检索请求
-     *
-     * @return 命中列表（保持提供方顺序；无命中为空列表）
+     * The score is always 0 because the legacy implementation scores and sorts inside the service, combining
+     * importance, recency, and relevance including the vector path, so the port already receives an ordered list.
+     * Inventing a score here would make the contract promise of ordering by descending score disagree with the real
+     * ordering; the order itself is the result, and the score is left for the provider to interpret.
      */
     @Override
     public List<MemoryHit> retrieve(MemoryQuery query) {
@@ -237,9 +208,7 @@ public class LegacyMemoryPortAdapter implements MemoryPort {
     }
 
     /**
-     * 巩固一轮会话产生的记忆（可能触发 AI）。
-     *
-     * @param command 巩固请求
+     * Consolidates the memories produced by one conversation round, which may trigger AI work.
      */
     @Override
     public void consolidate(ConsolidateCommand command) {
@@ -282,15 +251,7 @@ public class LegacyMemoryPortAdapter implements MemoryPort {
     }
 
     /**
-     * 工作记忆任务槽：委托遗留服务。
-     *
-     * @param projectId 项目 ID
-     *
-     * @param characterRef 角色引用
-     *
-     * @param content 正文
-     *
-     * @param importanceHint 重要度提示
+ * Records a working memory task slot by delegating to the legacy service.
      */
     @Override
     public void recordWorkingTask(long projectId, String characterRef, String content, Integer importanceHint) {
@@ -298,15 +259,7 @@ public class LegacyMemoryPortAdapter implements MemoryPort {
     }
 
     /**
-     * 日计划记忆。
-     *
-     * @param projectId 项目 ID
-     *
-     * @param characterRef 角色引用
-     *
-     * @param content 计划正文
-     *
-     * @param importance 重要度
+ * Records a daily plan memory.
      */
     @Override
     public void recordPlan(long projectId, String characterRef, String content, Integer importance) {
@@ -314,17 +267,7 @@ public class LegacyMemoryPortAdapter implements MemoryPort {
     }
 
     /**
-     * 反思记忆。
-     *
-     * @param projectId 项目 ID
-     *
-     * @param characterRef 角色引用
-     *
-     * @param content 反思正文
-     *
-     * @param importance 重要度
-     *
-     * @param evidenceIds 证据记忆 ID
+ * Records a reflection memory, with the evidence memories it was derived.
      */
     @Override
     public void recordReflection(long projectId, String characterRef, String content, Integer importance,
@@ -333,11 +276,7 @@ public class LegacyMemoryPortAdapter implements MemoryPort {
     }
 
     /**
-     * 复核一批记忆。
-     *
-     * @param projectId 项目 ID
-     *
-     * @param memoryIds 记忆 ID
+ * Rechecks a batch of memories.
      */
     @Override
     public void recheckMemories(long projectId, List<Long> memoryIds) {
@@ -345,15 +284,7 @@ public class LegacyMemoryPortAdapter implements MemoryPort {
     }
 
     /**
-     * 反思触发的核心记忆自编辑。
-     *
-     * @param userId 用户 ID
-     *
-     * @param projectId 项目 ID
-     *
-     * @param characterRef 角色引用
-     *
-     * @param reflectionContext 反思上下文
+ * Runs the core memory self-edit triggered by a reflection.
      */
     @Override
     public void selfEditFromReflection(Long userId, Long projectId, String characterRef, String reflectionContext) {
@@ -364,13 +295,7 @@ public class LegacyMemoryPortAdapter implements MemoryPort {
     }
 
     /**
-     * 会话记忆巩固。
-     *
-     * @param conversationId 会话主键
-     *
-     * @param userId 用户 ID
-     *
-     * @param forceSummary 是否强制摘要
+ * Consolidates the memories of a conversation.
      */
     @Override
     public void consolidateConversation(long conversationId, Long userId, boolean forceSummary) {
@@ -378,11 +303,7 @@ public class LegacyMemoryPortAdapter implements MemoryPort {
     }
 
     /**
-     * 一轮对话后异步抽取。
-     *
-     * @param conversationId 会话主键
-     *
-     * @param userId 用户 ID
+ * Extracts facts asynchronously after one dialogue round.
      */
     @Override
     public void extractAfterRound(long conversationId, Long userId) {
@@ -390,11 +311,7 @@ public class LegacyMemoryPortAdapter implements MemoryPort {
     }
 
     /**
-     * 空闲兜底抽取。
-     *
-     * @param conversationId 会话主键
-     *
-     * @param userId 用户 ID
+ * Extracts facts as a fallback once the conversation has been idle.
      */
     @Override
     public void maybeExtractAfterIdle(long conversationId, Long userId) {
@@ -402,13 +319,8 @@ public class LegacyMemoryPortAdapter implements MemoryPort {
     }
 
     /**
-     * 证据降级归档：委托归档服务，缺省时 no-op。
-     *
-     * @param projectId 项目 ID
-     *
-     * @param characterRef 角色引用
-     *
-     * @param memoryIds 证据记忆 ID
+ * Archives downgraded evidence by delegating to the archive service, and does nothing when it is
+     * absent.
      */
     @Override
     public void downgradeEvidence(long projectId, String characterRef, List<Long> memoryIds) {
@@ -419,16 +331,11 @@ public class LegacyMemoryPortAdapter implements MemoryPort {
     }
 
     /**
-     * 游戏日边界批量巩固：委托巩固服务，缺省时返回 0。
+ * Runs batch consolidation at a game-day boundary by delegating to the consolidation service, and
+     * returns 0 when it is absent.
      *
-     * <p><b>为什么不开事务</b>：巩固内部会做摘要与事实合并（可能触发 AI），
-     * 按 AGENTS §8.1.1 必须由调用方在事务外驱动（§5.4 T2/T5）。</p>
-     *
-     * @param projectId 项目 ID
-     *
-     * @param gameHour 当前游戏小时
-     *
-     * @return 本次处理的条目数（0=无事可做）
+     * No transaction is opened because consolidation summarises and merges facts inside, which may trigger AI work,
+     * so the caller must drive it outside a transaction as AGENTS section 8.1.1 requires.
      */
     @Override
     public int batchConsolidate(Long projectId, Long gameHour) {

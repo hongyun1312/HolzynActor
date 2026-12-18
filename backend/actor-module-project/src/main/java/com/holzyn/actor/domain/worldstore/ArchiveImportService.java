@@ -39,7 +39,7 @@ import java.util.List;
 /**
  * {@code .holzyn} 归档包的统一导入入口（按包内清单把内容分派给认识的模块）。
  *
- * <p><b>为什么需要它</b>：{@code .holzyn} 已经不只装世界——陪伴角色档案同样用它。如果每个内容类型
+ * <p><b>为什么需要它</b>：{@code .holzyn} 已经不只装世界——其他可插拔内容同样用它。如果每个内容类型
  * 各占一个上传入口，用户就得先知道"这个文件该在哪个页面导入"；而包的清单（{@code package.json}）
  * 本来就已经写明内容类型，让程序读它来分派是最直接的解法。</p>
  *
@@ -91,7 +91,7 @@ public class ArchiveImportService {
     /**
      * 导入结果。
      *
-     * @param kind       包内主要内容类型（{@code world} / {@code companion} / {@code mixed}）
+     * @param kind       包内主要内容类型（{@code world} / 插件内容类型 / {@code mixed}）
      * @param world      世界导入结果（非世界包时为 null）
      * @param reports    各内容块的导入结果（世界包时为空；冲突项在 {@code status=CONFLICT}）
      * @param elapsedMs  耗时

@@ -19,7 +19,7 @@
 package com.holzyn.actor.domain.conversation.vo;
 
 /**
- * 会话成员视图对象（B5 成员类型化）。
+ * 会话成员视图对象（成员类型化）。
  * <p>职责：向前端暴露会话成员详情——成员对象 ID（special→actor_character.id / crowd→actor_ordinary_npc.id）、
  * 成员类型（special/crowd）与名称快照（crowd 必填，special 可空由角色表解析）。</p>
  */

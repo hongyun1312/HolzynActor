@@ -12,8 +12,15 @@
   SPDX-License-Identifier: Apache-2.0
 -->
 <template>
-  <!-- 输入区（DSH 输入框：圆角卡片、自动增高、Enter 发送） -->
+  <!-- Composer: rounded card, auto-growing input, Enter sends -->
   <div class="composer-wrap">
+    <ReplySuggestions
+      :options="suggestions"
+      :loading="suggestionsLoading"
+      :visible="suggestionsVisible"
+      @pick="$emit('pick-suggestion', $event)"
+      @refresh="$emit('refresh-suggestions')"
+    />
     <div class="composer-card">
       <div class="composer-scroll">
         <textarea
@@ -21,7 +28,7 @@
           v-model="text"
           class="composer-input"
           rows="2"
-          :placeholder="streaming ? '角色正在思考…' : '输入消息，Enter 发送，Shift+Enter 换行'"
+          :placeholder="streaming ? t('chat.composer.thinkingPlaceholder') : t('chat.composer.inputPlaceholder')"
           :disabled="streaming"
           @input="autoResize"
           @keydown.enter.exact.prevent="$emit('send')"
@@ -29,20 +36,26 @@
       </div>
       <div class="composer-row">
         <div class="composer-tools">
-          <el-tooltip content="注入世界事件" placement="top" :show-after="500">
-            <button class="tool-btn" type="button" title="注入世界事件" @click="$emit('inject-event')">
+          <el-tooltip :content="t('chat.composer.injectEvent')" placement="top" :show-after="500">
+            <button class="tool-btn" type="button" :title="t('chat.composer.injectEvent')" @click="$emit('inject-event')">
               <el-icon :size="15"><HIcon name="AlarmClock" /></el-icon>
             </button>
           </el-tooltip>
         </div>
         <div class="composer-trailing">
-          <span class="hint">{{ streaming ? '角色正在输入…' : 'Enter 发送' }}</span>
-          <el-tooltip :content="'发送'" placement="top" :show-after="500">
+          <span class="hint">{{ streaming ? t('chat.composer.generating') : t('chat.composer.enterToSend') }}</span>
+          <!-- Streaming: the same slot turns into a stop button, so the player can always cut a turn -->
+          <el-tooltip v-if="streaming" :content="t('chat.composer.stop')" placement="top" :show-after="500">
+            <button class="send-btn stop-btn" type="button" :title="t('chat.composer.stop')" @click="$emit('stop')">
+              <span class="stop-glyph" aria-hidden="true"></span>
+            </button>
+          </el-tooltip>
+          <el-tooltip v-else :content="t('chat.composer.send')" placement="top" :show-after="500">
             <button
               class="send-btn"
               type="button"
-              :title="'发送 (Enter)'"
-              :disabled="!text.trim() || streaming"
+              :title="t('chat.composer.sendTitle')"
+              :disabled="!text.trim()"
               @click="$emit('send')"
             >
               <HIcon name="Send" :size="16" />
@@ -56,30 +69,46 @@
 
 <script setup>
 /**
- * 对话页输入区（R6-A4 施工图 §4.4.2，从 ChatView.vue 纯提取）。
- * <p>职责：输入框（v-model 透传父组件 input）、自动增高（DSH 输入框行为，最多撑到
- * --composer-text-max-height）、Enter 发送 / Shift+Enter 换行、发送按钮与停止态、
- * 世界事件注入入口。滚动到底由父组件监听 resized 后转交 ChatMessageStream。</p>
+ * Chat composer: v-model input, auto-resize, send and stop actions, and the world event
+ * entry. The parent scrolls the message stream after a resize.
  */
 import { computed, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
+import ReplySuggestions from '@/shared/components/ReplySuggestions.vue'
+
+const { t } = useI18n()
 
 const props = defineProps({
-  /** 输入内容（v-model 透传父组件 input） */
+  /** Input text. */
   modelValue: { type: String, default: '' },
-  /** 生成中：禁用输入并切换提示文案 */
-  streaming: { type: Boolean, default: false }
+  /** Streaming disables the input and changes the placeholder. */
+  streaming: { type: Boolean, default: false },
+  /** Reply suggestions above the composer. */
+  suggestions: { type: Array, default: () => [] },
+  /** Whether suggestions are loading. */
+  suggestionsLoading: { type: Boolean, default: false },
+  /** Whether the suggestion row is visible. */
+  suggestionsVisible: { type: Boolean, default: false }
 })
-const emit = defineEmits(['update:modelValue', 'send', 'inject-event', 'resized'])
+const emit = defineEmits([
+  'update:modelValue',
+  'send',
+  'stop',
+  'inject-event',
+  'resized',
+  'pick-suggestion',
+  'refresh-suggestions'
+])
 
 const taRef = ref(null)
 
-/** 输入双向绑定代理（保持 v-model 语义，状态仍由父组件/useChatStream 持有） */
+/** Two-way input proxy; the parent still owns the value. */
 const text = computed({
   get: () => props.modelValue,
   set: (v) => emit('update:modelValue', v)
 })
 
-/** 输入框自动增高（DSH 输入框行为：最多撑到 --composer-text-max-height） */
+/** Grow the textarea up to the composer maximum height. */
 function autoResize() {
   const el = taRef.value
   if (!el) return
@@ -91,46 +120,146 @@ function autoResize() {
 </script>
 
 <style scoped>
-/* --- 输入区（DSH 输入框：居中卡片） --- */
+/* Composer: centered card */
 .composer-wrap {
-  flex-shrink: 0; padding: 10px var(--composer-side-clearance) 14px;
-  display: flex; justify-content: center; position: relative; z-index: 2;
+  flex-shrink: 0;
+  padding: 10px var(--composer-side-clearance) 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  z-index: 2;
   background: linear-gradient(180deg, transparent 0px, var(--bg-layer-1) 36px);
 }
 .composer-card {
-  width: 100%; max-width: var(--composer-max-width);
-  background: var(--bg-layer-1); border: 1px solid var(--border-l2);
-  border-radius: 22px; padding: 12px 14px 8px;
+  width: 100%;
+  max-width: var(--composer-max-width);
+  background: var(--bg-layer-1);
+  border: 1px solid var(--border-l2);
+  border-radius: var(--radius-md);
+  padding: 12px 14px 8px;
   box-shadow: var(--shadow-lv2);
-  display: flex; flex-direction: column; gap: 6px;
-  transition: border-color .15s var(--dsw-ease), box-shadow .15s var(--dsw-ease);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  transition:
+    border-color var(--duration-hover) var(--ease-standard),
+    box-shadow var(--duration-hover) var(--ease-standard);
 }
-.composer-card:focus-within { border-color: var(--accent-border); box-shadow: var(--shadow-lv3); }
-.composer-scroll { max-height: var(--composer-text-max-height); overflow-y: auto; }
+.composer-card:focus-within {
+  border-color: var(--accent-border);
+  box-shadow: var(--shadow-lv3);
+}
+.composer-scroll {
+  max-height: var(--composer-text-max-height);
+  overflow-y: auto;
+}
 .composer-input {
-  /* V2.0 a11y：不写裸 outline:none（键盘聚焦由 global.css 的 textarea:focus-visible 提供） */
-  width: 100%; border: none; resize: none;
-  background: transparent; color: var(--text-primary);
-  font-size: 16px; line-height: 24px; font-family: inherit;
+  /* Focus rings come from global textarea:focus-visible. */
+  width: 100%;
+  border: none;
+  resize: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: var(--fs-subtitle);
+  line-height: 24px;
+  font-family: inherit;
   padding: 2px 2px 4px;
 }
-.composer-input::placeholder { color: var(--text-placeholder); }
-.composer-input:disabled { cursor: not-allowed; opacity: .6; }
-.composer-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.composer-tools { display: flex; align-items: center; gap: 4px; }
+.composer-input::placeholder {
+  color: var(--text-placeholder);
+}
+.composer-input:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+.composer-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.composer-tools {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
 .tool-btn {
-  width: 30px; height: 30px; display: inline-flex; align-items: center; justify-content: center;
-  color: var(--text-tertiary); background: transparent; border: none; border-radius: 999px;
-  cursor: pointer; transition: all .15s var(--dsw-ease);
+  width: 30px;
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-tertiary);
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-pill);
+  cursor: pointer;
+  transition: all var(--duration-hover) var(--ease-standard);
 }
-.tool-btn:hover { background: var(--bg-hover); color: var(--text-secondary); }
-.composer-trailing { display: flex; align-items: center; gap: 8px; }
-.hint { font-size: 12px; color: var(--text-tertiary); }
+.tool-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-secondary);
+}
+.composer-trailing {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.hint {
+  font-size: var(--fs-meta);
+  color: var(--text-tertiary);
+}
 .send-btn {
-  width: 34px; height: 34px; display: inline-flex; align-items: center; justify-content: center;
-  background: var(--accent); color: var(--accent-contrast); border: none; border-radius: 999px;
-  cursor: pointer; transition: all .15s var(--dsw-ease); box-shadow: var(--shadow-lv1);
+  width: 34px;
+  height: 34px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--accent);
+  color: var(--accent-contrast);
+  border: none;
+  border-radius: var(--radius-pill);
+  cursor: pointer;
+  transition: all var(--duration-hover) var(--ease-standard);
+  box-shadow: var(--shadow-lv1);
 }
-.send-btn:hover:not(:disabled) { background: var(--accent-strong); transform: translateY(-1px); }
-.send-btn:disabled { background: var(--bg-layer-3); color: var(--text-placeholder); cursor: not-allowed; }
+.send-btn:hover:not(:disabled) {
+  background: var(--accent-strong);
+  transform: translateY(-1px);
+}
+.send-btn:disabled {
+  background: var(--bg-layer-3);
+  color: var(--text-placeholder);
+  cursor: not-allowed;
+}
+/* Stop: a quiet square in the same slot, so the player never has to hunt for it while a turn runs */
+.stop-btn {
+  background: var(--bg-layer-3);
+  color: var(--text-secondary);
+  border: 1px solid var(--border-l2);
+  box-shadow: none;
+}
+.stop-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+  transform: none;
+}
+.stop-glyph {
+  width: 11px;
+  height: 11px;
+  border-radius: var(--radius-xs);
+  background: currentColor;
+}
+
+/* Phone portrait: the card runs full width, so its send button lands under the assistant bubble that
+   floats in the bottom-right corner of every project page. The action row is inset instead, which
+   keeps both controls reachable. */
+html[data-viewport='phone'] .composer-row {
+  padding-right: 46px;
+}
+html[data-viewport='phone'] .hint {
+  display: none;
+}
 </style>

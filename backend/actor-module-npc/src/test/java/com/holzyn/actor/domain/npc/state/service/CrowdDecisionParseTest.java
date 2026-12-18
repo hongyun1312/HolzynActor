@@ -7,7 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
 /**
- * 人群行动 AI 决策解析器单元测试（NPC 状态模块 M3，纯逻辑）。
+ * 人群行动 AI 决策解析器单元测试（NPC 状态模块，纯逻辑）。
  * <p>职责：验证——标准 JSON 解析（action/actionType/target/reason）、Markdown 代码块容错、
  * actionType 枚举校验（非法回退空串）、target/reason 空回退 null、action 空返回 null、非法输入 null。</p>
  * <p>设计依据：《NPC状态模块_主开发方案_V1.0》§8.2（人群 AI 建议式决策）。</p>

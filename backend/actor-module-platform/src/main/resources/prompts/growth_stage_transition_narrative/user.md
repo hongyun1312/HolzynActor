@@ -1,10 +1,10 @@
-【任务】
-为 {{name}}（{{age}} 岁）的人生阶段跨越写一页编年史。
-【输入】
+[Task]
+Write one page of chronicle for a life-stage crossing of {{name}} (age {{age}}).
+[Input]
 
-阶段变化：由「{{from_stage}}」进入「{{to_stage}}」
-新阶段简述：{{stage_summary}}
-【要求】
-写出跨越在生活里的实感：身体的变化、旁人的看法、自己心境的变化；有天气、物件、旁人反应等可感知细节；基调克制，可感慨但不煽情，不做心理分析腔；不违背该角色已知的性格与处境。
-【输出】
-150–300 字正文，无标题，纯文本。
+Stage change: from "{{from_stage}}" into "{{to_stage}}"
+New stage in brief: {{stage_summary}}
+[Requirements]
+Make the crossing felt in daily life: the change in the body, how others now see them, the shift in their own mood; include palpable detail such as weather, objects and other people's reactions; keep the tone restrained - reflection is fine, sentimentality is not, and never slip into clinical psychology; contradict nothing already known about this character's personality and situation.
+[Output]
+150-300 characters of body text, no title, plain text.

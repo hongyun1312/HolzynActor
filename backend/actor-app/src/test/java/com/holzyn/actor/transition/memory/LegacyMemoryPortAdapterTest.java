@@ -21,10 +21,10 @@ package com.holzyn.actor.app.plugin.memory;
 import com.holzyn.actor.app.wiring.LegacyMemoryPortAdapter;
 import com.holzyn.actor.domain.memory.service.AgentMemoryService;
 import com.holzyn.actor.domain.memory.entity.ActorMemory;
-import com.holzyn.actor.shared.dto.ConsolidateCommand;
-import com.holzyn.actor.shared.dto.MemoryHit;
-import com.holzyn.actor.shared.dto.MemoryQuery;
-import com.holzyn.actor.shared.dto.MemoryWrite;
+import com.holzyn.actor.shared.dto.memory.ConsolidateCommand;
+import com.holzyn.actor.shared.dto.memory.MemoryHit;
+import com.holzyn.actor.shared.dto.memory.MemoryQuery;
+import com.holzyn.actor.shared.dto.memory.MemoryWrite;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -40,12 +40,13 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * 遗留记忆桥接的单元测试（B2 的默认实现）。
+ * Unit tests for the legacy memory bridge, which is the default implementation.
  *
- * <p>这个适配器的全部价值是「<b>1:1 转接</b>」，所以测试也只断言这一条：
- * 契约的每个方法都必须落到遗留服务<b>对应的那个</b>方法上，参数不许变、不许吞、不许加工。
- * 一旦有人在这里"顺手优化"（加去重、改重要度、拼前缀），
- * 「切换实现前后行为一致」的验收就失去意义。</p>
+ * The whole value of this adapter is that it forwards one to one, so the tests assert exactly that: every method of
+ * the contract must land on the corresponding method of the legacy service, without changing, swallowing or
+ * transforming arguments. As soon as someone "optimises along the way" here, for example by adding deduplication,
+ * changing importance or prepending a prefix, the acceptance criterion that behaviour is identical before and after
+ * switching the implementation loses all meaning.
  */
 class LegacyMemoryPortAdapterTest {
 

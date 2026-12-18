@@ -1,11 +1,11 @@
 package com.holzyn.actor.domain.agent.event;
 
-import com.holzyn.actor.shared.dto.WorldEventCommand;
-import com.holzyn.actor.shared.dto.WorldEventQuery;
-import com.holzyn.actor.shared.dto.WorldEventView;
-import com.holzyn.actor.shared.port.WorldEventPublishPort;
-import com.holzyn.actor.shared.port.WorldEventQueryPort;
-import com.holzyn.actor.shared.port.WorldEventListener;
+import com.holzyn.actor.shared.dto.world.WorldEventCommand;
+import com.holzyn.actor.shared.dto.world.WorldEventQuery;
+import com.holzyn.actor.shared.dto.world.WorldEventView;
+import com.holzyn.actor.shared.port.world.WorldEventPublishPort;
+import com.holzyn.actor.shared.port.world.WorldEventQueryPort;
+import com.holzyn.actor.shared.port.world.WorldEventListener;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -27,29 +27,29 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * {@link WorldEventBusImpl} 单元测试（B1 F1 世界事件总线门面； 收口后重写）。
+ * Unit tests for WorldEventBusImpl, the facade of the world event bus (F1), rewritten after wrapped it up.
  *
- * <p><b>为什么这个测试从 543 行缩到 200 行</b>：它原本测的是「事件总线」这个<b>实现</b>——
- * 落库字段、幂等键、滚动保护、可见性过滤、时间窗过滤全部在 legacy 的
- * {@code WorldEventBusImpl} 里。 把那段实现整体搬进世界域的 {@code WorldEventService}
- * （唯一写入口），legacy 只剩一个 115 行的<b>翻译门面</b>。继续用 543 行断言去测门面会变成
- * 「测别人的代码」；而把它删掉则会让 17 个字段的搬运完全失去拦网。</p>
+ * The test shrank from 543 lines to 200 because it used to test the event bus implementation: persisted columns,
+ * idempotency keys, rolling protection, visibility filtering and time-window filtering all lived in the legacy
+ * WorldEventBusImpl. moved that implementation into WorldEventService in the world domain as the single write
+ * entry point, leaving a 115-line translation facade in legacy. Keeping the 543 assertions would have meant testing
+ * someone else's code, while deleting them would have left the transfer of 17 fields completely unguarded.
  *
- * <p>所以这里只保留门面自己的职责，且逐条都是真会被改错的地方：</p>
- * <ol>
- *   <li><b>字段搬运</b>：{@code EventSpec} 的 16 个字段必须一个不漏地进
- *       {@code WorldEventCommand}（漏一个就是「行动事件没有地点」「决策来源丢失」这类静默缺陷）；</li>
- *   <li><b>可见性缺省</b>：{@code visibility} 为空时<b>不覆盖</b>契约里的默认值
- *       （交给世界域决定），非空时原样透传；</li>
- *   <li><b>决策来源白名单</b>：非法枚举名归一为 {@code null}，不把脏值写进库；</li>
- *   <li><b>查询翻译</b>：{@code EventQuery} → {@code WorldEventQuery} 七个字段对齐，
- *       {@code query==null} 时给「最近 100 条」而不是空条件；</li>
- *   <li><b>空参短路</b>：{@code projectId/spec} 为空直接返回 {@code null}，不打端口。</li>
- * </ol>
+ * So only the facade's own responsibilities remain, and each of them is something that really can be broken:
  *
- * <p><b>已退役的断言去哪了</b>：可见性过滤、游戏时间窗、类别/来源/地点过滤、滚动保护、幂等
- * 全部属于 {@code WorldEventService}，需在验收轮补 {@code WorldEventServiceTest}（B5 遗留项，
- * 已在 {@code batch-plan.md} 登记）。本条<b>不是</b>「测过了」，而是「测的对象搬走了」。</p>
+ * 1. Field transfer: all 16 fields of EventSpec must reach WorldEventCommand without exception, since a missing one
+ *    produces silent defects such as an action event without a location or a lost decision source.
+ * 2. Visibility default: an empty visibility must not overwrite the default value of the contract, which belongs to
+ *    the world domain, while a non-empty value passes through unchanged.
+ * 3. Decision source whitelist: an illegal enum name normalises to null, so dirty values never reach the database.
+ * 4. Query translation: the seven fields of EventQuery map onto WorldEventQuery, and a null query means the latest 100
+ *    rows instead of an empty condition.
+ * 5. Empty argument short circuit: an empty projectId or spec returns null immediately without touching the port.
+ *
+ * The retired assertions moved with their subject. Visibility filtering, the game time window, the category, source and
+ * location filters, rolling protection and idempotency all belong to WorldEventService, and an acceptance round must
+ * add WorldEventServiceTest, a leftover registered in batch-plan.md. This test does not claim the behaviour is
+ * covered; it records that the object under test moved.
  */
 class WorldEventBusTest {
 
@@ -66,7 +66,7 @@ class WorldEventBusTest {
         bus = new WorldEventBusImpl(publishPort, queryPort);
     }
 
-    // ==================== publish：字段搬运 ====================
+    // ==================== publish: field transfer ====================
 
     @Test
     @DisplayName("publish：EventSpec 的 16 个字段一个不漏进契约命令")
@@ -131,11 +131,11 @@ class WorldEventBusTest {
 
         ArgumentCaptor<WorldEventCommand> captor = ArgumentCaptor.forClass(WorldEventCommand.class);
         verify(publishPort).publish(any(), eq(100L), captor.capture());
-        // 缺省归属世界域：门面不得自己发明一个值（也不得写成 ""）
+        // The default belongs to the world domain: the facade must not invent a value of its own, and must not write "".
         assertNull(captor.getValue().visibility(), "visibility 缺省应由世界域决定");
     }
 
-    // ==================== publish：决策来源白名单 ====================
+    // ==================== publish: decision source whitelist ====================
 
     @Test
     @DisplayName("publish：合法决策来源原样透传")
@@ -175,7 +175,7 @@ class WorldEventBusTest {
         assertEquals("AI", WorldEventBusImpl.normalizeDecisionSource("  AI  "));
     }
 
-    // ==================== publish：空参短路 ====================
+    // ==================== publish: empty argument short circuit ====================
 
     @Test
     @DisplayName("publish：projectId/spec 为空直接返回 null，不打端口")
@@ -234,18 +234,14 @@ class WorldEventBusTest {
     @DisplayName("subscribe：订阅直接委托给写端口（门面不自己维护订阅表）")
     void subscribeDelegatesToPublishPort() {
         WorldEventListener listener = event -> {
-            // 本用例只验证「订阅被转交」，不关心回调内容
+            // This case only verifies that the subscription is forwarded, and does not care about the callback content.
         };
         bus.subscribe(listener);
         verify(publishPort).subscribe(listener);
     }
 
     /**
-     * 造一个只带 ID 的事件视图（其余字段本测试不关心）。
-     *
-     * @param id 事件 ID
-     *
-     * @return 事件视图
+     * Builds an event view carrying only the ID; the other fields do not matter to this test.
      */
     private static WorldEventView view(Long id) {
         return new WorldEventView(id, 100L, "action", "agent", "location", "t", "c", null,

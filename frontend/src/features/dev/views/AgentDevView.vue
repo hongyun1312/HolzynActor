@@ -12,10 +12,7 @@
   SPDX-License-Identifier: Apache-2.0
 -->
 <template>
-  <PageHeader
-    title="决策与认知"
-    desc="决策链路、刺激判定、认知状态与行为统计。"
-  >
+  <PageHeader title="决策与认知" desc="决策链路、刺激判定、认知状态与行为统计。">
     <template #actions>
       <el-tag v-if="page.lastAt" size="small" effect="plain">数据于 {{ page.lastAt }}</el-tag>
     </template>
@@ -35,13 +32,28 @@
         flush
       >
         <template #actions>
-          <el-select v-model="traceStatus" size="small" clearable placeholder="全部状态" style="width: 130px" @change="reloadTraces">
+          <el-select
+            v-model="traceStatus"
+            size="small"
+            clearable
+            placeholder="全部状态"
+            style="width: 130px"
+            @change="reloadTraces"
+          >
             <el-option label="成功" value="success" />
             <el-option label="失败" value="failed" />
             <el-option label="降级" value="degraded" />
           </el-select>
-          <el-input v-model="traceId" size="small" placeholder="traceId" style="width: 200px" @keyup.enter="openTrace(traceId)">
-            <template #prefix><el-icon><HIcon name="Search" /></el-icon></template>
+          <el-input
+            v-model="traceId"
+            size="small"
+            placeholder="traceId"
+            style="width: 200px"
+            @keyup.enter="openTrace(traceId)"
+          >
+            <template #prefix
+              ><el-icon><HIcon name="Search" /></el-icon
+            ></template>
           </el-input>
           <el-button size="small" :disabled="!traceId" @click="openTrace(traceId)">查看链路</el-button>
           <el-button size="small" @click="reloadTraces">刷新</el-button>
@@ -94,12 +106,18 @@
         <DevAuto v-if="stimulusStats" :value="stimulusStats" />
         <div v-else class="dev-toolbar-note">无统计数据</div>
       </DevCard>
-      <DevCard :title="`最近刺激（${stimuli.length}）`" desc="每条刺激都带判定结果与详情；result 为拦下原因时不会产生 AI 调用。" flush>
+      <DevCard
+        :title="`最近刺激（${stimuli.length}）`"
+        desc="每条刺激都带判定结果与详情；result 为拦下原因时不会产生 AI 调用。"
+        flush
+      >
         <el-empty v-if="!stimuli.length" description="没有刺激记录" :image-size="64" />
         <el-table v-else :data="stimuli" class="dev-table" size="small" max-height="460">
           <el-table-column prop="gameSecond" label="游戏秒" width="100" />
           <el-table-column label="角色" width="130" show-overflow-tooltip>
-            <template #default="{ row }"><span class="dev-mono">{{ row.npcRef || '—' }}</span></template>
+            <template #default="{ row }"
+              ><span class="dev-mono">{{ row.npcRef || '—' }}</span></template
+            >
           </el-table-column>
           <el-table-column prop="type" label="类型" width="120" show-overflow-tooltip />
           <el-table-column label="刺激" min-width="240" show-overflow-tooltip>
@@ -107,7 +125,9 @@
           </el-table-column>
           <el-table-column prop="result" label="判定" width="150" show-overflow-tooltip />
           <el-table-column label="详情" min-width="220" show-overflow-tooltip>
-            <template #default="{ row }"><span class="dev-mono">{{ row.detail || '—' }}</span></template>
+            <template #default="{ row }"
+              ><span class="dev-mono">{{ row.detail || '—' }}</span></template
+            >
           </el-table-column>
           <el-table-column label="真实时间" width="170">
             <template #default="{ row }">{{ formatTime(row.realTime) }}</template>
@@ -118,11 +138,17 @@
 
     <!-- ④ 决策模型 判定 -->
     <el-tab-pane label="决策模型 判定" name="decision" :lazy="true">
-      <DevCard title="判定层开关" desc="逐场景开关。全部关闭时判定层 fail-closed 静默——AI 零调用且日志无告警，是「角色不动」最常见的原因。">
+      <DevCard
+        title="判定层开关"
+        desc="逐场景开关。全部关闭时判定层 fail-closed 静默——AI 零调用且日志无告警，是「角色不动」最常见的原因。"
+      >
         <DevAuto v-if="decisionStatus" :value="decisionStatus" />
         <div v-else class="dev-toolbar-note">未返回判定层状态</div>
       </DevCard>
-      <DevCard title="判定分布" desc="top1Prob / 熵 / 采纳率：分布越平（熵越高）说明小模型越拿不准，此时应回退到大模型。">
+      <DevCard
+        title="判定分布"
+        desc="top1Prob / 熵 / 采纳率：分布越平（熵越高）说明小模型越拿不准，此时应回退到大模型。"
+      >
         <DevAuto v-if="gateStats" :value="gateStats" />
         <div v-else class="dev-toolbar-note">无统计数据</div>
       </DevCard>
@@ -151,13 +177,18 @@
         desc="后端配置项 holzyn.actor.evaluation.test-enabled 当前为 false，测试会话与评估批跑接口一律返回 403。"
       >
         <div class="dev-notice">
-          这是刻意的门禁：测试/评估会真实调用 AI（产生费用）并写入测试数据，因此默认关闭。
-          需要时在「配置与调参 → 参数目录」搜索 <code class="dev-mono">test-enabled</code> 改为 true
-          （需重启后端生效），或直接改 <code class="dev-mono">application.yml</code>。
+          这是刻意的门禁：测试/评估会真实调用 AI（产生费用）并写入测试数据，因此默认关闭。 需要时在「配置与调参 →
+          参数目录」搜索 <code class="dev-mono">test-enabled</code> 改为 true （需重启后端生效），或直接改
+          <code class="dev-mono">application.yml</code>。
         </div>
       </DevCard>
       <div v-else-if="evalError" class="dev-notice is-error">{{ evalError }}</div>
-      <DevCard v-if="!evalBlocked" :title="`评估批跑（${evalRuns.length}）`" desc="⚠️ 运行评估会产生真实 AI 费用；这里只读历史结果，不触发新批跑。" flush>
+      <DevCard
+        v-if="!evalBlocked"
+        :title="`评估批跑（${evalRuns.length}）`"
+        desc="⚠️ 运行评估会产生真实 AI 费用；这里只读历史结果，不触发新批跑。"
+        flush
+      >
         <el-empty v-if="!evalRuns.length" description="还没有评估批跑" :image-size="64" />
         <el-table v-else :data="evalRuns" class="dev-table" size="small" max-height="400">
           <el-table-column prop="id" label="ID" width="80" />
@@ -204,10 +235,22 @@ import DevAuto from '../components/DevAuto.vue'
 import DevJson from '../components/DevJson.vue'
 import {
   fetchDevSystem,
-  fetchAiTraces, fetchAiTraceDetail, fetchDecisionStatus, fetchDecisionGateStats,
-  fetchN5Cognition, fetchGrowthOverview, fetchStimulusLog, fetchStimulusStats,
-  fetchWorldEngine, fetchDecisionStats, fetchDecisionConflicts, fetchDecisionOccupancy,
-  fetchForesight, fetchEvalRuns, fetchEvalRunDetail, fetchTestRuns
+  fetchAiTraces,
+  fetchAiTraceDetail,
+  fetchDecisionStatus,
+  fetchDecisionGateStats,
+  fetchN5Cognition,
+  fetchGrowthOverview,
+  fetchStimulusLog,
+  fetchStimulusStats,
+  fetchWorldEngine,
+  fetchDecisionStats,
+  fetchDecisionConflicts,
+  fetchDecisionOccupancy,
+  fetchForesight,
+  fetchEvalRuns,
+  fetchEvalRunDetail,
+  fetchTestRuns
 } from '@/shared/api/dev'
 import { useDevPage, formatTime } from '../useDevPage'
 import { devContext } from '../devContext'
@@ -224,16 +267,31 @@ const { state: page, load } = useDevPage(async ({ worldId }) => {
    * computed 里再判「是不是 403（功能未启用）」——否则「测试与评估没开」
    * 会被当成接口坏了，页面红一片，用户以为开发者控制台有问题。
    */
-  const safe = (p) => p.catch((e) => ({
-    __error: e?.response?.status || e?.status || 0,
-    __message: e?.message || '读取失败'
-  }))
+  const safe = (p) =>
+    p.catch((e) => ({
+      __error: e?.response?.status || e?.status || 0,
+      __message: e?.message || '读取失败'
+    }))
   // 先问一次「功能门禁」，再决定要不要发测试/评估请求：
   // test-enabled=false 时那些接口恒 403，发了只会给控制台刷两条红字。
   const sys = await safe(fetchDevSystem())
   const testEnabled = sys?.features?.testEnabled === true
-  const [traces, engine, dStats, conflicts, occupancy, foresight, stimLog, stimStats,
-    gateStatus, gateStats, n5, growth, evalRuns, testRuns] = await Promise.all([
+  const [
+    traces,
+    engine,
+    dStats,
+    conflicts,
+    occupancy,
+    foresight,
+    stimLog,
+    stimStats,
+    gateStatus,
+    gateStats,
+    n5,
+    growth,
+    evalRuns,
+    testRuns
+  ] = await Promise.all([
     safe(fetchAiTraces({ projectId: worldId, status: traceStatus.value || undefined, page: 1, size: 20 })),
     safe(fetchWorldEngine(worldId)),
     safe(fetchDecisionStats(worldId)),
@@ -245,14 +303,26 @@ const { state: page, load } = useDevPage(async ({ worldId }) => {
     safe(fetchDecisionStatus()),
     safe(fetchDecisionGateStats(50)),
     safe(fetchN5Cognition()),
-    safe(fetchGrowthOverview()),
+    safe(fetchGrowthOverview(worldId)),
     testEnabled ? safe(fetchEvalRuns(worldId)) : Promise.resolve(null),
     testEnabled ? safe(fetchTestRuns(worldId)) : Promise.resolve(null)
   ])
   return {
     testEnabled,
-    traces, engine, dStats, conflicts, occupancy, foresight, stimLog, stimStats,
-    gateStatus, gateStats, n5, growth, evalRuns, testRuns
+    traces,
+    engine,
+    dStats,
+    conflicts,
+    occupancy,
+    foresight,
+    stimLog,
+    stimStats,
+    gateStatus,
+    gateStats,
+    n5,
+    growth,
+    evalRuns,
+    testRuns
   }
 })
 
@@ -268,7 +338,7 @@ const occupancy = computed(() => page.data?.occupancy)
 const foresight = computed(() => page.data?.foresight)
 const stimuli = computed(() => {
   const raw = page.data?.stimLog
-  const list = Array.isArray(raw) ? raw : (raw?.items || raw?.list || [])
+  const list = Array.isArray(raw) ? raw : raw?.items || raw?.list || []
   return Array.isArray(list) ? list : []
 })
 const stimulusStats = computed(() => page.data?.stimStats)
@@ -278,24 +348,23 @@ const n5 = computed(() => page.data?.n5)
 const growth = computed(() => page.data?.growth)
 const evalRuns = computed(() => {
   const raw = page.data?.evalRuns
-  const list = Array.isArray(raw) ? raw : (raw?.items || raw?.list || [])
+  const list = Array.isArray(raw) ? raw : raw?.items || raw?.list || []
   return Array.isArray(list) ? list : []
 })
 const testRuns = computed(() => {
   const raw = page.data?.testRuns
-  const list = Array.isArray(raw) ? raw : (raw?.items || raw?.list || [])
+  const list = Array.isArray(raw) ? raw : raw?.items || raw?.list || []
   return Array.isArray(list) ? list : []
 })
 /** 测试/评估接口是否被后端关掉（holzyn.actor.evaluation.test-enabled=false，属预期而非故障） */
-const evalBlocked = computed(() =>
-  page.data?.testEnabled === false
-  || page.data?.evalRuns?.__error === 403
-  || page.data?.testRuns?.__error === 403)
+const evalBlocked = computed(
+  () => page.data?.testEnabled === false || page.data?.evalRuns?.__error === 403 || page.data?.testRuns?.__error === 403
+)
 /** 其它失败原因（非 403）时才提示「读取失败」，避免把「未启用」误报成错误 */
 const evalError = computed(() => {
   const a = page.data?.evalRuns?.__error
   const b = page.data?.testRuns?.__error
-  const code = (a && a !== 403) ? a : ((b && b !== 403) ? b : 0)
+  const code = a && a !== 403 ? a : b && b !== 403 ? b : 0
   return code ? `读取失败（HTTP ${code}）` : ''
 })
 

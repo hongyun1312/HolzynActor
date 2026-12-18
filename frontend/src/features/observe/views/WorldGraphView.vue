@@ -13,19 +13,19 @@
 -->
 <template>
   <div class="world-graph-view project-col">
-    <!-- 统一页头：标题 + 说明 + 页面级操作（刷新） -->
+    <!-- Page header: title, description and refresh action. -->
     <PageHeader
-      title="世界图谱"
-      desc="把「世界」当成一张可查的图：时间、地点、角色、事件、关系、势力、宏观物资七个切面，全部只读查询。"
+      :title="t('observe.header.title')"
+      :desc="t('observe.header.desc')"
     >
       <template #actions>
         <el-button size="small" :loading="loading.overview" @click="refresh">
-          <el-icon><HIcon name="Refresh" /></el-icon>&nbsp;刷新
+          <el-icon><HIcon name="Refresh" /></el-icon>&nbsp;{{ t('observe.header.refresh') }}
         </el-button>
       </template>
     </PageHeader>
 
-    <!-- 加载失败提示：单域失败只提示不阻断（其余切面仍可查） -->
+    <!-- Load failure notice: one facet failing does not block the others. -->
     <el-alert
       v-if="error"
       class="wg-alert"
@@ -35,14 +35,14 @@
       :title="error"
     >
       <template #default>
-        <span>该切面暂时取不到数据，其余切面不受影响；点击右上「刷新」重试。</span>
+        <span>{{ t('observe.header.errorHint') }}</span>
       </template>
     </el-alert>
 
-    <!-- 页内主导航（第二层）：七个切面 -->
+    <!-- Second-level navigation: the seven facets. -->
     <PageTabs v-model="tab" position="top">
-      <!-- ==================== ① 总览 ==================== -->
-      <el-tab-pane label="总览" name="overview" lazy>
+      <!-- ==================== 1. Overview ==================== -->
+      <el-tab-pane :label="t('observe.header.tabs.overview')" name="overview" lazy>
         <WorldGraphOverviewTab
           :loading="loading.overview"
           :overview="overview"
@@ -54,8 +54,8 @@
         />
       </el-tab-pane>
 
-      <!-- ==================== ② 地点 ==================== -->
-      <el-tab-pane label="地点" name="locations" lazy>
+      <!-- ==================== 2. Locations ==================== -->
+      <el-tab-pane :label="t('observe.header.tabs.locations')" name="locations" lazy>
         <WorldGraphLocationTab
           :panes="locationPanes"
           :locations="locations"
@@ -77,8 +77,8 @@
         />
       </el-tab-pane>
 
-      <!-- ==================== ③ 角色 ==================== -->
-      <el-tab-pane label="角色" name="characters" lazy>
+      <!-- ==================== 3. Characters ==================== -->
+      <el-tab-pane :label="t('observe.header.tabs.characters')" name="characters" lazy>
         <WorldGraphCharacterTab
           v-model:char-type="charType"
           v-model:char-location-id="charLocationId"
@@ -106,8 +106,8 @@
         />
       </el-tab-pane>
 
-      <!-- ==================== ④ 事件 ==================== -->
-      <el-tab-pane label="事件" name="events" lazy>
+      <!-- ==================== 4. Events ==================== -->
+      <el-tab-pane :label="t('observe.header.tabs.events')" name="events" lazy>
         <WorldGraphEventTab
           v-model:event-kind="eventKind"
           v-model:event-character-id="eventCharacterId"
@@ -123,8 +123,8 @@
         />
       </el-tab-pane>
 
-      <!-- ==================== ⑤ 关系 ==================== -->
-      <el-tab-pane label="关系" name="relations" lazy>
+      <!-- ==================== 5. Relations ==================== -->
+      <el-tab-pane :label="t('observe.header.tabs.relations')" name="relations" lazy>
         <WorldGraphRelationTab
           v-model:relation-character-id="relationCharacterId"
           v-model:relation-limit="relationLimit"
@@ -137,8 +137,8 @@
         />
       </el-tab-pane>
 
-      <!-- ==================== ⑥ 势力 ==================== -->
-      <el-tab-pane label="势力" name="factions" lazy>
+      <!-- ==================== 6. Factions ==================== -->
+      <el-tab-pane :label="t('observe.header.tabs.factions')" name="factions" lazy>
         <WorldGraphFactionTab
           :panes="factionPanes"
           :factions="factions"
@@ -160,8 +160,8 @@
         />
       </el-tab-pane>
 
-      <!-- ==================== ⑦ 宏观 ==================== -->
-      <el-tab-pane label="宏观" name="macro" lazy>
+      <!-- ==================== 7. Macro ==================== -->
+      <el-tab-pane :label="t('observe.header.tabs.macro')" name="macro" lazy>
         <WorldGraphMacroTab
           :loading="loading.macro"
           :macro="macro"
@@ -177,17 +177,13 @@
 
 <script setup>
 /**
- * 世界图谱页（容器）。
+ * World graph page container.
  *
- * <p>R6-A4 拆分（施工图 §4.4.2）：纯提取，无行为改动——七个切面的模板与样式分别落在
- * `components/WorldGraph*Tab.vue`，取数、筛选态与并置面板在 `composables/useWorldGraphData.js`；
- * 本文件只保留 `el-tabs` 骨架、切面切换（`v-model="tab"`）、加载触发点（`onMounted` / `watch(tab)`
- * / `refresh`）与跨切面接线。</p>
- *
- * <p>`el-tab-pane` 的 `lazy` 原样保留：切面子组件仍包在 pane 的默认插槽里，Element Plus 在
- * 首次激活前不渲染插槽，因此隐藏面板的 DOM 依旧不会提前进入渲染树（AGENTS §8.3.5）。</p>
+ * Facet templates live in `WorldGraph*Tab.vue`, and data, filters and side panes live
+ * in `useWorldGraphData`. This file owns the tab shell, load triggers and cross-facet wiring.
  */
 import { onMounted, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import PageHeader from '@/shared/layout/PageHeader.vue'
 import PageTabs from '@/shared/layout/PageTabs.vue'
 import CausalityDrawer from '@/features/causality/CausalityDrawer.vue'
@@ -199,6 +195,8 @@ import WorldGraphRelationTab from '@/features/observe/components/WorldGraphRelat
 import WorldGraphFactionTab from '@/features/observe/components/WorldGraphFactionTab.vue'
 import WorldGraphMacroTab from '@/features/observe/components/WorldGraphMacroTab.vue'
 import { useWorldGraphData } from '@/features/observe/composables/useWorldGraphData'
+
+const { t } = useI18n()
 
 const {
   projectId,
@@ -266,51 +264,51 @@ const {
   openFaction
 } = useWorldGraphData()
 
-/** 首屏只取总览（切面懒加载，避免一次打 11 个接口） */
+/** First paint loads only the overview; other facets load lazily. */
 onMounted(async () => {
   await loadOverview()
 })
 
-/** 切面激活时按需加载（已加载过的不重复打；总览/地点/角色列表为公共依赖） */
-watch(tab, async (t) => {
-  if (t === 'locations' && !locations.value.length) await loadLocations()
-  if (t === 'characters' && !characters.value.length) await loadCharacters()
-  if (t === 'events' && !events.value.length) {
+/** Load a facet on first activation; the overview, locations and characters are shared dependencies. */
+watch(tab, async (tabKey) => {
+  if (tabKey === 'locations' && !locations.value.length) await loadLocations()
+  if (tabKey === 'characters' && !characters.value.length) await loadCharacters()
+  if (tabKey === 'events' && !events.value.length) {
     if (!allCharacters.value.length) await loadCharacters()
     await loadEvents()
   }
-  if (t === 'relations' && !relations.value.length) {
+  if (tabKey === 'relations' && !relations.value.length) {
     if (!allCharacters.value.length) await loadCharacters()
     await loadRelations()
   }
-  if (t === 'factions' && !factions.value.length) await loadFactions()
-  if (t === 'macro' && !macro.value) await loadMacro()
+  if (tabKey === 'factions' && !factions.value.length) await loadFactions()
+  if (tabKey === 'macro' && !macro.value) await loadMacro()
 })
 
-/** 刷新：重取当前切面（总览另带时间条与计数，始终重取） */
+/** Refresh reloads the current facet; the overview is always reloaded first. */
 async function refresh() {
   error.value = ''
   await loadOverview()
-  const t = tab.value
-  if (t === 'locations') {
+  const tabKey = tab.value
+  if (tabKey === 'locations') {
     await loadLocations()
     if (activeLocationId.value) await openLocation(activeLocationId.value)
-  } else if (t === 'characters') {
+  } else if (tabKey === 'characters') {
     await loadCharacters()
     if (activeCharacterId.value) await openCharacter(activeCharacterId.value)
-  } else if (t === 'events') {
+  } else if (tabKey === 'events') {
     await loadEvents()
-  } else if (t === 'relations') {
+  } else if (tabKey === 'relations') {
     await loadRelations()
-  } else if (t === 'factions') {
+  } else if (tabKey === 'factions') {
     await loadFactions()
     if (activeFactionId.value) await openFaction(activeFactionId.value)
-  } else if (t === 'macro') {
+  } else if (tabKey === 'macro') {
     await loadMacro()
   }
 }
 
-/** 兼容旧入口：跨切面联动（清筛选后切到角色切面并打开） */
+/** Legacy entry: clear filters, switch to the character facet and open the character. */
 function goCharacterTab(c) {
   tab.value = 'characters'
   resetCharFilters()

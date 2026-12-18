@@ -50,7 +50,7 @@ public record CombatResult(String attackerRef, String targetRef, String weaponIt
     /**
      * 兼容旧调用点的 13 参构造（护具字段留空）。
      *
-     * <p>为什么留着：{@code CombatResult} 是 M3/M4 与冒烟共用的结果契约，I4 已有十来个
+ * <p>为什么留着：{@code CombatResult} 是 / 与冒烟共用的结果契约，I4 已有十来个
      * 构造点。加两个分量就逼着所有既有调用点改写，属于「为了新功能把老代码全翻一遍」——
      * 旧构造委托到新构造，既有调用点零改动。</p>
      */

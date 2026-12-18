@@ -21,32 +21,30 @@ package com.holzyn.actor.app.wiring.project;
 import com.holzyn.actor.domain.project.plugin.WorldLifecyclePortAdapter;
 
 import com.holzyn.actor.domain.project.service.WorldInitService;
-import com.holzyn.actor.shared.port.WorldLifecyclePort;
+import com.holzyn.actor.domain.worldstore.WorldIndexDao;
+import com.holzyn.actor.shared.port.project.WorldLifecyclePort;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 /**
- * project 侧端口的过渡装配。
+ * Transitional assembly of the project side ports.
  *
- * <p><b>为什么单独一个配置类</b>：project 的只读端口（{@code ProjectPort}）装配在
- * {@code transition.platform}（它由 platform 批次的三个基础端口一起落地），而世界生命周期的
- * 写侧属于 B4。把写端口塞进 platform 的配置类会让「哪个批次引入了它」在装配层看不出来——
- * 排查「这个 Bean 是谁加的」时只能翻 git。</p>
+ * A separate configuration class exists because the read-only ProjectPort is assembled in transition.platform,
+ * together with the three base ports of the platform batch, while the write side of the world lifecycle belongs to
+ *. Putting the write port into the platform configuration class would hide which batch introduced it, so tracing
+ * who added a bean would require reading the git history.
  */
 @Configuration
 public class ProjectPortConfiguration {
 
     /**
-     * 世界生命周期端口（建世界/初始化 6 步）。
-     *
-     * @param worldInitService 世界初始化服务
-     *
-     * @return 端口实现
+     * World lifecycle port that creates a world, runs the six initialization steps and records the
+     * gallery classification snapshot, backed by the world initialization service and the index DAO.
      */
     @Bean
     @ConditionalOnMissingBean(WorldLifecyclePort.class)
-    public WorldLifecyclePort worldLifecyclePort(WorldInitService worldInitService) {
-        return new WorldLifecyclePortAdapter(worldInitService);
+    public WorldLifecyclePort worldLifecyclePort(WorldInitService worldInitService, WorldIndexDao indexDao) {
+        return new WorldLifecyclePortAdapter(worldInitService, indexDao);
     }
 }

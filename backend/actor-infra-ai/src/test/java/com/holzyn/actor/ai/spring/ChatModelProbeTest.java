@@ -1,6 +1,6 @@
 package com.holzyn.actor.ai.spring;
 
-import com.holzyn.actor.shared.dto.AiProviderConfig;
+import com.holzyn.actor.shared.dto.ai.AiProviderConfig;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
@@ -22,7 +22,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * ChatModelProbe 单元测试（AI 接入层重构 M5，2026-09-XX，方案 §9 M5「testProvider 改走 ChatModel 探测」）。
+ * ChatModelProbe 单元测试（AI 接入层重构，2026-09-XX，方案 §9 「testProvider 改走 ChatModel 探测」）。
  * <p>职责：验证连通性探测——①成功：最小对话校验通过，返回同形结果 Map（connected/method/status/message/latencyMs）；
  * ②失败：调用异常 → connected=false + 友好消息；③已保存配置走工厂缓存 get()，未保存配置（id=null）
  * 直接 build() 不缓存（设置页 DTO 测试连接场景）。</p>

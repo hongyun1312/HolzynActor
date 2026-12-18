@@ -20,9 +20,9 @@ package com.holzyn.actor.domain.world.fact.service;
 
 import com.holzyn.actor.domain.world.fact.entity.ActorWorldFact;
 import com.holzyn.actor.domain.world.fact.repository.ActorWorldFactRepository;
-import com.holzyn.actor.shared.dto.ActionLogView;
-import com.holzyn.actor.shared.port.ActionLogPort;
-import com.holzyn.actor.shared.port.FactDecayHook;
+import com.holzyn.actor.shared.dto.character.ActionLogView;
+import com.holzyn.actor.shared.port.character.ActionLogPort;
+import com.holzyn.actor.shared.port.world.FactDecayHook;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;

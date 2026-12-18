@@ -4,8 +4,8 @@ import com.holzyn.actor.domain.agent.event.WorldEventBus;
 import com.holzyn.actor.domain.npc.profile.entity.ActorCharacter;
 import com.holzyn.actor.domain.npc.profile.repository.ActorCharacterRepository;
 import com.holzyn.actor.domain.npc.profile.service.NpcTypeResolver;
-import com.holzyn.actor.shared.dto.WorldFrameSnapshot;
-import com.holzyn.actor.shared.port.WorldFramePort;
+import com.holzyn.actor.shared.dto.world.WorldFrameSnapshot;
+import com.holzyn.actor.shared.port.world.WorldFramePort;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
@@ -25,14 +25,18 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * 已故角色（DECEASED）退出世界运行 · 回归测试（长跑抓修 2026-09-24）。
+ * Regression tests for keeping deceased characters, those in the DECEASED stage, out of world execution, from the
+ * long-run fix of.
  *
- * <p><b>背景</b>：长跑测试实锤——雷大壮（npc:6）山匪袭村重伤离世后仍被每小时决策/即时决策/
- * 环境刺激/独处判定等入口继续调度（调度名单只过滤 deleted、不过滤 DECEASED 阶段），产出
- * 「死人煮粥」式荒谬行动（Judge 4 样本 3 个命中，评分 40.7→16.0）并浪费 AI 预算。
- * 修复 = {@code ActorCharacter.isDeceased()} 统一判定 + 全部调度入口名单过滤。</p>
+ * Background: the long run proved the problem. After Lei Dazhuang, npc:6, was badly hurt in a bandit raid on the village
+ * and died, the hourly decision, the real-time decision, the environmental stimulus and the solitude checks kept
+ * scheduling him, because the scheduling lists filtered only on deleted and never on the DECEASED stage. The result was
+ * absurd actions such as a dead man cooking porridge, which hit three of four Judge samples and dropped the score from
+ * 40.7 to 16.0, and it wasted AI budget. The fix is the unified ActorCharacter.isDeceased() check plus filtering on every
+ * scheduling entry list.
  *
- * <p>本类守护：① 实体语义；② 环境刺激目标排除已故；③ 独处判定中已故角色不阻断他人独处。</p>
+ * This class guards the entity semantics, the exclusion of the deceased from environmental stimulus targets, and the rule
+ * that a deceased character does not block somebody else from being alone.
  */
 class DeceasedDispatchGuardTest {
 
@@ -46,7 +50,8 @@ class DeceasedDispatchGuardTest {
     void setUp() {
         characterRepository = Mockito.mock(ActorCharacterRepository.class);
         props = new RealtimeDecisionProperties();
-        //：调度入口只经 CharacterQueryPort 读角色——真适配器包住 mock 仓储
+        // the scheduling entry points read characters only through CharacterQueryPort, with the real adapter
+        // wrapping the mock repository.
         solitudeService = new SolitudeService(
                 com.holzyn.actor.testsupport.ViewFixtures.queryPort(characterRepository, null), props);
         when(characterRepository.findByProjectIdAndDeletedOrderByIdAsc(any(), any())).thenReturn(List.of());
@@ -61,7 +66,7 @@ class DeceasedDispatchGuardTest {
                 worldFramePort, budgetGuard);
     }
 
-    // ==================== ① 实体语义 ====================
+    // ==================== Entity semantics ====================
 
     @Test
     void isDeceased_stageBased() {
@@ -77,7 +82,7 @@ class DeceasedDispatchGuardTest {
         assertFalse(noStage.isDeceased(), "stage=null → 在世（保守不拦）");
     }
 
-    // ==================== ② 环境刺激目标排除已故 ====================
+    // ==================== Environmental stimulus targets exclude the deceased ====================
 
     private ActorCharacter newChar(Long id, String name, String location, String stage) {
         ActorCharacter c = new ActorCharacter();
@@ -96,7 +101,8 @@ class DeceasedDispatchGuardTest {
 
     @Test
     void onFrameChanged_globalWeatherExcludesDeceased() {
-        // 已故角色 npc:2 与在世角色 npc:1 同区域——只有在世者应收到环境刺激
+        // The deceased character npc:2 and the living character npc:1 share the area, and only the living one should
+        // receive the environmental stimulus.
         when(characterRepository.findByProjectIdAndDeletedOrderByIdAsc(eq(1L), eq(0)))
                 .thenReturn(List.of(
                         newChar(1L, "甲", "集市", "PRIME"),
@@ -112,11 +118,12 @@ class DeceasedDispatchGuardTest {
                 eq(StimulusType.ENVIRONMENT), anyString(), any());
     }
 
-    // ==================== ③ 独处判定排除已故 ====================
+    // ==================== The solitude check excludes the deceased ====================
 
     @Test
     void isAlone_deceasedOtherAtSameLocationDoesNotBlock() {
-        // 已故角色与自身同地点——不应阻断「独处」判定（死人不算在场者）
+        // The deceased character shares the location, yet it must not block the solitude result, because the dead do not
+        // count as present.
         ActorCharacter me = new ActorCharacter();
         me.setId(1L);
         me.setLocation("茶馆");

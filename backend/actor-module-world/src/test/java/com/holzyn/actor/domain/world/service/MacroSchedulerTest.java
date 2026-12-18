@@ -1,6 +1,6 @@
 package com.holzyn.actor.domain.world.service;
 
-import com.holzyn.actor.shared.port.NpcStatePort;
+import com.holzyn.actor.shared.port.character.NpcStatePort;
 import com.holzyn.actor.domain.world.config.MacroProperties;
 import com.holzyn.actor.domain.world.config.MacroTemplate;
 import com.holzyn.actor.domain.world.entity.ActorWorldMacroSnapshot;
@@ -33,9 +33,9 @@ import com.holzyn.actor.domain.world.service.MacroScheduler;
 import com.holzyn.actor.domain.world.service.MacroStateService;
 
 /**
- * 宏观多周期调度器单元测试（宏观社会演化系统 M1~M4，domain/world/service，同包）。
+ * 宏观多周期调度器单元测试（宏观社会演化系统 ~，domain/world/service，同包）。
  * <p>职责：验证 tick 窗口判定（00:05/00:10/00:15 槽、其他分钟不触发、同日幂等、旬/月周期）、
- * 每日 tick 链路（M3：收成链→经济→民怨→生计联动；入账汇总→快照→帧板块）、每旬势力 tick
+ * 每日 tick 链路（收成链→经济→民怨→生计联动；入账汇总→快照→帧板块）、每旬势力 tick
  * （民怨/收成修正 + 赈济/民变）、每月文化科技 tick、总开关关闭零成本跳过。</p>
  */
 class MacroSchedulerTest {
@@ -80,7 +80,7 @@ class MacroSchedulerTest {
                 .thenReturn(List.of());
     }
 
-    /** R1 异步化辅助：触发宏观 tick 并等待异步任务排空（虚拟线程执行，mock 快任务微秒级完成）。 */
+    /** 异步化辅助：触发宏观 tick 并等待异步任务排空（虚拟线程执行，mock 快任务微秒级完成）。 */
     private void fire(Long projectId, Long gameSecond) {
         scheduler.tickIfDue(projectId, gameSecond);
         scheduler.awaitIdle(2000);
@@ -181,7 +181,7 @@ class MacroSchedulerTest {
     }
 
     /**
-     * 每月首日（day%30==0）00:15 槽触发 monthly 快照（M1 仅落行）。
+ * 每月首日（day%30==0）00:15 槽触发 monthly 快照（仅落行）。
      */
     @Test
     void monthlyTickFiresOnMonthBoundary() {
@@ -192,7 +192,7 @@ class MacroSchedulerTest {
 
     /**
      * 每日 tick 完整链路：前一游戏日入账汇总 → 经济/人口演进 → daily 快照 → 帧板块简报。
-     * 入账市场增量使市集活跃度 > 50（M2 可归因）。
+ * 入账市场增量使市集活跃度 > 50（可归因）。
      */
     @Test
     void dailyTickAppliesLedgerDeltas() {
@@ -238,10 +238,10 @@ class MacroSchedulerTest {
         assertTrue(props.getSchedule().getMonthlyMinute() == 15);
     }
 
-    // ==================== M3 全链联动（收成→粮价→生计→民怨→势力/舆论） ====================
+    // ==================== 全链联动（收成→粮价→生计→民怨→势力/舆论） ====================
 
     /**
-     * M3 收成链：每日 tick 填充季节/收成系数（季节基准×模板缩放×天气累积），并注入经济引擎。
+ * 收成链：每日 tick 填充季节/收成系数（季节基准×模板缩放×天气累积），并注入经济引擎。
      * day 30 = 游戏月 2 → 春季（1-3 月），无帧天气 → 收成系数 = 1+(0.9-1)×1.0 = 0.9。
      */
     @Test
@@ -258,7 +258,7 @@ class MacroSchedulerTest {
     }
 
     /**
-     * M3 收成天气源：最近帧（≤当日）天气注入收成系数——小雨 +5% 利生长（夏 1.05 → 1.1025）。
+ * 收成天气源：最近帧（≤当日）天气注入收成系数——小雨 +5% 利生长（夏 1.05 → 1.1025）。
      */
     @Test
     void dailyTickUsesFrameWeather() {
@@ -276,7 +276,7 @@ class MacroSchedulerTest {
     }
 
     /**
-     * M3 极端季节事件：生长季连续 7 日无雨（dryStreak=6 输入）→ 大旱事件（emitDetailed）+ 民怨上升。
+ * 极端季节事件：生长季连续 7 日无雨（dryStreak=6 输入）→ 大旱事件（emitDetailed）+ 民怨上升。
      */
     @Test
     void dailyTickDroughtEmitsEventAndGrievance() {
@@ -347,7 +347,7 @@ class MacroSchedulerTest {
     }
 
     /**
-     * M3 生计联动：粮价高 → 普通 NPC 状态参数联动调用（applyMacroLivelihoodAdjust）。
+ * 生计联动：粮价高 → 普通 NPC 状态参数联动调用（applyMacroLivelihoodAdjust）。
      */    @Test
     void dailyTickAppliesLivelihoodAdjust() {
         MacroState st = state(30L);
@@ -358,7 +358,7 @@ class MacroSchedulerTest {
     }
 
     /**
-     * M3 赈济负反馈环：民怨 ≥50 + 当权有实力 → 开仓赈济（粮价回落/库存减/民怨降）+ 事件产出。
+ * 赈济负反馈环：民怨 ≥50 + 当权有实力 → 开仓赈济（粮价回落/库存减/民怨降）+ 事件产出。
      */
     @Test
     void factionTickReliefLoop() {
@@ -378,10 +378,10 @@ class MacroSchedulerTest {
         assertTrue(after.getEconomy().getGrainPrice() < 60.0, "赈济后粮价回落");
     }
 
-    // ==================== M4 文化科技月度演化 ====================
+    // ==================== 文化科技月度演化 ====================
 
     /**
-     * M4 每月 tick：宏观事件聚合 → 信息包话题 → 谣言成风事件（≥3 话题）+ 议题/科技演进 + 快照。
+ * 每月 tick：宏观事件聚合 → 信息包话题 → 谣言成风事件（≥3 话题）+ 议题/科技演进 + 快照。
      */
     @Test
     void monthlyTickEvolvesCultureAndTech() {
@@ -402,7 +402,7 @@ class MacroSchedulerTest {
         assertTrue(after.getFashionSinceDay() != null);
     }
 
-    /** M4 技艺突破联动效果：农业跨 50 里程碑 → techHarvestBonus +0.05（产量加成）。 */
+    /** 技艺突破联动效果：农业跨 50 里程碑 → techHarvestBonus +0.05（产量加成）。 */
     @Test
     void monthlyTickTechBreakthroughAppliesBonus() {
         MacroState st = state(30L);
@@ -442,7 +442,7 @@ class MacroSchedulerTest {
         st.getTechLevels().put("medicine", 30.0);
         st.getTechLevels().put("array", 25.0);
         st.getTechPrevLevels().putAll(st.getTechLevels());
-        // 势力集 = 默认模板的中观组织骨架（M6.5a：不再使用任何硬编码势力名）
+        // 势力集 = 默认模板的中观组织骨架（.5a：不再使用任何硬编码势力名）
         Map<String, MacroState.Faction> factions = new java.util.LinkedHashMap<>();
         for (MacroTemplate.GroupTemplate g : MacroTemplate.builtins().get(MacroTemplate.DEFAULT_ID).groupTemplates()) {
             MacroState.Faction f = new MacroState.Faction();

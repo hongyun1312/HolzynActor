@@ -18,7 +18,7 @@
 
 package com.holzyn.actor.domain.knowledge.api;
 
-import com.holzyn.actor.shared.dto.KnowledgeHit;
+import com.holzyn.actor.shared.dto.memory.KnowledgeHit;
 import com.holzyn.actor.shared.error.BizException;
 import com.holzyn.actor.shared.error.R;
 import com.holzyn.actor.domain.knowledge.dto.KnowledgeDocDTO;

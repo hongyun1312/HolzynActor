@@ -18,12 +18,12 @@
 
 package com.holzyn.actor.domain.evaluation.api;
 
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiChatResult;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
 import com.holzyn.actor.shared.error.BizException;
 import com.holzyn.actor.shared.error.R;
 import com.holzyn.actor.shared.port.AiGateway;
-import com.holzyn.actor.shared.port.GatewayIntrospectionPort;
+import com.holzyn.actor.shared.port.ai.GatewayIntrospectionPort;
 import com.holzyn.actor.domain.evaluation.service.BehaviorJudgeService;
 import com.holzyn.actor.domain.evaluation.service.TestRunService;
 import com.holzyn.actor.domain.evaluation.entity.ActorEvalRun;
@@ -242,7 +242,7 @@ public class TestController {
         int capped = Math.min(count, 200);
         String message = str(body, "message");
         if (message == null) {
-            message = "请只回复一个字：好";
+            message = "Reply with a single word: ok";
         }
         Long userId = longOf(body, "userId");
         Long providerId = longOf(body, "providerId");

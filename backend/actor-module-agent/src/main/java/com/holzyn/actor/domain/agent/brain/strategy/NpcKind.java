@@ -18,7 +18,7 @@
 
 package com.holzyn.actor.domain.agent.brain.strategy;
 
-import com.holzyn.actor.shared.dto.CharacterProfileView;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
 import com.holzyn.actor.shared.util.NpcRefs;
 
 /**

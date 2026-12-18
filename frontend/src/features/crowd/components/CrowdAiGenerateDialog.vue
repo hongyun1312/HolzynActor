@@ -11,16 +11,13 @@
   limitations under the License.
   SPDX-License-Identifier: Apache-2.0
 
-  CrowdAiGenerateDialog：AI 批量生成居民弹窗 + 生成结果预览确认弹窗（features/crowd/components）。
-  纯提取自 CrowdView.vue 的「AI 生成居民对话框（SSE 进度）」与「生成结果预览确认对话框」：
-  两段弹窗在原模板中相邻，这里成对搬走以保持节点顺序；标题/宽度/关闭策略/文案逐字保留。
-  SSE 在父级 composable（useCrowdGeneration），本组件只渲染进度、发 start/confirm 事件；
-  预览表的勾选是本组件的局部状态。
+  AI resident generation dialog and result preview dialog.
+  SSE stays in useCrowdGeneration; this component renders progress and emits start/confirm.
 -->
 <template>
   <el-dialog
     :model-value="modelValue"
-    title="AI 生成居民"
+    :title="t('crowd.ai.title')"
     width="560px"
     :close-on-click-modal="false"
     :close-on-press-escape="!running"
@@ -29,24 +26,22 @@
   >
     <template v-if="!running">
       <el-alert v-if="!hasFieldDict" type="warning" :closable="false" show-icon class="gen-tip">
-        当前项目还没有保存的标准字段数据（字段字典），请先到「字段字典」中「AI 拟定」并确认保存，再生成居民。
+        {{ t('crowd.ai.noFieldDict') }}
       </el-alert>
       <el-form label-width="90px">
-        <el-form-item label="生成数量">
+        <el-form-item :label="t('crowd.ai.countLabel')">
           <el-input-number v-model="countModel" :min="1" :max="500" style="width: 160px" />
-          <span class="muted form-hint">1~500 人，AI 分批生成（每批 30）</span>
+          <span class="muted form-hint">{{ t('crowd.ai.countHint') }}</span>
         </el-form-item>
       </el-form>
-      <div class="gen-note muted">
-        生成结果仅作预览，确认后才会入库；AI
-        严格从字段字典与地点表中选取种族/次级种族/归属/职业/所在地，符合世界观、避免 OOC。
-      </div>
+      <div class="gen-note muted">{{ t('crowd.ai.previewHint') }}</div>
     </template>
     <template v-else>
       <div class="gen-progress">
         <el-progress :percentage="percent" :stroke-width="10" />
         <div class="gen-status">
-          已生成 <b>{{ generated }}</b> / {{ total }} 名居民{{ failedBatches ? `（失败批次 ${failedBatches}）` : '' }}
+          {{ t('crowd.ai.generated', { generated, total })
+          }}{{ failedBatches ? t('crowd.ai.failedBatches', { count: failedBatches }) : '' }}
         </div>
       </div>
       <div class="gen-list">
@@ -57,52 +52,54 @@
             {{ item.affiliation }}</span
           >
         </div>
-        <div v-if="!genItems.length" class="muted">AI 生成中…</div>
+        <div v-if="!genItems.length" class="muted">{{ t('crowd.ai.generating') }}</div>
       </div>
     </template>
     <template #footer>
       <template v-if="!running">
-        <el-button @click="emit('update:modelValue', false)">取消</el-button>
+        <el-button @click="emit('update:modelValue', false)">{{ t('common.action.cancel') }}</el-button>
         <el-button type="primary" :disabled="!hasFieldDict" :loading="generating" @click="emit('start')"
-          >开始生成</el-button
+          >{{ t('crowd.ai.start') }}</el-button
         >
       </template>
       <template v-else>
-        <el-button disabled>生成中，请稍候…</el-button>
+        <el-button disabled>{{ t('crowd.ai.generatingButton') }}</el-button>
       </template>
     </template>
   </el-dialog>
 
-  <!-- 生成结果预览确认对话框 -->
+  <!-- Preview and confirmation dialog -->
   <el-dialog
     :model-value="previewVisible"
-    title="生成结果预览 · 确认入库"
+    :title="t('crowd.ai.previewTitle')"
     width="780px"
     :close-on-click-modal="false"
     @update:model-value="(v) => emit('update:previewVisible', v)"
   >
     <el-alert type="success" :closable="false" show-icon class="gen-tip">
-      已生成 {{ previewItems.length }} 名居民{{
-        previewFailedBatches ? `（${previewFailedBatches} 批失败，可再次生成补齐）` : ''
-      }}，勾选后确认入库。
+      {{ t('crowd.ai.previewSummary', { count: previewItems.length })
+      }}{{ previewFailedBatches ? t('crowd.ai.previewSummaryFailed', { count: previewFailedBatches }) : ''
+      }}{{ t('crowd.ai.previewConfirmHint') }}
     </el-alert>
     <div class="preview-ops">
-      <span class="muted">已选 {{ selected.length }}/{{ previewItems.length }}（表头复选框可全选）</span>
+      <span class="muted">{{
+        t('crowd.ai.selected', { selected: selected.length, total: previewItems.length })
+      }}</span>
     </div>
     <el-table :data="previewItems" size="small" max-height="400" @selection-change="onPreviewSelection">
       <el-table-column type="selection" width="40" />
-      <el-table-column prop="name" label="名称" width="120" show-overflow-tooltip />
-      <el-table-column prop="race" label="种族" width="90" show-overflow-tooltip />
-      <el-table-column prop="subRace" label="次级种族" width="100" show-overflow-tooltip />
-      <el-table-column prop="occupation" label="职业" width="110" show-overflow-tooltip />
-      <el-table-column prop="affiliation" label="归属" width="140" show-overflow-tooltip />
-      <el-table-column prop="location" label="所在地" width="140" show-overflow-tooltip />
-      <el-table-column prop="detail" label="角色详情" min-width="180" show-overflow-tooltip />
+      <el-table-column prop="name" :label="t('crowd.fields.name')" width="120" show-overflow-tooltip />
+      <el-table-column prop="race" :label="t('crowd.fields.race')" width="90" show-overflow-tooltip />
+      <el-table-column prop="subRace" :label="t('crowd.fields.subRace')" width="100" show-overflow-tooltip />
+      <el-table-column prop="occupation" :label="t('crowd.fields.occupation')" width="110" show-overflow-tooltip />
+      <el-table-column prop="affiliation" :label="t('crowd.fields.affiliation')" width="140" show-overflow-tooltip />
+      <el-table-column prop="location" :label="t('crowd.fields.location')" width="140" show-overflow-tooltip />
+      <el-table-column prop="detail" :label="t('crowd.fields.detail')" min-width="180" show-overflow-tooltip />
     </el-table>
     <template #footer>
-      <el-button @click="emit('update:previewVisible', false)">取消</el-button>
+      <el-button @click="emit('update:previewVisible', false)">{{ t('common.action.cancel') }}</el-button>
       <el-button type="primary" :loading="saving" :disabled="!selected.length" @click="emit('confirm', selected)"
-        >确认入库（{{ selected.length }}）</el-button
+        >{{ t('crowd.ai.confirm', { count: selected.length }) }}</el-button
       >
     </template>
   </el-dialog>
@@ -110,67 +107,67 @@
 
 <script setup>
 /**
- * AI 生成居民 + 结果预览确认弹窗。
- * <p>props：modelValue（生成弹窗可见性）、count（生成数量，v-model:count）、running/generating（SSE 态）、
- * total/generated/failedBatches/genItems（流式进度）、hasFieldDict（前置校验）、previewVisible/previewItems/
- * previewFailedBatches/saving（预览确认弹窗）；emits：update:modelValue、update:count、update:previewVisible、
- * start（开始生成）、confirm（勾选行）。</p>
- * <p>进度百分比与预览勾选是本组件的展示/局部状态，故不上提父级。</p>
+ * AI resident generation and result confirmation dialogs.
+ *
+ * Progress percent and preview selection are local display state.
  */
 import { computed, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+
+const { t } = useI18n()
 
 const props = defineProps({
-  /** 生成弹窗可见性（v-model） */
+  /** Generation dialog visibility. */
   modelValue: { type: Boolean, default: false },
-  /** 生成数量（v-model:count） */
+  /** Requested count. */
   count: { type: Number, default: 30 },
-  /** SSE 进行中（决定进度视图与关闭策略） */
+  /** SSE running state. */
   running: { type: Boolean, default: false },
-  /** 开始生成按钮 loading */
+  /** Start button loading state. */
   generating: { type: Boolean, default: false },
-  /** 本次目标总数（onStart 校准） */
+  /** Target total for this run. */
   total: { type: Number, default: 0 },
-  /** 已生成人数 */
+  /** Generated count. */
   generated: { type: Number, default: 0 },
-  /** 失败批次 */
+  /** Failed batch count. */
   failedBatches: { type: Number, default: 0 },
-  /** 流式已生成条目（进度列表） */
+  /** Streamed items shown in the progress list. */
   genItems: { type: Array, default: () => [] },
-  /** 已保存字段字典是否存在（前置校验） */
+  /** Whether a saved field dictionary exists. */
   hasFieldDict: { type: Boolean, default: false },
-  /** 预览确认弹窗可见性 */
+  /** Preview dialog visibility. */
   previewVisible: { type: Boolean, default: false },
-  /** 预览确认条目（表格数据） */
+  /** Items shown in the preview table. */
   previewItems: { type: Array, default: () => [] },
-  /** 预览确认的失败批次数 */
+  /** Failed batch count in the preview. */
   previewFailedBatches: { type: Number, default: 0 },
-  /** 入库中 */
+  /** Saving state. */
   saving: { type: Boolean, default: false }
 })
 
 const emit = defineEmits(['update:modelValue', 'update:count', 'update:previewVisible', 'start', 'confirm'])
 
-/** 生成数量：读写代理（父级 gen.count）。 */
+/** Writable count proxy backed by the parent. */
 const countModel = computed({
   get: () => props.count,
   set: (v) => emit('update:count', v)
 })
 
-/** 预览表当前勾选行。 */
+/** Selected preview rows. */
 const selected = ref([])
 
-/** 生成进度百分比。 */
+/** Generation progress percentage. */
 const percent = computed(() => {
   if (!props.total) return 0
   return Math.min(100, Math.round((props.generated / props.total) * 100))
 })
 
-/** 预览表勾选变化。 */
+/** Preview selection change. */
 function onPreviewSelection(sel) {
   selected.value = sel
 }
 
-/** 预览弹窗每次打开时清空勾选（拆分前在 onDone 里 selected = []）。 */
+/** Clear the selection each time the preview opens. */
 watch(
   () => props.previewVisible,
   (v) => {
@@ -185,11 +182,11 @@ watch(
 }
 .muted {
   color: var(--text-secondary);
-  font-size: 0.8rem;
+  font-size: var(--fs-body);
 }
 .form-hint {
   margin-left: 8px;
-  font-size: 0.78rem;
+  font-size: var(--fs-body-sm);
 }
 .gen-note {
   margin-top: 6px;
@@ -199,13 +196,13 @@ watch(
 }
 .gen-status {
   margin-top: 6px;
-  font-size: 0.85rem;
+  font-size: var(--fs-body);
 }
 .gen-list {
   max-height: 280px;
   overflow: auto;
   border: 1px solid var(--border-l1);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   padding: 8px 12px;
 }
 .gen-item {

@@ -29,7 +29,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 全局镜像写守卫的判定逻辑（V1.1.2-beta.1 M2）。
+ * 全局镜像写守卫的判定逻辑（V1.1.2-beta.1）。
  *
  * <p>守卫的失效方式有两种，都要测：</p>
  * <ol>

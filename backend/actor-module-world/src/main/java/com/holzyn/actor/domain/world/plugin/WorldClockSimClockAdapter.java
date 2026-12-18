@@ -30,7 +30,7 @@ import java.time.Duration;
 import java.time.LocalDateTime;
 
 /**
- * {@link SimClock} 的过渡期适配器：把 {@code actor_world_clock} 这一行读成契约快照（设计文档 §6.3 R2）。
+ * {@link SimClock} 的过渡期适配器：把 {@code actor_world_clock} 这一行读成契约快照（设计文档 §6.3）。
  *
  * <p><b>为什么不用 {@code WorldClockService.currentGameHour()} / {@code rateOf()}</b>：
  * 那两个方法「读失败返回 null」，而契约要求「读不到就抛」。更关键的是它们各自读一次库：
@@ -39,12 +39,12 @@ import java.time.LocalDateTime;
  * 本适配器<b>一次查询、一次组装</b>，快照内部自洽。</p>
  *
  * <p><b>为什么不用 {@code requireClock()}</b>：它会懒创建时钟行（还带 {@code @Transactional}）。
- * 一个只读契约如果顺手建行，就成了「读接口有写副作用」——R3 之后任何模块读一次时间都可能
+ * 一个只读契约如果顺手建行，就成了「读接口有写副作用」—— 之后任何模块读一次时间都可能
  * 在别的世界里造出一个时钟，排查起来是灾难。这里只读，没有行就抛。</p>
  *
  * <p><b>为什么适配器直接碰 Repository</b>：适配器的职责就是「把存储细节翻译成契约」。
  * 真正的禁区是让 <b>消费者</b>碰实体与仓储；适配器是唯一允许看两边的地方。
- * B5 迁移世界模块时，它随 {@code WorldClockService} 一起进入 {@code actor-module-world}
+ * 迁移世界模块时，它随 {@code WorldClockService} 一起进入 {@code actor-module-world}
  * 的 {@code plugin} 层，那时仓储本来就属于那个模块。</p>
  */
 @Component

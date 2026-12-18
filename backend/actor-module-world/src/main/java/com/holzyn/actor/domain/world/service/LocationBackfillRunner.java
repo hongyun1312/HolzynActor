@@ -18,11 +18,11 @@
 
 package com.holzyn.actor.domain.world.service;
 
-import com.holzyn.actor.shared.dto.CharacterProfileView;
-import com.holzyn.actor.shared.dto.DialogueConversationView;
-import com.holzyn.actor.shared.port.CharacterCommandPort;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
+import com.holzyn.actor.shared.dto.dialogue.DialogueConversationView;
+import com.holzyn.actor.shared.port.character.CharacterCommandPort;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
-import com.holzyn.actor.shared.port.DialoguePort;
+import com.holzyn.actor.shared.port.dialogue.DialoguePort;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.ApplicationArguments;
@@ -54,12 +54,12 @@ public class LocationBackfillRunner implements ApplicationRunner {
     private final LocationNormalizationService locationNormalizationService;
 
     /**
-     * 世界闸门（V1.1.2-beta.1 M4）：本 Runner 会遍历 {@code actor_profile} / {@code actor_dialogue}
+ * 世界闸门（V1.1.2-beta.1）：本 Runner 会遍历 {@code actor_profile} / {@code actor_dialogue}
      * 并 <b>save()</b> 回写 location_id——世界未挂载时这些表在目录库里不存在，既报错又白跑。
      * 未挂载直接跳过（迁移已把 location_id 原样搬进世界库）。
      */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.holzyn.actor.shared.port.WorldGatePort worldGate;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.holzyn.actor.shared.port.project.WorldGatePort worldGate;
 
     /**
      * 启动时执行存量位置归一（幂等）。
@@ -68,11 +68,7 @@ public class LocationBackfillRunner implements ApplicationRunner {
      */
     @Override
     public void run(ApplicationArguments args) {
-        if (worldGate == null) {
-            backfillNow();
-        } else {
             worldGate.tryMaintenance("LocationBackfillRunner.run", this::backfillNow);
-        }
     }
 
     /** 补行实体（世界未挂载时不会进入） */

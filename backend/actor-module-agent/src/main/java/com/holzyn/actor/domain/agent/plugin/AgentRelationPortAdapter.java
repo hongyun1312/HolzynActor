@@ -19,16 +19,16 @@
 package com.holzyn.actor.domain.agent.plugin;
 
 import com.holzyn.actor.domain.agent.learning.service.RelationDynamicsService;
-import com.holzyn.actor.shared.dto.CharacterRelationView;
-import com.holzyn.actor.shared.port.AgentRelationPort;
+import com.holzyn.actor.shared.dto.character.CharacterRelationView;
+import com.holzyn.actor.shared.port.agent.AgentRelationPort;
 import org.springframework.beans.factory.ObjectProvider;
 
 /**
- * 关系动力学端口的过渡实现（R7 随 agent 构件收口）。
+ * 关系动力学端口的过渡实现（随 agent 构件收口）。
  *
  * <p><b>为什么状态标签也走适配器</b>：{@code stateOf}/{@code stateLabel} 是纯静态函数，
  * 但它们与「事件发布」是同一套领域口径（关系状态只有一个真源）。只搬静态部分会让端口变成
- * 「一个方法 + 一个静态调用」的混合体，反而更难在 R7 收口。</p>
+ * 「一个方法 + 一个静态调用」的混合体，反而更难在 收口。</p>
  *
  * <p><b>为什么不再持有关系仓储</b>：早先按 {@code relationId} 重读关系行，而删除路径是
  * 「先删行、再发事件」——重读必然取不到，删除事件一直是静默丢失的（另一个标签页的关系图

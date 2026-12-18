@@ -19,8 +19,8 @@
 package com.holzyn.actor.domain.agent.plugin;
 
 import com.holzyn.actor.domain.agent.action.service.AgentActionService;
-import com.holzyn.actor.shared.dto.ActionPlanView;
-import com.holzyn.actor.shared.port.ActionExecutionPort;
+import com.holzyn.actor.shared.dto.agent.ActionPlanView;
+import com.holzyn.actor.shared.port.agent.ActionExecutionPort;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
 
@@ -68,7 +68,7 @@ public class ActionExecutionPortAdapter implements ActionExecutionPort {
     }
 
     /**
-     * 按已取到的计划行执行（R4a-A2：定时扫描路径）。
+ * 按已取到的计划行执行（定时扫描路径）。
      *
      * <p><b>为什么覆盖默认实现</b>：默认实现会按 ID 回表再读一次，而本口径下行动组件
      * 本来就有「按视图执行」的入口（{@code AgentActionService#execute(ActionPlanView)}）。

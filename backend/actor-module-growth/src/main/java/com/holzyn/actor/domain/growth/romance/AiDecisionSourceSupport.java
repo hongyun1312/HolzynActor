@@ -18,15 +18,16 @@
 
 package com.holzyn.actor.domain.growth.romance;
 
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiChatResult;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
 import com.holzyn.actor.shared.port.AiGateway;
-import com.holzyn.actor.shared.dto.AiUsageRecord;
-import com.holzyn.actor.shared.dto.PromptVars;
+import com.holzyn.actor.shared.dto.ai.AiUsageRecord;
+import com.holzyn.actor.shared.dto.platform.PromptVars;
 import com.holzyn.actor.shared.port.IdentityPort;
 import com.holzyn.actor.shared.port.PromptCatalog;
 import com.holzyn.actor.shared.port.TraceContextPort;
 import com.holzyn.actor.shared.port.UsageMeter;
+import com.holzyn.actor.shared.util.PromptPhrases;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -50,16 +51,17 @@ public class AiDecisionSourceSupport {
     private final IdentityPort currentUserProvider;
     private final UsageMeter usageLogService;
 
-    /** AI 调用埋点（原 AiCallContext；null=未装配直接执行）。 */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    /**
+ * AI 调用埋点（原 AiCallContext）。
+     */
+    @org.springframework.beans.factory.annotation.Autowired
     private TraceContextPort traceContextPort;
 
     /**
-     * 统一 AI 上下文注入器（婚恋/生育/婚宴叙事属「涉及该角色」的判定与生成——前置
-     * 世界观简报 + 归属角色核心卡；字段注入保持构造器不变；null=未装配跳过注入，不影响原调用）
+     * 统一 AI 上下文注入器（婚恋/生育/婚宴叙事属「涉及该角色」的判定与生成——前置 世界观简报 + 归属角色核心卡）。
      */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.holzyn.actor.shared.port.AgentContextPort agentContext;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.holzyn.actor.shared.port.agent.AgentContextPort agentContext;
 
     /**
      * 调用婚恋判定 AI（通用）：渲染模板 → 网关调用 → 入账 → 返回正文。
@@ -81,18 +83,17 @@ public class AiDecisionSourceSupport {
         }
         Long uid = currentUserProvider.currentUserId();
         String prompt = promptTemplateService.render(uid, projectId, scene, PromptVars.fromMap(placeholders));
-        // 上下文注入（2026-10-07）：婚恋/生育/婚宴叙事属「涉及该角色」的判定与生成——
+        // 上下文注入：婚恋/生育/婚宴叙事属「涉及该角色」的判定与生成——
         // 前置世界观简报 + 归属角色核心卡（未装配/失败零阻断；newborn_persona 建档时
         // 角色卡为空 → 仅世界观简报，无害）
-        // 批5 世界与叙事（2026-10-10）：升级为 V2.0 段1A+1C+2D+2E（memoryChainContext：
+        // 批5 世界与叙事：升级为 V2.0 段1A+1C+2D+2E（memoryChainContext：
         // compose + decisionStatePrefix）——判定者知道此刻时节天气与该角色当下状态，
         // 心动/求婚/生育意愿/新生儿/婚宴叙事更贴合真人处境
-        String injected = agentContext == null ? ""
-                : agentContext.memoryChainContext(projectId, "npc:" + npcProfileId, null);
+        String injected = agentContext.memoryChainContext(projectId, "npc:" + npcProfileId, null);
         String finalPrompt = injected.isBlank() ? prompt : injected + "\n\n" + prompt;
         String system = promptTemplateService.systemMessage(uid, projectId, scene, null);
         if (system.isBlank()) {
-            system = "你只输出严格 JSON，不输出任何其他文字。DO NOT OUTPUT ANYTHING OTHER THAN VALID JSON.";
+            system = PromptPhrases.JSON_ONLY;
         }
         try {
             AiChatRequest req = new AiChatRequest(null, List.of(
@@ -101,9 +102,7 @@ public class AiDecisionSourceSupport {
                     promptTemplateService.temperatureOf(scene),
                     promptTemplateService.maxOutputTokensOf(scene),
                     true);
-            AiChatResult result = traceContextPort == null
-                    ? aiChatGateway.chatCompletion(uid, projectId, null, req)
-                    : traceContextPort.traceAiCall(scene, npcProfileId, 1,
+            AiChatResult result = traceContextPort.traceAiCall(scene, npcProfileId, 1,
                             () -> aiChatGateway.chatCompletion(uid, projectId, null, req));
             try {
                 usageLogService.record(new AiUsageRecord(uid, projectId, npcProfileId, result.providerId(),

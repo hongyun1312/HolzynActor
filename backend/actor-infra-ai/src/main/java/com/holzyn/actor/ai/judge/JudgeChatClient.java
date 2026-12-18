@@ -19,9 +19,9 @@
 package com.holzyn.actor.ai.judge;
 
 import com.holzyn.actor.ai.spring.Http11OpenAiHttpClient;
-import com.holzyn.actor.shared.dto.JudgeScore;
+import com.holzyn.actor.shared.dto.platform.JudgeScore;
 import com.holzyn.actor.shared.error.AiCallException;
-import com.holzyn.actor.shared.port.JudgePort;
+import com.holzyn.actor.shared.port.platform.JudgePort;
 import com.openai.client.OpenAIClientImpl;
 import com.openai.core.ClientOptions;
 import com.openai.core.Timeout;
@@ -50,7 +50,7 @@ import java.util.Map;
  *
  * <p>与生成链路完全隔离的专用客户端：</p>
  * <ul>
- * <li><b>独立供应商</b>：火山方舟 Ark coding v3（OpenAI 兼容），模型 deepseek-v4-flash——
+ * <li><b>独立裁判服务</b>：OpenAI 兼容接口，模型名使用 {@code judge-model} 占位——
  * <b>与生成模型（本地 qwen3.6）不同家族，规避 self-preference 偏见</b>（，
  * 联网调研：judge 与受评系统应使用不同模型家族）；</li>
  * <li><b>不落 actor_ai_call_log</b>：judge 是离线评估设施（非世界运行 AI 调用），
@@ -66,9 +66,9 @@ import java.util.Map;
 public class JudgeChatClient implements JudgePort {
 
     /**
-     * 思考控制（2026-10-02 全局指示：所有文本模型默认不思考、直接输出）。
+ * 思考控制（全局指示：所有文本模型默认不思考、直接输出）。
      * <p>judge 走独立 OpenAiChatModel（不经 AiSpringChatGateway），必须显式下发
-     * {@code thinking:{type:disabled}}——否则 Ark deepseek-v4-flash 输出大量 reasoning
+     * {@code thinking:{type:disabled}}——否则裁判模型输出大量 reasoning
      * 占用输出预算（实测整次评分被推理撑慢/截断）。</p>
      */
     private static final Map<String, Object> THINKING_DISABLED = Map.of("thinking", Map.of("type", "disabled"));

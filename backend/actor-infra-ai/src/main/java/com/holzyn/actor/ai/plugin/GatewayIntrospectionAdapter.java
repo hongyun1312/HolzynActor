@@ -19,8 +19,8 @@
 package com.holzyn.actor.ai.plugin;
 
 import com.holzyn.actor.ai.spring.GatewayConcurrencyLimiter;
-import com.holzyn.actor.shared.dto.GatewayLimiterStats;
-import com.holzyn.actor.shared.port.GatewayIntrospectionPort;
+import com.holzyn.actor.shared.dto.ai.GatewayLimiterStats;
+import com.holzyn.actor.shared.port.ai.GatewayIntrospectionPort;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Component;
 

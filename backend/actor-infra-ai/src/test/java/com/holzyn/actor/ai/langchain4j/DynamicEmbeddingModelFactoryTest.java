@@ -1,7 +1,7 @@
 package com.holzyn.actor.ai.langchain4j;
 
 import com.holzyn.actor.shared.error.AiCallException;
-import com.holzyn.actor.shared.dto.AiProviderConfig;
+import com.holzyn.actor.shared.dto.ai.AiProviderConfig;
 import dev.langchain4j.model.openai.OpenAiEmbeddingModel;
 import org.junit.jupiter.api.Test;
 
@@ -12,7 +12,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * DynamicEmbeddingModelFactory 单元测试（AI 接入层重构 M3，2026-09-05，方案 §9 M3 / §5.1）。
+ * DynamicEmbeddingModelFactory 单元测试（AI 接入层重构，方案 §9 / §5.1）。
  * <p>职责：验证 LangChain4j embedding 模型工厂——①按 AiProviderConfig 构建 OpenAiEmbeddingModel；
  * ②同配置缓存复用（同一实例）；③配置变更（Key/模型名/Base URL）惰性失效重建
  * （用户决策 Q4 = 惰性校验 + 快照比对，与 DynamicChatModelFactory 同模式）；

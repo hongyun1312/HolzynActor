@@ -18,25 +18,26 @@
 
 package com.holzyn.actor.domain.memory.service;
 
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiChatResult;
-import com.holzyn.actor.shared.dto.AttentionState;
-import com.holzyn.actor.shared.dto.EventBriefView;
-import com.holzyn.actor.shared.dto.CharacterView;
-import com.holzyn.actor.shared.dto.PromptVars;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
+import com.holzyn.actor.shared.dto.growth.AttentionState;
+import com.holzyn.actor.shared.dto.world.EventBriefView;
+import com.holzyn.actor.shared.dto.character.CharacterView;
+import com.holzyn.actor.shared.dto.platform.PromptVars;
 import com.holzyn.actor.shared.util.TokenEstimator;
 import com.holzyn.actor.shared.port.AiGateway;
 import com.holzyn.actor.shared.util.JsonUtil;
+import com.holzyn.actor.shared.util.PromptPhrases;
 import com.holzyn.actor.shared.util.NpcRefs;
-import com.holzyn.actor.shared.port.ActionPlanPort;
-import com.holzyn.actor.shared.port.AiIntensityPort;
-import com.holzyn.actor.shared.port.AttentionPort;
+import com.holzyn.actor.shared.port.agent.ActionPlanPort;
+import com.holzyn.actor.shared.port.ai.AiIntensityPort;
+import com.holzyn.actor.shared.port.growth.AttentionPort;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
-import com.holzyn.actor.shared.port.ContextSegmentPort;
-import com.holzyn.actor.shared.port.EventLogPort;
+import com.holzyn.actor.shared.port.agent.ContextSegmentPort;
+import com.holzyn.actor.shared.port.world.EventLogPort;
 import com.holzyn.actor.shared.port.IdentityPort;
-import com.holzyn.actor.shared.dto.AiUsageRecord;
-import com.holzyn.actor.shared.port.PhysioPort;
+import com.holzyn.actor.shared.dto.ai.AiUsageRecord;
+import com.holzyn.actor.shared.port.character.PhysioPort;
 import com.holzyn.actor.shared.port.PromptCatalog;
 import com.holzyn.actor.shared.port.UsageMeter;
 import com.holzyn.actor.shared.port.TraceContextPort;
@@ -358,7 +359,7 @@ public class MemoryInjectionRouter {
             }
             String sys = promptCatalog.systemMessage(uid, projectId, PromptCatalog.CODE_MEMORY_TIER, PromptVars.empty());
             if (sys == null || sys.isBlank()) {
-                sys = "你只输出严格的 JSON 对象，不输出任何其他文字。";
+                sys = PromptPhrases.JSON_ONLY;
             }
             final String sysFinal = sys;
             AiChatResult result = traceContextPort.traceAiCall(SCENE_MEMORY_TIER, null, () ->
@@ -597,7 +598,7 @@ public class MemoryInjectionRouter {
     }
 
     /** 情境文本截断（≤上限字符，防 token 膨胀）。
-     * 2026-10-10 决策：不设字数硬边界——恒等返回原文（query 情境全量，AI 判定信息更完整）。 */
+ * 决策：不设字数硬边界——恒等返回原文（query 情境全量，AI 判定信息更完整）。 */
     private static String truncateQuery(String s) {
         return s;
     }

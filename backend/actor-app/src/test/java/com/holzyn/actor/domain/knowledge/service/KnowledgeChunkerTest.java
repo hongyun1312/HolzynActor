@@ -8,22 +8,26 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * KnowledgeChunker 单元测试（AI 接入层重构 M3，2026-09-05，方案 §5.3 抽取；原逻辑由
- * KnowledgeRetrievalServiceTest 覆盖，此处补独立直测，验证抽取后行为不回归）。
- * <p>职责：验证中文分块——①按句子边界分块 + 超限带重叠；②空/空白/超长句兜底；③句子切分保留标点。</p>
+ * Unit tests of KnowledgeChunker, extracted in of the AI access layer refactor as described in section 5.3 of the
+ * plan. The original logic was covered by KnowledgeRetrievalServiceTest, and these direct tests supplement it to prove the
+ * extraction changed no behaviour.
+ *
+ * They verify Chinese chunking: chunking on sentence boundaries with overlap once the limit is exceeded, the fallback for
+ * empty, blank and over-long sentences, and sentence splitting that keeps punctuation.
  */
 class KnowledgeChunkerTest {
 
     /**
-     * 分块：短文本单块；长文本按 chunkSize 切分且相邻块带重叠。
+     * Chunking: a short text stays one chunk, while a long text is split at chunkSize with adjacent chunks overlapping.
      */
     @Test
     void chunkSplitsByChunkSizeWithOverlap() {
-        // 短文本：单块
+        // A short text gives a single chunk
         List<String> single = KnowledgeChunker.chunk("晨曦大陆位于永昼高原，地理险峻。", 500, 50);
         assertEquals(1, single.size());
 
-        // 长文本（30 句 ≈ 690 字 > 500）：多块，块间重叠（第二块开头应含第一块尾部文本）
+        // A long text of 30 sentences, roughly 690 characters and above 500, gives several chunks, and adjacent chunks
+        // overlap, so the head of the second chunk repeats the tail of the first
         StringBuilder sb = new StringBuilder();
         for (int i = 0; i < 30; i++) {
             sb.append("晨曦大陆位于永昼高原，地理险峻，云雾缭绕。");
@@ -34,14 +38,15 @@ class KnowledgeChunkerTest {
     }
 
     /**
-     * 空/空白/超长句兜底：空文本返回空列表；超长句硬切分不丢内容。
+     * Fallbacks for empty, blank and over-long sentences: an empty text returns an empty list, and an over-long sentence
+     * is cut hard without losing content.
      */
     @Test
     void chunkHandlesEmptyAndLongSentence() {
         assertTrue(KnowledgeChunker.chunk("", 500, 50).isEmpty());
         assertTrue(KnowledgeChunker.chunk("   \n  ", 500, 50).isEmpty());
         assertTrue(KnowledgeChunker.chunk(null, 500, 50).isEmpty());
-        // 无标点超长句：硬切分
+        // An over-long sentence without punctuation is cut hard
         StringBuilder noPunct = new StringBuilder();
         for (int i = 0; i < 3000; i++) {
             noPunct.append('字');
@@ -53,7 +58,8 @@ class KnowledgeChunkerTest {
     }
 
     /**
-     * 句子切分：以中文/英文标点与换行为边界，纯标点片段并入上一句。
+     * Sentence splitting breaks on Chinese and English punctuation as well as on line breaks, and a fragment that is pure
+     * punctuation is merged into the previous sentence.
      */
     @Test
     void splitIntoSentencesSplitsAtPunctuation() {

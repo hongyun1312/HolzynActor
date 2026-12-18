@@ -36,50 +36,55 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 路由白名单守卫（V1.1.2-beta.1 M5）：前端「有页面的顶层路由」必须被 {@code SpaForwardController} 转发。
+ * Route allow list guard: every top level route that has a page must be forwarded by the single page application
+ * controller.
  *
- * <p>为什么需要它：Vue Router 的 history 模式在开发态由 Vite 的 SPA 回退兜住，路由随便加都能打开；
- * 只有打成 jar 之后，直接访问/刷新一个**没有登记**的 URL 才会得到 404 JSON。这类缺陷在开发态
- * 完全不可见，而且"加一条路由"看起来与"改后端白名单"毫无关系——正是最容易被忘掉的那类耦合。</p>
+ * The guard is needed because the history mode of the router is covered by the development server fallback, so any
+ * route opens while developing, and only the packaged jar exposes the problem: a direct visit to or a refresh of an
+ * unregistered URL returns a 404 JSON response. Such a defect is invisible during development, and adding a route
+ * looks entirely unrelated to changing a backend allow list, which makes it exactly the kind of coupling that is
+ * forgotten.
  *
- * <p>覆盖判定：{@code SpaForwardController#forwardPortal} 的 {@code @GetMapping} 字面量集合里
- * 存在同路径，或存在 {@code <前缀>/**} 且路径以 {@code <前缀>/} 开头。</p>
+ * Coverage is decided by the literal path set of the mapping annotation on the forwarding method: a route counts as
+ * covered when the same path exists, or when a wildcard entry for its prefix exists and the path starts with that
+ * prefix.
  *
- * <p>只校验"有 component 的顶层路由"：纯 {@code redirect} 路由（如 {@code /chat → /}）不登记也只在
- * 直连旧地址时 404，且它们本就是历史收敛项；把它们也纳入会让白名单被一批"立刻跳走"的路径撑大。</p>
+ * Only top level routes that have a component are checked. Pure redirect routes are not registered, since they only
+ * return 404 when an old address is visited directly and they are historical convergence items anyway; including them
+ * would inflate the allow list with a set of paths that immediately bounce away.
  *
- * <p>所属模块：test/config（跨模块治理守卫）</p>
+ * The class belongs to the cross-module governance guards of the config test module.
  */
 class SpaRouteWhitelistTest {
 
-    /** 前端路由定义文件（surefire 工作目录是 backend 模块） */
+    /** Definition file of the front-end routes; the surefire working directory is the backend artifact. */
     private static final Path ROUTER_FILE = Path.of("../frontend/src/shared/router/index.js");
 
-    /** SPA 回退控制器源码 */
+    /** Source of the single page application fallback controller. */
     private static final Path SPA_CONTROLLER =
             Path.of("actor-app/src/main/java/com/holzyn/actor/app/common/SpaForwardController.java");
 
-    /** 顶层路由条目起始行：`  {` 或 `  { path: '...'` */
+    /** Start of a top level route entry, either a bare opening brace or one that already carries a path. */
     private static final Pattern PATH_LITERAL = Pattern.compile("^ {2,4}(?:\\{\\s*)?path: '([^']+)'");
 
-    /** 控制器里的 GetMapping 路径字面量（`"forward:/index.html"` 不以 / 开头，天然被排除） */
+    /** Path literals of the mapping annotations in the controller, where a forward view name does not start with a slash and is therefore excluded by construction. */
     private static final Pattern MAPPING_LITERAL = Pattern.compile("\"(/[^\"]*)\"");
 
     /**
-     * 白名单里允许存在、但前端并没有"页面路由"的条目（显式列出，便于审阅为什么不删）。
+     * Entries that may exist in the allow list although the front end has no page route for them, listed explicitly
+     * so that a reviewer can see why they are kept.
      *
-     * <ul>
-     *   <li>{@code /login}、{@code /register}：登录注册已随无登录化移除，保留转发兼容历史直达 URL；</li>
-     *   <li>{@code /admin}、{@code /admin/**}：管理后台（未在本仓库前端实现）；</li>
-     *   <li>{@code /worlds}、{@code /worlds/**}：多存档列表的前身路径（现由 {@code /} 存档选单承担，
-     *       保留是为了旧书签不 404）；</li>
-     *   <li>{@code /settings/**}：{@code /settings} 的子页由前端设置页内部导航承担，后端只需一个前缀。</li>
-     * </ul>
+     * The login and register routes remain forwarded so that historical direct URLs keep working now that
+     * authentication is gone. The admin routes belong to a console that this repository does not implement. The
+     * world list routes are predecessors of the archive selection screen and stay so that old bookmarks do not
+     * return 404. The settings sub-routes are navigated inside the settings page, so the backend only needs the
+     * prefix.
      */
     private static final Set<String> ALLOWED_EXTRA_MAPPINGS = Set.of(
             "/login", "/register", "/admin", "/admin/**",
             "/worlds", "/worlds/**", "/settings/**",
-            // 调试前端（debug-frontend 独立应用，hash 路由）：两个入口路径都由 SpaForwardController 转发
+            // The debug front end is a separate application with hash routing, and both of its entry paths are
+            // forwarded by the controller.
             "/debug", "/debug/");
 
     @Test
@@ -126,9 +131,9 @@ class SpaRouteWhitelistTest {
     }
 
     /**
-     * 解析前端路由文件里"带 component 的顶层路由"。
+     * Parses the top level routes that own a component from the front-end route file.
      *
-     * @return 绝对路径字面量集合（保持定义顺序）
+     * The result is the set of absolute path literals in declaration order.
      */
     private static Set<String> topLevelPageRoutes() throws IOException {
         assertTrue(Files.isRegularFile(ROUTER_FILE), "找不到前端路由文件：" + ROUTER_FILE.toAbsolutePath());
@@ -141,7 +146,7 @@ class SpaRouteWhitelistTest {
             }
             String path = m.group(1);
             if (!path.startsWith("/")) {
-                continue; // 子路由用相对路径，不需要后端转发
+                continue; // Child routes use relative paths and need no backend forward.
             }
             if (blockHasComponent(lines, i)) {
                 out.add(path);
@@ -150,13 +155,13 @@ class SpaRouteWhitelistTest {
         return out;
     }
 
-    /** 当前行往后 5 行内出现 component: 视为"有页面"（路由对象都很短，条目之间不会互相干扰） */
+    /** A component declared within the next few lines marks the route as owning a page, which is safe because route objects are short and never overlap. */
     private static boolean blockHasComponent(String[] lines, int from) {
         for (int i = from; i < Math.min(lines.length, from + 6); i++) {
             if (lines[i].contains("component:")) {
                 return true;
             }
-            // 遇到下一个顶层路由条目就停（说明当前对象已结束）
+            // Stop at the next top level route entry, which means the current object has ended.
             if (i > from && PATH_LITERAL.matcher(lines[i]).find()) {
                 return false;
             }
@@ -164,7 +169,7 @@ class SpaRouteWhitelistTest {
         return false;
     }
 
-    /** 解析 SpaForwardController 里 @GetMapping 的路径字面量 */
+    /** Parses the path literals of the mapping annotations in the forwarding controller. */
     private static Set<String> forwardedMappings() throws IOException {
         assertTrue(Files.isRegularFile(SPA_CONTROLLER), "找不到 SPA 控制器：" + SPA_CONTROLLER.toAbsolutePath());
         String src = Files.readString(SPA_CONTROLLER, StandardCharsets.UTF_8);
@@ -176,7 +181,7 @@ class SpaRouteWhitelistTest {
         return out;
     }
 
-    /** 页面路由是否被转发清单覆盖 */
+    /** Whether a page route is covered by the forwarding list. */
     private static boolean covered(String page, Set<String> mappings) {
         if (mappings.contains(page)) {
             return true;
@@ -193,7 +198,7 @@ class SpaRouteWhitelistTest {
         return false;
     }
 
-    /** 转发条目是否"由某个页面路由派生"（精确同路径、前缀通配，或它本身就是某页面的父段） */
+    /** Whether a forwarding entry derives from some page route, either exactly, through a wildcard prefix, or because it is itself the parent segment of a page. */
     private static boolean coveredByPage(String mapping, Set<String> pages) {
         if (pages.contains(mapping)) {
             return true;
@@ -202,7 +207,8 @@ class SpaRouteWhitelistTest {
             String prefix = mapping.substring(0, mapping.length() - 3);
             return pages.stream().anyMatch(p -> p.equals(prefix) || p.startsWith(prefix + "/"));
         }
-        // 父段转发：/world 之于 /world/:id（Spring 里两条都要登记，"/world" 不接受子路径）
+        // Parent segment forwarding: the parent path of a parameterised route must be registered separately, because
+        // the parameterised entry does not accept the bare parent path.
         String base = mapping.endsWith("/") ? mapping : mapping + "/";
         return pages.stream().anyMatch(p -> p.startsWith(base));
     }

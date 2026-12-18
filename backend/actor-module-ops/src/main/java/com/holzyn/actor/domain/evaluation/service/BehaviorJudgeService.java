@@ -18,10 +18,10 @@
 
 package com.holzyn.actor.domain.evaluation.service;
 
-import com.holzyn.actor.shared.dto.JudgeScore;
-import com.holzyn.actor.shared.dto.PromptVars;
+import com.holzyn.actor.shared.dto.platform.JudgeScore;
+import com.holzyn.actor.shared.dto.platform.PromptVars;
 import com.holzyn.actor.shared.error.BizException;
-import com.holzyn.actor.shared.port.JudgePort;
+import com.holzyn.actor.shared.port.platform.JudgePort;
 import com.holzyn.actor.domain.evaluation.entity.ActorEvalRun;
 import com.holzyn.actor.domain.evaluation.entity.ActorEvalSample;
 import com.holzyn.actor.domain.evaluation.entity.ActorEvalScore;
@@ -57,7 +57,7 @@ import com.holzyn.actor.domain.evaluation.EvaluationProperties;
  * <ol>
  * <li><b>采样</b>：DB 采样（当前项目 actor_ai_call_log 决策类 scene）或
  * JSONL 导入（v2 长跑 ai-calls.jsonl 捕获数据，DB 还原后仍可离线评）；</li>
- * <li><b>评分</b>：逐样本调用独立 judge 模型（云端 deepseek-v4-flash，与生成模型不同家族）
+ * <li><b>评分</b>：逐样本调用独立 judge 模型（云端 judge-model，与生成模型不同家族）
  * ——绝对评分 1-5 + 固定五维 rubric 锚点 + 样本长度上限截断 + 逐维 chain-of-thought
  * ；</li>
  * <li><b>落库</b>：actor_eval_sample（样本快照）+ actor_eval_score（逐维评分明细）+ 批次汇总/报告

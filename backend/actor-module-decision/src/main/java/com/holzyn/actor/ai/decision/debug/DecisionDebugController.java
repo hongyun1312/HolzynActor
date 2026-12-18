@@ -25,7 +25,7 @@ import com.holzyn.actor.ai.decision.DecisionProperties;
 import com.holzyn.actor.ai.decision.DecisionQuestion;
 import com.holzyn.actor.ai.decision.DecisionSampler;
 import com.holzyn.actor.ai.decision.DecisionState;
-import com.holzyn.actor.shared.port.TestGatePort;
+import com.holzyn.actor.shared.port.platform.TestGatePort;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -47,7 +47,7 @@ import java.util.Random;
  * <li><b>status（只读常开）</b>：enabled/base-url/采样模式 + 网关健康检查
  * （GET 适配器健康端点——防未部署/静默回退；判定层 fail-closed）；</li>
  * <li><b>sample（测试操作，{@code holzyn.actor.evaluation.test-enabled=true} 才可用，默认 403）</b>：
- * 青禾村真实样例题（行为选择 choice / 社交意愿 boolean / 情绪档位 score）经客户端真实调用，
+ * 真实世界样例题（行为选择 choice / 社交意愿 boolean / 情绪档位 score）经客户端真实调用，
  * 返回完整概率分布 + 按采样模式的抽样结果 + execution 元数据（forward_passes 防静默回退断言）；
  * 支持 {@code overrideBaseUrl} 指向不可达地址验证 fail-closed 回退链路。</li>
  * </ul>
@@ -66,7 +66,7 @@ public class DecisionDebugController {
     private final TestGatePort testRunService;
 
     /**
-     * 确定性随机源（R4b-B2）：调试采样的种子由请求参数 {@code seed}（缺省 = {@code projectId*31+characterId}）
+ * 确定性随机源：调试采样的种子由请求参数 {@code seed}（缺省 = {@code projectId*31+characterId}）
      * 决定，同一 seed 的调试结果可复现——排查「为什么这次抽到 B」时不再需要重跑多次。
      */
     private final com.holzyn.actor.shared.kernel.DeterministicRandom deterministicRandom;
@@ -85,14 +85,17 @@ public class DecisionDebugController {
                 "maxPaths", decisionProps.getMaxPathsPerRequest(),
                 "maxBodyBytes", decisionProps.getMaxBodyBytes()));
         out.put("health", decisionClient.healthCheck(null, null));
+        // Per-scene timeout streaks and shed windows: the operator needs to see which scenario is
+        // being degraded right now, and for how much longer, without grepping the log.
+        out.put("sceneHealth", decisionClient.sceneHealthSnapshot());
         return out;
     }
 
     /**
-     * 测试操作：青禾村真实样例题。
+     * 测试操作：内置样例题（通用情境，不绑定任何世界）。
      * <ul>
      * <li>{@code mode}=sample（默认，按分布采样）/ argmax（确定性）；</li>
-     * <li>{@code seed}（可选，默认 {@code projectId*31+characterId}）——R4b-B2：采样走容器随机源，
+ * <li>{@code seed}（可选，默认 {@code projectId*31+characterId}）——：采样走容器随机源，
      * 同 seed 同结果；换一个 seed 可看同一分布的另一种抽样；</li>
      * <li>{@code overrideBaseUrl} 指向不可达地址时验证 fail-closed（返回 success=false + 原因，
      * 应用零报错、trace 记 failed）—— 验收项③「停服务→自动回退链路冒烟」的自动化载体。</li>
@@ -142,7 +145,7 @@ public class DecisionDebugController {
                 "device", resp.execution().device(),
                 "serverEvaluationSeconds", resp.execution().serverEvaluationSeconds()));
         List<Map<String, Object>> results = new ArrayList<>();
-        // R4b-B2：采样随机流由容器随机源按 seed 派生（缺省 seed 由项目+角色决定），可复现
+        // 采样随机流由容器随机源按 seed 派生（缺省 seed 由项目+角色决定），可复现
         long seed = body != null && body.get("seed") != null
                 ? number(body, "seed", 0L)
                 : (projectId == null ? 0L : projectId) * 31L + (characterId == null ? 0L : characterId);
@@ -182,7 +185,7 @@ public class DecisionDebugController {
         return out;
     }
 
-    /** 青禾村样例题。 */
+    /** 内置样例题（通用情境）。 */
     private static List<DecisionState> sampleStates() {
         Map<String, DecisionQuestion> qs = DecisionState.newQuestions();
         qs.put("action", DecisionQuestion.choice("此刻最想做什么？",
@@ -197,7 +200,7 @@ public class DecisionDebugController {
                         "平常心，不好不坏",
                         "心情不错，有兴致")));
         return List.of(DecisionState.text("s1",
-                "青禾村·午后。孙二娘在灵溪河畔洗衣，阿贵路过打招呼。她今日心情尚可，但家务还没做完。",
+                "午后。一位妇人在河边洗衣，一个后生路过打招呼。她今日心情尚可，但家务还没做完。",
                 qs));
     }
 

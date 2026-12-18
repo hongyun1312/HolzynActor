@@ -33,10 +33,13 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 系统信息控制器（只读）。
- * <p>职责：提供 GET /api/system/schema —— 返回数据库迁移状态（Flyway 应用到的最大版本 +
- * schema 元数据表中的 schema_version），供桌面端更新机制/冒烟验证确认「迁移已就绪、
- * 后端 schema 与实体一致」；数据全部只读，不涉及任何业务写操作。</p>
+ * Read-only system information controller.
+ *
+ * Exposes GET /api/system/schema, which reports the database migration status: the highest
+ * Flyway version applied and the schema_version recorded in the schema metadata table. The
+ * desktop update mechanism and the smoke checks use it to confirm that migrations are in
+ * place and that the backend schema matches the entities. Everything here is read-only and
+ * no business data is written.
  */
 @RestController
 @RequestMapping("/api/system")
@@ -53,9 +56,8 @@ public class SystemInfoController {
     }
 
     /**
-     * 数据库 schema 迁移状态。
-     *
-     * @return { appliedVersion, success, schemaVersion, meta }
+     * Reports the schema migration status as appliedVersion, success, pending, schemaVersion,
+     * and meta.
      */
     @GetMapping("/schema")
     public R<Map<String, Object>> schema() {
@@ -69,7 +71,8 @@ public class SystemInfoController {
                     || flyway.info().current().getState().isApplied());
             body.put("pending", flyway.info().pending().length);
         } catch (Exception e) {
-            // 老库从未跑过 Flyway（远程/预置库）时，info() 可能异常；降级为元数据表查询
+            // A legacy, remote, or pre-provisioned database may never have run Flyway, so
+            // info() can fail; fall back to the metadata table queries below.
             log.debug("[system] flyway.info 不可用: {}", e.getMessage());
             body.put("appliedVersion", null);
             body.put("success", false);
@@ -81,7 +84,8 @@ public class SystemInfoController {
                     String.class);
             body.put("schemaVersion", v);
         } catch (Exception e) {
-            // sys.schema_meta 不存在（V2 前的旧库 / remote MySQL）→ 返回 null
+            // sys.schema_meta is absent in databases older than V2 and in remote MySQL, so the
+            // value stays null.
             body.put("schemaVersion", null);
         }
         try {

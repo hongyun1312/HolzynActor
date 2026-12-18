@@ -12,12 +12,12 @@
   SPDX-License-Identifier: Apache-2.0
 -->
 <template>
-  <!-- 全局助手：浮窗按钮 + 右侧滑入侧边栏（跨页面保持；仅项目页可用） -->
+  <!-- Global assistant: floating launcher plus a right-hand slide-in panel, only on project pages. -->
   <div v-if="projectId" class="assistant-root">
-    <!-- 默认态：右下角浮窗按钮（可拖拽 + 呼吸光效随世界运行亮灭；开/关带缩放淡入动画，避免生硬消失） -->
+    <!-- Collapsed state: draggable launcher whose glow follows the world running state. -->
     <AssistantLauncher :visible="!assistantState.sidebarOpen" :world-running="worldRunning" @open="openAssistant" />
 
-    <!-- 展开态：右侧侧边栏（滑入/滑出动画） -->
+    <!-- Expanded state: the slide-in side panel. -->
     <transition name="assistant-slide">
       <AssistantPanel
         v-if="assistantState.sidebarOpen"
@@ -42,6 +42,7 @@
         @confirm="onInterventionConfirm"
         @revise="onInterventionRevise"
         @cancel="onInterventionCancel"
+        @stop="cancelStream"
       />
     </transition>
   </div>
@@ -49,15 +50,11 @@
 
 <script setup>
 /**
- * 项目级 AI 助手全局组件（M1+M2）——拆分后的编排层。
+ * Project-level AI assistant shell.
  *
- * <p>职责：路由 projectId 绑定、Ctrl+Shift+A / Esc 快捷键、世界运行状态轮询、
- * 面板宽度拖拽、ask 查询参数消费；其余按职责拆给子组件：
- * AssistantLauncher（浮窗）、AssistantPanel（侧栏容器）、AssistantMessageList（消息渲染）、
- * useAssistantChat（SSE 订阅 / 消息累加 / 会话与干预）。</p>
- *
- * <p>状态纪律：面板宽度与展开态=记忆态（落盘保持）；当前会话与消息=会话态（刷新回空）。
- * 本项目页才展示（projectId 由路由推导），跨路由保持不关闭。</p>
+ * Owns the project binding, keyboard shortcuts, world-running polling, width dragging and the
+ * ask query parameter; rendering and streaming live in the child components. Panel width and
+ * open state persist, while the active session and messages reset on reload.
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -78,17 +75,17 @@ import http from '@/shared/api/http'
 const route = useRoute()
 const router = useRouter()
 
-/** 当前项目 ID（仅项目页可用） */
+/** Current project id; null outside project pages. */
 const projectId = computed(() => {
   const id = route.params?.id
   return id ? Number(id) : null
 })
 
-/** 侧栏容器（滚动转发到消息列表；面板关闭时为 null，滚动静默跳过） */
+/** Side panel ref used to scroll the message list; null while the panel is closed. */
 const panelRef = ref(null)
 const draft = ref('')
 
-/** 滚动到底部（消息列表 DOM 在 AssistantPanel → AssistantMessageList 内部）。 */
+/** Scroll the message list to the bottom. */
 function scrollBottom() {
   if (panelRef.value) panelRef.value.scrollToBottom()
 }
@@ -101,13 +98,15 @@ const {
   onConfirmModeChange,
   onInterventionConfirm,
   onInterventionCancel,
-  onInterventionRevise
+  onInterventionRevise,
+  cancelStream,
+  detachStream
 } = useAssistantChat({ projectId, onScroll: scrollBottom })
 
-/** 已消费的 ask 参数（防路由回环重复处理） */
+/** Last handled ask query value, preventing repeated handling on route loops. */
 let lastAskHandled = null
 
-/** 发送消息（SSE 流式）。 */
+/** Send the draft as a message over SSE. */
 async function send() {
   const question = (draft.value || '').trim()
   if (!question || !projectId.value || !assistantState.activeSessionId || assistantState.streaming) return
@@ -115,28 +114,28 @@ async function send() {
   sendQuestion(question)
 }
 
-/** 点击快速追问（直接作为新问题发送）。 */
+/** Follow-up chip: send the suggestion as a new question. */
 function askFollow(q) {
   draft.value = q
   send()
 }
 
-/** 世界是否运行（浮窗光效 + 侧栏头部状态点；每 20s 轮询一次时钟） */
+/** Whether the world is running; polled every 20 seconds for the launcher and header state. */
 const worldRunning = ref(false)
 let clockTimer = null
 
-/** 世界运行状态轮询（浮窗呼吸光效）。 */
+/** Poll the world running state. */
 async function pollWorldRunning() {
   if (!projectId.value) return
   try {
     const vo = await http.get(`/api/worlds/${projectId.value}/world-clock`)
     worldRunning.value = vo && (vo.worldRunning === 1 || vo.worldRunning === true)
   } catch (_) {
-    // 静默：时钟不可用时光效按静止处理
+    // Stay silent; treat an unavailable clock as stopped.
   }
 }
 
-// ==================== 宽度拖拽 ====================
+// Width dragging
 
 let widthDragging = false
 
@@ -162,7 +161,7 @@ function startWidthDrag(ev) {
   window.addEventListener('mouseup', up)
 }
 
-// ==================== 快捷键 / 生命周期 ====================
+// Shortcuts and lifecycle
 
 function onKeydown(ev) {
   const ctrl = ev.ctrlKey || ev.metaKey
@@ -174,7 +173,7 @@ function onKeydown(ev) {
     }
     return
   }
-  // Esc 收起侧边栏（输入框内不拦截）
+  // Esc closes the panel unless focus is in an editable element.
   if (ev.key === 'Escape' && assistantState.sidebarOpen) {
     const tag = ev.target?.tagName?.toLowerCase()
     const editable = tag === 'input' || tag === 'textarea' || tag === 'select' || ev.target?.isContentEditable
@@ -182,7 +181,7 @@ function onKeydown(ev) {
   }
 }
 
-/** 处理路由 ask 参数（调试页「解释这次决策」跳转入口）。 */
+/** Consume the ask query parameter used by "Explain this decision" links. */
 function handleRouteAsk() {
   const ask = route.query.ask
   if (!ask || typeof ask !== 'string' || !ask.trim()) return
@@ -196,6 +195,7 @@ function handleRouteAsk() {
 
 watch(projectId, (pid, oldPid) => {
   if (pid && pid !== oldPid) {
+    detachStream()
     enterProject(pid)
     loadSessions()
     pollWorldRunning()
@@ -215,6 +215,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  detachStream()
   window.removeEventListener('keydown', onKeydown)
   if (clockTimer) clearInterval(clockTimer)
 })
@@ -227,12 +228,16 @@ onBeforeUnmount(() => {
   pointer-events: none;
   z-index: var(--z-drawer, 40);
 }
-.assistant-root > * { pointer-events: auto; }
+.assistant-root > * {
+  pointer-events: auto;
+}
 
-/* ===== 侧边栏滑入/滑出动画 ===== */
+/* Side panel slide animation */
 .assistant-slide-enter-active,
 .assistant-slide-leave-active {
-  transition: transform 0.24s ease, opacity 0.24s ease;
+  transition:
+    transform var(--duration-panel) var(--ease-standard),
+    opacity var(--duration-panel) var(--ease-standard);
 }
 .assistant-slide-enter-from,
 .assistant-slide-leave-to {

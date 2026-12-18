@@ -47,15 +47,15 @@ class EngineCatalogTest {
     private static final Set<String> WORLD_MODULES =
             Set.of("world", "map", "item", "worldgen", "unity");
 
-    /** 角色引擎的 6 个模块。 */
+    /** 角色引擎的 5 个模块。 */
     private static final Set<String> CHARACTER_MODULES =
-            Set.of("npc", "agent", "growth", "memory", "dialogue", "companion");
+            Set.of("npc", "agent", "growth", "memory", "dialogue");
 
     /** 共享内核的 5 个模块。 */
     private static final Set<String> SHARED_MODULES =
             Set.of("project", "decision", "platform", "ops", "infra-ai");
 
-    /** 19 个 owner 的期望归属（按设计文档 §7.2）。 */
+    /** 18 个 owner 的期望归属（按设计文档 §7.2）。 */
     private static final Map<String, EngineId> EXPECTED_OWNERS = Map.ofEntries(
             Map.entry("world", EngineId.WORLD),
             Map.entry("map", EngineId.WORLD),
@@ -69,7 +69,6 @@ class EngineCatalogTest {
             Map.entry("memory", EngineId.CHARACTER),
             Map.entry("dialogue", EngineId.CHARACTER),
             Map.entry("knowledge", EngineId.CHARACTER),
-            Map.entry("companion", EngineId.CHARACTER),
             Map.entry("project", EngineId.SHARED),
             Map.entry("decision", EngineId.SHARED),
             Map.entry("platform", EngineId.SHARED),
@@ -78,28 +77,28 @@ class EngineCatalogTest {
             Map.entry("runtime", EngineId.SHARED));
 
     @Test
-    @DisplayName("模块表：16 个模块分成世界 5 / 角色 6 / 共享 5 三组")
+    @DisplayName("模块表：15 个模块分成世界 5 / 角色 5 / 共享 5 三组")
     void moduleTableIsExactlyThreeEvenGroups() {
-        assertEquals(16, EngineCatalog.moduleCount(), "模块归属表应覆盖 16 个 @ActorModule");
+        assertEquals(15, EngineCatalog.moduleCount(), "模块归属表应覆盖 15 个 @ActorModule");
         assertEquals(WORLD_MODULES, new HashSet<>(EngineCatalog.modulesOf(EngineId.WORLD)));
         assertEquals(CHARACTER_MODULES, new HashSet<>(EngineCatalog.modulesOf(EngineId.CHARACTER)));
         assertEquals(SHARED_MODULES, new HashSet<>(EngineCatalog.modulesOf(EngineId.SHARED)));
         assertEquals(5, EngineCatalog.modulesOf(EngineId.WORLD).size(), "世界引擎应为 5 个模块");
-        assertEquals(6, EngineCatalog.modulesOf(EngineId.CHARACTER).size(), "角色引擎应为 6 个模块");
+        assertEquals(5, EngineCatalog.modulesOf(EngineId.CHARACTER).size(), "角色引擎应为 5 个模块");
         assertEquals(5, EngineCatalog.modulesOf(EngineId.SHARED).size(), "共享内核应为 5 个模块");
 
         Set<String> all = new HashSet<>();
         all.addAll(WORLD_MODULES);
         all.addAll(CHARACTER_MODULES);
         all.addAll(SHARED_MODULES);
-        assertEquals(16, all.size(), "三组不得重叠（并集必须 16）");
+        assertEquals(15, all.size(), "三组不得重叠（并集必须 15）");
         assertEquals(all, EngineCatalog.moduleEngines().keySet(), "归属表的键集合必须与三组并集一致");
     }
 
     @Test
-    @DisplayName("owner 表：19 个 @FrozenApi.owner 全部有明确归属")
+    @DisplayName("owner 表：18 个 @FrozenApi.owner 全部有明确归属")
     void ownerTableCoversAllKnownOwners() {
-        assertEquals(19, EngineCatalog.ownerCount(), "owner 归属表应覆盖 19 个已出现的 owner 词");
+        assertEquals(18, EngineCatalog.ownerCount(), "owner 归属表应覆盖 18 个已出现的 owner 词");
         for (Map.Entry<String, EngineId> entry : EXPECTED_OWNERS.entrySet()) {
             assertEquals(entry.getValue(), EngineCatalog.engineOfOwner(entry.getKey()),
                     "owner 归属不符：" + entry.getKey());

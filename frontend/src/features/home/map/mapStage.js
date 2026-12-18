@@ -34,7 +34,7 @@ import { Application, Assets, Container, Graphics, Sprite } from 'pixi.js'
 import { buildFeatureLayer, DETAIL_PX_PER_M, FINE_PX_PER_M } from './mapRenderFeatures'
 import { buildGroundLayer } from './mapRenderGround'
 import { buildRoadLayer } from './mapRenderRoads'
-import { drawCharacters, drawCompanions, drawPlayer } from './mapRenderCharacters'
+import { drawCharacters, drawPlayer } from './mapRenderCharacters'
 import { NIGHT_TINT } from './mapPalette'
 import { boundsOf, pointAtArc, polylineLength } from './mapGeometry'
 
@@ -120,29 +120,28 @@ export class MapStage {
     this.destroyed = false
     this.drag = null
     // ---- 写实底图（composite.png 三档 LOD）----
-    this.dayLods = null          // { '4096': url, '2048': url, '1024': url }
+    this.dayLods = null // { '4096': url, '2048': url, '1024': url }
     this.nightLods = null
-    this.compositeSprite = null  // 写实底图 Sprite（地图空间，尺寸 = 地图米数）
-    this.compositeSize = 0       // 当前加载的档位（1024/2048/4096）
-    this.compositeNight = false  // 当前是否显示夜景底图
-    this._compositeSeq = 0       // 异步切档的序号，防旧图覆盖新图
+    this.compositeSprite = null // 写实底图 Sprite（地图空间，尺寸 = 地图米数）
+    this.compositeSize = 0 // 当前加载的档位（1024/2048/4096）
+    this.compositeNight = false // 当前是否显示夜景底图
+    this._compositeSeq = 0 // 异步切档的序号，防旧图覆盖新图
     // ---- 环境（季节/天气/潮汐）----
     this.ambient = null
     this.ambientLayer = null
     // ---- 角色时钟（服务端权威坐标 → 图上位置）----
-    this.gameMinute = null       // 当天第几分钟（null=未启动）
+    this.gameMinute = null // 当天第几分钟（null=未启动）
     this._charTimer = null
-    this._serverGameSecond = 0   // 服务端给的「此刻游戏秒」（快照锚点）
-    this._serverAt = 0           // 快照到达时的本地时间戳
-    this._clockPaused = false    // 世界是否暂停（暂停就停表，别自己往前跑）
-    this._actors = []            // 服务端角色快照（含在途轨迹）
-    this._player = null          // 玩家化身（null=不在场；他在图上的位置与角色点同源）
-    this._companions = []        // 跟着你的陪伴影子（空数组=没人在跟）
+    this._serverGameSecond = 0 // 服务端给的「此刻游戏秒」（快照锚点）
+    this._serverAt = 0 // 快照到达时的本地时间戳
+    this._clockPaused = false // 世界是否暂停（暂停就停表，别自己往前跑）
+    this._actors = [] // 服务端角色快照（含在途轨迹）
+    this._player = null // 玩家化身（null=不在场；他在图上的位置与角色点同源）
     // ---- 布局编辑（拖拽/旋转草稿；保存前只在本地生效）----
     this.editMode = false
-    this.drafts = new Map()      // code → {code,name,baseX,baseZ,baseRot,x,z,rot}
-    this.editSelectedCode = ''   // 当前选中的建筑 code
-    this.featureDrag = null      // 拖拽建筑中的指针状态
+    this.drafts = new Map() // code → {code,name,baseX,baseZ,baseRot,x,z,rot}
+    this.editSelectedCode = '' // 当前选中的建筑 code
+    this.featureDrag = null // 拖拽建筑中的指针状态
   }
 
   /**
@@ -209,9 +208,10 @@ export class MapStage {
     this.bounds = boundsOf((bundle?.features || []).filter((f) => f?.kind === 'building'))
     this.hitCache = (bundle?.features || []).map((f) => ({
       f,
-      corners: Array.isArray(f?.polygon) && f.polygon.length >= 3
-        ? f.polygon.map((p) => [Number(p[0]) || 0, Number(p[1]) || 0])
-        : null
+      corners:
+        Array.isArray(f?.polygon) && f.polygon.length >= 3
+          ? f.polygon.map((p) => [Number(p[0]) || 0, Number(p[1]) || 0])
+          : null
     }))
     this.band = ''
     this.roadBand = ''
@@ -254,8 +254,7 @@ export class MapStage {
     if (!this.app || !this.dayLods) return
     const size = this.scale < 0.5 ? 1024 : this.scale < 2 ? 2048 : 4096
     const night = this.night > 0.5 && this.nightLods
-    if (!force && size === this.compositeSize && night === this.compositeNight
-      && this.compositeSprite) return
+    if (!force && size === this.compositeSize && night === this.compositeNight && this.compositeSprite) return
     const sources = night ? this.nightLods : this.dayLods
     const url = sources?.[String(size)] || sources?.['4096'] || sources?.['2048'] || sources?.['1024']
     if (!url) return
@@ -454,8 +453,15 @@ export class MapStage {
   /** 固定层序：地形 → 环境色 → 聚落地面 → 道路 → 聚合 → 要素 → 高亮（高亮永远最上面）。 */
   ensureOrder() {
     if (!this.root) return
-    const order = [this.terrainLayer, this.ambientLayer, this.groundLayer, this.roadLayer,
-      this.clusterLayer, this.featureLayer, this.highlight]
+    const order = [
+      this.terrainLayer,
+      this.ambientLayer,
+      this.groundLayer,
+      this.roadLayer,
+      this.clusterLayer,
+      this.featureLayer,
+      this.highlight
+    ]
     this.root.removeChildren()
     for (const layer of order) {
       if (layer) this.root.addChild(layer)
@@ -535,30 +541,32 @@ export class MapStage {
   buildCharactersFromBundle(bundle) {
     this.stopCharacterClock()
     const raw = Array.isArray(bundle?.characters) ? bundle.characters : []
-    this.characters = raw.map((c) => {
-      const segs = Array.isArray(c?.segments) ? c.segments : []
-      const first = segs[0] || null
-      const x = Number(c?.x)
-      const z = Number(c?.z)
-      // 后端已经把「此刻坐标」叠进来了；没有就退回日程首段落点（不能退到 (0,0)：那是海角）
-      const hasPos = Number.isFinite(x) && Number.isFinite(z) && (x !== 0 || z !== 0)
-      return {
-        key: c?.ref || c?.name || '',
-        ref: c?.ref || '',
-        name: c?.name || '',
-        activity: c?.activity || '',
-        activityLabel: c?.activityLabel || '',
-        indoor: !!c?.indoor,
-        segments: segs,
-        x: hasPos ? x : Number(first?.x ?? 0),
-        z: hasPos ? z : Number(first?.z ?? 0),
-        heading: Number(c?.heading ?? 0),
-        status: c?.status || 'static',
-        path: null,
-        special: !!c?.special,
-        selected: false
-      }
-    }).filter((c) => c.ref || c.segments.length > 0)
+    this.characters = raw
+      .map((c) => {
+        const segs = Array.isArray(c?.segments) ? c.segments : []
+        const first = segs[0] || null
+        const x = Number(c?.x)
+        const z = Number(c?.z)
+        // 后端已经把「此刻坐标」叠进来了；没有就退回日程首段落点（不能退到 (0,0)：那是海角）
+        const hasPos = Number.isFinite(x) && Number.isFinite(z) && (x !== 0 || z !== 0)
+        return {
+          key: c?.ref || c?.name || '',
+          ref: c?.ref || '',
+          name: c?.name || '',
+          activity: c?.activity || '',
+          activityLabel: c?.activityLabel || '',
+          indoor: !!c?.indoor,
+          segments: segs,
+          x: hasPos ? x : Number(first?.x ?? 0),
+          z: hasPos ? z : Number(first?.z ?? 0),
+          heading: Number(c?.heading ?? 0),
+          status: c?.status || 'static',
+          path: null,
+          special: !!c?.special,
+          selected: false
+        }
+      })
+      .filter((c) => c.ref || c.segments.length > 0)
     if (bundle?.clock) this.applyClock(bundle.clock)
     if (this.characters.length === 0) {
       this.redrawCharacters()
@@ -588,7 +596,7 @@ export class MapStage {
     // 走时前端快 2.5 倍，人已经跑到轨迹前面，看起来像「走到一半突然跳回」。
     const rate = Number(clock?.rate)
     this._clockRate = Number.isFinite(rate) && rate > 0 ? rate : GAME_SECONDS_PER_REAL_SECOND
-    this.gameMinute = ((gs / 60) % 1440 + 1440) % 1440
+    this.gameMinute = (((gs / 60) % 1440) + 1440) % 1440
   }
 
   /**
@@ -646,7 +654,7 @@ export class MapStage {
       const day = Math.floor(gs / 86400)
       const crossedDay = day !== this._days
       if (crossedDay) this._days = day
-      const wrapped = ((gs / 60) % 1440 + 1440) % 1440
+      const wrapped = (((gs / 60) % 1440) + 1440) % 1440
       this.gameMinute = wrapped
       this.placeFromActors()
       this.redrawCharacters()
@@ -822,7 +830,7 @@ export class MapStage {
     const d = this.drafts.get(this.editSelectedCode)
     if (!d) return
     const next = d.rot + (Number(deltaDeg) || 0)
-    d.rot = ((Math.round(next / 15) * 15) % 360 + 360) % 360
+    d.rot = (((Math.round(next / 15) * 15) % 360) + 360) % 360
     this.applyDraftVisual(d)
     this.emitEdit()
   }
@@ -892,8 +900,6 @@ export class MapStage {
     drawCharacters(this.charLayer, this.characters, view)
     // 「你」与角色点共用同一层与同一套相机：两者必须在同一坐标系里才不会错位
     drawPlayer(this.charLayer, this._player, view)
-    // 影子画在你之后：主从关系要在图上看得出来（她比你小一号、在你的上方偏一点）
-    drawCompanions(this.charLayer, this._companions, view)
   }
 
   /**
@@ -905,24 +911,10 @@ export class MapStage {
    * @param {{x:number, z:number, name?:string}|null} player 玩家位置
    */
   applyPlayer(player) {
-    this._player = player && Number.isFinite(Number(player.x)) && Number.isFinite(Number(player.z))
-      ? { x: Number(player.x), z: Number(player.z), name: player.name || '' }
-      : null
-    this.redrawCharacters()
-  }
-
-  /**
-   * 设置跟着你的影子（空数组即抹掉全部标记）。
-   *
-   * <p>与「你」分开设置，而不是塞进 applyPlayer 的参数里：两者来自不同的读接口，
-   * 一个失败不该让另一个也画不出来——她读不到时你还在图上，你离线时她本来也该跟着消失。</p>
-   *
-   * @param {Array<{x:number, z:number, name?:string}>} companions 影子位置
-   */
-  applyCompanions(companions) {
-    this._companions = (Array.isArray(companions) ? companions : [])
-      .filter((c) => c && Number.isFinite(Number(c.x)) && Number.isFinite(Number(c.z)))
-      .map((c) => ({ x: Number(c.x), z: Number(c.z), name: c.name || '' }))
+    this._player =
+      player && Number.isFinite(Number(player.x)) && Number.isFinite(Number(player.z))
+        ? { x: Number(player.x), z: Number(player.z), name: player.name || '' }
+        : null
     this.redrawCharacters()
   }
 
@@ -1036,7 +1028,7 @@ export class MapStage {
     this.night = Math.max(0, Math.min(1, Number(night) || 0))
     this.layoutNight()
     // 昼夜跨过半档：换夜景底图（后端烘的夜版），而不仅仅是压一层蓝。
-    if ((before > 0.5) !== (this.night > 0.5)) this.applyLod()
+    if (before > 0.5 !== this.night > 0.5) this.applyLod()
   }
 
   /** 夜色铺满视口。 */
@@ -1052,7 +1044,7 @@ export class MapStage {
     // 0.52 那一档在实测里已经过了头——白天的地表纹理全被乘成深蓝泥，
     // 屋顶颜色也整体偏蓝（棕色屋顶看起来是灰蓝的），等于把整张图的美术白做了。
     // 0.06 + 0.30 既看得出是夜里，又还认得出屋顶、道路和田。
-    this.nightOverlay.fill({ color: NIGHT_TINT, alpha: 0.06 + this.night * 0.30 })
+    this.nightOverlay.fill({ color: NIGHT_TINT, alpha: 0.06 + this.night * 0.3 })
   }
 
   // ==================== 拾取 ====================
@@ -1189,9 +1181,7 @@ export class MapStage {
     canvas.addEventListener('dblclick', this._onDblClick)
     this._onResize = () => this.applyCamera()
     window.addEventListener('resize', this._onResize)
-    this.resizeObserver = typeof ResizeObserver === 'function'
-      ? new ResizeObserver(() => this._onResize())
-      : null
+    this.resizeObserver = typeof ResizeObserver === 'function' ? new ResizeObserver(() => this._onResize()) : null
     this.resizeObserver?.observe(this.host)
   }
 
@@ -1279,7 +1269,7 @@ export function pointInPolygon(x, z, poly) {
     const zi = poly[i][1]
     const xj = poly[j][0]
     const zj = poly[j][1]
-    const crosses = (zi > z) !== (zj > z)
+    const crosses = zi > z !== zj > z
     if (!crosses) continue
     const denom = zj - zi || 1e-9
     if (x < ((xj - xi) * (z - zi)) / denom + xi) inside = !inside

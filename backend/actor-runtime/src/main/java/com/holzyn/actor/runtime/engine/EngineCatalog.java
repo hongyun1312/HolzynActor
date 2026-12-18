@@ -27,7 +27,7 @@ import java.util.Map;
 /**
  * 引擎归属表（P1 引擎边界地基）——模块与端口 owner 到逻辑引擎的<b>唯一代码真值</b>。
  *
- * <p><b>它解决什么问题</b>：R3–R8 之后，业务模块之间的编译期边已经是 0 条
+ * <p><b>它解决什么问题</b>： 之后，业务模块之间的编译期边已经是 0 条
  * （{@code module-coupling-baseline.txt}），但「世界推进写在 agent 里」这类<b>行为所有权</b>
  * 问题，import 守卫完全看不见——因为 agent 只依赖 {@code shared}，编译期合法。本表把
  * 「谁属于哪个引擎」变成可测试、可诊断的事实，后续 {@code EngineBoundaryTest} 才能按
@@ -38,15 +38,13 @@ import java.util.Map;
  * 两个 record 的构造点与一批测试；P1 的目标是低风险立账（用户决策 D-2/D-5），等 P2 把
  * {@code WorldEngine} 迁完、归属稳定后，再把 engine 提升为模块自述字段。</p>
  *
- * <p><b>为什么是 5/6/5</b>：16 个 {@code @ActorModule} 按「世界事实 vs 角色心智」划分：
- * 世界 5（world/map/item/worldgen/unity）、角色 6（npc/agent/growth/memory/dialogue/companion）、
- * 共享 5（project/decision/platform/ops/infra-ai）。这不是凑数，而是当前 16 个插件的
- * 职责正好落在三边；新增模块必须在本表登记并同步测试，否则引擎守卫会红。
- * 角色引擎多出的那个是陪伴：它和 npc/agent/growth/memory/dialogue 同属「一个角色的身体、心智、
- * 记忆、人格、表达」，区别只在时间口径（真实时间 vs 世界时间），不是另一个引擎。</p>
+ * <p><b>为什么是 5/5/5</b>：15 个 {@code @ActorModule} 按「世界事实 vs 角色心智」划分：
+ * 世界 5（world/map/item/worldgen/unity）、角色 5（npc/agent/growth/memory/dialogue）、
+ * 共享 5（project/decision/platform/ops/infra-ai）。这不是凑数，而是当前 15 个插件的
+ * 职责正好落在三边；新增模块必须在本表登记并同步测试，否则引擎守卫会红。</p>
  *
  * <p><b>为什么不把 {@code shared/support/runtime/app} 放进模块表</b>：它们不是
- * {@code @ActorModule} 插件，是共享内核的构件层；把它们塞进 16 个模块会让「插件清单」
+ * {@code @ActorModule} 插件，是共享内核的构件层；把它们塞进 15 个模块会让「插件清单」
  * 与「构件清单」再次混淆。{@link #OWNER_ENGINES} 仍覆盖它们可能出现的 owner 词
  * （如 {@code runtime}）。</p>
  *
@@ -57,15 +55,15 @@ import java.util.Map;
 public final class EngineCatalog {
 
     /**
-     * 16 个 {@code @ActorModule} 的引擎归属（5/6/5）。
+     * 15 个 {@code @ActorModule} 的引擎归属（5/5/5）。
      *
      * <p>键是模块 id（与 {@code @ActorModule.id()} 完全一致），不是 Maven artifactId，
-     * 也不是包名——包名会随 R8 分层调整，模块 id 是插件自述的稳定词。</p>
+ * 也不是包名——包名会随 分层调整，模块 id 是插件自述的稳定词。</p>
      */
     private static final Map<String, EngineId> MODULE_ENGINES = buildModuleEngines();
 
     /**
-     * 19 个 {@code @FrozenApi.owner} 取值的引擎归属。
+     * 18 个 {@code @FrozenApi.owner} 取值的引擎归属。
      *
      * <p>owner 是端口台账里的「谁拥有这个契约」，历史上按域书写（world/map/agent…），
      * 不是模块 id 的子集：{@code sandbox} 归 map（世界空间）、{@code knowledge} 归 agent
@@ -92,8 +90,6 @@ public final class EngineCatalog {
         map.put("growth", EngineId.CHARACTER);
         map.put("memory", EngineId.CHARACTER);
         map.put("dialogue", EngineId.CHARACTER);
-        // 陪伴：同一套「身体、心智、记忆、人格、表达」，区别只在时间口径（真实时间而非世界时间）
-        map.put("companion", EngineId.CHARACTER);
         // 共享内核：世界壳、AI 质量、平台、观测、AI 网关
         map.put("project", EngineId.SHARED);
         map.put("decision", EngineId.SHARED);
@@ -117,7 +113,6 @@ public final class EngineCatalog {
         map.put("memory", EngineId.CHARACTER);
         map.put("dialogue", EngineId.CHARACTER);
         map.put("knowledge", EngineId.CHARACTER);
-        map.put("companion", EngineId.CHARACTER);
         map.put("project", EngineId.SHARED);
         map.put("decision", EngineId.SHARED);
         map.put("platform", EngineId.SHARED);

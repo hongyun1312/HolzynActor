@@ -18,7 +18,7 @@
 
 package com.holzyn.actor.ai.spring;
 
-import com.holzyn.actor.shared.dto.AiUsage;
+import com.holzyn.actor.shared.dto.ai.AiUsage;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.client.ChatClientRequest;
 import org.springframework.ai.chat.client.ChatClientResponse;

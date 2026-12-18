@@ -13,17 +13,18 @@
 -->
 <template>
   <!--
-    无边框窗口的自绘标题栏控件（最小化 / 最大化切换 / 关闭）。
-    只在 Electron 桌面壳里渲染（window.holzynDesktop.window 存在时）；纯浏览器打开时为无 DOM，
-    不会出现「点了没反应」的假按钮。
-    位置：顶栏最右端、贴窗口右缘（Windows 惯例）；关闭按钮 hover 变红。
+    Self-drawn title bar controls for a frameless window: minimize, maximize toggle and close.
+    Rendered only inside the Electron shell, when window.holzynDesktop.window exists; in a plain
+    browser it produces no DOM at all, so there are no dead buttons that do nothing when clicked.
+    Placement follows the Windows convention: right end of the topbar, flush with the window edge,
+    and the close button turns red on hover.
   -->
   <div v-if="available" class="win-controls" :class="{ 'is-standalone': standalone }">
     <button
       class="win-btn"
       type="button"
-      title="最小化"
-      aria-label="最小化窗口"
+      :title="t('shell.window.minimize')"
+      :aria-label="t('shell.window.minimizeLabel')"
       @click="onMinimize"
     >
       <svg class="win-glyph" viewBox="0 0 10 10" aria-hidden="true">
@@ -33,11 +34,11 @@
     <button
       class="win-btn"
       type="button"
-      :title="maximized ? '向下还原' : '最大化'"
-      :aria-label="maximized ? '向下还原窗口' : '最大化窗口'"
+      :title="maximized ? t('shell.window.restore') : t('shell.window.maximize')"
+      :aria-label="maximized ? t('shell.window.restoreLabel') : t('shell.window.maximizeLabel')"
       @click="onToggleMaximize"
     >
-      <!-- 还原态画两个错位的方框，最大化态画一个方框（与 Windows 原生观感一致） -->
+      <!-- Two offset squares when restored and one square when maximized, matching the Windows look -->
       <svg v-if="maximized" class="win-glyph" viewBox="0 0 10 10" aria-hidden="true">
         <path d="M2.5 2.5h5v5h-5z" />
         <path d="M1 3.5v5.5h5.5" />
@@ -49,8 +50,8 @@
     <button
       class="win-btn is-close"
       type="button"
-      title="关闭（可在「设置 → 更新与版本」改为直接退出程序）"
-      aria-label="关闭窗口"
+      :title="t('shell.window.close')"
+      :aria-label="t('shell.window.closeLabel')"
       @click="onClose"
     >
       <svg class="win-glyph" viewBox="0 0 10 10" aria-hidden="true">
@@ -62,34 +63,35 @@
 
 <script setup>
 /**
- * 无边框窗口控件。
+ * Frameless window controls.
  *
- * <p>为什么自绘而不是用 Electron 的 `titleBarOverlay`（Windows 原生三键）：</p>
- * <ul>
- *   <li>原生 overlay 会占掉右上角一块固定高度的系统区域，与全站玻璃顶栏（圆角/毛玻璃/悬停令牌）
- *       观感割裂，且切换深浅主题要再走一遍「主进程 setTitleBarOverlay」的额外链路；</li>
- *   <li>本组件的三个按钮完全复用顶栏的令牌与 hover 规则，深浅主题自动跟随，且尺寸可随
- *       `--shell-topbar-h` 一起变化（52px 顶栏里按钮满高，符合「沉浸式」无边框观感）。</li>
- * </ul>
+ * Drawn here rather than using Electron's titleBarOverlay, the native Windows triplet, for two
+ * reasons. The native overlay reserves a fixed-height system region in the top right that clashes
+ * with the glass topbar's rounded corners, blur and hover tokens, and switching themes would need
+ * another trip through the main process to update it. These three buttons reuse the topbar tokens
+ * and hover rules, follow the theme automatically, and scale with --shell-topbar-h, so they fill the
+ * full 52px bar and keep the immersive frameless look.
  *
- * <p>拖拽移动窗口不由本组件负责：顶栏 `.shell-topbar` 整体是 `-webkit-app-region: drag`，
- * 按钮所在的子树被标为 `no-drag`（见 ShellTopbar.vue 样式）。</p>
+ * Dragging is not handled here: the whole .shell-topbar is -webkit-app-region: drag and the button
+ * subtree is marked no-drag in ShellTopbar.vue.
  */
 import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { t } from '@/i18n'
 
 const props = defineProps({
   /**
-   * 独立模式：不在 AppShell 顶栏里，而是浮在无外壳页面（如 /onboarding 首次设置向导）右上角。
-   * 独立模式去掉「吃掉顶栏右内边距」的负外边距，并自带与顶栏等高的高度。
+   * Standalone mode: not inside the AppShell topbar but floating in the top right of a shell-less
+   * page such as the /onboarding wizard. It drops the negative margin that eats the topbar's right
+   * padding and sets its own height to match the bar.
    */
   standalone: { type: Boolean, default: false }
 })
-void props // 仅声明；模板里以 standalone 使用
+void props // Declared for the template, which reads standalone directly
 
-/** 桌面壳窗口桥（浏览器环境为 undefined → 不渲染任何控件） */
+/** Desktop window bridge; undefined in a browser, in which case nothing renders */
 const api = typeof window !== 'undefined' && window.holzynDesktop ? window.holzynDesktop.window : null
 const available = !!api
-/** 是否最大化（决定「最大化/还原」图标与 tooltip） */
+/** Whether the window is maximized, which picks the icon and the tooltip */
 const maximized = ref(false)
 
 let unsubscribe = null
@@ -98,9 +100,13 @@ onMounted(async () => {
   if (!api) return
   try {
     maximized.value = await api.isMaximized()
-  } catch (_) { /* 桥不可用时保持默认态，不影响按钮本身 */ }
+  } catch (_) {
+    /* Without the bridge the default state stands and the buttons still work */
+  }
   if (typeof api.onMaximizedChange === 'function') {
-    unsubscribe = api.onMaximizedChange((value) => { maximized.value = value })
+    unsubscribe = api.onMaximizedChange((value) => {
+      maximized.value = value
+    })
   }
 })
 
@@ -109,21 +115,28 @@ onBeforeUnmount(() => {
   unsubscribe = null
 })
 
-function onMinimize() { api?.minimize?.() }
-function onClose() { api?.close?.() }
+function onMinimize() {
+  api?.minimize?.()
+}
+function onClose() {
+  api?.close?.()
+}
 
-/** 最大化 ⇄ 还原：以主进程返回的真实状态为准，避免双击/系统还原造成图标与状态不一致 */
+/** Maximize or restore, trusting the state returned by the main process so double-click and system restore cannot desync the icon */
 async function onToggleMaximize() {
   if (!api) return
   try {
     const next = await api.toggleMaximize()
     if (typeof next === 'boolean') maximized.value = next
-  } catch (_) { /* 忽略：窗口正在关闭时 invoke 会失败 */ }
+  } catch (_) {
+    /* Ignored: invoke fails while the window is closing */
+  }
 }
 </script>
 
 <style scoped>
-/* 贴右缘满高：顶栏 padding 左右各 16px，用负外边距吃掉右内边距，视觉上直通窗口边缘 */
+/* Flush right at full height: the topbar pads 16px on both sides, so a negative margin eats the right
+   padding and the controls run to the window edge */
 .win-controls {
   display: flex;
   align-items: stretch;
@@ -131,12 +144,12 @@ async function onToggleMaximize() {
   margin-left: 4px;
   margin-right: calc(var(--space-4, 16px) * -1);
   flex-shrink: 0;
-  /* 无边框窗口：控件必须 no-drag，否则点击会被当作拖拽窗口 */
+  /* Frameless window: the controls must be no-drag or a click would start a window drag */
   -webkit-app-region: no-drag;
   app-region: no-drag;
 }
 
-/* 独立模式（无外壳页面，如 /onboarding）：不贴顶栏右内边距，自带顶栏高度 */
+/* Standalone mode for shell-less pages such as /onboarding: no topbar padding to cancel, own height */
 .win-controls.is-standalone {
   margin-left: 0;
   margin-right: 0;
@@ -154,17 +167,33 @@ async function onToggleMaximize() {
   background: transparent;
   color: var(--text-secondary);
   cursor: pointer;
-  transition: background-color .12s ease, color .12s ease;
+  transition:
+    background-color var(--duration-hover) var(--ease-standard),
+    color var(--duration-hover) var(--ease-standard);
   -webkit-app-region: no-drag;
   app-region: no-drag;
 }
 
-.win-btn:hover { background: var(--bg-hover); color: var(--text-primary); }
-.win-btn:active { background: var(--bg-active); }
-/* 关闭按钮：Windows 惯例的红色 hover（固定色，不随主题变，保证任何主题下都是「危险动作」） */
-.win-btn.is-close:hover { background: #c42b1c; color: #fff; }
-.win-btn.is-close:active { background: #b02315; color: #fff; }
-.win-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.win-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.win-btn:active {
+  background: var(--bg-active);
+}
+/* Close button: the Windows red hover, a fixed color that ignores the theme so it always reads as the destructive action */
+.win-btn.is-close:hover {
+  background: #c42b1c;
+  color: #fff;
+}
+.win-btn.is-close:active {
+  background: #b02315;
+  color: #fff;
+}
+.win-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
 
 .win-glyph {
   width: 10px;

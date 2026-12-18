@@ -19,12 +19,12 @@
 package com.holzyn.actor.ai.plugin;
 
 import com.holzyn.actor.ai.route.SceneRouter;
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.port.AiRoutePort;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.port.ai.AiRoutePort;
 import org.springframework.beans.factory.ObjectProvider;
 
 /**
- * 场景路由端口的过渡实现（写入；R7 随 infra-ai 构件收口）。
+ * 场景路由端口的过渡实现（写入； 随 infra-ai 构件收口）。
  *
  * <p><b>为什么把 {@code resolve} + {@code applyToRequest} 合成一步</b>：契约只开一个方法——
  * 「把这个请求按场景改写成实际要发的请求」。拆开暴露会让调用方先拿 {@code Route} 再传回来，

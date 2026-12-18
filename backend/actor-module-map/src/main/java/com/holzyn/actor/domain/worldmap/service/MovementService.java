@@ -27,7 +27,7 @@ import com.holzyn.actor.domain.worldmap.config.WorldMapProperties;
 import com.holzyn.actor.domain.worldmap.entity.ActorMovement;
 import com.holzyn.actor.domain.worldmap.repository.ActorMovementRepository;
 import com.holzyn.actor.domain.worldmap.vo.MovementVO;
-import com.holzyn.actor.shared.port.LocationQueryPort;
+import com.holzyn.actor.shared.port.world.LocationQueryPort;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -38,32 +38,32 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 连续移动状态机服务（位置移动与地图生成系统 · M2）——真实移动统一入口。
- * <p>职责（开发路径 §4.4）：① 移动发起 {@link #startMove}——目标地点带区域中心则用区域中心、
- * 否则哈希派生兜底（fail-open）；写 actor_movement（walking）+ SSE npc:walking + 沙盘 moveState=walking；
- * ② 引擎 tick 挂接 {@link #tick}——对在途移动按当前游戏秒线性插值推进
- * {@code ActorSandboxState.posX/posZ/heading}（坐标权威仍是沙盘状态行），到点 → arrived → 落位 +
- * SSE npc:arrived + 到达挂钩（刺激③ {@code RealtimeDecisionService.onNpcApproach}）+ moveState 复位；
- * ③ 打断 {@link #cancelMove}——status=cancelled，坐标停在打断点；④ 读接口 {@link #listMovements}。</p>
- * <p><b>路程换算</b>（纯静态可单测）：{@code 路程游戏秒 = 直线距离(格) × 格距(m/格) ÷ 步行速度(米/游戏秒)}；
- * 格距 0.2（与 Unity CoordinateTransformer 默认 meterPerCell 一致），速度读配置 walk-speed（默认 0.05）。</p>
- * <p><b>坐标域</b>：移动表/插值/Sse 用<b>沙盘中心化坐标</b>（与 ActorSandboxState.posX/posZ 一致，
- * 前端沙盘 SSE 一直消费中心化坐标）；目标区域中心（M1 地图坐标 [0, scene_size)）读入后转中心化
- * （−size/2），哈希派生兜底 {@code derivePosition} 本身已中心化。</p>
- * <p>⚠️ 本服务<b>零 AI</b>（纯机制插值），可带短事务；SSE/到达挂钩失败隔离不影响落库。</p>
+ * Continuous movement state machine - the single entry point for real movement.
+ *
+ * <p>Start a move ({@link #startMove}), advance it in {@link #tick} by linear interpolation on the
+ * current game second, interrupt it ({@link #cancelMove}), read it back
+ * ({@link #listMovements}). Arrival settles the position, announces on SSE and fires the
+ * approach hook.</p>
+ *
+ * <p>Travel time is pure arithmetic: distance in grids times metres per grid divided by walking
+ * speed. The table, the interpolation and the SSE payload all use the centred sandbox domain,
+ * while destination centres arrive as map coordinates and are converted once on the way in.</p>
+ *
+ * <p>No AI in this service, so short transactions are fine; SSE and hook failures never block the
+ * write.</p>
  */
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class MovementService {
 
-    /** 场景格距（米/格；与 Unity CoordinateTransformer 默认 meterPerCell=0.2 一致） */
+    /** Metres per grid, matching the Unity CoordinateTransformer default of 0.2. */
     static final double METERS_PER_GRID = 0.2;
 
-    /** 场景边长缺省 */
+    /** Default scene edge length. */
     static final int DEFAULT_SCENE_SIZE = 500;
 
-    /** 已到目标判定阈值（格；距离 ≤ 该值视为已到，不发起移动直接到达） */
+    /** Arrival threshold in grids: closer than this counts as already there. */
     static final double ARRIVE_EPSILON = 0.5;
 
     private final ActorMovementRepository movementRepository;
@@ -73,91 +73,86 @@ public class MovementService {
     private final WorldMapProperties properties;
 
     /**
-     * 角色名只读端口（事件标题用）。
+     * Read-only character names, used by event titles.
      *
-     * <p><b>为什么事件标题要换名</b>：标题会原样进世界日志、世界直播与角色记忆，
-     * 把 {@code npc:15} 播出去等于让玩家和模型都读到内部主键。</p>
+     * <p>Titles land verbatim in the world log, the live view and character memories, so an
+     * internal {@code npc:15} would hand players and models the primary key.</p>
      */
     private final com.holzyn.actor.shared.port.CharacterQueryPort characterQueryPort;
 
-    /** 住户仓库（就寝回家：角色 → 住所映射） */
+    /** Household repository: character to home mapping used when going home at night. */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.holzyn.actor.domain.worldmap.repository.ActorHomeMemberRepository homeMemberRepository;
 
-    /** 住所仓库（就寝回家：住所坐标/名称） */
+    /** Home repository: coordinates and name of each home. */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.holzyn.actor.domain.worldmap.repository.ActorNpcHomeRepository homeRepository;
 
-    /** 沙盘 SSE Hub（npc:walking/arrived 广播；@Lazy 破环——Hub→沙盘服务→本服务，null=未装配跳过） */
+    /** Sandbox SSE hub for walking and arrival broadcasts; @Lazy breaks the hub-to-service cycle. */
     @org.springframework.context.annotation.Lazy
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.holzyn.actor.domain.sandbox.service.WorldSandboxSseHub sandboxHub;
 
-    /** 到达通知端口（到达挂钩刺激③ onNpcApproach；@Lazy 破环，null=未装配跳过） */
+    /** Arrival hook: fires the approach stimulus for characters near the arrival point. */
     @org.springframework.context.annotation.Lazy
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.holzyn.actor.shared.port.NpcArrivalPort npcArrivalPort;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.holzyn.actor.shared.port.map.NpcArrivalPort npcArrivalPort;
 
     /**
-     * 世界时钟（listMovements 进度计算用当前游戏秒；null=未装配进度给 0）。
+     * World clock, read only to compute movement progress.
      *
-     * <p><b>：必须 {@code @Lazy}</b>。{@code WorldRuntimePort} 的实现要拿 {@code WorldEngine}，
-     * 而引擎的构造链会绕回 npc 状态服务 → 移动端口 → 本服务；不破环时真实启动报
-     * 「Requested bean is currently in creation」（单测发现不了，只有上下文冒烟会炸）。</p>
+ * <p>Must be @Lazy: the runtime port needs the engine, whose constructor chain comes
+     * back through the npc state service to this service. Without breaking the cycle the real
+     * startup fails with "Requested bean is currently in creation", which unit tests never see.</p>
      */
     @org.springframework.context.annotation.Lazy
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.holzyn.actor.shared.port.WorldRuntimePort worldRuntimePort;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.holzyn.actor.shared.port.world.WorldRuntimePort worldRuntimePort;
 
     /**
-     * 世界事件总线（M3 移动事件/编年史落库：移动开始/到达/途经 kind=move_to/walk/pass_by；
-     * @Lazy 破环——事件总线旁路订阅链可能经认知注意力回依赖本服务，null=未装配跳过事件落库）
+     * World event bus: move start, arrival and pass-by are also written as events, so the timeline
+     * and the chronicle see them. @Lazy because a subscriber may lead back to this service.
      */
     @org.springframework.context.annotation.Lazy
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.holzyn.actor.shared.port.WorldEventPublishPort worldEventPublishPort;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.holzyn.actor.shared.port.world.WorldEventPublishPort worldEventPublishPort;
 
-    /** 项目端口（事件归属 userId 解析；null=未装配回退 1L） */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.holzyn.actor.shared.port.ProjectPort projectPort;
+    /** Project port, used to resolve the owner user id of an event; falls back to 1L. */
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.holzyn.actor.shared.port.project.ProjectPort projectPort;
 
     /**
-     * 权威移动引擎（2026-11-05 单一移动引擎）：装配时 {@link #startMove} 直接转发给它，
-     * 不再写第二套 0..500 沙盘轨迹。null=未装配（旧沙盘世界）时行为不变。
+     * Authoritative movement engine: when present, {@link #startMove} forwards to it instead of
+     * writing a second 0..500 sandbox track. Optional, so older sandbox worlds behave as before.
      */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.holzyn.actor.domain.mapnav.service.NpcMovementService npcMovementService;
 
-    /** 目的地解析（口语名 → 要素/坐标）：转发权威推进时用它把「周家米行」变成坐标。 */
+    /** Destination resolver: turns a spoken place name into map coordinates for the authority path. */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.holzyn.actor.domain.mapnav.service.TargetResolver authorityTargetResolver;
 
-    /** 当前用户提供器（事件归属 userId 兜底；null=未装配回退 1L） */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    /** Identity fallback for the event owner id. */
+    @org.springframework.beans.factory.annotation.Autowired
     private com.holzyn.actor.shared.port.IdentityPort identityPort;
 
     /**
-     * 途中可遇可交互服务（M3 §4.6：移动者途中迎面遇到他角色 → AI 判定是否停下搭话；
-     * @Lazy 破环——本服务→MoveEncounterService→沙盘 Hub→本服务，null=未装配跳过途中交互）
+     * Chance encounters on the way: when someone is nearby, the model decides whether the mover
+     * stops to talk. @Lazy because this service, the encounter service and the hub form a cycle.
      */
     @org.springframework.context.annotation.Lazy
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private MoveEncounterService moveEncounterService;
 
-    /** 世界地图只读门面（M3 途中遭遇检测附近角色用；null=未装配跳过） */
+    /** Read-only map facade, used to find who is near a mover. */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private WorldMapQueryService worldMapQueryService;
 
-    // ==================== 静态纯逻辑（可单测） ====================
+    // ==================== Pure statics (unit tested) ====================
 
     /**
-     * 路程换算（纯静态）：直线距离（格）× 格距（0.2 m/格）÷ 步行速度（米/游戏秒）。
-     *
-     * @param distGrids 直线距离（格，>=0）
-     *
-     * @param speedMps 步行速度（米/游戏秒；<=0 回退 0.05）
-     *
-     * @return 路程游戏秒（>=1；距离 0 → 1 秒占位）
+     * Travel time in game seconds: straight-line grids times metres per grid, divided by walking
+     * speed. A non-positive speed falls back to 0.05, and zero distance still costs one second.
      */
     public static long travelGameSeconds(double distGrids, double speedMps) {
         double speed = speedMps > 0 ? speedMps : 0.05;
@@ -166,15 +161,7 @@ public class MovementService {
     }
 
     /**
-     * 线性插值（纯静态）：progress ∈ [0,1]，钳制越界。
-     *
-     * @param from [x, z]
-     *
-     * @param to [x, z]
-     *
-     * @param progress 进度（0=起点，1=终点）
-     *
-     * @return [x, z] 插值点
+     * Linear interpolation between two points; progress is clamped to [0, 1].
      */
     public static double[] interpolate(double[] from, double[] to, double progress) {
         double t = Math.max(0d, Math.min(1d, progress));
@@ -184,23 +171,17 @@ public class MovementService {
     }
 
     /**
-     * 朝向（弧度，纯静态）：从 (fromX,fromZ) 指向 (toX,toZ)；同点回退 0。
+     * Heading in radians from one point to another; identical points yield 0.
      */
     public static double headingTo(double fromX, double fromZ, double toX, double toZ) {
         return Math.atan2(toZ - fromZ, toX - fromX);
     }
 
     /**
-     * 地图坐标（[0, scene_size)）→ 沙盘中心化坐标（−size/2 偏移）。
+     * Map coordinate in [0, scene size) to the centred sandbox coordinate.
      *
-     * <p>1.1.3-beta.1 · T3：换算实现已收口到
-     * {@link com.holzyn.actor.domain.mapnav.service.MapCoordinateSystem}，这里只保留包级调用点，
-     * 避免第三份「减半个边长」的副本再次出现。本方法里地图域与沙盘域同边（都取 sceneSize），
-     * 与旧行为逐位等价；跨域换算（1024 米地图 ↔ 500 沙盘）请走 {@code MapCoordinateSystem} 的比例式重载。</p>
-     *
-     * @param mapCoord  地图域坐标
-     * @param sceneSize 场景边长
-     * @return 沙盘域坐标
+     * <p>Delegates to {@code MapCoordinateSystem} so a third copy of "minus half the edge" never
+     * appears. Both domains share an edge here; cross-domain work needs its ratio overload.</p>
      */
     static double mapToSandbox(double mapCoord, int sceneSize) {
         double s = sceneSize > 0 ? sceneSize : DEFAULT_SCENE_SIZE;
@@ -208,52 +189,32 @@ public class MovementService {
     }
 
     /**
-     * 沙盘中心化坐标 → 地图坐标（[0, scene_size)）。
-     *
-     * @param sandboxCoord 沙盘域坐标
-     * @param sceneSize    场景边长
-     * @return 地图域坐标
+     * Centred sandbox coordinate back to the map domain, in [0, scene size).
      */
     static double sandboxToMap(double sandboxCoord, int sceneSize) {
         double s = sceneSize > 0 ? sceneSize : DEFAULT_SCENE_SIZE;
         return com.holzyn.actor.domain.mapnav.service.MapCoordinateSystem.sandboxToMap(sandboxCoord, s, s);
     }
 
-    // ==================== 移动发起（统一入口） ====================
+    // ==================== Starting a move ====================
 
     /**
-     * 发起真实移动（四触发源统一入口：行动决策 / 日常计划 / 生理驱动 / 就寝回家 + 沙盘干预）。
-     * <p>目标坐标解析：目标地点有区域中心（{@code ActorWorldLocation.centerX/centerZ}）→ 用区域中心
-     * （地图坐标转中心化）；否则回退 {@link WorldSandboxStateService#derivePosition}（哈希派生，
-     * 已中心化）。起点 = 角色当前沙盘坐标（无行则哈希派生）。</p>
-     * <p>判定：直线距离 ≤ {@link #ARRIVE_EPSILON}（已在目标）→ 不写移动，直接落位 + SSE arrived +
-     * 到达挂钩（等价到达）；否则写 actor_movement（walking）+ SSE npc:walking + 沙盘 moveState=walking。</p>
+     * Starts a real move for every trigger source: decision, daily plan, physiology, going home and
+     * sandbox intervention.
      *
-     * @param projectId 项目 ID
-     *
-     * @param npcRef NPC 引用（统一 {@code npc:{id}}）
-     *
-     * @param npcType NPC 类型（special/common；沙盘行定型用，可空=读既有行）
-     *
-     * @param reason 触发源（plan/decision/physio/home/sandbox）
-     *
-     * @param targetLocationId 目标地点 ID（可空=坐标直行/哈希派生）
-     *
-     * @param targetLocationName 目标地点名（可空）
-     *
-     * @param gameSecond 出发游戏秒（可空=0）
-     *
-     * @return 移动行（直接到达时 status=arrived；失败返回 null）
+     * <p>The destination is the region centre of the target location when it has one, otherwise a
+     * hash-derived point; the origin is the character's current sandbox position. A distance
+     * within {@link #ARRIVE_EPSILON} arrives immediately without writing a row.</p>
      */
     public ActorMovement startMove(Long projectId, String npcRef, String npcType, String reason,
                                    Long targetLocationId, String targetLocationName, Long gameSecond) {
         if (projectId == null || npcRef == null || npcRef.isBlank() || reason == null || reason.isBlank()) {
             return null;
         }
-        // 2026-11-05（单一移动引擎）：权威世界里位置由 NpcMovementService（米制 actor_npc_path）
-        // 统一推进；沙盘这条 0..500 的旧轨迹只作为「权威建不起来」时的兼容通道。
-        // 放在入口处而不是逐个调用方改：人群移动（NpcStateService）、回家（goHome）、
-        // AI 行动（AgentActionService）都从这里出发，一处收口才不会有第三条路漏写。
+        // Single movement engine: in an authoritative world positions are advanced 
+        // NpcMovementService along actor_npc_path, and the old 0..500 sandbox track only remains as
+        // a fallback. The hook sits here because crowd movement, going home and AI actions all
+        // start at this entry point.
         if (npcMovementService != null && authorityTargetResolver != null) {
             try {
                 com.holzyn.actor.domain.mapnav.service.TargetResolver.Resolved r =
@@ -282,25 +243,7 @@ public class MovementService {
     }
 
     /**
-     * 显式起终点的移动发起（内部统一落点；含直接到达快捷路径）。
-     *
-     * @param projectId 项目 ID
-     *
-     * @param npcRef NPC 引用
-     *
-     * @param from [x, z] 起点（沙盘中心化坐标）
-     *
-     * @param to [x, z] 终点（沙盘中心化坐标）
-     *
-     * @param reason 触发源
-     *
-     * @param targetLocationId 目标地点 ID（可空）
-     *
-     * @param targetLocationName 目标地点名（可空）
-     *
-     * @param gameSecond 出发游戏秒
-     *
-     * @return 移动行
+     * Starts a move between explicit points, with the same bookkeeping as {@link #startMove}.
      */
     public ActorMovement startMoveTo(Long projectId, String npcRef, double[] from, double[] to,
                                      String reason, Long targetLocationId, String targetLocationName,
@@ -310,7 +253,7 @@ public class MovementService {
         }
         long gs = gameSecond == null ? 0L : gameSecond;
         double dist = Math.hypot(to[0] - from[0], to[1] - from[1]);
-        // 已在目标（距离 ≤ 阈值）→ 直接到达（等价「原地不动」；同时取消该角色残余在途行走）
+        // Already there: arrive directly and cancel any leftover walking row for this character.
         if (dist <= ARRIVE_EPSILON) {
             cancelMove(projectId, npcRef, gs);
             arriveAndSettle(projectId, npcRef, to, reason, targetLocationId, targetLocationName, gs);
@@ -318,8 +261,9 @@ public class MovementService {
         }
         long travelSec = travelGameSeconds(dist, properties.getWalkSpeedGameMetersPerSecond());
         long arriveSec = gs + travelSec;
-        // 打断与恢复（开发路径 §4.4）：同一角色至多一条在途移动——已有 walking 行则复用更新
-        // （新行动重定向目标，从打断点续走；防并行 walking 刷屏/坐标争写）；无则新建。
+        // Interrupt and resume: one walking row per character. An existing row is reused and
+        // re-targeted from the interrupt point, which also keeps two rows from fighting over the
+        // same coordinates.
         ActorMovement m = movementRepository.findFirstByProjectIdAndCharacterRefAndStatusOrderByIdDesc(
                 projectId, npcRef, ActorMovement.STATUS_WALKING).orElse(null);
         boolean reused = m != null;
@@ -340,10 +284,10 @@ public class MovementService {
         m.setTargetLocationId(targetLocationId);
         m.setTargetLocationName(truncate(targetLocationName, 100));
         ActorMovement saved = movementRepository.save(m);
-        // 沙盘状态：moveState=walking（权威坐标由 tick 推进）
+        // Sandbox state goes to walking; tick advances the coordinates.
         setSandboxWalking(projectId, npcRef, from, to, gs, reason);
         publishWalking(projectId, npcRef, from, to, 0d, arriveSec, reason);
-        // 位置移动与地图生成系统 · M3：移动开始 → 事件/编年史落库（kind=move_to；失败隔离）
+        // Move start is also written as an event and to the chronicle (kind=move_to).
         publishMoveEvent(projectId, npcRef, m.getTargetLocationName(), m.getTargetLocationId(),
                 "move_to", "开始",
                 "前往" + (m.getTargetLocationName() == null || m.getTargetLocationName().isBlank()
@@ -355,17 +299,14 @@ public class MovementService {
         return saved;
     }
 
-    // ==================== 引擎 tick 挂接 ====================
+    // ==================== Engine tick ====================
 
     /**
-     * 引擎每 tick（5 游戏分钟）调用：对在途移动按当前游戏秒线性插值推进沙盘坐标。
-     * <p>到点（当前秒 ≥ 预计到达秒）→ arrived → 落位 + SSE npc:arrived + 到达挂钩（刺激③）
-     * + moveState 复位；未到点 → 更新 pos/heading（SSE npc:walking 带进度，限频由调用粒度承载）。
-     * 失败隔离：单行异常不影响其余行；开关关闭（tick-update-enabled=false）时不推进。</p>
+     * Called once per tick: interpolates every walking row against the current game second.
      *
-     * @param projectId 项目 ID
-     *
-     * @param gameSecond 当前游戏秒（引擎推进位置）
+     * <p>Past the arrival second the character settles, announces and resets the sandbox state;
+     * before it the position and heading are updated in place. One failing row never stops the
+     * others, and the update switch can disable the whole pass.</p>
      */
     public void tick(Long projectId, Long gameSecond) {
         if (projectId == null || !properties.isTickUpdateEnabled() || gameSecond == null) {
@@ -391,12 +332,11 @@ public class MovementService {
                             new double[]{m.getFromX(), m.getFromZ()},
                             new double[]{m.getToX(), m.getToZ()}, progress,
                             m.getArriveGameSecond(), m.getReason());
-                    // 位置移动与地图生成系统 · M3：途经事件（kind=walk）按进度里程碑 25/50/75%
-                    // 限频落库（每段移动至多 3 条，防事件刷屏；失败隔离）
+                    // Walk events are written at the 25/50/75% milestones only: at most three per
+                    // leg, so a long walk cannot flood the event table.
                     publishWalkMilestone(projectId, m, progress, gameSecond);
-                    // 位置移动与地图生成系统 · M3：途中可遇可交互（§4.6）——移动者当前位置
-                    // 附近有其他角色 → MoveEncounterService 异步 AI 判定是否停下搭话
-                    // （冷却/预算内；失败 fail-open 继续走；零阻塞引擎热路径）
+                    // Chance encounter: the model decides asynchronously whether the mover stops.
+                    // Cooldown and budget apply, failures fail open, and the hot path never blocks.
                     if (moveEncounterService != null && worldMapQueryService != null) {
                         try {
                             moveEncounterService.maybeEncounter(projectId, m.getCharacterRef(),
@@ -413,9 +353,9 @@ public class MovementService {
         }
     }
 
-    /** 途经里程碑 walk 事件（M3：进度跨过 25/50/75% 各落一条，sourceKey 幂等防重复）。 */
+    /** Walk milestone event: one per 25% crossed, idempotent on the source key. */
     private void publishWalkMilestone(Long projectId, ActorMovement m, double progress, Long gameSecond) {
-        int mile = (int) Math.floor(progress * 4); // 0..3（25% 一档）
+        int mile = (int) Math.floor(progress * 4); // 0..3, one step per 25%
         if (mile <= 0 || mile >= 4) {
             return;
         }
@@ -427,12 +367,12 @@ public class MovementService {
                 "move:" + m.getId() + ":walk:" + mile, gameSecond);
     }
 
-    /** 到点处理：落位 + arrived + SSE + 到达挂钩 + moveState 复位。 */
+    /** Arrival: settle the position, announce, fire the hook and reset the sandbox state. */
     private void arrive(ActorMovement m, Long gameSecond) {
         m.setStatus(ActorMovement.STATUS_ARRIVED);
         movementRepository.save(m);
         double[] to = new double[]{m.getToX(), m.getToZ()};
-        // 位置移动与地图生成系统 · M3：移动到达 → 事件/编年史落库（kind=move_to；失败隔离）
+        // Arrival is also written as an event and to the chronicle (kind=move_to).
         publishMoveEvent(m.getProjectId(), m.getCharacterRef(), m.getTargetLocationName(),
                 m.getTargetLocationId(), "move_to", "到达",
                 "到达" + (m.getTargetLocationName() == null || m.getTargetLocationName().isBlank()
@@ -442,7 +382,7 @@ public class MovementService {
                 m.getTargetLocationId(), m.getTargetLocationName(), gameSecond);
     }
 
-    /** 落位 + SSE arrived + 到达挂钩 + moveState 复位（直接到达与 tick 到点共用）。 */
+    /** Settles one arrival; shared by direct arrival and by the tick. */
     private void arriveAndSettle(Long projectId, String npcRef, double[] to, String reason,
                                  Long targetLocationId, String targetLocationName, Long gameSecond) {
         ActorSandboxState st = sandboxStateRepository.findByProjectIdAndNpcRef(projectId, npcRef).orElse(null);
@@ -467,9 +407,9 @@ public class MovementService {
         } catch (Exception e) {
             log.warn("[移动] 到达广播失败（不影响落库）: ref={} : {}", npcRef, e.getMessage());
         }
-        // 到达挂钩：刺激③「他角色靠近/到达」（移动者自身不触发，人群不触发；失败隔离）
+        // Approach hook: the characters already there react to the arrival, the mover does not.
         try {
-            if (npcArrivalPort != null && targetLocationName != null && !targetLocationName.isBlank()) {
+            if (targetLocationName != null && !targetLocationName.isBlank()) {
                 npcArrivalPort.notifyApproach(projectId, npcRef, targetLocationName, gameSecond);
             }
         } catch (Exception e) {
@@ -479,17 +419,12 @@ public class MovementService {
                 Math.round(to[0]), Math.round(to[1]));
     }
 
-    // ==================== 打断 / 取消 ====================
+    // ==================== Interrupt ====================
 
     /**
-     * 打断移动（即时决策 / 新行动抢占）：status=cancelled，坐标停在打断点（当前插值位置），
-     * moveState 复位 idle。无在途移动则空操作。
-     *
-     * @param projectId 项目 ID
-     *
-     * @param npcRef NPC 引用
-     *
-     * @param gameSecond 打断时刻游戏秒（可空=不更新坐标）
+     * Interrupts a move: the row becomes cancelled, the position freezes at the current
+     * interpolation point and the sandbox state returns to idle. A character already standing
+     * still is a no-op.
      */
     public void cancelMove(Long projectId, String npcRef, Long gameSecond) {
         if (projectId == null || npcRef == null || npcRef.isBlank()) {
@@ -518,22 +453,14 @@ public class MovementService {
         });
     }
 
-    // ==================== 就寝回家（触发源④） ====================
+    // ==================== Going home at night ====================
 
     /**
-     * 就寝回家（开发路径 §4.3：就寝时若当前所在地 ≠ 住所 → 程序化触发「回家」移动；
-     * 到家后 activity_state=rest 由既有睡眠挂钩/作息状态机处理，本方法只负责移动发起）。
-     * <p>目标 = 角色住所坐标（actor_home_member → actor_npc_home；住所 posX/posZ 为地图坐标
-     * [0, scene_size)，读入转中心化）；已在住所（距离 ≤ 阈值）→ 不发起（已在家的角色直接歇息）。
-     * 无住所/仓库未装配 → 空操作（fail-open，不打断既有「在驻地歇息」行为）。</p>
+     * Sends a character home when bedtime comes and it is not there yet. Resting afterwards is the
+     * sleep hook's business, this method only starts the move.
      *
-     * @param projectId 项目 ID
-     *
-     * @param npcRef NPC 引用
-     *
-     * @param npcType NPC 类型（可空）
-     *
-     * @param gameSecond 当前游戏秒
+     * <p>No home, no repository, or already home within the threshold is a quiet no-op, so the
+     * older "rest where you stand" behaviour still works.</p>
      */
     public void goHome(Long projectId, String npcRef, String npcType, Long gameSecond) {
         if (projectId == null || npcRef == null || npcRef.isBlank()
@@ -553,8 +480,8 @@ public class MovementService {
                 return;
             }
             int sceneSize = sceneSizeOf(projectId);
-            // 2026-11-05（单一移动引擎）：回家也走权威——沙盘 0..500 与米制坐标的换算
-            // 只在旧世界保留；权威世界若在这里继续写第二条轨迹，位置就又变成两份真相。
+            // Going home also follows the authority: writing a second track here would hand the
+            // world two versions of where a character is.
             if (npcMovementService != null) {
                 try {
                     npcMovementService.startMove(projectId, npcRef, home.getPosX(), home.getPosZ(),
@@ -571,7 +498,7 @@ public class MovementService {
             ActorSandboxState st = sandboxStateRepository.findByProjectIdAndNpcRef(projectId, npcRef).orElse(null);
             double[] from = st == null || st.getPosX() == null
                     ? new double[]{0d, 0d} : new double[]{st.getPosX(), st.getPosZ()};
-            // 已在住所 → 不发起（避免深夜反复发起回家移动刷屏）
+            // Already home: skip, or the night fills up with repeated homecoming rows.
             if (Math.hypot(to[0] - from[0], to[1] - from[1]) <= ARRIVE_EPSILON) {
                 return;
             }
@@ -582,18 +509,13 @@ public class MovementService {
         }
     }
 
-    // ==================== 读接口 ====================
+    // ==================== Read side ====================
 
     /**
-     * 在途判定（沙盘状态同步防覆盖用）：该角色当前是否有 walking 移动行。
-     * <p>世界沙盘 ensureState/syncCrowdStates 按 location 名派生坐标会<b>覆盖</b>插值中的
-     * 移动坐标——在途角色必须跳过派生（坐标权威在 MovementService.tick），本方法供其守卫。</p>
+     * Whether this character is walking right now.
      *
-     * @param projectId 项目 ID
-     *
-     * @param npcRef NPC 引用
-     *
-     * @return true=在途（walking 行存在）
+     * <p>The sandbox sync derives coordinates from the location name, which would overwrite a
+     * position that tick is interpolating; callers use this to skip in-transit characters.</p>
      */
     public boolean isInTransit(Long projectId, String npcRef) {
         if (projectId == null || npcRef == null || npcRef.isBlank()) {
@@ -608,13 +530,8 @@ public class MovementService {
     }
 
     /**
-     * 单角色在途移动行（M3 感知段【当前位置与方向】用）：该角色当前 walking 移动行（可空）。
-     *
-     * @param projectId 项目 ID
-     *
-     * @param npcRef NPC 引用
-     *
-     * @return 在途移动行；无/异常返回 null
+     * The character's current walking row, or null; perception uses it for the "where and which
+     * way" segment.
      */
     public ActorMovement inTransitMove(Long projectId, String npcRef) {
         if (projectId == null || npcRef == null || npcRef.isBlank()) {
@@ -630,11 +547,7 @@ public class MovementService {
     }
 
     /**
-     * 当前在途移动列表（GET /movements；供沙盘/新首页渲染移动中角色）。
-     *
-     * @param projectId 项目 ID
-     *
-     * @return 在途移动 VO 列表（含进度；无在途返回空列表）
+     * Everyone currently walking, with progress; the sandbox and the home map render from it.
      */
     public List<MovementVO> listMovements(Long projectId) {
         List<ActorMovement> walking = movementRepository.findByProjectIdAndStatusOrderByIdAsc(
@@ -661,18 +574,18 @@ public class MovementService {
         return out;
     }
 
-    // ==================== 内部工具 ====================
+    // ==================== Internals ====================
 
-    /** 当前游戏秒（世界时钟引擎推进位置；失败/未装配返回 null）。 */
+    /** Engine game second, or null when the clock is missing or unreadable. */
     private Long currentGameSecond(Long projectId) {
         try {
-            return worldRuntimePort == null ? null : worldRuntimePort.currentGameSecond(projectId);
+            return worldRuntimePort.currentGameSecond(projectId);
         } catch (Exception e) {
             return null;
         }
     }
 
-    /** 移动进度（纯静态，可单测）：(当前秒−出发秒)/(到达秒−出发秒)，钳制 [0,1]。 */
+    /** Progress of one move, clamped to [0, 1]; a zero-length leg counts as done. */
     public static double progressOf(ActorMovement m, long gameSecond) {
         if (m == null || m.getFromGameSecond() == null || m.getArriveGameSecond() == null
                 || m.getArriveGameSecond() <= m.getFromGameSecond()) {
@@ -682,12 +595,12 @@ public class MovementService {
         return Math.max(0d, Math.min(1d, (double) (gameSecond - m.getFromGameSecond()) / span));
     }
 
-    /** 目标坐标解析：区域中心（地图坐标转中心化）→ 哈希派生兜底。 */
+    /** Destination: region centre when the location has one, hash-derived point otherwise. */
     private double[] resolveTargetPosition(Long projectId, Long targetLocationId,
                                            String targetLocationName, int sceneSize) {
         if (targetLocationId != null && locationQueryPort != null) {
             try {
-                com.holzyn.actor.shared.dto.WorldLocationView loc =
+                com.holzyn.actor.shared.dto.world.WorldLocationView loc =
                         locationQueryPort.findById(targetLocationId);
                 if (loc != null && loc.centerX() != null && loc.centerZ() != null) {
                     return new double[]{mapToSandbox(loc.centerX(), sceneSize),
@@ -701,7 +614,7 @@ public class MovementService {
         return new double[]{pos[0], pos[2]};
     }
 
-    /** 惰性建/取沙盘状态行（移动起点权威；无行则按目标地点哈希派生兜底）。 */
+    /** Finds or creates the sandbox state row that anchors the origin of a move. */
     private ActorSandboxState ensureSandboxState(Long projectId, String npcType, String npcRef) {
         ActorSandboxState st = sandboxStateRepository.findByProjectIdAndNpcRef(projectId, npcRef).orElse(null);
         if (st != null) {
@@ -716,7 +629,7 @@ public class MovementService {
         return sandboxStateRepository.save(created);
     }
 
-    /** 沙盘状态置 walking（坐标留起点，由 tick 插值推进）。 */
+    /** Marks the sandbox state as walking; tick moves the coordinates from here. */
     private void setSandboxWalking(Long projectId, String npcRef, double[] from, double[] to,
                                    Long gameSecond, String reason) {
         ActorSandboxState st = sandboxStateRepository.findByProjectIdAndNpcRef(projectId, npcRef).orElse(null);
@@ -733,7 +646,7 @@ public class MovementService {
         sandboxStateRepository.save(st);
     }
 
-    /** 更新沙盘坐标（tick 插值写回）。 */
+    /** Writes the interpolated coordinates back to the sandbox row. */
     private void updateSandboxPos(Long projectId, String npcRef, double[] pos, double heading, Long gameSecond) {
         ActorSandboxState st = sandboxStateRepository.findByProjectIdAndNpcRef(projectId, npcRef).orElse(null);
         if (st == null) {
@@ -748,7 +661,7 @@ public class MovementService {
         sandboxStateRepository.save(st);
     }
 
-    /** SSE npc:walking 广播（失败隔离）。 */
+    /** Broadcasts walking progress; failures are swallowed. */
     private void publishWalking(Long projectId, String npcRef, double[] from, double[] to,
                                 double progress, Long arriveGameSecond, String reason) {
         try {
@@ -762,28 +675,9 @@ public class MovementService {
     }
 
     /**
-     * 移动事件/编年史落库（M3 §4.7）：移动开始/到达/途经 → {@code actor_event}
-     * （kind=move_to/walk/pass_by，source=movement，visibility=location——同地点在场者可见）。
-     * <p>事件总线未装配/项目非法/异常 → 静默跳过（零 AI 纯机制，失败隔离不影响落库）。
-     * sourceKey 幂等：move:{id}:start / move:{id}:arrive / move:{id}:walk:{gs} / move:{id}:pass:{ref}。</p>
-     *
-     * @param projectId 项目 ID
-     *
-     * @param npcRef 移动者引用
-     *
-     * @param targetLocationName 目标地点名（可空）
-     *
-     * @param targetLocationId 目标地点 ID（可空）
-     *
-     * @param kind 事件类别（move_to/walk/pass_by）
-     *
-     * @param phase 阶段描述（开始/到达/途中/经过）
-     *
-     * @param content 事件内容
-     *
-     * @param sourceKey 幂等键（可空=不幂等）
-     *
-     * @param gameSecond 游戏时刻（秒，可空）
+     * Writes a move as a world event and to the chronicle: kind move_to, walk or pass_by, visible
+     * to whoever is at that place. Idempotent on the source key and silent on failure, because the
+     * movement itself still has to land.
      */
     private void publishMoveEvent(Long projectId, String npcRef, String targetLocationName,
                                   Long targetLocationId, String kind, String phase, String content,
@@ -796,14 +690,13 @@ public class MovementService {
     }
 
     /**
-     * 移动事件/编年史落库（多当事人版本）：{@code refs} 为全部在场当事人引用
-     * （单移动者事件传 1 个；途中迎面相遇 pass_by 传双方，修 相关度只评估在场 NPC）。
-     * 其余口径同单当事人版本。
+     * Same as the single-party version, with every present character in {@code refs}: one for a
+     * mover, both sides for a pass-by, so relevance weighs only the characters who were there.
      */
     private void publishMoveEvent(Long projectId, java.util.List<String> refs, String targetLocationName,
                                   Long targetLocationId, String kind, String phase, String content,
                                   String sourceKey, Long gameSecond) {
-        if (worldEventPublishPort == null || projectId == null || refs == null || refs.isEmpty()) {
+        if (projectId == null || refs == null || refs.isEmpty()) {
             return;
         }
         try {
@@ -811,7 +704,7 @@ public class MovementService {
             String target = targetLocationName == null || targetLocationName.isBlank()
                     ? null : targetLocationName;
             worldEventPublishPort.publish(eventUserId(projectId), projectId,
-                    new com.holzyn.actor.shared.dto.WorldEventCommand(kind, "movement", "location",
+                    new com.holzyn.actor.shared.dto.world.WorldEventCommand(kind, "movement", "location",
                             titleNameOf(refs.get(0)) + "：" + phase + "移动"
                                     + (target == null ? "" : "（" + target + "）"),
                             content, null, gameHour, sourceKey,
@@ -822,14 +715,10 @@ public class MovementService {
     }
 
     /**
-     * 事件标题里的当事人称谓：内部引用（{@code npc:<id>}）换成角色名，解析不到就保留引用。
+     * Display name of a character ref for event titles, falling back to the ref itself.
      *
-     * <p>移动/途经/途中交互四类事件的标题都从这里取名字——标题是唯一出口，
-     * 换名只做一处，新增事件类别不会漏。</p>
-     *
-     * @param characterRef 角色引用（形如 {@code npc:<id>}）
-     *
-     * @return 角色名；非 npc 形态 / 角色不存在 / 端口未装配 → 原引用
+     * <p>Every movement title takes its name here, so a new event kind cannot forget to
+     * humanise the id.</p>
      */
     private String titleNameOf(String characterRef) {
         if (characterRef == null || characterRef.isBlank() || characterQueryPort == null) {
@@ -850,32 +739,29 @@ public class MovementService {
     }
 
     /**
-     * 途中经过事件（M3 §4.7：kind=pass_by——移动者途中经过他角色/与他角色相遇时落库）。
-     * <p>由 {@code MoveEncounterService} 途中遭遇检测命中时调用；事件总线未装配/异常 →
-     * 静默跳过（失败隔离）。sourceKey=move:{movementId}:pass:{otherRef}（同对角色幂等）。</p>
-     * <p><b>迎面相遇双方都是当事人（在场，修：相关度评估全 NPC）</b>：{@code characterRefs}
-     * 记录双方（移动者 + 被经过角色），供事件×NPC 相关度只评估在场 NPC。</p>
+     * Title of a chance meeting, written as a scene rather than as a log line.
      *
-     * @param projectId 项目 ID
-     *
-     * @param moverRef 移动者引用
-     *
-     * @param movementId 在途移动行 ID（可空=未知）
-     *
-     * @param otherRef 被经过/相遇的角色引用
-     *
-     * @param otherName 被经过角色名（可空）
-     *
-     * @param gameSecond 游戏时刻（秒，可空）
+     * <p>The previous form was a speaker name plus a "meeting on the way" tag: it named no action
+     * and the tag leaked into memories and perceptions. The meeting happens mid-route in both
+     * movement engines, and only one of them keeps sandbox coordinates current, so the place stays
+     * generic instead of guessing a region the reader would believe.</p>
+     */
+    private String encounterTitle(String moverRef, String other, boolean stop) {
+        return titleNameOf(moverRef) + "：半路遇见" + other + (stop ? "，停下搭话" : "，点头招呼");
+    }
+
+    /**
+     * Pass-by event: the mover walked past someone. Both were there, so both go into
+     * {@code characterRefs}, and the source key keeps the pair idempotent.
      */
     public void publishPassBy(Long projectId, String moverRef, Long movementId, String otherRef,
                               String otherName, Long gameSecond) {
-        if (worldEventPublishPort == null || projectId == null || moverRef == null || otherRef == null) {
+        if (projectId == null || moverRef == null || otherRef == null) {
             return;
         }
         String other = otherName == null || otherName.isBlank() ? otherRef : otherName.trim();
         String target = "途经";
-        // 双方当事人在场：characterRefs 记录移动者 + 被经过角色
+        // Both sides were there: the mover and the character walked past.
         java.util.List<String> refs = new java.util.ArrayList<>();
         refs.add(moverRef);
         refs.add(otherRef);
@@ -885,89 +771,97 @@ public class MovementService {
     }
 
     /**
-     * 途中交互事件（M3 §4.7：kind=move_encounter——移动者途中停下搭话/招呼落库）。
-     * <p>由 {@code MoveEncounterService} AI 判定结果调用；事件总线未装配/异常 → 静默跳过
-     * （失败隔离）。sourceKey=encounter:{projectId}:{mover}:{other}:{hour}（同刻幂等）。</p>
-     * <p><b>偶遇双方都是当事人（在场，修：相关度评估全 NPC）</b>：{@code characterRefs}
-     * 记录双方（移动者 + 对方），供事件×NPC 相关度只评估在场 NPC——2 人偶遇只有
-     * 双方当事人在场，其余 NPC 零评估（对齐 M3 §4.7「同地点在场者可见」口径）。</p>
+     * Chance-encounter event: the mover stopped to talk, or only nodded. Both sides were there, so
+     * both go into {@code characterRefs}; the source key is per pair and game day.
      *
-     * @param projectId 项目 ID
-     *
-     * @param moverRef 移动者引用
-     *
-     * @param otherRef 对方角色引用
-     *
-     * @param otherName 对方角色名（可空）
-     *
-     * @param greet 招呼文本（可空）
-     *
-     * @param stop 是否停下搭话
-     *
-     * @param gameSecond 游戏时刻（秒，可空）
+     * <p>The body carries the greeting only. It used to restate the meeting ("停下与某人搭话：…"),
+     * and every consumer that joins title and body - the sandbox thought bubble, the world feed,
+     * memory text - then said the same thing twice ("…遇见某人，停下搭话，停下与某人搭话：…"). The
+     * title already narrates the stop, so the body is what was actually said.</p>
      */
     public void publishEncounterEvent(Long projectId, String moverRef, String otherRef, String otherName,
                                       String greet, boolean stop, Long gameSecond) {
-        if (worldEventPublishPort == null || projectId == null || moverRef == null) {
+        if (projectId == null || moverRef == null) {
             return;
         }
         try {
             String other = otherName == null || otherName.isBlank()
                     ? (otherRef == null ? "路人" : otherRef) : otherName.trim();
-            String content = (stop ? "停下与" + other + "搭话：" : "途中与" + other + "招呼：")
-                    + (greet == null || greet.isBlank() ? "（点头致意）" : greet.trim());
+            String said = greet == null ? "" : greet.trim();
+            // Speech stays recognisable as speech once title and body are concatenated.
+            String content = said.isEmpty() ? "点头致意" : "「" + said + "」";
             Long gameHour = gameSecond == null ? null : Math.floorDiv(gameSecond, 3600L);
-            // 双方当事人在场：characterRefs 记录移动者 + 对方（去重；对方缺失时仅移动者）
+            // Per-day idempotency: the same pair meets repeatedly during a day, and the second row
+            // said exactly the same thing (41 encounters a day, 51-68% of them duplicates). One row
+            // per pair per day is what a reader needs; the movement itself is untouched.
+            // The pair segment is sorted so A walking past B and B walking past A land on the same
+            // row: both directions narrate one meeting, and keying by direction wrote it twice.
+            String dayKey = gameSecond == null ? "h" + gameHour : "d" + Math.floorDiv(gameSecond, 86400L);
+            // Both were there: the mover plus the other party, when the other party is known.
             java.util.List<String> refs = new java.util.ArrayList<>();
             refs.add(moverRef);
             if (otherRef != null && !otherRef.isBlank()) {
                 refs.add(otherRef);
             }
             worldEventPublishPort.publish(eventUserId(projectId), projectId,
-                    new com.holzyn.actor.shared.dto.WorldEventCommand("move_encounter", "movement",
-                            "location", titleNameOf(moverRef) + "：途中交互（" + other + "）", content,
+                    new com.holzyn.actor.shared.dto.world.WorldEventCommand("move_encounter", "movement",
+                            "location", encounterTitle(moverRef, other, stop), content,
                             null, gameHour,
-                            "encounter:" + projectId + ":" + moverRef + ":"
-                                    + (otherRef == null ? "?" : otherRef) + ":" + gameHour,
+                            "encounter:" + projectId + ":" + encounterPairKey(moverRef, otherRef)
+                                    + ":" + dayKey,
                             null, refs, null, null, null, null, null, null, null));
         } catch (Exception e) {
             log.warn("[移动] 途中交互事件落库失败（隔离继续）: ref={} : {}", moverRef, e.getMessage());
         }
     }
 
-    /** 事件归属 userId（项目 owner 优先，IdentityPort 兜底，未装配回退 1L）。 */
+    /**
+     * Unordered pair segment of the encounter idempotency key.
+     *
+     * <p>Sorting the two refs collapses "A walked past B" and "B walked past A" onto one key:
+     * both narrate the same meeting, and a direction-dependent key wrote it twice a day.</p>
+     *
+     * @param moverRef the mover
+     * @param otherRef the other party (null or blank means unknown, kept as a literal)
+     * @return {@code refA:refB} with refA sorted before refB
+     */
+    static String encounterPairKey(String moverRef, String otherRef) {
+        String a = moverRef == null || moverRef.isBlank() ? "?" : moverRef;
+        String b = otherRef == null || otherRef.isBlank() ? "?" : otherRef;
+        return a.compareTo(b) <= 0 ? a + ":" + b : b + ":" + a;
+    }
+
+    /** Owner of an event: project owner first, then identity, then 1L. */
     private Long eventUserId(Long projectId) {
         try {
-            if (projectPort != null && projectId != null) {
-                com.holzyn.actor.shared.dto.ProjectView project = projectPort.projectOf(projectId);
+            if (projectId != null) {
+                com.holzyn.actor.shared.dto.project.ProjectView project = projectPort.projectOf(projectId);
                 Long owner = project == null ? null : project.userId();
                 if (owner != null) {
                     return owner;
                 }
             }
-            if (identityPort != null) {
-                return identityPort.currentUserId();
-            }
+            return identityPort.currentUserId();
         } catch (Exception e) {
             log.debug("[移动] 事件归属 userId 解析失败（回退 1L）: {}", e.getMessage());
         }
         return 1L;
     }
 
-    /** 主场景 ID（无场景返回 null）。 */
+    /** Scene id, null when the world has no scene row. */
     private Long sceneIdOf(Long projectId) {
         ActorSandboxScene scene = sceneRepository.findFirstByProjectIdOrderByIdAsc(projectId).orElse(null);
         return scene == null ? null : scene.getId();
     }
 
-    /** 场景边长（无场景/非法用默认 500）。 */
+    /** Scene edge length, defaulting to 500 when unknown. */
     private int sceneSizeOf(Long projectId) {
         ActorSandboxScene scene = sceneRepository.findFirstByProjectIdOrderByIdAsc(projectId).orElse(null);
         return scene == null || scene.getSceneSize() == null || scene.getSceneSize() <= 0
                 ? DEFAULT_SCENE_SIZE : scene.getSceneSize();
     }
 
-    /** 文本截断（字段长度保护）。 */
+    /** Truncates to a column width. */
     private String truncate(String s, int max) {
         if (s == null) {
             return null;
@@ -975,7 +869,7 @@ public class MovementService {
         return s.length() <= max ? s : s.substring(0, max);
     }
 
-    /** 坐标格式化（调试日志）。 */
+    /** Formats a point for debug logs. */
     private String fmt(double[] p) {
         return "(" + Math.round(p[0]) + "," + Math.round(p[1]) + ")";
     }

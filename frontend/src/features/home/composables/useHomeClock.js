@@ -17,16 +17,13 @@
  */
 
 /**
- * 新首页世界时钟域（features/home/composables）。
+ * World clock domain for the home page.
  *
- * <p><b>为什么抽出来</b>：NewHomeView.vue 原本 1211 行，时钟的取数 / 本地插值 / 干预动作与地图、
- * 角色活动流、演化面板的装配挤在同一个文件里。本 composable 只承担时钟域：后端时钟载荷落地、
- * 每秒本地插值、昼夜夜色强度、顶栏时钟文案，以及暂停恢复 / 速率 / 推进一轮 / 世界运行开关四类干预。</p>
- *
- * <p><b>纯提取</b>：函数体、默认值、失败策略（谁静默吞掉、谁弹 ElMessage）与拆分前逐字一致；
- * 跨域动作（写事件流 / 重拉天气 / 重拉在途移动）由 useHomeStation 注入，本文件不另发请求。</p>
+ * Owns clock payloads, local interpolation, night darkness, pause and speed controls,
+ * single-round advance and the world-running switch.
  */
 import { computed, reactive, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import {
   gameSecondNow,
@@ -37,18 +34,10 @@ import {
 } from '@/shared/worldClock'
 import { fetchWorldClock, sandboxInterveneClock } from '@/shared/api/home'
 
-/**
- * 世界时钟状态与干预动作。
- *
- * @param {number} projectId 项目 id
- * @param {object} deps 跨域依赖（由 useHomeStation 注入）
- * @param {(kind: string, badge: string, text: string) => void} deps.pushFeed 写入事件流
- * @param {() => Promise<void>} deps.refreshWeather 天气重拉（推进一轮后）
- * @param {() => Promise<void>} deps.loadMovements 在途移动重拉（推进一轮后）
- * @returns {object} 时钟状态（clock / liveGameSecond / clockText / nightAmount / busy 态）与干预动作
- */
+/** World clock state and intervention actions. */
 export function useHomeClock(projectId, { pushFeed, refreshWeather, loadMovements }) {
-  /** 世界时钟 */
+  const { t } = useI18n()
+  /** World clock. */
   const clock = reactive({
     gameDay: 1,
     gameHour: 0,
@@ -60,20 +49,18 @@ export function useHomeClock(projectId, { pushFeed, refreshWeather, loadMovement
     refRealTime: null,
     calendarName: null
   })
-  /** 本地插值后的当前游戏秒 */
+  /** Locally interpolated game second. */
   const liveGameSecond = ref(0)
   let clockTick = null
 
-  /** 时钟 / 推进 busy 态 */
+  /** Clock and advance busy flags. */
   const clockBusy = ref(false)
   const advancing = ref(false)
 
   /**
-   * 夜色强度 0~1（新地图的昼夜层）。
-   *
-   * <p>为什么在这里算而不在后端：新地图的底色是烘死的正午卫星图，夜色只是一层乘算色片，
-   * 属于**表现**而不是世界状态。世界时钟（gameSecond）才是权威，前端按"一日内时刻"插值就够了：
-   * 05:00 前仍是深夜，05:00–06:00 渐亮，06:00–18:00 全白天，18:00–20:00 渐暗，之后全黑。</p>
+   * Night darkness from 0 to 1. The world clock stays authoritative; this only shapes
+   * the overlaid tint: dark until 05:00, dawn until 06:00, day until 18:00, dusk until
+   * 20:00, then dark again.
    */
   const nightAmount = computed(() => {
     const daySecond = (((Number(liveGameSecond.value) || 0) % 86400) + 86400) % 86400
@@ -85,7 +72,7 @@ export function useHomeClock(projectId, { pushFeed, refreshWeather, loadMovement
     return 1
   })
 
-  /** 时钟文案（本地插值 → 后端文本 → 紧凑回退） */
+  /** Clock label: local interpolation, then backend text, then compact fallback. */
   const clockText = computed(() => {
     const gs = liveGameSecond.value
     if (clock.refRealTime != null && clock.rate) return formatWorldTimeMinute(gs, clock.calendarName)
@@ -94,7 +81,7 @@ export function useHomeClock(projectId, { pushFeed, refreshWeather, loadMovement
     return '—'
   })
 
-  // ==================== 时钟 ====================
+  // ==================== Clock ====================
 
   function applyClockPayload(data) {
     if (!data) return
@@ -136,11 +123,11 @@ export function useHomeClock(projectId, { pushFeed, refreshWeather, loadMovement
     try {
       applyClockPayload(await fetchWorldClock(projectId))
     } catch (_) {
-      /* 静默 */
+      /* A failed refresh is silent. */
     }
   }
 
-  // ==================== 时钟干预 ====================
+  // ==================== Clock intervention ====================
 
   async function togglePause() {
     clockBusy.value = true
@@ -148,41 +135,49 @@ export function useHomeClock(projectId, { pushFeed, refreshWeather, loadMovement
       const res = await sandboxInterveneClock(projectId, { paused: !clock.paused })
       applyClockPayload(res?.clock || {})
     } catch (e) {
-      ElMessage.error(e.message || '时钟操作失败')
+      ElMessage.error(e.message || t('home.toast.clockFailed'))
     } finally {
       clockBusy.value = false
     }
   }
 
   /**
-   * 世界运行主开关（V2.2 新增）：直接控制常驻运行 worldRunning。
-   * 关闭 = 引擎完全不推进本项目；开启 = 常驻自转（同时恢复暂停，避免开启后仍卡在暂停态）。
+   * World-running switch. Off stops the engine for this project; on restores always-on
+   * running and clears a pause so the switch cannot leave the world frozen.
    */
   async function onWorldRunningChange(v) {
     clockBusy.value = true
     try {
       const res = await sandboxInterveneClock(projectId, { worldRunning: v ? 1 : 0, paused: v ? false : undefined })
       applyClockPayload(res?.clock || {})
-      pushFeed('clock', '世界运行', v ? '世界运行已开启（常驻自转）' : '世界运行已关闭（引擎不再推进）')
-      ElMessage.success(v ? '世界运行已开启' : '世界运行已关闭')
+      pushFeed(
+        'clock',
+        'narrative.badge.worldRun',
+        v ? t('home.feed.worldRunningOn') : t('home.feed.worldRunningOff')
+      )
+      ElMessage.success(v ? t('home.toast.worldRunningOn') : t('home.toast.worldRunningOff'))
     } catch (e) {
-      ElMessage.error(e.message || '操作失败')
+      ElMessage.error(e.message || t('home.toast.operationFailed'))
       refreshClockAnchor()
     } finally {
       clockBusy.value = false
     }
   }
 
-  /** 主按钮（世界停止时）：开启世界运行并恢复推进（与开关同语义的一次性动作） */
+  /** Start running and resume from the main button. */
   async function enableWorldRun() {
     clockBusy.value = true
     try {
       const res = await sandboxInterveneClock(projectId, { worldRunning: 1, paused: false })
       applyClockPayload(res?.clock || {})
-      pushFeed('clock', '世界运行', '世界运行已开启：世界开始推进')
-      ElMessage.success('世界运行已开启：世界开始推进')
+      pushFeed(
+        'clock',
+        'narrative.badge.worldRun',
+        t('home.feed.worldRunningStarted')
+      )
+      ElMessage.success(t('home.toast.worldRunningStarted'))
     } catch (e) {
-      ElMessage.error(e.message || '操作失败')
+      ElMessage.error(e.message || t('home.toast.operationFailed'))
       refreshClockAnchor()
     } finally {
       clockBusy.value = false
@@ -193,12 +188,16 @@ export function useHomeClock(projectId, { pushFeed, refreshWeather, loadMovement
     advancing.value = true
     try {
       const res = await sandboxInterveneClock(projectId, { advance: true })
-      pushFeed('clock', '推进', `推进一轮（${res?.gameHour ?? ''} 游戏小时）`)
+      pushFeed(
+        'clock',
+        'narrative.badge.advance',
+        t('home.feed.advancedOneRound', { hours: res?.gameHour ?? '' })
+      )
       refreshClockAnchor()
       refreshWeather()
       loadMovements()
     } catch (e) {
-      ElMessage.error(e.message || '推进失败')
+      ElMessage.error(e.message || t('home.toast.advanceFailed'))
     } finally {
       advancing.value = false
     }
@@ -209,9 +208,9 @@ export function useHomeClock(projectId, { pushFeed, refreshWeather, loadMovement
     try {
       const res = await sandboxInterveneClock(projectId, { rate: Number(rate) })
       applyClockPayload(res?.clock || {})
-      ElMessage.success(`速率已设为 ×${Number(rate)}`)
+      ElMessage.success(t('home.toast.rateSet', { rate: Number(rate) }))
     } catch (e) {
-      ElMessage.error(e.message || '速率设置失败')
+      ElMessage.error(e.message || t('home.toast.rateFailed'))
     } finally {
       clockBusy.value = false
     }

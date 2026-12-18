@@ -20,7 +20,7 @@
  * 圈子（社会结构分区）判定 —— UI V3.0 关系工作台「先看分成哪几拨人」的算法核心。
  *
  * <p><b>为什么不是纯图算法</b>：Louvain 之类的社区检测只在<b>关系数据存在</b>时才有意义。
- * 实测青禾村的真实状态是「17 个角色 / 0 条关系」（世界刚建、还没跑起来），此时任何图算法
+ * 实测新世界的真实状态是「17 个角色 / 0 条关系」（世界刚建、还没跑起来），此时任何图算法
  * 都只能给出 17 个孤立点——这正是重做前那块「空画布 + 一盘散点」的成因，界面看上去像坏了。
  * 而「谁和谁是一拨人」世界内核里本来就有答案：中观组织（宗族/祭祀/行会/群落/自发成组）
  * 与血缘谱系。所以分圈按固定优先级取用，**每一级都是真实世界事实，不是为了让画面好看而编的**。</p>
@@ -87,8 +87,8 @@ export const CLUSTER_SOURCE_LABEL = {
  */
 export function buildClusters({ nodes = [], edges = [] } = {}) {
   const clusters = new Map() // clusterId → cluster
-  const clusterOf = {}      // nodeId → clusterId
-  const sourceOf = {}       // nodeId → CLUSTER_SOURCE
+  const clusterOf = {} // nodeId → clusterId
+  const sourceOf = {} // nodeId → CLUSTER_SOURCE
 
   const push = (id, label, type, source, node) => {
     let cluster = clusters.get(id)
@@ -132,8 +132,9 @@ export function buildClusters({ nodes = [], edges = [] } = {}) {
     if (cid != null) {
       const members = communityMembers.get(cid) || []
       // 社区用「度数最高的成员」命名（真实角色名，便于对照世界）——同名社区不重名靠 ID 区分
-      const leader = members.slice().sort(
-        (a, b) => (degree[b.id] || 0) - (degree[a.id] || 0) || String(a.id).localeCompare(String(b.id)))[0]
+      const leader = members
+        .slice()
+        .sort((a, b) => (degree[b.id] || 0) - (degree[a.id] || 0) || String(a.id).localeCompare(String(b.id)))[0]
       push(`d:${cid}`, `往来圈 · ${leader?.name || '未命名'}`, 'community_detected', CLUSTER_SOURCE.DETECTED, n)
       continue
     }
@@ -149,16 +150,20 @@ export function buildClusters({ nodes = [], edges = [] } = {}) {
   }
 
   // ---------- 收尾：成员排序 + 圈子排序（确定性） ----------
-  const list = [...clusters.values()].map(c => {
-    c.members.sort((a, b) => (degree[b] || 0) - (degree[a] || 0) || String(a).localeCompare(String(b)))
-    c.typeLabel = clusterTypeLabel(c.type)
-    c.sourceLabel = CLUSTER_SOURCE_LABEL[c.source] || CLUSTER_SOURCE_LABEL.unknown
-    c.size = c.members.length
-    return c
-  }).sort((a, b) => b.size - a.size || String(a.label).localeCompare(String(b.label)))
+  const list = [...clusters.values()]
+    .map((c) => {
+      c.members.sort((a, b) => (degree[b] || 0) - (degree[a] || 0) || String(a).localeCompare(String(b)))
+      c.typeLabel = clusterTypeLabel(c.type)
+      c.sourceLabel = CLUSTER_SOURCE_LABEL[c.source] || CLUSTER_SOURCE_LABEL.unknown
+      c.size = c.members.length
+      return c
+    })
+    .sort((a, b) => b.size - a.size || String(a.label).localeCompare(String(b.label)))
 
   // 圈子 ID 稳定排序后重新编号（布局与配色依赖顺序确定性）
-  list.forEach((c, i) => { c.index = i })
+  list.forEach((c, i) => {
+    c.index = i
+  })
   return { clusters: list, clusterOf, sourceOf }
 }
 
@@ -173,14 +178,14 @@ export function buildClusters({ nodes = [], edges = [] } = {}) {
  */
 function detectCommunities(nodes, edges) {
   if (nodes.length === 0) return {}
-  const ids = new Set(nodes.map(n => n.id))
+  const ids = new Set(nodes.map((n) => n.id))
   const subEdges = edges
-    .filter(e => ids.has(e.source) && ids.has(e.target))
-    .map(e => ({ id: e.id, source: e.source, target: e.target, weight: e.weight ?? 1 }))
+    .filter((e) => ids.has(e.source) && ids.has(e.target))
+    .map((e) => ({ id: e.id, source: e.source, target: e.target, weight: e.weight ?? 1 }))
   if (subEdges.length === 0) return {}
   try {
     // ⚠ 返回的是数组形状（见 algorithmBridge.js），必须经 toClusterMap 收敛
-    return toClusterMap(louvain({ nodes: nodes.map(n => ({ id: n.id })), edges: subEdges }, false, 'weight'))
+    return toClusterMap(louvain({ nodes: nodes.map((n) => ({ id: n.id })), edges: subEdges }, false, 'weight'))
   } catch (e) {
     // 社区检测失败 → 交给下一级兜底（绝不让分圈失败拖垮整个工作台）
     return {}
@@ -198,7 +203,10 @@ function detectCommunities(nodes, edges) {
  */
 function safeDegree(nodes, edges) {
   try {
-    const d = getDegree({ nodes: nodes.map(n => ({ id: n.id })), edges: edges.map(e => ({ source: e.source, target: e.target })) })
+    const d = getDegree({
+      nodes: nodes.map((n) => ({ id: n.id })),
+      edges: edges.map((e) => ({ source: e.source, target: e.target }))
+    })
     if (d && typeof d === 'object') {
       return normalizeDegreeMap(d)
     }

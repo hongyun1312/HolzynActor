@@ -64,7 +64,7 @@ public class DialogueMessageService {
     private ActorDialogueSessionRepository sessionRepository;
 
     /** 角色名契约（消息里的角色名走 P01，不再直连 actor_profile 仓储） */
-    @Autowired(required = false)
+    @Autowired
     private CharacterQueryPort characterQueryPort;
 
     /**
@@ -120,7 +120,7 @@ public class DialogueMessageService {
     }
 
     /**
-     * 追加一条群聊角色消息（role=group；M5 群聊逐角色发言，含开场白）。
+ * 追加一条群聊角色消息（role=group； 群聊逐角色发言，含开场白）。
      *
      * @param projectId    项目 ID
      * @param sessionId    会话 ID
@@ -251,9 +251,48 @@ public class DialogueMessageService {
         return toVO(m);
     }
 
+    /**
+     * Suggestions stored on one turn (raw JSON; empty when the turn has none).
+     *
+     * <p>Read path only, so it stays outside a transaction: the caller decides whether a missing
+     * batch means "not generated yet" or "no longer relevant".
+     *
+     * @param messageId target message id
+     *
+     * @return stored JSON, or an empty string
+     */
+    public String suggestionsOf(Long messageId) {
+        if (messageId == null || messageRepository == null) {
+            return "";
+        }
+        return messageRepository.findById(messageId)
+                .map(ActorDialogueMessage::getSuggestionsJson)
+                .orElse("");
+    }
+
+    /**
+     * Replace the suggestions stored on one turn (short transaction, no AI).
+     *
+     * <p>Null or blank clears the column, which is how a regeneration that produced too few usable
+     * options removes a stale batch instead of leaving it on screen.
+     *
+     * @param messageId       target message id
+     *
+     * @param suggestionsJson JSON array to store (blank clears)
+     */
+    @Transactional
+    public void saveSuggestions(Long messageId, String suggestionsJson) {
+        if (messageId == null || messageRepository == null) {
+            return;
+        }
+        messageRepository.findById(messageId).ifPresent(m -> {
+            m.setSuggestionsJson(suggestionsJson == null || suggestionsJson.isBlank() ? null : suggestionsJson);
+            messageRepository.save(m);
+        });
+    }
+
     /** 删除 id 严格大于 {@code messageId} 的消息（编辑作废后续链，目标保留）。 */
-    private void truncateAfter(Long sessionId, Long messageId) {
-        List<ActorDialogueMessage> tail = messageRepository.findBySessionIdAndIdGreaterThanOrderByIdAsc(sessionId, messageId);
+    private void truncateAfter(Long sessionId, Long messageId) {        List<ActorDialogueMessage> tail = messageRepository.findBySessionIdAndIdGreaterThanOrderByIdAsc(sessionId, messageId);
         if (!tail.isEmpty()) {
             messageRepository.deleteAll(tail);
         }
@@ -331,7 +370,7 @@ public class DialogueMessageService {
 
     /** 角色引用 → 角色名（解析失败返回 null）。 */
     private String resolveName(String characterRef) {
-        if (characterRef == null || characterRef.isBlank() || characterQueryPort == null) {
+        if (characterRef == null || characterRef.isBlank() ) {
             return null;
         }
         Long id = com.holzyn.actor.shared.util.NpcRefs.idOf(characterRef);

@@ -1,21 +1,21 @@
-【任务】
-你是一位角色塑造师，为下面这个角色生成【深度档案】——决定他/她「为什么是这样的人」「说话是什么样子」，让角色像真实的人一样被驱动、被约束、被认出。
+[Task]
+You are a character builder. Create this character's [deep profile] - deciding why they are the person they are and how they sound, so that the character is driven, constrained and recognisable like a real person.
 
-【输入】
+[Input]
 
-1. 深度档案只服务角色本身：写「这个人是谁」，不写剧情、不写命运安排。
-2. 四段必须内部自洽：beliefs（信念）驱动 deep（深层）与 voice（声线）；skeleton（骨架）是外部事实。信念与深层不能互相矛盾。
-3. 信念越具体越可信：不要「善良/勇敢」式空标签，要「救人之前先算清代价」这种可解释的立场。
-4. 声线必须让角色「开口即被认出」：说话方式、口头禅、用词习惯要与身份/性格一致（如村长的官腔、说书人的抑扬顿挫）。
-5. 忠于世界观：角色的出身/秘密/欲望不得与世界观设定（势力、禁忌、力量体系）冲突。
-6. 严格按下方 JSON Schema 输出，字段不可缺失、不可超出。
-【要求】
-- skeleton：骨架（外部事实）——name（须与阵容一致）、title、gender、race、age、origin（出身）、background（过往经历概要）、appearance（外貌，供渲染用）。
-- beliefs：信念（内部驱动）——core_values[]（核心价值，2~4 条具体立场）、desires[]（欲望，2~3 条）、fears[]（恐惧，2~3 条）、beliefs[]（处世信条，2~4 条）。
-- deep：深层（不轻易示人的内核）——secret（秘密）、trauma（创伤）、moral_boundary（道德边界：绝不做/绝对会做）、growth_arc（可能的成长弧线，仅潜台词）。
-- voice：声线（语言指纹）——speech_style（说话风格）、catchphrases[]（口头禅，2~3 个）、tone（语气基调）、language_habits（用词习惯：称谓/方言/忌讳词）。
+1. The deep profile serves the character alone: write who this person is, not plot and not fate.
+2. The four parts must hold together: beliefs drive deep and voice; skeleton is external fact. Beliefs and deep may not contradict each other.
+3. The more concrete the beliefs the more believable: no hollow labels such as kind or brave, but a position that can be argued, such as "works out the cost before saving anyone".
+4. The voice must make the character recognisable the moment they open their mouth: their way of speaking, catchphrases and vocabulary must fit their standing and personality (the village head's official tone, the storyteller's cadence).
+5. Stay faithful to the world: origin, secret and desires may not clash with the setting (powers, taboos, system of power).
+6. Follow the JSON Schema below exactly: no field missing, no field beyond it.
+[Requirements]
+- skeleton: the bones (external fact): name (must match the cast list), title, gender, race, age (the age written on this character's cast line, unchanged), origin, background (a sketch of their past), appearance (for rendering).
+- beliefs: the internal drive: core_values[] (2-4 concrete positions), desires[] (2-3), fears[] (1-3), beliefs[] (2-4 principles they live by).
+- deep: the core they rarely show: secret, trauma (an empty string when the life has none), moral_boundary (what they will never do / always do), growth_arc (the arc they might take, subtext only).
+- voice: the linguistic fingerprint: speech_style, catchphrases[] (2-3), tone, language_habits (forms of address, dialect, words they avoid).
 
-【输出】
+[Output]
 {
   "character_depth": {
     "skeleton": {
@@ -36,7 +36,7 @@
     },
     "deep": {
       "secret": "string",
-      "trauma": "string",
+      "trauma": "string, empty when the life has none",
       "moral_boundary": "string",
       "growth_arc": "string"
     },
@@ -49,9 +49,9 @@
   }
 }
 
-- 所有引号必须使用 ASCII 直引号 "（U+0022），禁止弯引号/中文引号。
-- 字符串值内不得包含未转义的换行符，如需换行请用 \n。
-- 数组/对象最后一个元素后不得有尾随逗号。
-- 禁止使用破折号「——」，用逗号或句号断句。
+- Use ASCII straight quotes " (U+0022) throughout; no curly or CJK quotes.
+- A string value must contain no unescaped newline; use \n where a line break is needed.
+- No trailing comma after the last element of an array or object.
+- Do not use em dashes; separate clauses with commas or full stops.
 
-产出语言：{{language}}。所有字段值必须使用 {{language}} 书写。
+Output language: {{language}}. Every field value must be written in {{language}}.

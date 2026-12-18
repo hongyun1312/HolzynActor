@@ -23,7 +23,7 @@ import com.holzyn.actor.app.wiring.EmbeddingPortAdapter;
 import com.holzyn.actor.domain.debug.service.AiCallTrace;
 import com.holzyn.actor.domain.debug.service.AiCallTraceService;
 import com.holzyn.actor.domain.settings.service.ModelApiService;
-import com.holzyn.actor.shared.dto.AiProviderConfig;
+import com.holzyn.actor.shared.dto.ai.AiProviderConfig;
 import com.holzyn.actor.shared.port.UsageMeter;
 import dev.langchain4j.data.embedding.Embedding;
 import dev.langchain4j.model.output.Response;
@@ -38,19 +38,20 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * {@link EmbeddingPortAdapter} 的口径测试。
+ * Behaviour tests for EmbeddingPortAdapter.
  *
- * <p>这两个用例原本住在 {@code MemoryVectorServiceTest}（2026-09-21 世界运行抓修：同一句记忆文本
- * 4 分钟被向量化 16 次）。实现搬到适配器后，缓存也从记忆服务搬了过来，因此断言跟着搬——
- * 留在服务侧就只能验「转发了一次」，验不到「同一句话只嵌入一次」这条真正的承诺。</p>
+ * These two cases used to live in MemoryVectorServiceTest. They were written during the world run fix,
+ * when the same memory text was embedded sixteen times in four minutes. Once the implementation moved into the
+ * adapter, the cache moved out of the memory service with it, so the assertions moved too. Left on the service side
+ * they could only verify "forwarded once", never the real promise that the same sentence is embedded only once.
  *
- * <p>为什么用 mock 模型而不是真接口：本测试要断言的是<b>调用次数</b>（复用是否生效），
- * 不是向量质量。真调用既慢又不可复现，而且会花掉真实 token。</p>
+ * A mock model is used instead of the real interface because these tests assert the number of calls, that is whether
+ * reuse works, not vector quality. A real call is slow, not reproducible, and spends real tokens.
  */
 class EmbeddingPortAdapterTest {
 
     private static final AiProviderConfig CFG =
-            new AiProviderConfig(67L, "https://x/v1", "sk", "qwen3-embedding", false);
+            new AiProviderConfig(67L, "https://x/v1", "sk", "embedding-model", false);
 
     private ModelApiService modelApiService;
     private DynamicEmbeddingModelFactory factory;
@@ -67,7 +68,8 @@ class EmbeddingPortAdapterTest {
         embModel = Mockito.mock(dev.langchain4j.model.openai.OpenAiEmbeddingModel.class);
         Mockito.when(modelApiService.resolveEmbeddingProvider(Mockito.any(), Mockito.any())).thenReturn(CFG);
         Mockito.when(factory.get(CFG)).thenReturn(embModel);
-        // beginScene 在真实实现里恒非空；不 stub 会返回 null，异常被吞掉后测试会「假绿」
+        // beginScene is never null in the real implementation, and without a stub it returns null, so the exception is
+        // swallowed and the test turns falsely green.
         Mockito.when(traceService.beginScene(Mockito.any(), Mockito.anyString()))
                 .thenReturn(Mockito.mock(AiCallTrace.class));
         Mockito.when(embModel.embed(Mockito.anyString()))

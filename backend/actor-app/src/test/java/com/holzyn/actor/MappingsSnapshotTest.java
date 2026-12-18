@@ -41,22 +41,22 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 路由快照基线（R4a-A5；施工图 §5.1 D6 / L4-11）。
+ * Routing snapshot baseline, from the container round and documented in section 5.1 of the design document.
  *
- * <p><b>为什么要快照而不是看 {@code /actuator/mappings}</b>：D6 的结论是「不暴露 mappings 端点」
- * （信息面最小化：路由表等于把整套 API 结构摊到运维面上）。等价性由「枚举全部
- * {@link RequestMappingHandlerMapping} 的注册项」保证——这和那个端点读的是同一份注册表。</p>
+ * A snapshot is used instead of the actuator mappings endpoint because that endpoint is deliberately not
+ * exposed, keeping the information surface minimal since the routing table would lay the whole API structure
+ * open to operations. Equivalence is guaranteed by enumerating every registered RequestMappingHandlerMapping,
+ * which reads the same registry that the endpoint would read.
  *
- * <p><b>它守的是什么</b>：R4 是一次「搬运」而非改功能。路由集合变了，要么是契约层挪包时
- * 控制器漏了扫描（表现为少一条），要么是有人顺手加了接口（多一条）——两种都该在 CI 里被拦下，
- * 而不是等某个前端页面 404。</p>
+ * What it guards is a move rather than a feature change. If the set of routes changes, either a controller
+ * was missed when the contract layer moved packages, which shows up as one route missing, or someone added an
+ * endpoint along the way, which shows up as one extra route. Both should be caught in CI rather than by a
+ * front-end page returning 404.
  *
- * <p><b>怎么更新基线</b>（只应在「确实要改路由」时执行）：</p>
- * <pre>{@code
- * mvn -o -f backend/pom.xml -pl actor-app -am \
- *   '-Dtest=MappingsSnapshotTest' -Dmappings.update=true test
- * }</pre>
- * 基线文件：{@code backend/architecture/mappings-baseline.txt}（与表归属、契约清单同目录）。
+ * The baseline is updated only when a route change is genuinely intended, by running
+ * mvn -o -f backend/pom.xml -pl actor-app -am '-Dtest=MappingsSnapshotTest' -Dmappings.update=true test.
+ * The baseline file is backend/architecture/mappings-baseline.txt, next to the table ownership and contract
+ * inventory files.
  */
 @SpringBootTest(
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
@@ -68,20 +68,21 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
                 "spring.datasource.url=jdbc:h2:file:target/smoke-data/holzyn-registry;MODE=MySQL;DATABASE_TO_LOWER=TRUE;CASE_INSENSITIVE_IDENTIFIERS=TRUE;LOCK_TIMEOUT=10000",
                 "holzyn.actor.h2.tcp-enabled=false",
                 "holzyn.actor.demo-world.seed-enabled=false",
-                // R6-A3：springdoc 只有 test 作用域，但它在测试容器里仍会自动装配
-                // OpenApiWebMvcResource，凭空多出 /v3/api-docs 与 /v3/api-docs.yaml 两条路由。
-                // 这两条在**发布的 jar 里不存在**（运行时没有该依赖），若写进基线，等于让
-                // 「路由快照」去描述一个测试期幻影，故在本测试的上下文里关掉文档端点。
-                // 契约导出由 OpenApiSpecExportTest 自己开 springdoc，不受这里影响。
+                // springdoc has test scope only, but it still auto-configures OpenApiWebMvcResource inside
+                // the test container, which adds the /v3/api-docs and /v3/api-docs.yaml routes out of
+                // nowhere. Those routes do not exist in the released jar because the dependency is absent at
+                // runtime, and writing them into the baseline would make the routing snapshot describe a
+                // test-only phantom, so the documentation endpoints are switched off in this test context.
+                // Contract export is unaffected because OpenApiSpecExportTest enables springdoc itself.
                 "springdoc.api-docs.enabled=false",
                 "springdoc.swagger-ui.enabled=false",
         })
 class MappingsSnapshotTest {
 
-    /** 基线文件名（`backend/architecture/` 下）。 */
+    /** Name of the baseline file under backend/architecture/. */
     private static final String BASELINE_NAME = "mappings-baseline.txt";
 
-    /** 更新模式：`-Dmappings.update=true` 时把当前快照写回基线。 */
+    /** Update mode: with -Dmappings.update=true the current snapshot is written back to the baseline. */
     private static final boolean UPDATE = Boolean.getBoolean("mappings.update");
 
     @Autowired
@@ -119,13 +120,13 @@ class MappingsSnapshotTest {
     }
 
     /**
-     * 枚举当前注册的全部路由，规范化成一行一条。
+     * Enumerates every currently registered route and normalises it into one line per route.
      *
-     * <p>一行 {@code METHOD path -> 控制器#方法}：方法集合为空的（`@RequestMapping` 不限方法）
-     * 记 {@code ANY}；同一处理器注册多个 path 时逐个展开。用 {@link TreeSet} 排序，
-     * 保证与类加载顺序无关。</p>
+     * A line reads METHOD path -> controller#method. A handler with an empty method set, which an unrestricted
+     * @RequestMapping produces, is recorded as ANY, and a handler registered under several paths is expanded
+     * one entry per path. A TreeSet provides the order, so the result does not depend on class loading order.
      *
-     * @return 排序后的行
+     * The result is the sorted list of lines.
      */
     private List<String> snapshot() {
         Set<String> lines = new TreeSet<>();

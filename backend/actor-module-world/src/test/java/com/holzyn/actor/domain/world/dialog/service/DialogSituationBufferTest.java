@@ -35,7 +35,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
- * 轮末情境缓冲测试（V1.2 M1 R6/A7）。
+ * 轮末情境缓冲测试（V1.2 /A7）。
  *
  * <p>情境只保留最近一轮；事实段只接受带条目的 digest（仅版本行不注入）；无缓冲返回 null，
  * 由调用方回退既有情境组装。</p>
@@ -63,13 +63,13 @@ class DialogSituationBufferTest {
     void joinsSummaryFactsAndPresentNames() {
         buffer.remember("conversation:9", "他们约好明早在码头见", List.of("张三", "李四"));
         when(factQuery.digestForPrompt(7L, "npc:2", 1000L, 8))
-                .thenReturn("【我所知道的事】\n- 码头：封闭（听说）\n[世界状态版本 gs1000/v3]");
+                .thenReturn("【What I know】\n- 码头：封闭（听说）\n[World state version gs1000/v3]");
 
         String situation = buffer.situationFor(7L, "npc:2", 9L, 1000L);
 
-        assertTrue(situation.contains("【本轮对话】他们约好明早在码头见"));
+        assertTrue(situation.contains("【This exchange】他们约好明早在码头见"));
         assertTrue(situation.contains("- 码头：封闭"));
-        assertTrue(situation.contains("【在场】张三、李四"));
+        assertTrue(situation.contains("【Present】张三, 李四"));
     }
 
     @Test
@@ -81,7 +81,7 @@ class DialogSituationBufferTest {
 
         String situation = buffer.situationFor(7L, "npc:2", 9L, 1000L);
 
-        assertTrue(situation.contains("【本轮对话】闲聊"));
+        assertTrue(situation.contains("【This exchange】闲聊"));
         assertTrue(!situation.contains("世界状态版本"));
     }
 

@@ -22,7 +22,7 @@ import com.holzyn.actor.ai.decision.DecisionQuestion;
 
 /**
  * 决策模型 A/B 判定样本。
- * <p>一条样本 = 一段真实情境（来自青禾村 actor_ai_call_log 历史调用）+ 一道 决策模型
+ * <p>一条样本 = 一段真实情境（来自真实世界 actor_ai_call_log 历史调用）+ 一道 决策模型
  * 三题型判定题（choice/boolean/score）。同一条题面同时喂给 决策模型（evaluate 分布）与
  * Qwen（同题型重问选中项），比较两者 top-1 是否一致。</p>
  *

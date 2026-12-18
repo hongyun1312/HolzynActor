@@ -26,10 +26,10 @@ import java.util.Objects;
 import java.util.Random;
 
 /**
- * {@link DeterministicRandom} 的**回退实现**：还原 R4b-B2 之前的随机行为
+ * {@link DeterministicRandom} 的**回退实现**：还原 之前的随机行为
  * （施工图 §6.7 的 {@code holzyn.actor.random.mode=legacy}）。
  *
- * <p><b>为什么需要它</b>：B2 把 23 处无种子随机换成「同世界状态同结果」，这是有意的行为改变；
+ * <p><b>为什么需要它</b>： 把 23 处无种子随机换成「同世界状态同结果」，这是有意的行为改变；
  * G8 要求「三个开关可退回旧行为，无需改代码」。没有这个实现，{@code random.mode} 就只是一个
  * 写了不生效的配置键——那比不写更糟（运维以为能回滚）。</p>
  *

@@ -1,5 +1,6 @@
 package com.holzyn.actor.domain.growth.space;
 
+import com.holzyn.actor.shared.util.DecisionTexts;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -72,6 +73,23 @@ class SpaceChoiceMapperTest {
         @SuppressWarnings("unchecked")
         Map<String, Object> move = (Map<String, Object>) params.get("move");
         assertEquals("河边", move.get("to"));
+    }
+
+    @Test
+    @DisplayName("程序化候选不再把动作原文当理由复读")
+    void programmaticCandidateHasNoEchoReason() {
+        // A space candidate carries no stated motive, so the reason stays empty instead of
+        // becoming "此刻想" + action (the timeline used to read 「挑水 理由：此刻想挑水」).
+        Map<String, Object> move = SpaceChoiceMapper.toDecisionMap(
+                cand("space0", "去河边挑水", "河边", false), "在田里锄地", null);
+        assertEquals("", move.get("reasoning"));
+        // The two generic candidates do have a driver, so they keep a readable motive.
+        Map<String, Object> rest = SpaceChoiceMapper.toDecisionMap(
+                cand(DecisionTexts.KEY_REST, null, null, true), "在田里锄地", null);
+        assertEquals("手头的事告一段落，先歇口气", rest.get("reasoning"));
+        Map<String, Object> chat = SpaceChoiceMapper.toDecisionMap(
+                cand(DecisionTexts.KEY_CHAT, null, null, true), "在田里锄地", null);
+        assertEquals("想找个熟人搭两句话", chat.get("reasoning"));
     }
 
     @Test

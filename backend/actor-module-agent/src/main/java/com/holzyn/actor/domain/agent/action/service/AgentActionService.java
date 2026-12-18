@@ -18,22 +18,23 @@
 
 package com.holzyn.actor.domain.agent.action.service;
 
-import com.holzyn.actor.shared.dto.WorldEventView;
+import com.holzyn.actor.shared.dto.world.WorldEventView;
+import com.holzyn.actor.shared.util.NarrativeTexts;
 import com.holzyn.actor.shared.port.IdentityPort;
-import com.holzyn.actor.shared.dto.ActionPlanView;
-import com.holzyn.actor.shared.dto.CharacterProfileView;
-import com.holzyn.actor.shared.port.ActionLogPort;
-import com.holzyn.actor.shared.port.ActionPlanCommandPort;
-import com.holzyn.actor.shared.port.ActionPlanPort;
-import com.holzyn.actor.shared.port.CharacterCommandPort;
+import com.holzyn.actor.shared.dto.agent.ActionPlanView;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
+import com.holzyn.actor.shared.port.character.ActionLogPort;
+import com.holzyn.actor.shared.port.character.ActionPlanCommandPort;
+import com.holzyn.actor.shared.port.agent.ActionPlanPort;
+import com.holzyn.actor.shared.port.character.CharacterCommandPort;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
 import com.holzyn.actor.domain.action.service.ActionSseHub;
 import com.holzyn.actor.domain.agent.event.EventSpec;
 import com.holzyn.actor.domain.agent.event.WorldEventBus;
 import com.holzyn.actor.domain.agent.learning.LearningService;
-import com.holzyn.actor.shared.port.MemoryPort;
+import com.holzyn.actor.shared.port.memory.MemoryPort;
 import com.holzyn.actor.domain.agent.context.AgentCallContext;
-import com.holzyn.actor.shared.port.ProjectPort;
+import com.holzyn.actor.shared.port.project.ProjectPort;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -57,7 +58,7 @@ import java.util.Map;
  * <li><b>执行</b>：改角色 current_activity/location + 写 actor_action_log 时间线节点 + SSE 广播；</li>
  * <li><b>事件化</b>：执行成功后经 {@link WorldEventBus#publish} 发布 action 事件
  * （kind=action、visibility=location、payload=决策 JSON、source_key=plan:{id} 幂等）；
- * 发布开关关闭时 publish 返回 null（回到 B1 前行为）；</li>
+ * 发布开关关闭时 publish 返回 null（回到 前行为）；</li>
  * <li><b>记忆沉淀</b>：行动重要度（决策 urgency，缺省回退角色重要度）≥阈值（默认 4）
  * 为当事人写 observation 经历记忆（special:{id} 双轨）；</li>
  * <li><b>trace</b>：无外层 withTrace 时自开 trace_id，执行/事件发布/记忆沉淀环节
@@ -91,7 +92,13 @@ public class AgentActionService {
      * 每行都发一条 {@code kind=action} 世界事件。引擎视角那是四次尝试，用户视角是复读。
      * 发布前按「同一角色 + 同一句话 + 同一游戏小时」回查一次，命中就复用那条事件。</p>
      */
-    private final com.holzyn.actor.shared.port.WorldEventQueryPort worldEventQueryPort;
+    private final com.holzyn.actor.shared.port.world.WorldEventQueryPort worldEventQueryPort;
+
+    /**
+     * World output language: the action log reason is rendered verbatim in the timeline, so an
+     * English world must not get a Chinese type note.
+     */
+    private final com.holzyn.actor.shared.port.world.WorldSettingPort worldSettingPort;
 
     /** 重复行动回查的扫描条数（一个小时内同项目的行动事件远小于这个量级）。 */
     private static final int REPEAT_SCAN_LIMIT = 300;
@@ -101,46 +108,40 @@ public class AgentActionService {
     private LearningService learningService;
 
     /** 位置归一（读侧地点端口：行动 move 目标归一落 location_id） */
-    @Autowired(required = false)
-    private com.holzyn.actor.shared.port.LocationQueryPort locationQueryPort;
+    @Autowired
+    private com.holzyn.actor.shared.port.world.LocationQueryPort locationQueryPort;
 
     /** 世界沙盘 S1：move 行动挂钩（字段注入保持构造器不变；角色位置变更 → 沙盘状态坐标更新落库） */
-    @Autowired(required = false)
-    private com.holzyn.actor.shared.port.SandboxStatePort worldSandboxStateService;
+    @Autowired
+    private com.holzyn.actor.shared.port.map.SandboxStatePort worldSandboxStateService;
 
     /**
-     * 连续移动状态机（位置移动与地图生成系统 · M2：move 行动 → 发起真实移动[walking→arrived 插值推进]；
-     * 字段注入保持构造器不变，null=未装配[单测]回退既有 onNpcMoved 瞬移语义——零破坏既有行为）
+ * 连续移动状态机（位置移动与地图生成系统 ·：move 行动 → 发起真实移动[walking→arrived 插值推进]）。
      */
-    @Autowired(required = false)
-    private com.holzyn.actor.shared.port.MovementPort movementService;
+    @Autowired
+    private com.holzyn.actor.shared.port.map.MovementPort movementService;
 
-    /** V1.2 M5：主动性到达通知（@Lazy 破环；null=未装配跳过）。 */
+    /** V1.2：主动性到达通知（@Lazy 破环；null=未装配跳过）。 */
     @Autowired(required = false)
     @org.springframework.context.annotation.Lazy
     private com.holzyn.actor.domain.agent.initiative.service.NpcInitiativeService initiativeService;
 
     /**
      * 目标引用解析器（V1.1.3-beta.1 三方对账 · F9：AI 只给「去哪」，坐标由服务端算）。
-     * 字段注入保持构造器不变；null=未装配[单测]时跳过权威落点，既有行为不变。
      */
-    @Autowired(required = false)
-    private com.holzyn.actor.shared.port.SpatialQueryPort targetResolver;
+    @Autowired
+    private com.holzyn.actor.shared.port.map.SpatialQueryPort targetResolver;
 
     /**
-     * 米制地图移动引擎（{@code actor_npc_position} 的发起入口）。F9 让 AI 决策也走这条管线：
-     * 与日程移动同一个引擎、同一份坐标权威——这正是「AI 让人去哪」与「图上人在哪」合一的关键。
-     * 字段注入保持构造器不变；null=未装配[单测]时只驱动旧沙盘域。
+     * 米制地图移动引擎（{@code actor_npc_position} 的发起入口）。F9 让 AI 决策也走这条管线： 与日程移动同一个引擎、同一份坐标权威——这正是「AI 让人去哪」与「图上人在哪」合一的关键。
      */
-    @Autowired(required = false)
-    private com.holzyn.actor.shared.port.NpcMovementPort npcMovementService;
+    @Autowired
+    private com.holzyn.actor.shared.port.map.NpcMovementPort npcMovementService;
 
     /** 意图驻留窗口（游戏秒）：到站后留多少时间让「他确实是为这件事来的」体现出来。 */
     private long dwellGameSeconds() {
         long minutes = 30L;
-        if (npcMovementService != null) {
-            minutes = Math.max(0L, npcMovementService.intentDwellGameMinutes());
-        }
+        minutes = Math.max(0L, npcMovementService.intentDwellGameMinutes());
         return minutes * 60L;
     }
 
@@ -148,7 +149,7 @@ public class AgentActionService {
      * 不可达目标冷却（游戏秒）：{@code 目标键 → 冷却结束的游戏秒}。
      *
      * <p><b>为什么需要</b>：解析不到落点的目标会被模型在下一个决策回合原样重说一遍
-     * （「继续前往镇口牌坊用餐」），于是一小时一次地刷 R1、刷事件，角色却一步没动。
+ * （「继续前往镇口牌坊用餐」），于是一小时一次地刷、刷事件，角色却一步没动。
      * 失败一次后把该目标压 6 个游戏小时，让决策层自然转向别的动作。</p>
      *
      * <p>地图/地点表修好后这条路径几乎不会命中，它只是「模型说了个不存在的地方」时的止血带。</p>
@@ -172,8 +173,8 @@ public class AgentActionService {
     private com.holzyn.actor.domain.agent.runtime.service.DecisionLedgerService decisionLedgerService;
 
     /** 状态；字段注入+try 隔离对齐 onNpcMoved） */
-    @Autowired(required = false)
-    private com.holzyn.actor.shared.port.NpcStatePort npcStateService;
+    @Autowired
+    private com.holzyn.actor.shared.port.character.NpcStatePort npcStateService;
 
     /**
      * 链式反应服务（实时行为决策系统：行动执行后触发同地点其他特殊 NPC + 关系密切异地相关人物
@@ -185,19 +186,16 @@ public class AgentActionService {
     private com.holzyn.actor.domain.agent.runtime.ChainReactionService chainReactionService;
 
     /**
-     * 宏观社会演化系统：微观入账挂钩（NPC 行动→宏观指标折算流水：规则映射
-     * 同步写 + 重大行动[urgency≥4]事务提交后异步 AI 判定叠加；字段注入保持构造器不变，
-     * null=未装配跳过）
+     * 宏观社会演化系统：微观入账挂钩（NPC 行动→宏观指标折算流水：规则映射 同步写 + 重大行动[urgency≥4]事务提交后异步 AI 判定叠加；字段注入保持构造器不变）。
      */
-    @Autowired(required = false)
-    private com.holzyn.actor.shared.port.WorldMacroLedgerPort worldMacroLedgerPort;
+    @Autowired
+    private com.holzyn.actor.shared.port.world.WorldMacroLedgerPort worldMacroLedgerPort;
 
     /**
-     * 中观协调端口（：行动执行后指令响应回收——仅特殊 NPC 有效指令时零成本判定；
-     * 字段注入保持构造器不变，null=未装配[单测]跳过）
+     * 中观协调端口（：行动执行后指令响应回收——仅特殊 NPC 有效指令时零成本判定）。
      */
-    @Autowired(required = false)
-    private com.holzyn.actor.shared.port.WorldMesoPort worldMesoPort;
+    @Autowired
+    private com.holzyn.actor.shared.port.world.WorldMesoPort worldMesoPort;
 
     /**
      * 冲突协调服务（行动执行前冲突检测/资源登记/协商——本路径为事务内
@@ -214,8 +212,8 @@ public class AgentActionService {
     private com.holzyn.actor.domain.agent.runtime.StateDeltaService stateDeltaService;
 
     /** 世界时钟（只读端口：§8.1.10 唯一读口径） */
-    @Autowired(required = false)
-    private com.holzyn.actor.shared.port.WorldClockReadPort worldClockReadPort;
+    @Autowired
+    private com.holzyn.actor.shared.port.world.WorldClockReadPort worldClockReadPort;
 
     /**
      * 作息运行态服务。
@@ -227,10 +225,10 @@ public class AgentActionService {
      * 导演视角与感知读方看不到「此刻在做什么」。本类是所有 AI 行动的唯一执行出口，
      * 故在此按映射表唯一来源 {@code toActivityState} 回写。</p>
      */
-    @Autowired(required = false)
-    private com.holzyn.actor.shared.port.NpcActivityPort npcActivityStateService;
+    @Autowired
+    private com.holzyn.actor.shared.port.character.NpcActivityPort npcActivityStateService;
 
-    /** 行动记忆沉淀重要度阈值（B4：行动重要度≥该值写 observation 记忆，默认 4；行动重要度=决策 urgency） */
+    /** 行动记忆沉淀重要度阈值（行动重要度≥该值写 observation 记忆，默认 4；行动重要度=决策 urgency） */
     @Value("${holzyn.actor.memory.action-importance-threshold:4}")
     private int actionMemoryImportanceThreshold;
 
@@ -257,7 +255,7 @@ public class AgentActionService {
      *
      * <p><b>为什么不叫 {@code execute(Long)}</b>：它与 {@link #execute(ActionPlanView)} 只差
      * 首参类型，而 {@code Long} 与投影之间没有子类型关系——所有 {@code verify(...).execute(any())}
-     * 与 {@code when(...).execute(any())} 都会变成「歧义引用」编译错误（B5 实测：一次重载
+ * 与 {@code when(...).execute(any)} 都会变成「歧义引用」编译错误（实测：一次重载
      * 让 21 处断言编译失败）。同族入口按 {@code ById} 命名区分，重载只用于「同族参数类型」。</p>
      *
      * <p><b>为什么要这个入口</b>：裁决层（world）不该持有计划行——
@@ -278,7 +276,7 @@ public class AgentActionService {
 
     /**
      * 执行行动计划（scheduled 定时任务与立即触发共用）。
-     * <p>与旧 {@code ActionEngine.execute} 行为一致（原样收编）；B5：无外层 withTrace 时
+ * <p>与旧 {@code ActionEngine.execute} 行为一致（原样收编）；：无外层 withTrace 时
      * 自开 trace_id，执行/事件发布/记忆沉淀非 AI 环节经 {@link AiCallContext#recordStep}
      * 记 step_type=action/event/memory。</p>
      *
@@ -377,14 +375,14 @@ public class AgentActionService {
                         }
                     }
                 }
-                // 2026-11-05：行动计划里 target 经常是空串——实测 type=move 的
+                // 行动计划里 target 经常是空串——实测 type=move 的
                 // 「顺路去米行讨碗水喝」target=""，执行侧见空目标直接跳过移动，于是
                 // AI 说去哪、地图上的人一步不动。目的地就在动作文本里，剥一次比再调一次模型便宜；
                 // 剥不出来就老实不动（绝不按地名哈希造坐标）。
-                // 2026-11-07 闭环实测：目标是角色且对方无地点时**不做文本兜底**——
+                // 闭环实测：目标是角色且对方无地点时**不做文本兜底**——
                 // 「向沈伯远问安」会被 TargetResolver 剥成「沈伯远」，又把人物名写回位置。
-                if (!personTarget && (loc == null || loc.isBlank()) && targetResolver != null) {
-                    //：这里原本调 TargetResolver 的静态纯函数（无实例也能算），契约化之后
+                if (!personTarget && (loc == null || loc.isBlank()) ) {
+                    // 这里原本调 TargetResolver 的静态纯函数（无实例也能算），契约化之后
                     // 只能问端口要——端口缺席（map 插件未装配）时退回「不剥目的地」，与「剥不出来」
                     // 同一条降级路径，绝不因为少一个插件而让行动执行抛异常。
                     String derived = targetResolver.destinationText(action);
@@ -394,7 +392,7 @@ public class AgentActionService {
                                 ch.characterId(), truncate(action, 40), derived);
                     }
                 }
-                // 地点写入规范化（2026-11-08 整世界长跑实测）：决策的 target / 从动作文本剥出的
+                // 地点写入规范化（整世界长跑实测）：决策的 target / 从动作文本剥出的
                 // 目的地经常是动作片段（「椅背」「肩上拉了拉」「灶上烧水」），直接写进 location
                 // 会让角色「住在椅背里」——事实可见性、同地点自主对话、交易柜台、制作设施全部
                 // 按地名比对，写成不存在的地名就静默落空（不报错，只是世界看起来正常却什么都不发生）。
@@ -415,7 +413,7 @@ public class AgentActionService {
                     newLocationId = normalizeLocationId(ch.projectId(), newLocation);
                     // V1.1.3-beta.1 三方对账 · F9/D5：**权威先写**——把「AI 让人去哪」落到
                     // actor_npc_position 这条唯一权威上。
-                    // 2026-11-05（单一真相）：权威移动建立成功后**不再**发起沙盘移动。此前一次行动
+                    // （单一真相）：权威移动建立成功后**不再**发起沙盘移动。此前一次行动
                     // 同时写 actor_movement（沙盘 0..500）与 actor_npc_path（米制权威）两份轨迹，
                     // 感知/渲染/对账读权威、途中遭遇读沙盘，两套坐标各说一套。现在沙盘只在
                     // 「权威建不起来」（无地图 / 目标解析失败）时作为旧世界兼容通道。
@@ -424,21 +422,17 @@ public class AgentActionService {
                     if (!authorityStarted) {
                         log.info("[Action] 权威落点未建立（目标未解析或寻路失败），位置保持原值: char={} target={}",
                                 ch.characterId(), loc);
-                        // 位置移动与地图生成系统 · M2：旧沙盘移动（walking→arrived 插值推进；
+                        // 位置移动与地图生成系统 ·：旧沙盘移动（walking→arrived 插值推进；
                         // 坐标由 MovementService.tick 驱动，SSE npc:walking/arrived）。
-                        if (movementService != null) {
-                            try {
-                                movementService.startMove(ch.projectId(), com.holzyn.actor.shared.util.NpcRefs.of(ch.characterId()),
-                                        "special", com.holzyn.actor.shared.port.MovementPort.REASON_DECISION,
-                                        ch.locationId(), ch.location(), currentGameSecond(ch.projectId()));
-                            } catch (Exception e) {
-                                log.warn("[Action] 真实移动发起失败（回退瞬移落位）: char={} : {}", ch.characterId(), e.getMessage());
-                                fallbackOnNpcMoved(ch, newLocation, action);
-                            }
-                        } else {
+                        try {
+                            movementService.startMove(ch.projectId(), com.holzyn.actor.shared.util.NpcRefs.of(ch.characterId()),
+                                    "special", com.holzyn.actor.shared.port.map.MovementPort.REASON_DECISION,
+                                    ch.locationId(), ch.location(), currentGameSecond(ch.projectId()));
+                        } catch (Exception e) {
+                            log.warn("[Action] 真实移动发起失败（回退瞬移落位）: char={} : {}", ch.characterId(), e.getMessage());
                             fallbackOnNpcMoved(ch, newLocation, action);
                         }
-                    } else if (movementService != null) {
+                    } else {
                         log.info("[Action] 权威移动已建立，跳过沙盘移动（单一真相）: char={} target={}",
                                 ch.characterId(), truncate(loc, 30));
                     }
@@ -451,22 +445,20 @@ public class AgentActionService {
                 // programmaticUpdate）都不再执行，activity_state 没有任何写入方 → 实测 23/23 恒 idle。
                 // 口径：映射表唯一来源 toActivityState（walk/rest/talk/idle），与 last_action 同帧落库；
                 // 失败零阻断（作息运行态是旁路增强，不影响行动主流程）。
-                if (npcActivityStateService != null) {
-                    try {
-                        npcActivityStateService.setActivity(ch.projectId(),
-                                com.holzyn.actor.shared.util.NpcRefs.of(ch.characterId()),
-                                npcActivityStateService.toActivityState(newActivity),
-                                truncate(action));
-                    } catch (Exception e) {
-                        log.warn("[Action] 行动态回写 actor_state 失败（隔离继续）: char={} : {}",
-                                ch.characterId(), e.getMessage());
-                    }
+                try {
+                    npcActivityStateService.setActivity(ch.projectId(),
+                            com.holzyn.actor.shared.util.NpcRefs.of(ch.characterId()),
+                            npcActivityStateService.toActivityState(newActivity),
+                            truncate(action));
+                } catch (Exception e) {
+                    log.warn("[Action] 行动态回写 actor_state 失败（隔离继续）: char={} : {}",
+                            ch.characterId(), e.getMessage());
                 }
             }
 
             // 状态
             // 关键词匹配恢复映射；字段注入 + try 隔离，失败不影响行动主流程）
-            if (npcStateService != null && ch != null) {
+            if (ch != null) {
                 try {
                     npcStateService.onNpcAction(ch.projectId(), com.holzyn.actor.shared.util.NpcRefs.of(ch.characterId()), "special",
                             action, type, null);
@@ -502,7 +494,10 @@ public class AgentActionService {
                         plan.planId(), plan.triggerType());
             }
             actionLogPort.recordActionLog(plan.characterId(), plan.planId(), truncate(action),
-                    reason + (type == null || type.isBlank() ? "" : "（类型：" + type + "）"),
+                    reason + (type == null || type.isBlank() ? ""
+                            : com.holzyn.actor.shared.i18n.LocalizedText.of(
+                                    contentLanguageOf(ch == null ? null : ch.projectId()),
+                                    "（类型：" + type + "）", " (type: " + type + ")")),
                     ds.name(), LocalDateTime.now());
 
             actionPlanCommandPort.markDone(plan.planId());
@@ -521,24 +516,24 @@ public class AgentActionService {
             event.put("time", LocalDateTime.now().toString());
             actionSseHub.broadcast(event);
 
-            // B5：行动执行环节（非 AI）记 trace 行
+            // 行动执行环节（非 AI）记 trace 行
             AgentCallContext.recordStep(ch == null ? null : ch.projectId(), "action", "action",
                     "行动执行：改状态/写日志/广播（plan:" + plan.planId() + " " + truncate(action, 60) + "）",
                     System.currentTimeMillis() - execStart);
 
-            // B1（世界事件总线）：发布行动事件（kind=action，修断链1 L-01）；幂等键 plan:{id}。
-            // M3：保留事件 ID 供 EffectApplier 写 fact_log.source_event_id（A17：先发事件再落效果）。
+            // （世界事件总线）：发布行动事件（kind=action，修断链1 L-01）；幂等键 plan:{id}。
+            // 保留事件 ID 供 EffectApplier 写 fact_log.source_event_id（A17：先发事件再落效果）。
             Long actionEventId = publishActionEvent(plan, decision);
             if (actionEventId != null) {
                 actionPlanCommandPort.attachEvent(plan.planId(), actionEventId);
             }
-            // M5：Authority 落位是瞬时到达；沙盘 walking 由 onNpcMoved 在真实到达时回调。
+            // Authority 落位是瞬时到达；沙盘 walking 由 onNpcMoved 在真实到达时回调。
             if (authorityArrived && initiativeService != null
                     && "initiative".equalsIgnoreCase(plan.triggerType())) {
                 initiativeService.onAuthorityArrived(plan);
             }
 
-            // B4（行动→记忆沉淀）：行动重要度≥阈值写 observation 经历记忆；低重要度不沉淀。
+            // （行动→记忆沉淀）：行动重要度≥阈值写 observation 经历记忆；低重要度不沉淀。
             recordActionMemory(plan, decision);
 
             // （L1 工作记忆）：行动执行后写一条 task 关注点（当前行动/目标；会话热缓冲注入用）
@@ -563,7 +558,7 @@ public class AgentActionService {
             // 宏观社会演化系统：微观入账——NPC 行动折算宏观指标（规则映射同步
             // 写流水 + 重大行动[urgency≥4]事务提交后异步 AI 判定叠加 scene=macro_impact 独立预算；
             // 旁路增强：失败仅告警不阻断行动执行主流程）
-            if (worldMacroLedgerPort != null && ch != null && ch.projectId() != null) {
+            if (ch != null && ch.projectId() != null) {
                 try {
                     int fallbackUrgency = ch.importance() == null ? 3 : ch.importance();
                     int urgency = decision == null ? fallbackUrgency
@@ -578,7 +573,7 @@ public class AgentActionService {
 
             // ：中观指令响应回收——该角色所属组织近期指令 vs 本次行动 → comply/partial/defy/ignore
             // （仅特殊 NPC；无有效指令零成本返回；旁路增强：失败仅告警不阻断行动执行主流程）
-            if (worldMesoPort != null && ch != null && ch.projectId() != null) {
+            if (ch != null && ch.projectId() != null) {
                 try {
                     worldMesoPort.recordActionResponse(ch.projectId(),
                             com.holzyn.actor.shared.util.NpcRefs.of(ch.characterId()), ch.characterId(), action, type, null);
@@ -646,11 +641,18 @@ public class AgentActionService {
                 return duplicated;
             }
             StringBuilder content = new StringBuilder(action);
-            if (target != null && !target.isBlank()) {
+            // 目标已写在动作文本里时不再重复：模型偶尔把动作本身填进 target（实测
+            // 「寻水洗漱（目标：寻水洗漱）」）。动作文本已经说了这件事，再补一个目标只是噪音。
+            boolean targetRepeated = target != null && !target.isBlank() && action.contains(target.trim());
+            if (target != null && !target.isBlank() && !targetRepeated) {
                 content.append("（目标：").append(target).append("）");
             }
-            if (reason != null && !reason.isBlank()) {
-                content.append("\n理由：").append(reason);
+            // A motive is only printed when it explains something: engine annotations
+            // (发育阶段行为（老年期×白天）) and echoes of the action itself are dropped, so the
+            // timeline no longer reads 「清理水渠 理由：此刻想清理水渠」.
+            String motive = NarrativeTexts.cleanMotive(action, reason);
+            if (!motive.isEmpty()) {
+                content.append("\n理由：").append(motive);
             }
             EventSpec.EventSpecBuilder spec = EventSpec.builder()
                     .kind("action")
@@ -662,7 +664,7 @@ public class AgentActionService {
                     .title(title)
                     .content(content.toString())
                     .payloadJson(plan.actionJson())
-                    // V1.2 M5：主动性计划把契约/传闻父事件挂到行动事件上；
+                    // V1.2：主动性计划把契约/传闻父事件挂到行动事件上；
                     // 闭环修复：AI 深思为到期事实做的行动带 _worldFact.sourceEventId，
                     // 同样挂父链（「对话/承诺 → NPC 决策 → 行动」不断边）
                     .causeEventId(actionCausalParent(decision))
@@ -673,7 +675,7 @@ public class AgentActionService {
                 spec.gameHour(initiativeGs / 3600L);
             }
             WorldEventView published = worldEventBus.publish(ownerId, projectId, spec.build());
-            // B5：行动事件发布环节（非 AI）记 trace 行。
+            // 行动事件发布环节（非 AI）记 trace 行。
             // 场景名必须与真实决策调用（scene=action）区分：否则 90% 以上的 action 日志是
             // step_type=event、input 为空的标记行，按场景做 Prompt/缓存分析时会被误当成决策调用。
             AgentCallContext.recordStep(projectId, "action_event", "event",
@@ -711,7 +713,7 @@ public class AgentActionService {
         }
         try {
             List<WorldEventView> recent = worldEventQueryPort.query(projectId,
-                    new com.holzyn.actor.shared.dto.WorldEventQuery("action", null, null, null,
+                    new com.holzyn.actor.shared.dto.world.WorldEventQuery("action", null, null, null,
                             gameHour, gameHour, REPEAT_SCAN_LIMIT));
             String key = actionKey(title);
             for (WorldEventView event : recent) {
@@ -774,8 +776,17 @@ public class AgentActionService {
             }
             String target = decision == null ? "" : decision.path("target").asText("");
             String content = action + (target.isBlank() ? "" : "（目标：" + target + "）");
+            // D-06：记忆只收「真的发生过的事」——规划 JSON、系统错误、兜底文案、还没做的意图一律不写；
+            // 写进去之后每轮又会被检索回来，角色会把「打算去」当成「去过」。
+            if (com.holzyn.actor.shared.util.NarrativeTexts.isNonExperience(content)) {
+                log.debug("[Action] 非经历文本不沉淀记忆: plan={} char={} 文本={}",
+                        plan.planId(), plan.characterId(), truncate(content, 40));
+                return;
+            }
+            content = com.holzyn.actor.shared.util.NarrativeTexts.toFirstPerson(
+                    com.holzyn.actor.shared.util.NarrativeTexts.scrub(content), ch.name());
             // P0-03 决策源可追溯：记忆沉淀透传决策来源（兜底/预算降级产出打标，学习管线据此隔离）
-            agentMemoryService.recordObservation(new com.holzyn.actor.shared.dto.MemoryWrite(
+            agentMemoryService.recordObservation(new com.holzyn.actor.shared.dto.memory.MemoryWrite(
                     ch.projectId(), com.holzyn.actor.shared.util.NpcRefs.of(ch.characterId()),
                     truncate(content, FIELD_MAX), Math.max(1, Math.min(5, urgency)),
                     com.holzyn.actor.domain.agent.runtime.DecisionSources.of(decision) == null ? null
@@ -861,7 +872,7 @@ public class AgentActionService {
      * @param action 动作描述（可空）
      */
     private void fallbackOnNpcMoved(CharacterProfileView ch, String location, String action) {
-        if (worldSandboxStateService != null && ch != null && ch.projectId() != null) {
+        if (ch != null && ch.projectId() != null) {
             try {
                 worldSandboxStateService.onNpcMoved(ch.projectId(), com.holzyn.actor.shared.util.NpcRefs.of(ch.characterId()),
                         "special", location, truncate(action), null);
@@ -891,9 +902,23 @@ public class AgentActionService {
      */
     private Long currentGameSecond(Long projectId) {
         try {
-            return worldClockReadPort == null ? null : worldClockReadPort.currentEngineGameSecond(projectId);
+            return worldClockReadPort.currentEngineGameSecond(projectId);
         } catch (Exception e) {
             return null;
+        }
+    }
+
+    /**
+     * World output language, defaulting to Chinese when the port is absent or the read fails.
+     */
+    private com.holzyn.actor.shared.view.ContentLanguage contentLanguageOf(Long projectId) {
+        if (worldSettingPort == null || projectId == null) {
+            return com.holzyn.actor.shared.view.ContentLanguage.DEFAULT;
+        }
+        try {
+            return worldSettingPort.contentLanguage(projectId);
+        } catch (RuntimeException e) {
+            return com.holzyn.actor.shared.view.ContentLanguage.DEFAULT;
         }
     }
 
@@ -917,7 +942,7 @@ public class AgentActionService {
      * @return true=已在权威表上建立轨迹（位置会动）；false=未建立（角色保持原位）
      */
     private boolean moveByAuthority(CharacterProfileView ch, String loc, Long gameSecond) {
-        if (ch == null || targetResolver == null || npcMovementService == null
+        if (ch == null
                 || ch.projectId() == null || loc == null || loc.isBlank()) {
             return false;
         }
@@ -930,11 +955,11 @@ public class AgentActionService {
             return false;
         }
         try {
-            com.holzyn.actor.shared.dto.SpatialTargetView r =
+            com.holzyn.actor.shared.dto.map.SpatialTargetView r =
                     targetResolver.resolveTarget(ch.projectId(), loc.trim()).orElse(null);
             if (r == null) {
-                // 解析不到就说清楚：失败一次 → 台账留痕（审计按 R1 诚实计数）+ 目标冷却 6 小时，
-                // 避免「同一句不可达的话每小时重试一次」（P6 实测 R1 33 条里大部分是这种重试）。
+                // 解析不到就说清楚：失败一次 → 台账留痕（审计按 诚实计数）+ 目标冷却 6 小时，
+                // 避免「同一句不可达的话每小时重试一次」（P6 实测 33 条里大部分是这种重试）。
                 markUnreachable(cacheKey, gs);
                 if (decisionLedgerService != null) {
                     decisionLedgerService.attachResolved(ch.projectId(), npcRef, gameSecond,
@@ -948,13 +973,13 @@ public class AgentActionService {
             // 后续【空间约束】/【空间选项】才查得到地点；模型原话（「米行」）只进日志。
             String ref = r.featureCode() != null && !r.featureCode().isBlank()
                     ? r.featureCode() : r.targetRef();
-            com.holzyn.actor.shared.dto.MapPathView path = npcMovementService.startMove(
+            com.holzyn.actor.shared.dto.map.MapPathView path = npcMovementService.startMove(
                     ch.projectId(), npcRef, r.x(), r.z(), ref, "decision", gs);
             if (decisionLedgerService != null) {
                 decisionLedgerService.attachResolved(ch.projectId(), npcRef, gameSecond,
                         resolvedJson(r, path));
             }
-            // 2026-11-05（意图 vs 日程）：AI 让人去哪，就让他「到得了、站得住」——
+            // （意图 vs 日程）：AI 让人去哪，就让他「到得了、站得住」——
             // 实测走到米行 100 游戏秒后就被日程叫走，等于 AI 的意图只是给日程让路。
             // 这里给意图加一个到站后的驻留窗口，日程在窗口内不抢人（见 NpcMovementService.tick）。
             if (path != null) {
@@ -1008,8 +1033,8 @@ public class AgentActionService {
     }
 
     /** 落点留痕 JSON（手工拼：字段少且固定，避免为一个观测字段引入序列化依赖）。 */
-    private static String resolvedJson(com.holzyn.actor.shared.dto.SpatialTargetView r,
-                                       com.holzyn.actor.shared.dto.MapPathView path) {
+    private static String resolvedJson(com.holzyn.actor.shared.dto.map.SpatialTargetView r,
+                                       com.holzyn.actor.shared.dto.map.MapPathView path) {
         long eta = path == null || path.arriveGameSecond() == null ? 0L : path.arriveGameSecond();
         double len = path == null || path.lengthM() == null ? 0d : path.lengthM();
         return String.format(java.util.Locale.ROOT,
@@ -1030,10 +1055,7 @@ public class AgentActionService {
     /**
      * 辅助：角色状态快照（state delta 执行前后 diff 用；状态服务未装配/行缺失返回 null）。
      */
-    private com.holzyn.actor.shared.dto.NpcInnerStateView stateSnapshot(Long projectId, String npcRef) {
-        if (npcStateService == null) {
-            return null;
-        }
+    private com.holzyn.actor.shared.dto.character.NpcInnerStateView stateSnapshot(Long projectId, String npcRef) {
         try {
             return npcStateService.innerStateOf(projectId, npcRef);
         } catch (Exception e) {
@@ -1065,10 +1087,9 @@ public class AgentActionService {
     /**
      * 去掉正文开头重复的说话人名（「阿贵见潮水退了」+「阿贵」→「见潮水退了」）。
      *
-     * <p><b>为什么只去开头</b>：模型的行动叙述常以「谁见/谁听/谁想」起句，而事件标题本身
-     * 已经用「谁：」固定了主语。两处都写就成了「阿贵：阿贵见…」；但人名出现在句中
-     * （「阿贵把担子放下」→ 去掉开头就成了「把担子放下」，主语丢失）时不能动，所以只处理
-     * 句首且要求名后紧跟的不是「的/家/们」这类指代用字。</p>
+     * <p>规则本体在 {@link com.holzyn.actor.shared.util.ActionTexts#stripLeadingName}：事件标题、
+     * 决策情境行、角色状态行三处共用同一份，避免「标题去掉了、情境没去掉」。本方法保留为
+     * 兼容入口（既有单测按本类名断言）。</p>
      *
      * @param action 行动正文（可空）
      *
@@ -1077,25 +1098,11 @@ public class AgentActionService {
      * @return 去重后的正文（null/空/不匹配时原样返回）
      */
     static String stripLeadingName(String action, String name) {
-        if (action == null || name == null || name.isBlank()) {
-            return action;
-        }
-        String text = action.trim();
-        String who = name.trim();
-        if (!text.startsWith(who) || text.length() == who.length()) {
-            return action;
-        }
-        String rest = text.substring(who.length());
-        // 「阿贵家的」「阿贵们」这类是人名的定语用法，去掉就丢了主语，不动
-        if (rest.startsWith("的") || rest.startsWith("家") || rest.startsWith("们")) {
-            return action;
-        }
-        // 名后紧跟的冒号/逗号一并去掉（「阿贵：见…」→「见…」）
-        return rest.replaceFirst("^[\\s：:，,、]+", "");
+        return com.holzyn.actor.shared.util.ActionTexts.stripLeadingName(action, name);
     }
 
     /**
-     * 行动事件的因果父事件（V1.2 M5 + 闭环修复）。
+ * 行动事件的因果父事件（V1.2 + 闭环修复）。
      *
      * <p>优先级：{@code _initiative.causeEventId}（主动性计划携带的契约/传闻父事件）→
      * {@code _worldFact.sourceEventId}（AI 深思为到期事实做决策时挂上的来源事件）。
@@ -1219,7 +1226,7 @@ public class AgentActionService {
         if (location == null || location.isBlank()) {
             return null;
         }
-        if (locationQueryPort == null || projectId == null) {
+        if (projectId == null) {
             // 地点端口未装配（单测/裁剪部署）：保持旧口径原样放行，不改变既有行为
             return location.trim();
         }
@@ -1241,7 +1248,7 @@ public class AgentActionService {
      * @return 地点表 ID 或 null
      */
     private Long normalizeLocationId(Long projectId, String location) {
-        if (locationQueryPort == null || projectId == null || location == null || location.isBlank()) {
+        if (projectId == null || location == null || location.isBlank()) {
             return null;
         }
         try {

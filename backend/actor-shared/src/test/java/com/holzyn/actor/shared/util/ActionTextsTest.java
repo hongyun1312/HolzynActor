@@ -131,4 +131,26 @@ class ActionTextsTest {
         assertFalse(ActionTexts.isWorkingStateLabel(null));
         assertFalse(ActionTexts.isWorkingStateLabel("   "));
     }
+
+    // ==================== 句首人名去重 ====================
+
+    /** 行动以本名起句时去掉人名（拼装处已经有「谁：」「谁此刻」主语）。 */
+    @Test
+    void stripLeadingNameDropsRepeatedSubject() {
+        assertEquals("见潮水退了，把担子放下", ActionTexts.stripLeadingName("阿贵见潮水退了，把担子放下", "阿贵"));
+        assertEquals("蹲在堤上看水", ActionTexts.stripLeadingName("阿贵：蹲在堤上看水", "阿贵"));
+        assertEquals("见陈秀娘那边正忙，先往石桥碑去",
+                ActionTexts.stripLeadingName("孙文澜见陈秀娘那边正忙，先往石桥碑去", "孙文澜"));
+    }
+
+    /** 人名作定语（「阿贵家的」「阿贵们」）时不能去掉，否则丢了主语。 */
+    @Test
+    void stripLeadingNameKeepsPossessive() {
+        assertEquals("阿贵家的院墙被水泡了", ActionTexts.stripLeadingName("阿贵家的院墙被水泡了", "阿贵"));
+        assertEquals("阿贵们围在井边", ActionTexts.stripLeadingName("阿贵们围在井边", "阿贵"));
+        assertEquals("把担子放下", ActionTexts.stripLeadingName("把担子放下", "阿贵"));
+        assertEquals("阿贵", ActionTexts.stripLeadingName("阿贵", "阿贵"));
+        assertNull(ActionTexts.stripLeadingName(null, "阿贵"));
+        assertEquals("在附近走走", ActionTexts.stripLeadingName("在附近走走", null));
+    }
 }

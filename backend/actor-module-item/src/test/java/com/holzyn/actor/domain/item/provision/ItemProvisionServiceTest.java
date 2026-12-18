@@ -21,8 +21,8 @@ package com.holzyn.actor.domain.item.provision;
 import com.holzyn.actor.domain.equip.service.EquipmentService;
 import com.holzyn.actor.domain.item.config.ItemProperties;
 import com.holzyn.actor.domain.item.service.InventoryService;
-import com.holzyn.actor.shared.dto.CharacterProfileView;
-import com.holzyn.actor.shared.dto.WorldLocationView;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
+import com.holzyn.actor.shared.dto.world.WorldLocationView;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -54,7 +54,7 @@ class ItemProvisionServiceTest {
     private InventoryService inventory;
     private EquipmentService equipment;
     private com.holzyn.actor.shared.port.CharacterQueryPort characterRepository;
-    private com.holzyn.actor.shared.port.LocationQueryPort locationRepository;
+    private com.holzyn.actor.shared.port.world.LocationQueryPort locationRepository;
     private ItemProperties itemProperties;
     private ProvisionProperties provisionProperties;
     private ItemProvisionService service;
@@ -64,7 +64,7 @@ class ItemProvisionServiceTest {
         inventory = mock(InventoryService.class);
         equipment = mock(EquipmentService.class);
         characterRepository = mock(com.holzyn.actor.shared.port.CharacterQueryPort.class);
-        locationRepository = mock(com.holzyn.actor.shared.port.LocationQueryPort.class);
+        locationRepository = mock(com.holzyn.actor.shared.port.world.LocationQueryPort.class);
         itemProperties = new ItemProperties();
         itemProperties.setEnabled(true);
         provisionProperties = new ProvisionProperties();
@@ -219,8 +219,8 @@ class ItemProvisionServiceTest {
                 null, false, null, null, "player", null, null, null, null, null, false, true, 1L);
     }
 
-    private static com.holzyn.actor.shared.dto.WorldLocationView location(Long id, String name) {
-        return new com.holzyn.actor.shared.dto.WorldLocationView(id, name, null, null, null, null,
+    private static com.holzyn.actor.shared.dto.world.WorldLocationView location(Long id, String name) {
+        return new com.holzyn.actor.shared.dto.world.WorldLocationView(id, name, null, null, null, null,
                 null, null, null, null);
     }
 }

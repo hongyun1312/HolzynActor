@@ -20,8 +20,8 @@ package com.holzyn.actor.domain.agent.thinking.api;
 
 import com.holzyn.actor.shared.error.R;
 import com.holzyn.actor.domain.agent.thinking.service.PlanningService;
-import com.holzyn.actor.shared.dto.CharacterGoalView;
-import com.holzyn.actor.shared.dto.CharacterProfileView;
+import com.holzyn.actor.shared.dto.character.CharacterGoalView;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.DeleteMapping;

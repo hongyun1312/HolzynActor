@@ -24,19 +24,19 @@ import com.holzyn.actor.domain.agent.brain.strategy.CrowdActionCodec;
 import com.holzyn.actor.domain.agent.brain.strategy.DecisionContext;
 import com.holzyn.actor.domain.agent.brain.strategy.DecisionOutcome;
 import com.holzyn.actor.domain.agent.brain.strategy.NpcKind;
-import com.holzyn.actor.shared.dto.CharacterProfileView;
-import com.holzyn.actor.shared.dto.CrowdActionView;
-import com.holzyn.actor.shared.port.AgentBrainPort;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
+import com.holzyn.actor.shared.dto.character.CrowdActionView;
+import com.holzyn.actor.shared.port.agent.AgentBrainPort;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
 import org.springframework.beans.factory.ObjectProvider;
 
 /**
- * 决策策略链端口的过渡实现（R7 随 agent 构件收口）。
+ * 决策策略链端口的过渡实现（随 agent 构件收口）。
  *
  * <p><b>为什么这里要自己查一次角色实体</b>：{@code DecisionContext} 的第一性入参就是
  * {@code ActorCharacter}（策略链要读类型/地点/脑力档/更新时间十几列）。契约只带
  * {@code characterId}，适配器按主键读一行补上——这是「实体不过边界」的固定代价，
- * 也是本仓 B5/B6 各适配器的一致做法。</p>
+ * 也是本仓 / 各适配器的一致做法。</p>
  *
  * <p><b>为什么 {@code NpcKind.COMMON} 写死</b>：调用点（人群/普通居民的行动决策）本来就是
  * COMMON 档；SPECIAL 档走的是另一条深思链，不经过本端口。把 kind 做成入参只会让调用方

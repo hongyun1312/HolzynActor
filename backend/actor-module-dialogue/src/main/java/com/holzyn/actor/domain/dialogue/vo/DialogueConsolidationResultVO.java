@@ -23,7 +23,7 @@ import lombok.Data;
 import java.util.List;
 
 /**
- * 对谈沉淀·应用结果视图（M6 apply 输出）。
+ * 对谈沉淀·应用结果视图（apply 输出）。
  * <p>职责：承载「沉淀已写入什么」的结果——每位角色的关系行新值（好感/信任/阶段/备注/
  * 状态摘要/版本）+ 写入的 NPC 记忆条数 + 会话沉淀版本（player_relation_version）。</p>
  */

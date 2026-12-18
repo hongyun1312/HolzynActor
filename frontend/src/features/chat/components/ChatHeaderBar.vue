@@ -13,11 +13,11 @@
 -->
 <template>
   <header class="chat-header">
-    <!-- 顶部：对话标题（单行省略、悬浮显示完整标题；操作区仅保留聊天专属功能） -->
+    <!-- Title and chat-specific actions -->
     <div class="header-top">
-      <span class="chat-title" :title="currentConv?.title || '对话'">{{ currentConv?.title || '对话' }}</span>
+      <span class="chat-title" :title="currentConv?.title || t('chat.header.titleFallback')">{{ currentConv?.title || t('chat.header.titleFallback') }}</span>
       <div class="header-ops">
-        <!-- 群聊专属：指定发言人（空 = AI 调度）+ 每轮回复上限；世界事件注入入口 -->
+        <!-- Group controls and world event injection -->
         <ChatGroupControls
           :model-value="forceSpeaker"
           :conversation="currentConv"
@@ -25,138 +25,180 @@
           @update:model-value="$emit('update:forceSpeaker', $event)"
           @inject-event="openEventDialog"
         />
+        <!-- Export reads the same message array the flow renders. -->
+        <DialogueExportButton :messages="messages" :title="currentConv?.title || ''" />
+        <!-- Auto play dialog and running badge -->
+        <ChatAutoPlayBar
+          :state="autoPlayState"
+          :can-start="autoPlayEnabled"
+          @start="$emit('auto-play-start', $event)"
+          @stop="$emit('auto-play-stop')"
+        />
       </div>
     </div>
-    <!-- 下方：对话详细信息（所在地 + 世界时间，可编辑；：世界时间实时随时钟刷新，快照仅作历史） -->
+    <!-- Conversation details: location and live world time -->
     <div v-if="currentConv" class="header-scene">
-      <span class="scene-item" title="对话所在地（留空=通过手机等远程通讯软件对话）">📍 {{ currentConv.location || '远程通讯' }}</span>
-      <!-- NPC 内群围观状态（实时订阅，断线自动重连；发消息即插话参与） -->
+      <span class="scene-item" :title="t('chat.header.locationTitle')"
+        >📍 {{ currentConv.location || t('chat.side.remote') }}</span
+      >
+      <!-- NPC group watching state -->
       <span v-if="isNpcGroup(currentConv)" class="scene-item npc-group-status">
-        <el-tag size="small" type="primary" effect="plain">NPC 内群</el-tag>
+        <el-tag size="small" type="primary" effect="plain">{{ t('chat.side.npcGroups') }}</el-tag>
         <span v-if="liveWatching" class="live-dot" :class="{ on: liveConnected }"></span>
-        <span v-if="liveWatching" class="live-text">{{ liveConnected ? '围观中' : '围观重连中…' }}</span>
-        <el-tag v-if="isArchived(currentConv)" size="small" type="info" effect="plain">已归档（收尾关闭）</el-tag>
-        <el-tag v-else-if="isPlayerParticipated(currentConv)" size="small" type="success" effect="plain">你已参与</el-tag>
-        <span class="npc-group-tip">NPC 自发对话中 · 发送消息即可插话</span>
+        <span v-if="liveWatching" class="live-text">{{ liveConnected ? t('chat.header.watching') : t('chat.header.reconnecting') }}</span>
+        <el-tag v-if="isArchived(currentConv)" size="small" type="info" effect="plain">{{ t('chat.header.archivedClosed') }}</el-tag>
+        <el-tag v-else-if="isPlayerParticipated(currentConv)" size="small" type="success" effect="plain"
+          >{{ t('chat.header.participated') }}</el-tag
+        >
+        <span class="npc-group-tip">{{ t('chat.header.npcGroupTip') }}</span>
       </span>
-      <span v-if="liveGameTimeText" class="scene-item" title="当前世界时间（实时，随时钟刷新；C-15）">🕐 {{ liveGameTimeText }}</span>
-      <el-button size="small" text type="primary" @click="openSceneDialog">编辑场景</el-button>
+      <span v-if="liveGameTimeText" class="scene-item" :title="t('chat.header.liveTimeTitle')"
+        >🕐 {{ liveGameTimeText }}</span
+      >
+      <el-button size="small" text type="primary" @click="openSceneDialog">{{ t('chat.header.editScene') }}</el-button>
     </div>
   </header>
 
-  <!-- 编辑对话场景对话框：修改所在地 / 世界时间（影响后续 NPC 回答） -->
-  <el-dialog v-model="sceneDialog.visible" title="编辑对话场景" width="540px">
+  <!-- Edit conversation scene -->
+  <el-dialog v-model="sceneDialog.visible" :title="t('chat.header.sceneDialogTitle')" width="540px">
     <el-form label-width="82px">
-      <el-form-item label="对话所在地">
+      <el-form-item :label="t('chat.create.location')">
         <el-select
           v-model="sceneDialog.location"
-          filterable allow-create clearable default-first-option
-          placeholder="选择或输入地点（如：王都酒馆、学院图书馆）"
+          filterable
+          allow-create
+          clearable
+          default-first-option
+          :placeholder="t('chat.create.locationPlaceholder')"
           style="width: 100%"
         >
           <el-option v-for="loc in locationOptions" :key="loc" :label="loc" :value="loc" />
         </el-select>
-        <div class="scene-tip">留空 = 通过手机等远程通讯软件进行对话（保存后影响后续 NPC 回答）</div>
+        <div class="scene-tip">{{ t('chat.header.sceneLocationTip') }}</div>
       </el-form-item>
-      <el-form-item label="当前时间">
+      <el-form-item :label="t('chat.create.time')">
         <div class="time-row">
-          <el-input :model-value="sceneDialog.gameTimeText || '加载中…'" readonly placeholder="调用世界时间">
+          <el-input :model-value="sceneDialog.gameTimeText || t('chat.create.loading')" readonly :placeholder="t('chat.create.timePlaceholder')">
             <template #append>
-              <el-button :loading="timeLoading" @click="refreshSceneEditTime">刷新</el-button>
+              <el-button :loading="timeLoading" @click="refreshSceneEditTime">{{ t('chat.create.refresh') }}</el-button>
             </template>
           </el-input>
         </div>
-        <div class="scene-tip">调用世界时间，保存后作为对话场景快照</div>
+        <div class="scene-tip">{{ t('chat.header.sceneTimeTip') }}</div>
       </el-form-item>
     </el-form>
     <template #footer>
-      <el-button @click="sceneDialog.visible = false">取消</el-button>
-      <el-button type="primary" :loading="sceneDialog.saving" @click="saveScene">保存场景</el-button>
+      <el-button @click="sceneDialog.visible = false">{{ t('common.action.cancel') }}</el-button>
+      <el-button type="primary" :loading="sceneDialog.saving" @click="saveScene">{{ t('chat.header.saveScene') }}</el-button>
     </template>
   </el-dialog>
 
-  <!-- 世界事件注入对话框 -->
-  <el-dialog v-model="eventDialog.visible" title="注入世界事件" width="520px">
+  <!-- World event injection -->
+  <el-dialog v-model="eventDialog.visible" :title="t('chat.header.eventDialogTitle')" width="520px">
     <el-form label-width="90px">
-      <el-form-item label="事件内容">
-        <el-input v-model="eventDialog.text" type="textarea" :rows="5" resize="none" placeholder="描述发生了什么（时间/地点/事件/对在场角色的影响）" maxlength="2000" show-word-limit />
+      <el-form-item :label="t('chat.header.eventContent')">
+        <el-input
+          v-model="eventDialog.text"
+          type="textarea"
+          :rows="5"
+          resize="none"
+          :placeholder="t('chat.header.eventPlaceholder')"
+          maxlength="2000"
+          show-word-limit
+        />
       </el-form-item>
-      <el-form-item label="AI 生成">
+      <el-form-item :label="t('chat.header.aiGenerate')">
         <el-switch v-model="eventDialog.generate" />
-        <span class="event-tip">开启后由 AI 按世界观模板生成事件；两者可同时（优先手填，AI 生成仅在文本为空时生效）</span>
+        <span class="event-tip"
+          >{{ t('chat.header.aiGenerateTip') }}</span
+        >
       </el-form-item>
     </el-form>
     <template #footer>
-      <el-button @click="eventDialog.visible = false">取消</el-button>
-      <el-button type="warning" :loading="eventDialog.loading" @click="submitWorldEvent">注入并触发回应</el-button>
+      <el-button @click="eventDialog.visible = false">{{ t('common.action.cancel') }}</el-button>
+      <el-button type="warning" :loading="eventDialog.loading" @click="submitWorldEvent">{{ t('chat.header.eventSubmit') }}</el-button>
     </template>
   </el-dialog>
 </template>
 
 <script setup>
 /**
- * 对话页顶栏（R6-A4 施工图 §4.4.2，从 ChatView.vue 纯提取）。
- * <p>职责：当前会话标题 / 所在地 / NPC 内群围观状态（watching/connected 由父组件流式状态透传）/
- * 实时世界时间 + 编辑场景入口；群控区委托 ChatGroupControls。编辑场景弹窗与世界事件注入弹窗随顶栏
- * 一起搬走：保存成功 emit('scene-saved', conv)、注入成功 emit('event-injected')，由父组件更新
- * currentConv 并重载列表 / 打开 SSE。</p>
+ * Chat header: title, location, NPC group watching state, live world time and the
+ * scene and event dialogs. The parent updates the conversation and stream.
  */
 import { reactive, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import { injectWorldEvent, updateConversationScene } from '@/shared/api'
 import { isArchived, isNpcGroup, isPlayerParticipated } from '../composables/useChatStream'
 import ChatGroupControls from './ChatGroupControls.vue'
+import ChatAutoPlayBar from './ChatAutoPlayBar.vue'
+import DialogueExportButton from '@/shared/components/DialogueExportButton.vue'
+
+const { t } = useI18n()
 
 const props = defineProps({
-  /** 当前会话 */
+  /** Current conversation. */
   currentConv: { type: Object, default: null },
-  /** 群聊成员角色列表（群控指定发言人候选用） */
+  /** Messages of the current conversation, forwarded to the export button unchanged. */
+  messages: { type: Array, default: () => [] },
+  /** Auto-play state snapshot: { running, turns, maxTurns, busy }. */
+  autoPlayState: {
+    type: Object,
+    default: () => ({ running: false, turns: 0, maxTurns: 12, busy: false })
+  },
+  /** Whether the current conversation can start a performance (single chat only). */
+  autoPlayEnabled: { type: Boolean, default: false },
+  /** Group members for the speaker selector. */
   roleList: { type: Array, default: () => [] },
-  /** 群聊指定发言人（v-model 透传，父组件流式状态持有） */
+  /** Forced speaker; the parent owns the state. */
   forceSpeaker: { type: [Number, String, null], default: null },
-  /** NPC 内群围观订阅状态 */
+  /** Whether watching an NPC group. */
   liveWatching: { type: Boolean, default: false },
-  /** NPC 内群围观连接状态 */
+  /** Whether the NPC group subscription is connected. */
   liveConnected: { type: Boolean, default: false },
-  /** 实时世界时间文本（父组件轮询世界时钟） */
+  /** Live world time text from the parent's clock poll. */
   liveGameTimeText: { type: String, default: '' },
-  /** 对话所在地候选（父组件共享：与新建会话弹窗同一份） */
+  /** Location choices shared with the creation dialog. */
   locationOptions: { type: Array, default: () => [] },
-  /** 加载对话所在地候选（父组件实现，避免地点候选出现第二份实现） */
+  /** Loads location choices in the parent. */
   loadLocationOptions: { type: Function, default: null },
-  /** 读取世界时钟并回填父组件缓存（父组件实现，避免世界时钟出现第二个读口径） */
+  /** Reads the world clock and updates the parent cache. */
   loadWorldClock: { type: Function, default: null }
 })
-const emit = defineEmits(['update:forceSpeaker', 'scene-saved', 'event-injected'])
+const emit = defineEmits(['update:forceSpeaker', 'scene-saved', 'event-injected', 'auto-play-start', 'auto-play-stop'])
 
-// 编辑对话场景弹窗（创建后修改所在地/世界时间）
+// Edit-scene dialog state
 const sceneDialog = reactive({ visible: false, location: '', gameTimeText: '', saving: false })
-// 世界事件注入对话框
+// World event dialog state
 const eventDialog = reactive({ visible: false, text: '', generate: false, loading: false })
 const timeLoading = ref(false)
 
-/** 打开编辑对话场景弹窗（会话创建后修改所在地/世界时间） */
+/** Open the edit-scene dialog. */
 function openSceneDialog() {
   if (!props.currentConv) return
   sceneDialog.location = props.currentConv.location || ''
   sceneDialog.gameTimeText = props.currentConv.gameTimeText || ''
   sceneDialog.visible = true
-  // 候选与创建弹窗一致：地点表优先 + 自由输入（候选由父组件共享）
+  // Use the shared location choices and allow free input
   if (props.loadLocationOptions) props.loadLocationOptions()
   refreshSceneEditTime()
 }
 
-/** 刷新世界时间（编辑场景弹窗） */
+/** Refresh world time in the scene dialog. */
 async function refreshSceneEditTime() {
   timeLoading.value = true
   try {
     const clock = props.loadWorldClock ? await props.loadWorldClock() : null
     sceneDialog.gameTimeText = clock?.gameTimeText || ''
-  } catch (_) { /* 忽略 */ }
-  finally { timeLoading.value = false }
+  } catch (_) {
+    /* Ignore clock errors. */
+  } finally {
+    timeLoading.value = false
+  }
 }
 
-/** 保存对话场景：更新会话（location 空串=清空为远程通讯），并刷新列表与头部展示 */
+/** Save the conversation scene. */
 async function saveScene() {
   if (!props.currentConv) return
   sceneDialog.saving = true
@@ -165,24 +207,27 @@ async function saveScene() {
       location: (sceneDialog.location || '').trim(),
       gameTimeText: (sceneDialog.gameTimeText || '').trim()
     })
-    ElMessage.success('对话场景已更新，将影响后续 NPC 回答')
+    ElMessage.success(t('chat.header.sceneSaved'))
     sceneDialog.visible = false
     emit('scene-saved', conv)
-  } catch (e) { ElMessage.error(e.message || '保存失败') }
-  finally { sceneDialog.saving = false }
+  } catch (e) {
+    ElMessage.error(e.message || t('chat.header.saveFailed'))
+  } finally {
+    sceneDialog.saving = false
+  }
 }
 
-/** 打开世界事件对话框（顶栏按钮与输入区工具按钮共用：输入区经父组件 ref 调本方法） */
+/** Open the world event dialog. */
 function openEventDialog() {
   eventDialog.text = ''
   eventDialog.generate = false
   eventDialog.visible = true
 }
 
-/** 注入世界事件并触发在场角色回应（刷新消息 + 打开 SSE 由父组件经 event-injected 接线） */
+/** Inject the event; the parent reloads messages and opens the stream. */
 async function submitWorldEvent() {
   if (!eventDialog.text.trim() && !eventDialog.generate) {
-    return ElMessage.warning('请填写事件文本或开启 AI 生成')
+    return ElMessage.warning(t('chat.header.eventNeedInput'))
   }
   eventDialog.loading = true
   try {
@@ -190,14 +235,17 @@ async function submitWorldEvent() {
       text: eventDialog.text.trim() || undefined,
       generate: eventDialog.generate
     })
-    ElMessage.success('世界事件已注入，角色开始回应…')
+    ElMessage.success(t('chat.header.eventInjected'))
     eventDialog.visible = false
     eventDialog.text = ''
     eventDialog.generate = false
-    // 打开 SSE 触发在场角色回应（单聊/群聊共用链路）由父组件接线（loadMessages + openStream）
+    // The parent reloads messages and opens the stream.
     emit('event-injected')
-  } catch (e) { ElMessage.error(e.message || '事件注入失败') }
-  finally { eventDialog.loading = false }
+  } catch (e) {
+    ElMessage.error(e.message || t('chat.header.eventFailed'))
+  } finally {
+    eventDialog.loading = false
+  }
 }
 
 defineExpose({ openSceneDialog, openEventDialog })
@@ -205,43 +253,128 @@ defineExpose({ openSceneDialog, openEventDialog })
 
 <style scoped>
 .chat-header {
-  padding: 12px 20px; border-bottom: 1px solid var(--border-l1);
-  display: flex; flex-direction: column; align-items: stretch; gap: 6px; flex-shrink: 0;
+  padding: 12px 20px;
+  border-bottom: 1px solid var(--border-l1);
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  flex-shrink: 0;
 }
 .header-top {
-  display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
 }
-/* 顶部：对话标题 —— flex:1 吃满剩余空间 + 单行省略（仅窗口极窄时才截断，悬浮可看全文） */
+/* Title takes the remaining width and truncates only when narrow. */
 .chat-title {
-  font-weight: 600; color: var(--text-primary); font-size: 1rem;
-  flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  font-weight: 600;
+  color: var(--text-primary);
+  font-size: var(--fs-subtitle);
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
-/* 头部操作区：不参与收缩（避免把标题挤没），空间不足时整体换行到第二行 */
+/* Actions never shrink; they wrap to a second row when space runs out. */
 .header-ops {
-  display: flex; align-items: center; gap: 8px; flex-shrink: 0;
-  flex-wrap: wrap; justify-content: flex-end;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  justify-content: flex-end;
 }
-/* 对话场景展示（头部第二行：所在地 + 世界时间 + 编辑入口） */
-.header-scene { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+/* Scene row: location, world time and edit entry */
+.header-scene {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
 .scene-item {
-  font-size: 0.78rem; color: var(--text-secondary);
-  background: var(--bg-layer-2); border: 1px solid var(--border-l1);
-  border-radius: 999px; padding: 2px 10px; white-space: nowrap;
+  font-size: var(--fs-body-sm);
+  color: var(--text-secondary);
+  background: var(--bg-layer-2);
+  border: 1px solid var(--border-l1);
+  border-radius: var(--radius-pill);
+  padding: 2px 10px;
+  white-space: nowrap;
 }
 
-/* ---：NPC 内群围观状态（头部） --- */
-.npc-group-status { display: inline-flex; align-items: center; gap: 6px; }
+/* NPC group watching state */
+.npc-group-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
 .live-dot {
-  width: 8px; height: 8px; border-radius: 50%;
-  background: var(--text-placeholder); display: inline-block;
-  transition: background .3s;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-circle);
+  background: var(--text-placeholder);
+  display: inline-block;
+  transition: background var(--duration-page) var(--ease-standard);
 }
-.live-dot.on { background: #67c23a; box-shadow: 0 0 0 3px rgba(103, 194, 58, .18); }
-.live-text { font-size: 0.74rem; color: var(--text-secondary); }
-.npc-group-tip { font-size: 0.72rem; color: var(--text-tertiary); }
+.live-dot.on {
+  background: #67c23a;
+  box-shadow: 0 0 0 3px rgba(103, 194, 58, 0.18);
+}
+.live-text {
+  font-size: var(--fs-body-sm);
+  color: var(--text-secondary);
+}
+.npc-group-tip {
+  font-size: var(--fs-meta);
+  color: var(--text-tertiary);
+}
 
-/* 编辑场景弹窗辅助样式 */
-.scene-tip { font-size: 0.72rem; color: var(--text-tertiary); line-height: 1.5; margin-top: 4px; width: 100%; }
-.time-row { width: 100%; }
-.event-tip { font-size: 0.75rem; color: var(--text-secondary); margin-left: 10px; }
+/* Scene dialog helpers */
+.scene-tip {
+  font-size: var(--fs-meta);
+  color: var(--text-tertiary);
+  line-height: 1.5;
+  margin-top: 4px;
+  width: 100%;
+}
+.time-row {
+  width: 100%;
+}
+.event-tip {
+  font-size: var(--fs-body-sm);
+  color: var(--text-secondary);
+  margin-left: 10px;
+}
+
+/* Phone tier: the scene pills are single-line by design, which at 390px pushed the world-time pill
+   past the card edge and hid the group controls entirely. Let the pills wrap their own text, let the
+   the title row wrap, and drop the inline NPC-group explainer because the tag already says it. */
+html[data-viewport='phone'] .chat-header {
+  padding: 10px 12px;
+}
+html[data-viewport='phone'] .header-top {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+html[data-viewport='phone'] .chat-title {
+  flex: 1 1 100%;
+}
+html[data-viewport='phone'] .header-ops {
+  flex: 1 1 100%;
+  justify-content: flex-start;
+}
+html[data-viewport='phone'] .header-scene {
+  gap: 6px;
+}
+html[data-viewport='phone'] .scene-item {
+  max-width: 100%;
+  white-space: normal;
+  line-height: 1.5;
+}
+html[data-viewport='phone'] .npc-group-tip {
+  display: none;
+}
 </style>

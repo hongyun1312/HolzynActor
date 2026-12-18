@@ -18,7 +18,7 @@
 
 package com.holzyn.actor.domain.growth.persona;
 
-import com.holzyn.actor.shared.dto.PhysioDimsView;
+import com.holzyn.actor.shared.dto.character.PhysioDimsView;
 
 /**
  * 档案 ③ 维（生理基线）→ 契约投影 {@link PhysioDimsView} 的唯一转换器。

@@ -21,29 +21,29 @@ package com.holzyn.actor.domain.agent.learning;
 import com.holzyn.actor.support.tx.AfterCommit;
 import com.holzyn.actor.shared.util.JsonUtil;
 import com.holzyn.actor.shared.util.NpcRefs;
-import com.holzyn.actor.shared.dto.AgentProfileView;
-import com.holzyn.actor.shared.dto.CharacterGoalView;
-import com.holzyn.actor.shared.dto.CharacterProfileView;
-import com.holzyn.actor.shared.port.AgentProfilePort;
-import com.holzyn.actor.shared.port.CharacterGoalPort;
+import com.holzyn.actor.shared.dto.character.AgentProfileView;
+import com.holzyn.actor.shared.dto.character.CharacterGoalView;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
+import com.holzyn.actor.shared.port.character.AgentProfilePort;
+import com.holzyn.actor.shared.port.character.CharacterGoalPort;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
 import com.holzyn.actor.domain.agent.brain.service.BrainProfileService;
-import com.holzyn.actor.shared.dto.MemoryEvidenceView;
-import com.holzyn.actor.shared.port.WorldEngineConfigPort;
+import com.holzyn.actor.shared.dto.memory.MemoryEvidenceView;
+import com.holzyn.actor.shared.port.world.WorldEngineConfigPort;
 import com.holzyn.actor.domain.agent.runtime.BudgetGuard;
 import com.holzyn.actor.shared.util.RunModes;
 import com.holzyn.actor.domain.agent.thinking.service.PlanningService;
 import com.holzyn.actor.domain.agent.context.AgentCallContext;
-import com.holzyn.actor.shared.dto.MemoryEvidenceView;
-import com.holzyn.actor.shared.port.ProjectPort;
-import com.holzyn.actor.shared.dto.AiUsageRecord;
-import com.holzyn.actor.shared.dto.PromptVars;
+import com.holzyn.actor.shared.dto.memory.MemoryEvidenceView;
+import com.holzyn.actor.shared.port.project.ProjectPort;
+import com.holzyn.actor.shared.dto.ai.AiUsageRecord;
+import com.holzyn.actor.shared.dto.platform.PromptVars;
 import com.holzyn.actor.shared.port.PromptCatalog;
 import com.holzyn.actor.shared.port.UsageMeter;
-import com.holzyn.actor.shared.port.WorldClockReadPort;
+import com.holzyn.actor.shared.port.world.WorldClockReadPort;
 import com.holzyn.actor.shared.util.WorldTimeText;
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiChatResult;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
 import com.holzyn.actor.shared.port.AiGateway;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -57,17 +57,17 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 学习组件-反思（阶段 D /R4，domain/agent/learning）——洞察 + 证据指针 + 目标状态 + staleness 复核。
+ * 学习组件-反思（阶段 D /，domain/agent/learning）——洞察 + 证据指针 + 目标状态 + staleness 复核。
  * <p>定位：从近期记忆生成<b>洞察</b>（洞察+证据指针
  * 写记忆流 kind=reflection）；对齐 Smallville 反思：重要度阈值触发（近期记忆重要度和≥阈值）。</p>
  * <ul>
- * <li><b>反思节奏上限（R4）</b>：每角色每游戏日 ≤2 次（防自强化叙事失控）——计数落
+ * <li><b>反思节奏上限</b>：每角色每游戏日 ≤2 次（防自强化叙事失控）——计数落
  * actor_agent_profile（last_reflect_game_day + reflect_count_today，跨日自动重置）；</li>
  * <li><b>洞察 + 证据指针</b>：AI 生成 insights[]（{content, importance}），证据=本次输入 top-N 记忆
  * id 列表写 evidence_ids 列；</li>
  * <li><b>目标状态更新</b>：反思 Prompt 附该角色 active 目标与近期证据，AI 判断 goal_updates[]
  * （{goal_id,status,reason}）——达成/放弃流转（与手动 CRUD 双通道）；</li>
- * <li><b>R3 staleness 复核</b>：反思输入优先纳入被标记「可能过时」的高重要事实，
+ * <li><b> staleness 复核</b>：反思输入优先纳入被标记「可能过时」的高重要事实，
  * 反思完成后刷新这些记忆的 last_access_at（视为已复核、清除标记）。</li>
  * </ul>
  * <p>触发：WorldEngine 每跨 K 游戏小时调用 {@code LearningService.scheduleConsolidation} →
@@ -79,7 +79,7 @@ import java.util.Map;
 @RequiredArgsConstructor
 public class ReflectionService {
 
-    /** 反思节奏上限：每角色每游戏日 ≤2 次（R4，防自强化叙事） */
+    /** 反思节奏上限：每角色每游戏日 ≤2 次（防自强化叙事） */
     @Value("${holzyn.actor.learning.reflection.max-per-game-day:2}")
     private int maxPerGameDay;
 
@@ -106,51 +106,46 @@ public class ReflectionService {
     /** 生成失败最大重试次数 */
     private static final int MAX_RETRY = 2;
 
-    private final com.holzyn.actor.shared.port.MemoryQueryPort memoryRepository;
+    private final com.holzyn.actor.shared.port.memory.MemoryQueryPort memoryRepository;
     private final CharacterGoalPort characterGoalPort;
     private final CharacterQueryPort characterQueryPort;
     private final WorldEngineConfigPort engineConfigPort;
-    private final com.holzyn.actor.shared.port.ProjectPort projectPort;
+    private final com.holzyn.actor.shared.port.project.ProjectPort projectPort;
     private final BrainProfileService brainProfileService;
     private final WorldClockReadPort worldClockService;
     private final PromptCatalog promptTemplateService;
     private final AiGateway aiChatGateway;
     private final UsageMeter usageLogService;
-    private final com.holzyn.actor.shared.port.MemoryPort agentMemoryService;
+    private final com.holzyn.actor.shared.port.memory.MemoryPort agentMemoryService;
     private final PlanningService planningService;
     private final BudgetGuard budgetGuard;
 
     /** 沙盘状态端口（S2 npc:thought T1 反思源：洞察写入想法气泡；字段注入保持构造器不变） */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.holzyn.actor.shared.port.SandboxStatePort sandboxStateService;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.holzyn.actor.shared.port.map.SandboxStatePort sandboxStateService;
 
     /**
      * NPC 类型解析器（注入：反思属「只有特殊型才做」——npc:{id} 不再编码类型，
      * 是否特殊型必须查 actor_profile.type；字段注入保持构造器不变，纯单测直构时为 null
      * → 按特殊型处理[与 NpcTypeResolver 解析失败回退 special 同口径]）
      *
-     * <p><b>改为端口</b>：语义与 {@code NpcTypeResolver.isSpecial} 完全一致
+ * <p><b>改为端口</b>：语义与 {@code NpcTypeResolver.isSpecial} 完全一致
      * （解析不出类型一律回退「特殊」），区别只是不再直接依赖 npc 插件的实现类。</p>
      */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @org.springframework.beans.factory.annotation.Autowired
     private AgentProfilePort agentProfilePort;
 
     /**
-     * AI 调用追踪读面（自省漂移闭环反馈：反思输入注入本角色最近「自省漂移」摘要——
-     * 反思结论 vs 实际决策的一致性校验结果，让角色下次反思「看到自己知道但没做到」；
-     * 字段注入保持构造器不变，null=未装配[单测]摘要为空段）。
-     *
-     * <p>：原 {@code ActorAiCallLogRepository} 字段改走 {@code AiCallObservationPort}——
-     * 追踪表的编码约定（step_type / content 前缀）属于 ops 构件，智体域只问「这个环节最近写了什么」。</p>
+     * AI 调用追踪读面（自省漂移闭环反馈：反思输入注入本角色最近「自省漂移」摘要—— 反思结论 vs 实际决策的一致性校验结果，让角色下次反思「看到自己知道但没做到」）。
      */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.holzyn.actor.shared.port.AiCallObservationPort aiCallObservationPort;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.holzyn.actor.shared.port.ai.AiCallObservationPort aiCallObservationPort;
 
     /** 自省漂移摘要最多注入条数（反思输入段；防模板膨胀）。 */
     private static final int SELF_DRIFT_SUMMARY_MAX = 3;
 
     /**
-     * 自省漂移候选回查条数：与旧 {@code findTop10…} 的 10 条窗口对齐——
+ * 自省漂移候选回查条数：与旧 {@code findTop10…} 的 10 条窗口对齐——
      * 摘要最多注入 {@link #SELF_DRIFT_SUMMARY_MAX} 条，但候选窗口要保持原口径，
      * 否则「最近 10 条里前 3 条命中」会退化成「最近 3 条里命中」。
      */
@@ -198,7 +193,7 @@ public class ReflectionService {
     private com.holzyn.actor.domain.knowledge.service.KnowledgeBridgeService knowledgeBridgeService;
 
     /**
-     * 反思单角色（R4 节奏上限 + 重要度阈值 + AI 洞察 + 证据指针 + 目标状态 + staleness 复核）。
+ * 反思单角色（节奏上限 + 重要度阈值 + AI 洞察 + 证据指针 + 目标状态 + staleness 复核）。
      * <p><b>记忆写并发治理</b>：本方法<b>不再带 {@code @Transactional}</b>——
      * 反思是「AI（秒级）→ 记忆写」的长链路，旧实现把 AI1（reflection 约 48s）+ 写 actor_memory
      * （INSERT/UPDATE） + <b>AI2（L3 自编辑，约 82s）</b>全部包在一个事务里：AI2 期间
@@ -295,7 +290,7 @@ public class ReflectionService {
         }
         String characterInfo = planningService.characterInfoText(characterRef);
         String goals = planningService.goalsSummary(projectId, characterRef);
-        // 优先复核被标记的记忆（R3）：证据 id 列表先取 stale，再补其他
+        // 优先复核被标记的记忆：证据 id 列表先取 stale，再补其他
         List<Long> evidenceIds = new ArrayList<>();
         List<String> evidenceText = new ArrayList<>();
         for (Evidence m : recent) {
@@ -386,7 +381,7 @@ public class ReflectionService {
                 agentMemoryService.recordReflection(projectId, characterRef, ins.content(), ins.importance(), evidenceIds);
             }
             // S2 沙盘 npc:thought（T1 反思源）：把首条洞察作为内心想法写入并广播（去重；失败静默不阻断反思）
-            if (!rr.insights().isEmpty() && sandboxStateService != null) {
+            if (!rr.insights().isEmpty() ) {
                 try {
                     sandboxStateService.publishThought(projectId, characterRef,
                             "我回想起了：" + rr.insights().get(0).content(), "reflection", gameHour * 3600L);
@@ -396,7 +391,7 @@ public class ReflectionService {
             }
             // 目标状态流转（反思 AI 判断 + 手动双通道；goal 仓库 save 各自短事务）
             applyGoalUpdates(projectId, characterRef, rr.goalUpdates());
-            // R3 staleness 复核：刷新本次证据记忆的 last_access_at（清除「可能过时」标记；自带短事务）
+            // staleness 复核：刷新本次证据记忆的 last_access_at（清除「可能过时」标记；自带短事务）
             agentMemoryService.recheckMemories(projectId, evidenceIds);
             // 反思降级（设计 §8.1 downgraded）：证据已内化进洞察后，低重要度证据降级归档
             // （原文归档保真，不参与日常注入；高重要证据仍留 L2）——失败静默不阻断反思结果
@@ -447,7 +442,7 @@ public class ReflectionService {
     // ==================== 纯逻辑（可单测） ====================
 
     /**
-     * 反思节奏判定（R4，静态可测）：同一游戏日已反思次数是否 < 上限。
+ * 反思节奏判定（静态可测）：同一游戏日已反思次数是否 < 上限。
      *
      * @param profile 脑力配置（含 last_reflect_game_day / reflect_count_today）
      *
@@ -659,11 +654,11 @@ public class ReflectionService {
      * @return 自省漂移摘要文本（空串=无记录）
      */
     private String selfDriftSummary(Long projectId, String characterRef) {
-        if (aiCallObservationPort == null || projectId == null || characterRef == null) {
+        if (projectId == null || characterRef == null) {
             return "";
         }
         try {
-            java.util.List<com.holzyn.actor.shared.dto.AiCallStepView> logs =
+            java.util.List<com.holzyn.actor.shared.dto.ai.AiCallStepView> logs =
                     aiCallObservationPort.recentSteps(projectId,
                             com.holzyn.actor.domain.agent.brain.strategy.SelfCheckStrategy.SCENE_SELF_CHECK,
                             SELF_DRIFT_CANDIDATE_LIMIT);
@@ -673,7 +668,7 @@ public class ReflectionService {
             String prefix = "ref=" + characterRef;
             StringBuilder sb = new StringBuilder();
             int n = 0;
-            for (com.holzyn.actor.shared.dto.AiCallStepView log : logs) {
+            for (com.holzyn.actor.shared.dto.ai.AiCallStepView log : logs) {
                 if (n >= SELF_DRIFT_SUMMARY_MAX) {
                     break;
                 }
@@ -724,7 +719,7 @@ public class ReflectionService {
 
     /** 项目归属用户（AI 调用凭据） */
     private Long projectOwner(Long projectId) {
-        com.holzyn.actor.shared.dto.ProjectView view = projectPort.projectOf(projectId);
+        com.holzyn.actor.shared.dto.project.ProjectView view = projectPort.projectOf(projectId);
         return view == null ? null : view.userId();
     }
 

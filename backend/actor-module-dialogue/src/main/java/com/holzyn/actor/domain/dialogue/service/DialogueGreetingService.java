@@ -19,15 +19,15 @@
 package com.holzyn.actor.domain.dialogue.service;
 
 import com.holzyn.actor.shared.error.AiCallException;
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiChatResult;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
 import com.holzyn.actor.shared.util.TokenEstimator;
 import com.holzyn.actor.shared.port.AiGateway;
 import com.holzyn.actor.shared.util.NpcRefs;
 import com.holzyn.actor.shared.port.PromptCatalog;
 import com.holzyn.actor.shared.port.TraceContextPort;
 import com.holzyn.actor.shared.port.UsageMeter;
-import com.holzyn.actor.shared.dto.AiUsageRecord;
+import com.holzyn.actor.shared.dto.ai.AiUsageRecord;
 import com.holzyn.actor.domain.dialogue.entity.ActorDialogueMessage;
 import com.holzyn.actor.domain.dialogue.entity.ActorDialogueSession;
 import com.holzyn.actor.domain.dialogue.vo.DialogueGroupMemberVO;
@@ -81,16 +81,16 @@ public class DialogueGreetingService {
     private DialogueRelationService relationService;
 
     /** 角色名契约（名字走 P01，不再直连 actor_profile 仓储） */
-    @Autowired(required = false)
+    @Autowired
     private CharacterQueryPort characterQueryPort;
 
     /** AI 网关（非流式） */
     @Lazy
-    @Autowired(required = false)
+    @Autowired
     private AiGateway aiChatGateway;
 
-    /** 用量日志（M4：scene=dialogue_greeting 记账；：P16 契约） */
-    @Autowired(required = false)
+    /** 用量日志（scene=dialogue_greeting 记账；：P16 契约） */
+    @Autowired
     private UsageMeter usageLogService;
 
     /** 决策链路上下文（P25） */
@@ -101,7 +101,28 @@ public class DialogueGreetingService {
     @Autowired
     private PromptCatalog promptCatalog;
 
-    /** 群聊成员服务（M5 群聊开场：清醒成员按序生成） */
+    /** World output language, deciding the bracket shapes of a stored opening; null keeps Chinese. */
+    private com.holzyn.actor.shared.port.world.WorldSettingPort worldSettingPort;
+
+    /** Required setter: the port is always wired, and a constructor change would break every construction point. */
+    @org.springframework.beans.factory.annotation.Autowired
+    public void setWorldSettingPort(com.holzyn.actor.shared.port.world.WorldSettingPort port) {
+        this.worldSettingPort = port;
+    }
+
+    /** World output language of a project, Chinese when the setting cannot be read. */
+    private com.holzyn.actor.shared.view.ContentLanguage contentLanguageOf(Long projectId) {
+        if (worldSettingPort == null || projectId == null) {
+            return com.holzyn.actor.shared.view.ContentLanguage.DEFAULT;
+        }
+        try {
+            return worldSettingPort.contentLanguage(projectId);
+        } catch (RuntimeException e) {
+            return com.holzyn.actor.shared.view.ContentLanguage.DEFAULT;
+        }
+    }
+
+    /** 群聊成员服务（群聊开场：清醒成员按序生成） */
     @Lazy
     @Autowired(required = false)
     private DialogueGroupService groupService;
@@ -134,14 +155,16 @@ public class DialogueGreetingService {
         String user;
         try {
             system = assembler.stableSystem(projectId, session.getCharacterRef(), characterName, playerName);
-            // M4 作者注释：按位置并入 system（depth 2 不并入，开场白仅 system+user 两段）
+            // 作者注释：按位置并入 system（depth 2 不并入，开场白仅 system+user 两段）
             system = assembler.withSystemAuthorNote(system, session, 0);
             user = assembler.greetingPrompt(projectId, session, characterName, playerName);
         } catch (Exception e) {
             log.warn("[对谈] 开场白上下文装配失败，降级最小输入: {}", e.getMessage());
-            system = "你是" + (characterName == null ? "角色" : characterName) + "，绝不能跳出角色。";
-            user = "【场景】" + playerName + "来到了你身边，想与你聊聊天。\n请以"
-                    + (characterName == null ? "你" : characterName) + "的口吻说一句开场白（第一人称，不超过 80 字）。";
+            system = com.holzyn.actor.shared.util.PromptPhrases.stayInCharacter(
+                    characterName == null ? "this character" : characterName);
+            user = "[Scene] " + playerName + " walks up to you and wants to talk.\nSpeak one opening line as "
+                    + (characterName == null ? "yourself" : characterName)
+                    + ": first person, 80 characters at most.";
         }
         String text = callGreeting(projectId, userId, session.getCharacterRef(), system, user);
         if (text == null) {
@@ -153,7 +176,7 @@ public class DialogueGreetingService {
     }
 
     /**
-     * 群聊开场（M5，设计 §6.7）：由在场清醒角色按序生成开场白（上限
+ * 群聊开场（设计 §6.7）：由在场清醒角色按序生成开场白（上限
      * {@value #GROUP_GREETING_CAP} 位），逐条落库为 role=group 消息（meta kind=greeting）。
      *
      * @param projectId 项目 ID
@@ -191,9 +214,11 @@ public class DialogueGreetingService {
                 user = assembler.groupGreetingPrompt(session, name, playerName, allNames);
             } catch (Exception e) {
                 log.warn("[群聊] 开场白上下文装配失败，降级最小输入: {}", e.getMessage());
-                system = "你是" + (name == null ? "角色" : name) + "，绝不能跳出角色。";
-                user = "【场景】" + playerName + "来到了大家面前。\n请以"
-                        + (name == null ? "你" : name) + "的口吻说一句开场白（第一人称，不超过 80 字）。";
+                system = com.holzyn.actor.shared.util.PromptPhrases.stayInCharacter(
+                        name == null ? "this character" : name);
+                user = "[Scene] " + playerName + " comes up to the group.\nSpeak one opening line as "
+                        + (name == null ? "yourself" : name)
+                        + ": first person, 80 characters at most.";
             }
             String text = callGreeting(projectId, userId, member.characterRef(), system, user);
             if (text == null) {
@@ -232,31 +257,31 @@ public class DialogueGreetingService {
             log.warn("[对谈] 开场白生成异常（fail-open 不落库）: project={} : {}", projectId, e.getMessage());
             return null;
         }
-        String text = result == null || result.content() == null ? null : result.content().trim();
+        String text = result == null || result.content() == null ? null
+                : com.holzyn.actor.shared.util.DialogueFormat.normalize(result.content(),
+                        contentLanguageOf(projectId));
         if (text == null || text.isBlank()) {
             log.warn("[对谈] 开场白为空（fail-open 不落库）: project={}", projectId);
             return null;
         }
-        // M4 用量记账（scene=dialogue_greeting；失败仅告警不阻断）
-        if (usageLogService != null) {
-            try {
-                Integer in = result.promptTokens() != null ? result.promptTokens()
-                        : TokenEstimator.estimatePromptTokens(request.messages());
-                Integer out = result.completionTokens() != null ? result.completionTokens()
-                        : TokenEstimator.estimateTokens(text);
-                usageLogService.record(new AiUsageRecord(userId, projectId, NpcRefs.idOf(characterRef),
-                        result.providerId(), result.model(), SCENE_GREETING, in, out,
-                        result.cacheHitTokens(), result.cacheMissTokens(), null));
-            } catch (Exception e) {
-                log.warn("[对谈] 开场白用量记账失败（忽略）: {}", e.getMessage());
-            }
+        // 用量记账（scene=dialogue_greeting；失败仅告警不阻断）
+        try {
+            Integer in = result.promptTokens() != null ? result.promptTokens()
+                    : TokenEstimator.estimatePromptTokens(request.messages());
+            Integer out = result.completionTokens() != null ? result.completionTokens()
+                    : TokenEstimator.estimateTokens(text);
+            usageLogService.record(new AiUsageRecord(userId, projectId, NpcRefs.idOf(characterRef),
+                    result.providerId(), result.model(), SCENE_GREETING, in, out,
+                    result.cacheHitTokens(), result.cacheMissTokens(), null));
+        } catch (Exception e) {
+            log.warn("[对谈] 开场白用量记账失败（忽略）: {}", e.getMessage());
         }
         return text;
     }
 
     /** 角色名（主表直查；失败返回 null）。 */
     private String characterNameOf(String characterRef) {
-        if (characterQueryPort == null || characterRef == null) {
+        if (characterRef == null) {
             return null;
         }
         try {

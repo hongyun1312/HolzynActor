@@ -23,12 +23,12 @@ import com.holzyn.actor.ai.langchain4j.RagSearchService;
 import com.holzyn.actor.ai.langchain4j.VectorStoreService;
 import com.holzyn.actor.domain.debug.service.AiCallTrace;
 import com.holzyn.actor.domain.debug.service.AiCallTraceService;
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiProviderConfig;
-import com.holzyn.actor.shared.dto.AiUsageRecord;
-import com.holzyn.actor.shared.dto.KnowledgeHit;
-import com.holzyn.actor.shared.port.AiProviderPort;
-import com.holzyn.actor.shared.port.KnowledgeVectorPort;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiProviderConfig;
+import com.holzyn.actor.shared.dto.ai.AiUsageRecord;
+import com.holzyn.actor.shared.dto.memory.KnowledgeHit;
+import com.holzyn.actor.shared.port.platform.AiProviderPort;
+import com.holzyn.actor.shared.port.memory.KnowledgeVectorPort;
 import com.holzyn.actor.shared.port.UsageMeter;
 import dev.langchain4j.data.embedding.Embedding;
 import dev.langchain4j.data.segment.TextSegment;
@@ -43,27 +43,32 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * {@link KnowledgeVectorPort} 的过渡实现：agent 的知识库 → infra-ai 的向量库。
+ * Transitional implementation of KnowledgeVectorPort that carries the agent knowledge base into the
+ * infra-ai vector store.
  *
- * <p><b>为什么住在 legacy</b>：实现要直接构造 LangChain4j 的 {@code TextSegment/Embedding} 并调用
- * {@code EmbeddingModel.embedAll}，这些类型不许进契约；R7 把 {@code transition} 包归位后，
- * 本类就是 infra-ai 构件的 {@code plugin/} 实现。</p>
+ * It lives in the legacy tree because the implementation constructs the LangChain4j TextSegment and Embedding
+ * types directly and calls EmbeddingModel.embedAll, and those types must not enter the contract. Once moves
+ * the transition package into its proper place, this class becomes the plugin implementation of the infra-ai
+ * artifact.
  *
- * <p><b>行为等价</b>：与迁移前 {@code KnowledgeVectorizerService} 的「解析供应商 → 分批 embedAll →
- * 按 docId 替换 → scene=embedding 独立 trace + 用量记账」逐行同源。差异只有一处：
- * <b>分块留在调用方</b>（{@code KnowledgeChunker} 是文档语义，属 agent 的知识库服务），
- * 本类只接收分好的块；批大小仍读同一配置键 {@code holzyn.actor.embedding.batch-size}。</p>
+ * Behaviour is equivalent to KnowledgeVectorizerService: resolving the provider, embedding in batches,
+ * replacing by docId, and recording a separate scene=embedding trace together with usage accounting. One
+ * difference remains: chunking stays with the caller, because KnowledgeChunker is document semantics that
+ * belongs to the agent knowledge service, so this class receives chunks that are already split. The batch size
+ * still comes from the same holzyn.actor.embedding.batch-size key.
  *
- * <p><b>为什么审计在这层</b>：真实 token 数只有这里知道；调用方再记一次就会让同一批 token
- * 在用量表里出现两次。追踪行同样在这里收口（{@code beginScene} 不关联调用线程的 trace，
- * 与旧 {@code Router.embedding} 口径一致）。</p>
+ * Auditing belongs here because this is the only place that knows the real token counts; recording them again
+ * at the call site would count the same tokens twice in the usage table. The trace row is closed here as well,
+ * and beginScene does not associate with the trace of the calling thread, matching the earlier
+ * Router.embedding behaviour.
  *
- * <p><b>事务</b>：本类不开事务（T2），且含 embedding AI 调用——调用方必须在事务外调用。</p>
+ * Transactions: this class opens none (T2) and performs embedding AI calls, so callers must invoke it outside a
+ * transaction.
  */
 @Slf4j
 public class KnowledgeVectorAdapter implements KnowledgeVectorPort {
 
-    /** 单批默认条数（供应商单次 input 上限，如 doubao-embedding 单次≤10）。 */
+    /** Default batch size, kept within the per-request input limit of the provider, which is at most 10 for models such as doubao-embedding. */
     private static final int DEFAULT_BATCH_SIZE = 10;
 
     private final AiProviderPort providerPort;
@@ -78,25 +83,13 @@ public class KnowledgeVectorAdapter implements KnowledgeVectorPort {
 
     private final UsageMeter usageMeter;
 
-    /** embedding 单批最多 input 条数（{@code holzyn.actor.embedding.batch-size}）。 */
+    /** Maximum number of inputs per embedding batch, read from holzyn.actor.embedding.batch-size. */
     private final int batchSize;
 
     /**
-     * 构造。
-     *
-     * @param providerPort 供应商解析端口
-     *
-     * @param embeddingModelFactory 动态 embedding 模型工厂
-     *
-     * @param vectorStoreService 向量库
-     *
-     * @param ragSearchService RAG 检索服务
-     *
-     * @param traceService 调用追踪服务
-     *
-     * @param usageMeter 用量计量端口
-     *
-     * @param batchSize 单批条数（{@code <=0} 按默认 10）
+     * Creates the adapter with the provider port, the dynamic embedding model factory, the vector store, the
+     * RAG search service, the trace service, the usage meter, and the batch size, where a value of zero or less
+     * means the default of 10.
      */
     public KnowledgeVectorAdapter(AiProviderPort providerPort,
                                   DynamicEmbeddingModelFactory embeddingModelFactory,
@@ -127,11 +120,13 @@ public class KnowledgeVectorAdapter implements KnowledgeVectorPort {
         }
         AiProviderConfig cfg = configOf(userId, projectId);
         if (cfg == null) {
-            // 未配置 embedding 供应商：与历史行为一致，不产生 trace/用量（检索退化为文本关键词）
+            // No embedding provider is configured, so matching the earlier behaviour, no trace and no usage
+            // are produced and retrieval degrades to keyword search.
             return 0;
         }
         long startMs = System.currentTimeMillis();
-        // 独立 scene=embedding trace（与旧 Router.embedding 同口径：beginScene 不关联 AiCallContext）
+        // A separate scene=embedding trace under the same rule as the earlier Router.embedding: beginScene
+        // does not associate the AiCallContext.
         AiCallTrace trace = traceService.beginScene(projectId, "embedding");
         try {
             trace.setBaseUrl(cfg.baseUrl());
@@ -184,7 +179,7 @@ public class KnowledgeVectorAdapter implements KnowledgeVectorPort {
         return hits == null ? List.of() : hits;
     }
 
-    /** 供应商解析（未配置 embedding 模型时返回 null）。 */
+    /** Resolves the provider, returning null when no embedding model is configured. */
     private AiProviderConfig configOf(Long userId, Long projectId) {
         if (providerPort == null) {
             return null;
@@ -192,22 +187,17 @@ public class KnowledgeVectorAdapter implements KnowledgeVectorPort {
         return providerPort.embeddingProvider(userId, projectId);
     }
 
-    /** 批量向量化结果（局部返回，避免实例字段共享状态在并发下串扰）。 */
+    /** Batch embedding result, returned locally so that shared instance fields cannot cross-talk under concurrency. */
     private record BatchResult(List<Embedding> embeddings, int inputTokens, int batches) {
     }
 
     /**
-     * 分批调用 embedAll 并合并结果。
+     * Embeds the segments in batches and merges the results.
      *
-     * <p>直接一次 {@code embedAll} 会在大文档上超出供应商单次 input 上限
-     * （实测 82 块报 "Embeddings API input limit exceeded: max 10, got 82"），
-     * 因此按配置批大小分批，向量与用量按序累加；单批失败整体降级（语义不变）。</p>
-     *
-     * @param model LangChain4j embedding 模型
-     *
-     * @param segments 全部分块（已带元数据）
-     *
-     * @return 分批结果（向量与 segments 一一对应 + 累计输入 token + 批次数）
+     * A single embedAll call exceeds the per-request input limit of the provider on large documents, measured as
+     * "Embeddings API input limit exceeded: max 10, got 82" for 82 chunks, so the segments are split by the
+     * configured batch size and the vectors and usage accumulate in order. A failure in one batch degrades the
+     * whole call, which leaves the semantics unchanged.
      */
     private BatchResult embedAllBatched(EmbeddingModel model, List<TextSegment> segments) {
         int size = this.batchSize > 0 ? this.batchSize : DEFAULT_BATCH_SIZE;
@@ -234,19 +224,8 @@ public class KnowledgeVectorAdapter implements KnowledgeVectorPort {
     }
 
     /**
-     * 分块文本 → 带元数据 {@code TextSegment}（{@code {projectId, characterId, docId, title, chunkIndex}}）。
-     *
-     * @param projectId 项目 ID
-     *
-     * @param docId 文档 ID
-     *
-     * @param title 文档标题
-     *
-     * @param characterId 角色级归属（可空）
-     *
-     * @param chunks 分块文本
-     *
-     * @return TextSegment 列表
+     * Converts chunk texts into TextSegments carrying the metadata projectId, characterId, docId, title, and
+     * chunkIndex.
      */
     private static List<TextSegment> toSegments(Long projectId, Long docId, String title,
                                                 Long characterId, List<String> chunks) {
@@ -266,9 +245,8 @@ public class KnowledgeVectorAdapter implements KnowledgeVectorPort {
     }
 
     /**
-     * 实时日志（对齐旧 {@code Router.embedding} 的 INFO 摘要口径：scene/project/model/状态/token/耗时）。
-     *
-     * @param trace 本次调用 trace
+     * Writes the live log line with the same INFO summary as the earlier Router.embedding: scene, project,
+     * model, status, tokens, and elapsed time.
      */
     private void logAiCall(AiCallTrace trace) {
         String status = trace.isDegraded() ? "degraded" : trace.getStatus();

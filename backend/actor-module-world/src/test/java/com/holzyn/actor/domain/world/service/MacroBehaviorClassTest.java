@@ -7,7 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 二阶行为类归一单元测试（宏观社会演化系统 M6.6/M6.5a，domain/world/service，纯静态）。
+ * 二阶行为类归一单元测试（宏观社会演化系统.6/.5a，domain/world/service，纯静态）。
  * <p>职责：验证 actionType/actionText/indicator → 行为类映射（囤积/迁徙/抗议/逃离/交易潮/
  * 社交潮/集体休整）、优先级（高权重语义先判）、无法归一返回 null。</p>
  */

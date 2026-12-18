@@ -16,17 +16,15 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-// 项目级 AI 助手 API（会话 CRUD / 消息 / SSE 流式对话 / 工具与 docs 索引调试）
-// 传输层为生成客户端（R6-A3）；SSE 流式列入例外清单，走 shared/sse/sseClient.streamFetch
-// （fetch + ReadableStream，事件：meta/tool/token/done/error），只把 URL 换成 /api/v1。
-import { streamFetch } from '@/shared/sse/sseClient'
+// Project assistant API: session CRUD, messages, task-backed replies and debug helpers.
 import { configuration, unwrap } from './client'
 import { AssistantApi } from './generated/api/assistant-api'
+import http from './http'
+import { cancelTask, listActiveTasks, subscribeTask } from './tasks'
 
 const assistantApi = new AssistantApi(configuration)
 
-/** SSE 例外路径前缀（生成客户端不参与流式读取） */
-const streamBase = (projectId) => `/api/v1/assistant/worlds/${projectId}`
+const TURN_EVENTS = ['meta', 'tool', 'confirm', 'token', 'done']
 
 /**
  * 项目会话列表（按更新时间倒序）。
@@ -64,7 +62,7 @@ export const confirmAssistantIntervention = (projectId, sessionId, planId) =>
 export const cancelAssistantIntervention = (projectId, sessionId, planId) =>
   unwrap(assistantApi.assistantCancelIntervention(projectId, sessionId, planId))
 
-/** 修改后执行（M5）：修改待确认计划参数后直接执行。 */
+/** 修改后执行：修改待确认计划参数后直接执行。 */
 export const reviseAssistantIntervention = (projectId, sessionId, planId, params) =>
   unwrap(assistantApi.assistantReviseIntervention(projectId, sessionId, planId, { params }))
 
@@ -82,22 +80,85 @@ export const listAssistantMessages = (projectId, sessionId) =>
  * @returns {{ cancel: () => void }}
  */
 export function chatAssistant(projectId, sessionId, question, mode, handlers = {}) {
-  const { onMeta, onTool, onToken, onDone, onError } = handlers
-  return streamFetch({
-    url: `${streamBase(projectId)}/sessions/${sessionId}/chat`,
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ question, mode: mode || undefined }),
-    onEvent: (name, data) => {
-      if (name === 'meta') onMeta && onMeta(data)
-      else if (name === 'tool') onTool && onTool(data)
-      else if (name === 'token') onToken && onToken(data)
-      else if (name === 'done') onDone && onDone(data)
+  let taskId = null
+  let subscription = null
+  let stopped = false
+  let detached = false
+
+  const closeView = () => {
+    if (subscription) {
+      subscription.close()
+      subscription = null
+    }
+  }
+
+  const handle = {
+    cancel() {
+      if (stopped) return
+      stopped = true
+      closeView()
+      if (taskId) void cancelTask(taskId).catch(() => {})
     },
-    onError: (err) => onError && onError(err)
-    // 注意：不注册 streamFetch 的 onDone——终止事件(done)已由 onEvent 分发，
-    // 若再注册 onDone 会在流结束后重复回调（M5 收尾抓修：onDone 双触发）。
-  })
+    detach() {
+      detached = true
+      closeView()
+    }
+  }
+
+  void (async () => {
+    try {
+      const task = await http.post(
+        `/api/v1/assistant/worlds/${projectId}/sessions/${sessionId}/chat/runs`,
+        { question, mode: mode || undefined },
+        { timeout: 0 }
+      )
+      taskId = task.taskId
+      if (stopped) {
+        void cancelTask(taskId).catch(() => {})
+        return
+      }
+      if (detached) return
+      subscription = subscribeAssistantTask(taskId, handlers, () => !stopped && !detached, closeView)
+      if (stopped || detached) closeView()
+    } catch (e) {
+      if (!stopped && !detached) handlers.onError?.({ message: e?.message || '' })
+    }
+  })()
+  return handle
+}
+
+/**
+ * Subscribes to a live assistant task so a reloaded or revisited panel can rebuild the reply.
+ * Closing this view never cancels the task.
+ */
+export function subscribeAssistantTask(taskId, handlers = {}, active = () => true, onClosed = () => {}) {
+  return subscribeTask(
+    taskId,
+    {
+      events: TURN_EVENTS,
+      onEvent: (name, data) => {
+        if (!active()) return
+        if (name === 'meta') handlers.onMeta?.(data)
+        else if (name === 'tool') handlers.onTool?.(data)
+        else if (name === 'confirm') handlers.onConfirm?.(data)
+        else if (name === 'token') handlers.onToken?.(data)
+      },
+      onTerminal: (name, data) => {
+        const stillActive = active()
+        onClosed()
+        if (!stillActive) return
+        if (name === 'result') handlers.onDone?.(data || {})
+        else if (name === 'error' || name === 'cancelled') handlers.onError?.({ message: data?.message || '' })
+      }
+    },
+    0
+  )
+}
+
+/** Returns the active assistant turn for a session, if the backend still owns one. */
+export async function findActiveAssistantTurn(sessionId) {
+  const tasks = await listActiveTasks({ scope: `assistant-session:${sessionId}`, kind: 'assistant-chat' })
+  return (tasks || []).find((task) => task && task.taskId) || null
 }
 
 /** 工具清单（调试）。 */

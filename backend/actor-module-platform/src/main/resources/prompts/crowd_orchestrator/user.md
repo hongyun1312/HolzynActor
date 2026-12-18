@@ -1,21 +1,20 @@
-【任务】
-你是一位集体行动编排者。请基于人群配置与当前时段，为整个群体生成一份「群体快照」，
-描述各区块人群此刻正在做什么，输出一个 JSON 对象。
+[Task]
+You are a choreographer of collective behaviour. From the crowd configuration and the current hour, produce a "crowd snapshot" describing what the people in each block are doing right now, and output one JSON object.
 
-【输入】
+[Input]
 
 {{crowd_config}}
 
 {{area}}
 
-{{hour}} 点
-【要求】
-1. 基于人群职业分布与作息合理推断各区块活动，不得与配置矛盾。
-2. areas 至少 2 个区块，覆盖主要活动圈。
-3. summary 为 100 字内的群体状态描述，供环境摘要注入对话/行动情境。
+{{hour}} o'clock
+[Requirements]
+1. Infer each block's activity from the crowd's occupational mix and daily rhythm, and never contradict the configuration.
+2. areas holds at least 2 blocks covering the main centres of activity.
+3. summary is a description of the crowd's overall state within 100 characters, injected as environment context into dialogue and action scenes.
 
-【输出】
+[Output]
 {
-  "areas": [ { "name": "区块/地点名", "activity": "该区块人群此刻在做什么（一句话）", "count": 人数 } ],
-  "summary": "群体整体状态的一句话描述（含时间/地点/主要活动，100 字内）"
+  "areas": [ { "name": "block or place name", "activity": "what the people in this block are doing right now (one sentence)", "count": number of people } ],
+  "summary": "one sentence on the crowd's overall state (time, place, main activity, within 100 characters)"
 }

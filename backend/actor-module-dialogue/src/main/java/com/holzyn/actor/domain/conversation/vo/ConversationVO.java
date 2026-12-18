@@ -24,7 +24,7 @@ import java.util.List;
 
 /**
  * 会话视图对象（ConversationVO）。
- * <p>职责：向前端返回会话信息（含参与成员详情 members，B5 成员类型化——special/crowd
+ * <p>职责：向前端返回会话信息（含参与成员详情 members， 成员类型化——special/crowd
  * 双类型 + 名称快照；characterIds 保留兼容旧前端=特殊角色 ID 列表）。</p>
  */
 public record ConversationVO(
@@ -51,7 +51,7 @@ public record ConversationVO(
      *
      * @param c 会话实体
      *
-     * @param members 参与成员详情列表（B5）
+ * @param members 参与成员详情列表
      *
      * @return VO 对象（characterIds=特殊成员 ID 列表，兼容旧前端）
      */

@@ -18,10 +18,10 @@
 
 package com.holzyn.actor.domain.world.dialog.service;
 
-import com.holzyn.actor.shared.dto.MapNpcPosition;
-import com.holzyn.actor.shared.dto.CharacterProfileView;
+import com.holzyn.actor.shared.dto.map.MapNpcPosition;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
-import com.holzyn.actor.shared.port.MapRuntimePort;
+import com.holzyn.actor.shared.port.map.MapRuntimePort;
 import com.holzyn.actor.shared.util.NpcRefs;
 import com.holzyn.actor.domain.world.entity.ActorWorldLocation;
 import com.holzyn.actor.domain.world.repository.WorldLocationRepository;
@@ -33,7 +33,7 @@ import org.springframework.stereotype.Service;
 import java.util.List;
 
 /**
- * 对话位置同步（V1.2 M1 R3 / A4）。
+ * 对话位置同步（V1.2 / A4）。
  * <p>会话地点与参与者坐标不一致时，把参与者对齐到会话地点中心。写坐标只走
  * {@code MapRuntimePort}（地图域坐标的单一写入口， 后不再直接注入 mapnav 的写服务），
  * 本服务不直接写仓储。</p>
@@ -47,7 +47,7 @@ public class DialogPositionSyncService {
     @Autowired(required = false)
     private WorldLocationRepository locationRepository;
 
-    @Autowired(required = false)
+    @Autowired
     private MapRuntimePort mapRuntimePort;
 
     /**
@@ -68,7 +68,7 @@ public class DialogPositionSyncService {
      * @return 实际写入人数（0=无可同步地点/服务未就绪）
      */
     public int sync(Long projectId, Long locationId, String locationName, List<String> refs, long gameSecond) {
-        if (projectId == null || refs == null || refs.isEmpty() || mapRuntimePort == null
+        if (projectId == null || refs == null || refs.isEmpty()
                 || locationRepository == null) {
             return 0;
         }

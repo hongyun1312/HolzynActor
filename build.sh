@@ -10,7 +10,7 @@ ROOT="$(cd "$(dirname "$0")" && pwd)"
 echo "[build] npm run build ..."
 ( cd "$ROOT/frontend" && npm run build )
 
-# debug-frontend build (2026-08-20 调试可视化前端)
+# debug-frontend build (调试可视化前端)
 echo "[build] debug-frontend npm run build ..."
 ( cd "$ROOT/debug-frontend" && npm run build )
 
@@ -30,4 +30,4 @@ cp -R "$ROOT/debug-frontend/dist/." "$ROOT/backend/actor-app/src/main/resources/
 echo "[build] mvn clean package ..."
 ( cd "$ROOT/backend" && mvn -q -Dmaven.test.skip=true clean package )
 
-echo "[build] OK: backend/actor-app/target/holzyn-actor-1.1.4-beta.1.jar"
+echo "[build] OK: backend/actor-app/target/holzyn-actor-1.1.5-beta.1.jar"

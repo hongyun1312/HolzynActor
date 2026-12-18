@@ -43,23 +43,37 @@ export const THEME_PRESETS = [
   { id: 'indigo', label: '霓虹靛', color: '#6366f1' }
 ]
 
-/** 世界题材 → 主色（题材联动） */
+/**
+ * World genre → accent colour.
+ *
+ * Keyed by both spellings the app can hold: the stored Chinese label and the API code. A world that
+ * came back as `qihuan` must colour itself like 「奇幻」, otherwise the palette silently stops applying.
+ */
 export const GENRE_THEMES = {
-  '恋爱': '#ec4899',
-  '言情': '#ec4899',
-  '科幻': '#0ea5b7',
-  '赛博朋克': '#06b6d4',
-  '奇幻': '#8b5cf6',
-  '魔法': '#8b5cf6',
-  '都市': '#14b8a6',
-  '现代': '#14b8a6',
-  '历史': '#d97706',
-  '古风': '#b45309',
-  '悬疑': '#b91c1c',
-  '恐怖': '#7f1d1d',
-  '武侠': '#10b981',
-  '仙侠': '#0d9488',
-  '末日': '#64748b'
+  恋爱: '#ec4899',
+  言情: '#ec4899',
+  科幻: '#0ea5b7',
+  赛博朋克: '#06b6d4',
+  奇幻: '#8b5cf6',
+  魔法: '#8b5cf6',
+  都市: '#14b8a6',
+  现代: '#14b8a6',
+  历史: '#d97706',
+  古风: '#b45309',
+  悬疑: '#b91c1c',
+  恐怖: '#7f1d1d',
+  武侠: '#10b981',
+  仙侠: '#0d9488',
+  末日: '#64748b',
+  // Codes, same colours as their labels so the two spellings cannot drift apart.
+  // Only the six genres that already had a colour get a code key: adding one for a genre that fell
+  // back to the default accent would change how existing worlds look.
+  qihuan: '#8b5cf6',
+  kehuan: '#0ea5b7',
+  dushi: '#14b8a6',
+  lishi: '#d97706',
+  xianxia: '#0d9488',
+  xuanyi: '#b91c1c'
 }
 export const DEFAULT_ACCENT = '#4176e6'
 
@@ -97,22 +111,24 @@ function load() {
       merged.cloudTrain = { resolution: Number.isFinite(r) ? Math.min(1, Math.max(0.25, r)) : 0.25 }
       return merged
     }
-  } catch (_) { /* 忽略损坏数据 */ }
+  } catch (_) {
+    /* 忽略损坏数据 */
+  }
   return defaults()
 }
 
 /** 默认主题状态 */
 function defaults() {
   return {
-    mode: 'system',          // system | light | dark
-    accent: DEFAULT_ACCENT,  // 用户默认主色
-    genreFollow: true,       // 是否跟随世界题材换肤
-    overrides: {},           // { [projectId]: hex } 项目级主色覆盖
+    mode: 'system', // system | light | dark
+    accent: DEFAULT_ACCENT, // 用户默认主色
+    genreFollow: true, // 是否跟随世界题材换肤
+    overrides: {}, // { [projectId]: hex } 项目级主色覆盖
     // 界面背景（三选一，互斥）：solid=纯色 / cloud=云间列车 / grid=网格方块
     background: DEFAULT_BACKGROUND,
     // 云间列车渲染参数（仅 background='cloud' 时生效；solid/grid 下不渲染该层）
     cloudTrain: {
-      resolution: 0.25       // 渲染分辨率（0.25~1；默认取最低档，对新用户/低端 GPU 更友好，可在设置页调高）
+      resolution: 0.25 // 渲染分辨率（0.25~1；默认取最低档，对新用户/低端 GPU 更友好，可在设置页调高）
     }
   }
 }
@@ -141,8 +157,9 @@ const effectiveAccent = computed(() => {
 function apply() {
   const root = document.documentElement
   // 深浅模式
-  const dark = theme.value.mode === 'dark'
-    || (theme.value.mode === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches)
+  const dark =
+    theme.value.mode === 'dark' ||
+    (theme.value.mode === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches)
   if (dark) root.setAttribute('data-theme', 'dark')
   else root.removeAttribute('data-theme')
   // 主色
@@ -151,18 +168,31 @@ function apply() {
 
 /** 持久化 */
 function persist() {
-  try { localStorage.setItem(THEME_KEY, JSON.stringify(theme.value)) } catch (_) { /* 忽略 */ }
+  try {
+    localStorage.setItem(THEME_KEY, JSON.stringify(theme.value))
+  } catch (_) {
+    /* 忽略 */
+  }
 }
 
 // 主题变化时应用 + 持久化
-watch(theme, () => { apply(); persist() }, { deep: true })
+watch(
+  theme,
+  () => {
+    apply()
+    persist()
+  },
+  { deep: true }
+)
 
 /**
  * 主题 composable。
  */
 export function useTheme() {
   /** 设置深浅模式 */
-  function setMode(mode) { theme.value.mode = mode }
+  function setMode(mode) {
+    theme.value.mode = mode
+  }
 
   /** 快速切换深浅（顶栏按钮） */
   function toggleMode() {
@@ -171,10 +201,14 @@ export function useTheme() {
   }
 
   /** 设置默认主色（个性化） */
-  function setAccent(color) { theme.value.accent = color }
+  function setAccent(color) {
+    theme.value.accent = color
+  }
 
   /** 开关题材联动 */
-  function setGenreFollow(v) { theme.value.genreFollow = !!v }
+  function setGenreFollow(v) {
+    theme.value.genreFollow = !!v
+  }
 
   /** 设置某项目主色覆盖 */
   function setProjectOverride(projectId, color) {
@@ -201,7 +235,10 @@ export function useTheme() {
   /** 设置云间列车渲染分辨率（0.25~1；调低更省性能） */
   function setCloudTrainResolution(v) {
     const n = Number(v)
-    theme.value.cloudTrain = { ...(theme.value.cloudTrain || {}), resolution: Number.isFinite(n) ? Math.min(1, Math.max(0.25, n)) : 0.25 }
+    theme.value.cloudTrain = {
+      ...(theme.value.cloudTrain || {}),
+      resolution: Number.isFinite(n) ? Math.min(1, Math.max(0.25, n)) : 0.25
+    }
   }
 
   /** 进入项目：记录项目 id 与题材（触发题材联动） */
@@ -222,14 +259,25 @@ export function useTheme() {
   function mount() {
     apply()
     const mq = window.matchMedia('(prefers-color-scheme: dark)')
-    mq.addEventListener?.('change', () => { if (theme.value.mode === 'system') apply() })
+    mq.addEventListener?.('change', () => {
+      if (theme.value.mode === 'system') apply()
+    })
   }
 
   return {
-    theme, effectiveAccent, setMode, toggleMode, setAccent,
-    setGenreFollow, setProjectOverride, removeProjectOverride,
-    setBackground, setCloudTrainResolution,
-    setProjectContext, clearProjectContext, mount
+    theme,
+    effectiveAccent,
+    setMode,
+    toggleMode,
+    setAccent,
+    setGenreFollow,
+    setProjectOverride,
+    removeProjectOverride,
+    setBackground,
+    setCloudTrainResolution,
+    setProjectContext,
+    clearProjectContext,
+    mount
   }
 }
 
@@ -237,5 +285,7 @@ export function useTheme() {
 export function initTheme() {
   apply()
   const mq = window.matchMedia('(prefers-color-scheme: dark)')
-  mq.addEventListener?.('change', () => { if (theme.value.mode === 'system') apply() })
+  mq.addEventListener?.('change', () => {
+    if (theme.value.mode === 'system') apply()
+  })
 }

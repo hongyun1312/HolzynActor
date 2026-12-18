@@ -75,6 +75,26 @@ public enum WorldStatus {
         return label;
     }
 
+    /**
+     * Short label shown on the gallery card, in the interface language.
+     *
+     * @param language interface language, null treated as Chinese
+     *
+     * @return the label in that language
+     */
+    public String label(com.holzyn.actor.shared.view.ContentLanguage language) {
+        if (language != com.holzyn.actor.shared.view.ContentLanguage.EN_US) {
+            return label;
+        }
+        return switch (this) {
+            case CLOSED -> "Ready to continue";
+            case MOUNTED -> "Running";
+            case BROKEN -> "Damaged";
+            case MISSING -> "Directory missing";
+            case INCOMPATIBLE -> "Incompatible version";
+        };
+    }
+
     /** 是否允许挂载（只有冷存档允许） */
     public boolean mountable() {
         return this == CLOSED;

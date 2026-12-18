@@ -18,17 +18,18 @@
 
 package com.holzyn.actor.domain.agent.perception;
 
-import com.holzyn.actor.shared.dto.WorldEventView;
-import com.holzyn.actor.shared.dto.KnowledgeHit;
+import com.holzyn.actor.shared.dto.world.WorldEventView;
+import com.holzyn.actor.shared.dto.memory.KnowledgeHit;
+import com.holzyn.actor.shared.util.NarrativeTexts;
 import com.holzyn.actor.shared.util.NpcRefs;
 import com.holzyn.actor.domain.agent.event.EventQuery;
 import com.holzyn.actor.domain.agent.event.WorldEventBus;
 import com.holzyn.actor.domain.agent.learning.service.RelationDynamicsService;
-import com.holzyn.actor.shared.dto.CharacterProfileView;
-import com.holzyn.actor.shared.dto.CharacterRelationView;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
+import com.holzyn.actor.shared.dto.character.CharacterRelationView;
 import com.holzyn.actor.domain.knowledge.service.KnowledgeRetrievalService;
-import com.holzyn.actor.shared.dto.WorldEventView;
-import com.holzyn.actor.shared.port.WorldClockReadPort;
+import com.holzyn.actor.shared.dto.world.WorldEventView;
+import com.holzyn.actor.shared.port.world.WorldClockReadPort;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -37,13 +38,13 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 感知上下文服务（B2 感知组件，domain/agent/perception）。
+ * 感知上下文服务（感知组件，domain/agent/perception）。
  * <p>职责：为一切「以角色视角」的认知（决策/对话/行动）组装<b>视角化的世界状态</b>——
  * 修 L-04「决策是盲的」（只有自身状态+真实时间，看不到世界）：
  * ① 游戏时间（统一时间口径，WorldClockReadPort，不再用真实时间）；
  * ② 自身状态（特殊=npc:{id} 的 current_activity+location / 普通=npc:{id} 的 state+last_action+location；
  * 引用不再编码类型，由 NpcTypeResolver 查 actor_profile.type 分流）；
- * ③ 可见近期事件 ≤5（经 {@link WorldEventBus#query} + characterRef 可见性过滤——B1 已落地，
+ * ③ 可见近期事件 ≤5（经 {@link WorldEventBus#query} + characterRef 可见性过滤—— 已落地，
  * 感知不是全知：global 全可见 / private 仅当事人 / location 对当事人或同地点在场者）；
  * ④ 关系摘要（该角色参与的社会关系 ≤5）。</p>
  * <p>不包含在场者聚合与记忆提示（在场者留 在场登记；记忆由 MemoryService.memoryContext
@@ -65,11 +66,10 @@ public class PerceptionService {
     private static final int KNOWLEDGE_TEXT_MAX = 200;
 
     /**
-     * 事实查询（感知回流）：决策/对话 prompt 的“我所知道的事”段与 stateVersion；
-     * 字段注入保持既有构造器不变，null=未装配跳过该段。
+     * 事实查询（感知回流）：决策/对话 prompt 的“我所知道的事”段与 stateVersion。
      */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.holzyn.actor.shared.port.WorldFactPort worldFactQuery;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.holzyn.actor.shared.port.world.WorldFactPort worldFactQuery;
 
     /**
      * 物品端口（M×I 对接：【随身物品】段的唯一数据源）。
@@ -78,19 +78,21 @@ public class PerceptionService {
      * 端口不装配 → 该段整段不注入，感知文本与 I1 之前逐字节一致。</p>
      */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.holzyn.actor.shared.port.InventoryPort inventoryPort;
+    private com.holzyn.actor.shared.port.item.InventoryPort inventoryPort;
 
-    /** 装备读口（M×I 对接：【随身物品】段的「手上/身上」两行；null=未装配跳过） */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.holzyn.actor.shared.port.EquipmentPort equipmentPort;
+    /**
+     * 装备读口（M×I 对接：【随身物品】段的「手上/身上」两行）。
+     */
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.holzyn.actor.shared.port.item.EquipmentPort equipmentPort;
 
     /** 物品域开关（P39；：替代 {@code ItemProperties}，清掉 {@code agent -> item} 边） */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.holzyn.actor.shared.port.ItemPolicyPort itemPolicyPort;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.holzyn.actor.shared.port.item.ItemPolicyPort itemPolicyPort;
 
     /** 地点读端口（M×I 对接：【此处的货】段要把「集市」这个名字翻成 loc:{id} 才能查柜台） */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.holzyn.actor.shared.port.LocationQueryPort locationQueryPort;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.holzyn.actor.shared.port.world.LocationQueryPort locationQueryPort;
 
     /**
      * 制作服务（M×I 对接：【能做的活】段的唯一数据源）。
@@ -98,15 +100,15 @@ public class PerceptionService {
      * <p>字段注入保持既有构造器不变（AGENTS §8.1.2）；{@code craft.enabled=false} 时
      * 服务不装配 → 该段整段不注入，感知文本与 I3 之前逐字节一致。</p>
      */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.holzyn.actor.shared.port.CraftPort craftPort;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.holzyn.actor.shared.port.item.CraftPort craftPort;
 
-    /** 生活物资判断（P104；B10 加宽 renderCarried / isShopLike / isSettlement）。 */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.holzyn.actor.shared.port.ProvisionQueryPort provisionQueryPort;
+    /** 生活物资判断（P104； 加宽 renderCarried / isShopLike / isSettlement）。 */
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.holzyn.actor.shared.port.project.ProvisionQueryPort provisionQueryPort;
 
     /**
-     * 角色档案读面（原 {@code ActorCharacterRepository} ×2 + {@code ActorCharacterRelationRepository}
+ * 角色档案读面（原 {@code ActorCharacterRepository} ×2 + {@code ActorCharacterRelationRepository}
      * + {@code NpcTypeResolver} 四个 npc 依赖合并成一个端口——它们问的是同一张表上的
      * 「谁、在哪、什么类型、跟谁有关系」）。
      */
@@ -126,7 +128,7 @@ public class PerceptionService {
      * {@link #setWorldViewPort} 同一处理：既不增构造点，也不进冻结库，且天然可缺席——
      * {@code null}=玩家域未装配，感知文本与之前逐字节一致。</p>
      */
-    private com.holzyn.actor.shared.port.PlayerAvatarPort playerAvatarPort;
+    private com.holzyn.actor.shared.port.character.PlayerAvatarPort playerAvatarPort;
 
     /**
      * 注入玩家化身读面：缺席即不写「他也在你旁边」这一句。
@@ -134,31 +136,8 @@ public class PerceptionService {
      * @param playerAvatarPort 玩家化身端口（可空）
      */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
-    public void setPlayerAvatarPort(com.holzyn.actor.shared.port.PlayerAvatarPort playerAvatarPort) {
+    public void setPlayerAvatarPort(com.holzyn.actor.shared.port.character.PlayerAvatarPort playerAvatarPort) {
         this.playerAvatarPort = playerAvatarPort;
-    }
-
-    /**
-     * 陪伴影子的读面（注入：驻留时「她也跟着你」）。
-     *
-     * <p><b>为什么感知要认识她</b>：她走进世界后是「跟着你」的，但跟随如果只体现在地图上的一个点，
-     * NPC 的所见里就只有你一个人——角色会当着她的面说「今天只有你一个」，那不是沉浸感的问题，
-     * 是事实错了。</p>
-     *
-     * <p><b>为什么与化身同一个字段级注入方式</b>：本类构造器是 3 参（存量 30+ 处构造点），
-     * 字段注入会被 R03 记成新增违规。setter 注入既不增构造点、也不进冻结库，且天然可缺席——
-     * {@code null}=陪伴插件未装配，感知文本与之前逐字节一致。</p>
-     */
-    private com.holzyn.actor.shared.port.CompanionPresencePort companionPresencePort;
-
-    /**
-     * 注入陪伴影子读面：缺席即不写「她也在这里」这一句。
-     *
-     * @param companionPresencePort 陪伴影子端口（可空）
-     */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    public void setCompanionPresencePort(com.holzyn.actor.shared.port.CompanionPresencePort companionPresencePort) {
-        this.companionPresencePort = companionPresencePort;
     }
 
     /** 规划组件（注入：感知【当前目标】/【今日计划】段；字段注入避免循环依赖改构造器） */
@@ -170,100 +149,85 @@ public class PerceptionService {
     private KnowledgeRetrievalService knowledgeRetrievalService;
 
     /** 当前用户解析（改走 P16 IdentityPort；注入：知识检索 embedding 凭据归属；字段注入保持构造器不变） */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @org.springframework.beans.factory.annotation.Autowired
     private com.holzyn.actor.shared.port.IdentityPort currentUserProvider;
 
     /**
      * L1 工作记忆端口（注入：感知快照/情境知识上下文工作项写入 + 【当前情境】热缓冲注入；
      * 字段注入保持构造器不变，存量单测零改动）。
      *
-     * <p>：原 {@code MemoryWorkingService} 字段改走 {@code WorkingMemoryPort}——
+ * <p>：原 {@code MemoryWorkingService} 字段改走 {@code WorkingMemoryPort}——
      * 四个条目类型的有界策略属于 memory 构件，智体域只交「写了什么」。</p>
      */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.holzyn.actor.shared.port.WorkingMemoryPort memoryWorkingService;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.holzyn.actor.shared.port.memory.WorkingMemoryPort memoryWorkingService;
 
     /**
      * L3 核心记忆服务（注入：感知/决策注入【核心记忆】恒在段首部——设计 §9.2/§9.3；
      * 字段注入保持构造器不变，存量单测零改动）
      */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.holzyn.actor.shared.port.MemoryQueryPort coreMemoryService;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.holzyn.actor.shared.port.memory.MemoryQueryPort coreMemoryService;
 
     /**
      * 沙盘状态端口（S2 npc:thought T1 感知源：感知产物→想法气泡）。
      *
-     * <p>：类型改为 {@link com.holzyn.actor.shared.port.SandboxStatePort}（P68），
+ * <p>：类型改为 {@link com.holzyn.actor.shared.port.map.SandboxStatePort}（P68），
      * <b>字段名沿用 legacy</b>——ArchUnit 冻结库按「类.字段」记账，改名会被记成新增违规。</p>
      */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.holzyn.actor.shared.port.SandboxStatePort sandboxStateService;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.holzyn.actor.shared.port.map.SandboxStatePort sandboxStateService;
 
     /** NPC 状态服务 */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.holzyn.actor.shared.port.NpcStatePort npcStateService;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.holzyn.actor.shared.port.character.NpcStatePort npcStateService;
 
     /**
-     * 空间只读端口（感知联动 + V1.1.3-beta.1 三方对账 · 第一/三腿）。
-     *
-     * <p><b>：四个读口收成一个。</b>本类原先同时注入 map 的四个读服务——世界地图查询
-     * （区域反查/方位/路程口语化）、空间统一读口径（坐标/要素/候选）、权威路径仓储、地点读口。
-     * 它们回答的其实是同一个问题「此刻的空间事实是什么」，B6 合并为 P70 一个端口，因此这里只留
-     * 一个字段承载全部调用点：</p>
-     * <ul>
-     *   <li>原 {@code worldMapQueryService} → {@code regionAt/nearbyRefs/bearing/distanceText}；</li>
-     *   <li>原 {@code npcSpatialView} → {@code fixOf/featureName/candidates/nearbyAuthority/spatialToken}；</li>
-     *   <li>原 {@code npcPathRepository} → {@code walkingPathOf}（状态过滤留在 SQL 侧）；</li>
-     *   <li>原 {@code placeView} → {@code placeAt}。</li>
-     * </ul>
-     *
-     * <p><b>为什么字段名留 {@code npcSpatialView}</b>：它原本就是「空间读取统一口径」
-     * （权威优先、为空回退沙盘），B6 之后整条口径只由端口解释——字段名与语义同时收敛；另外三个
-     * {@code @Autowired} 字段随之删除（冻结库只减不增，属合法减少）。</p>
-     *
-     * <p>null=端口未装配（map 插件缺席）→ 跳过空间段，不阻断感知主流程。</p>
+ * 空间只读端口（感知联动 + V1.1.3-beta.1 三方对账 · 第一/三腿）。：四个读口收成一个。本类原先同时注入 map 的四个读服务——世界地图查询
+ * （区域反查/方位/路程口语化）、空间统一读口径（坐标/要素/候选）、权威路径仓储、地点读口。它们回答的其实是同一个问题「此刻的空间事实是什么」， 合并为 P70 一个端口，因此这里只留 一个字段承载全部调用点： 原
+     * {@code worldMapQueryService} → {@code regionAt/nearbyRefs/bearing/distanceText}；原 {@code npcSpatialView} →
+     * {@code fixOf/featureName/candidates/nearbyAuthority/spatialToken}；原 {@code npcPathRepository} → {@code
+     * walkingPathOf}（状态过滤留在 SQL 侧）；原 {@code placeView} → {@code placeAt}。为什么字段名留 {@code
+ * npcSpatialView}：它原本就是「空间读取统一口径」 （权威优先、为空回退沙盘）， 之后整条口径只由端口解释——字段名与语义同时收敛；另外三个 {@code @Autowired}
+     * 字段随之删除（冻结库只减不增，属合法减少）。
      */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.holzyn.actor.shared.port.SpatialQueryPort npcSpatialView;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.holzyn.actor.shared.port.map.SpatialQueryPort npcSpatialView;
 
     /**
-     * 沙盘移动端口（感知联动：在途移动行读取——感知段【当前位置与方向】移动中
+     * 沙盘移动端口（感知联动：在途移动行读取——感知段【Position & heading】移动中
      * 描述「正走在去医馆的路上」）。
      *
-     * <p>：类型改为 {@link com.holzyn.actor.shared.port.MovementPort}（P69），字段名沿用 legacy。
+ * <p>：类型改为 {@link com.holzyn.actor.shared.port.map.MovementPort}（P69），字段名沿用 legacy。
      * 这里读的是<b>格制</b>沙盘移动行（{@code actor_movement}，0..500），权威米制路径走
      * {@code npcSpatialView.walkingPathOf}——两套坐标混用会产出「方向是 A、出发点是 B」的自相矛盾句。</p>
      */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.holzyn.actor.shared.port.MovementPort movementService;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.holzyn.actor.shared.port.map.MovementPort movementService;
 
     /**
      * 沙盘状态读口（感知联动：当前坐标读取——{@code fixOf} 两侧都没有记录时的最后一级回退）。
      *
-     * <p>：类型改为 {@link com.holzyn.actor.shared.port.MapQueryPort}（P11），字段名沿用 legacy。
+ * <p>：类型改为 {@link com.holzyn.actor.shared.port.map.MapQueryPort}（P11），字段名沿用 legacy。
      * 只读 {@code sandboxStateOf}，不再持有仓储。</p>
      */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.holzyn.actor.shared.port.MapQueryPort sandboxStateRepository;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.holzyn.actor.shared.port.map.MapQueryPort sandboxStateRepository;
 
     /**
-     * NPC 作息运行态访问器。
-     * <p><b>为什么必须有它</b>：普通型角色的 {@code state} / {@code last_action} 两个运行态字段已随
-     * {@code actor_profile_ordinary} 物理废弃迁入 {@code actor_state}
-     * （{@code activity_state} / {@code last_action}，运行态唯一家）——主表实体 {@code ActorCharacter}
-     * 上再无这两个字段，"普通型取 state/last_action"的取字段口径必须改为读运行态。</p>
-     * <p>字段注入（非 final）保持既有构造器签名不变（存量单测零改动）；{@code null}=未装配 →
-     * 回退默认态（{@code 空闲}），零阻断。</p>
+     * NPC 作息运行态访问器。为什么必须有它：普通型角色的 {@code state} / {@code last_action} 两个运行态字段已随 {@code actor_profile_ordinary}
+     * 物理废弃迁入 {@code actor_state} （{@code activity_state} / {@code last_action}，运行态唯一家）——主表实体 {@code ActorCharacter}
+     * 上再无这两个字段，"普通型取 state/last_action"的取字段口径必须改为读运行态。字段注入（非 final）保持既有构造器签名不变（存量单测零改动）；{@code null}=。
      */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.holzyn.actor.shared.port.NpcActivityPort npcActivityStateService;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.holzyn.actor.shared.port.character.NpcActivityPort npcActivityStateService;
 
     /**
      * 信息感知三层过滤服务（注入：决策/对话【世界动态】段——该 NPC 当前可感知的信息包，
      * 空间→社会→认知过滤 + 失真文本；字段注入保持构造器不变，存量单测零改动）
      */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.holzyn.actor.shared.port.WorldPerceptionPort worldPerceptionPort;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.holzyn.actor.shared.port.world.WorldPerceptionPort worldPerceptionPort;
 
     /**
      * 世界视图端口（P3 / P164）：CE 看世界的<b>唯一</b>入口——时间/环境/宏观/生计四项由 world
@@ -274,7 +238,7 @@ public class PerceptionService {
      * R03 记成新增违规。setter 注入既不增构造点、也不进冻结库，且天然可缺席——
      * {@code null}=退回 P2b 的逐端口路径（行为逐字节一致）。</p>
      */
-    private com.holzyn.actor.shared.port.WorldViewPort worldViewPort;
+    private com.holzyn.actor.shared.port.world.WorldViewPort worldViewPort;
 
     /**
      * 注入世界视图端口（P3）：缺席即退回逐端口旧路径。
@@ -282,25 +246,22 @@ public class PerceptionService {
      * @param worldViewPort 世界视图端口（可空）
      */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
-    public void setWorldViewPort(com.holzyn.actor.shared.port.WorldViewPort worldViewPort) {
+    public void setWorldViewPort(com.holzyn.actor.shared.port.world.WorldViewPort worldViewPort) {
         this.worldViewPort = worldViewPort;
     }
 
     /**
-     * 注入：此刻可发生空间段（决策/对话全量注入【发育阶段约束】+【此刻可发生空间】——
-     * 感知是唯一漏斗（WorldEngine 周期决策/即时决策/单聊/群聊/自主对话全走本方法）；
-     * 字段注入保持构造器不变，存量单测零改动，null=跳过）
+     * 注入：此刻可发生空间段（决策/对话全量注入【发育阶段约束】+【此刻可发生空间】—— 感知是唯一漏斗（WorldEngine 周期决策/即时决策/单聊/群聊/自主对话全走本方法）；字段注入保持构造器不变，存量单测零改动）。
      */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.holzyn.actor.shared.port.GrowthSpacePort growthSpacePort;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.holzyn.actor.shared.port.growth.GrowthSpacePort growthSpacePort;
 
     /**
-     * 注入：社会面具双段（【内心与表达】段——真实 PAD 与表达 PAD 分离可见 + 当前情境/
-     * 抑制/允许/禁止；在空间段后，所有消费场景经唯一漏斗获得；：类型改为契约
-     * {@code GrowthCompliancePort}；null=跳过）
+ * 注入：社会面具双段（【内心与表达】段——真实 PAD 与表达 PAD 分离可见 + 当前情境/ 抑制/允许/禁止；在空间段后，所有消费场景经唯一漏斗获得；：类型改为契约 {@code
+     * GrowthCompliancePort}）。
      */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.holzyn.actor.shared.port.GrowthCompliancePort compliancePort;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.holzyn.actor.shared.port.growth.GrowthCompliancePort compliancePort;
 
     /** 【内心与表达】段注入开关 */
     @org.springframework.beans.factory.annotation.Value("${holzyn.actor.growth.mask.inject-dual-segment:true}")
@@ -344,7 +305,7 @@ public class PerceptionService {
     @org.springframework.beans.factory.annotation.Value("${holzyn.actor.npc-state.inject.inject-ai-decision:true}")
     private boolean injectAiDecision;
 
-    /** 对话注入开关（默认 true；false=对话不注入【当前状态】段） */
+    /** 对话注入开关（默认 true；false=对话不注入【Current state】段） */
     @org.springframework.beans.factory.annotation.Value("${holzyn.actor.npc-state.inject.inject-dialog:true}")
     private boolean injectDialog;
 
@@ -411,7 +372,7 @@ public class PerceptionService {
 
     /**
      * 组装感知文本（可直接注入 system 消息；无可注入内容返回空串）。
-     * <p>感知注入组合 = 【核心记忆】L3 恒在段（首部）+ 【当前状态】段 +
+     * <p>感知注入组合 = 【核心记忆】L3 恒在段（首部）+ 【Current state】段 +
      * 感知视图 + 【当前情境】L1 段（设计 §9.3：感知注入含 L3 核心摘要）；决策/引擎
      * （DecisionService/WorldEngine）经本方法获得 L3 与状态。</p>
      *
@@ -448,8 +409,8 @@ public class PerceptionService {
     }
 
     /**
-     * 组装感知文本（可指定是否注入 L3 核心段与【当前状态】段）。
-     * <p>注入顺序：<b>【核心记忆】→【当前状态】→【当前所见】→【当前情境】L1</b>
+     * 组装感知文本（可指定是否注入 L3 核心段与【Current state】段）。
+     * <p>注入顺序：<b>【核心记忆】→【Current state】→【当前所见】→【当前情境】L1</b>
      * （设计 §8.1：状态段在核心后、当前所见前；决策/对话共用全量段）。</p>
      *
      * @param projectId 项目 ID
@@ -460,7 +421,7 @@ public class PerceptionService {
      *
      * @param includeCore true=注入【核心记忆】L3 恒在段；false=跳过（对话去重）
      *
-     * @param includeState true=注入【当前状态】段；false=跳过
+     * @param includeState true=注入【Current state】段；false=跳过
      *
      * @return 【当前所见】文本；非法/空返回空串
      */
@@ -487,9 +448,9 @@ public class PerceptionService {
         String base = PerceptionText.render(vo);
         // L3 恒在注入：感知注入组合首部【核心记忆】段（设计 §9.3；决策/引擎经此获得 L3）
         String core = includeCore ? coreSegment(projectId, characterRef) : "";
-        // 【当前状态】段：核心后、当前所见前（决策/对话共用全量段，§8.1）
+        // 【Current state】段：核心后、当前所见前（决策/对话共用全量段，§8.1）
         String state = includeState ? stateSegment(projectId, characterRef, gameSecond) : "";
-        // M×I 对接：【随身物品】段（紧接【当前状态】——「我现在怎么样」之后自然是
+        // M×I 对接：【随身物品】段（紧接【Current state】——「我现在怎么样」之后自然是
         // 「我身上有什么」；再往后才是世界动态。物品域关着时整段为空）
         String carried = inventorySegment(projectId, characterRef, gameSecond);
         // M×I 对接：【此处的货】段（站在店铺/集市才有）——柜台有什么、能买也能卖。
@@ -514,7 +475,7 @@ public class PerceptionService {
         String livelihood = injectLivelihood ? livelihoodSegment(view, projectId) : "";
         // ：【组织处境】段（该角色所属组织的近期指令摘要——同一宏观事件不同组织成员
         // 读到不同的组织处境；紧随【生计压力】后、当前所见前；零阻断失败跳过）
-        String meso = worldPerceptionPort == null ? "" : mesoSegment(projectId, characterRef, gameSecond);
+        String meso = mesoSegment(projectId, characterRef, gameSecond);
         // L1 工作记忆：① 写当前感知快照/情境知识上下文工作项（单槽替换防膨胀）；
         // ② 追加【当前情境】热缓冲段（设计 §9.3：感知注入含 L1 段）
         writeWorkingSnapshots(projectId, characterRef, vo);
@@ -625,7 +586,7 @@ public class PerceptionService {
         // ：【发育阶段约束】+【此刻可发生空间】段（决策/对话全量注入——
         // 「所有消费场景全量注入」；只读渲染（有效空间直接渲染，缺失/过期走程序化块），
         // 绝不因注入触发 AI 生成；失败零阻断）
-        if (growthSpacePort != null && characterRef != null && characterRef.startsWith("npc:")) {
+        if (characterRef != null && characterRef.startsWith("npc:")) {
             try {
                 String space = growthSpacePort.spaceSegment(projectId, characterRef, gameSecond);
                 if (space != null && !space.isBlank()) {
@@ -641,7 +602,7 @@ public class PerceptionService {
         // ：【内心与表达】双段注入（真实 PAD 与表达 PAD 分离可见 + 当前面具
         // 情境/抑制/允许/禁止；表达入口现算并写回 actor_state.expressed_*；在空间段后——
         // 所有消费场景（决策/单聊/群聊/自主对话）经唯一漏斗获得；失败零阻断）
-        if (injectMaskDualSegment && compliancePort != null && characterRef != null
+        if (injectMaskDualSegment && characterRef != null
                 && characterRef.startsWith("npc:")) {
             try {
                 String dual = compliancePort.maskDualSegment(projectId, characterRef, gameSecond, partnerRefs);
@@ -660,7 +621,7 @@ public class PerceptionService {
 
     /**
      * 组装对话专用感知文本：对话的【核心记忆】已由记忆段（memoryContext/ByRef）注入
-     * （includeCore=false 防双份），状态段按对话开关 inject-dialog 注入【当前状态】全量段。
+     * （includeCore=false 防双份），状态段按对话开关 inject-dialog 注入【Current state】全量段。
      *
      * @param projectId 项目 ID
      *
@@ -689,9 +650,10 @@ public class PerceptionService {
 
     /**
      * S2 沙盘 npc:thought（T1 感知源）：把感知视图转短句写入角色想法气泡。
-     * <p>组合规则：有可见事件 → 「我注意到：{首条事件}」；无事件 → 「我{ownState}。」
-     * （ownState 空白则跳过）；去重由 {@code WorldSandboxStateService.publishThought} 负责
-     * （内容未变不广播，防感知热路径刷屏）；失败静默不阻断感知主流程。</p>
+     * <p>组合规则：有可见事件 → 由 {@link NarrativeTexts#perceptionThought} 转成第一人称短句；
+     * 无事件 → 「我{ownState}。」（ownState 空白则跳过）；去重由
+     * {@code WorldSandboxStateService.publishThought} 负责（内容未变不广播，防感知热路径刷屏）；
+     * 失败静默不阻断感知主流程。</p>
      *
      * @param projectId 项目 ID
      *
@@ -702,16 +664,17 @@ public class PerceptionService {
      * @param gameSecond 游戏秒（可空）
      */
     private void publishPerceptionThought(Long projectId, String characterRef, PerceptionVO vo, Long gameSecond) {
-        if (sandboxStateService == null || projectId == null || characterRef == null || vo == null) {
+        if (projectId == null || characterRef == null || vo == null) {
             return;
         }
         try {
             String text;
             String source;
             if (vo.visibleEvents() != null && !vo.visibleEvents().isEmpty()) {
-                String first = vo.visibleEvents().get(0);
-                String t = first == null ? "" : first.trim();
-                text = "我注意到：" + (t.length() > 60 ? t.substring(0, 60) + "…" : t);
+                text = NarrativeTexts.perceptionThought(vo.visibleEvents().get(0));
+                if (text.isEmpty()) {
+                    return;
+                }
                 source = "perception";
             } else if (vo.ownState() != null && !vo.ownState().isBlank()) {
                 String s = vo.ownState().trim();
@@ -733,7 +696,7 @@ public class PerceptionService {
      * L3：取该角色【核心记忆】恒在段（静态基线 + 核心块；无内容/开关关返回空串）。
      */
     private String coreSegment(Long projectId, String characterRef) {
-        if (coreMemoryService == null || projectId == null || characterRef == null || characterRef.isBlank()) {
+        if (projectId == null || characterRef == null || characterRef.isBlank()) {
             return "";
         }
         try {
@@ -745,17 +708,17 @@ public class PerceptionService {
     }
 
     /**
-     * 【当前状态】段（§8.1，只读注入）：委托 {@link NpcStateService#stateSegment} 渲染
+     * 【Current state】段（§8.1，只读注入）：委托 {@link NpcStateService#stateSegment} 渲染
      * （惰性建行 + 衰减补偿 + 需求/心情/情绪/紧急）；无内容/服务未装配返回空串。
      */
     private String stateSegment(Long projectId, String characterRef, Long gameSecond) {
-        if (npcStateService == null || projectId == null || characterRef == null || characterRef.isBlank()) {
+        if (projectId == null || characterRef == null || characterRef.isBlank()) {
             return "";
         }
         try {
             return npcStateService.stateSegment(projectId, characterRef, gameSecond);
         } catch (Exception e) {
-            log.warn("[感知] 【当前状态】段注入失败（跳过）: {}", e.getMessage());
+            log.warn("[感知] 【Current state】段注入失败（跳过）: {}", e.getMessage());
             return "";
         }
     }
@@ -785,20 +748,20 @@ public class PerceptionService {
      * @return 【随身物品】段（空串=不注入）
      */
     private String inventorySegment(Long projectId, String characterRef, Long gameSecond) {
-        if (inventoryPort == null || projectId == null || characterRef == null || characterRef.isBlank()) {
+        if (projectId == null || characterRef == null || characterRef.isBlank()) {
             return "";
         }
         if (itemDomainDisabled()) {
             return "";
         }
         try {
-            List<com.holzyn.actor.shared.dto.ItemView> items =
+            List<com.holzyn.actor.shared.dto.item.ItemView> items =
                     inventoryPort.list(projectId, characterRef);
             String hand = null;
             String body = null;
             java.util.Map<String, Integer> worn = new java.util.HashMap<>();
-            if (equipmentPort != null && equipmentPort.enabled()) {
-                for (com.holzyn.actor.shared.dto.EquipmentView eq
+            if (equipmentPort.enabled()) {
+                for (com.holzyn.actor.shared.dto.item.EquipmentView eq
                         : equipmentPort.equipmentOf(projectId, characterRef)) {
                     if (eq == null || eq.slot() == null) {
                         continue;
@@ -817,25 +780,25 @@ public class PerceptionService {
             }
             // 已经穿在身上/握在手上的那几件从「带着」里扣掉：否则同一件粗布衣会同时出现在
             // 「身上：」和「带着：」两处，读起来像他带了两件衣服。
-            List<com.holzyn.actor.shared.dto.ItemView> carriedItems =
+            List<com.holzyn.actor.shared.dto.item.ItemView> carriedItems =
                     stripWorn(items, worn);
             String carried = carriedText(carriedItems);
             if (hand == null && body == null && (carried == null || carried.isEmpty())) {
-                return "【随身物品】身上空空的，什么也没带。";
+                return "【What you carry】Nothing on you - no belongings.";
             }
-            StringBuilder sb = new StringBuilder("【随身物品】");
+            StringBuilder sb = new StringBuilder("【What you carry】");
             if (hand != null) {
-                sb.append("手上：").append(hand).append("；");
+                sb.append("in hand: ").append(hand).append("; ");
             }
             if (body != null) {
-                sb.append("身上：").append(body).append("；");
+                sb.append("worn: ").append(body).append("; ");
             }
             if (carried != null && !carried.isEmpty()) {
-                sb.append("带着：").append(carried);
+                sb.append("carried: ").append(carried);
             }
-            String text = sb.toString();
-            while (text.endsWith("；")) {
-                text = text.substring(0, text.length() - 1);
+            String text = sb.toString().trim();
+            while (text.endsWith(";")) {
+                text = text.substring(0, text.length() - 1).trim();
             }
             return text;
         } catch (Exception e) {
@@ -856,8 +819,8 @@ public class PerceptionService {
      *
      * @return 扣掉已装备件数后的清单
      */
-    private static List<com.holzyn.actor.shared.dto.ItemView> stripWorn(
-            List<com.holzyn.actor.shared.dto.ItemView> items, java.util.Map<String, Integer> worn) {
+    private static List<com.holzyn.actor.shared.dto.item.ItemView> stripWorn(
+            List<com.holzyn.actor.shared.dto.item.ItemView> items, java.util.Map<String, Integer> worn) {
         if (items == null || items.isEmpty()) {
             return items == null ? List.of() : items;
         }
@@ -865,8 +828,8 @@ public class PerceptionService {
             return items;
         }
         java.util.Map<String, Integer> left = new java.util.HashMap<>(worn);
-        List<com.holzyn.actor.shared.dto.ItemView> out = new java.util.ArrayList<>(items.size());
-        for (com.holzyn.actor.shared.dto.ItemView it : items) {
+        List<com.holzyn.actor.shared.dto.item.ItemView> out = new java.util.ArrayList<>(items.size());
+        for (com.holzyn.actor.shared.dto.item.ItemView it : items) {
             if (it == null) {
                 continue;
             }
@@ -878,7 +841,7 @@ public class PerceptionService {
             left.put(it.itemKey(), 0);
             int rest = it.quantity() - take;
             if (rest > 0) {
-                out.add(new com.holzyn.actor.shared.dto.ItemView(it.itemKey(), it.name(),
+                out.add(new com.holzyn.actor.shared.dto.item.ItemView(it.itemKey(), it.name(),
                         it.category(), rest, it.quality(), it.durability(), it.equipSlot()));
             }
         }
@@ -912,9 +875,6 @@ public class PerceptionService {
         if (projectId == null || locationName == null || locationName.isBlank()) {
             return "";
         }
-        if (inventoryPort == null || locationQueryPort == null) {
-            return "";
-        }
         if (itemDomainDisabled()) {
             return "";
         }
@@ -926,12 +886,12 @@ public class PerceptionService {
             if (locId == null) {
                 return "";
             }
-            List<com.holzyn.actor.shared.dto.ItemView> stock =
+            List<com.holzyn.actor.shared.dto.item.ItemView> stock =
                     inventoryPort.list(projectId, "loc:" + locId);
-            StringBuilder sb = new StringBuilder("【此处的货】");
+            StringBuilder sb = new StringBuilder("【Goods here】");
             int shown = 0;
             int total = 0;
-            for (com.holzyn.actor.shared.dto.ItemView it : stock) {
+            for (com.holzyn.actor.shared.dto.item.ItemView it : stock) {
                 if (it == null || it.quantity() <= 0) {
                     continue;
                 }
@@ -944,20 +904,20 @@ public class PerceptionService {
                     continue;
                 }
                 if (shown > 0) {
-                    sb.append("、");
+                    sb.append(", ");
                 }
-                sb.append(it.name()).append("×").append(it.quantity());
+                sb.append(it.name()).append(" x").append(it.quantity());
                 shown++;
             }
             if (total == 0) {
                 // 聚落（村/镇）本来就没有柜台，别硬说「柜台空空」；只有真·店铺才提示空柜台
                 return shopLike(locationName)
-                        ? "【此处的货】柜台空空如也，什么也没得卖。" : "";
+                        ? "【Goods here】The counter is empty - nothing for sale." : "";
             }
             if (total > shown) {
-                sb.append(" 等 ").append(total).append(" 样");
+                sb.append(" and ").append(total).append(" kinds in all");
             }
-            sb.append("。可以买，也可以把身上多余的东西卖给他。");
+            sb.append(". You can buy here, or sell him whatever you carry in excess.");
             return sb.toString();
         } catch (Exception e) {
             log.warn("[感知] 【此处的货】段注入失败（跳过）: loc={} : {}", locationName, e.getMessage());
@@ -991,26 +951,27 @@ public class PerceptionService {
      */
     private String craftSegment(Long projectId, String characterRef, String locationName, Long gameSecond) {
         if (projectId == null || characterRef == null || characterRef.isBlank()
-                || locationName == null || locationName.isBlank() || craftPort == null) {
+                || locationName == null || locationName.isBlank() ) {
             return "";
         }
         if (itemDomainDisabled()) {
             return "";
         }
         try {
-            if (craftPort == null || !craftPort.enabled()) {
+            if (!craftPort.enabled()) {
                 return "";
             }
-            java.util.List<com.holzyn.actor.shared.dto.CraftRecipeView> catalog =
+            java.util.List<com.holzyn.actor.shared.dto.item.CraftRecipeView> catalog =
                     craftPort.catalogOf(projectId);
             if (catalog == null || catalog.isEmpty()) {
                 return "";
             }
-            java.util.List<com.holzyn.actor.shared.dto.ItemView> inventory =
-                    inventoryPort == null ? java.util.List.of() : inventoryPort.list(projectId, characterRef);
-            StringBuilder sb = new StringBuilder("【能做的活】");
+            java.util.List<com.holzyn.actor.shared.dto.item.ItemView> inventory =
+                    com.holzyn.actor.shared.util.ItemAvailability.inventoryAvailable(inventoryPort, itemPolicyPort)
+                            ? inventoryPort.list(projectId, characterRef) : java.util.List.of();
+            StringBuilder sb = new StringBuilder("【Work available】");
             int shown = 0;
-            for (com.holzyn.actor.shared.dto.CraftRecipeView recipe : catalog) {
+            for (com.holzyn.actor.shared.dto.item.CraftRecipeView recipe : catalog) {
                 if (recipe == null) {
                     continue;
                 }
@@ -1019,23 +980,23 @@ public class PerceptionService {
                     continue;
                 }
                 if (shown > 0) {
-                    sb.append("；");
+                    sb.append("; ");
                 }
                 sb.append(recipe.recipeKey());
                 if (recipe.inputs() != null && !recipe.inputs().isEmpty()) {
-                    sb.append("（要");
+                    sb.append(" (needs ");
                     for (int i = 0; i < recipe.inputs().size(); i++) {
                         if (i > 0) {
-                            sb.append("、");
+                            sb.append(", ");
                         }
                         sb.append(recipe.inputs().get(i).itemKey())
-                                .append("×").append(recipe.inputs().get(i).qty());
+                                .append(" x").append(recipe.inputs().get(i).qty());
                     }
-                    java.util.List<com.holzyn.actor.shared.dto.MaterialGap> gaps =
+                    java.util.List<com.holzyn.actor.shared.dto.item.MaterialGap> gaps =
                             com.holzyn.actor.shared.util.CraftRules.gapsOf(recipe, inventory, 1);
                     sb.append(gaps == null || gaps.isEmpty()
-                            ? "，身上都够" : "，少" + gaps.get(0).describe());
-                    sb.append("）");
+                            ? ", all in hand" : ", short " + gaps.get(0).describe());
+                    sb.append(")");
                 }
                 shown++;
                 if (shown >= 3) {
@@ -1045,7 +1006,7 @@ public class PerceptionService {
             if (shown == 0) {
                 return "";
             }
-            sb.append("。说一句「生火做一件…」就能动手。");
+            sb.append(". Say \"light the fire and make one\" to start.");
             return sb.toString();
         } catch (Exception e) {
             log.debug("[感知] 【能做的活】段生成失败（跳过）: loc={} : {}", locationName, e.getMessage());
@@ -1080,7 +1041,7 @@ public class PerceptionService {
      * 无内容/服务未装配/异常返回空串（静默降级不阻断感知主流程）。
      */
     private String worldDynamicsSegment(Long projectId, String characterRef, Long gameSecond) {
-        if (worldPerceptionPort == null || projectId == null || characterRef == null || characterRef.isBlank()) {
+        if (projectId == null || characterRef == null || characterRef.isBlank()) {
             return "";
         }
         try {
@@ -1092,7 +1053,7 @@ public class PerceptionService {
     }
 
     /**
-     * 【我所知道的事】段：复用 {@link com.holzyn.actor.shared.port.WorldFactPort}
+     * 【我所知道的事】段：复用 {@link com.holzyn.actor.shared.port.world.WorldFactPort}
      * 的固定格式（含来源注脚与 stateVersion）。没有任何认知时仍输出版本行，
      * 让 A33“每条决策输入都能复现当时世界版本”对零认知角色也成立。
      *
@@ -1107,7 +1068,7 @@ public class PerceptionService {
      * @return 段文本（未装配/异常返回空串）
      */
     public String worldFactsSegment(Long projectId, String characterRef, Long gameSecond) {
-        if (worldFactQuery == null || projectId == null
+        if (projectId == null
                 || characterRef == null || characterRef.isBlank()) {
             return "";
         }
@@ -1124,7 +1085,7 @@ public class PerceptionService {
                 return digest;
             }
             String version = worldFactQuery.stateVersion(projectId, gs);
-            return version == null || version.isBlank() ? "" : "[世界状态版本 " + version + "]";
+            return version == null || version.isBlank() ? "" : "[World state version " + version + "]";
         } catch (Exception e) {
             log.warn("[感知] 【我所知道的事】段注入失败（跳过）: {}", e.getMessage());
             return "";
@@ -1145,9 +1106,6 @@ public class PerceptionService {
         if (view != null) {
             return view.macroSegment() == null ? "" : view.macroSegment();
         }
-        if (worldPerceptionPort == null) {
-            return "";
-        }
         try {
             return worldPerceptionPort.macroDynamicsSegment(projectId);
         } catch (Exception e) {
@@ -1162,7 +1120,7 @@ public class PerceptionService {
      * 处境）；服务未装配/异常返回空串。
      */
     private String mesoSegment(Long projectId, String characterRef, Long gameSecond) {
-        if (worldPerceptionPort == null || projectId == null || characterRef == null) {
+        if (projectId == null || characterRef == null) {
             return "";
         }
         try {
@@ -1185,9 +1143,6 @@ public class PerceptionService {
         // P3：生计段与宏观段同源同版本（此前两条都不带时刻，会读到「未来」的粮价）
         if (view != null) {
             return view.livelihoodSegment() == null ? "" : view.livelihoodSegment();
-        }
-        if (worldPerceptionPort == null) {
-            return "";
         }
         try {
             return worldPerceptionPort.livelihoodSegment(projectId);
@@ -1222,9 +1177,6 @@ public class PerceptionService {
         if (view != null) {
             return view.environmentSegment() == null ? "" : view.environmentSegment();
         }
-        if (worldPerceptionPort == null) {
-            return "";
-        }
         try {
             return worldPerceptionPort.environmentInjectionSegment(projectId, gameSecond, 120);
         } catch (Exception e) {
@@ -1234,7 +1186,7 @@ public class PerceptionService {
     }
 
     /**
-     * 【当前位置与方向】段（置顶，只读注入）。
+     * 【Position & heading】段（置顶，只读注入）。
      * <p>职责（开发路径 §4.5 ①）：把「我在哪/正去哪」口语化注入感知——<b>永不出现精确坐标</b>
      * （对齐用户「像真人一样无需知道准确坐标」，方位计算零 AI）。</p>
      * <ul>
@@ -1257,14 +1209,13 @@ public class PerceptionService {
      * @return 空间段文本（空串=不注入）
      */
     private String spatialSegment(Long projectId, String characterRef, Long gameSecond) {
-        if (npcSpatialView == null || movementService == null
-                || projectId == null || characterRef == null || characterRef.isBlank()) {
+        if (projectId == null || characterRef == null || characterRef.isBlank()) {
             return "";
         }
         try {
             // V1.1.3-beta.1：坐标一律走统一读口径（权威优先、沙盘回退、回退留 source）——
             // 这一处就是「三方」的第三腿：注入给 AI 的坐标必须与地图渲染/决策用的是同一个数。
-            com.holzyn.actor.shared.dto.SpatialFixView fix =
+            com.holzyn.actor.shared.dto.map.SpatialFixView fix =
                     npcSpatialView.fixOf(projectId, characterRef, gameSecond).orElse(null);
             double x;
             double z;
@@ -1272,9 +1223,7 @@ public class PerceptionService {
                 x = fix.x();
                 z = fix.z();
             } else {
-                com.holzyn.actor.shared.dto.SandboxStateView st = sandboxStateRepository == null
-                        ? null
-                        : sandboxStateRepository.sandboxStateOf(projectId, characterRef).orElse(null);
+                com.holzyn.actor.shared.dto.map.SandboxStateView st = sandboxStateRepository.sandboxStateOf(projectId, characterRef).orElse(null);
                 if (st == null || st.posX() == null || st.posZ() == null) {
                     return "";
                 }
@@ -1287,13 +1236,13 @@ public class PerceptionService {
             String where = authority ? npcSpatialView.featureName(projectId, fix.featureCode()) : null;
             // 权威口径的在途描述：只读权威侧路径行（actor_npc_path，米制坐标），
             // 绝不混用沙盘移动行——两套坐标混用会产出「正走在去河神庙的路上（从铁匠铺出发）」
-            // 这种「方向是 A、出发点是 B」的自相矛盾句（2026-11-04 实测，模型跟着这句走）。
+            // 这种「方向是 A、出发点是 B」的自相矛盾句（实测，模型跟着这句走）。
             if (authority) {
-                com.holzyn.actor.shared.dto.MapPathView ap =
+                com.holzyn.actor.shared.dto.map.MapPathView ap =
                         authorityPath(projectId, characterRef, gameSecond, x, z);
                 if (ap != null) {
                     String target = readablePlaceRef(projectId, ap.toRef());
-                    StringBuilder s = new StringBuilder("【当前位置与方向】正走在去" + target + "的路上（从"
+                    StringBuilder s = new StringBuilder("【Position & heading】正走在去" + target + "的路上（从"
                             + (where == null || where.isBlank() ? "此处" : where.trim()) + "出发");
                     long now = gameSecond == null ? 0L : gameSecond;
                     if (ap.arriveGameSecond() != null && ap.arriveGameSecond() > now) {
@@ -1312,14 +1261,14 @@ public class PerceptionService {
             }
             // 在途（移动中）：正走在去{目标}的路上（{起点方位}→{终点方位}，约{路程}）
             // 只在「坐标来自沙盘」时使用这条链路：沙盘移动行与沙盘坐标同源。
-            com.holzyn.actor.shared.dto.MapMovementView m = authority ? null
+            com.holzyn.actor.shared.dto.map.MapMovementView m = authority ? null
                     : movementService.inTransitMove(projectId, characterRef);
             if (m != null) {
                 String target = m.targetLocationName() == null || m.targetLocationName().isBlank()
                         ? "目的地" : m.targetLocationName().trim();
                 StringBuilder s;
                 if (authority) {
-                    s = new StringBuilder("【当前位置与方向】正走在去" + target + "的路上（从"
+                    s = new StringBuilder("【Position & heading】正走在去" + target + "的路上（从"
                             + (where == null || where.isBlank() ? "此处" : where.trim()) + "出发）");
                 } else {
                     String fromRegion = npcSpatialView.regionAt(projectId,
@@ -1335,7 +1284,7 @@ public class PerceptionService {
                             m.toX() == null ? x : m.toX(), m.toZ() == null ? z : m.toZ());
                     String route = (fromRegion == null ? "村中" : fromRegion) + "→"
                             + (toRegion == null ? "村中" : toRegion);
-                    s = new StringBuilder("【当前位置与方向】正走在去" + target + "的路上（" + route
+                    s = new StringBuilder("【Position & heading】正走在去" + target + "的路上（" + route
                             + "，" + distText + "，往" + bearing + "）");
                 }
                 // 途中遭遇（§4.6 途中可见）：附近角色互为可见 →「迎面遇到李掌柜，点头致意」
@@ -1358,12 +1307,12 @@ public class PerceptionService {
                     ? nearbyTextByAuthority(projectId, characterRef, x, z, "看到")
                     : seeingText(projectId, characterRef, x, z);
             String label = region == null || region.isBlank() ? "附近" : region;
-            return "【当前位置与方向】在" + label
+            return "【Position & heading】在" + label
                     + (seeing.isBlank() ? "" : "；" + seeing)
                     + companyPresenceText(projectId, where)
                     + spatialTail(projectId, x, z, fix, gameSecond);
         } catch (Exception e) {
-            log.warn("[感知] 【当前位置与方向】段注入失败（跳过）: ref={} : {}", characterRef, e.getMessage());
+            log.warn("[感知] 【Position & heading】段注入失败（跳过）: ref={} : {}", characterRef, e.getMessage());
             return "";
         }
     }
@@ -1375,21 +1324,18 @@ public class PerceptionService {
      * 记在 {@code actor_npc_path}；而 {@code actor_movement} 写的是沙盘（0..500）那套坐标。
      * 感知要么全用权威、要么全用沙盘，混着用就会说出「方向是河神庙、出发点却是铁匠铺」。</p>
      */
-    private com.holzyn.actor.shared.dto.MapPathView authorityPath(Long projectId, String characterRef,
+    private com.holzyn.actor.shared.dto.map.MapPathView authorityPath(Long projectId, String characterRef,
                                                                  Long gameSecond,
                                                                  double x, double z) {
-        if (npcSpatialView == null) {
-            return null;
-        }
         try {
-            com.holzyn.actor.shared.dto.MapPathView row =
+            com.holzyn.actor.shared.dto.map.MapPathView row =
                     npcSpatialView.walkingPathOf(projectId, characterRef).orElse(null);
             if (row == null) {
                 return null;
             }
             // 时间窗校验：不在 [出发, 到达] 内的 walking 行是陈旧行（进程被停过、时钟被回拨过、
             // 或者角色被直接摆到别处）。陈旧行一旦被念出来，模型就会说「我正走在去某地」，
-            // 而它其实已经站在另一个地方——这正是 2026-11-04 事故里的那类自相矛盾。
+            // 而它其实已经站在另一个地方——这正是 事故里的那类自相矛盾。
             long now = gameSecond == null ? 0L : gameSecond;
             long depart = row.departGameSecond() == null ? 0L : row.departGameSecond();
             long arrive = row.arriveGameSecond() == null ? Long.MAX_VALUE : row.arriveGameSecond();
@@ -1415,7 +1361,7 @@ public class PerceptionService {
     /**
      * 把 {@code loc:河神庙} / {@code f_xxx} 这类引用说成人话。
      *
-     * <p>2026-11-05：路径行的 {@code toRef} 现在是「解析后的要素 code」（这样到达时坐标行能挂上
+ * <p>路径行的 {@code toRef} 现在是「解析后的要素 code」（这样到达时坐标行能挂上
      * 真正的要素，约束/选项段才查得到地点），所以这里必须能把 code 翻回名字，否则感知会说
      * 「正走在去 f_rice_shop_40 的路上」。</p>
      *
@@ -1434,7 +1380,7 @@ public class PerceptionService {
         if (i >= 0 && i < s.length() - 1) {
             s = s.substring(i + 1).trim();
         }
-        if (s.startsWith("f_") && npcSpatialView != null) {
+        if (s.startsWith("f_") ) {
             try {
                 String name = npcSpatialView.featureName(projectId, s);
                 if (name != null && !name.isBlank()) {
@@ -1455,7 +1401,7 @@ public class PerceptionService {
      *
      * <p>为什么光校验时间窗不够：路径行的 [出发, 到达] 完全可以是「还没到点」的合法窗口，
      * 而人已经被挪到二十米开外——只看时间，感知就会一直念「正走在去河神庙的路上」，
-     * 一站就是好几分钟（2026-11-04 实跑里模型就是跟着这句走的）。所以必须几何校验：
+ * 一站就是好几分钟（实跑里模型就是跟着这句走的）。所以必须几何校验：
      * 当前坐标到这条折线的最短距离超过 {@link #AUTHORITY_PATH_TOLERANCE_M} 米，就判定路径陈旧。</p>
      */
     private static boolean pathMissesPosition(String pointsJson, double x, double z) {
@@ -1499,9 +1445,9 @@ public class PerceptionService {
     }
 
     /**
-     * 【空间约束】段：把「环境」从背景描述变成可执行规则。
+     * 【Space limits】段：把「环境」从背景描述变成可执行规则。
      *
-     * <p><b>为什么需要它（2026-11-04 反事实实验的直接结论）</b>：同一角色、同一目标，只换
+ * <p><b>为什么需要它（反事实实验的直接结论）</b>：同一角色、同一目标，只换
      * 【所在】的环境叙述，动作分布只移动了 2.4%~9.6%（卡方 p=0.76）——环境「被看见」了
      * （120/120 次都在 prompt 里），但没有「被使用」。原因之一是叙述只说明「你在哪」，
      * 没有说明「在这个地方，哪些动作是不合法的」。这一段补的就是后者：地点归属（自家/别人家）+
@@ -1519,23 +1465,23 @@ public class PerceptionService {
      * @return 约束段文本（空串=不注入）
      */
     public String spatialConstraint(Long projectId, String characterRef, Long gameSecond) {
-        if (projectId == null || characterRef == null || characterRef.isBlank() || npcSpatialView == null) {
+        if (projectId == null || characterRef == null || characterRef.isBlank() ) {
             return "";
         }
         try {
-            com.holzyn.actor.shared.dto.SpatialFixView fix =
+            com.holzyn.actor.shared.dto.map.SpatialFixView fix =
                     npcSpatialView.fixOf(projectId, characterRef, gameSecond).orElse(null);
             if (fix == null) {
                 return "";
             }
             // 地点判定统一走 P70 的 placeAt（与「可发生空间按地点重算」同一口径，杜绝两套真相）
-            com.holzyn.actor.shared.dto.MapPlaceView p = npcSpatialView.placeAt(projectId, characterRef);
+            com.holzyn.actor.shared.dto.map.MapPlaceView p = npcSpatialView.placeAt(projectId, characterRef);
             String name = p == null || !p.known()
                     ? npcSpatialView.featureName(projectId, fix.featureCode()) : p.name();
             String category = p == null || p.category() == null ? "" : p.category().trim();
             String place = name == null || name.isBlank() ? "这里" : name.trim();
             String inout = fix.indoor() ? "室内" : "室外";
-            StringBuilder sb = new StringBuilder("【空间约束】你在").append(place)
+            StringBuilder sb = new StringBuilder("【Space limits】你在").append(place)
                     .append("（").append(category.isBlank() ? inout : category + "，" + inout).append("）。");
             boolean hasHome = p != null && p.hasHome();
             boolean mine = p != null && p.mine();
@@ -1557,7 +1503,7 @@ public class PerceptionService {
             } else {
                 sb.append("先认清这是什么地方、这里是谁的地界，再动手。");
             }
-            // 2026-11-05：约束之外再给一句「此处能做/不能做」。
+            // 约束之外再给一句「此处能做/不能做」。
             // 只给约束时，模型知道「该敲门」，但选项里「直接进去」的概率照样 23%~25%（实测 120 次）——
             // 规则句是叙述，选项句才是可对照的判据；打分模型对「不可做」的显式否定更敏感。
             sb.append(affordances(category, hasHome, mine, commerceOf(projectId, place)));
@@ -1569,16 +1515,16 @@ public class PerceptionService {
     }
 
     /**
-     * 【空间选项】段：把「这里是什么地方」翻译成「此处能做 / 不能做」。
+     * 【Space options】段：把「这里是什么地方」翻译成「此处能做 / 不能做」。
      *
-     * <p><b>为什么约束还不够（2026-11-04 实测）</b>：加了【空间约束】之后，四组环境的动作分布
+ * <p><b>为什么约束还不够（实测）</b>：加了【Space limits】之后，四组环境的动作分布
      * 位移均值从 5.6% 只升到 6.3%，「推门进去拿东西」在别人家门口仍有 23.1% 的概率。
      * 约束是「应该怎样」的叙述，选项是「能/不能」的判据——后者能被直接对照到候选动作上。</p>
      *
      * <p>口径与约束同源（同一要素分类 + 同一住户判定），所以不会出现「约束说别人家、
      * 选项说可以随便进」这种自相矛盾。</p>
      *
-     * <p><b>2026-11-08 整世界长跑：可做清单必须跟着「这里的营生」走</b>。原来这张清单是纯静态的
+ * <p><b> 整世界长跑：可做清单必须跟着「这里的营生」走</b>。原来这张清单是纯静态的
      * 按分类写死，于是站在集市上的角色读到的是「停留、说话、观望、歇脚」，站在自家读到的是
      * 「自由进出、生火做饭」——<b>买卖和做活从来不在任何一张清单里</b>。结果是 5 天 20 小时、
      * 432 条决策里只有 1 条含「买」、0 笔成交、0 笔制作。选项句是模型能直接对照的判据，
@@ -1602,39 +1548,39 @@ public class PerceptionService {
                 : "；缺吃食、缺料就去「" + c.market() + "」买，身上多余的也能拿去卖";
         if (hasHome) {
             if (mine) {
-                return "【空间选项】可做：自由进出、生火做饭、取用自己的工具和东西、歇脚"
+                return "【Space options】可做：自由进出、生火做饭、取用自己的工具和东西、歇脚"
                         + marketHint + "；不可做：把别人的东西带走。";
             }
-            return "【空间选项】可做：敲门喊人、在门外等、说明来意；不可做：自己推门进去、翻找或拿走东西"
+            return "【Space options】可做：敲门喊人、在门外等、说明来意；不可做：自己推门进去、翻找或拿走东西"
                     + "（要拿的东西在屋里也一样，得先问过主人）。";
         }
         if (c.stocked() || c.shop()) {
-            return "【空间选项】可做：问价、买东西、把身上多余的东西卖给他、跟掌柜搭话"
+            return "【Space options】可做：问价、买东西、把身上多余的东西卖给他、跟掌柜搭话"
                     + (c.stocked() ? "（柜台上有货）" : "（柜台空着，问价也行）")
                     + "；不可做：自己进后堂取货、拿了东西不给钱。";
         }
         if (c.workshop() || "工坊".equals(cat)) {
-            return "【空间选项】可做：生炉子/上工台动手做活、借用工具、跟工匠谈活儿、把料做成东西"
+            return "【Space options】可做：生炉子/上工台动手做活、借用工具、跟工匠谈活儿、把料做成东西"
                     + "；不可做：擅自动用别人的工具和料。";
         }
         if ("生产".equals(cat) || "水工".equals(cat)) {
-            return "【空间选项】可做：走田埂、找干活的人说话、搭把手" + marketHint
+            return "【Space options】可做：走田埂、找干活的人说话、搭把手" + marketHint
                     + "；不可做：踩庄稼、私自开闸放水、拿走农具。";
         }
         if ("公共".equals(cat)) {
-            return "【空间选项】可做：停留、说话、观望、歇脚" + marketHint
+            return "【Space options】可做：停留、说话、观望、歇脚" + marketHint
                     + "；不可做：占着道挡人、大声吵嚷、动公家的东西。";
         }
         if ("自然".equals(cat)) {
-            return "【空间选项】可做：赶路、问路、找地方歇脚" + marketHint
+            return "【Space options】可做：赶路、问路、找地方歇脚" + marketHint
                     + "；不可做：夜里独自往没灯的地方钻、踩踏青苗。";
         }
-        return "【空间选项】可做：先看清地界、找人问一声再动" + marketHint
+        return "【Space options】可做：先看清地界、找人问一声再动" + marketHint
                 + "；不可做：把不认识的院子当成自己家。";
     }
 
     /**
-     * 此处营生属性（【空间选项】用）：像不像柜台、柜台上有没有货、有没有能动手的炉子/工台，
+     * 此处营生属性（【Space options】用）：像不像柜台、柜台上有没有货、有没有能动手的炉子/工台，
      * 以及这个世界里第一个能买卖的地点（给「去哪买」用）。
      *
      * @param shop     像店铺/集市
@@ -1661,14 +1607,14 @@ public class PerceptionService {
      * @return 营生属性（始终非空）
      */
     private Commerce commerceOf(Long projectId, String name) {
-        if (projectId == null || locationQueryPort == null) {
+        if (projectId == null ) {
             return Commerce.NONE;
         }
         try {
-            java.util.List<com.holzyn.actor.shared.dto.WorldLocationView> locations =
+            java.util.List<com.holzyn.actor.shared.dto.world.WorldLocationView> locations =
                     locationQueryPort.locationsOf(projectId);
             String market = null;
-            for (com.holzyn.actor.shared.dto.WorldLocationView loc : locations) {
+            for (com.holzyn.actor.shared.dto.world.WorldLocationView loc : locations) {
                 if (loc != null && loc.name() != null
                         && shopLike(loc.name())) {
                     market = loc.name().trim();
@@ -1678,7 +1624,7 @@ public class PerceptionService {
             // 没有店铺的世界（实测常见：只有「青溪村 / 临溪镇」两个地点）→ 退回第一个聚落：
             // 聚落本身就是交易发生的地方（与 ProvisionKit.forLocation 的铺货口径一致）。
             if (market == null) {
-                for (com.holzyn.actor.shared.dto.WorldLocationView loc : locations) {
+                for (com.holzyn.actor.shared.dto.world.WorldLocationView loc : locations) {
                     if (loc != null && loc.name() != null
                             && settlementLike(loc.name())) {
                         market = loc.name().trim();
@@ -1695,10 +1641,10 @@ public class PerceptionService {
             boolean stocked = false;
             // 柜台不一定叫「铺」：聚落里的集市同样有货（isMarketLike 与铺货同口径）
             if (marketLike(here)
-                    && inventoryPort != null && !itemDomainDisabled()) {
+                    && !itemDomainDisabled()) {
                 Long locId = findLocationId(projectId, here, locations);
                 if (locId != null) {
-                    for (com.holzyn.actor.shared.dto.ItemView it : inventoryPort.list(projectId, "loc:" + locId)) {
+                    for (com.holzyn.actor.shared.dto.item.ItemView it : inventoryPort.list(projectId, "loc:" + locId)) {
                         if (it != null && it.quantity() > 0 && !"currency".equalsIgnoreCase(it.category())) {
                             stocked = true;
                             break;
@@ -1734,12 +1680,12 @@ public class PerceptionService {
     }
 
     /**
-     * 物品域是否关闭（P39；未装配端口按「没关」处理，与旧 {@code itemProperties == null} 同口径）。
+     * 物品域是否关闭（P39；端口缺席与开关关闭是同一事实的两半，判定收在 {@link com.holzyn.actor.shared.util.ItemAvailability}）。
      *
      * @return true=关闭
      */
     private boolean itemDomainDisabled() {
-        return itemPolicyPort != null && !itemPolicyPort.itemEnabled();
+        return !com.holzyn.actor.shared.util.ItemAvailability.inventoryAvailable(inventoryPort, itemPolicyPort);
     }
 
     /**
@@ -1750,7 +1696,7 @@ public class PerceptionService {
      * @return true=可买卖
      */
     private boolean marketLike(String locationName) {
-        return provisionQueryPort != null && provisionQueryPort.isMarketLike(locationName);
+        return provisionQueryPort.isMarketLike(locationName);
     }
 
     /**
@@ -1761,7 +1707,7 @@ public class PerceptionService {
      * @return true=像店铺
      */
     private boolean shopLike(String locationName) {
-        return provisionQueryPort != null && provisionQueryPort.isShopLike(locationName);
+        return provisionQueryPort.isShopLike(locationName);
     }
 
     /**
@@ -1772,7 +1718,7 @@ public class PerceptionService {
      * @return true=聚落
      */
     private boolean settlementLike(String locationName) {
-        return provisionQueryPort != null && provisionQueryPort.isSettlement(locationName);
+        return provisionQueryPort.isSettlement(locationName);
     }
 
     /**
@@ -1782,8 +1728,8 @@ public class PerceptionService {
      *
      * @return 形如「面包×3、水×2」；没有物品返回空串
      */
-    private String carriedText(java.util.List<com.holzyn.actor.shared.dto.ItemView> items) {
-        return provisionQueryPort == null ? "" : provisionQueryPort.renderCarried(items, 8);
+    private String carriedText(java.util.List<com.holzyn.actor.shared.dto.item.ItemView> items) {
+        return provisionQueryPort.renderCarried(items, 8);
     }
 
     /**
@@ -1798,24 +1744,21 @@ public class PerceptionService {
      * @return 地点 ID 或 null
      */
     private Long findLocationId(Long projectId, String name,
-                                java.util.List<com.holzyn.actor.shared.dto.WorldLocationView> locations) {
+                                java.util.List<com.holzyn.actor.shared.dto.world.WorldLocationView> locations) {
         if (name == null || name.isBlank()) {
             return null;
         }
-        java.util.List<com.holzyn.actor.shared.dto.WorldLocationView> rows = locations;
+        java.util.List<com.holzyn.actor.shared.dto.world.WorldLocationView> rows = locations;
         if (rows == null) {
-            if (locationQueryPort == null) {
-                return null;
-            }
             rows = locationQueryPort.locationsOf(projectId);
         }
         String wanted = name.trim();
-        for (com.holzyn.actor.shared.dto.WorldLocationView loc : rows) {
+        for (com.holzyn.actor.shared.dto.world.WorldLocationView loc : rows) {
             if (loc != null && wanted.equals(loc.name())) {
                 return loc.id();
             }
         }
-        for (com.holzyn.actor.shared.dto.WorldLocationView loc : rows) {
+        for (com.holzyn.actor.shared.dto.world.WorldLocationView loc : rows) {
             if (loc != null && loc.name() != null && !loc.name().isBlank()
                     && (loc.name().contains(wanted) || wanted.contains(loc.name()))) {
                 return loc.id();
@@ -1848,10 +1791,7 @@ public class PerceptionService {
      * @return 尾巴文本（始终以「；」开头；为空返回空串）
      */
     private String spatialTail(Long projectId, double x, double z,
-                               com.holzyn.actor.shared.dto.SpatialFixView fix, Long gameSecond) {
-        if (npcSpatialView == null) {
-            return "";
-        }
+                               com.holzyn.actor.shared.dto.map.SpatialFixView fix, Long gameSecond) {
         try {
             long gs = fix != null && fix.gameSecond() > 0
                     ? fix.gameSecond()
@@ -1861,12 +1801,12 @@ public class PerceptionService {
             if (fix != null && fix.featureCode() != null && !fix.featureCode().isBlank()) {
                 sb.append("；所在要素 ").append(fix.featureCode());
             }
-            java.util.List<com.holzyn.actor.shared.dto.SpatialCandidateView> cands =
+            java.util.List<com.holzyn.actor.shared.dto.map.SpatialCandidateView> cands =
                     npcSpatialView.candidates(projectId, x, z, 0); // 0=用 map 的默认条数（唯一口径在提供方）
             if (!cands.isEmpty()) {
                 sb.append("；附近可达");
                 for (int i = 0; i < cands.size(); i++) {
-                    com.holzyn.actor.shared.dto.SpatialCandidateView c = cands.get(i);
+                    com.holzyn.actor.shared.dto.map.SpatialCandidateView c = cands.get(i);
                     sb.append(i == 0 ? " " : "、")
                             .append(c.ref()).append('(')
                             .append(Math.round(c.distanceM())).append("米,")
@@ -1901,19 +1841,16 @@ public class PerceptionService {
      */
     private String nearbyTextByAuthority(Long projectId, String characterRef,
                                          double x, double z, String verb) {
-        if (npcSpatialView == null) {
-            return "";
-        }
         try {
             // 半径/条数传 0 = 用 map 的默认值（60 米 / 2 人）：这两个数是地点口径的一部分，
             // 复制到感知层就会在调整时只改一处，产出「决策说旁边有人、感知说没有」。
-            java.util.List<com.holzyn.actor.shared.dto.SpatialFixView> near =
+            java.util.List<com.holzyn.actor.shared.dto.map.SpatialFixView> near =
                     npcSpatialView.nearbyAuthority(projectId, x, z, characterRef, 0, 2);
             if (near == null || near.isEmpty()) {
                 return "";
             }
             java.util.List<String> names = new ArrayList<>();
-            for (com.holzyn.actor.shared.dto.SpatialFixView f : near) {
+            for (com.holzyn.actor.shared.dto.map.SpatialFixView f : near) {
                 String name = f.npcName();
                 if (name == null || name.isBlank()) {
                     name = npcName(projectId, f.npcRef());
@@ -1934,7 +1871,7 @@ public class PerceptionService {
     }
 
     /**
-     * 和你站在同一个地方的「你的人」：玩家化身与跟随中的陪伴影子。
+     * 和你站在同一个地方的玩家化身。
      *
      * <p><b>为什么按地点名比对而不是算距离</b>：世界里有两套坐标（米制与沙盘格），
      * 距离判定已经有自己的入口（{@code SpatialQueryPort} 的半径与格距换算）。感知层再算一次
@@ -1944,9 +1881,6 @@ public class PerceptionService {
      * <p><b>为什么只在驻留段注入</b>：在途的角色位置是「正走在路上」的一个瞬间，
      * 对他说「他就在旁边」没有意义——路上遇到谁由 {@code encounterText} 负责。</p>
      *
-     * <p><b>为什么化成同一句话</b>：NPC 的所见里，「你」和「跟着你的人」在他的位置上是一回事：
-     * 都在这个地点。分成两句（「他也在」「她也在」）会让提示词里出现两行主语不明的补充，
-     * 而模型最需要的只是知道「这儿有谁」。</p>
      *
      * @param projectId 项目 ID
      *
@@ -1967,22 +1901,6 @@ public class PerceptionService {
                         .ifPresent(names::add);
             } catch (Exception e) {
                 log.debug("[感知] 玩家在场判定失败（跳过）: project={} : {}", projectId, e.getMessage());
-            }
-        }
-        if (companionPresencePort != null) {
-            try {
-                for (com.holzyn.actor.shared.dto.CompanionPresenceView shadow
-                        : companionPresencePort.presentAt(projectId)) {
-                    if (shadow == null || !shadow.visible() || !samePlace(shadow.locationKey(), placeOfNpc)) {
-                        continue;
-                    }
-                    String name = blankTo(shadow.displayName(), null);
-                    if (name != null && !names.contains(name)) {
-                        names.add(name);
-                    }
-                }
-            } catch (Exception e) {
-                log.debug("[感知] 陪伴在场判定失败（跳过）: project={} : {}", projectId, e.getMessage());
             }
         }
         return names.isEmpty() ? "" : "；" + String.join("、", names) + "也在这里";
@@ -2105,7 +2023,7 @@ public class PerceptionService {
      * 失败静默不阻断感知主流程。</p>
      */
     private void writeWorkingSnapshots(Long projectId, String characterRef, PerceptionVO vo) {
-        if (!workingPerceptionEnabled || memoryWorkingService == null
+        if (!workingPerceptionEnabled
                 || projectId == null || characterRef == null || characterRef.isBlank() || vo == null) {
             return;
         }
@@ -2140,7 +2058,7 @@ public class PerceptionService {
      * L1：取该角色【当前情境】热缓冲注入段（active 工作项 ≤5；无内容返回空串）。
      */
     private String workingSegment(Long projectId, String characterRef) {
-        if (memoryWorkingService == null || projectId == null || characterRef == null || characterRef.isBlank()) {
+        if (projectId == null || characterRef == null || characterRef.isBlank()) {
             return "";
         }
         try {
@@ -2187,13 +2105,11 @@ public class PerceptionService {
             // → null → 下方回退中文默认「空闲」（零阻断，绝不抛异常中断感知组装）
             String rawState = null;
             String lastAction = null;
-            if (npcActivityStateService != null) {
-                com.holzyn.actor.shared.dto.ActivityUpdateView runState =
-                        npcActivityStateService.activityOf(projectId, characterRef);
-                if (runState != null) {
-                    rawState = runState.state();
-                    lastAction = runState.lastAction();
-                }
+            com.holzyn.actor.shared.dto.character.ActivityUpdateView runState =
+                    npcActivityStateService.activityOf(projectId, characterRef);
+            if (runState != null) {
+                rawState = runState.state();
+                lastAction = runState.lastAction();
             }
             String state = (rawState == null || rawState.isBlank() ? "空闲" : rawState)
                     + (lastAction == null || lastAction.isBlank()
@@ -2218,17 +2134,44 @@ public class PerceptionService {
      */
     private List<String> visibleEvents(Long projectId, String characterRef, Long locationId) {
         try {
+            // Over-fetch because bookkeeping rows are dropped below; without the margin a burst
+            // of relation events would leave the character with an empty list.
             List<WorldEventView> events = worldEventBus.query(projectId,
-                    EventQuery.forCharacter(characterRef, locationId, null, MAX_VISIBLE_EVENTS));
+                    EventQuery.forCharacter(characterRef, locationId, null, MAX_VISIBLE_EVENTS * 4));
             List<String> out = new ArrayList<>();
             for (WorldEventView e : events) {
+                if (isBookkeeping(e)) {
+                    continue;
+                }
                 out.add(eventText(e));
+                if (out.size() >= MAX_VISIBLE_EVENTS) {
+                    break;
+                }
             }
             return out;
         } catch (Exception e) {
             log.warn("[感知] 可见事件查询失败：project={} ref={} : {}", projectId, characterRef, e.getMessage());
             return List.of();
         }
+    }
+
+    /**
+     * Relation learning and world-frame rows are engine accounting ("好感 15→24（累计 Δ9，7 次往来）",
+     * "第377715日世界帧已生成（来源=ai）"), not something anyone can watch happen. They used to fill
+     * the visible-event list, and from there the thought bubble, so residents narrated their own
+     * affinity counters and the frame generator's completion log. The character's current relation
+     * state still reaches the prompt through 【关键关系】.
+     *
+     * @param e event view (may be null)
+     *
+     * @return true when the event is bookkeeping rather than an observable occurrence
+     */
+    static boolean isBookkeeping(WorldEventView e) {
+        if (e == null) {
+            return false;
+        }
+        String kind = e.getKind() == null ? "" : e.getKind().trim();
+        return "relation".equalsIgnoreCase(kind) || "world_frame".equalsIgnoreCase(kind);
     }
 
     /**
@@ -2256,7 +2199,7 @@ public class PerceptionService {
             if (q.length() == 0) {
                 return List.of();
             }
-            Long userId = currentUserProvider == null ? 1L : currentUserProvider.currentUserId();
+            Long userId = currentUserProvider.currentUserId();
             // ：npc:{id} 不再编码类型，此处按意图 B 处理——「角色级知识仅特殊型并入」属只有特殊型
             // 才做的行为（普通型仍传 null=仅项目级知识），类型改由契约端口查档案判定
             Long characterId = characterQueryPort.isCommonNpc(projectId, characterRef)
@@ -2291,6 +2234,11 @@ public class PerceptionService {
 
     /**
      * 事件 → 展示文本（标题 + 内容首行，避免整段过长）。
+     *
+     * <p><b>正文已经把标题说过一遍时只留标题</b>：标题天然形如「谁：做了什么」，正文首行通常是
+     * 同一句动作（「做了什么（目标：…）」），直接拼起来就是
+     * 「钱三斤：寻水洗漱：寻水洗漱（目标：寻水洗漱）」——同一件事说三遍，而这段文本会进入
+     * 角色想法气泡与感知注入，是玩家最容易看到的复读来源之一。</p>
      */
     static String eventText(WorldEventView e) {
         if (e == null) {
@@ -2302,10 +2250,31 @@ public class PerceptionService {
             return title;
         }
         String firstLine = content.trim().split("\\n")[0].trim();
-        if (firstLine.isBlank() || firstLine.equals(title)) {
+        if (firstLine.isBlank() || firstLine.equals(title) || repeatsTitle(title, firstLine)) {
             return title;
         }
         return title + "：" + firstLine;
+    }
+
+    /**
+     * 正文开头是否已把标题的「做了什么」说过一遍。
+     *
+     * @param title 事件标题（形如「角色名：动作」）
+     *
+     * @param body 事件正文首行
+     *
+     * @return true 表示重复
+     */
+    static boolean repeatsTitle(String title, String body) {
+        if (title == null || body == null) {
+            return false;
+        }
+        int colon = title.lastIndexOf('：');
+        if (colon < 0 || colon == title.length() - 1) {
+            return false;
+        }
+        String tail = title.substring(colon + 1).replace("…", "").trim();
+        return !tail.isEmpty() && body.startsWith(tail);
     }
 
     /**
@@ -2313,7 +2282,7 @@ public class PerceptionService {
      */
     private List<String> relationSummary(Long projectId, String characterRef, String ownName) {
         try {
-            List<com.holzyn.actor.shared.dto.CharacterRelationView> all =
+            List<com.holzyn.actor.shared.dto.character.CharacterRelationView> all =
                     characterQueryPort.relationsOfProject(projectId);
             if (all.isEmpty()) {
                 return List.of();
@@ -2323,7 +2292,7 @@ public class PerceptionService {
             Long id = NpcRefs.idOf(characterRef);
             boolean byName = id == null;
             List<String> out = new ArrayList<>();
-            for (com.holzyn.actor.shared.dto.CharacterRelationView r : all) {
+            for (com.holzyn.actor.shared.dto.character.CharacterRelationView r : all) {
                 if (byName) {
                     if (ownName == null || ownName.isBlank()
                             || !(ownName.equals(r.fromName()) || ownName.equals(r.toName()))) {
@@ -2363,7 +2332,7 @@ public class PerceptionService {
     /**
      * 关系的「另一方」名称：返回与当前角色不同的端点名。
      */
-    private String otherName(com.holzyn.actor.shared.dto.CharacterRelationView r, Long id, String ownName) {
+    private String otherName(com.holzyn.actor.shared.dto.character.CharacterRelationView r, Long id, String ownName) {
         if (id != null) {
             if (id.equals(r.fromCharacterId())) {
                 return r.toName() == null || r.toName().isBlank() ? "对方" : r.toName();

@@ -20,21 +20,21 @@ package com.holzyn.actor.domain.world.effect.service;
 
 import com.holzyn.actor.domain.combat.model.CombatRequest;
 import com.holzyn.actor.domain.combat.model.CombatResult;
-import com.holzyn.actor.shared.port.ActionPlanPort;
-import com.holzyn.actor.shared.port.CharacterRelationPort;
-import com.holzyn.actor.shared.port.CombatPort;
-import com.holzyn.actor.shared.port.MemoryPort;
-import com.holzyn.actor.shared.port.InventoryPort;
-import com.holzyn.actor.shared.port.NpcStatePort;
-import com.holzyn.actor.shared.dto.CraftJobResult;
-import com.holzyn.actor.shared.dto.CraftStartRequest;
-import com.holzyn.actor.shared.port.CraftPort;
-import com.holzyn.actor.shared.port.EquipmentPort;
-import com.holzyn.actor.shared.dto.DurabilityChange;
-import com.holzyn.actor.shared.port.ItemPolicyPort;
-import com.holzyn.actor.shared.dto.TradeRequest;
-import com.holzyn.actor.shared.dto.TradeResult;
-import com.holzyn.actor.shared.port.MarketPort;
+import com.holzyn.actor.shared.port.agent.ActionPlanPort;
+import com.holzyn.actor.shared.port.character.CharacterRelationPort;
+import com.holzyn.actor.shared.port.character.CombatPort;
+import com.holzyn.actor.shared.port.memory.MemoryPort;
+import com.holzyn.actor.shared.port.item.InventoryPort;
+import com.holzyn.actor.shared.port.character.NpcStatePort;
+import com.holzyn.actor.shared.dto.item.CraftJobResult;
+import com.holzyn.actor.shared.dto.item.CraftStartRequest;
+import com.holzyn.actor.shared.port.item.CraftPort;
+import com.holzyn.actor.shared.port.item.EquipmentPort;
+import com.holzyn.actor.shared.dto.item.DurabilityChange;
+import com.holzyn.actor.shared.port.item.ItemPolicyPort;
+import com.holzyn.actor.shared.dto.item.TradeRequest;
+import com.holzyn.actor.shared.dto.item.TradeResult;
+import com.holzyn.actor.shared.port.item.MarketPort;
 import com.holzyn.actor.domain.world.adjudicate.model.EffectOp;
 import com.holzyn.actor.domain.world.effect.model.EffectApplyException;
 import com.holzyn.actor.domain.world.effect.model.EffectContext;
@@ -72,10 +72,11 @@ import static org.mockito.Mockito.when;
 import com.holzyn.actor.domain.world.effect.service.EffectApplierImpl;
 
 /**
- * EffectApplier 9 op 单测（V1.2 M3 A16/A17）。
+ * Unit tests for the nine EffectApplier operations (V1.2 A16 and A17).
  *
- * <p>重点：fact.* 的 source_event_id 必填、默认幂等键 plan:{id}:op:{i}、
- * 物品域未装配降级跳过、第二个 op 失败时异常下标正确（整批回滚由事务代理保证）。</p>
+ * The focus is that fact operations require source_event_id, that the default idempotency key is plan:{id}:op:{i}, that
+ * an unwired item domain degrades to a skip, and that a failure in the second operation reports the right index; the
+ * transaction proxy is what guarantees the batch rolls back as a whole.
  */
 class EffectApplierImplTest {
 
@@ -112,6 +113,10 @@ class EffectApplierImplTest {
         ReflectionTestUtils.setField(applier, "infoDiffusionService", infoService);
         ReflectionTestUtils.setField(applier, "worldMemoryService", worldMemoryService);
         ReflectionTestUtils.setField(applier, "actionPlanPort", actionPlanPort);
+        com.holzyn.actor.testsupport.PortStubs.fill(applier);
+        // InventoryPort is the one contract the assembly may leave unbound (item provider switched off), and
+        // most cases here describe that deployment: the op reports "no inventory" instead of being applied.
+        ReflectionTestUtils.setField(applier, "inventoryPort", null);
     }
 
     @Test
@@ -214,7 +219,7 @@ class EffectApplierImplTest {
         applier.applyWithReport(List.of(new EffectOp("memory.add", body, "mem:1")), ctx(99L));
 
         verify(memoryPort).recordObservation(
-                new com.holzyn.actor.shared.dto.MemoryWrite(7L, "npc:1", "他记得那晚的雨", 4, "AI"));
+                new com.holzyn.actor.shared.dto.memory.MemoryWrite(7L, "npc:1", "他记得那晚的雨", 4, "AI"));
     }
 
     @Test
@@ -270,6 +275,9 @@ class EffectApplierImplTest {
     @Test
     @DisplayName("market.trade：物品域未装配 → SKIPPED_NO_INVENTORY")
     void marketTradeWithoutPortIsSkipped() {
+        // InventoryPort is the one contract that may be absent (item provider switched off), so the case
+        // states that absence instead of relying on an unset field.
+        ReflectionTestUtils.setField(applier, "inventoryPort", null);
         ObjectNode body = mapper.createObjectNode()
                 .put("seller", "loc:9").put("itemKey", "bread").put("qty", 1);
         EffectReport report = applier.applyWithReport(List.of(
@@ -324,6 +332,9 @@ class EffectApplierImplTest {
     @Test
     @DisplayName("craft.make：物品域未装配 → SKIPPED_NO_INVENTORY")
     void craftMakeWithoutPortIsSkipped() {
+        // InventoryPort is the one contract that may be absent (item provider switched off), so the case
+        // states that absence instead of relying on an unset field.
+        ReflectionTestUtils.setField(applier, "inventoryPort", null);
         ObjectNode body = mapper.createObjectNode()
                 .put("recipeKey", "打柴刀").put("batches", 1);
         EffectReport report = applier.applyWithReport(List.of(
@@ -396,7 +407,7 @@ class EffectApplierImplTest {
         assertEquals(1, e.index());
     }
 
-    // ==================== I4：item.equip / item.repair / combat.strike ====================
+    // ==================== I4: item.equip, item.repair and combat.strike ====================
 
     @Test
     @DisplayName("I4 item.equip：物品域未装配 → SKIPPED_NO_INVENTORY")
@@ -525,7 +536,7 @@ class EffectApplierImplTest {
         CombatPort combat = mock(CombatPort.class);
         when(combat.enabled()).thenReturn(true);
         when(combat.strike(anyLong(), anyString(), anyString(), any(), anyLong(), any(), anyString()))
-                .thenReturn(new com.holzyn.actor.shared.dto.CombatStrikeResult(8, "hit", "柴刀", 100, 92));
+                .thenReturn(new com.holzyn.actor.shared.dto.character.CombatStrikeResult(8, "hit", "柴刀", 100, 92));
         ReflectionTestUtils.setField(applier, "inventoryPort", inventoryPort);
         ReflectionTestUtils.setField(applier, "combatPort", combat);
         ObjectNode body = mapper.createObjectNode().put("target", "npc:2").put("weaponKey", "柴刀");

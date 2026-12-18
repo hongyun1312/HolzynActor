@@ -34,46 +34,50 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * P3 守卫：世界视图只有一个消费方、一个实现方，且角色引擎不直读世界持久层。
+ * P3 guard: the world view has exactly one consumer and one implementation, and the character engine never
+ * reads the world persistence layer directly.
  *
- * <p><b>为什么需要源码扫描</b>：「单一入口」不是一次搬迁就永久成立的结论——只要
- * {@code WorldViewPort} 还能被第二个类注入，下一个人就会在感知旁边再开一条「顺手读一下世界」的路，
- * 而 P3 的核心判据（同一 tick 同视图 / 跨 tick 不泄漏）会在无人察觉时失效。与
- * {@code TraceContextGuardTest} 同口径：扫源码、区分 {@code src/main} 与 {@code src/test}，
- * 并对「扫到 0 个文件」这类扫描器退化直接报错。</p>
+ * Source scanning is needed because a single entry point is not a conclusion that survives a one-off move.
+ * As long as WorldViewPort can still be injected into a second class, the next change will open another
+ * path that casually reads the world beside perception, and the core criteria of P3, the same view within a
+ * tick and no leakage across ticks, will fail unnoticed. The approach matches TraceContextGuardTest: scan
+ * the sources, distinguish src/main from src/test, and fail outright when the scanner degenerates to
+ * finding zero files.
  *
- * <p><b>为什么还要单列「不直读世界仓储/实体」</b>：构件边界（{@code ModuleBoundaryTest}）已经保证
- * CE 构件编译不到 world 的类，但那条守卫读的是 POM 依赖图；本条读的是源码本身——它同时是 P3 验收
- * 表里「无直读世界 Repository」这一行的证据，且不依赖任何人重跑依赖图。</p>
+ * The no-direct-read of the world repository and entities is listed separately because the module boundary
+ * guard already proves that character engine artifacts cannot compile against world classes, but that guard
+ * reads the POM dependency graph while this one reads the sources themselves. It is also the evidence for
+ * the no direct world repository access row of the P3 acceptance table, and it does not depend on anyone
+ * regenerating the dependency graph.
  */
 class WorldViewEntryTest {
 
-    /** 世界视图契约的全限定名（import 与 FQN 用法都命中）。 */
-    private static final String WORLD_VIEW_CONTRACT = "com.holzyn.actor.shared.port.WorldViewPort";
+    /** Fully qualified name of the world view contract, matched in both imports and fully qualified usage. */
+    private static final String WORLD_VIEW_CONTRACT = "com.holzyn.actor.shared.port.world.WorldViewPort";
 
-    /** 视图实现声明（实现方唯一性判据）。 */
+    /** View implementation declaration, the criterion for implementation uniqueness. */
     private static final String WORLD_VIEW_IMPLEMENTS = "implements WorldViewPort";
 
-    /** 视图快照构造点（组装方唯一性判据）。 */
+    /** View snapshot construction site, the criterion for assembly uniqueness. */
     private static final String WORLD_VIEW_CONSTRUCTION = "new WorldViewSnapshot(";
 
-    /** 允许引用世界视图契约的两个文件：感知（读内容）与决策 trace（只读版本）。 */
+    /** The two files allowed to reference the world view contract: perception reads content, decision trace reads the version only. */
     private static final List<String> ALLOWED_CONSUMERS = List.of(
             "PerceptionService.java", "DecisionService.java");
 
-    /** 视图内容字段的读法（只允许感知读；决策 trace 只读版本，不许顺手拿内容）。 */
+    /** Ways of reading the content fields of the view: only perception may read them, while the decision trace reads the version and never the content. */
     private static final List<String> CONTENT_READERS = List.of(
             ".environmentSegment()", ".macroSegment()", ".livelihoodSegment()");
 
-    /** 角色引擎的五个业务构件（CE）。 */
+    /** The five business artifacts of the character engine. */
     private static final List<String> CHARACTER_MODULES = List.of(
             "actor-module-agent", "actor-module-npc", "actor-module-growth",
             "actor-module-memory", "actor-module-dialogue");
 
-    /** 世界引擎的构件（WE）。 */
+    /** The artifact of the world engine. */
     private static final String WORLD_MODULE = "actor-module-world";
 
-    /** 世界持久层（仓储/实体）——CE 源码不得出现。 */
+    /** World persistence packages, repositories and entities, which character engine sources must not reference. */
     private static final List<String> WORLD_PERSISTENCE_PACKAGES = List.of(
             "import com.holzyn.actor.domain.world.repository.",
             "import com.holzyn.actor.domain.world.entity.");
@@ -151,13 +155,10 @@ class WorldViewEntryTest {
     }
 
     /**
-     * 收集若干构件的主源码文件。
+     * Collects the main sources of several artifacts.
      *
-     * @param modules 构件目录名
-     *
-     * @return 源码文件列表（目录不存在则跳过）
-     *
-     * @throws IOException 遍历失败
+     * The argument lists the artifact directory names, and the result lists the source files, skipping a
+     * directory that does not exist. An IOException is thrown when the traversal fails.
      */
     private static List<Path> mainSourcesOf(List<String> modules) throws IOException {
         Path backend = BackendPaths.backendRoot();
@@ -175,11 +176,9 @@ class WorldViewEntryTest {
     }
 
     /**
-     * 收集 backend 下全部构件的主源码（含 legacy 的 {@code src/main/java}）。
+     * Collects the main sources of every artifact under backend, including the legacy src/main/java tree.
      *
-     * @return 源码文件列表
-     *
-     * @throws IOException 遍历失败
+     * The result is the list of source files. An IOException is thrown when the traversal fails.
      */
     private static List<Path> allMainSources() throws IOException {
         Path backend = BackendPaths.backendRoot();
@@ -199,15 +198,10 @@ class WorldViewEntryTest {
     }
 
     /**
-     * 找出提到某段源码片段的文件（只看 {@code src/main}）。
+     * Finds the files that mention a source fragment, looking only at src/main.
      *
-     * @param sources 源码文件
-     *
-     * @param needle 片段
-     *
-     * @return 命中的文件路径（相对 backend）
-     *
-     * @throws IOException 读文件失败
+     * The arguments are the source files and the fragment to look for, and the result is the matching file
+     * paths relative to backend. An IOException is thrown when a file cannot be read.
      */
     private static List<String> filesMentioning(List<Path> sources, String needle) throws IOException {
         Path backend = BackendPaths.backendRoot();

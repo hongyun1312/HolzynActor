@@ -1,7 +1,7 @@
 package com.holzyn.actor.domain.debug.service;
 
-import com.holzyn.actor.shared.dto.UsageLogBrief;
-import com.holzyn.actor.shared.port.UsageQueryPort;
+import com.holzyn.actor.shared.dto.platform.UsageLogBrief;
+import com.holzyn.actor.shared.port.platform.UsageQueryPort;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 
@@ -15,7 +15,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * DebugUsageStatsService 用量聚合单元测试（2026-08-20 调试前端用量图）。
+ * DebugUsageStatsService 用量聚合单元测试（调试前端用量图）。
  * <p>职责：验证——按天聚合（含 0 值补齐）、按场景聚合（中文标签 + 次数降序）、
  * 按项目聚合（token 降序）、总量汇总。</p>
  * <p>说明：Mockito 桩 P133 {@link UsageQueryPort} 返回固定明细，纯内存聚合断言。</p>

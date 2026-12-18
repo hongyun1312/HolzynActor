@@ -22,11 +22,11 @@ import org.springframework.stereotype.Component;
 import com.holzyn.actor.shared.spi.ActorModule;
 
 /**
- * 项目/存档模块声明（R4a；15 个 {@code @ActorModule} 之一）。
+ * 项目/存档模块声明（15 个 {@code @ActorModule} 之一）。
  *
  * <p><b>它负责什么</b>：项目（存档）元数据与世界库的挂载/卸载——{@code WorldPaths} 派生目录库
  * 与世界库位置、{@code WorldDataSourceFactory} 跑世界库 Flyway、{@code actor_world_clock}
- * 这张「唯一时间权威」表。R4a 之后世界库迁移文件（{@code V200–V219}）也归本模块的 classpath。</p>
+ * 这张「唯一时间权威」表。 之后世界库迁移文件（{@code V200–V219}）也归本模块的 classpath。</p>
  *
  * <p><b>为什么认领 {@code transition.gate}</b>：世界闸门（{@code WorldGatePortAdapter}）读的是
  * 项目侧的世界状态（是否挂载、是否暂停），语义上属于「谁能开这个世界」，因此跟 project 走，

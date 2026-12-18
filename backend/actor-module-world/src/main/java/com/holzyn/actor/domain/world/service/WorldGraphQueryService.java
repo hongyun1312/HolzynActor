@@ -18,8 +18,8 @@
 
 package com.holzyn.actor.domain.world.service;
 
-import com.holzyn.actor.shared.dto.CharacterProfileView;
-import com.holzyn.actor.shared.dto.CharacterRelationView;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
+import com.holzyn.actor.shared.dto.character.CharacterRelationView;
 import com.holzyn.actor.shared.error.BizException;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
 import com.holzyn.actor.shared.util.NpcRefs;
@@ -46,6 +46,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -144,6 +145,17 @@ public class WorldGraphQueryService {
     }
 
     // ==================== 六维单域 ====================
+
+    /**
+     * 该项目是否有宏观/势力切面（日常世界为 false；宏观服务未装配时按有处理，保持既有行为）。
+     *
+     * @param projectId 项目 ID
+     *
+     * @return true=返回宏观与势力切面
+     */
+    private boolean macroVisible(Long projectId) {
+        return macroStateService == null || macroStateService.macroVisible(projectId);
+    }
 
     /**
      * 地点列表（actor_world_location，sortOrder 升序）。
@@ -262,7 +274,8 @@ public class WorldGraphQueryService {
      */
     public List<WorldGraphVO.RelationEdge> relations(Long projectId, Long characterId) {
         try {
-            List<CharacterRelationView> all = characterQueryPort.relationsOfProject(projectId);
+            List<CharacterRelationView> all = withoutMirroredPairs(
+                    characterQueryPort.relationsOfProject(projectId));
             String ref = characterId == null ? null : NpcRefs.of(characterId);
             return all.stream()
                     .filter(r -> characterId == null
@@ -288,6 +301,10 @@ public class WorldGraphQueryService {
      * @return 势力节点列表
      */
     public List<WorldGraphVO.FactionNode> factions(Long projectId) {
+        // 日常世界没有势力切面：接口保持"返回集合"，只是集合为空（F8：返回空集而不是 500）
+        if (!macroVisible(projectId)) {
+            return List.of();
+        }
         try {
             List<ActorMesoGroup> groups = groupRepository.findByProjectIdOrderByIdAsc(projectId).stream()
                     .filter(g -> !GROUP_TYPE_ADHOC.equals(g.getType()))
@@ -311,6 +328,10 @@ public class WorldGraphQueryService {
      * @return 宏观物资节点（未装配/失败返回 null）
      */
     public WorldGraphVO.MacroNode macro(Long projectId) {
+        // 日常世界没有宏观物资节点（宏观层压根不存在，不是"还没跑"）
+        if (!macroVisible(projectId)) {
+            return null;
+        }
         try {
             if (macroStateService == null) {
                 return null;
@@ -473,7 +494,7 @@ public class WorldGraphQueryService {
                     locationRepository.countByProjectId(projectId),
                     characterQueryPort.countOfProject(projectId),
                     eventRepository.countByProjectId(projectId),
-                    characterQueryPort.relationsOfProject(projectId).size(),
+                    withoutMirroredPairs(characterQueryPort.relationsOfProject(projectId)).size(),
                     groupRepository.countByProjectIdAndTypeNot(projectId, GROUP_TYPE_ADHOC));
             WorldGraphVO.MacroNode macro = macro(projectId);
             List<WorldGraphVO.EventNode> recentEvents = toEventNodes(projectId,
@@ -492,6 +513,53 @@ public class WorldGraphQueryService {
     }
 
     // ==================== 内部组装 ====================
+
+    /**
+     * Collapses the two rows a symmetric relation is stored as into one edge.
+     *
+     * The relation table keeps one row per direction so a per-person lookup stays a single-column
+     * read, while the graph is undirected by nature: drawing both rows renders the same tie twice and
+     * counts it twice. Rows are paired on the unordered endpoint pair plus the type, so two people
+     * who are both mentor and kin keep two edges.
+     *
+     * @param rows stored relation rows
+     *
+     * @return one row per undirected pair and type, in the original order
+     */
+    private static List<CharacterRelationView> withoutMirroredPairs(List<CharacterRelationView> rows) {
+        if (rows == null || rows.isEmpty()) {
+            return rows == null ? List.of() : rows;
+        }
+        List<CharacterRelationView> kept = new ArrayList<>(rows.size());
+        Set<String> seen = new HashSet<>();
+        for (CharacterRelationView row : rows) {
+            if (row != null && seen.add(pairKey(row))) {
+                kept.add(row);
+            }
+        }
+        return kept;
+    }
+
+    /** Unordered key of one edge: endpoint pair plus type, direction ignored. */
+    private static String pairKey(CharacterRelationView row) {
+        String first = endpoint(row.fromRef(), row.fromName(), row.fromCharacterId());
+        String second = endpoint(row.toRef(), row.toName(), row.toCharacterId());
+        String low = first.compareTo(second) <= 0 ? first : second;
+        String high = first.compareTo(second) <= 0 ? second : first;
+        String type = row.relationType() == null ? "" : row.relationType().trim();
+        return low + '\u0000' + high + '\u0000' + type;
+    }
+
+    /** Stable endpoint identity: the reference first, then the name, then the id for ghost rows. */
+    private static String endpoint(String ref, String name, Long id) {
+        if (ref != null && !ref.isBlank()) {
+            return ref.trim();
+        }
+        if (name != null && !name.isBlank()) {
+            return name.trim();
+        }
+        return String.valueOf(id == null ? 0L : id);
+    }
 
     /** 角色实体 → 角色节点。 */
     private WorldGraphVO.CharacterNode toCharacterNode(CharacterProfileView c) {

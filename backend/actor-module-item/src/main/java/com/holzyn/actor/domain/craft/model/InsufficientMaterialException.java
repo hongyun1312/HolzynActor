@@ -18,7 +18,7 @@
 
 package com.holzyn.actor.domain.craft.model;
 
-import com.holzyn.actor.shared.dto.MaterialGap;
+import com.holzyn.actor.shared.dto.item.MaterialGap;
 
 import java.util.List;
 

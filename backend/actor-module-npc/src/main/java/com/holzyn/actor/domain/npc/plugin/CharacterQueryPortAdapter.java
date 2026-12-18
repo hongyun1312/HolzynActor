@@ -27,12 +27,12 @@ import com.holzyn.actor.domain.npc.profile.repository.ActorCharacterRepository;
 import com.holzyn.actor.domain.npc.profile.service.NpcTypeResolver;
 import com.holzyn.actor.domain.npc.relation.entity.ActorCharacterRelation;
 import com.holzyn.actor.domain.npc.relation.repository.ActorCharacterRelationRepository;
-import com.holzyn.actor.shared.dto.CharacterBrainView;
-import com.holzyn.actor.shared.dto.CharacterGoalView;
-import com.holzyn.actor.shared.dto.CharacterProfileView;
-import com.holzyn.actor.shared.dto.CharacterRefView;
-import com.holzyn.actor.shared.dto.CharacterRelationView;
-import com.holzyn.actor.shared.dto.CharacterView;
+import com.holzyn.actor.shared.dto.character.CharacterBrainView;
+import com.holzyn.actor.shared.dto.character.CharacterGoalView;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
+import com.holzyn.actor.shared.dto.character.CharacterRefView;
+import com.holzyn.actor.shared.dto.character.CharacterRelationView;
+import com.holzyn.actor.shared.dto.character.CharacterView;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
 
 import java.util.ArrayList;

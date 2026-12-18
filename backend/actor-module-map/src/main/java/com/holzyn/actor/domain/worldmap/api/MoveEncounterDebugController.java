@@ -19,7 +19,7 @@
 package com.holzyn.actor.domain.worldmap.api;
 
 import com.holzyn.actor.shared.error.BizException;
-import com.holzyn.actor.shared.port.WorldRuntimePort;
+import com.holzyn.actor.shared.port.world.WorldRuntimePort;
 import com.holzyn.actor.domain.worldmap.service.MoveEncounterService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;

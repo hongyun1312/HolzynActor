@@ -15,7 +15,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 网关并发限流配置段「可加载性 + 默认值 + 环境变量覆盖」校验（2026-09-29_07）。
+ * 网关并发限流配置段「可加载性 + 默认值 + 环境变量覆盖」校验（_07）。
  * <p>背景：本仓库没有任何 {@code @SpringBootTest}，yml 键名拼错/占位符写坏不会被既有套件发现，
  * 只会在真实启动时炸。本测试用 {@link YamlPropertySourceLoader} + {@link StandardEnvironment}
  * 直接加载 application.yml（gateway-concurrency 属系统底层 ai 段，在 application.yml 主文件），

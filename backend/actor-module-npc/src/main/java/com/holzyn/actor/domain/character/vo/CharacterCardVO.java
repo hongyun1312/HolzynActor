@@ -19,7 +19,7 @@
 package com.holzyn.actor.domain.character.vo;
 
 import com.holzyn.actor.domain.npc.profile.entity.ActorCharacter;
-import com.holzyn.actor.shared.dto.PersonaMetaView;
+import com.holzyn.actor.shared.dto.growth.PersonaMetaView;
 
 import java.time.LocalDateTime;
 

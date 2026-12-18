@@ -17,7 +17,7 @@ import java.util.TreeMap;
 import java.util.TreeSet;
 
 /**
- * R8 构件边界分析内核（纯函数，便于元测试）。
+ * 构件边界分析内核（纯函数，便于元测试）。
  *
  * <p>为什么把判定从 {@link ModuleBoundaryTest} 里拆出来：设计文档 §5.2 要求「元测试证明守卫有效」。
  * 如果规则只写在测试方法里、且只接受磁盘上的 {@code target/classes}，就造不出一个可控的违规样本，
@@ -111,8 +111,8 @@ final class ModuleBoundaryAnalyzer {
     /**
      * 命名空间唯一归属：同一 key 被 ≥2 个构件持有即为共用。
      *
-     * @param segments    key 取包名的前几段（R8 口径为 5，如 {@code com.holzyn.actor.domain.npc}）
-     * @param exemptKeys  显式豁免（{@code com.holzyn.actor.testsupport}，见 R8 §9.2 U-3）
+ * @param segments key 取包名的前几段（口径为 5，如 {@code com.holzyn.actor.domain.npc}）
+ * @param exemptKeys 显式豁免（{@code com.holzyn.actor.testsupport}，见 §9.2 U-3）
      */
     static Map<String, SortedSet<String>> namespaceGroups(List<SourceUnit> units, int segments,
                                                           Set<String> exemptKeys) {
@@ -171,7 +171,7 @@ final class ModuleBoundaryAnalyzer {
      * {@code domain.*.service/app}（{@code WorldClockService implements ExternalClockPort}、
      * {@code AiSpringChatGateway implements AiGateway}、{@code JudgeChatClient implements JudgePort}、
      * 各类 {@code *EventSubscriber implements ...Listener}）——它们是端口的<b>提供方</b>，
-     * 不是装配点的跨模块适配器；把它们搬进 plugin 反而破坏分层。R8 只约束适配器落点，
+ * 不是装配点的跨模块适配器；把它们搬进 plugin 反而破坏分层。 只约束适配器落点，
      * 服务级实现由 {@link #nonPluginPortImplementations} 统计并写进基线报告。
      */
     static Set<String> portAdaptersOutsidePlugin(JavaClasses universe, String portPackagePrefix) {

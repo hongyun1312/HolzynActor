@@ -24,14 +24,16 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
- * BrainStrategy 六策略单元测试（P2-3 可插拔决策策略）。
- * <p>验证：危险强制（双类型）/空间选择/快选择/AI 深思/概率化/程序化兜底的
- * 委托与空语义（不命中 → Optional.empty → 链继续）、applies 类型/档位过滤、
- * 人群行动 Map 编解码、兜底 postProcess=false。</p>
+ * Unit tests for the six BrainStrategy implementations of the pluggable decision strategies from P2-3.
+ *
+ * It verifies the delegation and empty semantics of forcing for danger, spatial choice, fast choice, AI deliberation,
+ * the probabilistic drive and the programmatic fallback, where a miss yields Optional.empty and the chain continues.
+ * It also covers applies filtering by type and tier, the encoding and decoding of crowd action maps, and
+ * postProcess=false in the fallback.
  */
 class BrainStrategyStrategiesTest {
 
-    private com.holzyn.actor.shared.dto.CharacterProfileView character(String type) {
+    private com.holzyn.actor.shared.dto.character.CharacterProfileView character(String type) {
         return com.holzyn.actor.testsupport.ViewFixtures.profile()
                 .id(3L).projectId(100L).name("林安").type(type).currentActivity("在茶馆喝茶").build();
     }
@@ -41,11 +43,11 @@ class BrainStrategyStrategiesTest {
     }
 
     /**
-     * 角色仓储桩： 起 drive/physio 端口按 {@code (characterId, projectId)} 取实体再交给 npc 侧。
+ * Character repository stub: since the drive and physio ports fetch the entity by characterId and
+     * projectId and then hand it to the npc side.
      *
-     * <p>返回一个能查到本类夹具角色（id=3、project=100）的仓储；只桩这一条查找，其余方法保持 mock 默认。</p>
-     *
-     * @return 角色仓储桩
+     * The stub resolves the fixture character of this class, id=3 in project=100. Only this lookup is stubbed, and
+     * every other method keeps the Mockito default.
      */
     private com.holzyn.actor.domain.npc.profile.repository.ActorCharacterRepository characterRepo() {
         com.holzyn.actor.domain.npc.profile.repository.ActorCharacterRepository repo =
@@ -59,8 +61,8 @@ class BrainStrategyStrategiesTest {
         return repo;
     }
 
-    /** 契约视图版（策略链编解码走 CrowdActionCodec + CrowdActionView）。 */
-    private com.holzyn.actor.shared.dto.CrowdActionView crowdActionView() {
+    /** Contract view variant; the strategy chain encodes and decodes through CrowdActionCodec and CrowdActionView. */
+    private com.holzyn.actor.shared.dto.character.CrowdActionView crowdActionView() {
         return com.holzyn.actor.testsupport.ViewFixtures.crowd("前往云来茶馆用餐", "eat", "云来茶馆", "测试理由");
     }
 
@@ -69,15 +71,16 @@ class BrainStrategyStrategiesTest {
                 "情境", 100000L, null, false);
     }
 
-    // ==================== PhysioDangerStrategy（双类型） ====================
+    // ==================== PhysioDangerStrategy (both types) ====================
 
-    /** SPECIAL：危险命中 → 返回危险决策（priority=100 恒先尝试）。 */
+    /** SPECIAL: a danger hit returns the danger decision, which is always tried first at priority=100. */
     @Test
     void physioDangerSpecialReturnsDangerDecision() {
         PhysioNeedService physio = mock(PhysioNeedService.class);
-        //：npc 给候选（SpaceCandidateView），决策 Map 由 PhysioDangerDecisions 统一翻译
+        // the npc side provides the candidate as a SpaceCandidateView, and PhysioDangerDecisions translates the
+        // decision map uniformly.
         when(physio.dangerCandidates(anyLong(), any())).thenReturn(List.of(
-                new com.holzyn.actor.shared.dto.SpaceCandidateView("physio_danger", "前往云来茶馆用餐",
+                new com.holzyn.actor.shared.dto.agent.SpaceCandidateView("physio_danger", "前往云来茶馆用餐",
                         "前往云来茶馆用餐（倾向 100%）", "云来茶馆", null, 1.0, false)));
         PhysioDangerStrategy s = new PhysioDangerStrategy();
         ReflectionTestUtils.setField(s, "physioPort",
@@ -92,7 +95,7 @@ class BrainStrategyStrategiesTest {
         assertEquals(100, s.priority());
     }
 
-    /** SPECIAL：无危险 → 空（链继续）。 */
+    /** SPECIAL: no danger yields empty and the chain continues. */
     @Test
     void physioDangerSpecialEmptyWhenNoDanger() {
         PhysioNeedService physio = mock(PhysioNeedService.class);
@@ -105,7 +108,7 @@ class BrainStrategyStrategiesTest {
         assertTrue(s.decide(ctx(NpcKind.SPECIAL, "full")).isEmpty());
     }
 
-    /** COMMON：危险命中 → 人群行动 Map（actionText/actionType/target/reason）。 */
+    /** COMMON: a danger hit yields a crowd action map holding actionText, actionType, target and reason. */
     @Test
     void physioDangerCommonReturnsCrowdActionMap() {
         NpcStateService npcStateService = mock(NpcStateService.class);
@@ -124,7 +127,7 @@ class BrainStrategyStrategiesTest {
         assertEquals("测试理由", out.get().get("reason"));
     }
 
-    /** COMMON：无危险 → 空（链继续到快选择/概率化）。 */
+    /** COMMON: no danger yields empty, and the chain continues to the fast choice or the probabilistic drive. */
     @Test
     void physioDangerCommonEmptyWhenNoDanger() {
         NpcStateService npcStateService = mock(NpcStateService.class);
@@ -137,7 +140,7 @@ class BrainStrategyStrategiesTest {
         assertTrue(s.decide(ctx(NpcKind.COMMON, null)).isEmpty());
     }
 
-    /** 未装配（单测）→ 空，不抛异常。 */
+    /** When the dependency is not wired, as in this unit test, the result is empty and no exception is thrown. */
     @Test
     void physioDangerUnwiredReturnsEmpty() {
         PhysioDangerStrategy s = new PhysioDangerStrategy();
@@ -145,15 +148,15 @@ class BrainStrategyStrategiesTest {
         assertTrue(s.decide(ctx(NpcKind.COMMON, null)).isEmpty());
     }
 
-    // ==================== SpaceChoiceStrategy（SPECIAL 快通道） ====================
+    // ==================== SpaceChoiceStrategy (SPECIAL fast path) ====================
 
-    /** SPECIAL：空间候选命中 → 返回 trySpaceDecision 产物。 */
+    /** SPECIAL: a spatial candidate hit returns the product of trySpaceDecision. */
     @Test
     void spaceChoiceDelegatesToTrySpaceDecision() {
         DecisionService decisionService = mock(DecisionService.class);
         Map<String, Object> decision = Map.of("action", "去茶馆坐坐", "actionType", "start_action");
         when(decisionService.trySpaceDecision(any(), anyString())).thenReturn(decision);
-        SpaceChoiceStrategy s = new SpaceChoiceStrategy();
+        SpaceChoiceStrategy s = com.holzyn.actor.testsupport.PortStubs.fill(new SpaceChoiceStrategy());
         ReflectionTestUtils.setField(s, "decisionService", decisionService);
 
         DecisionContext ctx = ctx(NpcKind.SPECIAL, "full");
@@ -163,18 +166,18 @@ class BrainStrategyStrategiesTest {
         assertEquals("去茶馆坐坐", out.get().get("action"));
     }
 
-    /** 空间未命中（判定失败/未启用）→ 空（链继续到 AI 深思）。 */
+    /** A spatial miss, whether the check failed or is disabled, yields empty and the chain continues to AI deliberation. */
     @Test
     void spaceChoiceEmptyWhenMiss() {
         DecisionService decisionService = mock(DecisionService.class);
         when(decisionService.trySpaceDecision(any(), anyString())).thenReturn(null);
-        SpaceChoiceStrategy s = new SpaceChoiceStrategy();
+        SpaceChoiceStrategy s = com.holzyn.actor.testsupport.PortStubs.fill(new SpaceChoiceStrategy());
         ReflectionTestUtils.setField(s, "decisionService", decisionService);
 
         assertTrue(s.decide(ctx(NpcKind.SPECIAL, "full")).isEmpty());
     }
 
-    /** 仅 SPECIAL；programmatic 档不适用（0 AI 语义）。 */
+    /** SPECIAL only; the programmatic tier does not apply, which keeps the zero-AI semantics. */
     @Test
     void spaceChoiceAppliesOnlySpecialNonProgrammatic() {
         SpaceChoiceStrategy s = new SpaceChoiceStrategy();
@@ -184,9 +187,9 @@ class BrainStrategyStrategiesTest {
         assertEquals(80, s.priority());
     }
 
-    // ==================== CrowdChoiceStrategy（COMMON 快选择） ====================
+    // ==================== CrowdChoiceStrategy (COMMON fast choice) ====================
 
-    /** COMMON：快选择命中 → 人群行动 Map。 */
+    /** COMMON: a fast choice hit yields a crowd action map. */
     @Test
     void crowdChoiceDelegatesToCrowdChoiceDrive() {
         NpcStateService npcStateService = mock(NpcStateService.class);
@@ -204,7 +207,7 @@ class BrainStrategyStrategiesTest {
         assertEquals("eat", out.get().get("actionType"));
     }
 
-    /** 快选择全失败 → 空（链继续到概率化）。 */
+    /** When every fast choice fails the result is empty and the chain continues to the probabilistic drive. */
     @Test
     void crowdChoiceEmptyWhenMiss() {
         NpcStateService npcStateService = mock(NpcStateService.class);
@@ -217,7 +220,7 @@ class BrainStrategyStrategiesTest {
         assertTrue(s.decide(ctx(NpcKind.COMMON, null)).isEmpty());
     }
 
-    /** 仅 COMMON。 */
+    /** COMMON only. */
     @Test
     void crowdChoiceAppliesOnlyCommon() {
         CrowdChoiceStrategy s = new CrowdChoiceStrategy();
@@ -225,9 +228,9 @@ class BrainStrategyStrategiesTest {
         assertTrue(s.applies(ctx(NpcKind.COMMON, null)));
     }
 
-    // ==================== DeliberateStrategy（SPECIAL AI 深思） ====================
+    // ==================== DeliberateStrategy (SPECIAL AI deliberation) ====================
 
-    /** SPECIAL：深思命中 → 返回 deliberateDecision 产物。 */
+    /** SPECIAL: a deliberation hit returns the product of deliberateDecision. */
     @Test
     void deliberateDelegatesToDeliberateDecision() {
         DecisionService decisionService = mock(DecisionService.class);
@@ -244,7 +247,7 @@ class BrainStrategyStrategiesTest {
         assertEquals(60, s.priority());
     }
 
-    /** 全部重试失败 → null → 空（链继续到程序化兜底）。 */
+    /** When every retry fails the result is null and then empty, so the chain continues to the programmatic fallback. */
     @Test
     void deliberateEmptyOnAiFailure() {
         DecisionService decisionService = mock(DecisionService.class);
@@ -255,7 +258,7 @@ class BrainStrategyStrategiesTest {
         assertTrue(s.decide(ctx(NpcKind.SPECIAL, "full")).isEmpty());
     }
 
-    /** 仅 SPECIAL 且非 programmatic。 */
+    /** SPECIAL only, and only outside the programmatic tier. */
     @Test
     void deliberateAppliesOnlySpecialNonProgrammatic() {
         DeliberateStrategy s = new DeliberateStrategy();
@@ -264,9 +267,9 @@ class BrainStrategyStrategiesTest {
         assertTrue(s.applies(ctx(NpcKind.SPECIAL, "full")));
     }
 
-    // ==================== ProbabilisticStrategy（COMMON 概率化） ====================
+    // ==================== ProbabilisticStrategy (COMMON probabilistic drive) ====================
 
-    /** COMMON + 概率化驱动启用 → 委托 probabilisticDrive。 */
+    /** COMMON with the probabilistic drive enabled delegates to probabilisticDrive. */
     @Test
     void probabilisticDelegatesToProbabilisticDrive() {
         NpcStateService npcStateService = mock(NpcStateService.class);
@@ -285,7 +288,7 @@ class BrainStrategyStrategiesTest {
         assertEquals("eat", out.get().get("actionType"));
     }
 
-    /** 概率化驱动未启用 → 不适用（链跳过，对齐调用方门控）。 */
+    /** With the probabilistic drive disabled the strategy does not apply, so the chain skips it, matching the caller gate. */
     @Test
     void probabilisticNotAppliesWhenDriveDisabled() {
         NpcStateService npcStateService = mock(NpcStateService.class);
@@ -298,7 +301,7 @@ class BrainStrategyStrategiesTest {
         assertFalse(s.applies(ctx(NpcKind.COMMON, null)));
     }
 
-    /** 无候选 → 空（链空 → 调用方作息状态机兜底）。 */
+    /** Without candidates the result is empty, so the caller's routine state machine takes over. */
     @Test
     void probabilisticEmptyWhenNoCandidate() {
         NpcStateService npcStateService = mock(NpcStateService.class);
@@ -312,16 +315,16 @@ class BrainStrategyStrategiesTest {
         assertTrue(s.decide(ctx(NpcKind.COMMON, null)).isEmpty());
     }
 
-    /** 仅 COMMON。 */
+    /** COMMON only. */
     @Test
     void probabilisticAppliesOnlyCommon() {
         ProbabilisticStrategy s = new ProbabilisticStrategy();
         assertFalse(s.applies(ctx(NpcKind.SPECIAL, "full")));
     }
 
-    // ==================== ProgrammaticFallbackStrategy（SPECIAL 兜底） ====================
+    // ==================== ProgrammaticFallbackStrategy (SPECIAL fallback) ====================
 
-    /** 兜底恒命中：continue 当前行为（0 AI），不走调用方后处理。 */
+    /** The fallback always hits and continues the current behaviour at zero AI cost, without the caller post-processing. */
     @Test
     void programmaticFallbackReturnsContinue() {
         ProgrammaticFallbackStrategy s = new ProgrammaticFallbackStrategy();
@@ -335,22 +338,22 @@ class BrainStrategyStrategiesTest {
         assertEquals(0, s.priority(), "链尾恒在");
     }
 
-    /** 仅 SPECIAL（普通 NPC 兜底在调用方作息状态机）。 */
+    /** SPECIAL only; the fallback for ordinary NPCs lives in the caller's routine state machine. */
     @Test
     void programmaticFallbackAppliesOnlySpecial() {
         ProgrammaticFallbackStrategy s = new ProgrammaticFallbackStrategy();
         assertFalse(s.applies(ctx(NpcKind.COMMON, null)));
     }
 
-    // ==================== CrowdActionCodec 编解码 ====================
+    // ==================== CrowdActionCodec encoding and decoding ====================
 
-    /** 人群行动 ↔ 策略链 Map 双向无损。 */
+    /** The crowd action and the strategy chain map convert both ways without loss. */
     @Test
     void crowdActionCodecRoundTrips() {
-        com.holzyn.actor.shared.dto.CrowdActionView a = crowdActionView();
+        com.holzyn.actor.shared.dto.character.CrowdActionView a = crowdActionView();
         Map<String, Object> m = CrowdActionCodec.toMap(a);
         assertEquals("前往云来茶馆用餐", m.get("actionText"));
-        com.holzyn.actor.shared.dto.CrowdActionView back = CrowdActionCodec.fromMap(m);
+        com.holzyn.actor.shared.dto.character.CrowdActionView back = CrowdActionCodec.fromMap(m);
         assertNotNull(back);
         assertEquals("前往云来茶馆用餐", back.action());
         assertEquals("eat", back.type());
@@ -358,7 +361,7 @@ class BrainStrategyStrategiesTest {
         assertEquals("测试理由", back.reason());
     }
 
-    /** 空/缺 actionText → null（调用方按链空处理）。 */
+    /** An empty actionText or a missing one yields null, which the caller treats as an empty chain. */
     @Test
     void crowdActionCodecHandlesEmpty() {
         assertNotNull(CrowdActionCodec.toMap(null), "null → 空 Map 不抛");
@@ -368,7 +371,7 @@ class BrainStrategyStrategiesTest {
         assertTrue(CrowdActionCodec.fromMap(Map.of("actionText", "  ")) == null);
     }
 
-    /** NpcKind 判定与角色类型同口径。 */
+    /** NpcKind resolution follows the same criterion as the character type. */
     @Test
     void npcKindOfMatchesCharacterType() {
         assertEquals(NpcKind.SPECIAL, NpcKind.of(character("special")));

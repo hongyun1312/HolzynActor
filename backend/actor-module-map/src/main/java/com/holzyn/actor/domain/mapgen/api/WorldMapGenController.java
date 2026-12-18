@@ -145,6 +145,9 @@ public class WorldMapGenController {
      */
     @GetMapping
     public R<WorldMapOverviewVO> overview(@PathVariable Long projectId) {
+        // A world switch kills the generation thread and leaves the row at running; the first read
+        // after the world is open again restarts it from the interrupted stage.
+        orchestrator.resumeIfInterrupted(projectId);
         return R.ok(query.overview(projectId));
     }
 

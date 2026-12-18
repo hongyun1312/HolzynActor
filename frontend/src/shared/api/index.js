@@ -28,7 +28,7 @@ export { default as http } from './http'
 export * from './account'
 // 项目
 export * from './project'
-// 存档（世界）生命周期（M5：列表 / 新建 / 打开 / 关闭 / 归档删除 / 摘要改名）
+// 存档（世界）生命周期（列表 / 新建 / 打开 / 关闭 / 归档删除 / 摘要改名）
 export * from './worldStore'
 // 世界（时钟/时间线/场景/演化）
 export * from './world'
@@ -36,9 +36,9 @@ export * from './world'
 export * from './character'
 // 对话（单聊/群聊/世界事件）
 export * from './conversation'
-// 对谈（M1/M2：静止世界聊天模式，独立于世界联动对话）
+// 对谈（：静止世界聊天模式，独立于世界联动对话）
 export * from './dialogue'
-// 玩家档案（M3：玩家 persona + 玩家-角色关系设定/关系行）
+// 玩家档案（玩家 persona + 玩家-角色关系设定/关系行）
 export * from './playerProfile'
 // 人群
 export * from './crowd'
@@ -70,9 +70,11 @@ export * from './lineage'
 export * from './observability'
 // 世界图谱（六维单域 + 三种聚合视角，只读）
 export * from './worldGraph'
-// 新首页（M4：2D 世界地图双主角并置）数据源统一出口
+// 新首页（2D 世界地图双主角并置）数据源统一出口
 export * from './home'
-// 运行模式（世界 / 聊天 / 陪伴）：模式视图、切换、三模式能力矩阵
+// 叙事导演（今日故事 / 线索 / 叙事卫生指标，只读）
+export * from './narrative'
+// 运行模式（世界 / 聊天）：模式视图、切换、能力矩阵
 export * from './mode'
-// 归档包（.holzyn）通用导入：按包内清单自动识别世界 / 陪伴档案
+// 归档包（.holzyn）通用导入：按包内清单自动识别世界与其他插件内容
 export * from './archive'

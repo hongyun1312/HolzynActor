@@ -20,8 +20,8 @@ package com.holzyn.actor.domain.agent.plugin;
 
 import com.holzyn.actor.domain.agent.runtime.ActorDecisionLogRepository;
 import com.holzyn.actor.domain.agent.runtime.entity.ActorDecisionLog;
-import com.holzyn.actor.shared.dto.DecisionLogView;
-import com.holzyn.actor.shared.port.DecisionLedgerQueryPort;
+import com.holzyn.actor.shared.dto.decision.DecisionLogView;
+import com.holzyn.actor.shared.port.decision.DecisionLedgerQueryPort;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 

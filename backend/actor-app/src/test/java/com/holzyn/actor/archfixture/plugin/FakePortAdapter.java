@@ -22,17 +22,18 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * 故意违规的 fixture：port 实现里自己开事务（设计文档 §5.4 T2）。
+ * Deliberately violating fixture: the port implementation opens a transaction on its own (design document section
+ * 5.4 T2).
  *
- * <p>只被 {@code ArchGuardMetaTest} 使用，证明 {@code T2_port实现不得开事务} 规则真的会抛
- * {@link AssertionError}——不做元测试的规则等于没有规则。它不是生产代码，也不参与
- * {@code ArchitectureTest} 的类扫描（{@code ImportOption.DoNotIncludeTests}）。
+ * Only ArchGuardMetaTest uses it, to prove that the rule "a port implementation must not open a transaction" really
+ * raises an AssertionError. A rule without a meta-test is no rule at all. This is not production code, and it does not
+ * take part in the class scan of ArchitectureTest (ImportOption.DoNotIncludeTests).
  */
 public class FakePortAdapter {
 
-    /** 违规点：适配器内 {@code REQUIRES_NEW}。 */
+    /** The violation point: REQUIRES_NEW inside the adapter. */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void append(String value) {
-        // fixture 不做事，只需要让注解进入字节码
+        // The fixture does nothing; it only needs the annotation to reach the bytecode.
     }
 }

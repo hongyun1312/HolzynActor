@@ -1,10 +1,10 @@
 package com.holzyn.actor.ai.spring;
 
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiChatRequest.ChatMessage;
-import com.holzyn.actor.shared.dto.AiChatResult;
-import com.holzyn.actor.shared.dto.AiUsage;
-import com.holzyn.actor.shared.dto.AiProviderConfig;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest.ChatMessage;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
+import com.holzyn.actor.shared.dto.ai.AiUsage;
+import com.holzyn.actor.shared.dto.ai.AiProviderConfig;
 import com.holzyn.actor.domain.debug.repository.ActorAiCallLogRepository;
 import com.holzyn.actor.domain.debug.service.AiCallContext;
 import com.holzyn.actor.domain.debug.service.AiCallTraceService;
@@ -42,7 +42,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
 
 /**
- * AiSpringChatGateway 网关并发限流集成测试（2026-09-29_07 网关并发错峰观察项）。
+ * AiSpringChatGateway 网关并发限流集成测试（_07 网关并发错峰观察项）。
  * <p>职责：验证限流器在网关<b>真实调用路径</b>生效（字段注入同 Spring 装配）——慢模型模拟下并发
  * 扇出：①非流式：在途峰值 ≤ 并发上限、有排队等待（totalWaits&gt;0）、等待零超时、全部成功、结束归零；
  * ②流式同语义。限流器默认关闭（max=0）时网关直通（既有 AiSpringChatGatewayTest 全部通过即回归）。</p>

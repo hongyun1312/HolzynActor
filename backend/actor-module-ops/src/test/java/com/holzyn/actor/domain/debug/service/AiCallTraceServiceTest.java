@@ -1,6 +1,6 @@
 package com.holzyn.actor.domain.debug.service;
 
-import com.holzyn.actor.shared.dto.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
 import com.holzyn.actor.domain.debug.entity.ActorAiCallLog;
 import com.holzyn.actor.domain.debug.repository.ActorAiCallLogRepository;
 import org.junit.jupiter.api.AfterEach;
@@ -26,10 +26,10 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
 /**
- * AiCallTraceService 埋点逻辑单元测试（2026-08-20 调试前端 + 2026-08-24 detail_json 扩展）。
+ * AiCallTraceService 埋点逻辑单元测试（调试前端 + detail_json 扩展）。
  * <p>职责：验证——上下文（scene/characterId）关联、异步落库、截断、降级标记、
  * 开关关闭跳过、兜底路径（无上下文）、未发起调用不落库；
- * 2026-08-24 起追加 detail_json 组装（完整结构/流式 data 行/失败形态/超长 raw 截断）与
+ * 起追加 detail_json 组装（完整结构/流式 data 行/失败形态/超长 raw 截断）与
  * 详情 JSON 文件输出（fileEnabled=true 时写入 &lt;data-dir&gt;/ai-call-logs/）。</p>
  * <p>说明：不依赖数据库（Mockito mock 仓库）；{@link AiCallContext} 的 sink 手动注册到被测服务。</p>
  */
@@ -197,7 +197,7 @@ class AiCallTraceServiceTest {
         verify(repository, never()).save(Mockito.any());
     }
 
-    // ===== 2026-08-24 AI 调用详情 JSON（docs/AI调用详情JSON格式设计_V1.0.md） =====
+    // ===== AI 调用详情 JSON（docs/AI调用详情JSON格式设计_V1.0.md） =====
 
     /**
      * 完整对话调用：detail_json 结构正确（时间轴 +08:00 / 供应商 / 请求参数 / 输入输出 / 用量 / 状态）。
@@ -269,6 +269,16 @@ class AiCallTraceServiceTest {
         assertTrue(root.path("context").path("data_sources").isNull(), "无数据源时 data_sources 为 null");
         assertEquals(0, root.path("retry_count").asInt());
         assertEquals("", root.path("remark").asText());
+    }
+
+    @Test
+    void recordedAttemptAlsoFillsRetryCount() {
+        AiCallTrace trace = new AiCallTrace("dialog", 1L);
+        trace.setAttempt(2);
+        assertEquals(2, trace.getAttempt());
+        assertEquals(1, trace.getRetryCount());
+        trace.setAttempt(1);
+        assertEquals(0, trace.getRetryCount(), "a first attempt is not a retry");
     }
 
     /**
@@ -378,5 +388,46 @@ class AiCallTraceServiceTest {
             assertTrue(content.contains("\"dialog\""), "文件应含场景信息");
             MAPPER.readTree(content); // pretty 打印内容仍应合法 JSON
         }
+    }
+
+    /**
+     * 全量开关关闭（生产默认）：行照写、摘要列齐全，但四列文本与文件副本一律不产生。
+     *
+     * <p>这是 746.9 MB 的唯一治理点——关掉后体积回到摘要量级，而调用链/命中率/用量对账
+     * 依赖的列一个都不少。</p>
+     */
+    @Test
+    void fullPayloadOffKeepsSummaryRowAndWritesNoFile() throws Exception {
+        Path tmp = Files.createTempDirectory("ai-call-log-summary");
+        AiCallTraceService summaryOnly = new AiCallTraceService(repository, true, 200, true, tmp.toString());
+        org.springframework.test.util.ReflectionTestUtils.setField(summaryOnly, "fullPayloadEnabled", false);
+        AiCallContext.setSink(summaryOnly::submitAsync);
+        try {
+            AiCallContext.run("dialog", 3L, () -> {
+                AiCallTrace trace = summaryOnly.begin(1L);
+                trace.fillMessages(new AiChatRequest("m", List.of(new AiChatRequest.ChatMessage("user", "hi")), null, null));
+                trace.markSuccess("hello", "m", 11, 22, 3, 7, 9L);
+                return null;
+            });
+            summaryOnly.awaitIdle(2000);
+        } finally {
+            AiCallContext.setSink(service::submitAsync);
+        }
+
+        ArgumentCaptor<ActorAiCallLog> captor = ArgumentCaptor.forClass(ActorAiCallLog.class);
+        verify(repository).save(captor.capture());
+        ActorAiCallLog saved = captor.getValue();
+        assertEquals("dialog", saved.getScene(), "摘要：场景照写");
+        assertEquals("m", saved.getModel(), "摘要：模型照写");
+        assertEquals(11, saved.getTokenIn().intValue(), "摘要：token 账本照写");
+        assertEquals(22, saved.getTokenOut().intValue());
+        assertEquals(3, saved.getCacheHitTokens().intValue(), "摘要：缓存 token 照写");
+        assertEquals("success", saved.getStatus());
+        assertNull(saved.getSystemPrompt(), "全量关闭：系统提示词不落库");
+        assertNull(saved.getUserPrompt(), "全量关闭：用户提示词不落库");
+        assertNull(saved.getResponse(), "全量关闭：模型输出不落库");
+        assertNull(saved.getDetailJson(), "全量关闭：详情 JSON 不落库");
+        Path dir = tmp.resolve("ai-call-logs");
+        assertFalse(Files.exists(dir), "全量关闭：不产生 ai-call-logs 目录与文件副本");
     }
 }

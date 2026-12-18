@@ -1,10 +1,10 @@
 package com.holzyn.actor.domain.knowledge.service;
 
-import com.holzyn.actor.shared.dto.KnowledgeHit;
-import com.holzyn.actor.shared.port.KnowledgeVectorPort;
+import com.holzyn.actor.shared.dto.memory.KnowledgeHit;
+import com.holzyn.actor.shared.port.memory.KnowledgeVectorPort;
 import com.holzyn.actor.domain.knowledge.entity.ActorKnowledgeDoc;
 import com.holzyn.actor.domain.knowledge.repository.ActorKnowledgeDocRepository;
-import com.holzyn.actor.shared.port.AiProviderPort;
+import com.holzyn.actor.shared.port.platform.AiProviderPort;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -24,7 +24,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * KnowledgeRetrievalService 多路召回单元测试（知识检索质量深化，2026-09-29_04）。
+ * KnowledgeRetrievalService 多路召回单元测试（知识检索质量深化，_04）。
  * <p>职责：验证「原 query 向量检索 + 话题词独立向量检索合并取 topK」——①话题词命中并入结果；
  * ②同 (docId,text) 去重取高分；③开关/上限关闭时退化为单路；④主路未命中走文本降级（不叠加多路）；
  * ⑤话题词路异常不阻断主路。</p>

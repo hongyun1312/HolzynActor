@@ -21,21 +21,21 @@ package com.holzyn.actor.domain.equip.service;
 import com.holzyn.actor.domain.equip.entity.ActorItemEquipment;
 import com.holzyn.actor.domain.equip.model.EquipmentRejectedException;
 import com.holzyn.actor.shared.util.EquipmentSlot;
-import com.holzyn.actor.shared.dto.EquipmentView;
+import com.holzyn.actor.shared.dto.item.EquipmentView;
 import com.holzyn.actor.domain.equip.repository.ActorItemEquipmentRepository;
 import com.holzyn.actor.domain.item.config.ItemProperties;
 import com.holzyn.actor.domain.item.entity.ActorItemDef;
 import com.holzyn.actor.shared.util.ItemRefs;
-import com.holzyn.actor.shared.dto.ItemView;
+import com.holzyn.actor.shared.dto.item.ItemView;
 import com.holzyn.actor.domain.item.service.InventoryService;
 import com.holzyn.actor.domain.item.wear.WearProperties;
-import com.holzyn.actor.shared.dto.CharacterProfileView;
-import com.holzyn.actor.shared.dto.WorldLocationView;
-import com.holzyn.actor.shared.dto.WorldFactView;
-import com.holzyn.actor.shared.dto.WorldFactCommand;
-import com.holzyn.actor.shared.port.WorldFactPort;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
+import com.holzyn.actor.shared.dto.world.WorldLocationView;
+import com.holzyn.actor.shared.dto.world.WorldFactView;
+import com.holzyn.actor.shared.dto.world.WorldFactCommand;
+import com.holzyn.actor.shared.port.world.WorldFactPort;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
-import com.holzyn.actor.shared.port.LocationQueryPort;
+import com.holzyn.actor.shared.port.world.LocationQueryPort;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -82,20 +82,22 @@ public class EquipmentService {
 
     private final WearProperties wearProperties;
 
-    /** 事实层（装备可见性；未装配时只写库，不影响装备本身） */
-    @Autowired(required = false)
+    /**
+     * 事实层（装备可见性）。
+     */
+    @Autowired
     private WorldFactPort worldFactService;
 
     /** 事实查询（expire 需要先读出既有行） */
-    @Autowired(required = false)
+    @Autowired
     private WorldFactPort worldFactQuery;
 
     /** 角色读口（只读：把装备事实挂到人所在地点； 起不再注入 npc 实体仓储，字段名沿用 legacy） */
-    @Autowired(required = false)
+    @Autowired
     private CharacterQueryPort characterRepository;
 
     /** 地点仓储（只读：地名 ↔ 地点 ID） */
-    @Autowired(required = false)
+    @Autowired
     private LocationQueryPort locationRepository;
 
     /**
@@ -309,7 +311,7 @@ public class EquipmentService {
      */
     private void syncFact(Long projectId, String holderRef, long gameSecond) {
         if (wearProperties == null || !wearProperties.isEquipFactSync()
-                || worldFactService == null || projectId == null || holderRef == null) {
+                 || projectId == null || holderRef == null) {
             return;
         }
         try {
@@ -369,9 +371,6 @@ public class EquipmentService {
 
     /** 没有装备时把事实过期掉（而不是留一条「空手」事实污染台账）。 */
     private void expireFact(Long projectId, String factKey, long gameSecond) {
-        if (worldFactQuery == null) {
-            return;
-        }
         WorldFactView existing = worldFactQuery.byKey(projectId, factKey);
         if (existing == null) {
             return;
@@ -386,7 +385,7 @@ public class EquipmentService {
 
     /** 角色所在地点名（查不到返回 null）。 */
     private String locationNameOf(Long projectId, String holderRef) {
-        if (characterRepository == null || holderRef == null) {
+        if (holderRef == null) {
             return null;
         }
         Long id = ItemRefs.idOf(holderRef);
@@ -403,7 +402,7 @@ public class EquipmentService {
 
     /** 地点名 → 地点 ID（查不到返回 null，不猜）。 */
     private Long locationIdOf(Long projectId, String locationName) {
-        if (projectId == null || locationName == null || locationName.isBlank() || locationRepository == null) {
+        if (projectId == null || locationName == null || locationName.isBlank() ) {
             return null;
         }
         try {
@@ -421,17 +420,15 @@ public class EquipmentService {
 
     /** 角色展示名（查不到就用 ref）。 */
     private String displayNameOf(Long projectId, String holderRef) {
-        if (characterRepository != null) {
-            Long id = ItemRefs.idOf(holderRef);
-            if (id != null) {
-                try {
-                    CharacterProfileView actor = characterRepository.profileOf(id);
-                    if (actor != null && actor.name() != null && !actor.name().isBlank()) {
-                        return actor.name();
-                    }
-                } catch (RuntimeException e) {
-                    // 落到 ref
+        Long id = ItemRefs.idOf(holderRef);
+        if (id != null) {
+            try {
+                CharacterProfileView actor = characterRepository.profileOf(id);
+                if (actor != null && actor.name() != null && !actor.name().isBlank()) {
+                    return actor.name();
                 }
+            } catch (RuntimeException e) {
+                // 落到 ref
             }
         }
         return holderRef;

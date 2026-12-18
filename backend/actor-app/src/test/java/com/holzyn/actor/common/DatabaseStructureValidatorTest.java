@@ -21,10 +21,12 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * DatabaseStructureValidator 单元测试（2026-09-03 追加轮）。
- * <p>职责：验证「数据库结构校验 → 差异计算 → 自动修复 → 复检」闭环——内存 H2 建表后，
- * 构造合成期望结构（匹配表 / 缺列表 / 缺失表三种），断言 diff 产出正确修复项、
- * applyRepairs 执行 ALTER/CREATE 后复检通过；并验证信息表读取（H2 MODE=MySQL 兼容）。</p>
+ * Unit test of the database structure validator.
+ * It covers the loop of validating the structure, computing differences, applying repairs, and checking again.
+ * An in-memory H2 schema is created first and synthetic expected structures are built: a matching table, a
+ * table missing a column, and a missing table. The test asserts that the diff produces the right repairs and
+ * that the re-check passes after the repairs run as ALTER or CREATE, and it also verifies reading of the
+ * information schema under H2 in MySQL compatibility mode.
  */
 class DatabaseStructureValidatorTest {
 
@@ -35,16 +37,17 @@ class DatabaseStructureValidatorTest {
     void setUp() {
         dataSource = new DriverManagerDataSource("jdbc:h2:mem:structtest;MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1",
                 "sa", "");
-        // loadExpectedSchema 走 Hibernate 元数据（真实上下文冒烟覆盖），此处 mock SessionFactory 避免依赖
+        // The expected schema is normally read from Hibernate metadata, which the context smoke test covers, so
+        // the session factory is mocked here to avoid that dependency.
         validator = new DatabaseStructureValidator(dataSource, Mockito.mock(SessionFactory.class));
     }
 
     @AfterEach
     void tearDown() {
-        // 释放内存库
+        // Release the in-memory database.
     }
 
-    /** 构造期望表结构 helper */
+    /** Helper that builds an expected table structure. */
     private static ExpectedTable table(String name, String[][] cols, List<String> pk) {
         LinkedHashMap<String, ExpectedColumn> m = new LinkedHashMap<>();
         for (String[] c : cols) {
@@ -54,7 +57,7 @@ class DatabaseStructureValidatorTest {
     }
 
     /**
-     * 匹配表：期望与实际一致 → 无修复项。
+     * A matching table, where expected and actual agree, yields no repair.
      */
     @Test
     void diffMatchesWhenIdentical() {
@@ -75,7 +78,7 @@ class DatabaseStructureValidatorTest {
     }
 
     /**
-     * 缺列表：期望有而实际无 → ALTER TABLE ADD COLUMN 修复项。
+     * A table missing a column, where the column is expected but absent, yields an ALTER TABLE ADD COLUMN repair.
      */
     @Test
     void diffFindsMissingColumn() {
@@ -100,7 +103,7 @@ class DatabaseStructureValidatorTest {
     }
 
     /**
-     * 缺失表：期望有而实际无 → CREATE TABLE 修复项（含列 + 主键）。
+     * A missing table, expected but absent, yields a CREATE TABLE repair including columns and primary key.
      */
     @Test
     void diffFindsMissingTable() {
@@ -120,7 +123,7 @@ class DatabaseStructureValidatorTest {
     }
 
     /**
-     * 修复闭环：缺列 + 缺失表 → applyRepairs 执行后复检通过。
+     * Repair loop: a missing column and a missing table are repaired, and the re-check passes afterwards.
      */
     @Test
     void repairThenRevalidatePasses() {
@@ -145,7 +148,7 @@ class DatabaseStructureValidatorTest {
     }
 
     /**
-     * 多余表/列不产生修复项（仅 INFO 提示路径，diff 不含）。
+     * An extra table or column produces no repair, since it only reaches the INFO path and never the diff.
      */
     @Test
     void diffIgnoresObsoleteTablesAndColumns() {
@@ -163,39 +166,41 @@ class DatabaseStructureValidatorTest {
     }
 
     /**
-     * 建表语句解析：大小写、{@code if not exists}、引号与无引号都要认出来，
-     * 且不能把 {@code alter table}/{@code comment on table} 当成建表。
+     * Parsing of create table statements must recognise letter case, an if not exists clause, and both quoted
+     * and unquoted names, and must not mistake an alter table or a comment on table for a create table.
      */
     @Test
     void parseCreateTablesHandlesCommonForms() {
         String sql = "-- sys 基线\nCREATE TABLE sys.project (\n    id bigint\n);\n"
                 + "create table if not exists \"ops\".\"dev_audit\" (id bigint);\n"
-                + "create  table  cmp.companion (id bigint);\n"
+                + "create  table  sct.worldgen_workflow (id bigint);\n"
                 + "comment on table sys.project is '项目';\n"
                 + "alter table sys.project add column note varchar(16);\n";
 
         Set<String> tables = DatabaseStructureValidator.parseCreateTables(sql);
 
-        assertEquals(Set.of("sys.project", "ops.dev_audit", "cmp.companion"), tables);
+        assertEquals(Set.of("sys.project", "ops.dev_audit", "sct.worldgen_workflow"), tables);
     }
 
     /**
-     * 真实 classpath 上的迁移台账必须读得到：目录库 29 张表都在建表脚本里，
-     * 其中 {@code sys.schema_meta}/{@code ops.dev_audit} 没有实体映射，正是历史误报来源。
+     * The migration ledger on the real classpath must be readable: all 20 tables of the catalog database appear
+     * in the create table scripts, and the schema metadata and developer audit tables have no entity mapping,
+     * which is exactly where the historical false alarms came from.
      */
     @Test
     void loadMigrationTablesReadsClasspathLedger() {
         Set<String> tables = validator.loadMigrationTables();
 
-        assertTrue(tables.size() >= 29, "迁移台账应覆盖目录库 29 张表，实际 " + tables.size() + "：" + tables);
+        assertTrue(tables.size() >= 20, "迁移台账应覆盖目录库 20 张表，实际 " + tables.size() + "：" + tables);
         assertTrue(tables.contains("sys.project"), "台账应含 sys.project");
         assertTrue(tables.contains("sys.schema_meta"), "台账应含 sys.schema_meta");
         assertTrue(tables.contains("ops.dev_audit"), "台账应含 ops.dev_audit");
-        assertTrue(tables.contains("cmp.companion"), "台账应含 cmp.companion");
+        assertTrue(!tables.contains("cmp.companion"), "已删除的表不应留在迁移台账里");
     }
 
     /**
-     * 迁移声明过的表：实体没映射的列/表都不再算异常（这正是启动日志里那一屏假告警的来源）。
+     * Tables declared by migrations are no longer reported when an entity does not map them, which is exactly
+     * what produced the screen of false warnings in the startup log.
      */
     @Test
     void classifyTreatsMigrationDeclaredExtrasAsNormal() {
@@ -215,7 +220,8 @@ class DatabaseStructureValidatorTest {
     }
 
     /**
-     * 表在目录库清单里但迁移脚本没声明：应报出来历不明（可能是旧 ddl-auto=update 留下的）。
+     * A table that exists in the catalog list but no migration declares must be reported as of unknown origin,
+     * since it may be a leftover of an earlier automatic schema update.
      */
     @Test
     void classifyReportsTableWithoutMigrationDeclaration() {

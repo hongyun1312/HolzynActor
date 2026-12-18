@@ -21,6 +21,7 @@ package com.holzyn.actor.domain.worldgen.service;
 import com.holzyn.actor.shared.error.BizException;
 import com.holzyn.actor.shared.port.TraceContextPort;
 import com.holzyn.actor.domain.worldgen.config.WorldGenProperties;
+import com.holzyn.actor.domain.worldgen.model.WorldGenDimensions;
 import com.holzyn.actor.domain.worldgen.model.WorldGenStepType;
 import com.holzyn.actor.domain.worldgen.vo.WorldGenPreviewVO;
 import lombok.RequiredArgsConstructor;
@@ -69,6 +70,8 @@ public class WorldGenScriptNodeExecutor implements WorldGenNodeExecutor {
     static final String SCRIPT_PERSIST_STORY_ENGINE = "persist_story_engine";
     /** 脚本名：风格档案落库 + 世界氛围提取 */
     static final String SCRIPT_PERSIST_STYLE_PROFILE = "persist_style_profile";
+    /** Script name: store the relation web and its open slots. */
+    static final String SCRIPT_PERSIST_RELATION_WEB = "persist_relation_web";
 
     /** 静态 JSON 解析器（Jackson 3 / tools.jackson） */
     private static final ObjectMapper MAPPER = new ObjectMapper();
@@ -76,6 +79,7 @@ public class WorldGenScriptNodeExecutor implements WorldGenNodeExecutor {
     private final LocalArchiveService archiveService;
     private final WorldGenRenderer renderer;
     private final WorldGenPersistService persistService;
+    private final RelationWebPersistService relationWebService;
     private final WorldGenProperties props;
     private final TraceContextPort traceContextPort;
 
@@ -139,7 +143,9 @@ public class WorldGenScriptNodeExecutor implements WorldGenNodeExecutor {
                 }
                 case SCRIPT_RENDER -> {
                     String title = first(args, "--title", "世界观基础");
-                    WorldGenRenderer.RenderResult result = renderer.render(workspace, title);
+                    // 维度档跟着工作流走：日常版工作流只落 daily_life，按正常版渲染会读不到第三维
+                    WorldGenRenderer.RenderResult result = renderer.render(workspace, title,
+                            WorldGenDimensions.profileOf(ctx.workflowCode()));
                     out.put("rendered", true);
                     out.put("sections", result.sections());
                     out.put("outputPath", result.outputPath());
@@ -163,6 +169,13 @@ public class WorldGenScriptNodeExecutor implements WorldGenNodeExecutor {
                     Map<String, Object> roster = characterService.persistRoster(ctx.taskId());
                     out.put("rosterChecked", roster.get("rosterChecked"));
                     detail = "角色阵容检查点通过：" + roster.get("rosterChecked") + " 位角色";
+                }
+                case SCRIPT_PERSIST_RELATION_WEB -> {
+                    Map<String, Object> web = relationWebService.persistRelationWeb(ctx.taskId());
+                    out.putAll(web);
+                    detail = Boolean.TRUE.equals(web.get("persisted"))
+                            ? "关系网落库：边 " + web.get("edges") + " 条，待补槽位 " + web.get("slots") + " 个"
+                            : "关系网未落库：" + web.get("reason");
                 }
                 case SCRIPT_PERSIST_CHARACTERS -> {
                     Map<String, Object> persisted = characterService.persistCharacters(ctx.taskId());

@@ -12,7 +12,7 @@
   SPDX-License-Identifier: Apache-2.0
 -->
 <template>
-  <!-- 默认态：右下角浮窗按钮（可拖拽 + 呼吸光效随世界运行亮灭；开/关带缩放淡入动画，避免生硬消失） -->
+  <!-- Floating launcher button; draggable, with a breathing glow while the world runs -->
   <transition name="assistant-float-toggle">
     <button
       v-if="visible"
@@ -21,7 +21,7 @@
       :style="floatStyle"
       data-testid="assistant-float"
       data-tour="assistant-float"
-      title="项目级 AI 助手（Ctrl+Shift+A）"
+      :title="t('assistant.launcher.title')"
       @mousedown="startFloatDrag"
       @click="onFloatClick"
     >
@@ -35,23 +35,23 @@
 
 <script setup>
 /**
- * 助手浮窗按钮（从 AssistantWidget.vue 纯提取）。
- *
- * <p>只负责按钮外观与拖拽：拖拽位置是本组件内部会话态（仅内存，与拆分前一致——组件常驻，
- * 开/关面板不会重置位置）。点击（非拖拽）时上抛 open，由父级决定展开；组件内不碰 store、
- * 不发请求、不建 SSE。</p>
+ * Floating assistant launcher. Owns only its in-memory drag position and emits open on a
+ * click; the parent controls the panel.
  */
 import { computed, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
+
+const { t } = useI18n()
 
 defineProps({
-  /** 浮窗是否可见（父级：侧边栏未展开） */
+  /** Whether the launcher is visible. */
   visible: { type: Boolean, default: false },
-  /** 世界运行中（呼吸光效亮） */
+  /** Whether the world is running. */
   worldRunning: { type: Boolean, default: false }
 })
 const emit = defineEmits(['open'])
 
-/** 浮窗拖拽位置（会话态，仅内存） */
+/** In-memory drag position. */
 const floatPos = ref({ x: null, y: null })
 const floatStyle = computed(() =>
   floatPos.value.x != null ? { left: `${floatPos.value.x}px`, top: `${floatPos.value.y}px` } : {}
@@ -70,7 +70,7 @@ function startFloatDrag(ev) {
   const dy = ev.clientY - rect.top
   const move = (e) => {
     if (!floatDragging) return
-    // 位移超过阈值才算「拖拽」：拖动期间不移动按钮，纯点击不触发拖动
+    // Only movement beyond the threshold counts as dragging.
     if (Math.abs(e.clientX - startX) > 4 || Math.abs(e.clientY - startY) > 4) {
       floatMoved = true
       floatPos.value = {
@@ -89,21 +89,20 @@ function startFloatDrag(ev) {
 }
 
 function onFloatClick() {
-  // 注意：浏览器在 mouseup 之后才触发 click，此时 floatDragging 已被置回 false，
-  // 因此必须用 floatMoved 判定是否真的拖拽过——否则拖拽结束总会误打开侧边栏
+  // click fires after mouseup, so floatMoved distinguishes a drag from a click.
   if (!floatMoved) emit('open')
 }
 </script>
 
 <style scoped>
-/* ===== 浮窗按钮 ===== */
+/* Launcher button */
 .assistant-float {
   position: absolute;
   right: 22px;
   bottom: 22px;
   width: 48px;
   height: 48px;
-  border-radius: 50%;
+  border-radius: var(--radius-circle);
   border: none;
   cursor: pointer;
   color: #fff;
@@ -116,9 +115,8 @@ function onFloatClick() {
   display: flex;
   align-items: center;
   justify-content: center;
-  transition: transform 0.15s ease;
-  /* 父级 .assistant-root 为 pointer-events:none（仅 .assistant-root > * 可点）；
-     本组件根节点是 <transition>，故在此显式声明，生效结果与拆分前一致 */
+  transition: transform var(--duration-hover) var(--ease-standard);
+  /* The parent root ignores pointer events, so restore them here. */
   pointer-events: auto;
 }
 .assistant-float:hover {
@@ -127,15 +125,15 @@ function onFloatClick() {
 .assistant-float-glow {
   position: absolute;
   inset: -6px;
-  border-radius: 50%;
+  border-radius: var(--radius-circle);
   border: 2px solid color-mix(in srgb, var(--color-primary, #4f6ef7) 45%, transparent);
   opacity: 0.5;
-  animation: assistant-breathe 3.2s ease-in-out infinite;
+  animation: assistant-breathe var(--anim-drift) var(--ease-standard) infinite;
 }
 .assistant-float.is-running .assistant-float-glow {
   opacity: 0.9;
   border-color: color-mix(in srgb, var(--color-success, #34c77b) 70%, transparent);
-  animation-duration: 1.8s;
+  animation-duration: var(--anim-breathe);
 }
 @keyframes assistant-breathe {
   0%,
@@ -149,12 +147,12 @@ function onFloatClick() {
   }
 }
 
-/* ===== 浮窗开/关动画（缩放 + 淡入淡出，避免生硬消失） ===== */
+/* Open and close transition */
 .assistant-float-toggle-enter-active,
 .assistant-float-toggle-leave-active {
   transition:
-    transform 0.22s ease,
-    opacity 0.22s ease;
+    transform var(--duration-panel) var(--ease-standard),
+    opacity var(--duration-panel) var(--ease-standard);
 }
 .assistant-float-toggle-enter-from,
 .assistant-float-toggle-leave-to {

@@ -19,7 +19,7 @@
 package com.holzyn.actor.domain.debug.service;
 
 import com.holzyn.actor.domain.debug.repository.ActorAiCallLogRepository;
-import com.holzyn.actor.shared.port.WorldGatePort;
+import com.holzyn.actor.shared.port.project.WorldGatePort;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -80,11 +80,11 @@ public class AiCallLogRetentionService {
     private String dataDir = null;
 
     /**
-     * 世界闸门（V1.1.2-beta.1 M4）：世界未挂载时**不能**去删"世界库里的日志行"——
+ * 世界闸门（V1.1.2-beta.1）：世界未挂载时**不能**去删"世界库里的日志行"——
      * 未挂载时默认路由是目录库，{@code ops.ai_call_log} 两库同构，删下去就是把
      * 目录库里的全局行当成世界行删掉。
      */
-    @Autowired(required = false)
+    @Autowired
     private WorldGatePort worldGate;
 
     /**
@@ -128,7 +128,7 @@ public class AiCallLogRetentionService {
      * 定时维护（独立调度，不并入容器统一调度壳）：滚动删除超期 DB 行 + 联动清理文件副本。
      * <p>{@code fixedDelay} 首次执行在应用启动后立即触发，之后每间隔维护一次；
      * 开关关闭 / 保留天数 0 时静默跳过。</p>
-     * <p><b>事务必须标在本方法上（2026-10-14 修复）</b>：{@link #retain()} 上的
+ * <p><b>事务必须标在本方法上（修复）</b>：{@link #retain} 上的
      * {@code @Transactional} 对本方法内部的 {@code this.retain()} 调用<b>不生效</b>——Spring AOP
      * 只拦截经代理的外部调用，类内自调用走原始对象、绕过事务拦截器；而
      * {@code deleteByCreatedAtBefore} 是 {@code @Modifying} 批量删除，无事务即抛
@@ -174,9 +174,6 @@ public class AiCallLogRetentionService {
      * @return 删除行数；世界未挂载返回 0
      */
     private int worldPass(LocalDateTime cutoff) {
-        if (worldGate == null) {
-            return repository.deleteByCreatedAtBefore(cutoff);
-        }
         // 契约只保留布尔那一面（P26 加宽），删除行数由维护体自己带回来；未挂载时保持 0
         java.util.concurrent.atomic.AtomicInteger deleted = new java.util.concurrent.atomic.AtomicInteger();
         worldGate.tryMaintenance("AiCallLogRetentionService.worldPass",

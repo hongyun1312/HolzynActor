@@ -18,11 +18,11 @@
 
 package com.holzyn.actor.domain.world.service;
 
-import com.holzyn.actor.shared.port.WorldEventPublishPort;
-import com.holzyn.actor.shared.port.WorldEventListener;
-import com.holzyn.actor.shared.port.DecisionActivationPort;
+import com.holzyn.actor.shared.port.world.WorldEventPublishPort;
+import com.holzyn.actor.shared.port.world.WorldEventListener;
+import com.holzyn.actor.shared.port.decision.DecisionActivationPort;
 import com.holzyn.actor.domain.world.config.EvolutionDramatizeProperties;
-import com.holzyn.actor.shared.dto.WorldEventView;
+import com.holzyn.actor.shared.dto.world.WorldEventView;
 import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;

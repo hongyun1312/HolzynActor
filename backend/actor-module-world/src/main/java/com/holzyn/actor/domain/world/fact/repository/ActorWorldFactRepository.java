@@ -57,7 +57,7 @@ public interface ActorWorldFactRepository extends JpaRepository<ActorWorldFact, 
     List<ActorWorldFact> findByProjectIdAndStatusOrderByIdAsc(Long projectId, String status);
 
     /**
-     * 项目全部事实（V1.2 M6 事实台账只读浏览，新→旧）。
+ * 项目全部事实（V1.2 事实台账只读浏览，新→旧）。
      *
      * @param projectId 项目/世界 ID
      *

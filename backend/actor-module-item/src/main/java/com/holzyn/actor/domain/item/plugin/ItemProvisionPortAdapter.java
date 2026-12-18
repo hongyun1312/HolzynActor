@@ -19,12 +19,12 @@
 package com.holzyn.actor.domain.item.plugin;
 
 import com.holzyn.actor.domain.item.provision.service.ItemProvisionService;
-import com.holzyn.actor.shared.dto.ProvisionReportView;
-import com.holzyn.actor.shared.port.ItemProvisionPort;
+import com.holzyn.actor.shared.dto.project.ProvisionReportView;
+import com.holzyn.actor.shared.port.item.ItemProvisionPort;
 import org.springframework.beans.factory.ObjectProvider;
 
 /**
- * 开局供给的过渡实现（R7 随 item 构件收口）。
+ * 开局供给的过渡实现（随 item 构件收口）。
  *
  * <p><b>为什么用 {@link ObjectProvider} 而不是直接注入</b>：供给服务依赖库存/装备/角色/地点
  * 一整串 Bean，直接放进 {@code WorldLifecycleService} 会把它变成「世界打开强依赖物品域」；
@@ -60,5 +60,13 @@ public class ItemProvisionPortAdapter implements ItemProvisionPort {
         ItemProvisionService.ProvisionReport report = service.provision(projectId, gameSecond);
         return new ProvisionReportView(report.characters(), report.locations(), report.grants(),
                 report.worn(), report.skipped());
+    }
+
+    @Override
+    public void relabelCurrency(long projectId, String eraLevel) {
+        ItemProvisionService service = provisionProvider.getIfAvailable();
+        if (service != null) {
+            service.relabelCurrency(projectId, eraLevel);
+        }
     }
 }

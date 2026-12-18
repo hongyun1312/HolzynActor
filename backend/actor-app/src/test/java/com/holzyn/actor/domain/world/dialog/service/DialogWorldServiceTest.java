@@ -18,16 +18,16 @@
 
 package com.holzyn.actor.domain.world.dialog.service;
 
-import com.holzyn.actor.shared.port.CharacterCommandPort;
+import com.holzyn.actor.shared.port.character.CharacterCommandPort;
 import com.holzyn.actor.domain.npc.profile.entity.ActorCharacter;
 import com.holzyn.actor.domain.world.config.WorldLoopProperties;
 import com.holzyn.actor.domain.world.dialog.model.DialogRound;
 import com.holzyn.actor.domain.world.entity.ActorEvent;
 import com.holzyn.actor.domain.world.service.WorldClockService;
-import com.holzyn.actor.shared.dto.WorldEventCommand;
-import com.holzyn.actor.shared.port.CharacterCommandPort;
+import com.holzyn.actor.shared.dto.world.WorldEventCommand;
+import com.holzyn.actor.shared.port.character.CharacterCommandPort;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
-import com.holzyn.actor.shared.port.WorldEventPublishPort;
+import com.holzyn.actor.shared.port.world.WorldEventPublishPort;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -50,11 +50,11 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
- * 对话回写世界编排测试（V1.2 M1）。
+ * Tests for the orchestration that writes dialogue back into the world (V1.2).
  *
- * <p>守护四件事：① 开关关闭时严格 no-op；② 玩家一轮只发一条 dialog 汇总事件、sourceKey 按
- * 最后消息 ID 幂等；③ 位置/情境/时间成本按冻结态分流；④ 自主群聊按 beat 幂等且不触发
- * 玩家 6 轮抽取。</p>
+ * Guards four things: the switch being off is a strict no-op; a player turn publishes exactly one dialog summary event
+ * and its source key is idempotent on the last message id; position, situation and time cost are split by frozen state;
+ * and an autonomous group chat is idempotent per beat without triggering the six turn player sampling.
  */
 class DialogWorldServiceTest {
 
@@ -86,10 +86,11 @@ class DialogWorldServiceTest {
         when(worldClockService.currentEngineGameSecond(anyLong())).thenReturn(1000L);
         when(characterRepository.profileOf(anyLong())).thenReturn(null);
 
-        // 契约里 ensurePlayerCharacter 只回玩家角色 ID（实体不出提供方）
+        // In the contract ensurePlayerCharacter returns only the player character id, so no entity leaves the provider
         when(playerCharacterService.ensurePlayerCharacter(anyLong(), anyLong())).thenReturn(100L);
 
-        service = new DialogWorldService(mock(CharacterCommandPort.class), characterRepository);
+        service = new DialogWorldService(mock(CharacterCommandPort.class), characterRepository,
+                mock(com.holzyn.actor.shared.port.world.WorldSettingPort.class));
         ReflectionTestUtils.setField(service, "properties", properties);
         ReflectionTestUtils.setField(service, "worldEventPublishPort", eventBus);
         ReflectionTestUtils.setField(service, "characterCommandPort", playerCharacterService);
@@ -199,7 +200,7 @@ class DialogWorldServiceTest {
         assertTrue(req.getValue().getParticipantRefs().contains("npc:2"));
         assertTrue(req.getValue().getParticipantRefs().contains("npc:100"));
         assertEquals("dialogue:9", req.getValue().getSessionKey());
-        // 关闭补抽必须沿用上一轮 lastMessageId，否则 dialog:{msgId}:op:{i} 会退化成 :0
+        // A forced digest on close must reuse the last message id of the previous round, otherwise dialog:{msgId}:op:{i} degrades to :0
         assertEquals(55L, req.getValue().getLastMessageId());
     }
 

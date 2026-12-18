@@ -28,21 +28,22 @@ import java.time.LocalDateTime;
 import java.util.Map;
 
 /**
- * 健康检查控制器。
- * <p>职责：提供 /api/health 端点，用于存活探针与联调验证。</p>
+ * Health check controller.
+ *
+ * Exposes the /api/health endpoint used by liveness probes and integration checks.
  */
 @RestController
 @RequestMapping("/api/health")
 public class HealthController {
 
-    /** 应用名称，从配置注入 */
+    /** Application name injected from configuration. */
     @Value("${spring.application.name:holzyn-actor}")
     private String appName;
 
     /**
-     * 健康检查端点。
+     * Health check endpoint.
      *
-     * @return 包含状态、应用名、当前时间的 Map
+     * Returns a map carrying the status, the application name, and the current time.
      */
     @GetMapping
     public R<Map<String, Object>> health() {

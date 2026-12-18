@@ -1,8 +1,8 @@
 package com.holzyn.actor.domain.dialogue.service;
 
 import com.holzyn.actor.shared.error.AiCallException;
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiChatResult;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
 import com.holzyn.actor.shared.port.AiGateway;
 import com.holzyn.actor.shared.error.BizException;
 import com.holzyn.actor.domain.dialogue.dto.DialogueConsolidationApplyDTO;
@@ -57,8 +57,8 @@ class DialogueConsolidationServiceTest {
     private DialogueGroupService groupService;
     private PlayerProfileService playerProfileService;
     private DialogueRelationService relationService;
-    /**：记忆写入换 P03 契约（原 {@code AgentMemoryService}） */
-    private com.holzyn.actor.shared.port.MemoryPort agentMemoryService;
+    /** 记忆写入换 P03 契约（原 {@code AgentMemoryService}） */
+    private com.holzyn.actor.shared.port.memory.MemoryPort agentMemoryService;
     private ActorPlayerRelationRepository relationRepository;
     private CharacterQueryPort characterQueryPort;
     private AiGateway aiChatGateway;
@@ -71,7 +71,7 @@ class DialogueConsolidationServiceTest {
         groupService = mock(DialogueGroupService.class);
         playerProfileService = mock(PlayerProfileService.class);
         relationService = mock(DialogueRelationService.class);
-        agentMemoryService = mock(com.holzyn.actor.shared.port.MemoryPort.class);
+        agentMemoryService = mock(com.holzyn.actor.shared.port.memory.MemoryPort.class);
         relationRepository = mock(ActorPlayerRelationRepository.class);
         characterQueryPort = mock(CharacterQueryPort.class);
         aiChatGateway = mock(AiGateway.class);

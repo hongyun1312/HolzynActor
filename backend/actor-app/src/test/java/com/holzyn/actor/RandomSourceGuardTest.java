@@ -45,46 +45,49 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * R17 随机源守卫（施工图 §5.6 / R4b-B1 的 L4-9）：无种子随机不得出现在容器之外。
+ * Guard over unseeded randomness, from the rule that forbids it outside the container.
  *
- * <p><b>它守的是什么</b>：确定性世界的唯一前提是「同一个种子 + 同一份初始数据 → 同一条演化」。
- * {@code new Random()} / {@code Math.random()} / {@code ThreadLocalRandom.current()} 三者都从
- * <b>JVM 内部的种子源</b>取值，且与<b>调用顺序</b>耦合——它们在，世界就不可重放，
- * 复盘「这个 NPC 为什么昨天往东今天往西」永远只能是猜测。</p>
+ * The only premise of a deterministic world is that one seed plus one set of initial data yields one
+ * evolution. new Random(), Math.random(), and ThreadLocalRandom.current() all draw from a seed source inside
+ * the JVM and are coupled to call order, so while they exist the world cannot be replayed, and retracing why
+ * a character went east yesterday and west today can only ever be guesswork.
  *
- * <p><b>为什么这条规则不在 {@code actor-app} 用 {@code @ArchTest} 字段，而是一个带台账的普通测试</b>
- * （施工图 §5.6 原本写成 {@code ArchitectureTest} 里的 {@code @ArchTest}，B1 起改判，见验收记录 D-B1-2）：</p>
- * <ol>
- *   <li><b>冻结库只减不增</b>：B1 时点有 31 处存量违规（23 处无种子 + 8 处显式种子）。写成
- *       {@code FreezingArchRule} 会给 {@code backend/archunit_store} 增加 31 行，直接撞破
- *       「冻结库 ≤ 940 且只减不增」这条 DoD；写成硬规则则会从 B1 一直红到 B2 结束，
- *       让闸门在整个窗口期失去「绿」的含义。</li>
- *   <li><b>存量需要逐条台账化</b>：B2 要按模块分批替换，如果只有「总数 31」这一个数字，
- *       每批做完无法证明「替换的是名单里的那几处、没有顺手漏掉」。台账按「类 → 处数」记账，
- *       B2 每批删一行或改小一个数字，进度与范围都是可复核的。</li>
- *   <li><b>{@code @ArchTest} 表达不了「台账必须真实」</b>：存量被替换掉之后，白名单里的旧行必须
- *       删掉，否则台账会变成「看起来还有 31 处违规」的假账。本类对「实际 < 台账」也断言失败，
- *       这就是 ArchRule 做不到的那一层（它只知道「现在有没有违规」）。</li>
- * </ol>
+ * The rule is a plain test with a ledger rather than an architecture rule field in actor-app, a decision
+ * recorded in the acceptance notes. There are three reasons.
+ * First, the frozen store may only shrink: at the time 31 existing violations were counted, 23 unseeded and 8
+ * explicitly seeded, and expressing the rule as a freezing rule would add 31 lines to the frozen store and
+ * break the definition of done that caps it. A hard rule instead would stay red from the start of the batch
+ * until the end and rob the gate of any meaning for the whole window.
+ * Second, existing violations need a line by line ledger. The replacement work is batched per module, and with
+ * a single total of 31 there is no way to prove that each batch replaced exactly the listed sites and missed
+ * none. The ledger counts sites per class, so every batch can shrink or remove a line and both progress and
+ * scope stay auditable.
+ * Third, an architecture rule cannot express the requirement that the ledger stay true. Once a site is
+ * replaced its line must be removed, and otherwise the ledger becomes a false account that still reports 31
+ * violations. This test also fails when the real count is below the ledger, which is the layer an architecture
+ * rule cannot provide, since it only knows whether a violation exists right now.
  *
- * <p><b>为什么不放进 legacy 的 {@code ArchitectureTest}</b>：legacy 的测试类路径里<b>没有</b>
- * {@code actor-module-worldgen}（星型拓扑下它不在 legacy 的依赖表里）。只扫 legacy 看得见的构件，
- * 等于给 worldgen 留了一个「以后新增无种子随机不会被发现」的后门——而本规则的全部价值就在于
- * 「没有例外」。{@code actor-app} 是唯一看得见全部 16 个构件的装配点。</p>
+ * It does not live in the legacy ArchitectureTest because that test classpath has no world generation artifact,
+ * which the star topology keeps out of the legacy dependencies. Scanning only the artifacts legacy can see
+ * would leave a back door where new unseeded randomness in world generation is never detected, and the whole
+ * value of the rule is that it admits no exception. actor-app is the only assembly point that sees all 16
+ * artifacts.
  *
- * <p><b>台账文件</b>：{@code backend/architecture/random-source-whitelist.txt}。格式
- * {@code 全限定类名 | 处数 | 清理批次 | 原因}；B2 完成判据 = 该文件只剩注释头（0 条）。</p>
+ * The ledger file is backend/architecture/random-source-whitelist.txt, with one line of the form fully
+ * qualified class name, site count, cleanup batch, and reason. Completion is reached when the file holds
+ * nothing but its comment header.
  *
- * <p><b>它不覆盖什么</b>：施工图 §5.6 只点了三种写法。{@code SecureRandom} / {@code SplittableRandom} /
- * {@code UUID.randomUUID()} 不在守卫面内——前者是安全用途（不该确定化），后两者当前主源码 0 处。
- * 真要新增，必须先在本类与施工图里同时补上口径，而不是「反正没人查」。</p>
+ * The guard does not cover SecureRandom, SplittableRandom, or UUID.randomUUID(). The first is for security
+ * use and should not be made deterministic, and the other two appear nowhere in the main sources today. Adding
+ * one of them later would require extending both this class and the design document, never relying on nobody
+ * checking.
  */
 class RandomSourceGuardTest {
 
-    /** 台账文件名（{@code backend/architecture/} 下）。 */
+    /** Name of the ledger file under backend/architecture/. */
     private static final String WHITELIST_NAME = "random-source-whitelist.txt";
 
-    /** 唯一允许直接构造随机源的包：容器提供的确定性实现。 */
+    /** The only package allowed to construct a random source directly, the deterministic implementation the container provides. */
     private static final String CONTAINER_RANDOM_PREFIX = "com.holzyn.actor.runtime.random.";
 
     private static final String RANDOM_CLASS = "java.util.Random";
@@ -132,10 +135,11 @@ class RandomSourceGuardTest {
     void whitelistStaysReadable() throws IOException {
         Path whitelistFile = BackendPaths.architecture(WHITELIST_NAME);
         if (!Files.exists(whitelistFile)) {
-            return; // 台账尚未建立（或 B2 收尾时被删空）：上面的用例会给出完整清单
+            return; // The ledger does not exist yet, or was emptied when wrapped up; the cases above give the full list.
         }
-        // readWhitelist 内部已断言格式；这里再确认「行数 = 去重后的类数」，
-        // 防止同一个类写两行让「处数」看起来合规而实际翻倍。
+        // The ledger reader already validates the format; this confirms that the line count equals the number
+        // of distinct classes, so that one class written twice cannot make the site count look compliant while
+        // actually doubling it.
         List<String> classes = new ArrayList<>();
         for (String line : Files.readAllLines(whitelistFile, StandardCharsets.UTF_8)) {
             String trimmed = line.trim();
@@ -151,8 +155,8 @@ class RandomSourceGuardTest {
     @Test
     @DisplayName("护栏自检：三种写法都能被扫到（防止扫描器退化成永远返回空）")
     void scannerDetectsEveryGuardedShape() {
-        // 这个夹具故意违规，但它住在 target/test-classes 且**只被显式导入**，
-        // 不会进入 importProductionClasses() 的全量扫描——守卫本身也要有守卫。
+        // This fixture violates the rule on purpose, but it lives in target/test-classes and is imported only
+        // explicitly, so it never enters the full scan of production classes. The guard itself needs a guard.
         JavaClasses fixture = new ClassFileImporter().importClasses(RandomFixture.class);
 
         SortedMap<String, List<String>> found = scanSeedlessRandomSources(fixture);
@@ -167,15 +171,15 @@ class RandomSourceGuardTest {
                 "ThreadLocalRandom.current() 未被识别：" + violations);
     }
 
-    // ==================== 扫描 ====================
+    // ==================== scan ====================
 
     /**
-     * 导入全部生产类（唯一装配点看得见 16 个构件）。
+     * Imports every production class, since the single assembly point sees all 16 artifacts.
      *
-     * <p>不加 {@code ImportOption.DoNotIncludeJars}：完整反应堆里上游构件是 jar，
-     * 加上这条选项会让 ArchUnit 一个类都扫不到，规则退化成假绿（A5 实测踩过）。</p>
+     * DoNotIncludeJars is deliberately not added: in the full reactor the upstream artifacts are jars, and that
+     * option would leave ArchUnit with no class to scan, which degrades the rule into a false green.
      *
-     * @return 生产类集合
+     * The result is the set of production classes.
      */
     private static JavaClasses importProductionClasses() {
         return new ClassFileImporter()
@@ -184,11 +188,10 @@ class RandomSourceGuardTest {
     }
 
     /**
-     * 扫出「容器之外的无种子随机」。
+     * Finds unseeded randomness outside the container.
      *
-     * @param classes 待扫描的类集合
-     *
-     * @return 类全名 → 违规点描述（已排序）；无违规时为空表
+     * The argument is the set of classes to scan, and the result maps a class name to a description of its
+     * violation sites, sorted, and is empty when nothing violates the rule.
      */
     static SortedMap<String, List<String>> scanSeedlessRandomSources(JavaClasses classes) {
         SortedMap<String, List<String>> found = new TreeMap<>();
@@ -217,19 +220,17 @@ class RandomSourceGuardTest {
         found.computeIfAbsent(javaClass.getName(), key -> new ArrayList<>()).add(detail);
     }
 
-    // ==================== 台账读写 ====================
+    // ==================== ledger reading and writing ====================
 
     /**
-     * 读台账：{@code 全限定类名 | 处数 | 清理批次 | 原因}。
+     * Reads the ledger, whose lines carry the class name, site count, cleanup batch, and reason.
      *
-     * <p>四列是强制的：只写类名的台账无法表达「这个类还有几处」，而 B2 是按处数分批收敛的；
-     * 没有原因列的台账会在半年后变成「不知道能不能删」的僵尸行。</p>
+     * All four columns are mandatory. A ledger with class names alone cannot express how many sites remain in a
+     * class, while the cleanup proceeds batch by batch by site count, and a ledger without a reason column
+     * becomes a set of zombie lines that nobody dares delete half a year later.
      *
-     * @param whitelistFile 台账文件
-     *
-     * @return 类全名 → 允许处数
-     *
-     * @throws IOException 读取失败
+     * The argument is the ledger file, and the result maps a class name to its allowed site count. An
+     * IOException is thrown when reading fails.
      */
     private static Map<String, Integer> readWhitelist(Path whitelistFile) throws IOException {
         Map<String, Integer> ledger = new LinkedHashMap<>();
@@ -281,10 +282,10 @@ class RandomSourceGuardTest {
     }
 
     /**
-     * 护栏自检夹具：四种被守的写法各一处。
+     * Self-check fixture for the guard, with one site of each of the four guarded shapes.
      *
-     * <p>它住在测试类路径，只被 {@link #scannerDetectsEveryGuardedShape()} 显式导入；
-     * 全量扫描有 {@code DoNotIncludeTests}，所以不会把自己记进台账。</p>
+     * It lives on the test classpath and is imported only by the scanner self-check, because the full scan
+     * excludes test classes and therefore never records it in the ledger.
      */
     static final class RandomFixture {
 

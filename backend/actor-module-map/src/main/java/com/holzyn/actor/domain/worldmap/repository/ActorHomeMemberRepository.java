@@ -45,7 +45,7 @@ public interface ActorHomeMemberRepository extends JpaRepository<ActorHomeMember
     /**
      * 按项目删除全部住户（重生成时先清后建，幂等）。
      * <p>⚠️ 必须 bulk 立即执行（flushAutomatically）：同一事务内先删后插时，
-     * Hibernate flush 默认 INSERT 先于 DELETE 会触发唯一约束冲突（冒烟实证 2026-10-06）。</p>
+ * Hibernate flush 默认 INSERT 先于 DELETE 会触发唯一约束冲突（冒烟实证）。</p>
      */
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("delete from ActorHomeMember m where m.projectId = :projectId")

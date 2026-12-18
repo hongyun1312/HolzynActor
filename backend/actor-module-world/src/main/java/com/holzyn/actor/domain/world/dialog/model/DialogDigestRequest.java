@@ -24,7 +24,7 @@ import lombok.Data;
 import java.util.List;
 
 /**
- * 对话批量抽取（dialog_digest）请求（V1.2 M1）。
+ * 对话批量抽取（dialog_digest）请求（V1.2）。
  * <p>只承载「抽取所需的最小上下文」：会话标识、参与者、地点、触发事件。对话原文由
  * {@code DialogDigestService} 按 {@link #channel} 从对应消息表读取最近 40 条，避免调用方
  * 各拼一份导致输入不一致。</p>

@@ -31,11 +31,15 @@
         <div class="stat-sub">
           AI Trace 埋点：<el-tag :type="backend?.debug?.aiLogEnabled ? 'success' : 'danger'" size="small">{{ backend?.debug?.aiLogEnabled ? '开启' : '关闭' }}</el-tag>
         </div>
+        <!-- 全量 prompt/response 是否留存：启动期配置，这里只读展示，不给运行期切换入口 -->
+        <div class="stat-sub">
+          全量调用文本：<el-tag :type="backend?.debug?.aiLogFullPayloadEnabled ? 'warning' : 'info'" size="small">{{ backend?.debug?.aiLogFullPayloadEnabled ? '留存' : '只留摘要' }}</el-tag>
+        </div>
         <div class="stat-sub">日志缓冲：{{ backend?.debug?.logBufferSize ?? 0 }}/{{ backend?.debug?.logBufferCapacity ?? 0 }} 条（{{ backend?.debug?.logAppendEnabled ? '采集开启' : '采集关闭' }}）</div>
         <div class="stat-sub mono">Prompt 截断上限：{{ backend?.debug?.aiLogMaxPromptChars ?? 20000 }} 字符</div>
       </el-card>
 
-      <!-- 世界引擎运行状态卡（B3 F3：world_running/预算/上次推进/逐时进度/扫描间隔） -->
+      <!-- 世界引擎运行状态卡（F3：world_running/预算/上次推进/逐时进度/扫描间隔） -->
       <el-card shadow="never" class="stat-card">
         <div class="stat-label">世界引擎</div>
         <div class="stat-value mono">{{ engine?.runningCount ?? '-' }}</div>

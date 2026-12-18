@@ -20,14 +20,14 @@ package com.holzyn.actor.domain.item.wear;
 
 import com.holzyn.actor.domain.item.config.ItemProperties;
 import com.holzyn.actor.domain.item.service.InventoryService;
-import com.holzyn.actor.shared.port.FactDecayHook;
+import com.holzyn.actor.shared.port.world.FactDecayHook;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 /**
  * 腐坏 tick（V1.2 I4）：每游戏小时把有 {@code decay_hours} 的东西往下推一档。
  *
- * <p>挂在 M4 预留的 {@link FactDecayHook} 上——世界引擎一行不改，物品域自己注册一个
+ * <p>挂在 预留的 {@link FactDecayHook} 上——世界引擎一行不改，物品域自己注册一个
  * Bean 就接上了（与 I3 的 {@code CraftJobSweepHook} 并列，两个钩子互不影响）。</p>
  *
  * <p><b>时间口径</b>：只认游戏秒。世界暂停时活不推进，面包也不会坏——

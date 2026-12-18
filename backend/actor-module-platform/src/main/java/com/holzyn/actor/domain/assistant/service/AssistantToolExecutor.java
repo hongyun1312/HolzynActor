@@ -18,18 +18,18 @@
 
 package com.holzyn.actor.domain.assistant.service;
 
-import com.holzyn.actor.shared.dto.CharacterProfileView;
-import com.holzyn.actor.shared.dto.KnowledgeHit;
-import com.holzyn.actor.shared.dto.NpcInnerStateView;
-import com.holzyn.actor.shared.port.CharacterKnowledgePort;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
+import com.holzyn.actor.shared.dto.memory.KnowledgeHit;
+import com.holzyn.actor.shared.dto.character.NpcInnerStateView;
+import com.holzyn.actor.shared.port.memory.CharacterKnowledgePort;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
 import com.holzyn.actor.shared.port.IdentityPort;
-import com.holzyn.actor.shared.port.NpcStatePort;
+import com.holzyn.actor.shared.port.character.NpcStatePort;
 import com.holzyn.actor.shared.util.NpcRefs;
 import com.holzyn.actor.domain.assistant.config.AssistantProperties;
 import com.holzyn.actor.domain.assistant.vo.AssistantCardVO;
 import com.holzyn.actor.domain.assistant.vo.AssistantSourceVO;
-import com.holzyn.actor.shared.port.WorldRuntimePort;
+import com.holzyn.actor.shared.port.world.WorldRuntimePort;
 import com.holzyn.actor.shared.view.WorldGraphVO;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -54,7 +54,7 @@ import java.util.Map;
  * world_overview 世界概览 / character_state 角色当前状态 / location_overview 地点 /
  * character_profile 角色深度档案 / macro_overview 宏观态势 / recent_events 事件流 /
  * project_guide 项目导览 / search_world_knowledge 世界知识检索 / search_project_docs 项目文档检索 /
- * trace_chain 决策链路（M3）/ ai_call_stats AI 调用统计（M3）/ world_intervene 世界干预（M4）。</p>
+ * trace_chain 决策链路/ ai_call_stats AI 调用统计/ world_intervene 世界干预。</p>
  */
 @Slf4j
 @Service
@@ -62,7 +62,7 @@ import java.util.Map;
 public class AssistantToolExecutor {
 
     /** 世界状态图谱端口（只读聚合）。 */
-    private final com.holzyn.actor.shared.port.WorldGraphPort worldGraph;
+    private final com.holzyn.actor.shared.port.world.WorldGraphPort worldGraph;
 
     /**
      * 角色状态端口（{@code actor_npc_state} 权威； 入边批次：原直连 {@code NpcStateService}）。
@@ -73,7 +73,7 @@ public class AssistantToolExecutor {
     private final WorldRuntimePort worldRuntimePort;
 
     /** 世界感知端口（宏观趋势摘要/世界走向段）。 */
-    private final com.holzyn.actor.shared.port.WorldPerceptionPort worldPerceptionPort;
+    private final com.holzyn.actor.shared.port.world.WorldPerceptionPort worldPerceptionPort;
 
     /** 世界知识检索（P22 CharacterKnowledgePort：多路召回； 起不再直连知识服务）。 */
     private final CharacterKnowledgePort knowledgeRetrievalService;
@@ -94,13 +94,13 @@ public class AssistantToolExecutor {
     private final AssistantProperties properties;
 
     /**
-     * 运行观测数据源（能力域 E，M3）——字段注入（不改变构造签名；未装配时 trace_chain/ai_call_stats 降级）。
+ * 运行观测数据源（能力域 E）——字段注入（不改变构造签名；未装配时 trace_chain/ai_call_stats 降级）。
      */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private AssistantObservationService observationService;
 
     /**
-     * 世界干预服务（能力域 F，M4）——字段注入（不改变构造签名；未装配时 world_intervene 降级）。
+ * 世界干预服务（能力域 F）——字段注入（不改变构造签名；未装配时 world_intervene 降级）。
      */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private AssistantInterventionService interventionService;
@@ -132,45 +132,73 @@ public class AssistantToolExecutor {
     public record ToolCall(String name, Map<String, Object> arguments) {
     }
 
-    /** 全部工具定义（顺序固定，模型按名称调用）。 */
+    /** Every tool definition, in a fixed order; the model calls them by name. */
     public List<ToolSpec> specs() {
         List<ToolSpec> list = new ArrayList<>();
         list.add(new ToolSpec("world_overview",
-                "查询世界全局概览：当前游戏时间与运行状态（暂停/运行/倍速）、人口/地点/角色/事件等计数、最近重要事件与编年史。用户问“世界现在怎么样了/今天发生了什么”时调用。",
+                "World-wide overview: current game time and run state (paused/running/speed), counts of"
+                        + " people, places, characters and events, the latest important events and the"
+                        + " chronicle. Call it when the user asks how the world is doing or what happened"
+                        + " today.",
                 "{\"type\":\"object\",\"properties\":{},\"required\":[]}"));
         list.add(new ToolSpec("character_state",
-                "查询角色当前状态：位置、活动、生理需求（饥饿/口渴/精力）、心情、情绪、健康、紧迫度。用户问“XX在做什么/状态怎么样”时调用。参数 character 为角色名或 npc:id。",
-                "{\"type\":\"object\",\"properties\":{\"character\":{\"type\":\"string\",\"description\":\"角色名或 npc:id\"}},\"required\":[\"character\"]}"));
+                "A character's current state: location, activity, physiological needs (hunger, thirst,"
+                        + " energy), mood, emotion, health and urgency. Call it when the user asks what"
+                        + " someone is doing or how they are. The character argument is a name or npc:id.",
+                "{\"type\":\"object\",\"properties\":{\"character\":{\"type\":\"string\",\"description\":\"character name or npc:id\"}},\"required\":[\"character\"]}"));
         list.add(new ToolSpec("location_overview",
-                "查询地点：在场角色、近期事件。用户问“XX地方现在有什么人/发生了什么”时调用。参数 location 为地点名。",
-                "{\"type\":\"object\",\"properties\":{\"location\":{\"type\":\"string\",\"description\":\"地点名\"}},\"required\":[\"location\"]}"));
+                "A place: who is present and what happened there recently. Call it when the user asks who"
+                        + " is at a place or what is going on there. The location argument is a place name.",
+                "{\"type\":\"object\",\"properties\":{\"location\":{\"type\":\"string\",\"description\":\"place name\"}},\"required\":[\"location\"]}"));
         list.add(new ToolSpec("character_profile",
-                "查询角色深度档案：身份背景、性格特征、能力、关键关系（好感/信任）、所属势力、近期经历。用户问“介绍下XX/XX是个什么样的人/他和YY关系怎么样”时调用。",
-                "{\"type\":\"object\",\"properties\":{\"character\":{\"type\":\"string\",\"description\":\"角色名或 npc:id\"}},\"required\":[\"character\"]}"));
+                "A character's deep profile: background, personality, abilities, key relations (affinity"
+                        + " and trust), affiliation and recent experience. Call it when the user asks who"
+                        + " someone is or how two characters stand with each other.",
+                "{\"type\":\"object\",\"properties\":{\"character\":{\"type\":\"string\",\"description\":\"character name or npc:id\"}},\"required\":[\"character\"]}"));
         list.add(new ToolSpec("macro_overview",
-                "查询世界宏观态势：人口、粮价、民怨、市场活跃度、势力影响力及其趋势摘要。用户问“粮价为什么涨/村里谁最有影响力/宏观怎么样”时调用。",
+                "The world's macro situation: population, staple prices, public resentment, market"
+                        + " activity, faction influence and a trend summary. Call it when the user asks why"
+                        + " prices moved, who holds influence, or how the macro level looks.",
                 "{\"type\":\"object\",\"properties\":{},\"required\":[]}"));
         list.add(new ToolSpec("recent_events",
-                "查询近期事件流（可按角色或地点过滤）。用户问“最近发生了什么/XX最近经历了什么”时调用。",
-                "{\"type\":\"object\",\"properties\":{\"character\":{\"type\":\"string\",\"description\":\"角色名（可空）\"},\"location\":{\"type\":\"string\",\"description\":\"地点名（可空）\"},\"limit\":{\"type\":\"integer\",\"description\":\"条数上限（默认 8，最大 20）\"}},\"required\":[]}"));
+                "The recent event stream, optionally filtered by character or place. Call it when the user"
+                        + " asks what happened lately or what someone has been through.",
+                "{\"type\":\"object\",\"properties\":{\"character\":{\"type\":\"string\",\"description\":\"character name (optional)\"},\"location\":{\"type\":\"string\",\"description\":\"place name (optional)\"},\"limit\":{\"type\":\"integer\",\"description\":\"how many to return (default 8, max 20)\"}},\"required\":[]}"));
         list.add(new ToolSpec("project_guide",
-                "查询 HolzynActor 项目功能导览：功能清单、入口位置、一句话说明。用户问“这个项目怎么用/XX功能在哪/记忆系统怎么工作”时调用。参数 keyword 为想了解的模块或功能关键词（可空=全量清单）。",
-                "{\"type\":\"object\",\"properties\":{\"keyword\":{\"type\":\"string\",\"description\":\"功能关键词（可空）\"}},\"required\":[]}"));
+                "A guided tour of HolzynActor's features: the list, where each one lives, and a one-line"
+                        + " explanation. Call it when the user asks how a feature is used or where it is."
+                        + " The keyword argument narrows the list (empty means the whole list).",
+                "{\"type\":\"object\",\"properties\":{\"keyword\":{\"type\":\"string\",\"description\":\"feature keyword (optional)\"}},\"required\":[]}"));
         list.add(new ToolSpec("search_world_knowledge",
-                "从世界知识库检索知识（世界设定/人物知识卡/经历沉淀）。用户问“哪里提到过XX/关于XX的知识”时调用。参数 query 为检索关键词或问题。",
-                "{\"type\":\"object\",\"properties\":{\"query\":{\"type\":\"string\",\"description\":\"检索关键词或问题\"}},\"required\":[\"query\"]}"));
+                "Search world knowledge (setting, character knowledge cards, settled experience). Call it"
+                        + " when the user asks where something is mentioned or what is known about it.",
+                "{\"type\":\"object\",\"properties\":{\"query\":{\"type\":\"string\",\"description\":\"search keywords or question\"}},\"required\":[\"query\"]}"));
         list.add(new ToolSpec("search_project_docs",
-                "从项目文档（docs/ 目录，主对接文档/设计文档/路线图等）检索内容。用户问“某功能怎么实现/某文档怎么写的/设计文档怎么说的”时调用。参数 query 为检索关键词或问题。",
-                "{\"type\":\"object\",\"properties\":{\"query\":{\"type\":\"string\",\"description\":\"检索关键词或问题\"}},\"required\":[\"query\"]}"));
+                "Search the project documents (the docs/ directory: handoffs, design documents,"
+                        + " roadmaps). Call it when the user asks how a feature is implemented or what a"
+                        + " document says.",
+                "{\"type\":\"object\",\"properties\":{\"query\":{\"type\":\"string\",\"description\":\"search keywords or question\"}},\"required\":[\"query\"]}"));
         list.add(new ToolSpec("trace_chain",
-                "查询/解释 AI 决策链路：某次决策的感知→思考→行动→学习完整环节，或某角色/某项目最近的决策链路。用户问“为什么XX做了这个决定/解释这次决策/最近的AI调用链路”时调用。参数 traceId 为链路 ID（可空，指定则直查单链路），character 为角色名或 npc:id（可空），limit 为链路条数上限（默认 3）。",
-                "{\"type\":\"object\",\"properties\":{\"traceId\":{\"type\":\"string\",\"description\":\"决策链路 trace_id（可空）\"},\"character\":{\"type\":\"string\",\"description\":\"角色名或 npc:id（可空）\"},\"limit\":{\"type\":\"integer\",\"description\":\"链路条数上限（默认 3，最大 10）\"}},\"required\":[]}"));
+                "Inspect or explain an AI decision chain: perception, thinking, action and learning for one"
+                        + " decision, or the latest chains of a character or project. Call it when the user"
+                        + " asks why a character decided something or wants a recent chain explained."
+                        + " traceId targets one chain, character narrows by name or npc:id, limit caps the"
+                        + " number of chains (default 3).",
+                "{\"type\":\"object\",\"properties\":{\"traceId\":{\"type\":\"string\",\"description\":\"decision chain trace_id (optional)\"},\"character\":{\"type\":\"string\",\"description\":\"character name or npc:id (optional)\"},\"limit\":{\"type\":\"integer\",\"description\":\"how many chains (default 3, max 10)\"}},\"required\":[]}"));
         list.add(new ToolSpec("ai_call_stats",
-                "查询 AI 调用统计：总调用/成功率/失败与降级、Token 用量、平均耗时、按场景分布。用户问“AI调用出了什么问题/统计一下调用/最近调用情况”时调用。参数 days 为统计窗口天数（默认 1，最大 90）。",
-                "{\"type\":\"object\",\"properties\":{\"days\":{\"type\":\"integer\",\"description\":\"统计窗口天数（默认 1，最大 90）\"}},\"required\":[]}"));
+                "AI call statistics: total calls, success rate, failures and degradations, token usage,"
+                        + " average latency and the split by scene. Call it when the user asks whether AI"
+                        + " calls are failing or wants the numbers. The days argument is the window in days"
+                        + " (default 1, max 90).",
+                "{\"type\":\"object\",\"properties\":{\"days\":{\"type\":\"integer\",\"description\":\"window in days (default 1, max 90)\"}},\"required\":[]}"));
         list.add(new ToolSpec("world_intervene",
-                "世界干预（受限写操作）：把用户意图转化为沙盘既有干预操作——talk 插话（给某角色说一句话）/ action 触发行动（特殊角色一轮决策）/ event 注入事件 / clock 控制时间（暂停/倍速/推进）/ weather 切换天气（晴/雨/雪/阴）。参数 operation 为操作类型，params 为该操作的参数。用户明确要求改变世界时调用（如“让XX去茶馆”“把天气切成雨天”“推进时间”）。",
-                "{\"type\":\"object\",\"properties\":{\"operation\":{\"type\":\"string\",\"description\":\"操作类型：talk 插话 / action 触发行动 / event 注入事件 / clock 控制时间 / weather 切换天气\"},\"params\":{\"type\":\"object\",\"description\":\"操作参数：talk:{npcRef,content} / action:{npcRef,reason?} / event:{content,title?,kind?} / clock:{advance?|paused?|rate?|worldRunning?} / weather:{condition:晴|雨|雪|阴}\"}},\"required\":[\"operation\",\"params\"]}"));
+                "World intervention (a restricted write): turn the user's intent into one of the sandbox's"
+                        + " existing operations - talk (say one line as a character), action (run one"
+                        + " decision round for a special character), event (inject an event), clock (pause,"
+                        + " change speed, advance time), weather (clear, rain, snow, overcast). The operation"
+                        + " argument names the operation and params carries its arguments. Call it only when"
+                        + " the user explicitly asks to change the world.",
+                "{\"type\":\"object\",\"properties\":{\"operation\":{\"type\":\"string\",\"description\":\"operation: talk / action / event / clock / weather\"},\"params\":{\"type\":\"object\",\"description\":\"operation arguments: talk:{npcRef,content} / action:{npcRef,reason?} / event:{content,title?,kind?} / clock:{advance?|paused?|rate?|worldRunning?} / weather:{condition: clear|rain|snow|overcast}\"}},\"required\":[\"operation\",\"params\"]}"));
         return list;
     }
 
@@ -576,7 +604,7 @@ public class AssistantToolExecutor {
 
     // ==================== 实体解析 / 工具函数 ====================
 
-    /** trace_chain：AI 决策链路查询/解释（能力域 E，M3）。 */
+    /** trace_chain：AI 决策链路查询/解释（能力域 E）。 */
     private ToolResult traceChain(Long projectId, Map<String, Object> args) {
         AssistantObservationService svc = observationService;
         if (svc == null) {
@@ -599,7 +627,7 @@ public class AssistantToolExecutor {
         return new ToolResult("trace_chain", r.summary(), r.detail(), r.sources(), r.card());
     }
 
-    /** ai_call_stats：AI 调用统计（能力域 E，M3）。 */
+    /** ai_call_stats：AI 调用统计（能力域 E）。 */
     private ToolResult aiCallStats(Long projectId, Map<String, Object> args) {
         AssistantObservationService svc = observationService;
         if (svc == null) {
@@ -610,7 +638,7 @@ public class AssistantToolExecutor {
         return new ToolResult("ai_call_stats", r.summary(), r.detail(), r.sources(), r.card());
     }
 
-    /** world_intervene：世界干预（能力域 F，M4；按确认粒度待确认或立即执行）。 */
+    /** world_intervene：世界干预（能力域 F，按确认粒度待确认或立即执行）。 */
     private ToolResult worldIntervene(Long projectId, Map<String, Object> args) {
         AssistantInterventionService svc = interventionService;
         if (svc == null) {

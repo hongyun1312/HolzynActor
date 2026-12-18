@@ -24,7 +24,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
 
 /**
- * 记忆治理健康度服务单元测试（M5，domain/memory/service，同包）。
+ * 记忆治理健康度服务单元测试（domain/memory/service，同包）。
  * <p>职责：验证——健康度聚合结构（归档量[总数/按原因/按来源/已还原] + 版本链数[L2/L3] +
  * 分层分布[L1 active 按 item_type / L2 type 四类 + 摘要子类 / L3 核心块数]）、
  * 角色维度过滤（characterRef 走角色仓库查询）、非法参数（null projectId → 空结构）。</p>

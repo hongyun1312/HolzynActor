@@ -11,14 +11,15 @@
   limitations under the License.
   SPDX-License-Identifier: Apache-2.0
 
-  WorldgenPreviewDialog：worldgen 生成产物只读预览弹窗（features/world/components）。
-  请求由父级 useWorldDetail.openWorldgenPreview 发起，本组件只接收 preview/loading 并交给
-  共享渲染体 WorldgenPreviewBody——与创意发散面板内联预览共用同一套排版。
+  Read only dialog for worldgen output, living in features/world/components.
+  The parent useWorldDetail.openWorldgenPreview issues the request; this component only takes
+  preview and loading and hands them to the shared WorldgenPreviewBody, so the dialog and the
+  inline creative draft preview share one layout.
 -->
 <template>
   <el-dialog
     :model-value="modelValue"
-    title="worldgen 生成预览（只读）"
+    :title="t('common.worldgenPreview.dialogTitle')"
     width="920px"
     top="6vh"
     @update:model-value="onUpdate"
@@ -27,25 +28,30 @@
       <WorldgenPreviewBody :preview="preview" :loading="loading" />
     </div>
     <template #footer>
-      <el-button @click="onUpdate(false)">关闭</el-button>
+      <el-button @click="onUpdate(false)">{{ t('common.action.close') }}</el-button>
     </template>
   </el-dialog>
 </template>
 
 <script setup>
 /**
- * worldgen 生成预览弹窗（只读）。
- * <p>props：modelValue（可见性，v-model）、loading（预览加载中）、preview（WorldGenPreviewVO，null = 不可用）。
- * emits：update:modelValue（关闭/遮罩关闭都回到父级）。</p>
+ * Read only preview dialog for worldgen output.
+ *
+ * Props are modelValue for visibility, loading for the in flight request and preview for the VO, where
+ * null means unavailable. It re-emits update:modelValue so both the close button and the mask reach the
+ * parent.
  */
+import { useI18n } from 'vue-i18n'
 import WorldgenPreviewBody from '@/shared/components/WorldgenPreviewBody.vue'
 
+const { t } = useI18n()
+
 defineProps({
-  /** 弹窗可见性（v-model） */
+  /** Dialog visibility, bound with v-model */
   modelValue: { type: Boolean, default: false },
-  /** 预览加载中（v-loading） */
+  /** Preview request in flight */
   loading: { type: Boolean, default: false },
-  /** 预览 VO（null = 尚未加载或不可用） */
+  /** Preview VO; null means not loaded yet or unavailable */
   preview: { type: Object, default: null }
 })
 

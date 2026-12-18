@@ -9,7 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 记忆抽取「按需复核」解析单元测试（记忆系统重构 M1，2026-09-12）。
+ * 记忆抽取「按需复核」解析单元测试（记忆系统重构）。
  * <p>职责：验证 memory_extract_review 输出解析——index→判定映射（keep/drop/modify）、
  * 非法输入/空结果、未提及 index 缺省 keep（调用方语义）。</p>
  * <p>设计依据：《记忆系统重构与世界时间季节系统_设计方案_V1.0》§3.2 三重机制③。</p>

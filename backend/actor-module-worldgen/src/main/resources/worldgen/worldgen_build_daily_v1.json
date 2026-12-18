@@ -1,0 +1,173 @@
+{
+  "code": "worldgen_build_daily_v1",
+  "name": "生活世界观生成（日常模式 · 6 维）",
+  "version": 1,
+  "nodes": [
+    {
+      "id": "agent_corelaws",
+      "label": "维度一：核心法则",
+      "nodeType": "agent",
+      "agentType": "novel-worldbuilder-corelaws",
+      "firstMessage": "【Premise】\n{{premise}}\n\n【Genre】\n{{genre}}\n\nThis is an everyday-life world: there is only daily living, with no power struggles, wars, dynastic change or macro speculation.\nWrite dimension one of the world: core laws - the common sense, the rules of living and the daily rhythm of this world. Describe objective world facts only; write no plot, and no factions, classes, politics or power structures.\n\nOutput language: {{language}}. Everything you produce, including every JSON field value, must be written in {{language}}.",
+      "outputVariable": "agent_corelaws_output",
+      "saveOutputToFile": true,
+      "outputFilePath": "world/core_laws.json",
+      "nodeParams": {
+        "temperature": 0.7,
+        "max_tokens": 8192,
+        "max_turns": 60,
+        "json_mode": true
+      }
+    },
+    {
+      "id": "agent_spacetime",
+      "label": "维度二：时空地理",
+      "nodeType": "agent",
+      "agentType": "novel-worldbuilder-spacetime",
+      "firstMessage": "【Premise】\n{{premise}}\n\n【Genre】\n{{genre}}\n\nThis is an everyday-life world whose geography stops at the few blocks a person can walk in one day.\nWrite dimension two of the world: space and time - streets, shops, homes, the commute and the places people go. Describe objective world facts only; write no plot, and no territory maps, fortresses or seats of power.\n\nOutput language: {{language}}. Everything you produce, including every JSON field value, must be written in {{language}}.",
+      "outputVariable": "agent_spacetime_output",
+      "saveOutputToFile": true,
+      "outputFilePath": "world/space_time.json",
+      "nodeParams": {
+        "temperature": 0.7,
+        "max_tokens": 8192,
+        "max_turns": 60,
+        "json_mode": true
+      }
+    },
+    {
+      "id": "agent_dailylife",
+      "label": "维度三：人际与营生",
+      "nodeType": "agent",
+      "agentType": "novel-worldbuilder-dailylife",
+      "firstMessage": "【Premise】\n{{premise}}\n\n【Genre】\n{{genre}}\n\n【Previous dimensions】\nCore laws:\n{{agent_corelaws_output}}\nSpace and time:\n{{agent_spacetime_output}}\n\nWrite dimension three of the world: people and livelihoods - household structure, the make-up of the neighbourhood, occupations, daily routes and the rules of living.\nRules: write only concrete people and their days. No factions, organisations, classes, polities, races or power struggles; do not turn an occupation into a sect or a gang; keep relationships at the level of family, neighbours, shopkeepers, colleagues and acquaintances.\n\nOutput language: {{language}}. Everything you produce, including every JSON field value, must be written in {{language}}.",
+      "outputVariable": "agent_dailylife_output",
+      "saveOutputToFile": true,
+      "outputFilePath": "world/daily_life.json",
+      "nodeParams": {
+        "temperature": 0.7,
+        "max_tokens": 8192,
+        "max_turns": 60,
+        "json_mode": true
+      }
+    },
+    {
+      "id": "agent_historyculture",
+      "label": "维度四：历史文化",
+      "nodeType": "agent",
+      "agentType": "novel-worldbuilder-historyculture",
+      "firstMessage": "【Premise】\n{{premise}}\n\n【Genre】\n{{genre}}\n\n【Previous dimensions】\nCore laws:\n{{agent_corelaws_output}}\nSpace and time:\n{{agent_spacetime_output}}\nPeople and livelihoods:\n{{agent_dailylife_output}}\n\nWrite dimension four of the world: history and culture - where the place came from, its customs, festivals, tastes and ways of speaking. It must stay compatible with the previous dimensions. Write no dynastic change, war, political struggle or rise and fall of powers.\n\nOutput language: {{language}}. Everything you produce, including every JSON field value, must be written in {{language}}.",
+      "outputVariable": "agent_historyculture_output",
+      "saveOutputToFile": true,
+      "outputFilePath": "world/history_culture.json",
+      "nodeParams": {
+        "temperature": 0.7,
+        "max_tokens": 8192,
+        "max_turns": 60,
+        "json_mode": true
+      }
+    },
+    {
+      "id": "agent_existence",
+      "label": "维度五：存在基础",
+      "nodeType": "agent",
+      "agentType": "novel-worldbuilder-existence",
+      "firstMessage": "【Premise】\n{{premise}}\n\n【Genre】\n{{genre}}\n\n【Previous dimensions】\nCore laws:\n{{agent_corelaws_output}}\nSpace and time:\n{{agent_spacetime_output}}\nPeople and livelihoods:\n{{agent_dailylife_output}}\nHistory and culture:\n{{agent_historyculture_output}}\n\nWrite dimension five of the world: the basis of existence - calendar, lifespan, illness and birth, everyday supplies. Write only facts that bear directly on getting through the day.\n\nOutput language: {{language}}. Everything you produce, including every JSON field value, must be written in {{language}}.",
+      "outputVariable": "agent_existence_output",
+      "saveOutputToFile": true,
+      "outputFilePath": "world/existence.json",
+      "nodeParams": {
+        "temperature": 0.7,
+        "max_tokens": 8192,
+        "max_turns": 60,
+        "json_mode": true
+      }
+    },
+    {
+      "id": "agent_information",
+      "label": "维度六：信息传播",
+      "nodeType": "agent",
+      "agentType": "novel-worldbuilder-information",
+      "firstMessage": "【Premise】\n{{premise}}\n\n【Genre】\n{{genre}}\n\n【Previous dimensions】\nCore laws:\n{{agent_corelaws_output}}\nSpace and time:\n{{agent_spacetime_output}}\nPeople and livelihoods:\n{{agent_dailylife_output}}\nHistory and culture:\n{{agent_historyculture_output}}\nBasis of existence:\n{{agent_existence_output}}\n\nWrite dimension six of the world: the landscape of information - how street talk travels, whose word people trust, how news moves between neighbours and shops. Write no intelligence networks, informants or official dispatches, which are mechanisms of power.\n\nOutput language: {{language}}. Everything you produce, including every JSON field value, must be written in {{language}}.",
+      "outputVariable": "agent_information_output",
+      "saveOutputToFile": true,
+      "outputFilePath": "world/information.json",
+      "nodeParams": {
+        "temperature": 0.7,
+        "max_tokens": 8192,
+        "max_turns": 60,
+        "json_mode": true
+      }
+    },
+    {
+      "id": "script_checkpoint",
+      "label": "检查点存档",
+      "nodeType": "script",
+      "scriptName": "local_archive",
+      "scriptArgs": "checkpoint --files world/core_laws.json world/space_time.json world/daily_life.json world/history_culture.json world/existence.json world/information.json",
+      "nodeParams": {
+        "timeout": 30
+      }
+    },
+    {
+      "id": "script_render",
+      "label": "合并渲染生活设定文档",
+      "nodeType": "script",
+      "scriptName": "render_worldview",
+      "scriptArgs": "--input-dir world --output meta/world_foundation.md --title 生活设定",
+      "nodeParams": {
+        "timeout": 30
+      }
+    },
+    {
+      "id": "script_persist",
+      "label": "映射落库世界观分节",
+      "nodeType": "script",
+      "scriptName": "persist_to_world_setting",
+      "scriptArgs": "--project-id {{projectId}} --preview-only true",
+      "nodeParams": {
+        "timeout": 30
+      }
+    }
+  ],
+  "edges": [
+    { "source": "__start__", "target": "agent_corelaws" },
+    { "source": "__start__", "target": "agent_spacetime" },
+    { "source": "__start__", "target": "agent_dailylife" },
+    { "source": "agent_corelaws", "target": "agent_historyculture" },
+    { "source": "agent_spacetime", "target": "agent_historyculture" },
+    { "source": "agent_dailylife", "target": "agent_historyculture" },
+    { "source": "agent_historyculture", "target": "agent_existence" },
+    { "source": "agent_existence", "target": "agent_information" },
+    { "source": "agent_information", "target": "script_checkpoint" },
+    { "source": "script_checkpoint", "target": "script_render" },
+    { "source": "script_render", "target": "script_persist" },
+    { "source": "script_persist", "target": "__end__" }
+  ],
+  "variables": [
+    {
+      "key": "premise",
+      "name": "题材创意",
+      "type": "textarea",
+      "defaultValue": "",
+      "required": true,
+      "description": "描述这段生活的前提：地方、人物、营生与想要的氛围"
+    },
+    {
+      "key": "genre",
+      "name": "题材类型",
+      "type": "text",
+      "defaultValue": "",
+      "required": true,
+      "description": "如：日常/治愈/田园/小镇生活 等"
+    },
+    {
+      "key": "language",
+      "name": "输出语言",
+      "type": "text",
+      "defaultValue": "中文",
+      "required": true,
+      "description": "所有 agent 的产出语言。中文 / English"
+    }
+  ]
+}

@@ -46,6 +46,8 @@ import java.time.LocalDateTime;
  * @param createdAt 创建时间
  *
  * @param updatedAt 更新时间
+ *
+ * @param worldMode 世界模式（daily/normal；仅详情返回，列表为 null 以避免逐行读目录库）
  */
 public record ProjectVO(
         Long id,
@@ -58,7 +60,8 @@ public record ProjectVO(
         Integer status,
         Long characterCount,
         LocalDateTime createdAt,
-        LocalDateTime updatedAt
+        LocalDateTime updatedAt,
+        String worldMode
 ) {
     /**
      * 从实体构造 VO。
@@ -70,7 +73,22 @@ public record ProjectVO(
      * @return VO 对象
      */
     public static ProjectVO of(ActorProject p, Long characterCount) {
+        return of(p, characterCount, null);
+    }
+
+    /**
+     * 从实体构造 VO（带世界模式）。
+     *
+     * @param p 项目实体
+     *
+     * @param characterCount 角色数量
+     *
+     * @param worldMode 世界模式编码（可空）
+     *
+     * @return VO 对象
+     */
+    public static ProjectVO of(ActorProject p, Long characterCount, String worldMode) {
         return new ProjectVO(p.getId(), p.getProjectUid(), p.getUserId(), p.getName(), p.getCode(), p.getCoverUrl(),
-                p.getSummary(), p.getStatus(), characterCount, p.getCreatedAt(), p.getUpdatedAt());
+                p.getSummary(), p.getStatus(), characterCount, p.getCreatedAt(), p.getUpdatedAt(), worldMode);
     }
 }

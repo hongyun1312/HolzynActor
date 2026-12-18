@@ -28,7 +28,7 @@ import java.util.List;
  * 高频段（CURRENT_STATE / MEMORY_CONTEXT / CONVERSATION_HISTORY / TASK）置后逐轮更新。</p>
  * <p>用法：</p>
  * <pre>
- * .layer(PromptLayers.SYSTEM, "你是沈砚秋，青禾村村长……")
+ * .layer(PromptLayers.SYSTEM, "你是某角色，某村村长……")
  * .layer(PromptLayers.ROLE_PROFILE, "身份：……；OCEAN：……")
  * .layer(PromptLayers.CURRENT_STATE, "时刻：巳时；天气：晴……")
  * .layer(PromptLayers.MEMORY_CONTEXT, "记忆：……")

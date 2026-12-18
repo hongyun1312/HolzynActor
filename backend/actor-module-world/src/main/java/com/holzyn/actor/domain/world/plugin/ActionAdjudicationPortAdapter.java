@@ -19,7 +19,7 @@
 package com.holzyn.actor.domain.world.plugin;
 
 import com.holzyn.actor.domain.world.adjudicate.service.ActionAdjudicationService;
-import com.holzyn.actor.shared.port.ActionAdjudicationPort;
+import com.holzyn.actor.shared.port.agent.ActionAdjudicationPort;
 
 /**
  * {@link ActionAdjudicationPort} 的世界域实现（剩余次批）。

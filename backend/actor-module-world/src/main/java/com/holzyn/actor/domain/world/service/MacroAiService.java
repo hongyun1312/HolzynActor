@@ -18,16 +18,17 @@
 
 package com.holzyn.actor.domain.world.service;
 
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiChatResult;
-import com.holzyn.actor.shared.dto.AiUsageRecord;
-import com.holzyn.actor.shared.dto.PromptVars;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
+import com.holzyn.actor.shared.dto.ai.AiUsageRecord;
+import com.holzyn.actor.shared.dto.platform.PromptVars;
 import com.holzyn.actor.shared.port.AiGateway;
 import com.holzyn.actor.shared.port.PromptCatalog;
 import com.holzyn.actor.shared.port.TraceContextPort;
 import com.holzyn.actor.shared.port.UsageMeter;
 import com.holzyn.actor.shared.util.JsonUtil;
-import com.holzyn.actor.shared.port.AiIntensityPort;
+import com.holzyn.actor.shared.util.PromptPhrases;
+import com.holzyn.actor.shared.port.ai.AiIntensityPort;
 import com.holzyn.actor.domain.world.config.MacroProperties;
 import com.holzyn.actor.domain.world.config.MacroTemplate;
 import lombok.RequiredArgsConstructor;
@@ -89,14 +90,12 @@ public class MacroAiService {
     private StoryAtmosphereService storyAtmosphereService;
 
     /**
-     * 统一 AI 上下文注入器（宏观属「世界视角」生成——非角色视角，无角色核心卡；
-     * 仅补 段2D 当前世界动态 = worldDynamicsLine（世界历时刻/季节/天气），
-     * AI 叙事/判定知道此刻世界处于什么时节天气；字段注入 + @Lazy 破环；
-     * null=未装配跳过注入，不影响原调用）。
+     * 统一 AI 上下文注入器（宏观属「世界视角」生成——非角色视角，无角色核心卡；仅补 段2D 当前世界动态 = worldDynamicsLine（世界历时刻/季节/天气），AI 叙事/判定知道此刻世界处于什么时节天气；
+     * 字段注入 + @Lazy 破环）。
      */
     @org.springframework.context.annotation.Lazy
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.holzyn.actor.shared.port.AgentContextPort agentContextPort;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.holzyn.actor.shared.port.agent.AgentContextPort agentContextPort;
 
     /** 独立每日 AI 预算计数：projectId → {gameDay, used}（进程内存态；重启丢失可接受） */
     private final Map<Long, long[]> dailyBudget = new ConcurrentHashMap<>();
@@ -166,15 +165,14 @@ public class MacroAiService {
                 AiChatResult result = traceContextPort.traceAiCall(SCENE_MESO_DIRECTIVE, null, attempt, () -> {
                     String prompt = promptTemplateService.render(1L, projectId,
                             PromptCatalog.CODE_MESO_DIRECTIVE, PromptVars.fromMap(ph));
-                    // 2026-10-10 用户指示：世界视角 prompt 至少注入【世界观】——中观指令生成
-                    // 前置 段1A【世界观】+ 段2D 当前世界动态（无单一角色，仅世界口径）
-                    String ctxPrefix = agentContextPort == null ? ""
-                            : agentContextPort.worldContextPrefix(projectId, null);
+                    // 用户指示：世界视角 prompt 至少注入【World setting】——中观指令生成
+                    // 前置 段1A【World setting】+ 段2D 当前世界动态（无单一角色，仅世界口径）
+                    String ctxPrefix = agentContextPort.worldContextPrefix(projectId, null);
                     String finalPrompt = ctxPrefix.isBlank() ? prompt : ctxPrefix + "\n\n" + prompt;
                     String sys = promptTemplateService.systemMessage(1L, projectId,
                             PromptCatalog.CODE_MESO_DIRECTIVE, null);
                     if (sys == null || sys.isBlank()) {
-                        sys = "你只输出严格的 JSON 对象，不输出任何其他文字。";
+                        sys = PromptPhrases.JSON_ONLY;
                     }
                     AiChatRequest req = new AiChatRequest(null, List.of(
                             new AiChatRequest.ChatMessage("system", sys),
@@ -267,15 +265,14 @@ public class MacroAiService {
                 AiChatResult result = traceContextPort.traceAiCall(SCENE_MACRO_EMERGENCE, null, attempt, () -> {
                     String prompt = promptTemplateService.render(1L, projectId,
                             PromptCatalog.CODE_MACRO_EMERGENCE, PromptVars.fromMap(ph));
-                    // 2026-10-10 用户指示：世界视角 prompt 至少注入【世界观】——二阶涌现生成
-                    // 前置 段1A【世界观】+ 段2D 当前世界动态（无单一角色，仅世界口径）
-                    String ctxPrefix = agentContextPort == null ? ""
-                            : agentContextPort.worldContextPrefix(projectId, null);
+                    // 用户指示：世界视角 prompt 至少注入【World setting】——二阶涌现生成
+                    // 前置 段1A【World setting】+ 段2D 当前世界动态（无单一角色，仅世界口径）
+                    String ctxPrefix = agentContextPort.worldContextPrefix(projectId, null);
                     String finalPrompt = ctxPrefix.isBlank() ? prompt : ctxPrefix + "\n\n" + prompt;
                     String sys = promptTemplateService.systemMessage(1L, projectId,
                             PromptCatalog.CODE_MACRO_EMERGENCE, null);
                     if (sys == null || sys.isBlank()) {
-                        sys = "你只输出严格的 JSON 对象，不输出任何其他文字。";
+                        sys = PromptPhrases.JSON_ONLY;
                     }
                     AiChatRequest req = new AiChatRequest(null, List.of(
                             new AiChatRequest.ChatMessage("system", sys),
@@ -421,7 +418,7 @@ public class MacroAiService {
         ph.put("world_setting", tpl.communityName() + "——" + tpl.name() + "，"
                 + tpl.coreResource() + "价约百" + tpl.currencyUnit() + "一" + tpl.priceUnit().substring(
                         Math.max(0, tpl.priceUnit().indexOf("/") + 1)) + "，主要势力："
-                + (factions.length() == 0 ? "（按世界观）" : factions));
+                + (factions.length() == 0 ? "(see the world setting)" : factions));
         ph.put("community_name", tpl.communityName());
         ph.put("core_resource", tpl.coreResource());
         ph.put("price_unit", tpl.priceUnit());
@@ -431,16 +428,15 @@ public class MacroAiService {
                 AiChatResult result = traceContextPort.traceAiCall(SCENE_MACRO_IMPACT, null, attempt, () -> {
                     String prompt = promptTemplateService.render(userId, projectId,
                             PromptCatalog.CODE_MACRO_IMPACT, PromptVars.fromMap(ph));
-                    // 2026-10-10 用户指示：世界视角 prompt 至少注入【世界观】与角色身份——
-                    // 宏观影响判定前置 段1A【世界观】+ 段1C 行动者身份（characterCard）+ 段2D
+                    // 用户指示：世界视角 prompt 至少注入【World setting】与角色身份——
+                    // 宏观影响判定前置 段1A【World setting】+ 段1C 行动者身份（characterCard）+ 段2D
                     // 当前世界动态；AI 不知道行动者是谁/世界背景，无法判定影响
-                    String ctxPrefix = agentContextPort == null ? ""
-                            : agentContextPort.worldContextPrefix(projectId, npcRef);
+                    String ctxPrefix = agentContextPort.worldContextPrefix(projectId, npcRef);
                     String finalPrompt = ctxPrefix.isBlank() ? prompt : ctxPrefix + "\n\n" + prompt;
                     String sys = promptTemplateService.systemMessage(userId, projectId,
                             PromptCatalog.CODE_MACRO_IMPACT, null);
                     if (sys == null || sys.isBlank()) {
-                        sys = "你只输出严格的 JSON 对象，不输出任何其他文字。";
+                        sys = PromptPhrases.JSON_ONLY;
                     }
                     AiChatRequest req = new AiChatRequest(null, List.of(
                             new AiChatRequest.ChatMessage("system", sys),
@@ -567,15 +563,14 @@ public class MacroAiService {
                 AiChatResult result = traceContextPort.traceAiCall(SCENE_MACRO_EVENT, null, attempt, () -> {
                     String prompt = promptTemplateService.render(userId, projectId,
                             PromptCatalog.CODE_MACRO_EVENT, PromptVars.fromMap(ph));
-                    // 2026-10-10 用户指示：世界视角 prompt 至少注入【世界观】——宏观事件叙事
-                    // 前置 段1A【世界观】+ 段2D 当前世界动态（无单一角色，仅世界口径）
-                    String ctxPrefix = agentContextPort == null ? ""
-                            : agentContextPort.worldContextPrefix(projectId, null);
+                    // 用户指示：世界视角 prompt 至少注入【World setting】——宏观事件叙事
+                    // 前置 段1A【World setting】+ 段2D 当前世界动态（无单一角色，仅世界口径）
+                    String ctxPrefix = agentContextPort.worldContextPrefix(projectId, null);
                     String finalPrompt = ctxPrefix.isBlank() ? prompt : ctxPrefix + "\n\n" + prompt;
                     String sys = promptTemplateService.systemMessage(userId, projectId,
                             PromptCatalog.CODE_MACRO_EVENT, null);
                     if (sys == null || sys.isBlank()) {
-                        sys = "你只输出严格的 JSON 对象，不输出任何其他文字。";
+                        sys = PromptPhrases.JSON_ONLY;
                     }
                     AiChatRequest req = new AiChatRequest(null, List.of(
                             new AiChatRequest.ChatMessage("system", sys),

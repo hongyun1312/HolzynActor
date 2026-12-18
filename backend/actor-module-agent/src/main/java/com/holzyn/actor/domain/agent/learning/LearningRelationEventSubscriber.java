@@ -19,8 +19,8 @@
 package com.holzyn.actor.domain.agent.learning;
 
 import com.holzyn.actor.domain.agent.event.WorldEventBus;
-import com.holzyn.actor.shared.port.WorldEventListener;
-import com.holzyn.actor.shared.dto.WorldEventView;
+import com.holzyn.actor.shared.port.world.WorldEventListener;
+import com.holzyn.actor.shared.dto.world.WorldEventView;
 import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -29,12 +29,11 @@ import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
 import java.util.List;
-import com.holzyn.actor.domain.agent.learning.service.RelationDynamicsService;
 
 /**
  * 事件→关系好感订阅者（阶段 D，domain/agent/learning）——世界事件总线的「关系演化钩子」。
- * <p>设计（对齐 B4 的 {@code AgentMemoryEventSubscriber} 模式）：以<b>订阅者</b>实现而非让事件总线
- * 反向依赖学习组件（遵守 R1 依赖方向 runtime → 组件 → event）；每次 publish 后旁路消费，
+ * <p>设计（对齐 的 {@code AgentMemoryEventSubscriber} 模式）：以<b>订阅者</b>实现而非让事件总线
+ * 反向依赖学习组件（遵守 依赖方向 runtime → 组件 → event）；每次 publish 后旁路消费，
  * 异常隔离不阻断主广播。</p>
  * <p>启发式规则：世界事件带 ≥2 参与角色时，参与者两两
  * 好感 +{@code event-delta}（默认 1）双向——「共同经历事件让彼此更亲近」；</p>
@@ -53,7 +52,6 @@ import com.holzyn.actor.domain.agent.learning.service.RelationDynamicsService;
 public class LearningRelationEventSubscriber implements WorldEventListener {
 
     private final WorldEventBus worldEventBus;
-    private final RelationDynamicsService relationDynamicsService;
 
     /**
      * 空间重算触发判定（关系变化量评估——世界事件参与角色两两经 决策模型
@@ -63,8 +61,8 @@ public class LearningRelationEventSubscriber implements WorldEventListener {
      * <p>：类型改为契约 {@code SpaceDecisionPort}（实现仍在 growth，agent 不再直接持有
      * {@code SpaceTriggerJudge}）。</p>
      */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.holzyn.actor.shared.port.SpaceDecisionPort spaceDecisionPort;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.holzyn.actor.shared.port.agent.SpaceDecisionPort spaceDecisionPort;
 
     /** 动态关系总开关（与 RelationDynamicsService 同源，默认 true） */
     @Value("${holzyn.actor.learning.relations.enabled:true}")
@@ -118,15 +116,10 @@ public class LearningRelationEventSubscriber implements WorldEventListener {
             // 失败/未启用 → 回退固定增量（零阻断；异步执行，不占本订阅调用方事务）
             for (int i = 0; i < refs.size(); i++) {
                 for (int j = i + 1; j < refs.size(); j++) {
-                    if (spaceDecisionPort != null) {
-                        spaceDecisionPort.evaluateRelationDeltaAsync(
-                                event.getProjectId(), refs.get(i), refs.get(j), title,
-                                event.getContent() == null ? "" : event.getContent(),
-                                eventDelta, event.getGameHour() == null ? null : event.getGameHour() * 3600L);
-                    } else {
-                        relationDynamicsService.applyDialogPairDelta(
-                                event.getProjectId(), refs.get(i), refs.get(j), eventDelta, reason);
-                    }
+                    spaceDecisionPort.evaluateRelationDeltaAsync(
+                            event.getProjectId(), refs.get(i), refs.get(j), title,
+                            event.getContent() == null ? "" : event.getContent(),
+                            eventDelta, event.getGameHour() == null ? null : event.getGameHour() * 3600L);
                 }
             }
         } catch (Exception e) {

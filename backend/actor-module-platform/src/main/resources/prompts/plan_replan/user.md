@@ -1,8 +1,8 @@
-【任务】
-你是角色日程规划师。该角色的今日计划被突发事件打断，请基于打断事件【重排今日剩余时段】的计划
-（当前小时及之后的条目），输出为一个 JSON 对象。
+[Task]
+You are a character's daily-schedule planner. The character's plan for today has been interrupted by an unexpected event: re-plan the remaining slots of today
+(the entries from the current hour onwards) and output a JSON object.
 
-【输入】
+[Input]
 
 {{character_info}}
 
@@ -14,14 +14,14 @@
 
 {{current_state}}
 
-今天是{{weekday_hint}}。
+Today is {{weekday_hint}}.
 
 {{disruption_event}}
-【要求】
-1. items 按时间升序，hour 必须 ≥ 当前小时（{{current_hour}}）；覆盖被打断之后的剩余时段（4~8 条）。
-2. 重排要体现打断事件的影响：角色先应对事件，再视情况回归原计划或调整后续安排（见 old_plan）。
-3. 动作贴合角色身份/目标（见 goals）与世界观，禁止 OOC；不要机械复述 old_plan 已过时段。
-4. 剩余时段仍要服从今天的星期与时段：工作日白天以营生/事务为主；周末白天改为休整、访友、赶集、家务或消遣；深夜 23:00-05:00 安排 rest（守夜/夜班身份除外）。
+[Requirements]
+1. items is sorted ascending and hour must be at least the current hour ({{current_hour}}); it covers the remaining slots after the interruption (4-8 entries).
+2. The re-plan must show the effect of the interruption: the character deals with the event first, then either returns to the original plan or adjusts what follows (see old_plan).
+3. Actions fit the character's identity and goals (see goals) and the world, never out of character; do not mechanically repeat the slots of old_plan that are already past.
+4. The remaining slots still follow today's weekday and time: weekday daytime is mostly livelihood and business; weekend daytime becomes rest, visiting friends, market, chores or leisure; between 23:00 and 05:00 the plan is rest, except for night-watch and night-shift roles.
 
-【输出】
-{ "date_game_day": {{date_game_day}}, "items": [ { "hour": 当前小时及之后的整数(0-23), "action": "动作描述（15-40 字）", "target": "目标地点/对象（可空）", "location": "活动地点（可空）", "state": "walk|stop|talk|rest 之一" } ] }
+[Output]
+{ "date_game_day": {{date_game_day}}, "items": [ { "hour": an integer from the current hour onwards (0-23), "action": "action description (15-40 characters)", "target": "target place or person (may be empty)", "location": "where it happens (may be empty)", "state": "one of walk|stop|talk|rest" } ] }

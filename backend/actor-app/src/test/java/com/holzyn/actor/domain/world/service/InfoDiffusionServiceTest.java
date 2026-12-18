@@ -9,12 +9,12 @@ import com.holzyn.actor.domain.world.repository.ActorInfoDiffusionRepository;
 import com.holzyn.actor.domain.world.repository.ActorInfoPacketRepository;
 import com.holzyn.actor.domain.world.repository.ActorWorldFrameRepository;
 import com.holzyn.actor.domain.world.repository.WorldLocationRepository;
-import com.holzyn.actor.shared.dto.CharacterProfileView;
-import com.holzyn.actor.shared.dto.SandboxNpcPosition;
-import com.holzyn.actor.shared.dto.WorldEventCommand;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
+import com.holzyn.actor.shared.dto.map.SandboxNpcPosition;
+import com.holzyn.actor.shared.dto.world.WorldEventCommand;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
-import com.holzyn.actor.shared.port.SandboxQueryPort;
-import com.holzyn.actor.shared.port.WorldEventPublishPort;
+import com.holzyn.actor.shared.port.map.SandboxQueryPort;
+import com.holzyn.actor.shared.port.world.WorldEventPublishPort;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -39,11 +39,15 @@ import static org.mockito.Mockito.when;
 import com.holzyn.actor.domain.world.service.InfoDiffusionService;
 
 /**
- * 信息包扩散引擎单元测试（世界演化与游戏时间系统 M5，domain/world/service）。
- * <p>职责：验证——① 静态纯逻辑（到达时刻公式/欧氏距离/传播节点轮换/里数格式化）；
- * ② 每小时扩散（origin 即时到达 + 近区按距离延迟 + 远区未达 + 物化行字段）；
- * ③ 过期即停（包置 expired 不再扩散）；④ 每包每区域首达 1 条到达事件（幂等去重）；
- * ⑤ 扩散开关关零扩散；⑥ 读接口过滤（region/expired/packetId）。</p>
+ * Unit tests for the information packet diffusion engine, part of the world evolution and game time system 
+ * domain/world/service.
+ *
+ * Verifies the static pure logic, namely the arrival time formula, Euclidean distance, propagation node rotation and
+ * mile formatting; the hourly diffusion, where the origin arrives at once, near regions arrive after a distance based
+ * delay, far regions are not reached yet and the materialized row carries its fields; the stop on expiry, where an
+ * expired packet stops diffusing; one arrival event per packet and region on first arrival, which is idempotent
+ * de-duplication; zero diffusion while the switch is off; and the filters of the read endpoint by region, expired flag
+ * and packet id.
  */
 class InfoDiffusionServiceTest {
 
@@ -58,9 +62,9 @@ class InfoDiffusionServiceTest {
     private WorldInfoProperties props;
     private InfoDiffusionService service;
 
-    /** 已保存扩散行快照 */
+    /** Snapshots of the diffusion rows that were saved */
     private final List<ActorInfoDiffusion> savedRows = new ArrayList<>();
-    /** 已发布事件快照 */
+    /** Snapshots of the events that were published */
     private final List<WorldEventCommand> published = new ArrayList<>();
 
     @BeforeEach
@@ -76,10 +80,13 @@ class InfoDiffusionServiceTest {
         props = new WorldInfoProperties();
         service = new InfoDiffusionService(packetRepository, diffusionRepository, frameRepository,
                 locationRepository, sandboxQueryPort, characterQueryPort, worldEventPublishPort,
-                distortionService, props, new ObjectMapper());
-        // 2026-09-27 P0 修复配套：到达事件改为「事务提交后异步发布」。单测无事务上下文（且此处不是
-        // Spring 容器）⇒ 直接投递；注入同线程执行器使发布确定同步，保持下列断言语义不变
-        // （真实异步/事务边界由 InfoDiffusionServiceArrivalAsyncTest 覆盖）。
+                distortionService, props, new ObjectMapper(),
+                Mockito.mock(com.holzyn.actor.shared.port.world.WorldSettingPort.class));
+        // Part of the P0 fix: arrival events now publish asynchronously after the transaction commits.
+        // This unit test has no transaction context and is not a Spring container, so delivery happens directly, and
+        // injecting a same-thread executor makes publishing deterministically synchronous so the assertions below keep
+        // their meaning. The real asynchronous and transactional boundary is covered by
+        // InfoDiffusionServiceArrivalAsyncTest.
         service.setArrivalPublishExecutor(Runnable::run);
 
         when(diffusionRepository.findByPacketId(any())).thenReturn(List.of());
@@ -105,9 +112,10 @@ class InfoDiffusionServiceTest {
             published.add(inv.getArgument(2));
             return null;
         }).when(worldEventPublishPort).publish(any(), anyLong(), any(WorldEventCommand.class));
+        com.holzyn.actor.testsupport.PortStubs.fill(service);
     }
 
-    // ==================== 静态纯逻辑 ====================
+    // ==================== Static pure logic ====================
 
     @Test
     void arrivalSecond_math() {
@@ -144,14 +152,14 @@ class InfoDiffusionServiceTest {
 
     @Test
     void formatLi_formatting() {
-        assertEquals("事发地附近", InfoDiffusionService.formatLi(0.01));
-        assertEquals("2.0 里", InfoDiffusionService.formatLi(1.0));
-        assertEquals("20 里", InfoDiffusionService.formatLi(10.0));
+        assertEquals("right where it happened", InfoDiffusionService.formatLi(0.01));
+        assertEquals("2.0 li", InfoDiffusionService.formatLi(1.0));
+        assertEquals("20 li", InfoDiffusionService.formatLi(10.0));
     }
 
-    // ==================== 每小时扩散 ====================
+    // ==================== Hourly diffusion ====================
 
-    /** 构造带 NPC 坐标的三地点项目（集市[0,0]/渡口[500,0]/山神庙[5000,0]）。 */
+    /** Builds a three location project with NPC coordinates: the market at [0,0], the ferry at [500,0] and the mountain shrine at [5000,0]. */
     private void stubThreeLocations() {
         when(locationRepository.findByProjectId(1L)).thenReturn(List.of(
                 location(1L, "集市"), location(2L, "渡口"), location(3L, "山神庙")));
@@ -162,7 +170,7 @@ class InfoDiffusionServiceTest {
         when(sandboxQueryPort.sceneSizeOf(1L)).thenReturn(500);
     }
 
-    /** 构造帧（id=1，第 1 日，生成时刻 86400）与包（origin=集市，speed=1 天/公里，validUntil=第 5 日）。 */
+    /** Builds a frame with id 1 on day 1 generated at second 86400, plus a packet from the market at one day per kilometre that stays valid until day 5. */
     private ActorInfoPacket stubFrameAndPacket() {
         ActorWorldFrame frame = new ActorWorldFrame();
         frame.setId(1L);
@@ -213,7 +221,7 @@ class InfoDiffusionServiceTest {
         assertEquals("engine", spec.source());
         assertEquals("global", spec.visibility());
         assertEquals(1, spec.importance());
-        assertEquals("消息传到了集市", spec.title());
+        assertEquals("据说集市粮价飞涨，有人开始囤粮", spec.title());
         assertEquals("diffusion:1:1:1:集市", spec.sourceKey());
         assertTrue(spec.content().contains("据说"), "到达事件内容=区域传闻版");
     }

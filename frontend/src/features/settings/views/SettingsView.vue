@@ -13,27 +13,26 @@
 -->
 <template>
   <!--
-    设置中心外壳（双模式）。
-    关键点：设置子页导航**不再用左侧「设置轨道」**（V2.0 P1 曾用它顶替域侧栏，观感上像进了另一套界面），
-    而是与「世界图谱」一致——在页面内用 PageTabs 页内主导航标签切换子页（域侧栏 → 页内标签 → 内容）。
-    项目模式外壳由 ProjectLayout 提供（域侧栏常驻）；全局模式（首页 /settings/*）自带 AppShell。
+    Settings centre shell with two modes.
+    Sub-page navigation does not use a left settings rail: it uses PageTabs inside the page, the same way the
+    world graph does, so the reading order stays domain sidebar, in-page tabs, content. Project mode gets its
+    shell from ProjectLayout with the domain sidebar always present; global mode brings its own AppShell.
   -->
   <AppShell v-if="!projectId" mode="global" brand-label="HolzynActor" :show-sidebar="false" :show-back="true">
-    <PageShell width="content" class="settings-page">
+    <PageShell class="settings-page">
       <PageTabs :model-value="activeKey" position="top" @tab-change="onTabChange">
-        <el-tab-pane v-for="item in tabItems" :key="item.key" :label="item.name" :name="item.key" />
+        <el-tab-pane v-for="item in tabItems" :key="item.key" :label="navSettingsItemName(item)" :name="item.key" />
       </PageTabs>
-      <!-- 各子页自带 PageHeader（一页一头），此处只挂路由出口 -->
+      <!-- Each sub-page draws its own header, so this level only hosts the router outlet. -->
       <router-view />
     </PageShell>
   </AppShell>
 
-  <!-- 项目模式：外壳已由 ProjectLayout 提供，这里同样渲染页内标签 + 子页。
-       宽度档位按场景区分：全局设置仍走 content（1200，表单与说明文更好读）；
-       项目设置升 wide（1440）——它与其它项目页共用侧栏，1920 屏下留在 1200 会让切页左右跳 120px。 -->
-  <PageShell v-else width="wide" class="settings-page">
+  <!-- Project mode: ProjectLayout already provides the shell, so this level renders the same
+       in-page tabs plus the sub-page. Both modes share the one content column. -->
+  <PageShell v-else class="settings-page">
     <PageTabs :model-value="activeKey" position="top" @tab-change="onTabChange">
-      <el-tab-pane v-for="item in tabItems" :key="item.key" :label="item.name" :name="item.key" />
+      <el-tab-pane v-for="item in tabItems" :key="item.key" :label="navSettingsItemName(item)" :name="item.key" />
     </PageTabs>
     <router-view />
   </PageShell>
@@ -41,11 +40,11 @@
 
 <script setup>
 /**
- * 设置页外壳。
+ * Settings shell.
  *
- * <p>职责：承载设置子页的路由出口，并用页内主导航标签（PageTabs）切换子页，
- * 与「世界图谱」等带切面的项目页同一套交互，不再自绘左侧「设置轨道」。
- * 项目 / 全局 / 对谈三种前缀下复用同一份子页清单（navModel.SETTINGS_SUB_ITEMS）。</p>
+ * Hosts the sub-page router outlet and switches sub-pages through the in-page primary tabs,
+ * the same interaction the world graph and other multi-section pages use. The sub-page list
+ * comes from navModel so the tabs, the sidebar and the command palette cannot drift apart.
  */
 import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -53,23 +52,24 @@ import AppShell from '@/shared/layout/AppShell.vue'
 import PageShell from '@/shared/layout/PageShell.vue'
 import PageTabs from '@/shared/layout/PageTabs.vue'
 import { SETTINGS_SUB_ITEMS } from '@/shared/layout/navModel'
+import { navSettingsItemName } from '@/shared/layout/navLabels'
 
 const route = useRoute()
 const router = useRouter()
 
-/** 当前项目 ID：项目空间内存在；全局设置（首页）为 null */
+/** Project id, or null on the global settings route. */
 const projectId = computed(() => (route.params.id ? Number(route.params.id) : null))
 
-/** 是否处于「对谈」界面的设置子树（该子树没有 player-profile 子路由，标签需过滤） */
+/** Dialogue settings subtree has no player profile route, so the tab list drops it. */
 const isDialogueSettings = computed(() => route.path.includes('/dialogue/settings'))
 
-/** 设置子页路径前缀（项目/对谈/全局三态） */
+/** Sub-page path prefix for the project, dialogue and global variants. */
 const base = computed(() => {
   if (!projectId.value) return '/settings'
   return isDialogueSettings.value ? `/world/${projectId.value}/dialogue/settings` : `/world/${projectId.value}/settings`
 })
 
-/** 设置子页标签清单（与 navModel 同源；对谈子树去掉 player-profile 避免死链） */
+/** Sub-page tabs from navModel, with the dialogue subtree filtered to avoid a dead link. */
 const tabItems = computed(() =>
   SETTINGS_SUB_ITEMS.filter((i) => !(isDialogueSettings.value && i.rel === 'player-profile')).map((i) => ({
     ...i,
@@ -77,13 +77,13 @@ const tabItems = computed(() =>
   }))
 )
 
-/** 当前激活子页 key（按路径匹配；未命中回退首项） */
+/** Active tab key, matched by path and falling back to the first entry. */
 const activeKey = computed(() => {
   const hit = tabItems.value.find((i) => route.path === i.path || route.path.startsWith(i.path + '/'))
   return hit?.key || tabItems.value[0]?.key || ''
 })
 
-/** 标签点击 → 路由跳转（标签仅作导航，内容由 router-view 渲染） */
+/** Tab click navigates; the content itself comes from the router outlet. */
 function onTabChange(key) {
   const item = tabItems.value.find((i) => i.key === key)
   if (item && route.path !== item.path) router.push(item.path)
@@ -91,17 +91,17 @@ function onTabChange(key) {
 </script>
 
 <style scoped>
-/* 设置页：纵向节奏由 PageShell 承载；此处仅保留页面级兜底 */
+/* The settings page takes its vertical rhythm from PageShell; only page level fallbacks live here */
 .settings-page {
   display: flex;
   flex-direction: column;
   gap: var(--content-gap, 16px);
 }
 
-/* 设置页统一落在不透明内容面上。
-   设置以「短说明 + 表单行」为主，页头、页内标签与说明文字此前直接压在背景图上：
-   一是文字对比度随背景花纹起伏，二是卡片较少时整页只剩背景，看着像没加载完。
-   宽度仍由 PageShell 的 .ps-body 限宽并居中，这里只加材质与内边距。 */
+/* Settings live on an opaque content surface. These pages are mostly short notes plus form rows, and while
+   headers, tabs and copy sat directly on the background image the contrast moved with the pattern and a page
+   with few cards looked half loaded. Width still comes from PageShell's .ps-body, so this only adds material
+   and padding */
 .settings-page :deep(.ps-body) {
   background: var(--surface-content);
   border: 1px solid var(--border-l1);

@@ -21,7 +21,7 @@ package com.holzyn.actor.domain.dialogue.dto;
 import java.util.List;
 
 /**
- * 对谈沉淀·应用入参（M6 apply）。
+ * 对谈沉淀·应用入参（apply）。
  * <p>语义：用户在对谈页确认卡片后，把 preview 产出的候选<b>原样回传</b>（客户端回显确认，
  * 服务端再次校验归属与边界后落库——AI 抽取只在 preview 发生一次，apply 为确定性写阶段）。</p>
  *

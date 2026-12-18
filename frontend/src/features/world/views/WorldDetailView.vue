@@ -13,7 +13,7 @@
 -->
 <template>
   <div class="world-detail-view">
-    <!-- 头部：名称 + 修改 + 版本标签 + worldgen 来源标记 -->
+    <!-- Header: name, edit action, version and worldgen source -->
     <WorldHeaderBar
       :world="world"
       :char-gen-starting="charGenStarting"
@@ -24,23 +24,23 @@
       @edit="router.push(`/world/${projectId}/world/edit`)"
     />
 
-    <!-- 世界初始化状态横幅：没初始化完就在最显眼的位置给入口（用户不必自己找「初始化」在哪） -->
+    <!-- World initialisation banner -->
     <WorldInitBanner
       :init-status="initStatus"
       @refresh="loadInitStatus"
       @go-init="router.push(`/world/${projectId}/init`)"
     />
 
-    <!-- 世界观全文区（只读，无输入框） -->
-    <!-- 加载失败与「真的没有世界观」必须分开表达：以前把异常也渲染成空态，用户会以为 AI 生成的世界观丢了 -->
+    <!-- Read-only worldview content -->
+    <!-- Load failure and a genuinely missing worldview use different states -->
     <div v-if="loadError" class="empty-card tech-card">
       <EmptyState
         size="page"
         tone="warn"
         icon="ic_public_ring"
-        title="世界观读取失败"
+        :title="t('worldDetail.load.failedTitle')"
         :desc="loadError"
-        primary-text="重新加载"
+        :primary-text="t('worldDetail.load.reload')"
         @primary="loadAll"
       />
     </div>
@@ -48,74 +48,76 @@
       <EmptyState
         size="page"
         icon="ic_public_file"
-        title="这个项目还没有世界观设定"
-        desc="先写一段世界观，或者让 AI 依题材生成。"
-        primary-text="创建世界观"
+        :title="t('worldDetail.load.emptyTitle')"
+        :desc="t('worldDetail.load.emptyDesc')"
+        :primary-text="t('worldDetail.load.create')"
         @primary="router.push(`/world/${projectId}/world/edit`)"
       />
     </div>
     <div v-else class="world-body">
-      <!-- 左侧导航分块查看：各部分不再平铺，避免页面过长 -->
+      <!-- Left navigation keeps sections compact -->
       <PageTabs v-model="activeSection" position="left">
-        <el-tab-pane label="基本信息" name="basic">
+        <el-tab-pane :label="t('worldDetail.tabs.basic')" name="basic">
           <div class="world-card tech-card">
             <div class="wc-section">
-              <div class="wc-label">名称</div>
+              <div class="wc-label">{{ t('worldDetail.labels.name') }}</div>
               <div class="wc-value">{{ world.name }}</div>
             </div>
             <el-divider />
             <div class="wc-grid">
               <div class="wc-cell">
-                <div class="wc-label">世界类别</div>
+                <div class="wc-label">{{ t('worldDetail.labels.genre') }}</div>
                 <div
                   class="wc-md-value markdown-body"
-                  v-html="renderMarkdown(world.genre || '未选择（请到「修改」里从固定八类中选一类）')"
+                  v-html="renderMarkdown(genreLabel(world.genre) || t('worldDetail.labels.noGenre'))"
                 ></div>
               </div>
               <div class="wc-cell">
-                <div class="wc-label">时代背景</div>
+                <div class="wc-label">{{ t('worldDetail.labels.era') }}</div>
                 <div class="wc-md-value markdown-body" v-html="renderMarkdown(world.era || '—')"></div>
               </div>
             </div>
             <el-divider />
             <div class="wc-section">
               <div class="wc-label">
-                世界程度 <span class="wc-tone-chip">{{ toneLabel }}</span>
+                {{ t('worldDetail.labels.worldMode') }} <span class="wc-tone-chip" :class="`is-${modeKey}`">{{ modeLabel }}</span>
               </div>
-              <div class="wc-text wc-tone-desc">{{ toneDesc }}</div>
+              <div class="wc-text wc-tone-desc">{{ modeDesc }}</div>
+              <div class="wc-text wc-tone-desc">{{ t('worldDetail.labels.immutable') }}</div>
             </div>
           </div>
         </el-tab-pane>
 
-        <el-tab-pane label="地理设定" name="geography">
+        <el-tab-pane :label="t('worldDetail.tabs.geography')" name="geography">
           <div class="world-card tech-card">
             <div class="wc-section">
-              <div class="wc-label">地理设定</div>
+              <div class="wc-label">{{ t('worldDetail.labels.geography') }}</div>
               <div v-if="world.geography" class="wc-md markdown-body" v-html="renderMarkdown(world.geography)"></div>
               <div v-else class="wc-text">—</div>
             </div>
           </div>
         </el-tab-pane>
 
-        <!-- 地点详情：世界观地点表（地理设定下，AI 提取 + 修改增删改查） -->
-        <el-tab-pane label="地点详情" name="locations">
+        <!-- World location table -->
+        <el-tab-pane :label="t('worldDetail.tabs.locations')" name="locations">
           <WorldLocationsSection :project-id="projectId" />
         </el-tab-pane>
 
-        <el-tab-pane label="势力阵营" name="factions">
+        <!-- Daily worlds have no faction layer -->
+        <el-tab-pane v-if="!isDaily" :label="t('worldDetail.tabs.factions')" name="factions">
           <div class="world-card tech-card">
             <div class="wc-section">
-              <div class="wc-label">势力阵营</div>
+              <div class="wc-label">{{ t('worldDetail.labels.factions') }}</div>
               <div v-if="world.factions" class="wc-md markdown-body" v-html="renderMarkdown(world.factions)"></div>
               <div v-else class="wc-text">—</div>
             </div>
           </div>
         </el-tab-pane>
 
-        <el-tab-pane label="规则体系" name="magic">
+        <el-tab-pane :label="t('worldDetail.tabs.magic')" name="magic">
           <div class="world-card tech-card">
             <div class="wc-section">
-              <div class="wc-label">规则体系</div>
+              <div class="wc-label">{{ t('worldDetail.labels.magic') }}</div>
               <div
                 v-if="world.magicSystem"
                 class="wc-md markdown-body"
@@ -126,56 +128,56 @@
           </div>
         </el-tab-pane>
 
-        <el-tab-pane label="文化风俗" name="culture">
+        <el-tab-pane :label="t('worldDetail.tabs.culture')" name="culture">
           <div class="world-card tech-card">
             <div class="wc-section">
-              <div class="wc-label">文化风俗</div>
+              <div class="wc-label">{{ t('worldDetail.labels.culture') }}</div>
               <div v-if="world.culture" class="wc-md markdown-body" v-html="renderMarkdown(world.culture)"></div>
               <div v-else class="wc-text">—</div>
             </div>
           </div>
         </el-tab-pane>
 
-        <el-tab-pane label="历史背景" name="history">
+        <el-tab-pane :label="t('worldDetail.tabs.history')" name="history">
           <div class="world-card tech-card">
             <div class="wc-section">
-              <div class="wc-label">历史背景</div>
+              <div class="wc-label">{{ t('worldDetail.labels.history') }}</div>
               <div v-if="world.history" class="wc-md markdown-body" v-html="renderMarkdown(world.history)"></div>
               <div v-else class="wc-text">—</div>
             </div>
           </div>
         </el-tab-pane>
 
-        <el-tab-pane label="完整世界观" name="freeText">
+        <el-tab-pane :label="t('worldDetail.tabs.freeText')" name="freeText">
           <div class="world-card tech-card">
             <div class="wc-section">
-              <div class="wc-label">自由文本（完整世界观）</div>
+              <div class="wc-label">{{ t('worldDetail.labels.freeText') }}</div>
               <div v-if="world.freeText" class="wc-md markdown-body" v-html="renderMarkdown(world.freeText)"></div>
               <div v-else class="wc-text">—</div>
             </div>
           </div>
         </el-tab-pane>
 
-        <el-tab-pane label="项目大事记" name="memories">
+        <el-tab-pane :label="t('worldDetail.tabs.memories')" name="memories">
           <div class="world-card tech-card">
             <div class="wc-title-row">
-              <span class="wc-title">项目级记忆（世界大事记）</span>
-              <el-tag size="small" type="info" effect="plain">{{ projectMemories.length }} 条</el-tag>
+              <span class="wc-title">{{ t('worldDetail.memories.title') }}</span>
+              <el-tag size="small" type="info" effect="plain">{{ t('worldDetail.memories.count', { count: projectMemories.length }) }}</el-tag>
             </div>
-            <div class="mem-hint">由对话抽取 + 世界模拟自动生成，所有角色知晓。此区与「知识库 · 项目大事记」同源。</div>
+            <div class="mem-hint">{{ t('worldDetail.memories.hint') }}</div>
             <div v-loading="memLoading" class="mem-list">
-              <div v-if="projectMemories.length === 0" class="mem-empty">暂无项目级记忆</div>
+              <div v-if="projectMemories.length === 0" class="mem-empty">{{ t('worldDetail.memories.empty') }}</div>
               <div v-for="m in projectMemories" :key="m.id" class="mem-item">
                 <div class="mem-head">
                   <el-tag size="small" :type="m.subtype === 'summary' ? 'primary' : 'info'" effect="plain">
-                    {{ m.subtype === 'summary' ? '摘要' : '事实' }}
+                    {{ m.subtype === 'summary' ? t('worldDetail.memories.summary') : t('worldDetail.memories.fact') }}
                   </el-tag>
                   <el-tag
                     size="small"
                     :type="m.importance >= 4 ? 'danger' : m.importance >= 3 ? 'warning' : 'info'"
                     effect="light"
                   >
-                    重要度 {{ m.importance }}
+                    {{ t('worldDetail.memories.importance', { value: m.importance }) }}
                   </el-tag>
                   <span class="mem-time">{{ (m.createdAt || '').slice(0, 16).replace('T', ' ') }}</span>
                   <el-button
@@ -184,7 +186,7 @@
                     text
                     type="danger"
                     @click="doDeleteMemory(m)"
-                    title="删除该记忆"
+                    :title="t('worldDetail.memories.deleteTitle')"
                   >
                     <el-icon><HIcon name="Delete" /></el-icon>
                   </el-button>
@@ -195,8 +197,8 @@
           </div>
         </el-tab-pane>
 
-        <!-- story-plan 工作流：故事规划展示区（三层力学引擎 + 风格档案 + 历史版本切换） -->
-        <el-tab-pane label="故事规划" name="storyPlan">
+        <!-- Story plan section -->
+        <el-tab-pane :label="t('worldDetail.tabs.storyPlan')" name="storyPlan">
           <WorldStoryPlanSection
             :plans="storyPlans"
             :loading="storyLoading"
@@ -210,36 +212,36 @@
       </PageTabs>
     </div>
 
-    <!-- worldgen 生成产物只读预览 -->
+    <!-- Read-only worldgen preview -->
     <WorldgenPreviewDialog v-model="wgDialog" :loading="wgLoading" :preview="wgPreview" />
 
-    <!-- character 工作流「生成角色」任务进度弹窗（轮询任务状态 + 完成/失败提示） -->
+    <!-- Character generation task dialog -->
     <WorldgenTaskDialog
       v-model="charGenDialog"
-      title="角色生成任务"
+      :title="t('worldDetail.workflows.characterTaskTitle')"
       :loading="charGenStarting"
       :task="charGenTask"
       :nodes="charGenNodes"
-      failure-title="角色生成失败"
-      failure-fallback="任务失败，详见服务端日志"
-      success-title="角色已生成并落库"
-      success-desc="核心角色已按世界观自动生成并写入角色列表（骨架/信念/深层/声线已作为建档锚定）。如需补齐角色档案、关系拓扑与世界时钟，请运行「世界初始化」。"
-      done-text="去世界初始化"
+      :failure-title="t('worldDetail.workflows.characterFailureTitle')"
+      :failure-fallback="t('worldDetail.workflows.characterFailureFallback')"
+      :success-title="t('worldDetail.workflows.characterSuccessTitle')"
+      :success-desc="t('worldDetail.workflows.characterSuccessDesc')"
+      :done-text="t('worldDetail.workflows.characterDone')"
       @done="goWorldInit"
     />
 
-    <!-- story-plan 工作流：「生成故事规划」任务进度弹窗（轮询任务状态 + 完成/失败提示） -->
+    <!-- Story plan generation task dialog -->
     <WorldgenTaskDialog
       v-model="storyGenDialog"
-      title="故事规划生成任务"
+      :title="t('worldDetail.workflows.storyTaskTitle')"
       :loading="storyGenStarting"
       :task="storyGenTask"
       :nodes="storyGenNodes"
-      failure-title="故事规划生成失败"
-      failure-fallback="任务失败，可在任务控制台重试/跳过节点后续跑"
-      success-title="故事规划已生成并落库"
-      success-desc="故事引擎（三层力学）+ 风格档案 + 世界氛围片段已写入档案（导演视角，角色不感知）。世界氛围将自动注入环境描述 / 宏观叙事 / 世界事件。"
-      done-text="查看故事规划"
+      :failure-title="t('worldDetail.workflows.storyFailureTitle')"
+      :failure-fallback="t('worldDetail.workflows.storyFailureFallback')"
+      :success-title="t('worldDetail.workflows.storySuccessTitle')"
+      :success-desc="t('worldDetail.workflows.storySuccessDesc')"
+      :done-text="t('worldDetail.workflows.storyDone')"
       @done="goStoryPlanTab"
     />
   </div>
@@ -247,21 +249,18 @@
 
 <script setup>
 /**
- * 世界详情页（视图装配层）。
- * <p>职责：完整呈现项目世界观设定（只读全文渲染，不使用输入框）+ 项目级记忆（世界大事记）；
- * 头部提供「修改」入口（跳专属修改页 /world/edit）。保存为覆盖更新（后端不产生历史版本记录），
- * 版本标签 v{version} 仅展示当前版本号；世界观版本化存取留待后续阶段。</p>
- * <p>数据来源：/api/worlds/{id}/world-setting、memories。</p>
- * <p>拆分后：取数与页面状态在 composables/useWorldDetail.js，工作流任务轮询在 composables/useWorldgenTask.js；
- * 本文件只做装配与事件接线，子组件一律 props 进、emit 出。</p>
+ * World detail page. Renders the worldview and project memory, and wires the
+ * initialisation banner and worldgen workflow dialogs.
  */
 import { onMounted, onBeforeUnmount } from 'vue'
 import { useRouter } from 'vue-router'
-// V2.0 批次二：空态统一走 EmptyState
+import { useI18n } from 'vue-i18n'
+// Shared empty state
 import EmptyState from '@/shared/components/EmptyState.vue'
 import PageTabs from '@/shared/layout/PageTabs.vue'
-// 世界观设定文本 Markdown 渲染（MarkdownIt，配合全局 .markdown-body 排版）
+// Markdown rendering for worldview text
 import { renderMarkdown } from '@/shared/markdown'
+import { genreLabel } from '@/shared/worldGenres'
 import WorldHeaderBar from '../components/WorldHeaderBar.vue'
 import WorldInitBanner from '../components/WorldInitBanner.vue'
 import WorldLocationsSection from '../components/WorldLocationsSection.vue'
@@ -271,6 +270,7 @@ import WorldgenTaskDialog from '../components/WorldgenTaskDialog.vue'
 import { useWorldDetail } from '../composables/useWorldDetail'
 import { useWorldgenWorkflowDefs, useWorldgenTask } from '../composables/useWorldgenTask'
 
+const { t } = useI18n()
 const router = useRouter()
 
 const {
@@ -280,8 +280,10 @@ const {
   memLoading,
   loadError,
   activeSection,
-  toneLabel,
-  toneDesc,
+  modeKey,
+  modeLabel,
+  modeDesc,
+  isDaily,
   wgDialog,
   wgLoading,
   wgPreview,
@@ -299,7 +301,7 @@ const {
 
 const { loadWorkflowDefs, mergeNodes } = useWorldgenWorkflowDefs()
 
-// ====================：character 工作流「生成角色」 ====================
+// Character generation workflow
 const {
   dialogVisible: charGenDialog,
   starting: charGenStarting,
@@ -311,13 +313,13 @@ const {
   projectId,
   workflowCode: 'worldgen_character_v1',
   mergeNodes,
-  confirmTitle: '生成角色',
-  confirmMessage: `将按本项目世界观自动生成核心角色（角色阵容 + 逐角色深度档案：骨架/信念/深层/声线）并写入角色列表。\n\n生成后如需补齐角色档案、关系拓扑与世界时钟，请再运行「世界初始化」。`,
-  startedMessage: '角色生成任务已启动',
-  createFailedMessage: '角色生成任务创建失败'
+  confirmTitle: t('worldDetail.workflows.characterTitle'),
+  confirmMessage: t('worldDetail.workflows.characterConfirm'),
+  startedMessage: t('worldDetail.workflows.characterStarted'),
+  createFailedMessage: t('worldDetail.workflows.characterCreateFailed')
 })
 
-// ==================== story-plan 工作流（_06）：「生成故事规划」 ====================
+// Story plan generation workflow
 const {
   dialogVisible: storyGenDialog,
   starting: storyGenStarting,
@@ -329,23 +331,23 @@ const {
   projectId,
   workflowCode: 'worldgen_story_plan_v1',
   mergeNodes,
-  confirmTitle: '生成故事规划',
-  confirmMessage: `将按本项目世界观与核心角色自动生成「故事宏观规划」：三层力学引擎（显性层/引擎层/兑现层）+ 风格档案（世界风格宪法）。\n\n产出为导演视角档案（角色不感知，零 OOC），其「世界氛围片段」将注入环境描述 / 宏观叙事 / 世界事件。`,
-  startedMessage: '故事规划生成任务已启动',
-  createFailedMessage: '故事规划任务创建失败',
-  // V2.0：重入保护（空态按钮不再带 loading 视觉禁用，连点会叠出多个确认框与任务）
+  confirmTitle: t('worldDetail.workflows.storyTitle'),
+  confirmMessage: t('worldDetail.workflows.storyConfirm'),
+  startedMessage: t('worldDetail.workflows.storyStarted'),
+  createFailedMessage: t('worldDetail.workflows.storyCreateFailed'),
+  // Prevent duplicate dialogs and tasks from repeated clicks.
   reentryGuard: true,
   onSucceeded: loadStoryPlans
 })
 
-/** 角色生成完成 → 去世界初始化 */
+/** Go to world initialisation after character generation. */
 function goWorldInit() {
   stopCharPolling()
   charGenDialog.value = false
   router.push(`/world/${projectId}/init`)
 }
 
-/** 故事规划完成 → 切到「故事规划」分块查看 */
+/** Switch to the story plan section when generation finishes. */
 function goStoryPlanTab() {
   stopStoryPolling()
   storyGenDialog.value = false
@@ -353,7 +355,7 @@ function goStoryPlanTab() {
 }
 
 onMounted(() => {
-  // 节点定义与页面数据并行加载：定义只影响「等待中节点的显示名」，不阻塞任何数据
+  // Load workflow definitions and page data in parallel.
   loadWorkflowDefs()
   loadAll()
 })
@@ -364,8 +366,7 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-/* 容器限宽改走统一令牌（--content-max-w 随「内容宽度」设置变化；此前写死 1200px）
-   2026-11-27：整页改为「页头 + 左置标签工作区」两段式，页面不滚动，正文在标签内容区里滚。 */
+/* Width follows the shared content token; only the tab body scrolls. */
 .world-detail-view {
   width: 100%;
   max-width: var(--content-max-w, 1440px);
@@ -380,7 +381,7 @@ onBeforeUnmount(() => {
   margin-bottom: 0;
   flex: none;
 }
-/* 页头与左置标签样式由全局类/PageTabs 提供，本页不再重复定义 */
+/* Header and left tabs come from shared layout components. */
 .empty-card {
   padding: 40px 0;
   flex: 1 1 auto;
@@ -392,14 +393,13 @@ onBeforeUnmount(() => {
   flex: 1 1 auto;
   min-height: 0;
 }
-/* 左置标签：整块（导航列 + 内容列）收进一张卡片，导航列固定、内容列自己滚。
-   旧形态导航列裸写在页面上、内容卡片只包住几行字，右侧与下方整片露出背景（参差感的主因）。 */
+/* Left tabs live inside one card; the navigation stays fixed and the content scrolls. */
 .world-body :deep(.page-tabs.is-left) {
   height: 100%;
   min-height: 0;
   background: var(--surface-content, var(--bg-layer-1));
   border: 1px solid var(--border-l1);
-  border-radius: var(--radius-md, 12px);
+  border-radius: var(--radius-md);
   padding: 10px 12px;
 }
 .world-body :deep(.page-tabs.is-left > .el-tabs__header) {
@@ -410,8 +410,7 @@ onBeforeUnmount(() => {
   overflow-y: auto;
   padding: 0 4px 8px 8px;
 }
-/* 内容里的卡片不再自绘外框（卡片套卡片会叠出两层 12px 圆角，规范 §4 要求内层退到 8px）：
-   选择器带上 .world-detail-view 提高优先级，压过 global 的 `.glass-scene .tech-card` 底色与阴影。 */
+/* Inner cards do not draw their own frame. */
 .world-detail-view .world-card {
   padding: 4px 4px 12px;
   background: transparent;
@@ -419,7 +418,7 @@ onBeforeUnmount(() => {
   box-shadow: none;
 }
 .world-body :deep(.tech-card) {
-  border-radius: var(--radius-sm, 8px);
+  border-radius: var(--radius-sm);
 }
 .wc-section {
   margin-bottom: 4px;
@@ -433,60 +432,60 @@ onBeforeUnmount(() => {
   min-width: 0;
 }
 .wc-label {
-  font-size: 0.78rem;
+  font-size: var(--fs-body-sm);
   color: var(--text-secondary);
   font-weight: 600;
   margin-bottom: 6px;
 }
 .wc-value {
-  font-size: 0.95rem;
+  font-size: var(--fs-subtitle);
   color: var(--text-primary);
   font-weight: 600;
 }
 .wc-text {
-  font-size: 0.92rem;
+  font-size: var(--fs-subtitle);
   color: var(--text-regular);
   line-height: 1.8;
   white-space: pre-wrap;
   word-break: break-word;
 }
-/* 世界程度：标签与档位说明（说明比标签长，独占一行保证可读） */
+/* World mode label and description. */
 .wc-tone-chip {
   margin-left: 8px;
   padding: 1px 8px;
-  border-radius: 999px;
-  font-size: 0.74rem;
+  border-radius: var(--radius-pill);
+  font-size: var(--fs-body-sm);
   font-weight: 600;
   color: #1f6feb;
   background: #e8f1ff;
   border: 1px solid #cfe0ff;
 }
 .wc-tone-desc {
-  font-size: 0.88rem;
+  font-size: var(--fs-body);
   color: var(--text-regular);
 }
-/* 世界观设定 Markdown 渲染：复用全局 .markdown-body 排版；去掉 pre-wrap（换行由 MarkdownIt breaks 处理） */
+/* Worldview Markdown uses global markdown-body styles. */
 .wc-md {
-  font-size: 0.92rem;
+  font-size: var(--fs-subtitle);
   color: var(--text-regular);
   line-height: 1.8;
   word-break: break-word;
 }
 .wc-md :deep(h1) {
-  font-size: 1.25rem;
+  font-size: var(--fs-title);
 }
 .wc-md :deep(h2) {
-  font-size: 1.1rem;
+  font-size: var(--fs-title);
 }
 .wc-md :deep(h3) {
-  font-size: 1rem;
+  font-size: var(--fs-subtitle);
 }
 .wc-md :deep(img) {
   max-width: 100%;
 }
-/* 基本信息（题材/时代背景）等短值字段：Markdown 渲染但保持单行块状观感 */
+/* Short fields still render Markdown as a single block. */
 .wc-md-value {
-  font-size: 0.95rem;
+  font-size: var(--fs-subtitle);
   color: var(--text-primary);
   font-weight: 600;
   word-break: break-word;
@@ -497,7 +496,7 @@ onBeforeUnmount(() => {
 .wc-md-value :deep(strong) {
   font-weight: 700;
 }
-/* 项目级记忆 */
+/* Project memory */
 .wc-title-row {
   display: flex;
   align-items: center;
@@ -509,7 +508,7 @@ onBeforeUnmount(() => {
   color: var(--text-primary);
 }
 .mem-hint {
-  font-size: 0.8rem;
+  font-size: var(--fs-body);
   color: var(--text-secondary);
   margin-bottom: 12px;
 }
@@ -527,7 +526,7 @@ onBeforeUnmount(() => {
 }
 .mem-item {
   border: 1px solid var(--border-light);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   padding: 10px 12px;
   background: var(--bg-layer-2);
 }
@@ -537,19 +536,19 @@ onBeforeUnmount(() => {
   gap: 8px;
 }
 .mem-time {
-  font-size: 0.72rem;
+  font-size: var(--fs-meta);
   color: var(--text-secondary);
 }
 .mem-del {
   margin-left: auto;
   opacity: 0;
-  transition: opacity 0.15s;
+  transition: opacity var(--duration-hover) var(--ease-standard);
 }
 .mem-item:hover .mem-del {
   opacity: 1;
 }
 .mem-content {
-  font-size: 0.86rem;
+  font-size: var(--fs-body);
   color: var(--text-primary);
   margin-top: 8px;
   line-height: 1.6;

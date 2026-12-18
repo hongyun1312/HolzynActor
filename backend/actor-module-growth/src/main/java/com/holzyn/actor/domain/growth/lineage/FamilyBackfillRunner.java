@@ -18,8 +18,8 @@
 
 package com.holzyn.actor.domain.growth.lineage;
 
-import com.holzyn.actor.shared.dto.NpcDiagnosticView;
-import com.holzyn.actor.shared.port.NpcDiagnosticsPort;
+import com.holzyn.actor.shared.dto.character.NpcDiagnosticView;
+import com.holzyn.actor.shared.port.character.NpcDiagnosticsPort;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.ApplicationArguments;
@@ -31,7 +31,7 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * 存量世界「开局家族与基因建档」补齐启动器（M4）。
+ * 存量世界「开局家族与基因建档」补齐启动器。
  *
  * <p><b>职责</b>：应用启动时（世界已挂载的前提下）对每个有角色的项目跑一次
  * {@link FamilyGenesisService#ensure}，把老存档里"性别年龄全空、谱系表 0 行、基因表 0 行"的世界
@@ -61,12 +61,12 @@ public class FamilyBackfillRunner implements ApplicationRunner {
     private final NpcDiagnosticsPort npcDiagnosticsPort;
 
     /**
-     * 世界闸门：启动时通常没有挂载世界，此时 {@code actor_profile} 不在目录库里，
-     * 扫描只会报 "Table not found" 白跑一遍。未挂载就跳过（{@code @Autowired(required=false)}
-     * 便于纯单测环境直接 new）。
+     * World gate. At startup no world is usually mounted, so actor_profile is absent from the
+     * catalogue database and a scan would only log "Table not found"; the gate turns that into a
+     * quiet skip.
      */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.holzyn.actor.shared.port.WorldGatePort worldGate;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.holzyn.actor.shared.port.project.WorldGatePort worldGate;
 
     /**
      * 启动入口。
@@ -75,11 +75,7 @@ public class FamilyBackfillRunner implements ApplicationRunner {
      */
     @Override
     public void run(ApplicationArguments args) {
-        if (worldGate == null) {
-            backfillNow();
-        } else {
-            worldGate.tryMaintenance("FamilyBackfillRunner.run", this::backfillNow);
-        }
+        worldGate.tryMaintenance("FamilyBackfillRunner.run", this::backfillNow);
     }
 
     /** 扫描全部项目并补齐（世界未挂载时不会进入）。 */

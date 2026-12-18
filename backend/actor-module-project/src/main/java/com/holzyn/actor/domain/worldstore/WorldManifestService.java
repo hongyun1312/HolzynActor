@@ -155,7 +155,7 @@ public class WorldManifestService {
                     + "，实际 " + manifest.formatVersion() + "（" + worldDir + "）。"
                     + "该存档由更旧/更新的版本创建，请用对应版本的 HolzynActor 打开后再迁移。");
         }
-        // R5：世界库结构必须是 v2。这条闸门必须在建连接池 / Flyway 之前触发——
+        // 世界库结构必须是 v2。这条闸门必须在建连接池 / Flyway 之前触发——
         // 否则 10 份基线会被 Flyway 跑进旧库的 PUBLIC schema，把旧库改坏再报错。
         if (!WorldManifest.CURRENT_WORLD_FORMAT.equals(manifest.worldFormat())) {
             throw new WorldManifestException("世界库结构版本不兼容：需要 " + WorldManifest.CURRENT_WORLD_FORMAT

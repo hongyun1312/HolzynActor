@@ -1,15 +1,15 @@
-【任务】
-你是一位角色档案提取器。请阅读以下上传文件内容，提取其中出现的【所有角色】，逐个输出为一个 JSON 数组。
+[Task]
+You are a character-profile extractor. Read the uploaded file content below and extract [every character] that appears in it, one entry each, as a JSON array.
 
-【输入】
+[Input]
 
 {{files_content}}
-【要求】
-1. 必须提取文件中出现的全部角色，一个都不能遗漏（包括配角、反派、龙套）。
-2. 每个角色独立一条；detail 概括该角色的完整档案，200 字内。
-3. 主角 isProtagonist=1，重要角色 importance 3-5，普通角色 1-2。
-4. 若没有任何角色信息，输出空数组 []，不要编造。
-5. 只输出 JSON 数组，不要用 Markdown 代码块包裹。
+[Requirements]
+1. Every character in the file must be extracted with none left out (supporting characters, antagonists and walk-ons included).
+2. One entry per character; detail sums up the full profile in at most 200 characters.
+3. The protagonist has isProtagonist=1; an important character has importance 3-5; an ordinary one 1-2.
+4. If there is no character information at all, output an empty array [] and invent nothing.
+5. Output the JSON array only, not wrapped in a Markdown code block.
 
-【输出】
-[ { "type": "special", "name": "角色名", "title": "头衔", "detail": "角色详细信息（背景/性格/目标/关系，200 字内）", "isProtagonist": 0, "importance": 3 } ]
+[Output]
+[ { "type": "special", "name": "character name", "title": "title", "detail": "the character in detail (background, personality, goals, relationships, within 200 characters)", "isProtagonist": 0, "importance": 3 } ]

@@ -30,7 +30,7 @@ import java.util.List;
 @Data
 public class WorldMapLayout {
 
-    /** 地图名（「青禾村总图」） */
+    /** 地图名（如「某某村总图」） */
     private String mapName;
 
     /** 场景边长（0..scene_size） */

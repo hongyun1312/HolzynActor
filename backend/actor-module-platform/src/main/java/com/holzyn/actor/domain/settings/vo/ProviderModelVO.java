@@ -64,9 +64,9 @@ public class ProviderModelVO {
     /**
      * 是否支持 Chat Completions（默认 null = 未声明，按「支持」处理）。
      *
-     * <p><b>为什么需要这一位</b>：判定层（{@code nanojev} 这类批量打分端点）与主通道共用
+     * <p><b>为什么需要这一位</b>：判定层（{@code local-eval} 这类批量打分端点）与主通道共用
      * 「OpenAI 兼容」这一层包装，但它只接受 {@code POST /evaluate}，不接受
-     * {@code /chat/completions}。P6 七日验收的现场是：供应商把 {@code nanojev} 登记成
+     * {@code /chat/completions}。P6 七日验收的现场是：供应商把 {@code local-eval} 登记成
      * {@code role=decision}，场景路由据此把 {@code action} 等决策场景指向它，于是每次决策都
      * {@code 500 代理请求失败}，全部退回程序化决策（AI 决策占比 0）。</p>
      *

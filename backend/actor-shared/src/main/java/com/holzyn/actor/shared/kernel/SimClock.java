@@ -31,7 +31,7 @@ import com.holzyn.actor.shared.contract.FrozenApi;
  * <p><b>为什么每个方法都带 projectId</b>：设计文档 §6.2 的示意签名是无参的 {@code gameSecond()}，
  * 那是单世界假设。本仓是多世界（一个进程装多个 projectId，各自一份时钟），无参签名只能靠
  * 「每个世界一个 Bean」实现——Spring 里等于给每个调用点塞一个作用域代理，测试与装配都会变脆。
- * 因此签名取「一个 Bean + projectId 参数」，与现状 1,000+ 处调用点一一对应，R3 迁移零适配成本。</p>
+ * 因此签名取「一个 Bean + projectId 参数」，与现状 1,000+ 处调用点一一对应， 迁移零适配成本。</p>
  *
  * <p><b>为什么读不到就抛，而不是返回 null / 0</b>：现状 {@code WorldClockService.currentGameHour()}
  * 读失败返回 {@code null}，调用点各写各的兜底（{@code now}、{@code 0}、上一条缓存），

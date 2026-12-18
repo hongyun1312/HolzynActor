@@ -1,12 +1,12 @@
-【任务】
-判断已婚角色 {{npc_name}} 此刻是否想要孩子。
-【输入】
+[Task]
+Decide whether the married character {{npc_name}} wants a child right now.
+[Input]
 
-{{npc_name}}：{{age_summary}}；已婚 {{marriage_days}} 游戏日；已有子女 {{existing_children}} 人
-当前人口：约 {{population}} 人
-【要求】
-1. 生育观念由角色所处的时代与文化决定：多数社会里添丁是人之常情，want=true 不需要特别理由；不得预设任何特定文化，判据是这个人的具体处境与观念。
-2. 已有多个子女（负担重）、年岁渐长（身子弱）、或时局艰难（动荡、战乱、饥荒）时取 want=false。
-3. 只判 {{npc_name}} 本人的意愿，不替配偶发言。
-【输出】
-{"want":true,"reason":"想要或暂缓的理由（40 字内）"}
+{{npc_name}}: {{age_summary}}; married for {{marriage_days}} game days; {{existing_children}} children so far
+Current population: about {{population}}
+[Requirements]
+1. What a character believes about children follows the era and culture they live in: in most societies another child is the ordinary course of things, so want=true needs no special reason; assume no particular culture, and judge from this person's own situation and beliefs.
+2. Set want=false when there are already several children (a heavy burden), when age is telling (a weak body), or when times are hard (unrest, war, famine).
+3. Judge only {{npc_name}}'s own wish; do not speak for the spouse.
+[Output]
+{"want":true,"reason":"why now or why wait (within 40 characters)"}

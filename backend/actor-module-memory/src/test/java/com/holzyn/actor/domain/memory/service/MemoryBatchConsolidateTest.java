@@ -3,10 +3,10 @@ package com.holzyn.actor.domain.memory.service;
 import com.holzyn.actor.domain.memory.common.ActorMemoryTypes;
 import com.holzyn.actor.domain.memory.entity.ActorMemory;
 import com.holzyn.actor.domain.memory.repository.ActorMemoryRepository;
-import com.holzyn.actor.shared.port.ProjectPort;
+import com.holzyn.actor.shared.port.project.ProjectPort;
 import com.holzyn.actor.shared.kernel.SimClock;
 import com.holzyn.actor.shared.kernel.WorldClockUnavailableException;
-import com.holzyn.actor.shared.port.WorldMemoryPort;
+import com.holzyn.actor.shared.port.world.WorldMemoryPort;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
@@ -25,11 +25,11 @@ import com.holzyn.actor.domain.memory.service.MemoryArchiveService;
 import com.holzyn.actor.domain.memory.service.MemoryWorkingService;
 
 /**
- * 记忆批量巩固单元测试（记忆系统重构 M4，2026-09-12）。
+ * 记忆批量巩固单元测试（记忆系统重构）。
  * <p>职责：验证 batchConsolidate 编排——游戏日边界主调度（引擎传入 gameHour）与 cron 兜底
  * （null 按世界时钟解析）、L1 项目级巩固委托、相关事实合并（确定性 Dice 合并 + 版本链归档）、
  * 项目记忆巩固委托（编年史补漏 + 归档）、开关门控与单步失败隔离。</p>
- * <p>设计依据：《记忆系统重构与世界时间季节系统_设计方案_V1.0》§3.3/§9 M4；用户 2026-09-12 决策：
+ * <p>设计依据：《记忆系统重构与世界时间季节系统_设计方案_V1.0》§3.3/§9；用户 决策：
  * 调度点=游戏日边界为主 + 真实 cron 兜底。</p>
  */
 class MemoryBatchConsolidateTest {
@@ -59,6 +59,10 @@ class MemoryBatchConsolidateTest {
         ReflectionTestUtils.setField(service, "memoryRepository", memoryRepository);
         ReflectionTestUtils.setField(service, "simClock", simClock);
         ReflectionTestUtils.setField(service, "projectPort", projectPort);
+        // The batch entries read their gates without null checks, so the hand-built instance states the
+        // state they used to infer from a missing port: world mounted, runtime active.
+        ReflectionTestUtils.setField(service, "worldGate", MemoryTestPorts.worldMounted());
+        ReflectionTestUtils.setField(service, "runtimeGate", MemoryTestPorts.activation(true));
     }
 
     /**
@@ -187,7 +191,7 @@ class MemoryBatchConsolidateTest {
         verify(workingService).consolidateProject(101L);
     }
 
-    // ==================== O2 世界运行时门控（2026-09-16 用户需求：启动全静止，进入沙盘才运行） ====================
+    // ==================== O2 世界运行时门控（用户需求：启动全静止，进入沙盘才运行） ====================
 
     /**
      * O2 门控：cron 兜底遍历只批量巩固运行中的世界——未激活项目跳过
@@ -201,7 +205,7 @@ class MemoryBatchConsolidateTest {
         when(memoryRepository.findByProjectIdAndTypeAndDeletedOrderByIdAsc(Mockito.anyLong(),
                 Mockito.any(), Mockito.any())).thenReturn(List.of());
         when(workingService.consolidateProject(anyLong())).thenReturn(0);
-        var gate = Mockito.mock(com.holzyn.actor.shared.port.DecisionActivationPort.class);
+        var gate = Mockito.mock(com.holzyn.actor.shared.port.decision.DecisionActivationPort.class);
         when(gate.isActive(100L)).thenReturn(true);
         when(gate.isActive(101L)).thenReturn(false);
         ReflectionTestUtils.setField(service, "runtimeGate", gate);
@@ -217,7 +221,7 @@ class MemoryBatchConsolidateTest {
     @Test
     void batchConsolidateCronFallbackSkipsWhenWorldStopped() {
         when(simClock.gameHour(100L)).thenReturn(100L);
-        var gate = Mockito.mock(com.holzyn.actor.shared.port.DecisionActivationPort.class);
+        var gate = Mockito.mock(com.holzyn.actor.shared.port.decision.DecisionActivationPort.class);
         when(gate.isActive(100L)).thenReturn(false);
         ReflectionTestUtils.setField(service, "runtimeGate", gate);
         assertEquals(0, service.batchConsolidate(100L, null));
@@ -234,7 +238,7 @@ class MemoryBatchConsolidateTest {
         when(workingService.consolidateProject(100L)).thenReturn(2);
         when(memoryRepository.findByProjectIdAndTypeAndDeletedOrderByIdAsc(100L,
                 ActorMemoryTypes.TYPE_SEMANTIC, 0)).thenReturn(List.of());
-        var gate = Mockito.mock(com.holzyn.actor.shared.port.DecisionActivationPort.class);
+        var gate = Mockito.mock(com.holzyn.actor.shared.port.decision.DecisionActivationPort.class);
         when(gate.isActive(100L)).thenReturn(false);
         ReflectionTestUtils.setField(service, "runtimeGate", gate);
         int steps = service.batchConsolidate(100L, 24L);

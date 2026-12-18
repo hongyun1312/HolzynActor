@@ -19,7 +19,7 @@
 package com.holzyn.actor.domain.agent.plugin;
 
 import com.holzyn.actor.domain.agent.runtime.service.DecisionLedgerService;
-import com.holzyn.actor.shared.dto.CharacterProfileView;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -27,10 +27,11 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 
 /**
- * {@link DecisionLedgerPortAdapter}（P153）单元测试。
+ * Unit tests for DecisionLedgerPortAdapter (P153).
  *
- * <p>两个方法都是写面；这里只验证「参数原样转发 + 服务缺席时 no-op」。事务/失败隔离在
- * {@code DecisionLedgerService} 自己的测试里，适配器不重复承担。</p>
+ * Both methods are on the write side, so only two things are verified here: arguments are forwarded unchanged, and an
+ * absent service is a no-op. Transactions and failure isolation belong to the tests of DecisionLedgerService itself,
+ * and the adapter does not duplicate them.
  */
 class DecisionLedgerPortAdapterTest {
 
@@ -57,6 +58,6 @@ class DecisionLedgerPortAdapterTest {
 
         adapter.persistTickStat(1L, 0L, 3600L, 5, 0);
         adapter.recordMissing(1L, null, 0L, "x");
-        // 没有协作者可交互，能走到这里即证明未抛异常
+        // There is no collaborator to interact with, so reaching this point proves that nothing was thrown.
     }
 }

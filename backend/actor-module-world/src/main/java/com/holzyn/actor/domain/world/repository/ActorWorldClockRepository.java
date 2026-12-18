@@ -89,9 +89,9 @@ public interface ActorWorldClockRepository extends JpaRepository<ActorWorldClock
     @Modifying(flushAutomatically = true)
     @Query(value = "insert into wld.world_clock"
             + " (project_id, rate, paused, world_running, world_start_at, world_start_game_hour,"
-            + " last_game_hour, last_game_second, dropped_game_seconds, last_engine_run_at,"
-            + " time_anchored, created_at, updated_at)"
-            + " select :projectId, :rate, false, true, :startAt, 0, 0, 0, 0, :now, false, :now, :now"
+            + " last_game_hour, last_game_second, game_second, dropped_game_seconds, origin_game_second,"
+            + " last_engine_run_at, time_anchored, created_at, updated_at)"
+            + " select :projectId, :rate, false, true, :startAt, 0, 0, 0, 0, 0, 0, :now, false, :now, :now"
             + " where not exists (select 1 from wld.world_clock where project_id = :projectId)",
             nativeQuery = true)
     int insertRow(@Param("projectId") Long projectId,
@@ -143,6 +143,28 @@ public interface ActorWorldClockRepository extends JpaRepository<ActorWorldClock
     @Query("update ActorWorldClock c set c.timeAnchored = true where c.projectId = :projectId")
     int markTimeAnchored(@Param("projectId") Long projectId);
 
+    /**
+     * 平移运行天数基线（窄列更新，只写 {@code origin_game_second}）。
+     *
+     * <p>由四条显式拨钟路径调用（初始化锚定、设置页校准、测试快进、会话时间成本），参数是
+     * 「本次位置变化量 {@code target - before}」：位置涨多少、基线就涨多少，位置差（已运行时长）
+     * 因此不变。引擎推进路径不调用本方法，天数才会随真实推进自然增长。</p>
+     *
+     * <p>列在迁移后是 NOT NULL（默认 0），且四条调用路径都先经过 {@code requireClock} 的惰性初始化，
+     * 所以这里直接做算术，不用 coalesce 兜底。</p>
+     *
+     * @param projectId 项目 ID
+     *
+     * @param delta 位置变化量（游戏秒，可为负：校准往回拨时基线同量回退）
+     *
+     * @return 更新行数
+     */
+    @Transactional
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("update ActorWorldClock c set c.originGameSecond = c.originGameSecond + :delta"
+            + " where c.projectId = :projectId")
+    int shiftOrigin(@Param("projectId") Long projectId, @Param("delta") long delta);
+
     //
     // 窄列更新
     // ----------------------------------------------------------------------------------
@@ -190,6 +212,7 @@ public interface ActorWorldClockRepository extends JpaRepository<ActorWorldClock
     @Transactional
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("update ActorWorldClock c set c.lastGameSecond = :gameSecond, c.lastGameHour = :gameHour,"
+            + " c.gameSecond = :gameSecond,"
             + " c.lastEngineRunAt = :baseAt, c.lastSimTime = :baseAt, c.lastSummary = :summary,"
             + " c.authorizedTargetSecond = :frontierSecond, c.droppedGameSeconds = :droppedGameSeconds"
             + " where c.projectId = :projectId")

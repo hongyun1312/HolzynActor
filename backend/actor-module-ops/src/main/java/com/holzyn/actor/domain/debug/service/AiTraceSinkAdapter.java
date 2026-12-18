@@ -26,8 +26,8 @@ import java.util.function.Consumer;
  * 把「{@code Consumer<AiCallTrace>} 落库回调」适配成追踪上下文的 {@link TraceContext.Sink}。
  *
  * <p><b>为什么保留 {@code Consumer<AiCallTrace>} 这个形状</b>：{@code AiCallTraceService} 与
- * 十几个测试都按它注册 sink（{@code AiCallContext.setSink(traces::add)}）。R4b-B3 只搬实现，
- * 不改调用方签名——真要改，等 R7 把 ops 的落库面整体收口时一起做。</p>
+ * 十几个测试都按它注册 sink（{@code AiCallContext.setSink(traces::add)}）。 只搬实现，
+ * 不改调用方签名——真要改，等 把 ops 的落库面整体收口时一起做。</p>
  *
  * <p><b>为什么 step 载荷在这里造</b>：{@code recordStep} 需要的字段（projectId / stepType / content /
  * 耗时 / 决策输入快照）都是落库模型的一部分；上下文只负责「什么时候写、写谁的 trace_id」。</p>

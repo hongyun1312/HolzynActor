@@ -50,7 +50,7 @@ public class LearningServiceSkeleton implements LearningService {
     private ReflectionService reflectionService;
 
     /** 特殊角色仓库（scheduleConsolidation 遍历项目内角色用） */
-    @Autowired(required = false)
+    @Autowired
     private CharacterQueryPort characterQueryPort;
 
     @Override
@@ -123,7 +123,7 @@ public class LearningServiceSkeleton implements LearningService {
             log.debug("[Learning] 周期巩固：gameHour=null（决策链路占位调用），跳过反思");
             return;
         }
-        if (reflectionService == null || characterQueryPort == null) {
+        if (reflectionService == null ) {
             log.info("[Learning] 周期巩固骨架（未装配反思/角色仓库）: project={} gameHour={}", projectId, gameHour);
             AgentCallContext.recordStep(projectId, "agent_learning", "learning",
                     "周期巩固骨架：反思/关系/偏好/生态调度留阶段 D", 0);
@@ -132,10 +132,10 @@ public class LearningServiceSkeleton implements LearningService {
         // 反思独立预算窗口：周期内反思消费独立命名空间，不与 tick 决策竞争
         reflectionService.openCycleBudget(projectId);
         try {
-            List<com.holzyn.actor.shared.dto.CharacterProfileView> characters =
+            List<com.holzyn.actor.shared.dto.character.CharacterProfileView> characters =
                     characterQueryPort.profilesOfProject(projectId);
             int reflected = 0;
-            for (com.holzyn.actor.shared.dto.CharacterProfileView ch : characters) {
+            for (com.holzyn.actor.shared.dto.character.CharacterProfileView ch : characters) {
                 try {
                     // ：npc:{id} 不再编码类型，此处按意图 B 处理——周期巩固只对「特殊型」反思（单表合并后
                     // 上面按项目查出的行同时含普通型，须按行自带的 actor_profile.type 过滤，否则普通型被空跑一遍）
@@ -159,7 +159,7 @@ public class LearningServiceSkeleton implements LearningService {
 
     /** 由角色引用解析项目（统一身份 npc:{id} → 查 actor_profile 行；失败返回 null） */
     private Long resolveProjectOf(String characterRef) {
-        if (characterRef == null || characterRef.isBlank() || characterQueryPort == null) {
+        if (characterRef == null || characterRef.isBlank() ) {
             return null;
         }
         // ：npc:{id} 不再编码类型，此处按意图 A 处理——引用能解析成 actor_profile 行（special/common
@@ -168,7 +168,7 @@ public class LearningServiceSkeleton implements LearningService {
         if (id == null) {
             return null;
         }
-        com.holzyn.actor.shared.dto.CharacterProfileView ch = characterQueryPort.profileOf(id);
+        com.holzyn.actor.shared.dto.character.CharacterProfileView ch = characterQueryPort.profileOf(id);
         return ch == null ? null : ch.projectId();
     }
 }

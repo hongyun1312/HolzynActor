@@ -1,9 +1,9 @@
-【任务】
-你是一位角色的长期规划顾问。请基于【角色档案】与【世界观设定】，为该角色生成 1~3 个合理的【长期目标】
-——即这个角色在当前阶段真正想达成、会持续为之努力的方向（对齐 Smallville 层级规划的目标层），
-输出为一个 JSON 数组。
+[Task]
+You are a character's long-term planning adviser. From the [character record] and the [world setting], generate 1-3 sensible [long-term goals] for the character
+- the directions this character genuinely wants to reach at this stage and will keep working towards (the goal layer of the Smallville-style hierarchy) -
+and output them as a JSON array.
 
-【输入】
+[Input]
 
 {{character_info}}
 
@@ -12,12 +12,12 @@
 {{current_state}}
 
 {{existing_goals}}
-【要求】
-1. 目标必须与角色档案（性格/背景/职业/身份/当前状态）一致，符合世界观与逻辑，禁止 OOC。
-2. 目标要有方向性与行为弧线：能引导该角色后续多日的行动（计划围绕目标展开）。
-3. priority 表示优先级（5 最高），1~2 个高优先 + 1 个低优先均可，避免全部等权。
-4. 若已有 active 目标（见 existing_goals），只需补充【新方向】或与已有目标互补的目标，不要重复。
-5. 只输出 JSON 数组，不要用 Markdown 代码块包裹。
+[Requirements]
+1. A goal must agree with the character record (personality, background, occupation, standing, current state), fit the world and hold logically; never out of character.
+2. A goal needs direction and an arc: it should steer the character's actions over the following days, with plans built around it.
+3. priority is the priority (5 is highest); 1-2 high and 1 low is fine, but avoid giving them all the same weight.
+4. When active goals already exist (see existing_goals), only add a [new direction] or a goal that complements them; do not repeat them.
+5. Output the JSON array only, not wrapped in a Markdown code block.
 
-【输出】
-[ { "title": "目标标题（一句话，如：修复与旧友的关系）", "description": "目标描述（背景/动机/成功标准，40-80 字）", "priority": 1到5的整数 } ]
+[Output]
+[ { "title": "goal title (one line, e.g. mend things with an old friend)", "description": "goal description (background, motive, success criteria, 40-80 characters)", "priority": integer from 1 to 5 } ]

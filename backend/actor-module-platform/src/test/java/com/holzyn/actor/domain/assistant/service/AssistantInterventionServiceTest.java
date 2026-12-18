@@ -1,14 +1,14 @@
 package com.holzyn.actor.domain.assistant.service;
 
-import com.holzyn.actor.shared.port.AgentActionTriggerPort;
-import com.holzyn.actor.shared.port.RoleplayChatPort;
-import com.holzyn.actor.shared.port.WorldAdvancePort;
+import com.holzyn.actor.shared.port.agent.AgentActionTriggerPort;
+import com.holzyn.actor.shared.port.dialogue.RoleplayChatPort;
+import com.holzyn.actor.shared.port.world.WorldAdvancePort;
 import com.holzyn.actor.domain.assistant.entity.ActorAssistantIntervention;
 import com.holzyn.actor.domain.assistant.repository.ActorAssistantInterventionRepository;
-import com.holzyn.actor.shared.dto.ActionPlanBrief;
-import com.holzyn.actor.shared.dto.CharacterProfileView;
+import com.holzyn.actor.shared.dto.agent.ActionPlanBrief;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
-import com.holzyn.actor.shared.dto.WeatherView;
+import com.holzyn.actor.shared.dto.world.WeatherView;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
@@ -32,7 +32,7 @@ import static org.mockito.Mockito.when;
 import com.holzyn.actor.domain.assistant.service.AssistantSessionService;
 
 /**
- * 助手世界干预服务单元测试（能力域 F，M4）。
+ * 助手世界干预服务单元测试（能力域 F）。
  * <p>职责：验证——按确认粒度（strict/standard/trust）的待确认/立即执行判定、参数校验降级、
  * 确认执行（复用沙盘服务）与低风险放行集累积、取消。</p>
  */
@@ -40,16 +40,16 @@ class AssistantInterventionServiceTest {
 
     private ActorAssistantInterventionRepository interventionRepository;
     private AssistantSessionService sessionService;
-    private com.holzyn.actor.shared.port.ProjectPort projectPort;
+    private com.holzyn.actor.shared.port.project.ProjectPort projectPort;
     private CharacterQueryPort characterRepository;
     private CharacterQueryPort npcTypeResolver;
-    private com.holzyn.actor.shared.port.DialoguePort dialoguePort;
+    private com.holzyn.actor.shared.port.dialogue.DialoguePort dialoguePort;
     private RoleplayChatPort roleplayChatPort;
     private AgentActionTriggerPort agentActionTriggerPort;
-    private com.holzyn.actor.shared.port.WorldTimelinePort timelineService;
-    private com.holzyn.actor.shared.port.WorldRuntimePort worldClockService;
+    private com.holzyn.actor.shared.port.world.WorldTimelinePort timelineService;
+    private com.holzyn.actor.shared.port.world.WorldRuntimePort worldClockService;
     private WorldAdvancePort worldAdvancePort;
-    private com.holzyn.actor.shared.port.WorldEnvironmentPort weatherSwitchService;
+    private com.holzyn.actor.shared.port.world.WorldEnvironmentPort weatherSwitchService;
     private AssistantInterventionService service;
 
     private final List<ActorAssistantIntervention> plans = new ArrayList<>();
@@ -60,16 +60,16 @@ class AssistantInterventionServiceTest {
     void setUp() {
         interventionRepository = mock(ActorAssistantInterventionRepository.class);
         sessionService = mock(AssistantSessionService.class);
-        projectPort = mock(com.holzyn.actor.shared.port.ProjectPort.class);
+        projectPort = mock(com.holzyn.actor.shared.port.project.ProjectPort.class);
         characterRepository = mock(CharacterQueryPort.class);
         npcTypeResolver = mock(CharacterQueryPort.class);
-        dialoguePort = mock(com.holzyn.actor.shared.port.DialoguePort.class);
+        dialoguePort = mock(com.holzyn.actor.shared.port.dialogue.DialoguePort.class);
         roleplayChatPort = mock(RoleplayChatPort.class);
         agentActionTriggerPort = mock(AgentActionTriggerPort.class);
-        timelineService = mock(com.holzyn.actor.shared.port.WorldTimelinePort.class);
-        worldClockService = mock(com.holzyn.actor.shared.port.WorldRuntimePort.class);
+        timelineService = mock(com.holzyn.actor.shared.port.world.WorldTimelinePort.class);
+        worldClockService = mock(com.holzyn.actor.shared.port.world.WorldRuntimePort.class);
         worldAdvancePort = mock(WorldAdvancePort.class);
-        weatherSwitchService = mock(com.holzyn.actor.shared.port.WorldEnvironmentPort.class);
+        weatherSwitchService = mock(com.holzyn.actor.shared.port.world.WorldEnvironmentPort.class);
         when(weatherSwitchService.allowedWeatherConditions())
                 .thenReturn(List.of("晴", "雨", "雪"));
         service = new AssistantInterventionService(interventionRepository, sessionService, projectPort,
@@ -247,7 +247,7 @@ class AssistantInterventionServiceTest {
         when(sessionService.confirmModeOf(1L, 1L)).thenReturn("trust");
         //：单聊「找或建」走 P54 契约（一次调用返回会话摘要）
         when(dialoguePort.ensureSingleConversation(1L, "npc:1", "special"))
-                .thenReturn(new com.holzyn.actor.shared.dto.DialogueSessionBrief(5L, "single"));
+                .thenReturn(new com.holzyn.actor.shared.dto.dialogue.DialogueSessionBrief(5L, "single"));
         when(roleplayChatPort.sendMessage(5L, "你好", 1L)).thenReturn("{\"sent\":true}");
 
         var r = service.plan(1L, 1L, 1L, "talk", Map.of("npcRef", "npc:1", "content", "你好"));
@@ -268,7 +268,7 @@ class AssistantInterventionServiceTest {
         assertTrue(r.resultText().contains("行动"));
     }
 
-    // ==================== M5：修改后执行（revise） ====================
+    // ====================：修改后执行（revise） ====================
 
     @Test
     void reviseWeatherExecutesWithNewCondition() {

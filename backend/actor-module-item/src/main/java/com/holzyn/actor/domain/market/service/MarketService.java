@@ -22,25 +22,26 @@ import com.holzyn.actor.domain.item.entity.ActorItemDef;
 import com.holzyn.actor.domain.item.model.InsufficientItemException;
 import com.holzyn.actor.shared.util.ItemRefs;
 import com.holzyn.actor.domain.item.config.ItemProperties;
-import com.holzyn.actor.shared.port.InventoryPort;
+import com.holzyn.actor.shared.port.item.InventoryPort;
 import com.holzyn.actor.domain.item.repository.ActorItemDefRepository;
 import com.holzyn.actor.domain.item.service.InventoryService;
 import com.holzyn.actor.domain.market.config.MarketProperties;
 import com.holzyn.actor.domain.market.entity.ActorMarketQuote;
 import com.holzyn.actor.domain.market.entity.ActorMarketTrade;
 import com.holzyn.actor.domain.market.model.InsufficientFundsException;
-import com.holzyn.actor.shared.dto.MarketQuote;
-import com.holzyn.actor.shared.dto.TradeRequest;
-import com.holzyn.actor.shared.dto.TradeResult;
+import com.holzyn.actor.shared.dto.item.MarketQuote;
+import com.holzyn.actor.shared.dto.item.TradeRequest;
+import com.holzyn.actor.shared.dto.item.TradeResult;
+import com.holzyn.actor.shared.util.ItemAvailability;
 import com.holzyn.actor.shared.util.MarketPricing;
 import com.holzyn.actor.domain.market.repository.ActorMarketQuoteRepository;
 import com.holzyn.actor.domain.market.repository.ActorMarketTradeRepository;
-import com.holzyn.actor.shared.dto.CharacterProfileView;
-import com.holzyn.actor.shared.dto.WorldLocationView;
-import com.holzyn.actor.shared.dto.WorldFactCommand;
-import com.holzyn.actor.shared.port.WorldFactPort;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
+import com.holzyn.actor.shared.dto.world.WorldLocationView;
+import com.holzyn.actor.shared.dto.world.WorldFactCommand;
+import com.holzyn.actor.shared.port.world.WorldFactPort;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
-import com.holzyn.actor.shared.port.LocationQueryPort;
+import com.holzyn.actor.shared.port.world.LocationQueryPort;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -92,32 +93,26 @@ public class MarketService {
     @Autowired(required = false)
     private InventoryPort inventoryPort;
 
-    /** 事实层（stock:* 同步用；未装配时跳过同步，不影响成交） */
-    @Autowired(required = false)
+    /**
+     * 事实层（stock:* 同步用）。
+     */
+    @Autowired
     private WorldFactPort worldFactService;
 
     /** 地点仓储（只读：把 loc:{id} 翻成「青岳主峰」这样的地名，供事实展示） */
-    @Autowired(required = false)
+    @Autowired
     private LocationQueryPort locationRepository;
 
     /**
-     * 记忆端口（M×I 对接：买卖双方各留一条观察记忆；未装配跳过）。
-     *
-     * <p>：原注入 {@code AgentMemoryService}（{@code item -> agent} 边），改走 P12
-     * {@code MemoryPort}；4 参重载等价于旧 5 参的 {@code source=null}，行为不变。</p>
+     * 记忆端口（M×I 对接：买卖双方各留一条观察记忆）。
      */
-    @Autowired(required = false)
-    private com.holzyn.actor.shared.port.MemoryPort memoryPort;
+    @Autowired
+    private com.holzyn.actor.shared.port.memory.MemoryPort memoryPort;
 
     /**
-     * 角色读口（只读：把 {@code npc:{id}} 翻成名字写进记忆；未装配用 ref 兜底）。
-     *
-     * <p><b> 入边批次</b>：原先是<b>全限定类型</b>
-     * {@code com.holzyn.actor.domain.npc.profile.repository.ActorCharacterRepository}（不写 import，
-     * 只按 import 扫是查不到的，按字节码才现形）。换成 {@link CharacterQueryPort} 后
-     * 市场域不再持有 npc 的实体仓储。</p>
+     * 角色读口（只读：把 {@code npc:{id}} 翻成名字写进记忆）。
      */
-    @Autowired(required = false)
+    @Autowired
     private CharacterQueryPort characterRepository;
 
     /**
@@ -148,7 +143,7 @@ public class MarketService {
      * @return true=可以报价/结算
      */
     public boolean enabled() {
-        return properties != null && properties.isEnabled() && inventoryPort != null;
+        return properties != null && properties.isEnabled() && ItemAvailability.inventoryPresent(inventoryPort);
     }
 
     /**
@@ -437,7 +432,7 @@ public class MarketService {
      */
     private void rememberTrade(TradeRequest req, String seller, String buyer, String key,
                                int qty, int unitPrice, int total) {
-        if (memoryPort == null || req == null) {
+        if (req == null) {
             return;
         }
         String name = itemName(req.projectId(), key);
@@ -465,7 +460,7 @@ public class MarketService {
     /** ref → 可读名（角色查名字，查不到用 ref）。 */
     private String refName(String ref) {
         Long id = ItemRefs.idOf(ref);
-        if (id == null || characterRepository == null) {
+        if (id == null ) {
             return ref;
         }
         try {
@@ -510,7 +505,7 @@ public class MarketService {
      * 拒绝（I10），而「货已经交易完成」不该因为一条观察事实写不进去就整笔回滚。</p>
      */
     private void syncStockFact(TradeRequest req, String seller, String key, int left, long gameSecond) {
-        if (properties == null || !properties.isStockFactSync() || worldFactService == null) {
+        if (properties == null || !properties.isStockFactSync() ) {
             return;
         }
         try {
@@ -545,7 +540,7 @@ public class MarketService {
      * 玩家和提示词都读不懂。查不到就返回 null（不编地名）。</p>
      */
     private String locationNameOf(String sellerRef) {
-        if (!ItemRefs.isLocation(sellerRef) || locationRepository == null) {
+        if (!ItemRefs.isLocation(sellerRef) ) {
             return null;
         }
         Long id = ItemRefs.idOf(sellerRef);

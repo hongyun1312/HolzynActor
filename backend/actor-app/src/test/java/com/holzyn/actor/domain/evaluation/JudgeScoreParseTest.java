@@ -10,12 +10,14 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * JudgeScoreParse 单元测试（O2.5 P2-1：LLM-as-Judge 评分输出解析）。
- * <p>验证：整体 JSON 解析 / 分数钳制 / 缺维不补 / 非法输入正则兜底 / 总分计算 / 截断容错。</p>
+ * Unit tests of JudgeScoreParse, the O2.5 P2-1 parser of the LLM-as-Judge scoring output.
+ *
+ * They verify whole-JSON parsing, score clamping, the refusal to invent a missing dimension, the regex fallback for
+ * illegal input, the total score rule and tolerance of truncation.
  */
 class JudgeScoreParseTest {
 
-    /** 合法五维 JSON → 正确解析 + 总分=均值×10。 */
+    /** Legal five-dimension JSON parses correctly and the total score is the mean times ten. */
     @Test
     void parseValidJson() {
         String raw = """
@@ -35,7 +37,7 @@ class JudgeScoreParseTest {
         assertEquals(42, r.total());
     }
 
-    /** 分数越界钳制到 1-5（judge 输出 0/6/9 等非法值）。 */
+    /** Out-of-range scores are clamped to the 1 to 5 band, covering illegal values such as 0, 6 or 9 from the judge. */
     @Test
     void parseClampsScores() {
         String raw = "{\"scores\":{\"consistency\":0,\"reasonability\":6,\"context_usage\":9,\"foresight\":-1,\"naturalness\":3}}";
@@ -47,7 +49,7 @@ class JudgeScoreParseTest {
         assertEquals(3, r.scores().get("naturalness"));
     }
 
-    /** 缺失维度不补（judge 未给某维 → 该维不参与，总分按出现维度均值）。 */
+    /** A missing dimension is not filled in, so if the judge omits one it takes no part and the total uses the mean of those present. */
     @Test
     void parseMissingDimensionSkipped() {
         String raw = "{\"scores\":{\"consistency\":5,\"reasonability\":5}}";
@@ -57,7 +59,7 @@ class JudgeScoreParseTest {
         assertEquals(50, r.total(), "仅两维 5/5 → 50");
     }
 
-    /** 非法 JSON 但含 scores 文本 → 正则兜底解析。 */
+    /** Illegal JSON that still contains scores text falls back to regex parsing. */
     @Test
     void parseRegexFallbackOnBrokenJson() {
         String raw = "评分结果如下：\nscores: {\"consistency\": 4, \"reasonability\": 3} 结束";
@@ -66,7 +68,7 @@ class JudgeScoreParseTest {
         assertEquals(3, r.scores().get("reasonability"));
     }
 
-    /** 代码块包裹/多余文本 → 仍解析出五维。 */
+    /** A code-block wrapper or extra text around the payload still yields all five dimensions. */
     @Test
     void parseHandlesMarkdownWrap() {
         String raw = "```json\n{\"scores\":{\"consistency\":4,\"reasonability\":4,\"context_usage\":3,\"foresight\":3,\"naturalness\":4}}\n```";
@@ -76,7 +78,7 @@ class JudgeScoreParseTest {
         assertTrue(r.scores().containsKey("naturalness"));
     }
 
-    /** 未知维键忽略（judge 输出多余键不污染）。 */
+    /** Unknown dimension keys are ignored, so extra keys from the judge do not pollute the result. */
     @Test
     void parseIgnoresUnknownKeys() {
         String raw = "{\"scores\":{\"consistency\":4,\"creativity\":5,\"fluency\":3}}";
@@ -85,7 +87,7 @@ class JudgeScoreParseTest {
         assertTrue(r.scores().containsKey("consistency"));
     }
 
-    /** 空/非法输入 → 空结果零阻断。 */
+    /** Empty or illegal input yields an empty result and blocks nothing. */
     @Test
     void parseHandlesBlankAndGarbage() {
         assertEquals(0, JudgeScoreParse.parse(null).scores().size());
@@ -95,7 +97,7 @@ class JudgeScoreParseTest {
         assertEquals(0, JudgeScoreParse.parse("{\"scores\":\"not-object\"}").scores().size());
     }
 
-    /** 总分规则：空分数 → 0；单维 → 该维×10。 */
+    /** The total score rule: no scores give 0, and a single dimension gives that dimension times ten. */
     @Test
     void totalRules() {
         assertEquals(0, JudgeScoreParse.parse("{\"scores\":{}}").total());

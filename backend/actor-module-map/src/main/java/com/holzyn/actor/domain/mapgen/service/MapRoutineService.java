@@ -18,14 +18,16 @@
 
 package com.holzyn.actor.domain.mapgen.service;
 
+import com.holzyn.actor.domain.mapgen.algo.MapEraNaming;
 import com.holzyn.actor.domain.mapgen.algo.MapPlacer;
 import com.holzyn.actor.domain.mapgen.entity.ActorNpcRoutine;
 import com.holzyn.actor.domain.worldmap.entity.ActorHomeMember;
 import com.holzyn.actor.domain.worldmap.entity.ActorNpcHome;
 import com.holzyn.actor.domain.worldmap.repository.ActorHomeMemberRepository;
 import com.holzyn.actor.domain.worldmap.repository.ActorNpcHomeRepository;
-import com.holzyn.actor.shared.dto.CharacterProfileView;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
+import com.holzyn.actor.shared.util.WorldProfile;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -39,7 +41,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 角色日程生成（M7）：把「世界数据里的角色」排进「地图上的落点」，得到一天的行程锦点。
+ * 角色日程生成：把「世界数据里的角色」排进「地图上的落点」，得到一天的行程锦点。
  *
  * <p><b>为什么这是「让角色像真人」的关键一步</b>：地图落位完成时，角色只知道自己家在哪
  * （{@code actor_npc_home.pos}）。但真人不是一直待在家里——他天亮出门、去码头/田里/铺子干活、
@@ -76,10 +78,11 @@ public class MapRoutineService {
      * @param projectId 项目 ID
      * @param mapId     地图 ID
      * @param features  S4 落位结果（带语义 JSON）
+     * @param eraLevel  世界声明的时代档（决定日程用词与「没有职业的人该去哪儿」）
      * @return 日程段（已按角色、时间排序）
      */
     public List<ActorNpcRoutine> build(Long projectId, Long mapId,
-                                       List<MapPlacer.PlacedFeature> features) {
+                                       List<MapPlacer.PlacedFeature> features, String eraLevel) {
         List<ActorNpcRoutine> out = new ArrayList<>();
         if (features == null || features.isEmpty()) {
             return out;
@@ -102,7 +105,12 @@ public class MapRoutineService {
                 continue;
             }
             if ("field".equals(kind)) {
-                fields.add(new Spot("field", f.name(), f.code(), f.x(), f.z()));
+                JsonNode fsem = semantic(f.semanticJson());
+                // 宅边菜园算「某户人家的地」，不是可以随便下地的田；把它当工作地会让别人家的菜园
+                // 变成全村的田（「林宝治在陈家老宅·小菜园干活」）。
+                if (fsem == null || !fsem.path("garden").asBoolean(false)) {
+                    fields.add(new Spot("field", f.name(), f.code(), f.x(), f.z()));
+                }
                 continue;
             }
             if (!"building".equals(kind)) {
@@ -128,7 +136,7 @@ public class MapRoutineService {
         if (pier == null) {
             pier = facilities.get("boathouse");
         }
-        List<Spot> publics = publicSpots(facilities, fields, plaza, pier);
+        List<Spot> publics = publicSpots(facilities, plaza, pier);
 
         List<ActorNpcHome> homeRows;
         List<ActorHomeMember> members;
@@ -163,9 +171,9 @@ public class MapRoutineService {
                 if (ref == null || ref.isBlank()) {
                     continue;
                 }
-                Spot work = workplace(ch, m, facilities, fields, pier, plaza, homeSpot);
+                Spot work = workplace(ch, m, facilities, fields, pier, plaza, homeSpot, eraLevel);
                 out.addAll(dayOf(mapId, projectId, ref, name, homeSpot, work, plaza, pier, m,
-                        fields, homeSpot, hashOf(ref), publics));
+                        fields, homeSpot, hashOf(ref), publics, eraLevel));
                 built++;
             }
         }
@@ -183,7 +191,8 @@ public class MapRoutineService {
     private List<ActorNpcRoutine> dayOf(Long mapId, Long projectId, String ref, String name,
                                         Spot home, Spot work, Spot plaza, Spot pier,
                                         ActorHomeMember member, List<Spot> fields,
-                                        Spot homeSpot, int seed, List<Spot> publics) {
+                                        Spot homeSpot, int seed, List<Spot> publics,
+                                        String eraLevel) {
         // 个体相位：同一聚落的人不能同一刻起床、上工、收工、就寝。
         // 每人按稳定种子取一个 ±90 分钟的相位，铺在「可自由支配」的段落上；三餐与晌午办事属于
         // 村落的共同节奏，只做 ±20 分钟错峰——把「全村同一分钟」摊成「前后一两个钟头」。
@@ -211,36 +220,35 @@ public class MapRoutineService {
         List<ActorNpcRoutine> out = new ArrayList<>();
         add(out, mapId, projectId, ref, name, 0, wake, home, "sleep", "睡觉", true);
         add(out, mapId, projectId, ref, name, wake, workStart, home, "chores",
-                pickVariant(seed, 11, "起床、挑水、喂鸡", "生火做饭、扫院", "喂牲口、拾柴火", "收拾屋子、备早饭"), false);
+                pickVariant(seed, 11, MapEraNaming.routineVariants("morning", eraLevel)), false);
         add(out, mapId, projectId, ref, name, workStart, noon, work, activity(work),
-                label(work, name), false);
-        // 晌午头上去井台/集市一趟（顺路办事，不是所有人都在同一刻）
+                label(work, plaza, name, eraLevel), false);
+        // 晌午头上去办一趟事（顺路，不是所有人都在同一刻）
         add(out, mapId, projectId, ref, name, noon, noon + 25, midday == null ? home : midday,
-                "errand", pickVariant(seed, 12, "晌午去井台/集市一趟", "晌午到井台打一趟水",
-                        "晌午去铺子看看货", "晌午去街口听听行情"), false);
+                "errand", pickVariant(seed, 12, MapEraNaming.routineVariants("noon", eraLevel)), false);
         add(out, mapId, projectId, ref, name, noon + 25, workAgain, home, "meal",
                 pickVariant(seed, 13, "回家吃午饭", "回去吃口热的", "回家扒两口饭"), true);
         add(out, mapId, projectId, ref, name, workAgain, errand, work, activity(work),
-                label(work, name), false);
+                label(work, plaza, name, eraLevel), false);
         if (sleep - social > 120) {
             Spot market = plaza == null ? home : plaza;
             // 下午的「办事」与傍晚的「串门」刻意用两个不同落点：同一天里走过的地方更多，
             // 重访判据（坐标 + 地点 + 可达候选清单）也才有真正的往返可测。
             add(out, mapId, projectId, ref, name, errand, errand + 45,
                     afternoon == null ? market : afternoon, "errand",
-                    pickVariant(seed, 14, "去磨坊/铺子办点事", "去铺子对一对账", "去邻家还个东西"), false);
+                    pickVariant(seed, 14, MapEraNaming.routineVariants("afternoon", eraLevel)), false);
             add(out, mapId, projectId, ref, name, errand + 45, dinner, market, "errand",
-                    pickVariant(seed, 15, "去集市/井台办点事", "去街口看看行情", "去井台打水顺便歇脚"), false);
+                    pickVariant(seed, 15, MapEraNaming.routineVariants("evening", eraLevel)), false);
             add(out, mapId, projectId, ref, name, dinner, social, home, "meal",
                     pickVariant(seed, 16, "吃晚饭", "回家吃晚饭"), true);
             add(out, mapId, projectId, ref, name, social, social + 40,
                     evening == null ? socialSpot(plaza, home) : evening, "chat",
-                    pickVariant(seed, 17, "串门说说话", "去邻家坐坐", "到门口与人闲谈"), false);
+                    pickVariant(seed, 17, MapEraNaming.routineVariants("chat", eraLevel)), false);
             add(out, mapId, projectId, ref, name, social + 40, sleep, socialSpot(plaza, home),
-                    "chat", pickVariant(seed, 18, "和邻里说说话", "在檐下听人说话", "与熟人絮叨几句"), false);
+                    "chat", pickVariant(seed, 18, MapEraNaming.routineVariants("chat", eraLevel)), false);
         } else {
             add(out, mapId, projectId, ref, name, workAgain, social, work, activity(work),
-                    label(work, name), false);
+                    label(work, plaza, name, eraLevel), false);
             add(out, mapId, projectId, ref, name, social, sleep, home, "meal",
                     pickVariant(seed, 16, "吃晚饭", "回家吃晚饭"), true);
         }
@@ -259,13 +267,16 @@ public class MapRoutineService {
     }
 
     /**
-     * 公共落点池：广场、码头、各类设施（井台/磨坊/祠堂/茶棚…）与几块田地。
+     * 公共落点池：广场、码头与各类设施（铺子、学堂、工坊、公所…）。
+     *
+     * <p>田不进这个池子：池子喂的是「去便利店一趟」「去广场遛个弯」这类办事/闲逛文案，
+     * 一旦把田抽进来，文案写着便利店、落点却在一片田中间，地图上就成了数据打架。
+     * 田只作为「工作地」出现（{@link #workplace}），那里本来就按职业分流。</p>
      *
      * <p>按 {@code featureCode} 去重，顺序稳定——同一个人每天的 A/B/C 落点因此可复现，
      * 「重访同一地点」这类验收才可重复。池子为空时退回 null，调用方自行兜底到 home/plaza。</p>
      */
-    private List<Spot> publicSpots(Map<String, Spot> facilities, List<Spot> fields,
-                                   Spot plaza, Spot pier) {
+    private List<Spot> publicSpots(Map<String, Spot> facilities, Spot plaza, Spot pier) {
         List<Spot> out = new ArrayList<>();
         java.util.Set<String> seen = new java.util.HashSet<>();
         if (plaza != null) {
@@ -276,11 +287,6 @@ public class MapRoutineService {
             out.add(pier);
         }
         for (Spot s : facilities.values()) {
-            if (s != null && seen.add(keyOf(s))) {
-                out.add(s);
-            }
-        }
-        for (Spot s : fields) {
             if (s != null && seen.add(keyOf(s))) {
                 out.add(s);
             }
@@ -305,16 +311,28 @@ public class MapRoutineService {
         return "work";
     }
 
-    private String label(Spot work, String name) {
+    private String label(Spot work, Spot plaza, String name, String eraLevel) {
         if (work == null) {
             return "在家附近忙活";
         }
         return switch (work.kind()) {
-            case "field" -> "下地干活";
-            case "shore" -> "去码头/岸边";
-            case "market" -> "在集市里张罗";
+            case "field" -> MapEraNaming.routineVariants("work_field", eraLevel)[0];
+            case "shore" -> MapEraNaming.routineVariants("work_shore", eraLevel)[0];
+            case "market" -> marketLabel(work, plaza, eraLevel);
             default -> "在" + (work.name() == null ? "做工的地方" : work.name()) + "干活";
         };
+    }
+
+    /**
+     * A counter and a public square read differently even though both host market work.
+     *
+     * A courier told to spend the morning 在店里张罗 stands on the town square and does nothing of the
+     * kind; the square has its own wording, which is only used when the workplace really is the square.
+     */
+    private String marketLabel(Spot work, Spot plaza, String eraLevel) {
+        String[] variants = MapEraNaming.routineVariants("work_market", eraLevel);
+        boolean onSquare = plaza != null && work.name() != null && work.name().equals(plaza.name());
+        return onSquare && variants.length > 1 ? variants[1] : variants[0];
     }
 
     /** 推一个日程段（start/end 相同则跳过）。 */
@@ -347,7 +365,7 @@ public class MapRoutineService {
      */
     private Spot workplace(CharacterProfileView ch, ActorHomeMember member,
                            Map<String, Spot> facilities, List<Spot> fields, Spot pier,
-                           Spot plaza, Spot home) {
+                           Spot plaza, Spot home, String eraLevel) {
         String role = member.getRole() == null ? "" : member.getRole();
         if (role.contains("子") || role.contains("女") || role.contains("孩")) {
             Spot school = facilities.get("school");
@@ -358,23 +376,33 @@ public class MapRoutineService {
         }
         String occ = ch == null || ch.occupation() == null ? "" : ch.occupation();
         // 职业关键词 → 设施语义键（都是通用词，不含任何具体世界观名字）
-        if (occ.contains("渔") || occ.contains("船") || occ.contains("网") || occ.contains("海")) {
+        if (occ.contains("渔") || occ.contains("船") || occ.contains("网") || occ.contains("海")
+                || occ.contains("引航") || occ.contains("船员")) {
             return pier != null ? pier : facilities.getOrDefault("boathouse", plaza);
         }
-        if (occ.contains("农") || occ.contains("田") || occ.contains("耕") || occ.contains("牧")) {
+        if (occ.contains("农") || occ.contains("田") || occ.contains("耕") || occ.contains("牧")
+                || occ.contains("养殖") || occ.contains("种植")) {
             return nearest(fields, home);
         }
-        if (occ.contains("商") || occ.contains("铺") || occ.contains("卖") || occ.contains("掌柜")) {
+        // Couriers work the street, not a counter: checked before the shop keywords, because a delivery
+        // rider's title contains 卖 and would otherwise resolve to a shop.
+        if (occ.contains("外卖") || occ.contains("骑手") || occ.contains("配送") || occ.contains("司机")) {
+            return plaza;
+        }
+        if (occ.contains("商") || occ.contains("铺") || occ.contains("卖") || occ.contains("掌柜")
+                || occ.contains("店主") || occ.contains("店长") || occ.contains("老板")
+                || occ.contains("经营") || occ.contains("销售") || occ.contains("摊")) {
             return facilities.getOrDefault("shop", plaza);
         }
-        if (occ.contains("医") || occ.contains("药") || occ.contains("草")) {
+        if (occ.contains("医") || occ.contains("药") || occ.contains("草") || occ.contains("护")) {
             return facilities.getOrDefault("shop", facilities.getOrDefault("herb", plaza));
         }
-        if (occ.contains("教") || occ.contains("塾") || occ.contains("先生")) {
+        if (occ.contains("教") || occ.contains("塾") || occ.contains("先生") || occ.contains("老师")) {
             return facilities.getOrDefault("school", plaza);
         }
         if (occ.contains("铁") || occ.contains("匠") || occ.contains("织") || occ.contains("染")
-                || occ.contains("工")) {
+                || occ.contains("工") || occ.contains("技") || occ.contains("机修")
+                || occ.contains("工程") || occ.contains("维修")) {
             return facilities.getOrDefault("workshop", plaza);
         }
         if (occ.contains("灯") || occ.contains("守塔")) {
@@ -383,13 +411,23 @@ public class MapRoutineService {
         if (occ.contains("盐")) {
             return facilities.getOrDefault("salt", facilities.getOrDefault("workshop", plaza));
         }
-        if (occ.contains("管") || occ.contains("议事") || occ.contains("吏") || occ.contains("仓")) {
+        if (occ.contains("管") || occ.contains("议事") || occ.contains("吏") || occ.contains("仓")
+                || occ.contains("干部") || occ.contains("文员") || occ.contains("会计")
+                || occ.contains("行政") || occ.contains("库")) {
             return facilities.getOrDefault("hall", facilities.getOrDefault("granary", plaza));
         }
         if (occ.contains("磨") || occ.contains("面")) {
             return facilities.getOrDefault("mill", plaza);
         }
-        // 没有职业信息：去田里/集市，别让他整天杵在家门口
+        // 职业认不出来时按时代兜底：有市镇设施的世界去设施，纯农业世界才下田。
+        // 把「认不出来的职业」一律打发去田里，正是现代小镇里仓库管理员天天下地的成因。
+        if (WorldProfile.hasModernUtilities(eraLevel) || WorldProfile.hasIndustry(eraLevel)) {
+            Spot facility = facilities.getOrDefault("shop",
+                    facilities.getOrDefault("workshop", facilities.getOrDefault("hall", plaza)));
+            if (facility != null) {
+                return facility;
+            }
+        }
         Spot f = nearest(fields, home);
         return f != null ? f : plaza != null ? plaza : home;
     }

@@ -121,7 +121,7 @@ public class AssistantController {
         return R.ok(sessionService.get(projectId, sessionId));
     }
 
-    /** 更新会话干预确认粒度（strict 严格 / standard 标准 / trust 信任，M4）。 */
+    /** 更新会话干预确认粒度（strict 严格 / standard 标准 / trust 信任）。 */
     @PostMapping("/worlds/{projectId}/sessions/{sessionId}/confirm-mode")
     public R<AssistantSessionVO> updateConfirmMode(@PathVariable Long projectId, @PathVariable Long sessionId,
                                                    @RequestBody(required = false) Map<String, Object> body) {
@@ -133,7 +133,7 @@ public class AssistantController {
         return R.ok(sessionService.get(projectId, sessionId));
     }
 
-    // ==================== M4：干预确认 / 取消 ====================
+    // ====================：干预确认 / 取消 ====================
 
     /** 确认并执行待确认干预计划（复用沙盘既有服务）。 */
     @PostMapping("/worlds/{projectId}/sessions/{sessionId}/interventions/{planId}/confirm")
@@ -163,7 +163,7 @@ public class AssistantController {
         return R.ok(out);
     }
 
-    /** 修改后执行（M5，设计 §6.2）：修改待确认计划参数后直接执行。 */
+    /** 修改后执行（设计 §6.2）：修改待确认计划参数后直接执行。 */
     @PostMapping("/worlds/{projectId}/sessions/{sessionId}/interventions/{planId}/revise")
     public R<Map<String, Object>> reviseIntervention(@PathVariable Long projectId, @PathVariable Long sessionId,
                                                      @PathVariable Long planId,
@@ -192,7 +192,7 @@ public class AssistantController {
 
     /**
      * 一轮对话（SSE 流式）。
-     * <p><b>M5 打磨（流式实时）</b>：生成在<b>虚拟线程</b>执行、controller 立即返回 emitter——
+ * <p><b> 打磨（流式实时）</b>：生成在<b>虚拟线程</b>执行、controller 立即返回 emitter——
      * 修复旧实现：在请求线程内同步跑完整个对话，token 事件被缓冲到连接关闭才一次性送达浏览器
      * （表现为「一股脑全部显示」而非逐 token 实时输出）。异步后每个 token 事件即时 flush。</p>
      *

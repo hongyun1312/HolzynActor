@@ -18,14 +18,14 @@
 
 package com.holzyn.actor.domain.worldgen.service;
 
-import com.holzyn.actor.shared.dto.CharacterProfileView;
-import com.holzyn.actor.shared.dto.StoryPlanCommand;
-import com.holzyn.actor.shared.dto.StoryPlanView;
-import com.holzyn.actor.shared.dto.WorldSettingView;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
+import com.holzyn.actor.shared.dto.world.StoryPlanCommand;
+import com.holzyn.actor.shared.dto.world.StoryPlanView;
+import com.holzyn.actor.shared.dto.world.WorldSettingView;
 import com.holzyn.actor.shared.error.BizException;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
-import com.holzyn.actor.shared.port.WorldEnvironmentPort;
-import com.holzyn.actor.shared.port.WorldSeedPort;
+import com.holzyn.actor.shared.port.world.WorldEnvironmentPort;
+import com.holzyn.actor.shared.port.worldgen.WorldSeedPort;
 import com.holzyn.actor.domain.worldgen.config.WorldGenProperties;
 import com.holzyn.actor.domain.worldgen.entity.ActorWorldgenNodeAttempt;
 import com.holzyn.actor.domain.worldgen.entity.ActorWorldgenTask;
@@ -105,7 +105,7 @@ public class WorldGenStoryPlanService {
      * <p>字段注入而非构造器：{@code @RequiredArgsConstructor} 生成的构造器已被 4 个单测直接调用，
      * 加参数会迫使测试大改（AGENTS §8.1.2 的判定顺序：构造点 ≤2 才改构造器）。</p>
      */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @org.springframework.beans.factory.annotation.Autowired
     private WorldEnvironmentPort environmentPort;
 
     // ==================== 输入注入 ====================
@@ -126,12 +126,16 @@ public class WorldGenStoryPlanService {
         if (ws != null) {
             inputs.put("worldSetting", WorldGenCharacterService.worldSettingText(ws));
             if (ws.genre() != null && !ws.genre().isBlank()) {
-                inputs.put("genre", ws.genre());
+                inputs.put("genre", com.holzyn.actor.shared.view.WorldCategory.labelOf(
+                        ws.genre(), ws.language()));
             }
         }
         inputs.put("characterSummaries", buildCharacterSummaries(projectId));
         inputs.putIfAbsent("genre", "");
-        inputs.putIfAbsent("language", "中文");
+        // 语言由世界设定派生（同一权威）：设定还没落库时按默认语言，与存量世界行为一致
+        inputs.putIfAbsent("language", ws == null
+                ? com.holzyn.actor.shared.view.ContentLanguage.DEFAULT.promptLabel()
+                : ws.language().promptLabel());
         return inputs;
     }
 
@@ -165,12 +169,12 @@ public class WorldGenStoryPlanService {
         for (CharacterProfileView c : sorted) {
             sb.append("【").append(trimTo(c.name(), 50)).append("】");
             sb.append(importanceText(c.importance())).append("；");
-            appendPart(sb, "定位", trimTo(c.title(), 60));
-            appendPart(sb, "性别", trimTo(c.gender(), 10));
-            appendPart(sb, "种族", trimTo(c.race(), 30));
-            appendPart(sb, "年龄", c.age() == null ? null : String.valueOf(c.age()));
-            appendPart(sb, "归属", trimTo(c.affiliation(), 60));
-            appendPart(sb, "职业", trimTo(c.occupation(), 30));
+            appendPart(sb, "Role", trimTo(c.title(), 60));
+            appendPart(sb, "Gender", trimTo(c.gender(), 10));
+            appendPart(sb, "Race", trimTo(c.race(), 30));
+            appendPart(sb, "Age", c.age() == null ? null : String.valueOf(c.age()));
+            appendPart(sb, "Affiliation", trimTo(c.affiliation(), 60));
+            appendPart(sb, "Occupation", trimTo(c.occupation(), 30));
             String persona = personaSummary(c.personaJson());
             if (persona != null) {
                 sb.append("\n").append(persona);
@@ -193,11 +197,11 @@ public class WorldGenStoryPlanService {
             JsonNode root = MAPPER.readTree(personaJson);
             JsonNode dims = root.path("dims");
             StringBuilder sb = new StringBuilder();
-            appendTextLine(sb, "性格", textOf(dims, "personality", "temperamentType"),
+            appendTextLine(sb, "Personality", textOf(dims, "personality", "temperamentType"),
                     textOf(dims, "personality", "traitsSummary"));
-            appendListLine(sb, "欲望", textList(dims, "values", "coreDesires"));
-            appendListLine(sb, "恐惧", textList(dims, "values", "coreFears"));
-            appendListLine(sb, "人生目标", textList(dims, "values", "lifeGoals"));
+            appendListLine(sb, "Desires", textList(dims, "values", "coreDesires"));
+            appendListLine(sb, "Fears", textList(dims, "values", "coreFears"));
+            appendListLine(sb, "Life goals", textList(dims, "values", "lifeGoals"));
             String t = sb.toString().trim();
             return t.isBlank() ? null : t;
         } catch (Exception e) {
@@ -284,9 +288,7 @@ public class WorldGenStoryPlanService {
                 renderStyleProfileMarkdown(profile),
                 atmosphere));
         // 世界氛围缓存失效（注入点下次读取即取到新氛围；未装配忽略）
-        if (environmentPort != null) {
-            environmentPort.invalidateAtmosphere(task.getProjectId());
-        }
+        environmentPort.invalidateAtmosphere(task.getProjectId());
 
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("version", saved.version());
@@ -455,21 +457,21 @@ public class WorldGenStoryPlanService {
         if (plan != null && plan.isObject()) {
             JsonNode surface = plan.path("surface");
             if (surface.isObject()) {
-                appendPart(sb, "世界气质", surface.path("essence").asText(""));
-                appendPart(sb, "生活质感", surface.path("world_experience").asText(""));
+                appendPart(sb, "World feel", surface.path("essence").asText(""));
+                appendPart(sb, "Texture of daily life", surface.path("world_experience").asText(""));
             }
             JsonNode engine = plan.path("engine");
             if (engine.isObject()) {
-                appendPart(sb, "运行张力", engine.path("essence").asText(""));
+                appendPart(sb, "Running tension", engine.path("essence").asText(""));
             }
             JsonNode payoff = plan.path("payoff");
             if (payoff.isObject()) {
-                appendPart(sb, "氛围要点", payoff.path("atmosphere_notes").asText(""));
-                appendPart(sb, "情绪节律", payoff.path("emotional_rhythm").asText(""));
+                appendPart(sb, "Atmosphere notes", payoff.path("atmosphere_notes").asText(""));
+                appendPart(sb, "Emotional rhythm", payoff.path("emotional_rhythm").asText(""));
             }
         }
         if (profile != null && profile.isObject()) {
-            appendPart(sb, "基调", profile.path("tone").asText(""));
+            appendPart(sb, "Tone", profile.path("tone").asText(""));
             JsonNode refs = profile.path("references");
             if (refs.isArray() && !refs.isEmpty()) {
                 List<String> applied = new ArrayList<>();
@@ -478,12 +480,12 @@ public class WorldGenStoryPlanService {
                         String work = r.path("work").asText("").trim();
                         String apply = r.path("apply").asText("").trim();
                         if (!work.isBlank() && !apply.isBlank()) {
-                            applied.add(work + "：" + apply);
+                            applied.add(work + ": " + apply);
                         }
                     }
                 }
                 if (!applied.isEmpty()) {
-                    sb.append("【气质参照】").append(String.join("；", applied)).append("\n");
+                    sb.append("【Style references】").append(String.join("; ", applied)).append("\n");
                 }
             }
         }
@@ -517,25 +519,25 @@ public class WorldGenStoryPlanService {
 
     // ==================== 内部工具 ====================
 
-    /** 重要度 → 文本。 */
+    /** Importance level of the role, as the prompt names it. */
     private String importanceText(Integer importance) {
         if (importance == null) {
-            return "普通";
+            return "ordinary";
         }
         return switch (importance) {
-            case 4 -> "主角";
-            case 3 -> "重要";
-            case 2 -> "次要";
-            default -> "普通";
+            case 4 -> "protagonist";
+            case 3 -> "major";
+            case 2 -> "minor";
+            default -> "ordinary";
         };
     }
 
-    /** 「标签：值；」片段（值为空跳过）。 */
+    /** One "label: value; " fragment, skipped when the value is blank. */
     private static void appendPart(StringBuilder sb, String label, String value) {
         if (value == null || value.isBlank()) {
             return;
         }
-        sb.append(label).append("：").append(value.trim()).append("；");
+        sb.append(label).append(": ").append(value.trim()).append("; ");
     }
 
     /** Markdown 字段（「**标签**：值」段）。 */
@@ -546,28 +548,28 @@ public class WorldGenStoryPlanService {
         sb.append("**").append(label).append("**：").append(v.isTextual() ? v.asText() : v.toString()).append("\n\n");
     }
 
-    /** 单行文本（多源拼接，非空才写）。 */
+    /** One line joining several sources, written only when at least one is non-blank. */
     private static void appendTextLine(StringBuilder sb, String label, String... parts) {
         StringBuilder joined = new StringBuilder();
         for (String p : parts) {
             if (p != null && !p.isBlank()) {
                 if (joined.length() > 0) {
-                    joined.append("；");
+                    joined.append("; ");
                 }
                 joined.append(p.trim());
             }
         }
         if (joined.length() > 0) {
-            sb.append(label).append("：").append(joined).append("\n");
+            sb.append(label).append(": ").append(joined).append("\n");
         }
     }
 
-    /** 列表行（「标签：a、b、c」）。 */
+    /** One "label: a, b, c" list line. */
     private static void appendListLine(StringBuilder sb, String label, List<String> items) {
         if (items == null || items.isEmpty()) {
             return;
         }
-        sb.append(label).append("：").append(String.join("、", items)).append("\n");
+        sb.append(label).append(": ").append(String.join(", ", items)).append("\n");
     }
 
     /** persona_json 多级路径提取文本列表（容错返回空列表）。 */

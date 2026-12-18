@@ -28,35 +28,38 @@ import javax.sql.DataSource;
 
 import java.util.List;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 装配冒烟（重构 R1 补齐的护栏，对应 AGENTS.md §8.4.3 的已知缺口）。
+ * Wiring smoke test, added during the refactor to close a known gap of the engineering rules.
  *
- * <p><b>为什么必须有它</b>：R0 实测本仓 465 个测试文件、4,285 个用例，<b>没有一个</b>加载 Spring 上下文。
- * 于是「yml 键名拼错、占位符写坏、Bean 环、构件没装配上」这类问题在单测里永远绿，
- * 只在真实启动时炸——而重构正是最容易造出这类问题的时候（拆构件后漏一个模块、扫包路径写错）。
- * 设计文档 §11.7 把「用例全绿但起不来」列为熔断条件，本测试就是那条熔断的探针。</p>
+ * It is mandatory because a real measurement found 465 test files and 4,285 cases in this repository,
+ * none of which loaded the Spring context. Problems such as a mistyped yml key, a broken placeholder, a
+ * bean cycle, or an artifact that was never wired therefore stayed green in unit tests and only failed on
+ * a real start, and a refactor is exactly when such problems appear, as when a module is missed after
+ * splitting artifacts or a scan path is written wrong. The design document lists a green test suite that
+ * cannot start as a circuit breaker, and this test is the probe of that breaker.
  *
- * <p><b>为什么放 actor-app</b>：启动类在唯一打包点（设计文档 §4.7）。放在 legacy 会形成
- * legacy → app 的反向依赖（星型拓扑明令禁止）。</p>
+ * It lives in actor-app because the application class sits in the only packaging point. Placing it in the
+ * legacy artifact would create a reverse legacy to app dependency, which the star topology forbids.
  *
- * <p><b>隔离纪律</b>（不许碰真实数据）：
- * <ul>
- *   <li>数据目录/上传目录/目录库 URL 全部指向 {@code target/smoke-*}（随 {@code mvn clean} 消失）；</li>
- *   <li>关掉 H2 TCP Server（9092）与示例世界注入，避免抢占真实端口/写真实库；</li>
- *   <li>端口用随机端口（{@code RANDOM_PORT}），不占 18080。</li>
- * </ul></p>
+ * Isolation discipline applies and no real data may be touched. The data directory, upload directory, and
+ * catalog database URL all point into target/smoke-* and disappear with mvn clean. The H2 TCP server on
+ * port 9092 and the demo world injection are switched off, so no real port is taken and no real database is
+ * written. The port is RANDOM_PORT, so port 18080 is not occupied.
  *
- * <p>它<b>不是</b>集成测试：不建世界、不调 AI、不挂载世界库。它只回答一个问题——
- * 「把这 1,100+ 个类按今天的装配方式装起来，能不能起、目录库能不能迁移」。</p>
+ * It is not an integration test: it creates no world, calls no AI, and mounts no world database. It answers
+ * one question only, whether these 1,100 classes still start under today's wiring and whether the catalog
+ * database still migrates.
  */
 @SpringBootTest(
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {
-                // 两处独立解析（spring.datasource.url 的兜底 + holzyn.actor.data-dir）必须指向同一处，
-                // 否则就是历史上「世界在 A 目录、索引库在 B 目录」那个事故的重演
+                // Two independent lookups, the fallback of spring.datasource.url and holzyn.actor.data-dir,
+                // must point at the same place, otherwise the old incident repeats in which the world lived
+                // in one directory and the index database in another.
                 "HOLOZYN_ACTOR_DATA_DIR=target/smoke-data",
                 "holzyn.actor.data-dir=target/smoke-data",
                 "HOLOZYN_ACTOR_UPLOAD_DIR=target/smoke-uploads",
@@ -73,17 +76,18 @@ class ApplicationContextSmokeTest {
     @Autowired
     private DataSource dataSource;
 
-    /** 随机端口由测试框架写入 {@code local.server.port}，避免依赖 Boot 4 里可能搬迁的 {@code @LocalServerPort} 包路径。 */
+    /** The random port is written to local.server.port by the test framework, which avoids depending on the @LocalServerPort package path that may move in Boot 4. */
     private int webPort() {
         String value = context.getEnvironment().getProperty("local.server.port");
         return value == null ? -1 : Integer.parseInt(value);
     }
 
     /**
-     * 上下文能起来，且 Bean 数量在合理量级。
+     * The context starts and the bean count is on the expected order of magnitude.
      *
-     * <p>阈值取 300 而不是精确值：Bean 数会随功能增加而涨，钉死数字等于给自己埋一条假红灯；
-     * 真正要拦的是「扫包漏了/模块没装配」这种量级坍塌（实测全量远大于 300）。</p>
+     * The threshold is 300 rather than an exact number because the bean count grows with every feature,
+     * and pinning it would plant a false alarm. What must be caught is a collapse in magnitude, such as a
+     * missed package scan or an unwired module; the real full count is far above 300.
      */
     @Test
     void 全量上下文可以装配起来() {
@@ -93,21 +97,23 @@ class ApplicationContextSmokeTest {
         assertTrue(beanCount > 300, "Bean 定义数异常偏低（" + beanCount + "），疑似构件未装配或扫包路径写错");
     }
 
-    /** Web 容器真的起来了（不是只有 ApplicationContext 的空壳）。 */
+    /** The web container really started, rather than only an empty ApplicationContext. */
     @Test
     void Web服务已监听随机端口() {
         assertTrue(webPort() > 0, "内嵌 Web 容器未启动，local.server.port=" + webPort());
     }
 
     /**
-     * 目录库程序化 Flyway 迁移（RegistrySchema → 6 个 schema 基线）在启动时真的跑了。
+     * The programmatic Flyway migration of the catalog database, which runs the baseline of each schema,
+     * really executed at startup.
      *
-     * <p>这条断言的价值：R1 改的是构建与装配（资源从 ``backend/src/main/resources`` 由 legacy 打进 jar），
-     * 一旦资源没进 classpath，Flyway 会以 {@code failOnMissingLocations(true)} 直接失败；
-     * 反过来，如果迁移位置对了但脚本没执行，历史表就是空的。两者都能被这里抓住。</p>
+     * The assertion earns its place because the refactor changed the build and wiring, moving resources
+     * from the legacy source tree into the jar. If a resource never reaches the classpath, Flyway fails
+     * outright with failOnMissingLocations(true); conversely, if the location is right but the script never
+     * runs, the history tables stay empty. Both cases are caught here.
      *
-     * <p>R5 起每个 schema 一张历史表（{@code flyway_history_<schema>}）：逐 schema 断言，
-     * 避免"sys 跑了、ops 没跑"这种只错一个域的情况被总数掩盖。</p>
+     * Since the schema split each schema has its own history table named flyway_history_<schema>, and the
+     * assertions run per schema so that a single domain left unmigrated cannot hide behind a healthy total.
      */
     @Test
     void 目录库迁移已执行() {
@@ -124,5 +130,26 @@ class ApplicationContextSmokeTest {
         }
         System.out.println("[smoke] 目录库已执行迁移 " + total + " 个（"
                 + com.holzyn.actor.domain.worldstore.RegistrySchema.SCHEMAS.size() + " 个 schema）");
+    }
+
+    /**
+     * The AI budget block binds to its bean, key for key.
+     *
+     * <p>A typo in a yml key is silent: relaxed binding leaves the field at its Java default and the
+     * guard then runs with a different configuration than the file on disk. Nothing outside a real
+     * context can catch that, which is why the assertion lives here and not in the unit test that
+     * constructs the guard by hand.</p>
+     *
+     * <p>The cap is pinned deliberately: it is a contract with the operator (a ceiling, and the
+     * number the report quotes), so changing it must be a conscious edit in both places.</p>
+     */
+    @Test
+    void AI预算配置已绑定() {
+        com.holzyn.actor.ai.budget.AiBudgetGuard guard =
+                context.getBean(com.holzyn.actor.ai.budget.AiBudgetGuard.class);
+        assertTrue(guard.isEnabled(), "holzyn.actor.ai.budget.enabled 未绑定");
+        assertEquals(10_000_000L, guard.getInputTokensPerGameDay(),
+                "holzyn.actor.ai.budget.input-tokens-per-game-day 未绑定（改默认值请同步 application.yml 与本断言）");
+        assertNotNull(guard.getSimClock(), "预算按游戏日结算，SimClock 必须注入");
     }
 }

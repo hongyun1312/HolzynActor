@@ -1,10 +1,10 @@
 package com.holzyn.actor.ai.spring;
 
 import com.holzyn.actor.shared.error.AiCallException;
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiChatRequest.ChatMessage;
-import com.holzyn.actor.shared.dto.AiChatResult;
-import com.holzyn.actor.shared.dto.AiProviderConfig;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest.ChatMessage;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
+import com.holzyn.actor.shared.dto.ai.AiProviderConfig;
 import com.holzyn.actor.domain.debug.entity.ActorAiCallLog;
 import com.holzyn.actor.domain.debug.repository.ActorAiCallLogRepository;
 import com.holzyn.actor.domain.debug.service.AiCallContext;
@@ -27,6 +27,7 @@ import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.openai.OpenAiChatModel;
 import org.springframework.ai.openai.OpenAiChatModel.ResponseFormat;
 import org.springframework.ai.openai.OpenAiChatOptions;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -42,7 +43,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * AiSpringChatGateway 单元测试（AI 接入层重构 M1，2026-09-02，方案 §9 M1）。
+ * AiSpringChatGateway 单元测试（AI 接入层重构，方案 §9）。
  * <p>职责：验证新层 Spring AI 网关——①非流式成功调用：结果/token/provider 正确返回；
  * ②trace 记账与旧 Router 同口径（scene/char/project/status/model/token/detail_json[stream=false]）；
  * ③温度/最大 token 参数映射到 Prompt options；④jsonMode → response_format=json_object（不迁移严格 schema）；
@@ -67,10 +68,13 @@ class AiSpringChatGatewayTest {
     void setUp() {
         repository = Mockito.mock(ActorAiCallLogRepository.class);
         traceService = new AiCallTraceService(repository);
+        // A directly constructed service keeps the off default of the full-payload switch (@Value-injected only),
+        // but this test asserts detail_json, so turn it on explicitly.
+        ReflectionTestUtils.setField(traceService, "fullPayloadEnabled", true);
         factory = Mockito.mock(DynamicChatModelFactory.class);
         chatModel = Mockito.mock(OpenAiChatModel.class);
         observations = new ArrayList<>();
-        // M5：网关构造新增 ModelApiService + SemanticCacheService（3 参 config 路径不经过语义缓存，mock 即可）
+        // 网关构造新增 ModelApiService + SemanticCacheService（3 参 config 路径不经过语义缓存，mock 即可）
         ModelApiService modelApiService = Mockito.mock(ModelApiService.class);
         SemanticCacheService semanticCacheService = Mockito.mock(SemanticCacheService.class);
         gateway = new AiSpringChatGateway(factory, new AiTracePortAdapter(traceService),
@@ -256,7 +260,7 @@ class AiSpringChatGatewayTest {
 
     /**
      * 生产路径（3 参、无外部 sink）：网关自动接线自身 trace 的 raw 截取 → detail_json input.raw/output.raw 落库
-     * （与旧路径口径一致；2026-09-02 冒烟发现 M1 缺陷修复）。
+ * （与旧路径口径一致； 冒烟发现 缺陷修复）。
      */
     @Test
     void productionPathCapturesRawIntoTrace() {

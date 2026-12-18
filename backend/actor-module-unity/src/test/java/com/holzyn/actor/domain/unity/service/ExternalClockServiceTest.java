@@ -1,7 +1,7 @@
 package com.holzyn.actor.domain.unity.service;
 
 import com.holzyn.actor.domain.unity.config.UnityProperties;
-import com.holzyn.actor.shared.port.WorldRuntimePort;
+import com.holzyn.actor.shared.port.world.WorldRuntimePort;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;

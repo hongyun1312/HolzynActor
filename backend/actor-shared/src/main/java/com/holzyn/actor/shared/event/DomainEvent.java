@@ -22,7 +22,7 @@ import com.holzyn.actor.shared.contract.FrozenApi;
 
 
 /**
- * 域事件信封（设计文档 §5.2；15 个 record 覆盖 E01–E14，其中 E11 是一条「成败对照」）。
+ * 域事件信封（设计文档 §5.2；13 个 record 覆盖 E01–E12，其中 E11 是一条「成败对照」）。
  *
  * <p><b>信封只承诺两件事</b>：这事件属于哪个世界（{@code projectId}）、发生在哪个世界时刻
  * （{@code gameSecond}）。其余字段各自定义——因为「移动」和「死亡」没有共同的载荷形状，
@@ -33,12 +33,6 @@ import com.holzyn.actor.shared.contract.FrozenApi;
  * 用哨兵值而不是 {@code Optional<Long>}：事件每毫秒都可能产生，装箱与判断不值得；
  * 但哨兵必须有唯一来源，就是下面这个常量。</p>
  *
- * <p><b>陪伴域事件的时间基准是真实时间</b>：{@link CompanionMessageRecorded} 与
- * {@link CompanionStateChanged} 可能发生在完全没有世界的地方（陪伴空间），此时
- * {@code projectId() = }{@link #CONTAINER_SCOPE}、{@code gameSecond() = 0}，时间以各自的
- * {@code atEpochMilli} 为准；角色入场到某个世界后，{@code projectId} 填那个世界、
- * {@code gameSecond} 填事件发生时的世界秒。两个时间源同时存在不是冗余：睡眠、心情回归、
- * 主动间隔按真实时间算，而"这件事发生在世界第几天"只有世界秒能回答。</p>
  */
 @FrozenApi(since = "1.2.0", owner = "runtime", status = FrozenApi.Status.DRAFT,
         note = "全集 sealed；新增事件 = 改 permits 列表 + 订阅方，编译期强制")
@@ -117,7 +111,7 @@ public sealed interface DomainEvent {
     /**
      * E04 记忆已写入（触发 agent 的注意力/反思链）。
      *
-     * <p><b>为什么分量叫 {@code memoryType} 而不是 {@code type}</b>（R4a-A4 实测踩到）：
+ * <p><b>为什么分量叫 {@code memoryType} 而不是 {@code type}</b>（实测踩到）：
      * record 分量的访问器会把 {@link DomainEvent#type()}（信封方法）<b>遮蔽</b>——
      * {@code MemoryRecorded.type()} 会返回「记忆类型 episodic」而不是「事件名 MemoryRecorded」，
      * 于是总线计数、账本行的事件类型、去重键全部被写成 {@code episodic}。分量改名是唯一
@@ -261,44 +255,4 @@ public sealed interface DomainEvent {
             implements DomainEvent {
     }
 
-    /**
-     * E13 陪伴消息已落库（用户发的或她发的，两个方向都发）。
-     *
-     * <p><b>为什么两个方向共用一个事件</b>：订阅方要的是同一件事——「这一刻对话推进了一格」。
-     * 记忆侧据此判断是否该沉淀、列表侧据此更新未读、主动性据此重置"刚聊过"的静默计时。
-     * 拆成两个事件会让这三处都必须写两遍相同的逻辑，而它们对方向的唯一需求就是
-     * {@link #fromUser()} 这一个布尔。</p>
-     *
-     * @param projectId 所属世界；陪伴空间的角色为 {@link #CONTAINER_SCOPE}
-     * @param gameSecond 事件发生时的世界秒；陪伴空间为 0
-     * @param companionId 陪伴角色 ID
-     * @param threadId 对话线程 ID（线程按本地日切分，跨日即换线程）
-     * @param messageId 消息 ID
-     * @param fromUser true=用户发给她，false=她发出去
-     * @param proactive 是否由她主动发起（仅 {@code fromUser=false} 时有意义）
-     * @param atEpochMilli 发生时刻（真实时间，Unix 毫秒）
-     */
-    record CompanionMessageRecorded(long projectId, long gameSecond, long companionId, long threadId,
-                                    long messageId, boolean fromUser, boolean proactive, long atEpochMilli)
-            implements DomainEvent {
-    }
-
-    /**
-     * E14 陪伴角色状态变化（心情/作息/日记，合并成一条低频事件）。
-     *
-     * <p><b>为什么三种变化只有一个事件</b>：它们的变化源相同（个人层节拍），消费方也相同
-     * （界面状态条、通知中心），且都只需要"变了"这个事实加上一句可展示的摘要。分成三个事件会让
-     * 订阅方在同一个节拍里被唤醒三次，而每次读到的都是同一份状态快照。</p>
-     *
-     * @param projectId 所属世界；陪伴空间的角色为 {@link #CONTAINER_SCOPE}
-     * @param gameSecond 事件发生时的世界秒；陪伴空间为 0
-     * @param companionId 陪伴角色 ID
-     * @param phase 变化后的作息相位落库值（如 {@code asleep}）
-     * @param mood 变化后的心情基调 0–100
-     * @param summary 一句话摘要（界面直接展示，如「写完今天的日记，心情好了点」）
-     * @param atEpochMilli 发生时刻（真实时间，Unix 毫秒）
-     */
-    record CompanionStateChanged(long projectId, long gameSecond, long companionId, String phase,
-                                 int mood, String summary, long atEpochMilli) implements DomainEvent {
-    }
 }

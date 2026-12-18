@@ -6,7 +6,7 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /**
- * WorldGenProperties 默认值（2026-09-29_05 工作流世界观生成适配轮）校验。
+ * WorldGenProperties 默认值（_05 工作流世界观生成适配轮）校验。
  * <p>锁定的不变量：maxTokens=8192（对齐 routing tool 档位，防复杂维度截断）、
  * parallelism=3（前 3 维并行）、rosterLimit=20（character 阵容上限）、既有开关默认不变。</p>
  */

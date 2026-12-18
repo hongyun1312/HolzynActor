@@ -19,9 +19,9 @@
 package com.holzyn.actor.domain.assistant.service;
 
 import com.holzyn.actor.shared.error.AiCallException;
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiChatResult;
-import com.holzyn.actor.shared.dto.AiUsage;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
+import com.holzyn.actor.shared.dto.ai.AiUsage;
 import com.holzyn.actor.shared.port.AiGateway;
 import com.holzyn.actor.shared.port.IdentityPort;
 import com.holzyn.actor.shared.port.PromptCatalog;
@@ -77,14 +77,14 @@ public class AssistantChatService {
     private final AssistantToolExecutor toolExecutor;
     private final AssistantModeResolver modeResolver;
     private final AiGateway aiChatGateway;
-    private final com.holzyn.actor.shared.port.WorldGraphPort worldGraph;
+    private final com.holzyn.actor.shared.port.world.WorldGraphPort worldGraph;
     private final IdentityPort identityPort;
     private final PromptCatalog promptCatalog;
     private final TraceContextPort traceContextPort;
     private final AssistantProperties properties;
 
     /**
-     * 世界干预服务（能力域 F，M4）——字段注入（不改变构造签名；confirm SSE 载荷查询待确认计划用）。
+ * 世界干预服务（能力域 F）——字段注入（不改变构造签名；confirm SSE 载荷查询待确认计划用）。
      */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private AssistantInterventionService interventionService;
@@ -96,6 +96,17 @@ public class AssistantChatService {
     public interface SseSink {
         /** @return false=连接已断开（调用方停止后续推送） */
         boolean send(String name, Object data);
+
+        /** Explicit cancellation is distinct from a detached subscriber. */
+        default boolean isCancelled() {
+            return false;
+        }
+    }
+
+    private static final class ReplyStopped extends RuntimeException {
+        ReplyStopped() {
+            super(null, null, false, false);
+        }
     }
 
     /**
@@ -112,6 +123,9 @@ public class AssistantChatService {
             sink.send("error", Map.of("message", "项目级 AI 助手未启用（holzyn.actor.assistant.enabled=false）"));
             return;
         }
+        if (sink.isCancelled()) {
+            return;
+        }
         Long userId = identityPort.currentUserId();
         // ① 用户消息落库（标题首条生成）
         sessionService.appendUserMessage(projectId, sessionId, question);
@@ -120,7 +134,7 @@ public class AssistantChatService {
         AssistantModeResolver.ModeDecision decision = modeResolver.resolve(question, sessionDefault, modeOverride);
         String mode = decision.mode();
         String cleanQuestion = decision.cleanQuestion();
-        // M5 打磨：元问题/闲聊判定——自我介绍、寒暄、项目功能询问等与当前世界状态无关的问题，
+        // 打磨：元问题/闲聊判定——自我介绍、寒暄、项目功能询问等与当前世界状态无关的问题，
         // 不注入世界上下文、用问答式回答（避免「介绍一下自己」被套上游戏时间/场景描写）。
         boolean metaQuestion = isMetaQuestion(cleanQuestion);
         sink.send("meta", Map.of("mode", mode, "sessionId", sessionId));
@@ -134,10 +148,13 @@ public class AssistantChatService {
         java.util.Map<String, AssistantToolExecutor.ToolResult> executedIndex = new java.util.LinkedHashMap<>();
         int maxRounds = Math.max(1, properties.getMaxToolRounds());
         boolean loopBroken = false;
-        // M4：是否命中「待确认干预」（world_intervene 返回 confirm 卡片 → 终止生成，等待用户确认）
+        // 是否命中「待确认干预」（world_intervene 返回 confirm 卡片 → 终止生成，等待用户确认）
         boolean awaitingConfirm = false;
         Map<String, Object> confirmPayload = null;
         for (int round = 1; round <= maxRounds && !loopBroken; round++) {
+            if (sink.isCancelled()) {
+                return;
+            }
             List<AssistantToolExecutor.ToolCall> calls;
             try {
                 calls = decideTools(projectId, sessionId, userId, cleanQuestion, mode, metaQuestion, toolResultMessages);
@@ -150,6 +167,9 @@ public class AssistantChatService {
                 break;
             }
             for (AssistantToolExecutor.ToolCall call : calls) {
+                if (sink.isCancelled()) {
+                    return;
+                }
                 // 世界干预需要会话上下文（确认粒度来源）——把 _sessionId 注入模型不可见的内部参数
                 Map<String, Object> callArgs = call.arguments();
                 if ("world_intervene".equals(call.name())) {
@@ -174,7 +194,7 @@ public class AssistantChatService {
                     log.info("[助手] SSE 连接已断开，终止生成: project={} session={}", projectId, sessionId);
                     return;
                 }
-                // M4：确认拦截——工具返回 confirm 卡片（待确认干预）→ 推 confirm 事件并终止本轮生成
+                // 确认拦截——工具返回 confirm 卡片（待确认干预）→ 推 confirm 事件并终止本轮生成
                 if (tr.card() != null && "confirm".equals(tr.card().type())) {
                     awaitingConfirm = true;
                     confirmPayload = confirmPayload(projectId, sessionId);
@@ -186,11 +206,14 @@ public class AssistantChatService {
                     break;
                 }
                 toolResultMessages.add(new AiChatRequest.ChatMessage("user",
-                        "【工具结果 " + tr.name() + "】\n" + tr.detail()));
+                        "[Tool result: " + tr.name() + "]\n" + tr.detail()));
             }
         }
         // ④ 待确认路径：终止生成，落一条「需确认」助手消息 + done（awaitingConfirm）
         if (awaitingConfirm) {
+            if (sink.isCancelled()) {
+                return;
+            }
             AssistantToolExecutor.ToolResult pending = executed.stream()
                     .filter(t -> t.card() != null && "confirm".equals(t.card().type()))
                     .reduce((a, b) -> b)
@@ -222,13 +245,21 @@ public class AssistantChatService {
         try {
             streamAnswer(projectId, sessionId, userId, cleanQuestion, mode, metaQuestion, toolResultMessages, delta -> {
                 answer.append(delta);
-                sink.send("token", Map.of("delta", delta));
+                if (sink.isCancelled() || !sink.send("token", Map.of("delta", delta))) {
+                    throw new ReplyStopped();
+                }
             });
+        } catch (ReplyStopped stopped) {
+            log.info("[助手] Reply generation cancelled: project={} session={}", projectId, sessionId);
+            return;
         } catch (Exception e) {
             String msg = e instanceof AiCallException ae && ae.getMessage() != null
                     ? ae.getMessage() : "回答生成失败：" + (e.getMessage() == null ? "未知错误" : e.getMessage());
             log.warn("[助手] 最终回答流式失败: project={} session={} : {}", projectId, sessionId, e.getMessage());
             sink.send("error", Map.of("message", msg));
+            return;
+        }
+        if (sink.isCancelled()) {
             return;
         }
         // ⑤ 组装：卡片（最后一个带卡片的工具）、来源（去重）、快速追问（启发式）
@@ -301,76 +332,101 @@ public class AssistantChatService {
 
     // ==================== 内部：提示词 / 历史 / 解析 ====================
 
-    /** System prompt 组装（工具决策 / 回答共用基底 + 模式约束 + 按调用类型追加输出要求）。 */
+    /** System prompt for both the tool decision and the answer call: shared base, mode, output rules. */
     private String systemPrompt(Long projectId, String mode, boolean toolDecision, boolean metaQuestion) {
         StringBuilder sb = new StringBuilder();
-        sb.append("你是 HolzynActor 的项目级 AI 助手「世界与你之间的对话入口」。")
-                .append("你能讲解项目本身（功能/用法）、讲述用户所在世界此刻正在发生的一切（角色/地点/事件/宏观），并检索世界知识与项目文档。\n");
-        sb.append("【零 OOC 铁律】你是元层工具：你绝不进入世界叙事体系，任何角色都不感知你的存在；")
-                .append("你的对话不写入世界编年史；你只读查询世界数据，绝不修改任何世界状态（修改须经干预工具 + 用户确认）。\n");
+        sb.append("You are the project-level AI assistant of HolzynActor, the doorway between the world")
+                .append(" and the user. You can explain the project itself (features, usage), tell the user")
+                .append(" what is happening right now in their world (characters, places, events, the")
+                .append(" macro level), and search world knowledge and project documents.\n");
+        sb.append("【No OOC, ever】You are a meta-level tool: you never enter the world's narrative, and")
+                .append(" no character is aware of you. Your conversation is never written into the world")
+                .append(" chronicle. You only read world data; you never change any world state (changes go")
+                .append(" through the intervention tool with the user's confirmation).\n");
         if (metaQuestion) {
-            // M5 打磨：元问题/闲聊（自我介绍/寒暄/项目功能询问等）——不注入世界上下文，问答式直接回答
-            sb.append("【问答场景】本次问题与当前世界状态无关（如自我介绍、打招呼、寒暄、询问助手能力或项目用法）。")
-                    .append("请以<b>直接的问答方式</b>回答：简洁、礼貌、口语化，聚焦问题本身；")
-                    .append("不要输出游戏时间、天气、场景或角色描写，不要代入世界叙事口吻，不要编造世界设定。\n");
+            // Small talk and meta questions get no world context: answer them as questions.
+            sb.append("【Q&A situation】This question has nothing to do with the current world state")
+                    .append(" (self-introduction, greeting, asking what you can do or how the project is used).")
+                    .append(" Answer it directly as a question: short, polite, conversational, focused on the")
+                    .append(" question itself. Do not output game time, weather, scene or character")
+                    .append(" description, do not adopt the world's narrative voice, and do not invent setting.\n");
         } else {
-            sb.append("【世界上下文】").append(worldContext(projectId)).append('\n');
+            sb.append("【World context】").append(worldContext(projectId)).append('\n');
         }
-        sb.append("【当前回答模式】").append(modeMode(mode, metaQuestion)).append('\n');
+        sb.append("【Current answer mode】").append(modeMode(mode, metaQuestion)).append('\n');
         if (toolDecision) {
-            sb.append("【可用工具】\n").append(toolsJson()).append('\n');
-            sb.append("【意图路由】按问题类型选工具：角色状态/位置/活动→character_state；介绍角色/关系→character_profile；"
-                    + "世界概况/时间/事件→world_overview；地点→location_overview；宏观/粮价/势力→macro_overview；"
-                    + "最近事件→recent_events；项目功能/入口→project_guide；世界知识→search_world_knowledge；"
-                    + "项目文档→search_project_docs；解释某次决策/查看链路→trace_chain；调用统计/排障→ai_call_stats；"
-                    + "改变世界状态→world_intervene。\n");
-            sb.append("【输出要求】判断是否需要查询数据：需要 → 只输出 JSON：{\"tool_calls\":[{\"name\":\"工具名\",\"arguments\":{参数}}]}；")
-                    .append("不需要（闲聊/已有足够信息）→ 只输出 JSON：{\"no_tool\":true}。");
+            sb.append("【Available tools】\n").append(toolsJson()).append('\n');
+            sb.append("【Intent routing】Pick the tool by question type: a character's state, position or")
+                    .append(" activity -> character_state; introducing a character or relation ->")
+                    .append(" character_profile; world overview, time or events -> world_overview; places ->")
+                    .append(" location_overview; macro level, prices or powers -> macro_overview; recent")
+                    .append(" events -> recent_events; project features and entry points -> project_guide;")
+                    .append(" world knowledge -> search_world_knowledge; project documents ->")
+                    .append(" search_project_docs; explaining a decision or a trace -> trace_chain; call")
+                    .append(" statistics and troubleshooting -> ai_call_stats; changing world state ->")
+                    .append(" world_intervene.\n");
+            sb.append("【Output rules】Decide whether data must be queried. If yes, output only JSON:")
+                    .append(" {\"tool_calls\":[{\"name\":\"tool name\",\"arguments\":{args}}]}; if not (small")
+                    .append(" talk, or enough information already), output only JSON: {\"no_tool\":true}.");
             if (metaQuestion) {
-                // 元问题/闲聊：直接 no_tool（问题与世界状态无关，无需查询任何工具）
-                sb.append("【元问题】本次问题与当前世界状态无关（自我介绍/寒暄/能力或项目用法询问），"
-                        + "直接输出 {\"no_tool\":true}，不要调用任何工具。");
+                sb.append("【Meta question】This question has nothing to do with the current world state")
+                        .append(" (self-introduction, greeting, asking about abilities or project usage):")
+                        .append(" output {\"no_tool\":true} directly and call no tool.");
             }
-            sb.append("若前一轮工具结果已包含所需数据，请直接输出 {\"no_tool\":true} 并据此作答，不要重复调用已查询过的工具。")
-                    .append("一轮最多调用 1~2 个工具，一次能查清就不要连环调用。")
-                    .append("【来源可回溯】若用户只是询问上一条回答的信息来源/出处（如「信息来源是什么」「数据从哪来」「出处是哪个」），")
-                    .append("直接输出 {\"no_tool\":true}——基于对话历史上一条助手回答与其已展示的来源标注说明即可，不要调用新工具。")
-                    .append("示例：{\"tool_calls\":[{\"name\":\"world_overview\",\"arguments\":{}}]}。")
-                    .append("【干预铁律】当用户明确要求改变世界状态（切换天气、注入事件、推进/暂停时间、触发角色行动、给角色插话）时，")
-                    .append("必须调用 world_intervene 工具生成干预计划，绝不能只描述当前状态而不执行用户的干预要求。")
-                    .append("不要输出任何其他文字。\n");
+            sb.append("If the previous round of tool results already holds the data you need, output")
+                    .append(" {\"no_tool\":true} and answer from it; never call a tool you already called.")
+                    .append(" Call at most one or two tools per round; if one call settles it, do not chain calls.")
+                    .append("【Sources must be traceable】If the user only asks where the previous answer came")
+                    .append(" from (\"what is the source\", \"where does this data come from\", \"which source\"),")
+                    .append(" output {\"no_tool\":true}: answer from the previous assistant message and the")
+                    .append(" source annotations already shown, and call no new tool.")
+                    .append("Example: {\"tool_calls\":[{\"name\":\"world_overview\",\"arguments\":{}}]}.")
+                    .append("【Intervention】When the user explicitly asks to change the world state (switch")
+                    .append(" the weather, inject an event, advance or pause time, trigger a character's")
+                    .append(" action, put words in a character's mouth), you must call world_intervene to build")
+                    .append(" an intervention plan; never just describe the current state instead of carrying")
+                    .append(" out the request. Output no other text.\n");
         } else {
-            sb.append("【输出要求】直接输出回答正文（叙事或事实风格按当前模式），不要输出任何 JSON 外壳；")
-                    .append("末尾不要添加「来源：」清单（来源由系统另行标注）。\n");
-            sb.append("【来源可回溯】若用户追问「信息来源/出处/依据/数据从哪来」：若问的是<b>上一条回答</b>，"
-                    + "优先引用上一条回答中已展示的数据源（每条助手消息末尾有「来源」清单），逐条说明"
-                    + "（工具名 + 数据源 + 更新时间，如「角色状态来自 actor_state，更新于第 X 天 Y 时」）；"
-                    + "基于已有对话内容说明即可，不需要重新调用工具。\n");
+            sb.append("【Output rules】Output the answer body directly (narrative or factual according to")
+                    .append(" the current mode) with no JSON wrapper, and do not append a \"Sources:\" list at")
+                    .append(" the end (the system annotates sources separately).\n");
+            sb.append("【Sources must be traceable】If the user asks where the information came from, and")
+                    .append(" the question is about the previous answer, cite the data sources already shown in")
+                    .append(" it (every assistant message ends with a source list) one by one: tool name plus")
+                    .append(" data source plus update time, for example \"character state from actor_state,")
+                    .append(" updated on day X at hour Y\". Answer from the conversation so far; no need to")
+                    .append(" call a tool again.\n");
         }
         return sb.toString();
     }
 
-    /** 模式约束文本（M5 强化：事实模式逐项标源 / 叙事模式示例 + 可回溯 / 元问题问答式）。 */
+    /** Mode constraint: fact mode cites every item, narrative mode gives a traceable example, Q&A is plain. */
     private String modeMode(String mode, boolean metaQuestion) {
         if (metaQuestion) {
-            // 元问题/闲聊：不套叙事或事实约束，直接问答式（与 systemPrompt 问答场景段呼应）
-            return "问答模式：直接回答用户问题本身，语言自然简洁；不要引用世界时间/天气/角色状态，不要使用世界叙事口吻。";
+            // Small talk and meta questions carry neither narrative nor factual constraints.
+            return "Q&A mode: answer the question itself in plain, concise language; do not cite game time,"
+                    + " weather or character state, and do not use the world's narrative voice.";
         }
         if ("fact".equals(mode)) {
-            return "严格事实模式：逐项引用数据源，输出结构化字段与数值，每条数据旁标注来源"
-                    + "（如「饥饿 32/100〔来源：actor_state〕」）；数值必须来自工具结果，不得编造；"
-                    + "不输出精确坐标；数据缺失或过期时明确说明「暂无相关记录」；"
-                    + "回答用条目化排版（标签：值），少用修饰语。";
+            return "Strict fact mode: cite a data source for every item, output structured fields and"
+                    + " numbers, and tag each datum with its source (for example \"hunger 32/100 [source:"
+                    + " actor_state]\"). Numbers must come from tool results and may not be invented. Do not"
+                    + " output exact coordinates. When data is missing or stale, say \"no such record yet\"."
+                    + " Lay the answer out as items (label: value) and keep modifiers to a minimum.";
         }
-        return "叙事模式（默认）：以世界叙事的方式组织语言——事实为骨、文学为肉。"
-                + "核心数据（数值/地点/事件）必须来自工具结果，不得编造；描述角色用词须与其性格一致（稳重者不写急躁、寡言者不写滔滔不绝）；"
-                + "时间一律用游戏时间表述（如「青禾村历 0420 年 5 月 15 日清晨」，不要用「刚才/今天早上」等现实时间）；"
-                + "数据缺失或过期时明确说「暂无相关记录」。"
-                + "示例：问「沈守拙在做什么」→「沈守拙此刻正在村东水田察看稻情，腹中微饥却不愿放下手头的农活，神情平静。」";
+        return "Narrative mode (default): organise the language the way the world narrates - facts as the"
+                + " bones, prose as the flesh. Core data (numbers, places, events) must come from tool"
+                + " results and may not be invented. Describe a character in words that match their"
+                + " personality (the steady one is never written as impatient, the taciturn one never as"
+                + " talkative). Express time only as game time (for example \"the morning of 15 May, year"
+                + " 420 of the world calendar\"), never as real time such as \"just now\" or \"this"
+                + " morning\". When data is missing or stale, say \"no such record yet\"."
+                + " Example: asked what a character is doing, answer \"He is in the east paddy fields"
+                + " checking the rice, a little hungry but unwilling to put the work down, his face calm.\"";
     }
 
     /**
-     * 元问题/闲聊判定（M5 打磨）。
+ * 元问题/闲聊判定（打磨）。
      * <p>命中自我介绍、寒暄、助手能力/项目用法询问等<b>与当前世界状态无关</b>的问题 →
      * 不注入世界上下文、用问答式回答（避免「介绍一下自己」被套上游戏时间/场景描写）。
      * 判定为纯关键词启发（无 AI）：世界实体/状态/角色名出现在问题中即视为世界相关问题。</p>
@@ -405,33 +461,34 @@ public class AssistantChatService {
         return false;
     }
 
-    /** 世界上下文轻量注入（时间 + 运行状态 + 最近事件，预算 worldContextChars）。 */
+    /** Light world context: time, run state and the latest events, capped by worldContextChars. */
     private String worldContext(Long projectId) {
         try {
             WorldGraphVO.TimeNode t = worldGraph.time(projectId);
             StringBuilder sb = new StringBuilder();
             if (t != null) {
-                sb.append("游戏时间 ").append(t.gameTimeText() == null ? "未知" : t.gameTimeText())
-                        .append("；运行状态：").append(t.worldRunning() != null && t.worldRunning() == 1 ? "运行中" : "静止");
+                sb.append("game time ").append(t.gameTimeText() == null ? "unknown" : t.gameTimeText())
+                        .append("; run state: ").append(t.worldRunning() != null && t.worldRunning() == 1
+                                ? "running" : "paused");
             }
             List<WorldGraphVO.EventNode> events = worldGraph.events(projectId, null, null, 3);
             if (!events.isEmpty()) {
-                sb.append("；最近事件：");
+                sb.append("; latest events: ");
                 for (WorldGraphVO.EventNode e : events) {
-                    sb.append("「").append(e.title() == null ? "?" : e.title()).append("」 ");
+                    sb.append('"').append(e.title() == null ? "?" : e.title()).append("\" ");
                 }
             }
             String s = sb.toString();
             int budget = Math.max(100, properties.getWorldContextChars());
-            return s.length() <= budget ? s : s.substring(0, budget) + "…";
+            return s.length() <= budget ? s : s.substring(0, budget) + "...";
         } catch (Exception e) {
-            return "（世界状态暂不可用）";
+            return "(world state is unavailable right now)";
         }
     }
 
     /**
      * 会话历史（最近 N 条 user/assistant 消息对）。
-     * <p><b>M5 收尾抓修</b>：chat() 开头已 {@code appendUserMessage} 把本轮问题落库，
+ * <p><b> 收尾抓修</b>：chat 开头已 {@code appendUserMessage} 把本轮问题落库，
      * 故这里取到的最后一条恒为本轮问题；而消息列表末尾又会单独追加一次当前问题，
      * 若不排除会导致当前问题<b>重复出现两次</b>——模型会把「上一条提问」误判为自身
      * （实测「请复述上一条提问」答成复述自己）。此处剔除末尾刚落库的 user 消息。</p>
@@ -472,7 +529,7 @@ public class AssistantChatService {
         m.put("risk", p.getRisk());
         m.put("riskLabel", AssistantToolExecutor.riskLabel(p.getRisk()));
         m.put("status", "pending");
-        // M5：修改后执行需要当前参数（前端编辑表单预填）
+        // 修改后执行需要当前参数（前端编辑表单预填）
         m.put("params", AssistantInterventionService.parseParams(p.getParamsJson()));
         return m;
     }
@@ -490,7 +547,7 @@ public class AssistantChatService {
     /**
      * 解析工具决策 JSON：{@code {"tool_calls":[{"name":..,"arguments":{..}}]}}。
      * <p>容错：① arguments 可为对象或 JSON 字符串；解析失败按空参数处理；
-     * ② 模型偶发在 JSON 前/后追加自然语言前缀或时间戳（如「青禾村历0420年5月15日清晨{...}」），
+     * ② 模型偶发在 JSON 前/后追加自然语言前缀或时间戳（如「世界历0420年5月15日清晨{...}」），
      * 直接解析失败时提取首个 {@code {} 到最后一个 {@code }} 的子串再试，整体非法按无工具处理。</p>
      *
      * @return 工具调用列表（空=无需工具）

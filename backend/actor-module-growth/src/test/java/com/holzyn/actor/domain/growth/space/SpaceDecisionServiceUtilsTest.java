@@ -1,11 +1,11 @@
 package com.holzyn.actor.domain.growth.space;
 
-import com.holzyn.actor.shared.dto.BooleanVerdictView;
-import com.holzyn.actor.shared.dto.ChoiceVerdictView;
-import com.holzyn.actor.shared.dto.DecisionWeightView;
-import com.holzyn.actor.shared.dto.SpaceSemanticVerdictView;
-import com.holzyn.actor.shared.dto.SubjectBooleanVerdictView;
-import com.holzyn.actor.shared.port.DecisionGatePort;
+import com.holzyn.actor.shared.dto.decision.BooleanVerdictView;
+import com.holzyn.actor.shared.dto.decision.ChoiceVerdictView;
+import com.holzyn.actor.shared.dto.decision.DecisionWeightView;
+import com.holzyn.actor.shared.dto.decision.SpaceSemanticVerdictView;
+import com.holzyn.actor.shared.dto.decision.SubjectBooleanVerdictView;
+import com.holzyn.actor.shared.port.decision.DecisionGatePort;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;

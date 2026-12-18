@@ -28,17 +28,17 @@ import com.holzyn.actor.domain.world.effect.model.EffectReport;
 import com.holzyn.actor.domain.world.effect.model.EffectResult;
 import com.holzyn.actor.domain.world.effect.service.EffectApplier;
 import com.holzyn.actor.domain.world.service.WorldClockService;
-import com.holzyn.actor.shared.dto.ActionPlanView;
-import com.holzyn.actor.shared.dto.ActionResolved;
-import com.holzyn.actor.shared.dto.CharacterProfileView;
-import com.holzyn.actor.shared.dto.WorldEventCommand;
-import com.holzyn.actor.shared.port.ActionExecutionPort;
-import com.holzyn.actor.shared.port.ActionPlanCommandPort;
-import com.holzyn.actor.shared.port.ActionPlanPort;
-import com.holzyn.actor.shared.port.ActionResolutionPort;
+import com.holzyn.actor.shared.dto.agent.ActionPlanView;
+import com.holzyn.actor.shared.dto.agent.ActionResolved;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
+import com.holzyn.actor.shared.dto.world.WorldEventCommand;
+import com.holzyn.actor.shared.port.agent.ActionExecutionPort;
+import com.holzyn.actor.shared.port.character.ActionPlanCommandPort;
+import com.holzyn.actor.shared.port.agent.ActionPlanPort;
+import com.holzyn.actor.shared.port.agent.ActionResolutionPort;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
-import com.holzyn.actor.shared.port.ProjectPort;
-import com.holzyn.actor.shared.port.WorldEventPublishPort;
+import com.holzyn.actor.shared.port.project.ProjectPort;
+import com.holzyn.actor.shared.port.world.WorldEventPublishPort;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -138,7 +138,10 @@ class ActionResolutionServiceTest {
         assertEquals("plan:7:verdict", command.sourceKey());
         assertEquals("location", command.visibility());
         assertTrue(command.title().endsWith("（未成）"));
-        assertTrue(command.content().contains("ROUTE_BLOCKED"));
+        // 原因码只走 payload（排障用），正文必须是给人读的话：实测正文里的
+        // 「原因：TARGET_NOT_FOUND」会原样出现在编年史与时间线上，是最直接的出戏来源
+        assertFalse(command.content().contains("ROUTE_BLOCKED"), "原因码不得进正文：" + command.content());
+        assertTrue(command.payloadJson().contains("ROUTE_BLOCKED"), "原因码必须留在 payload 里可追溯");
     }
 
     @Test

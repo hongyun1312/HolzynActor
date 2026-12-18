@@ -1,6 +1,6 @@
 package com.holzyn.actor.domain.agent.runtime;
 
-import com.holzyn.actor.shared.port.NpcMovementPort;
+import com.holzyn.actor.shared.port.map.NpcMovementPort;
 
 /**
  * 作息睡眠判定（日程口径的唯一读法）。

@@ -15,7 +15,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
- * 季节服务单元测试（时间季节系统 M1，domain/world/service，同包）。
+ * 季节服务单元测试（时间季节系统，domain/world/service，同包）。
  * <p>职责：验证——游戏月→季节固定绑定边界（1/3/4/6/7/9/10/12 月）、游戏秒→月/季解析、
  * 日出日落季节查表（春 18:30 落/夏 20:00 落/冬 17:30 落）+ 每日确定性波动、天气倾向机制选样
  * 归一化、气温修正口径（晴+2/雨-3/雪-8）、雪切换气温（冬=季基准-8/非冬=5℃）、

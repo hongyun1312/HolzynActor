@@ -29,14 +29,15 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * N6 空间生成记忆条数配额单元测试（2026-09-27，domain/growth/space 同包）。
+ * Unit tests of the N6 memory quota for space generation, in the same package domain/growth/space.
  *
- * <p>职责：验证——{@code renderMemories} 的检索条数按注意力档位配额
- * （focus 3 / ambient 2 / dormant 1；配置见 {@code space-memory-top-k-by-tier}），
- * 无注意力信号/开关关回退既有默认 3（零影响回滚）。</p>
+ * They verify that the retrieval count of renderMemories follows the attention tier quota, which is 3 for focus, 2 for
+ * ambient and 1 for dormant as configured by space-memory-top-k-by-tier, and that a missing attention signal or a
+ * switched-off flag falls back to the existing default of 3, so the change rolls back without impact.
  *
- * <p>测试纪律：构造器不变（{@code ReflectionTestUtils.setField} 注入注意力提供器）；私有同步体
- * 反射调用；注意力档位提供器全 mock。</p>
+ * The test discipline is to leave the constructor unchanged and inject the attention provider with
+ * ReflectionTestUtils.setField, to call the private synchronous body by reflection, and to mock every attention tier
+ * provider.
  */
 class GrowthSpaceMemoryWeightingTest {
 
@@ -52,8 +53,8 @@ class GrowthSpaceMemoryWeightingTest {
         properties = new GrowthProperties();
         service = new GrowthSpaceService(
                 mock(GrowthSpaceRepository.class), mock(GrowthSpaceLogRepository.class),
-                mock(com.holzyn.actor.shared.port.NpcDiagnosticsPort.class),
-                mock(com.holzyn.actor.shared.port.NpcStatePort.class),
+                mock(com.holzyn.actor.shared.port.character.NpcDiagnosticsPort.class),
+                mock(com.holzyn.actor.shared.port.character.NpcStatePort.class),
                 properties, mock(GrowthGateService.class), mock(com.holzyn.actor.domain.growth.lod.BrainTierService.class),
                 new GrowthMetricsService(), mock(PersonaService.class),
                 ViewFixtures.memoryQueryPort(agentMemoryService), null, null, null, null, null);
@@ -65,7 +66,7 @@ class GrowthSpaceMemoryWeightingTest {
                 .thenReturn(List.of(m));
     }
 
-    /** 反射调用私有 renderMemories（生产为空间生成 Prompt 组装内部件）。 */
+    /** Calls the private renderMemories by reflection, which in production is an internal part of the space generation prompt assembly. */
     private String renderMemories(Long projectId, String npcRef) throws Exception {
         Method m = GrowthSpaceService.class.getDeclaredMethod("renderMemories", Long.class, String.class);
         m.setAccessible(true);

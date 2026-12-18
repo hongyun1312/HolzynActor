@@ -17,21 +17,29 @@
  */
 
 /**
- * HarmonyOS 图标注册表（华为鸿蒙 HarmonyOS_Icons.zip， 全量接入）。
- * <p>职责：① 用 `?raw` 静态引入已提取到 src/assets/icons 的 HarmonyOS SVG 文本；
- * ② 提供「Element Plus 图标名 → HarmonyOS 图标文件名」的映射（HIcon 组件按此解析）。</p>
- * <p>说明：图标 SVG 已在提取时统一把 `fill="#000000"` 改为 `fill="currentColor"`，
- * 由 HIcon 组件渲染时继承当前文字颜色，随深浅主题/主色自动适配。</p>
- * <p>无直接对应图标时的近似替换（华为鸿蒙图标集无太阳/月亮/地球/书本/仪表/钥匙/魔法棒/图表等）：
- * 太阳→ic_public_brightness、月亮→ic_public_brightness_filled、魔法棒→ic_public_highlight、
- * 仪表盘→ic_public_home、知识库→ic_public_albums、世界观→ic_public_worldclock、
- * API→ic_public_security、用量→ic_public_view_list、展开箭头→ic_public_drawer。</p>
+ * HarmonyOS icon registry, covering the full HarmonyOS_Icons set.
+ *
+ * Imports the extracted SVGs from src/assets/icons as raw text with `?raw`, and maps
+ * Element Plus icon names to HarmonyOS file names so HIcon can resolve either form.
+ *
+ * Extraction rewrote every `fill="#000000"` to `fill="currentColor"`, so icons inherit
+ * the surrounding text colour and follow both themes and the accent.
+ *
+ * The set has no sun, moon, globe, book, gauge, key or chart glyph. Approximations in
+ * use: sun and moon to ic_public_brightness variants, wand to ic_public_highlight,
+ * gauge to ic_public_home, knowledge to ic_public_albums, world clock to
+ * ic_public_worldclock, API to ic_public_security and usage to ic_public_view_list.
+ *
+ * ic_public_spinner holds a downward triangle, not a spinner: nothing maps to it, and
+ * dropdown carets use the dedicated arrow_down and arrow_up glyphs instead.
  */
 import ic_public_add from '@/assets/icons/ic_public_add.svg?raw'
 import ic_public_about from '@/assets/icons/ic_public_about.svg?raw'
 import ic_public_albums from '@/assets/icons/ic_public_albums.svg?raw'
+import ic_public_arrow_down from '@/assets/icons/ic_public_arrow_down.svg?raw'
 import ic_public_arrow_left from '@/assets/icons/ic_public_arrow_left.svg?raw'
 import ic_public_arrow_right from '@/assets/icons/ic_public_arrow_right.svg?raw'
+import ic_public_arrow_up from '@/assets/icons/ic_public_arrow_up.svg?raw'
 import ic_public_back from '@/assets/icons/ic_public_back.svg?raw'
 import ic_public_brightness from '@/assets/icons/ic_public_brightness.svg?raw'
 import ic_public_brightness_filled from '@/assets/icons/ic_public_brightness_filled.svg?raw'
@@ -69,13 +77,15 @@ import ic_public_view_list from '@/assets/icons/ic_public_view_list.svg?raw'
 import ic_public_worldclock from '@/assets/icons/ic_public_worldclock.svg?raw'
 import ic_gallery_map_all from '@/assets/icons/ic_gallery_map_all.svg?raw'
 
-/** HarmonyOS 图标文件名 → SVG 文本（供 HIcon 渲染；key 不带 .svg 后缀） */
+/** HarmonyOS file name to SVG text; keys omit the .svg suffix */
 export const HARMONY_ICONS = {
   ic_public_add,
   ic_public_about,
   ic_public_albums,
+  ic_public_arrow_down,
   ic_public_arrow_left,
   ic_public_arrow_right,
+  ic_public_arrow_up,
   ic_public_back,
   ic_public_brightness,
   ic_public_brightness_filled,
@@ -114,7 +124,7 @@ export const HARMONY_ICONS = {
   ic_gallery_map_all
 }
 
-/** Element Plus 图标名 → HarmonyOS 图标文件名（HIcon 的 name 传 Element 名即可自动替换） */
+/** Element Plus icon name to HarmonyOS file name, so callers can pass either form */
 export const ELEMENT_TO_HARMONY = {
   Plus: 'ic_public_add',
   InfoFilled: 'ic_public_about',
@@ -127,7 +137,7 @@ export const ELEMENT_TO_HARMONY = {
   VideoPlay: 'ic_public_play',
   VideoPause: 'ic_public_pause',
   Location: 'ic_public_gps',
-  Loading: 'ic_public_spinner',
+  Loading: 'ic_public_refresh',
   Setting: 'ic_public_settings',
   Back: 'ic_public_back',
   Check: 'ic_public_ok',
@@ -141,8 +151,8 @@ export const ELEMENT_TO_HARMONY = {
   Earth: 'ic_public_worldclock',
   User: 'ic_public_contacts',
   Reading: 'ic_public_albums',
-  ArrowDown: 'ic_public_drawer',
-  ArrowUp: 'ic_public_drawer',
+  ArrowDown: 'ic_public_arrow_down',
+  ArrowUp: 'ic_public_arrow_up',
   ArrowLeft: 'ic_public_back',
   ArrowRight: 'ic_public_arrow_right',
   Fold: 'ic_public_arrow_left',
@@ -159,11 +169,11 @@ export const ELEMENT_TO_HARMONY = {
   MoreFilled: 'ic_public_more',
   UploadFilled: 'ic_public_upload_filled',
   FolderOpened: 'ic_public_folder',
-  // P1 补齐：此前三处使用了未登记的名称 → HIcon 取不到 SVG 直接不渲染（标题/按钮左侧空一格）
-  Collection: 'ic_public_albums',   // 世界书（知识条目）→ 知识库图标
-  EditPen: 'ic_public_edit',        // 作者注释（常驻提示）→ 编辑图标
-  Warning: 'ic_public_ring',        // 紧急状态预警（图标集无三角警告，用提示铃近似）
-  // 世界沙盘 S1：地图定位标记（来自 HarmonyOS_Icons.zip ic_gallery_map_all）
+  // Names registered after three call sites rendered an empty gap for missing entries
+  Collection: 'ic_public_albums', // world book entries reuse the knowledge icon
+  EditPen: 'ic_public_edit', // author note field
+  Warning: 'ic_public_ring', // no triangle glyph in the set, ring stands in
+  // Map location markers for the world sandbox, from ic_gallery_map_all
   MapLocation: 'ic_gallery_map_all',
   LocationFilled: 'ic_gallery_map_all'
 }

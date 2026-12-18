@@ -21,14 +21,14 @@ package com.holzyn.actor.domain.debug.service;
 import com.holzyn.actor.shared.util.NpcRefs;
 import com.holzyn.actor.domain.debug.entity.ActorAiCallLog;
 import com.holzyn.actor.domain.debug.repository.ActorAiCallLogRepository;
-import com.holzyn.actor.shared.dto.ProjectDetailView;
-import com.holzyn.actor.shared.port.AgentRuntimeAdminPort;
-import com.holzyn.actor.shared.port.ProjectPort;
-import com.holzyn.actor.shared.dto.AgentProfileDiagnosticView;
-import com.holzyn.actor.shared.dto.ClockView;
-import com.holzyn.actor.shared.dto.NpcDiagnosticView;
-import com.holzyn.actor.shared.port.NpcDiagnosticsPort;
-import com.holzyn.actor.shared.port.WorldRuntimePort;
+import com.holzyn.actor.shared.dto.project.ProjectDetailView;
+import com.holzyn.actor.shared.port.agent.AgentRuntimeAdminPort;
+import com.holzyn.actor.shared.port.project.ProjectPort;
+import com.holzyn.actor.shared.dto.character.AgentProfileDiagnosticView;
+import com.holzyn.actor.shared.dto.world.ClockView;
+import com.holzyn.actor.shared.dto.character.NpcDiagnosticView;
+import com.holzyn.actor.shared.port.character.NpcDiagnosticsPort;
+import com.holzyn.actor.shared.port.world.WorldRuntimePort;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.ObjectMapper;
@@ -83,7 +83,7 @@ public class DebugAgentOverviewService {
     /** 诊断只读端口（脑力档案与角色名/归属解析不再直连 npc 三张表） */
     private final NpcDiagnosticsPort npcDiagnosticsPort;
     private final ActorAiCallLogRepository aiCallLogRepository;
-    private final com.holzyn.actor.shared.port.ProjectPort projectPort;
+    private final com.holzyn.actor.shared.port.project.ProjectPort projectPort;
     private final WorldRuntimePort worldRuntimePort;
     /** agent 运行态自省（引擎配置行走 P138，不再直连引擎实体/仓储） */
     private final AgentRuntimeAdminPort agentRuntimeAdminPort;
@@ -103,7 +103,7 @@ public class DebugAgentOverviewService {
 
     public DebugAgentOverviewService(NpcDiagnosticsPort npcDiagnosticsPort,
                                      ActorAiCallLogRepository aiCallLogRepository,
-                                     com.holzyn.actor.shared.port.ProjectPort projectPort,
+                                     com.holzyn.actor.shared.port.project.ProjectPort projectPort,
                                      WorldRuntimePort worldRuntimePort,
                                      AgentRuntimeAdminPort agentRuntimeAdminPort,
                                      ObjectMapper objectMapper,

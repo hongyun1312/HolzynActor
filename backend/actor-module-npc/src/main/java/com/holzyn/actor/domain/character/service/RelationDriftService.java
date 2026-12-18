@@ -20,9 +20,9 @@ package com.holzyn.actor.domain.character.service;
 
 import com.holzyn.actor.domain.npc.relation.entity.ActorCharacterRelation;
 import com.holzyn.actor.domain.npc.relation.repository.ActorCharacterRelationRepository;
-import com.holzyn.actor.shared.dto.CharacterRelationView;
-import com.holzyn.actor.shared.port.AgentRelationPort;
-import com.holzyn.actor.shared.port.FactDecayHook;
+import com.holzyn.actor.shared.dto.character.CharacterRelationView;
+import com.holzyn.actor.shared.port.agent.AgentRelationPort;
+import com.holzyn.actor.shared.port.world.FactDecayHook;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;

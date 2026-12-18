@@ -20,7 +20,7 @@ package com.holzyn.actor.domain.agent.plugin;
 
 import com.holzyn.actor.domain.agent.conversation.event.service.WorldEventService;
 import com.holzyn.actor.domain.agent.event.EventRoutingService;
-import com.holzyn.actor.shared.port.WorldEngineEventPort;
+import com.holzyn.actor.shared.port.world.WorldEngineEventPort;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 

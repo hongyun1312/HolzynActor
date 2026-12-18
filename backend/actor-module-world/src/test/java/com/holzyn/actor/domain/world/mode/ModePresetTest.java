@@ -31,8 +31,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * 模式预设与偏离判定的单元测试。
  *
- * <p>这组断言守的是模式的「语义后果」：切到聊天模式必须冻结、切到陪伴模式必须连常驻开关一起关、
- * 切回世界模式不能替用户解冻。它们看着像是三个常量断言，实际是三条产品承诺。</p>
+ * <p>这组断言守的是模式的「语义后果」：切到聊天模式必须冻结、切回世界模式不能替用户解冻。</p>
  */
 class ModePresetTest {
 
@@ -42,15 +41,6 @@ class ModePresetTest {
         ModePreset preset = ModePreset.of(OperatingMode.CHAT, false, true);
         assertTrue(preset.paused());
         assertTrue(preset.worldRunning());
-        assertFalse(preset.realtimeDecision());
-    }
-
-    @Test
-    @DisplayName("陪伴模式预设：冻结 + 关闭常驻开关（这一层没有世界可跑）")
-    void companionPreset() {
-        ModePreset preset = ModePreset.of(OperatingMode.COMPANION, false, true);
-        assertTrue(preset.paused());
-        assertFalse(preset.worldRunning());
         assertFalse(preset.realtimeDecision());
     }
 

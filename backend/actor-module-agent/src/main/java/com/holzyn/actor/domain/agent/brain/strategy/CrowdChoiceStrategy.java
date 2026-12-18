@@ -18,7 +18,7 @@
 
 package com.holzyn.actor.domain.agent.brain.strategy;
 
-import com.holzyn.actor.shared.port.CrowdDrivePort;
+import com.holzyn.actor.shared.port.character.CrowdDrivePort;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Lazy;
@@ -40,7 +40,7 @@ import java.util.Optional;
 public class CrowdChoiceStrategy implements BrainStrategy {
 
     /** 人群驱动端口（普通 NPC 快选择委托；@Lazy 破 端口实现→agent→本策略 环） */
-    @Autowired(required = false)
+    @Autowired
     @Lazy
     private CrowdDrivePort crowdDrivePort;
 
@@ -61,7 +61,7 @@ public class CrowdChoiceStrategy implements BrainStrategy {
 
     @Override
     public Optional<Map<String, Object>> decide(DecisionContext ctx) {
-        if (crowdDrivePort == null || ctx.character() == null) {
+        if (ctx.character() == null) {
             return Optional.empty();
         }
         try {

@@ -25,8 +25,8 @@ import java.time.LocalDateTime;
 /**
  * 玩家-角色关系视图对象。
  * <p>职责：作为玩家-角色关系接口（GET/PUT /api/worlds/{projectId}/player-profile/relations/*）的
- * 返回载体——好感/信任/关系阶段/备注（M3 可编辑基线）+ AI 维护的关系状态摘要/沉淀版本
- * （M6 沉淀写回，本编辑器只读展示）。</p>
+ * 返回载体——好感/信任/关系阶段/备注（可编辑基线）+ AI 维护的关系状态摘要/沉淀版本
+ * （沉淀写回，本编辑器只读展示）。</p>
  */
 @Data
 public class PlayerRelationVO {
@@ -37,7 +37,7 @@ public class PlayerRelationVO {
     /** 对谈角色引用（npc:{id}） */
     private String characterRef;
 
-    /** 好感（0~100；M3 可编辑基线，M6 沉淀 AI 判定 delta） */
+    /** 好感（0~100； 可编辑基线， 沉淀 AI 判定 delta） */
     private Integer affinity;
 
     /** 信任（0~100） */
@@ -49,10 +49,10 @@ public class PlayerRelationVO {
     /** 备注（用户可编辑） */
     private String note;
 
-    /** AI 维护的「关系状态摘要」（M6 沉淀写回，只读） */
+    /** AI 维护的「关系状态摘要」（沉淀写回，只读） */
     private String stateSummary;
 
-    /** 沉淀版本（幂等；M6 每次沉淀 +1） */
+    /** 沉淀版本（幂等； 每次沉淀 +1） */
     private Integer version;
 
     /** 更新时间 */

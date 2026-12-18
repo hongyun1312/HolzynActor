@@ -25,7 +25,7 @@ import static org.mockito.Mockito.when;
 import com.holzyn.actor.domain.worldgen.service.WorldGenPersistService;
 
 /**
- * WorldGenScriptNodeExecutor（M2：脚本节点按 scriptName 分发——checkpoint/render/persist 预览）单元测试。
+ * WorldGenScriptNodeExecutor（脚本节点按 scriptName 分发——checkpoint/render/persist 预览）单元测试。
  * <p>职责：验证——参数解析（--files/--title）、checkpoint 分发、render 分发、persist 预览分发、
  * 未注册脚本失败、总开关关闭桩回退。</p>
  */
@@ -34,6 +34,7 @@ class WorldGenScriptNodeExecutorTest {
     private LocalArchiveService archiveService;
     private WorldGenRenderer renderer;
     private WorldGenPersistService persistService;
+    private RelationWebPersistService relationWebService;
     private WorldGenProperties props;
     private WorldGenScriptNodeExecutor executor;
 
@@ -42,10 +43,11 @@ class WorldGenScriptNodeExecutorTest {
         archiveService = Mockito.mock(LocalArchiveService.class);
         renderer = Mockito.mock(WorldGenRenderer.class);
         persistService = Mockito.mock(WorldGenPersistService.class);
+        relationWebService = Mockito.mock(RelationWebPersistService.class);
         props = new WorldGenProperties();
         TraceContextPort traceContextPort = Mockito.mock(TraceContextPort.class);
-        executor = new WorldGenScriptNodeExecutor(archiveService, renderer, persistService, props,
-                traceContextPort);
+        executor = new WorldGenScriptNodeExecutor(archiveService, renderer, persistService,
+                relationWebService, props, traceContextPort);
         when(archiveService.taskWorkspace(any(), any())).thenReturn(Path.of("ws"));
     }
 
@@ -82,14 +84,15 @@ class WorldGenScriptNodeExecutorTest {
 
     @Test
     void renderDispatchProducesOutput() {
-        when(renderer.render(any(), anyString()))
+        // 渲染入口带模式参数（工作流决定维度档）：正常版工作流的上下文
+        when(renderer.render(any(), anyString(), any()))
                 .thenReturn(new WorldGenRenderer.RenderResult(6, "# 世界观基础\n...", "meta/world_foundation.md"));
         NodeExecutionResult result = executor.execute(
                 scriptCtx("render_worldview", "--input-dir world --output meta/world_foundation.md --title 世界观基础"));
         assertEquals(WorldGenStatus.SUCCEEDED, result.status());
         assertTrue(result.outputJson().contains("\"rendered\":true"));
         assertTrue(result.outputJson().contains("sections\":6"));
-        verify(renderer).render(any(), eq("世界观基础"));
+        verify(renderer).render(any(), eq("世界观基础"), any());
     }
 
     @Test
@@ -108,8 +111,19 @@ class WorldGenScriptNodeExecutorTest {
     }
 
     @Test
-    void unknownScriptFails() {
-        NodeExecutionResult result = executor.execute(scriptCtx("ghost_script", "--x 1"));
+    void persistRelationWebDispatchProducesSummary() {
+        when(relationWebService.persistRelationWeb(10L))
+                .thenReturn(Map.of("persisted", true, "edges", 6, "slots", 5));
+        NodeExecutionResult result = executor.execute(scriptCtx("persist_relation_web", ""));
+        assertEquals(WorldGenStatus.SUCCEEDED, result.status());
+        assertTrue(result.outputJson().contains("\"persisted\":true"));
+        assertTrue(result.outputJson().contains("edges\":6"));
+        assertTrue(result.outputJson().contains("slots\":5"));
+        verify(relationWebService).persistRelationWeb(10L);
+    }
+
+    @Test
+    void unknownScriptFails() {        NodeExecutionResult result = executor.execute(scriptCtx("ghost_script", "--x 1"));
         assertEquals(WorldGenStatus.FAILED, result.status());
         assertTrue(result.error().contains("未注册脚本"));
     }

@@ -18,15 +18,18 @@
 
 package com.holzyn.actor.domain.world.service;
 
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiChatResult;
-import com.holzyn.actor.shared.dto.AiUsageRecord;
-import com.holzyn.actor.shared.dto.PromptVars;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
+import com.holzyn.actor.shared.dto.ai.AiUsageRecord;
+import com.holzyn.actor.shared.dto.platform.PromptVars;
 import com.holzyn.actor.shared.port.AiGateway;
 import com.holzyn.actor.shared.port.IdentityPort;
 import com.holzyn.actor.shared.port.PromptCatalog;
 import com.holzyn.actor.shared.port.TraceContextPort;
 import com.holzyn.actor.shared.port.UsageMeter;
+import com.holzyn.actor.shared.port.world.WorldSettingPort;
+import com.holzyn.actor.shared.i18n.LocalizedText;
+import com.holzyn.actor.shared.view.ContentLanguage;
 import com.holzyn.actor.domain.world.config.WorldInfoProperties;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -37,19 +40,26 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
 
 /**
  * 信息认知失真改写服务。
  * <p>职责：三层过滤「认知层」的失真变形——同一信息不同 NPC 听到的版本不同（主方案 §4.4 认知失真）：
  * 按失真规则（distortion_rules，AI 帧携带，如「距离越远越夸大」「职业刻意隐瞒」）与传播上下文
  * （渠道/距离/经手）改写信息文本。<b>失真文本随注入生成，不落库</b>（主方案明确）；改写成本由
- * <b>（受众 × 信息包 × 游戏日）内存缓存</b>收敛——同一受众同一包同一天只调一次 AI。</p>
+ * Memory cache keyed by audience, project, game day and the visible prompt fingerprint; equivalent
+ * prompts from different packets share one AI call.</p>
  * <p>双受众维度：</p>
  * <ul>
  * <li><b>NPC 视角</b>（{@link #distortForNpc}）：感知【世界动态】段注入用——受众=具体 NPC，
- * 改写结合该 NPC 身份（姓名/头衔/职业），缓存键 npc:{npcRef}:{packetId}:{gameDay}；</li>
+ * The NPC view binds the audience label, content, rules and context to that speaker's cache key.</li>
  * <li><b>区域视角</b>（{@link #distortForRegion}）：扩散到达事件「区域传闻版」用——受众=某区域的
- * 居民群体（转述者），缓存键 region:{packetId}:{region}:{gameDay}；</li>
+ * Region residents share a version only when the arrival prompt inputs match.</li>
  * </ul>
  * <p>触发条件：受众可见（调用方保证）+ 失真规则非空 + 开关开（distortion-ai-enabled），
  * 且缓存未命中才调 AI（info_distortion 模板，scene=info_distortion 记账，trace/用量可观测）；
@@ -76,22 +86,24 @@ public class InfoDistortionService {
     private final TraceContextPort traceContextPort;
     private final UsageMeter usageLogService;
     private final WorldInfoProperties props;
+    private final WorldSettingPort worldSettingPort;
+    private final ConcurrentHashMap<String, CompletableFuture<String>> inflight = new ConcurrentHashMap<>();
 
-    /** 当前用户解析（本地单用户 id=1；null=回退 1L） */
-    @Autowired(required = false)
+    /**
+     * 当前用户解析（本地单用户 id=1）。
+     */
+    @Autowired
     private IdentityPort currentUserProvider;
 
     /**
-     * 统一上下文注入器（V2.0 段位装配；字段注入保持构造器不变）。
-     * <p>批 6 收口（info_distortion 属「世界视角」）：失真改写请求前置 段1A【世界观】+
-     * 段2D【当前世界动态】（`worldContextPrefix`，世界历时刻/季节/天气），转述贴合世界设定与
-     * 当下世界；null=未装配 → 原样渲染（fail-open 零阻断）。</p>
+     * 统一上下文注入器（V2.0 段位装配；字段注入保持构造器不变）。批 6 收口（info_distortion 属「世界视角」）：失真改写请求前置 段1A【World setting】+ 段2D【World
+     * now】（`worldContextPrefix`，世界历时刻/季节/天气），转述贴合世界设定与 当下世界。
      */
-    @Autowired(required = false)
-    private com.holzyn.actor.shared.port.AgentContextPort agentContextPort;
+    @Autowired
+    private com.holzyn.actor.shared.port.agent.AgentContextPort agentContextPort;
 
     /**
-     * NPC 视角失真改写（感知注入用）：缓存键 npc:{npcRef}:{packetId}:{gameDay}。
+     * NPC view for perception injection, keyed by speaker, day and visible prompt fingerprint.
      * <p>触发条件：失真规则非空 + distortion-ai-enabled + 缓存未命中；AI 失败/关断回退
      * {@link #ruleFallback}（不抛异常不阻断感知主流程）。</p>
      *
@@ -116,22 +128,41 @@ public class InfoDistortionService {
         if (content == null || content.isBlank() || distortionRules == null || distortionRules.isEmpty()) {
             return content;
         }
-        String key = "npc:" + npcRef + ":" + packetId + ":" + gameDay;
+        String key = "npc:" + projectId + ":" + npcRef + ":" + gameDay + ":" + promptFingerprint(
+                npcRef, npcLabel, content, String.join("；", distortionRules), spreadContext);
         return distort(projectId, key, npcLabel, content, distortionRules, spreadContext);
     }
 
     /**
-     * 区域视角失真改写（扩散到达事件「区域传闻版」用）：缓存键 region:{packetId}:{region}:{gameDay}。
-     * 同区域同包同日共享同一传闻版。
+     * Region view for arrival events; same region, day and prompt inputs share one version.
      */
     public String distortForRegion(Long projectId, String region, Long packetId, String content,
                                    List<String> distortionRules, String spreadContext, Long gameDay) {
         if (content == null || content.isBlank() || distortionRules == null || distortionRules.isEmpty()) {
             return content;
         }
-        String key = "region:" + packetId + ":" + region + ":" + gameDay;
-        String audience = "「" + (region == null ? "当地" : region) + "」的居民与过往商旅（转述者视角）";
+        ContentLanguage language = contentLanguageOf(projectId);
+        String place = region == null || region.isBlank()
+                ? LocalizedText.of(language, "当地", "the local area") : region;
+        String audience = LocalizedText.format(language,
+                "「%s」的居民与过往商旅（转述者视角）",
+                "%s residents and passing traders (reteller view)", place);
+        String key = "region:" + projectId + ":" + region + ":" + gameDay + ":" + promptFingerprint(
+                audience, content, String.join("；", distortionRules), spreadContext);
         return distort(projectId, key, audience, content, distortionRules, spreadContext);
+    }
+
+    private static String promptFingerprint(String... parts) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            for (String part : parts) {
+                digest.update((part == null ? "" : part).getBytes(StandardCharsets.UTF_8));
+                digest.update((byte) 0);
+            }
+            return HexFormat.of().formatHex(digest.digest());
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 unavailable", e);
+        }
     }
 
     /** 命中缓存条数（调试/单测可观测）。 */
@@ -149,21 +180,57 @@ public class InfoDistortionService {
         if (cached != null) {
             return cached;
         }
-        String result = null;
-        if (props.isDistortionAiEnabled() && promptTemplateService != null
-                && aiChatGateway != null && usageLogService != null) {
-            result = tryAiDistortion(projectId, audienceLabel, content, distortionRules, spreadContext);
+        CompletableFuture<String> mine = new CompletableFuture<>();
+        CompletableFuture<String> running = inflight.putIfAbsent(cacheKey, mine);
+        if (running != null) {
+            try {
+                return running.get();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return ruleFallback(content, distortionRules, spreadContext);
+            } catch (ExecutionException e) {
+                return ruleFallback(content, distortionRules, spreadContext);
+            }
         }
-        if (result == null || result.isBlank()) {
-            result = ruleFallback(content, distortionRules, spreadContext);
+        try {
+            String again = cache.get(cacheKey);
+            if (again != null) {
+                mine.complete(again);
+                return again;
+            }
+            String result = null;
+            if (props.isDistortionAiEnabled() && promptTemplateService != null
+                    && aiChatGateway != null && usageLogService != null) {
+                result = tryAiDistortion(projectId, audienceLabel, content, distortionRules, spreadContext);
+            }
+            if (result == null || result.isBlank()) {
+                result = ruleFallback(content, distortionRules, spreadContext);
+            }
+            if (cache.size() >= props.getDistortionCacheMaxEntries()) {
+                cache.clear();
+                log.debug("[信息失真] 缓存超上限清空: 上限={}", props.getDistortionCacheMaxEntries());
+            }
+            cache.put(cacheKey, result);
+            mine.complete(result);
+            return result;
+        } catch (RuntimeException e) {
+            mine.completeExceptionally(e);
+            return ruleFallback(content, distortionRules, spreadContext);
+        } finally {
+            inflight.remove(cacheKey, mine);
         }
-        // 缓存写入 + 上限保护
-        if (cache.size() >= props.getDistortionCacheMaxEntries()) {
-            cache.clear();
-            log.debug("[信息失真] 缓存超上限清空: 上限={}", props.getDistortionCacheMaxEntries());
+    }
+
+    private ContentLanguage contentLanguageOf(Long projectId) {
+        if (worldSettingPort == null || projectId == null) {
+            return ContentLanguage.DEFAULT;
         }
-        cache.put(cacheKey, result);
-        return result;
+        try {
+            ContentLanguage language = worldSettingPort.contentLanguage(projectId);
+            return language == null ? ContentLanguage.DEFAULT : language;
+        } catch (Exception e) {
+            return ContentLanguage.DEFAULT;
+        }
     }
 
     /**
@@ -174,27 +241,29 @@ public class InfoDistortionService {
      */
     private String tryAiDistortion(Long projectId, String audienceLabel, String content,
                                    List<String> distortionRules, String spreadContext) {
-        Long userId = currentUserProvider == null ? 1L : currentUserProvider.currentUserId();
+        Long userId = currentUserProvider.currentUserId();
         for (int attempt = 1; attempt <= MAX_RETRY; attempt++) {
             try {
                 long startMs = System.currentTimeMillis();
                 AiChatResult result = traceContextPort.traceAiCall(SCENE_DISTORTION, null, attempt, () -> {
                     Map<String, Object> placeholders = new LinkedHashMap<>();
-                    placeholders.put("audience", audienceLabel == null ? "（未知受众）" : audienceLabel);
+                    ContentLanguage language = contentLanguageOf(projectId);
+                    placeholders.put("audience", audienceLabel == null
+                            ? LocalizedText.of(language, "（未知受众）", "(unknown audience)") : audienceLabel);
                     placeholders.put("info_content", content);
                     placeholders.put("distortion_rules", String.join("；", distortionRules));
-                    placeholders.put("spread_context", spreadContext == null ? "（无传播上下文）" : spreadContext);
+                    placeholders.put("spread_context", spreadContext == null
+                            ? LocalizedText.of(language, "（无传播上下文）", "(no spread context)") : spreadContext);
                     String prompt = promptTemplateService.render(userId, projectId,
                             PromptCatalog.CODE_INFO_DISTORTION, PromptVars.fromMap(placeholders));
-                    // 批6 收口（信息失真改写属「世界视角」）：前置 段1A【世界观】+ 段2D 当前世界动态（零阻断）
-                    String prefix = agentContextPort == null ? ""
-                            : agentContextPort.worldContextPrefix(projectId, null);
+                    // 批6 收口（信息失真改写属「世界视角」）：前置 段1A【World setting】+ 段2D 当前世界动态（零阻断）
+                    String prefix = agentContextPort.worldContextPrefix(projectId, null);
                     String finalPrompt = prefix.isBlank() ? prompt : prefix + "\n\n" + prompt;
                     String sys = promptTemplateService.systemMessage(userId, projectId,
                             PromptCatalog.CODE_INFO_DISTORTION, null);
                     AiChatRequest req = new AiChatRequest(null, List.of(
                             new AiChatRequest.ChatMessage("system", sys == null || sys.isBlank()
-                                    ? "你是一位消息转述者。" : sys),
+                                    ? "You are a reteller of news." : sys),
                             new AiChatRequest.ChatMessage("user", finalPrompt)),
                             props.getDistortionTemperature(), props.getDistortionMaxTokens(), false);
                     return aiChatGateway.chatCompletion(userId, projectId, null, req);

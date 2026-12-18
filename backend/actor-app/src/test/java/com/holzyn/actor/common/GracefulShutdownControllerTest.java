@@ -43,31 +43,28 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
- * 回归测试：<b>优雅关闭必须真正结束 JVM</b>（2026-10-23 桌面端「退出要等 8 秒」事故固化）。
+ * Regression test pinning the requirement that graceful shutdown really ends the JVM, which came from the
+ * desktop incident where quitting waited eight seconds.
  *
- * <p>事故现场（桌面端应用自写日志）：</p>
- * <pre>
- * 19:20:04.126  收到优雅关闭请求
- * 19:20:04.459  Spring 上下文已关闭，exitCode=0      ← 落盘其实只用了 0.33s
- * 19:20:12.132  优雅退出超时，强杀进程树            ← JVM 又空转 8s，被 taskkill
- * </pre>
+ * The desktop log of the incident read as follows: the shutdown request arrived at 19:20:04, the Spring context
+ * closed at 19:20:04 with exit code 0, so the flush itself took only 0.33 seconds, and at 19:20:12 the graceful
+ * exit timed out and the process tree was killed, meaning the JVM had idled another eight seconds before the
+ * kill.
  *
- * <p>根因有两个，缺一不可：</p>
- * <ol>
- *   <li>{@code SpringApplication.exit(...)} 只关闭上下文、<b>不会结束 JVM</b>；</li>
- *   <li>原实现用 {@code Executors.newSingleThreadExecutor} 且线程 {@code setDaemon(false)}、
- *       线程池从不 shutdown —— 任务跑完后池线程仍是非守护线程，JVM 永远退不出去。</li>
- * </ol>
+ * There were two root causes and both were needed. First, SpringApplication.exit closes the context but never
+ * ends the JVM. Second, the original implementation used a single thread executor whose thread was not a daemon
+ * and whose pool was never shut down, so the pool thread stayed alive after the task finished and the JVM could
+ * never exit.
  *
- * <p>本测试同时守住这两点：<b>上下文关闭后必须调用退出</b>、<b>执行线程必须是守护线程</b>。
- * 生产代码里的 {@link GracefulShutdownController#exitJvm(int)} 就是为这里留的替换点，
- * 否则测试里直接 {@code System.exit} 会把 Surefire 进程一起带走。</p>
+ * The test guards both points: the exit must be called after the context closes, and the executing thread must
+ * be a daemon. The production code keeps a replaceable exit point for this test, because calling the real system
+ * exit would take the test process down with it.
  *
- * <p>所属模块：common（系统级关闭端点）</p>
+ * The class belongs to the system level shutdown endpoint of the common module.
  */
 class GracefulShutdownControllerTest {
 
-    /** 可测控制器：拦截 exitJvm，记录退出码与执行线程，避免真的结束测试 JVM */
+    /** A testable controller that intercepts the JVM exit, recording the exit code and the executing thread so that the test JVM is never really terminated. */
     private static final class TestableController extends GracefulShutdownController {
 
         private final AtomicInteger exitCode = new AtomicInteger(Integer.MIN_VALUE);

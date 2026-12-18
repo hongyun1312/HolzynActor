@@ -2,7 +2,7 @@ package com.holzyn.actor.domain.agent.runtime;
 
 import com.holzyn.actor.shared.port.IdentityPort;
 import com.holzyn.actor.domain.agent.action.service.AgentActionService;
-import com.holzyn.actor.shared.port.PromptScenePort;
+import com.holzyn.actor.shared.port.platform.PromptScenePort;
 import com.holzyn.actor.domain.npc.goal.entity.ActorActionPlan;
 import com.holzyn.actor.domain.npc.goal.entity.ActorInterruptRecord;
 import com.holzyn.actor.domain.npc.goal.repository.ActorActionPlanRepository;
@@ -11,7 +11,7 @@ import com.holzyn.actor.domain.npc.profile.entity.ActorCharacter;
 import com.holzyn.actor.domain.npc.profile.repository.ActorCharacterRepository;
 import com.holzyn.actor.domain.npc.profile.service.NpcTypeResolver;
 import com.holzyn.actor.shared.port.UsageMeter;
-import com.holzyn.actor.shared.dto.AiChatResult;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
 import com.holzyn.actor.ai.spring.AiSpringChatGateway;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -22,6 +22,7 @@ import tools.jackson.databind.ObjectMapper;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicLong;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -29,20 +30,28 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * 打断与恢复服务单元测试（实时行为决策系统 M2，domain/agent/runtime，同包）。
- * <p>职责：验证——① 打断记录创建（有当前活动才创建 / 已有 active 不覆盖 / 过期替换 /
- * crowd 忽略 / 开关关闭）；② AI 恢复决策三态执行（resume 回原地点继续原活动 / adjust 调整新任务 /
- * abandon 仅标记丢弃，均新建计划真执行）；③ P0-P3 共性框架确定性兜底（未过期+任务合理 → resume；
- * 过期/空任务 → abandon）；④ 静态逻辑（fallbackResumeDecision / expired / ResumeDecisionParse）。</p>
- * <p>设计依据：《HolzynActor_实时行为决策系统_开发路径_V1.0》§4.3 + M2 用户逐题决策
- * （2026-09-07：载体=新表 actor_interrupt_record / 恢复=响应行动后立即 AI 自行调整任务 /
- * 三态执行 / 同流同预算 / 基础上下文+轻量 L3 性格）。</p>
+ * Unit tests for the interrupt and recovery service, of the real-time behavioural decision system, in the same package
+ * domain/agent/runtime.
+ *
+ * It verifies the creation of interrupt records, which happens only when there is a current activity, never overwrites an
+ * existing active record, replaces an expired one, ignores the crowd and respects the switch; the three-state execution of
+ * the AI recovery decision, where resume returns to the original place and continues the original activity, adjust picks a
+ * new task and abandon only marks the record discarded, and all three create a new plan and really execute it; the
+ * deterministic fallback of the shared P0 to P3 framework, which resumes an unexpired record with a sensible task and
+ * abandons an expired one or one without a task; and the static logic of fallbackResumeDecision, expired and
+ * ResumeDecisionParse.
+ *
+ * The design reference is section 4.3 of the development path V1.0 for the real-time behavioural decision system, plus the
+ * per-question user decisions of the carrier is the new table actor_interrupt_record, recovery means the AI
+ * adjusts its task immediately after the response action, execution is three-state, the same stream and budget are used,
+ * and the context is the basic one plus a light L3 persona.
  */
 class InterruptRecoveryServiceTest {
 
@@ -56,9 +65,10 @@ class InterruptRecoveryServiceTest {
     private PromptScenePort promptService;
     private UsageMeter usageLogService;
     private IdentityPort currentUserProvider;
+    private com.holzyn.actor.shared.port.agent.ActionAdjudicationPort actionAdjudicationPort;
     private InterruptRecoveryService service;
 
-    /** 新计划落库快照（验证三态执行产物） */
+    /** A snapshot of the new plans that were persisted, used to verify the product of the three-state execution. */
     private final List<ActorActionPlan> savedPlans = new ArrayList<>();
 
     @BeforeEach
@@ -74,7 +84,8 @@ class InterruptRecoveryServiceTest {
         usageLogService = Mockito.mock(UsageMeter.class);
         currentUserProvider = Mockito.mock(IdentityPort.class);
 
-        //：打断记录/角色/计划全部经契约读写——真适配器包住原有 mock 仓储，测试打桩口径不变
+        // interrupt records, characters and plans are all read and written through contracts, with the real adapter
+        // wrapping the original mock repositories, so the stubbing stays the same.
         service = new InterruptRecoveryService(
                 new com.holzyn.actor.domain.npc.plugin.InterruptRecordPortAdapter(interruptRepository),
                 com.holzyn.actor.testsupport.ViewFixtures.queryPort(characterRepository, null),
@@ -85,16 +96,27 @@ class InterruptRecoveryServiceTest {
         when(currentUserProvider.currentUserId()).thenReturn(1L);
         when(interruptRepository.findByProjectIdAndNpcRefAndStatusOrderByIdDesc(any(), any(), any()))
                 .thenReturn(List.of());
-        // 端口写面返回主键（openInterrupt/settleInterrupt 都要读回 id）
+        // The write side of the port returns the key, since openInterrupt and settleInterrupt both read the id back.
         when(interruptRepository.save(any(ActorInterruptRecord.class)))
                 .thenAnswer(inv -> inv.getArgument(0));
-        // AI 预算默认放行（tryConsume true）
+        // The AI budget passes by default, since tryConsume returns true.
         when(budgetGuard.tryConsume(any())).thenReturn(true);
-        // 计划落库快照
+        // The snapshot of the persisted plans. The generated id is assigned here because execution is keyed by plan id,
+        // so an unsaved row could not be handed to the gate.
+        AtomicLong planIds = new AtomicLong(1);
         Mockito.doAnswer(inv -> {
-            savedPlans.add(inv.getArgument(0));
-            return inv.getArgument(0);
+            ActorActionPlan saved = inv.getArgument(0);
+            if (saved.getId() == null) {
+                saved.setId(planIds.getAndIncrement());
+            }
+            savedPlans.add(saved);
+            return saved;
         }).when(planRepository).save(any(ActorActionPlan.class));
+        // Execution leaves through the adjudication gate, the single execution entry point, so that is the collaborator
+        // to observe.
+        actionAdjudicationPort = Mockito.mock(com.holzyn.actor.shared.port.agent.ActionAdjudicationPort.class);
+        ReflectionTestUtils.setField(service, "actionAdjudicationService", actionAdjudicationPort);
+        com.holzyn.actor.testsupport.PortStubs.fill(service);
     }
 
     private ActorCharacter newChar(Long id, String name, String activity, String location) {
@@ -107,8 +129,9 @@ class InterruptRecoveryServiceTest {
         return ch;
     }
 
-    /** 普通型 NPC 夹具（G1a：单主表下必须显式 setType("common")，实体默认值是 special；
-     *  是否特殊型由 NpcTypeResolver 查 actor_profile.type 判定） */
+    /** The ordinary NPC fixture; under G1a and the single main table it must set type=common explicitly, because the
+     *  entity default is special, and NpcTypeResolver decides whether a character is special by reading
+     *  actor_profile.type. */
     private ActorCharacter commonChar(Long id, String name, String activity, String location) {
         ActorCharacter ch = newChar(id, name, activity, location);
         ch.setType("common");
@@ -127,20 +150,21 @@ class InterruptRecoveryServiceTest {
         rec.setInterruptedAtGameSecond(interruptedAt);
         rec.setExpireAtGameSecond(expireAt);
         rec.setStatus(status);
-        // 端口按 id 结算（settleInterrupt）：不登记这一行，save 就写不回这份实体
+        // The port settles by id through settleInterrupt, so without registering this row save cannot write back to this
+        // entity.
         when(interruptRepository.findById(id)).thenReturn(Optional.of(rec));
         return rec;
     }
 
-    /** 打断记录实体 → 契约视图（静态判定 {@code expired}/{@code fallbackResumeDecision} 收视图）。 */
-    private static com.holzyn.actor.shared.dto.InterruptRecordView viewOf(ActorInterruptRecord rec) {
-        return new com.holzyn.actor.shared.dto.InterruptRecordView(rec.getId(), rec.getProjectId(),
+    /** Interrupt record entity to contract view; the static checks expired and fallbackResumeDecision take views. */
+    private static com.holzyn.actor.shared.dto.character.InterruptRecordView viewOf(ActorInterruptRecord rec) {
+        return new com.holzyn.actor.shared.dto.character.InterruptRecordView(rec.getId(), rec.getProjectId(),
                 rec.getNpcType(), rec.getNpcRef(), rec.getPlanId(), rec.getInterruptedActivity(),
                 rec.getInterruptedLocation(), rec.getInterruptedAtGameSecond(), rec.getExpireAtGameSecond(),
                 rec.getStatus(), rec.getConsumedAtGameSecond());
     }
 
-    /** mock AI 恢复决策返回（aiChatGateway.chatCompletion → JSON 文本）。 */
+    /** Mocks the AI recovery decision, where aiChatGateway.chatCompletion returns JSON text. */
     private void mockAiResume(String json) {
         AiChatResult result = Mockito.mock(AiChatResult.class);
         when(result.content()).thenReturn(json);
@@ -149,7 +173,7 @@ class InterruptRecoveryServiceTest {
         when(aiChatGateway.chatCompletion(any(), any(), any(), any())).thenReturn(result);
     }
 
-    // ==================== 打断记录创建（interrupt） ====================
+    // ==================== Interrupt record creation ====================
 
     @Test
     void interrupt_createsRecordWhenCurrentActivityExists() {
@@ -201,7 +225,7 @@ class InterruptRecoveryServiceTest {
         when(interruptRepository.findByProjectIdAndNpcRefAndStatusOrderByIdDesc(eq(1L), eq("npc:1"), eq("active")))
                 .thenReturn(List.of(existing));
         service.interrupt(1L, "npc:1", 20000L);
-        // 旧记录标记 discarded，新记录创建
+        // The old record is marked discarded and a new one is created.
         verify(interruptRepository).save(Mockito.argThat(rec -> rec.getId() != null
                 && "discarded".equals(rec.getStatus())));
         verify(interruptRepository).save(Mockito.argThat(rec -> rec.getId() == null
@@ -226,7 +250,7 @@ class InterruptRecoveryServiceTest {
         verify(interruptRepository, never()).save(any(ActorInterruptRecord.class));
     }
 
-    // ==================== AI 恢复决策三态执行（maybeResume） ====================
+    // ==================== Three-state execution of the AI recovery decision (maybeResume) ====================
 
     @Test
     void maybeResume_noActiveRecordNoop() {
@@ -247,16 +271,17 @@ class InterruptRecoveryServiceTest {
 
         service.maybeResume(1L, "npc:1", 38000L, "粮仓失火");
 
-        // 记录标记 restored
+        // The record is marked restored.
         verify(interruptRepository).save(Mockito.argThat(r -> "restored".equals(r.getStatus())
                 && Long.valueOf(38000L).equals(r.getConsumedAtGameSecond())));
-        // 三态执行：新建计划（回原地点继续原活动）+ 真执行
+        // Three-state execution creates a new plan that returns to the original place and continues the original activity,
+        // and really executes it.
         assertEquals(1, savedPlans.size());
         ActorActionPlan plan = savedPlans.get(0);
         assertEquals("stimulus_resume", plan.getTriggerType());
         assertTrue(plan.getActionJson().contains("在茶馆喝茶"));
         assertTrue(plan.getActionJson().contains("茶馆"));
-        verify(agentActionService).execute(any(com.holzyn.actor.shared.dto.ActionPlanView.class));
+        verify(actionAdjudicationPort).executeGated(anyLong());
     }
 
     @Test
@@ -275,7 +300,7 @@ class InterruptRecoveryServiceTest {
         assertEquals("stimulus_resume", plan.getTriggerType());
         assertTrue(plan.getActionJson().contains("前往医馆帮忙包扎伤员"));
         assertTrue(plan.getActionJson().contains("医馆"));
-        verify(agentActionService).execute(any(com.holzyn.actor.shared.dto.ActionPlanView.class));
+        verify(actionAdjudicationPort).executeGated(anyLong());
     }
 
     @Test
@@ -290,7 +315,7 @@ class InterruptRecoveryServiceTest {
 
         verify(interruptRepository).save(Mockito.argThat(r -> "discarded".equals(r.getStatus())));
         assertEquals(0, savedPlans.size(), "abandon 不产生新计划");
-        verify(agentActionService, never()).execute(any(com.holzyn.actor.shared.dto.ActionPlanView.class));
+        verify(actionAdjudicationPort, never()).executeGated(anyLong());
     }
 
     @Test
@@ -299,7 +324,7 @@ class InterruptRecoveryServiceTest {
         when(interruptRepository.findByProjectIdAndNpcRefAndStatusOrderByIdDesc(eq(1L), eq("npc:1"), eq("active")))
                 .thenReturn(List.of(rec));
         when(characterRepository.findById(1L)).thenReturn(Optional.of(newChar(1L, "甲", "救火中", "粮仓")));
-        // AI 预算不可用 → 共性框架兜底
+        // With the AI budget unavailable the shared framework takes over as the fallback.
         when(budgetGuard.tryConsume(any())).thenReturn(false);
 
         service.maybeResume(1L, "npc:1", 38000L, "粮仓失火");
@@ -329,7 +354,7 @@ class InterruptRecoveryServiceTest {
         verify(aiChatGateway, never()).chatCompletion(any(), any(), any(), any());
     }
 
-    // ==================== 共性框架兜底（P0-P3 静态逻辑） ====================
+    // ==================== Shared framework fallback (the static P0 to P3 logic) ====================
 
     @Test
     void fallbackResumeDecision_notExpiredResumes() {
@@ -365,7 +390,7 @@ class InterruptRecoveryServiceTest {
         assertFalse(InterruptRecoveryService.expired(viewOf(noExpire), 99999L), "无过期时刻视为未过期");
     }
 
-    // ==================== 恢复决策解析器（ResumeDecisionParse） ====================
+    // ==================== The recovery decision parser (ResumeDecisionParse) ====================
 
     @Test
     void resumeDecisionParse_validDecisions() {
@@ -390,7 +415,7 @@ class InterruptRecoveryServiceTest {
         assertNull(ResumeDecisionParse.parse("{\"action\":\"x\"}"), "缺 decision → null");
     }
 
-    // ==================== M3 打断前 AI 探针（probeInterrupt） ====================
+    // ==================== The pre-interrupt AI probe (probeInterrupt) ====================
 
     @Test
     void probeInterrupt_aiSaysInterruptReturnsTrue() {
@@ -419,7 +444,7 @@ class InterruptRecoveryServiceTest {
     @Test
     void probeInterrupt_parseFailureReturnsNull() {
         when(characterRepository.findById(1L)).thenReturn(Optional.of(newChar(1L, "甲", "在茶馆喝茶", "茶馆")));
-        mockAiResume("{\"interrupt\":\"maybe\"}"); // 非布尔 → 解析 null
+        mockAiResume("{\"interrupt\":\"maybe\"}"); // A non-boolean value parses to null.
         assertNull(service.probeInterrupt(1L, "npc:1", 36000L, "粮仓失火", null));
     }
 

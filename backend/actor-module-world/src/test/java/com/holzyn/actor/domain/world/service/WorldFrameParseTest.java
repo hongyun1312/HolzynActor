@@ -1,8 +1,8 @@
 package com.holzyn.actor.domain.world.service;
 
-import com.holzyn.actor.shared.dto.WorldFrameSnapshot;
-import com.holzyn.actor.shared.dto.WorldFrameSnapshot.InfoPackage;
-import com.holzyn.actor.shared.dto.WorldFrameSnapshot.MacroEvent;
+import com.holzyn.actor.shared.dto.world.WorldFrameSnapshot;
+import com.holzyn.actor.shared.dto.world.WorldFrameSnapshot.InfoPackage;
+import com.holzyn.actor.shared.dto.world.WorldFrameSnapshot.MacroEvent;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -13,7 +13,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 世界帧 AI 输出解析单元测试（世界演化与游戏时间系统 M4，纯静态）。
+ * 世界帧 AI 输出解析单元测试（世界演化与游戏时间系统，纯静态）。
  * <p>职责：验证——完整 JSON 解析（天气/宏观事件/信息包/环境变化/前日摘要）；字段缺失/非数组容错
  * （空值兜底不抛异常）；摘要缺失的宏观事件丢弃；origin/content 缺失的信息包丢弃；非法 JSON 返回空帧。</p>
  */

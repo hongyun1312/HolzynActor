@@ -18,7 +18,7 @@
 
 package com.holzyn.actor.shared.port;
 
-import com.holzyn.actor.shared.dto.PromptVars;
+import com.holzyn.actor.shared.dto.platform.PromptVars;
 import com.holzyn.actor.shared.contract.FrozenApi;
 
 /**
@@ -28,7 +28,7 @@ import com.holzyn.actor.shared.contract.FrozenApi;
  * 三层回退，回退链本身就是这个服务的核心语义。只收 {@code code} 会逼迫每个调用方自己决定「取哪一层」，
  * 于是同一套回退在 11 个模块里各写一份。</p>
  *
- * <p><b>为什么变量用 {@link PromptVars} 而不是 {@code Map}</b>：契约签名禁则（V1.2.0 §5.2 R2）不许
+ * <p><b>为什么变量用 {@link PromptVars} 而不是 {@code Map}</b>：契约签名禁则（V1.2.0 §5.2）不许
  * {@code Map} 出现在签名里。{@code PromptVars} 是<b>有序</b>键值对序列——顺序还能让「同一个模板、
  * 同一批变量」在日志里可复现；{@code HashMap} 的迭代序不是承诺。</p>
  *
@@ -62,17 +62,29 @@ public interface PromptCatalog {
     /** 世界观维度一：核心法则。 */
     String CODE_WORLDGEN_CORELAWS = "worldgen_corelaws";
 
+    /** 世界观维度一（日常版）：核心法则。 */
+    String CODE_WORLDGEN_CORELAWS_DAILY = "worldgen_corelaws_daily";
+
     /** 世界观维度二：时空地理。 */
     String CODE_WORLDGEN_SPACETIME = "worldgen_spacetime";
 
-    /** 世界观维度三：社会权力。 */
+    /** 世界观维度三（正常版）：社会权力。 */
     String CODE_WORLDGEN_SOCIETY = "worldgen_society";
+
+    /** 世界观维度三（日常版）：人际与营生。 */
+    String CODE_WORLDGEN_DAILYLIFE = "worldgen_dailylife";
 
     /** 世界观维度四：历史文化。 */
     String CODE_WORLDGEN_HISTORYCULTURE = "worldgen_historyculture";
 
+    /** 世界观维度四（日常版）：历史文化。 */
+    String CODE_WORLDGEN_HISTORYCULTURE_DAILY = "worldgen_historyculture_daily";
+
     /** 世界观维度五：存在基础。 */
     String CODE_WORLDGEN_EXISTENCE = "worldgen_existence";
+
+    /** 世界观维度五（日常版）：存在基础。 */
+    String CODE_WORLDGEN_EXISTENCE_DAILY = "worldgen_existence_daily";
 
     /** 世界观维度六：信息传播。 */
     String CODE_WORLDGEN_INFORMATION = "worldgen_information";
@@ -82,6 +94,9 @@ public interface PromptCatalog {
 
     /** 角色工作流：逐角色深度档案。 */
     String CODE_WORLDGEN_CHARACTER_DEPTH = "worldgen_character_depth";
+
+    /** 角色工作流：核心角色关系网。 */
+    String CODE_WORLDGEN_RELATION_WEB = "worldgen_relation_web";
 
     /** 故事工作流：故事宏观规划（三层力学引擎·世界版）。 */
     String CODE_WORLDGEN_STORY_PLAN = "worldgen_story_plan";
@@ -220,24 +235,6 @@ public interface PromptCatalog {
     /** 群聊编排。 */
     String CODE_GROUP = "group_orchestrator";
 
-    /**
-     * 陪伴对话（一轮回复正文）。
-     *
-     * <p><b>为什么这也是模板目录的键</b>：场景码是"模板资产的名字"，温度与输出额度按它登记。
-     * 陪伴的系统提示词由人设渲染（不落模板库），但"这个场景用多热、最多写多少"仍必须只有一处定义——
-     * 调用方各写一个数字，同一段对话就会在两条链路上用两种温度。</p>
-     */
-    String CODE_COMPANION_CHAT = "companion_chat";
-
-    /** 陪伴心情判定。 */
-    String CODE_COMPANION_MOOD = "companion_mood";
-
-    /** 陪伴日记。 */
-    String CODE_COMPANION_DIARY = "companion_diary";
-
-    /** 陪伴自己的时间（笔记）。 */
-    String CODE_COMPANION_NOTE = "companion_note";
-
     /** 行动生成。 */
     String CODE_ACTION = "action_gen";
 
@@ -261,6 +258,12 @@ public interface PromptCatalog {
 
     /** 世界事件润色。 */
     String CODE_WORLD_EVENT_POLISH = "world_event_polish";
+
+    /** 叙事导演 · 当日节拍计划（选线后把线推进一步的意图/阻碍/转折/收束关键词）。 */
+    String CODE_NARRATIVE_BEAT_PLAN = "narrative_beat_plan";
+
+    /** 叙事导演 · 今日故事（当日节拍与真实证据写成 3~5 句）。 */
+    String CODE_NARRATIVE_DAY_RENDER = "narrative_day_render";
 
     /** 每日计划。 */
     String CODE_PLAN_DAY = "plan_day";

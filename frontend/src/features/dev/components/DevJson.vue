@@ -115,7 +115,7 @@ async function copy() {
 .dev-json {
   min-width: 0;
   border: 1px solid var(--border-l1);
-  border-radius: var(--radius-md, 10px);
+  border-radius: var(--radius-md);
   background: var(--bg-layer-2, var(--bg-hover));
   overflow: hidden;
 }
@@ -127,15 +127,15 @@ async function copy() {
   border-bottom: 1px solid var(--border-l1);
   background: var(--bg-layer-1);
 }
-.dev-json-title { font-size: var(--density-font-sm, 0.82rem); font-weight: 600; color: var(--text-secondary); }
-.dev-json-size { font-size: 0.72rem; color: var(--text-tertiary); }
+.dev-json-title { font-size: var(--fs-body); font-weight: 600; color: var(--text-secondary); }
+.dev-json-size { font-size: var(--fs-meta); color: var(--text-tertiary); }
 .dev-json-tools { margin-left: auto; display: flex; align-items: center; gap: 4px; }
 .dev-json-body {
   margin: 0;
   padding: 10px 12px;
   overflow: auto;
   font-family: var(--font-mono, ui-monospace, 'Cascadia Mono', Consolas, monospace);
-  font-size: 0.78rem;
+  font-size: var(--fs-body-sm);
   line-height: 1.65;
   color: var(--text-primary);
   white-space: pre-wrap;

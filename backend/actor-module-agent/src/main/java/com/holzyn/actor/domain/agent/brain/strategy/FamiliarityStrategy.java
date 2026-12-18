@@ -18,22 +18,23 @@
 
 package com.holzyn.actor.domain.agent.brain.strategy;
 
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AbilityView;
-import com.holzyn.actor.shared.dto.AiChatResult;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.growth.AbilityView;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
 import com.holzyn.actor.shared.port.AiGateway;
 import com.holzyn.actor.shared.util.JsonUtil;
 import com.holzyn.actor.shared.util.NpcRefs;
+import com.holzyn.actor.shared.util.PromptPhrases;
 import com.holzyn.actor.domain.agent.prompt.PromptSpecRegistry;
 import com.holzyn.actor.domain.agent.context.AgentCallContext;
-import com.holzyn.actor.shared.port.MemoryQueryPort;
-import com.holzyn.actor.shared.dto.AiUsageRecord;
-import com.holzyn.actor.shared.dto.CharacterProfileView;
-import com.holzyn.actor.shared.dto.PromptVars;
+import com.holzyn.actor.shared.port.memory.MemoryQueryPort;
+import com.holzyn.actor.shared.dto.ai.AiUsageRecord;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
+import com.holzyn.actor.shared.dto.platform.PromptVars;
 import com.holzyn.actor.shared.port.IdentityPort;
 import com.holzyn.actor.shared.port.PromptCatalog;
 import com.holzyn.actor.shared.port.UsageMeter;
-import com.holzyn.actor.shared.port.WorldEventQueryPort;
+import com.holzyn.actor.shared.port.world.WorldEventQueryPort;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -105,7 +106,7 @@ public class FamiliarityStrategy implements BrainStrategy {
 
     /** 抽样随机源（测试可经 ReflectionTestUtils 覆盖固定 seed 验证确定性）。 */
     /**
-     * 确定性随机源（R4b-B2；施工图 §4.6 / P150）。
+ * 确定性随机源（施工图 §4.6 / P150）。
      *
      * <p>setter 注入：本类被测试 {@code new} 出来，构造器注入会打断构造点（R03 只拦
      * {@code @Autowired} 字段）。未装配时 AI 复核抽样不命中——保留确定性的初始档位，
@@ -114,7 +115,7 @@ public class FamiliarityStrategy implements BrainStrategy {
     private com.holzyn.actor.shared.kernel.DeterministicRandom deterministicRandom;
 
     /**
-     * 注入确定性随机源（R4b-B2）。
+ * 注入确定性随机源。
      *
      * @param deterministicRandom 随机源
      */
@@ -131,45 +132,51 @@ public class FamiliarityStrategy implements BrainStrategy {
     @Value("${holzyn.actor.muse-strategy.review-sample-rate:0.5}")
     private double reviewSampleRate = 0.5;
 
-    /** 档案端口（读 ability 视图的 selfEfficacy/skills；null=未装配跳过）。 */
-    @Autowired(required = false)
+    /**
+ * 档案端口（读 ability 视图的 selfEfficacy/skills）。
+     */
+    @Autowired
     @Lazy
-    private com.holzyn.actor.shared.port.PersonaPort personaService;
+    private com.holzyn.actor.shared.port.growth.PersonaPort personaService;
 
-    /** 长期记忆仓库（episodic 记忆计数=经历卷一部分；null=未装配跳过）。 */
-    @Autowired(required = false)
+    /**
+     * 长期记忆仓库（episodic 记忆计数=经历卷一部分）。
+     */
+    @Autowired
     @Lazy
     private MemoryQueryPort memoryRepository;
 
-    /** 项目事件仓库（参与事件计数=经历卷一部分；null=未装配跳过）。 */
-    @Autowired(required = false)
+    /**
+     * 项目事件仓库（参与事件计数=经历卷一部分）。
+     */
+    @Autowired
     @Lazy
     private WorldEventQueryPort worldEventQueryPort;
 
     /** Prompt 渲染（AI 档位复核）。 */
-    @Autowired(required = false)
+    @Autowired
     @Lazy
     private PromptCatalog promptTemplateService;
 
     /** AI 网关（AI 档位复核；真实网关/测试 mock）。 */
-    @Autowired(required = false)
+    @Autowired
     @Lazy
     private AiGateway aiChatGateway;
 
     /** 用量记账（AI 档位复核）。 */
-    @Autowired(required = false)
+    @Autowired
     @Lazy
     private UsageMeter usageLogService;
 
     /** 当前用户（AI 档位复核记账归属）。 */
-    @Autowired(required = false)
+    @Autowired
     @Lazy
     private IdentityPort currentUserProvider;
 
     /**
      * 统一上下文注入器（V2.0 段位装配；字段注入保持构造器不变）。
      * <p>批 6 收口（muse_strategy_check 属批4 记忆链·角色视角）：档位复核请求前置
-     * 段1A【世界观】+段1C【角色核心卡】+段2D【当前世界动态】+段2E【当前状态】
+     * 段1A【World setting】+段1C【角色核心卡】+段2D【World now】+段2E【Current state】
      * （{@code memoryChainContext}）；null=未装配 → 原样渲染（fail-open 零阻断）。</p>
      */
     @Autowired(required = false)
@@ -198,7 +205,7 @@ public class FamiliarityStrategy implements BrainStrategy {
     }
 
     /**
-     * 熟悉度复核抽样（R4b-B2）：按 {@code (角色, 游戏秒, agent.familiarity)} 派生；
+ * 熟悉度复核抽样：按 {@code (角色, 游戏秒, agent.familiarity)} 派生；
      * 未装配随机源时返回 1.0（抽样不命中 → 保留初始档位）。
      *
      * @param ctx 决策上下文
@@ -278,13 +285,13 @@ public class FamiliarityStrategy implements BrainStrategy {
 
     // ==================== 纯逻辑（可单测） ====================
 
-    /** 策略档位（保守/均衡/激进）。 */
+    /** Strategy posture: cautious, balanced or bold. */
     public enum Posture {
-        CONSERVATIVE("保守"),
-        BALANCED("均衡"),
-        AGGRESSIVE("激进");
+        CONSERVATIVE("conservative"),
+        BALANCED("balanced"),
+        AGGRESSIVE("aggressive");
 
-        /** 中文标签（trace/段文案用）。 */
+        /** English label; goes into the review prompt and the trace line. */
         public final String label;
 
         Posture(String label) {
@@ -305,13 +312,13 @@ public class FamiliarityStrategy implements BrainStrategy {
         }
     }
 
-    /** 经历卷档位（<5=低 / 5-19=中 / ≥20=高）。 */
+    /** Experience volume: under 5 thin, 5-19 some, 20 or more rich. */
     public enum ExperienceLevel {
-        LOW("尚浅"),
-        MEDIUM("一般"),
-        HIGH("丰富");
+        LOW("thin"),
+        MEDIUM("some"),
+        HIGH("rich");
 
-        /** 中文标签（trace/段文案用）。 */
+        /** English label; goes into the review prompt and the trace line. */
         public final String label;
 
         ExperienceLevel(String label) {
@@ -512,19 +519,21 @@ public class FamiliarityStrategy implements BrainStrategy {
         String domain = match == null ? null : match.domain();
         Integer confidence = confidenceOf(match, se, skills);
         String cText = confidence == null ? "?/5" : confidence + "/5";
-        String levelText = level == null ? "尚浅" : level.label;
+        String levelText = level == null ? "thin" : level.label;
         if (posture == Posture.CONSERVATIVE) {
             if (domain == null) {
-                return "【策略偏好】眼前这件事你从没经历过（陌生情境、心里没底），更倾向谨慎行事："
-                        + "先观察、多打听、多留退路，不冒进，除非有十足把握再出手。";
+                return "[Strategy preference] You have never dealt with anything like this before - an"
+                        + " unfamiliar situation you have no feel for - so lean cautious: watch first, ask"
+                        + " around, keep a way out, and do not take risks unless you are certain.";
             }
-            return "【策略偏好】面对「" + domain + "」这类事你自认把握不大（自评 " + cText
-                    + "、经历" + levelText + "），更倾向谨慎行事：先观察、多留余地、不冒进，"
-                    + "除非有十足把握再出手。";
+            return "[Strategy preference] Matters of \"" + domain + "\" are not really your ground"
+                    + " (self-rated " + cText + ", experience " + levelText + "), so lean cautious: watch"
+                    + " first, keep room to withdraw, and do not press on unless you are certain.";
         }
         // AGGRESSIVE
-        return "【策略偏好】「" + domain + "」正是你的本行（自评 " + cText + "、经历" + levelText
-                + "），你胸有成竹——认准了可以更果断大胆些，不必畏手畏脚。";
+        return "[Strategy preference] \"" + domain + "\" is your own trade (self-rated " + cText
+                + ", experience " + levelText + "). You know what you are doing: once you have decided,"
+                + " you may act decisively without holding back.";
     }
 
     /**
@@ -633,11 +642,11 @@ public class FamiliarityStrategy implements BrainStrategy {
     /**
      * 读角色能力视图（selfEfficacy/skills）；无档案/未装配 → null（跳过评估）。
      *
-     * <p>：读面改走 {@code PersonaPort.abilityOf}——本类不再自己解析 persona_json，
+ * <p>：读面改走 {@code PersonaPort.abilityOf}——本类不再自己解析 persona_json，
      * 内部仍用 {@code Map} 承载「领域 → 数值」（那是本类的私有数据结构，不是契约）。</p>
      */
     private AbilityView readAbility(Long charId) {
-        if (personaService == null || charId == null) {
+        if (charId == null) {
             return null;
         }
         try {
@@ -654,21 +663,17 @@ public class FamiliarityStrategy implements BrainStrategy {
      */
     private int experienceVolume(DecisionContext ctx, Long charId) {
         int n = 0;
-        if (memoryRepository != null) {
-            try {
-                n += (int) memoryRepository.countOfType(
-                        ctx.projectId(), charId, "episodic");
-            } catch (Exception e) {
-                log.debug("[MUSE 策略切换] 记忆计数失败（计 0）: {}", e.getMessage());
-            }
+        try {
+            n += (int) memoryRepository.countOfType(
+                    ctx.projectId(), charId, "episodic");
+        } catch (Exception e) {
+            log.debug("[MUSE 策略切换] 记忆计数失败（计 0）: {}", e.getMessage());
         }
-        if (worldEventQueryPort != null) {
-            try {
-                n += (int) worldEventQueryPort.countByCharacterRef(
-                        ctx.projectId(), charId, NpcRefs.of(charId));
-            } catch (Exception e) {
-                log.debug("[MUSE 策略切换] 事件计数失败（计 0）: {}", e.getMessage());
-            }
+        try {
+            n += (int) worldEventQueryPort.countByCharacterRef(
+                    ctx.projectId(), charId, NpcRefs.of(charId));
+        } catch (Exception e) {
+            log.debug("[MUSE 策略切换] 事件计数失败（计 0）: {}", e.getMessage());
         }
         return n;
     }
@@ -679,20 +684,18 @@ public class FamiliarityStrategy implements BrainStrategy {
      */
     private Posture review(DecisionContext ctx, Long charId, String situation, DomainMatch match,
                            Map<String, Integer> se, ExperienceLevel level, Posture initial) {
-        if (promptTemplateService == null || aiChatGateway == null || usageLogService == null) {
-            return null;
-        }
         try {
-            Long userId = currentUserProvider != null ? currentUserProvider.currentUserId() : 1L;
+            Long userId = currentUserProvider.currentUserId();
             Map<String, Object> placeholders = new LinkedHashMap<>();
             placeholders.put("situation", abbreviate(situation, SITUATION_MAX));
             placeholders.put("domain_info", domainInfoOf(match, se, level));
-            placeholders.put("initial_posture", initial.label + "（"
-                    + (match == null ? "陌生情境" : "领域「" + match.domain() + "」") + "）");
+            placeholders.put("initial_posture", initial.label + " ("
+                    + (match == null ? "unfamiliar situation" : "domain \"" + match.domain() + "\"") + ")");
             String prompt = promptTemplateService.render(userId, ctx.projectId(), SCENE_MUSE_STRATEGY_CHECK,
                     PromptVars.fromMap(placeholders));
-            // 批6 收口（muse_strategy_check 属批4 记忆链·角色视角）：前置 段1A+1C+2D+2E——
-            // 「该不该调档」先知道世界/身份/此刻处境；未装配 → 原样（fail-open）
+            // Batch 6 (muse_strategy_check belongs to the character-perspective memory chain): prepend
+            // 1A+1C+2D+2E so the "should I shift gear" question sees world, identity and situation.
+            // Not wired -> keep the prompt as is (fail-open).
             if (aiContextInjector != null && ctx.character() != null) {
                 String cctx = aiContextInjector.memoryChainContext(ctx.projectId(), ctx.npcRef(), null);
                 if (cctx != null && !cctx.isBlank()) {
@@ -702,7 +705,7 @@ public class FamiliarityStrategy implements BrainStrategy {
             String system = promptTemplateService.systemMessage(userId, ctx.projectId(),
                     SCENE_MUSE_STRATEGY_CHECK, null);
             if (system == null || system.isBlank()) {
-                system = "你只输出严格的 JSON 对象，不输出任何其他文字。";
+                system = PromptPhrases.JSON_ONLY;
             }
             AiChatRequest req = new AiChatRequest(null, List.of(
                     new AiChatRequest.ChatMessage("system", system),
@@ -727,30 +730,32 @@ public class FamiliarityStrategy implements BrainStrategy {
         }
     }
 
-    /** 复核输入「程序化识别」文本（领域/自评信心/经历卷）。 */
+    /** Review input: what the programmatic pass recognised (domain, self-rated confidence, experience). */
     private static String domainInfoOf(DomainMatch match, Map<String, Integer> se, ExperienceLevel level) {
         if (match == null) {
-            return "领域=未识别（陌生情境）\n自评信心=无\n经历卷=" + level.label;
+            return "domain=unrecognised (unfamiliar situation)\nself-rated confidence=none\nexperience="
+                    + level.label;
         }
         Integer c = se.get(match.domain());
-        return "领域=" + match.domain() + "（匹配分 " + match.score() + "）\n自评信心="
-                + (c == null ? "无（兄弟领域/客观技能兜底）" : c + "/5")
-                + "\n经历卷=" + level.label;
+        return "domain=" + match.domain() + " (match score " + match.score()
+                + ")\nself-rated confidence="
+                + (c == null ? "none (sibling domain or objective skill fallback)" : c + "/5")
+                + "\nexperience=" + level.label;
     }
 
-    /** 决策链路 trace（content 前缀 ref=npc:{id}，对齐 SelfCheckStrategy 检索口径）。 */
+    /** Decision-chain trace; content is prefixed with ref=npc:{id} like SelfCheckStrategy. */
     private void recordTrace(DecisionContext ctx, DomainMatch match, Map<String, Integer> se,
                              Map<String, Double> skills, int volume, ExperienceLevel level,
                              Posture initial, Posture finalPosture, long durationMs) {
         try {
             Integer confidence = confidenceOf(match, se, skills);
-            String detail = "策略档位=" + finalPosture.label
-                    + "（初始=" + initial.label
-                    + (initial != finalPosture ? "，AI 复核调整" : "") + "）"
-                    + " 领域=" + (match == null ? "未识别（陌生）" : match.domain())
-                    + " 信心=" + (confidence == null ? "?" : confidence + "/5")
-                    + " 经历卷=" + level.label + "(" + volume + ")"
-                    + " 注入=" + (finalPosture != Posture.BALANCED ? "是" : "否");
+            String detail = "posture=" + finalPosture.label
+                    + " (initial=" + initial.label
+                    + (initial != finalPosture ? ", adjusted by review" : "") + ")"
+                    + " domain=" + (match == null ? "unrecognised" : match.domain())
+                    + " confidence=" + (confidence == null ? "?" : confidence + "/5")
+                    + " experience=" + level.label + "(" + volume + ")"
+                    + " injected=" + (finalPosture != Posture.BALANCED ? "yes" : "no");
             AgentCallContext.recordStep(ctx.projectId(), "agent_decision", STEP_TYPE_MUSE_STRATEGY,
                     "ref=" + ctx.npcRef() + " " + detail, durationMs);
         } catch (Exception e) {

@@ -21,12 +21,12 @@ package com.holzyn.actor.domain.agent.plugin;
 import com.holzyn.actor.domain.agent.runtime.EnvironmentStimulusService;
 import com.holzyn.actor.domain.agent.runtime.RealTimeDecisionService;
 import com.holzyn.actor.domain.agent.runtime.StimulusType;
-import com.holzyn.actor.shared.port.StimulusPort;
+import com.holzyn.actor.shared.port.agent.StimulusPort;
 
 import java.util.List;
 
 /**
- * 外部感知刺激端口的过渡实现（R7 随 agent 构件收口）。
+ * 外部感知刺激端口的过渡实现（随 agent 构件收口）。
  *
  * <p><b>为什么这里固定 {@code StimulusType.UNITY_PERCEPTION}</b>：刺激类型是投递语义，不是调用方
  * 的参数——本端口存在的理由就是「Unity 感知通道」这一条入边。若将来桌面端也要投递，它应该拿到

@@ -19,9 +19,9 @@
 package com.holzyn.actor.runtime.tick;
 
 import com.holzyn.actor.shared.kernel.EventJournal;
-import com.holzyn.actor.shared.port.WorldActionDispatchPort;
-import com.holzyn.actor.shared.port.WorldAdvancePort;
-import com.holzyn.actor.shared.port.WorldGatePort;
+import com.holzyn.actor.shared.port.world.WorldActionDispatchPort;
+import com.holzyn.actor.shared.port.world.WorldAdvancePort;
+import com.holzyn.actor.shared.port.project.WorldGatePort;
 import com.holzyn.actor.shared.view.ActionDispatchReport;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -30,7 +30,7 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 /**
- * 世界 tick 调度器（R4a-A2 建立；P5 收口）——世界推进、到期行动、账本维护的<b>唯一定时入口</b>。
+ * 世界 tick 调度器（建立；P5 收口）——世界推进、到期行动、账本维护的<b>唯一定时入口</b>。
  *
  * <p><b>搬触发，不搬逻辑</b>：本类从 agent 的 {@code EngineScheduler} 迁来，迁的只是
  * 「什么时候跑」。「怎么推进」归 world（经 {@link WorldAdvancePort}），
@@ -76,7 +76,7 @@ public class WorldTickScheduler {
     private final WorldActionDispatchPort actionDispatch;
 
     /**
-     * 账本契约（R4a-A3：第三个 {@code @Scheduled} 的入口）。
+ * 账本契约（第三个 {@code @Scheduled} 的入口）。
      *
      * <p><b>为什么保留维护（删超期行）由容器触发</b>：它属于「什么时候干活」，与推进/派发同源。
      * 让 world 自己再开一个 {@code @Scheduled} 会多一个受闸门的定时任务类（8 → 9），
@@ -191,7 +191,7 @@ public class WorldTickScheduler {
     }
 
     /**
-     * 定时执行账本保留维护（R4a-A3；每日一次）。
+ * 定时执行账本保留维护（每日一次）。
      *
      * <p><b>为什么是第三个 {@code @Scheduled} 而不是 world 自己的定时任务</b>：施工图 §6.5 要求
      * 「与另两个同经 {@code WorldGatePort.tryMaintenance}；类数不变，{@code WorldScheduledGateTest}

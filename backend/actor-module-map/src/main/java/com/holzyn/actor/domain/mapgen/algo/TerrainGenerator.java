@@ -64,7 +64,7 @@ public final class TerrainGenerator {
         softenPits(t, p);
         smoothHeight(t);
         HydroFlow.analyze(t, p);
-        // M2 尾巴：溪谷真挖。HydroFlow 只是「算出水往哪流、画一条蓝线」，
+        // 尾巴：溪谷真挖。HydroFlow 只是「算出水往哪流、画一条蓝线」，
         // 地形本身没有为河道让过一寸——于是溪流像一条贴在草坡上的蓝色胶带。
         // 这里沿河道折线下切河床、两岸做出谷肩，溪才真的是「在地形里流」。
         carveRiverBeds(t, p);
@@ -260,7 +260,7 @@ public final class TerrainGenerator {
                     signed = Math.max(signed, isletRad[i] - id);
                 }
 
-                // ---- 语义区域驱动海岸（M2）：湾内凹 / 岬外凸 / 滩涂缓推 ----
+                // --- 语义区域驱动海岸：湾内凹 / 岬外凸 / 滩涂缓推 ----
                 // 这一步是「月牙岛」得以成立的关键：旧管线只能靠随机谐波凑出几个小湾，
                 // 而世界观写的是「凹面朝西抱海湾」，只有按契约方位做定点内凹才能真的凹进去。
                 if (p.coastRegionDriven && p.regions != null && !p.regions.isEmpty()) {
@@ -409,7 +409,7 @@ public final class TerrainGenerator {
                 }
                 above += peakSum;
 
-                // ---- 语义区域驱动高程（M2）：丘陵抬高 / 滩涂压平 / 聚落压成缓坡 ----
+                // --- 语义区域驱动高程：丘陵抬高 / 滩涂压平 / 聚落压成缓坡 ----
                 // 用乘子而不是加数：真实地貌是「同一套山形，北坡抬起来、南岸摊下去」，
                 // 加法会让高处的山更高、低处的洼倒挂，形状就散了。
                 if (p.regions != null && !p.regions.isEmpty()) {

@@ -31,8 +31,8 @@ import com.holzyn.actor.shared.contract.FrozenApi;
  * <p><b>刻意不含真实时间</b>：真实时间只进日志层（AGENTS.md §8.5.6）。一旦快照里带
  * {@code Instant now}，一定会有人拿它算「真实流逝」，第二个时间源就复活了。</p>
  *
- * <p><b>R4a 补标 {@code @FrozenApi} 的原因</b>：它是内核契约的<b>返回类型</b>，字段形状与
- * {@link SimClock} 的签名同一份约定；R2 时只给接口打了冻结标记，record 漏了。
+ * <p><b> 补标 {@code @FrozenApi} 的原因</b>：它是内核契约的<b>返回类型</b>，字段形状与
+ * {@link SimClock} 的签名同一份约定； 时只给接口打了冻结标记，record 漏了。
  * {@code ContractGuardTest} 从「只扫 kernel 接口」扩到「接口 + record」后立即暴露了这个缺口
  * ——这正是把规则扩到数据契约的意义：漏标的东西不会自己冒出来。</p>
  *

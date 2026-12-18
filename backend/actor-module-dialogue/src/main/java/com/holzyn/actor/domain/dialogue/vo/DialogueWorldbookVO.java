@@ -21,7 +21,7 @@ package com.holzyn.actor.domain.dialogue.vo;
 import java.time.LocalDateTime;
 
 /**
- * 对谈世界书条目视图（M4）。
+ * 对谈世界书条目视图。
  *
  * @param id        条目 ID
  * @param sessionId 归属会话 ID

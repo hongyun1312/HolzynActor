@@ -20,19 +20,20 @@ package com.holzyn.actor.domain.project.api;
 
 import com.holzyn.actor.shared.error.R;
 import com.holzyn.actor.domain.project.dto.WorldSettingRequest;
-import com.holzyn.actor.shared.dto.WorldSettingView;
+import com.holzyn.actor.shared.dto.world.WorldSettingView;
 import com.holzyn.actor.domain.project.service.ProjectService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * 世界观设定控制器（A-；V1.1.2-beta.1 M5 起挂在 {@code /api/worlds} 下）。
+ * 世界观设定控制器（A-；V1.1.2-beta.1 起挂在 {@code /api/worlds} 下）。
  *
  * <p>职责收窄：只保留"世界内"的世界观设定读写。
  * 存档列表/详情/新建/改名/删除已全部迁到 {@link com.holzyn.actor.domain.worldstore.WorldLifecycleController}
@@ -72,5 +73,24 @@ public class ProjectController {
     public R<WorldSettingView> saveWorldSetting(@PathVariable("id") Long id,
                                                 @Valid @RequestBody WorldSettingRequest dto) {
         return R.ok(projectService.saveWorldSetting(id, dto));
+    }
+
+    /**
+     * Change the world's output language ({@code zh-CN} / {@code en-US}).
+     *
+     * <p>Kept separate from the full setting save so the settings page can switch language without
+     * echoing the whole world setting back (a stale form would otherwise overwrite newer text).</p>
+     *
+     * @param id   project id
+     * @param body {@code {"language": "zh-CN"|"en-US"}}
+     *
+     * @return the saved setting with the new language
+     */
+    @PutMapping("/{id}/content-language")
+    public R<WorldSettingView> updateContentLanguage(@PathVariable("id") Long id,
+                                                     @RequestBody(required = false) java.util.Map<String, Object> body) {
+        Object raw = body == null ? null : body.get("language");
+        String language = raw == null ? null : String.valueOf(raw);
+        return R.ok(projectService.updateContentLanguage(id, language));
     }
 }

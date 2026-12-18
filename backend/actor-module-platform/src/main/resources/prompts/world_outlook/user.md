@@ -1,10 +1,10 @@
-【任务】
-预演「如果我不做任何事，明天世界会怎样」，给出一句走向判断。
-【输入】
+[Task]
+Play out "what happens to the world tomorrow if I do nothing" and give one one-line reading of where it is heading.
+[Input]
 
-近期趋势：{{trend_summary}}
-当前局势：{{macro_summary}}
-【要求】
-判断落在粮价、集市、势力、人心这类会变化的具体处，不写空泛感慨，不解释推理过程。
-【输出】
-一句话，80 字以内，纯文本。
+Recent trend: {{trend_summary}}
+Current situation: {{macro_summary}}
+[Requirements]
+Anchor the judgement in something concrete that actually moves - grain prices, markets, factions, how people feel - not vague lament; do not explain the reasoning.
+[Output]
+One sentence, at most 80 characters, plain text.

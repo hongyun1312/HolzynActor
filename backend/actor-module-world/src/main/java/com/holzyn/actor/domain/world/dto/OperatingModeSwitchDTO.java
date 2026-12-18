@@ -26,7 +26,7 @@ package com.holzyn.actor.domain.world.dto;
  * 切换请求应该按未确认处理并给出可读的 409，而不是被反序列化成 {@code false} 后同样报 409
  * 却没人知道为什么。</p>
  *
- * @param mode        目标模式取值：{@code world} / {@code chat} / {@code companion}
+ * @param mode        目标模式取值：{@code world} / {@code chat}
  *
  * @param confirmThaw 是否确认解冻（仅从聊天模式切回世界模式时需要）
  *

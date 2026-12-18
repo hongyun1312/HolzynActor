@@ -12,7 +12,7 @@
   SPDX-License-Identifier: Apache-2.0
 -->
 <template>
-  <ol class="stage-rail" :aria-label="label">
+  <ol class="stage-rail" :aria-label="label || t('init.rail.label')">
     <li
       v-for="(stage, i) in stages"
       :key="stage.key"
@@ -32,8 +32,8 @@
           <span v-if="stateOf(stage.key) === 'running'" class="rail-pulse" />
         </span>
         <span class="rail-text">
-          <span class="rail-name">{{ stage.name }}</span>
-          <span class="rail-sub">{{ stage.subtitle }}</span>
+          <span class="rail-name">{{ stageName(stage, t) }}</span>
+          <span class="rail-sub">{{ stageSubtitle(stage, t) }}</span>
         </span>
         <span class="rail-meta">
           <span class="rail-count">{{ countOf(stage.key) }}</span>
@@ -46,37 +46,42 @@
 
 <script setup>
 /**
- * 初始化阶段轴（表现层组件）。
+ * Init stage rail, a presentation only component.
  *
- * <p>只画「5 段的先后关系 + 每段现在处于什么状态」，不持有任何业务流程：
- * 状态由 {@link useWorldInitRun} 计算后以 `states` 传入，点击只 emit 事件。
- * 这样新建世界页与初始化页共用同一份视觉，不会各自长出一套步骤条。</p>
+ * It draws the order of the five stages and the state of each, and owns no business flow: useWorldInitRun
+ * computes the states and passes them in, and clicks only emit. Both the new world page and the init page
+ * therefore share one visual instead of growing their own step bars.
  *
- * <p>动效：整列按 `--i` 做 40ms 错峰的淡入上浮，运行中的段有呼吸圆点；
- * `prefers-reduced-motion` 下全部退化为无动画（规范要求）。</p>
+ * Stages fade up in with a 40ms stagger driven by --i, the running stage pulses, and prefers-reduced-motion
+ * turns both off.
  */
+import { useI18n } from 'vue-i18n'
+import { stageName, stageSubtitle } from './stages'
+
+const { t } = useI18n()
+
 const props = defineProps({
-  /** 阶段定义（来自 init/stages.js 的 INIT_STAGES） */
+  /** Stage definitions from INIT_STAGES in init/stages.js */
   stages: { type: Array, required: true },
-  /** 每段状态：[{ key, state, doneCount, total }] */
+  /** Per stage state as [{ key, state, doneCount, total }] */
   states: { type: Array, default: () => [] },
-  /** 当前选中/跟随的阶段 key */
+  /** Key of the selected or followed stage */
   activeKey: { type: String, default: '' },
-  /** 无障碍名称 */
-  label: { type: String, default: '初始化阶段' }
+  /** Accessible name */
+  label: { type: String, default: '' }
 })
 
 const emit = defineEmits(['select'])
 
-/** 某段的状态（缺省视为未开始） */
+/** State of one stage; anything unknown counts as not started */
 function stateOf(key) {
   return props.states.find((s) => s.key === key)?.state || 'pending'
 }
 
-/** 某段完成度文案「2/2 步」 */
+/** Completion label of one stage, such as two of two steps */
 function countOf(key) {
   const hit = props.states.find((s) => s.key === key)
-  return hit ? `${hit.doneCount}/${hit.total}` : ''
+  return hit ? t('init.rail.count', { done: hit.doneCount, total: hit.total }) : ''
 }
 </script>
 
@@ -96,25 +101,27 @@ function countOf(key) {
   position: relative;
   display: flex;
   flex-direction: column;
-  /* 错峰淡入：每一段比上一段晚 40ms，整列像被"依次点亮" */
-  animation: rail-in 0.34s cubic-bezier(0.22, 0.8, 0.3, 1) backwards;
+  /* Staggered fade in: each stage starts 40ms after the one above, so the rail lights up in sequence */
+  animation: rail-in var(--duration-page) var(--ease-enter) backwards;
   animation-delay: calc(var(--i, 0) * 40ms);
 }
 
 .rail-btn {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   width: 100%;
-  padding: 9px 10px;
+  /* Compact row: all five stages must fit one screen, with the outer scroll only a fallback for tiny windows,
+     so vertical padding drops to the 4px grid and a row lands near 44px */
+  padding: 5px 8px;
   border: 1px solid transparent;
-  border-radius: var(--radius-md, 12px);
+  border-radius: var(--radius-md);
   background: transparent;
   text-align: left;
   cursor: pointer;
   transition:
-    background 0.18s ease,
-    border-color 0.18s ease;
+    background var(--duration-control) var(--ease-standard),
+    border-color var(--duration-control) var(--ease-standard);
 }
 
 .rail-btn:hover {
@@ -133,21 +140,21 @@ function countOf(key) {
 .rail-dot {
   position: relative;
   flex: 0 0 auto;
-  width: 26px;
-  height: 26px;
-  border-radius: 50%;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--radius-circle);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 0.78rem;
+  font-size: var(--fs-meta);
   font-weight: 700;
   color: var(--text-secondary);
   background: var(--bg-layer-2);
   border: 1px solid var(--border-l2);
   transition:
-    background 0.2s ease,
-    color 0.2s ease,
-    border-color 0.2s ease;
+    background var(--duration-control) var(--ease-standard),
+    color var(--duration-control) var(--ease-standard),
+    border-color var(--duration-control) var(--ease-standard);
 }
 
 .rail-item.is-done .rail-dot {
@@ -170,14 +177,14 @@ function countOf(key) {
   color: var(--accent-text);
 }
 
-/* 运行中的呼吸圈：只动 transform/opacity，交给合成器 */
+/* Breathing ring for the running stage: transform and opacity only, so it stays on the compositor */
 .rail-pulse {
   position: absolute;
   inset: -4px;
-  border-radius: 50%;
+  border-radius: var(--radius-circle);
   border: 2px solid var(--accent);
   opacity: 0.5;
-  animation: rail-pulse 1.6s ease-out infinite;
+  animation: rail-pulse var(--anim-breathe) var(--ease-enter) infinite;
 }
 
 .rail-text {
@@ -188,7 +195,8 @@ function countOf(key) {
   flex: 1;
 }
 .rail-name {
-  font-size: 0.88rem;
+  font-size: var(--fs-body);
+  line-height: 1.3;
   font-weight: 600;
   color: var(--text-primary);
   white-space: nowrap;
@@ -200,7 +208,8 @@ function countOf(key) {
   font-weight: 500;
 }
 .rail-sub {
-  font-size: 0.74rem;
+  font-size: var(--fs-meta);
+  line-height: 1.35;
   color: var(--text-tertiary);
   white-space: nowrap;
   overflow: hidden;
@@ -210,7 +219,7 @@ function countOf(key) {
   flex: 0 0 auto;
 }
 .rail-count {
-  font-size: 0.72rem;
+  font-size: var(--fs-meta);
   font-variant-numeric: tabular-nums;
   color: var(--text-tertiary);
 }
@@ -218,14 +227,14 @@ function countOf(key) {
   color: var(--state-success);
 }
 
-/* 连接线：从上一段圆点的中心拉到下一段，进度过的部分用成功色 */
+/* Connector from the centre of one dot to the next, drawn in the success colour where the stage is done */
 .rail-link {
   position: absolute;
-  left: 22px;
-  top: 38px;
-  bottom: -8px;
+  left: 18px;
+  top: 30px;
+  bottom: -6px;
   width: 2px;
-  border-radius: 1px;
+  border-radius: var(--radius-xs);
   background: var(--border-l1);
 }
 .rail-item.is-done .rail-link {
@@ -263,7 +272,7 @@ function countOf(key) {
   }
 }
 
-/* 窄屏：阶段轴改为横向滚动条，避免占掉正文的竖向空间 */
+/* Narrow screens: the rail becomes a horizontal scroller so it stops eating the body height */
 @media (max-width: 960px) {
   .stage-rail {
     flex-direction: row;
@@ -288,7 +297,7 @@ function countOf(key) {
   }
 }
 
-/* 手机竖屏：单段再收窄一点，一屏能露出 2 段，暗示还能横划 */
+/* Phone portrait: narrower stages so two show at once, hinting that the rail scrolls sideways */
 @media (max-width: 560px) {
   .rail-item {
     flex: 0 0 150px;
@@ -299,10 +308,10 @@ function countOf(key) {
     padding: 7px;
   }
   .rail-name {
-    font-size: 0.82rem;
+    font-size: var(--fs-body);
   }
   .rail-sub {
-    font-size: 0.7rem;
+    font-size: var(--fs-meta);
   }
 }
 

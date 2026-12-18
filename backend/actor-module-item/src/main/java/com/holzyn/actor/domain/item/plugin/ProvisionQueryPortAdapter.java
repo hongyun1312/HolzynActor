@@ -20,13 +20,13 @@ package com.holzyn.actor.domain.item.plugin;
 
 import com.holzyn.actor.domain.item.model.ItemCarryText;
 import com.holzyn.actor.domain.item.provision.ProvisionKit;
-import com.holzyn.actor.shared.dto.ItemView;
-import com.holzyn.actor.shared.port.ProvisionQueryPort;
+import com.holzyn.actor.shared.dto.item.ItemView;
+import com.holzyn.actor.shared.port.project.ProvisionQueryPort;
 
 import java.util.List;
 
 /**
- * 生活物资读面的过渡实现（R7 随 item 构件收口）。
+ * 生活物资读面的过渡实现（随 item 构件收口）。
  *
  * <p><b>为什么适配器里没有 ObjectProvider</b>：两个被委托的类是纯静态工具（无状态、无外部
  * 协作者），恒可用。给它们套一层可选装配只会让「npc 能不能问背包」变成与配置有关的运行时问题。</p>

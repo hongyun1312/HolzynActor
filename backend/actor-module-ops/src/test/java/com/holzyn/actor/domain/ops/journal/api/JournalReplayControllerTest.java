@@ -41,7 +41,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * 账本回放端点（R4a-A3；施工图 §6.4）。
+ * 账本回放端点（施工图 §6.4）。
  *
  * <p><b>为什么要测一个「只是转发」的控制器</b>：它有三件容易写错、又不会在编译期暴露的事——
  * ① {@code toGameSecond} 缺省时必须翻译成「不限」而不是 0（0 会让回放永远返回空表，而且

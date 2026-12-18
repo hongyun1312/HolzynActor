@@ -18,27 +18,25 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 「世界屏障 + N6 认知注意力」配置校验（2026-09-28，N6 轮新增；2026-09-29 配置文件拆分后适配）。
- * <p>为什么必须有这个测试：本仓库没有任何 {@code @SpringBootTest}，yml 键名拼错/占位符写坏
- * 不会被既有套件发现（沿 {@code RoutingYamlMaxTokensTest} 先例，直载 yml 不启 Spring 上下文）。</p>
- * <p>2026-09-29 配置文件拆分：系统底层在 application.yml（主文件，spring.config.import 引入
- * application-actor.yml 功能业务配置）。本测试校验的 world/growth 属功能业务段，故合并加载
- * 两个文件（模拟真实启动的配置合并环境，两文件语法/键位同时被校验）。</p>
- * <p>锁定内容：</p>
- * <ol>
- *   <li><b>P0-1 时间比参数（2026-09-27 实测报告 §6）</b>：{@code dispatch-wait-seconds} 默认
- *       <b>1100</b>（原 180——固定 180s 不随 rate 缩放是「每小时 22/27 角色决策被推迟」的唯一根因），
- *       且可被 {@code HOLOZYN_ACTOR_WORLD_DISPATCH_WAIT_SECONDS} 环境变量覆盖；</li>
- *   <li><b>N6 认知注意力配置（2026-09-27）</b>：参与度窗口/步长、记忆加权配额表
- *       （focus/ambient/dormant）、相机聚焦阈值全部可解析且能被 {@code GrowthProperties}
- *       绑定（生产实际读取方式）；</li>
- *   <li>yml 整体可被 Spring YAML 加载器解析（flow 风格 Map 写法有效）。</li>
- * </ol>
- * <p>所属模块：test/config（配置校验）</p>
+ * Validation of the world barrier and cognitive attention configuration, adapted after the configuration files were
+ * split.
+ * The test is mandatory because this repository has no test that loads the whole context, so a mistyped yml key or a
+ * broken placeholder is not discovered by the existing suites, and following the precedent of the routing test it
+ * loads the yml directly without starting a Spring context.
+ * After the split the base configuration lives in application.yml, which imports the feature file, and the world and
+ * growth sections checked here belong to the feature file, so both files are loaded merged, which also validates the
+ * syntax and key layout of both.
+ *
+ * The locked content is as follows. The dispatch wait default is 1100 rather than the former fixed 180, since a fixed
+ * value that did not scale with the rate was the single cause of hourly character decisions being deferred, and it can
+ * be overridden by its environment variable. The attention parameters all resolve and bind to the production
+ * properties class, covering the participation window and step, the per-tier memory rows, and the camera thresholds.
+ * The whole file parses with the Spring YAML loader, which proves the flow style maps are valid.
+ * The class belongs to the configuration tests of the config test module.
  */
 class WorldConfigYamlTest {
 
-    /** 合并加载 application.yml + application-actor.yml 到 StandardEnvironment（占位符可解析）。 */
+    /** Loads both configuration files merged into a standard environment, so that placeholders resolve. */
     private static StandardEnvironment env() throws IOException {
         List<PropertySource<?>> sources = new YamlPropertySourceLoader()
                 .load("application", new ClassPathResource("application.yml"));
@@ -61,7 +59,8 @@ class WorldConfigYamlTest {
     @Test
     @DisplayName("P0-01 根治：tick 队列容量默认 604800（7 游戏天）且可被环境变量覆盖")
     void tickQueueCapacityResolvesAndOverridable() throws IOException {
-        // 键路径以生产读取方式为准：WorldEngine @Value 读 holzyn.actor.world.tick-queue-capacity-game-seconds
+        // The key path follows the way production reads it, through the world engine's value injection of the tick
+        // queue capacity.
         assertEquals(604800, Integer.parseInt(strAt(env(), "holzyn.actor.world.tick-queue-capacity-game-seconds")),
                 "默认 604800=7 游戏天（rate=24 覆盖约 7 真实小时离线）");
         System.setProperty("HOLOZYN_ACTOR_WORLD_TICK_QUEUE_CAPACITY_GAME_SECONDS", "86400");
@@ -78,8 +77,8 @@ class WorldConfigYamlTest {
     @Test
     @DisplayName("P0-1：dispatch-wait-seconds 默认 1100（180→1100 收口），且可被环境变量覆盖")
     void dispatchWaitSecondsResolvedAndOverridable() throws IOException {
-        // 键路径以生产读取方式为准：WorldEngine @Value 读 holzyn.actor.world.dispatch-wait-seconds
-        // （yml 中为 world 下 barrier 的兄弟键，二者同属 6 空格层级）
+        // The key path follows the way production reads it, through the world engine's value injection of the
+        // dispatch wait, which sits beside the barrier keys at the same level.
         assertEquals(1100, Integer.parseInt(strAt(env(), "holzyn.actor.world.dispatch-wait-seconds")),
                 "P0-1 未落地：应为 1100（rate=4 全认知档要求日边界全量 ≈1012s）");
         System.setProperty("HOLOZYN_ACTOR_WORLD_DISPATCH_WAIT_SECONDS", "180");
@@ -104,7 +103,7 @@ class WorldConfigYamlTest {
         assertEquals("true", strAt(env, "holzyn.actor.growth.attention.camera-focus-enabled"));
         assertEquals("50", strAt(env, "holzyn.actor.growth.attention.camera-mid-meters"));
         assertEquals("100", strAt(env, "holzyn.actor.growth.attention.camera-far-meters"));
-        // flow 风格 Map：逐键可读（focus/ambient/dormant）
+        // Flow style map, whose keys are readable one by one for the three attention levels.
         assertEquals("5", strAt(env, "holzyn.actor.growth.attention.memory-l1-cap-by-tier.focus"));
         assertEquals("2", strAt(env, "holzyn.actor.growth.attention.memory-l1-cap-by-tier.dormant"));
         assertEquals("4", strAt(env, "holzyn.actor.growth.attention.memory-l2-top-k-by-tier.focus"));
@@ -131,17 +130,19 @@ class WorldConfigYamlTest {
         assertEquals(Integer.valueOf(1), props.getAttention().getSpaceMemoryTopKByTier().get("dormant"));
         assertEquals(50.0, props.getAttention().getCameraMidMeters(), 1e-9);
         assertEquals(100.0, props.getAttention().getCameraFarMeters(), 1e-9);
-        // N5 既有键仍绑定（未被我方改动）
+        // The existing keys still bind unchanged.
         assertEquals(2, props.getAttention().getPeriodTicks());
     }
 
     @Test
     @DisplayName("R1：world.lookahead 默认值可解析且可被环境变量覆盖（引擎 @Value 键路径）")
     void lookaheadKeysResolveAndOverridable() throws IOException {
-        // 键路径以生产读取方式为准：WorldEngine @Value 读 holzyn.actor.world.lookahead.{enabled,game-minutes}
+        // The key path follows the way production reads it, through the world engine's value injection of the
+        // lookahead switch and lead time.
         assertEquals("true", strAt(env(), "holzyn.actor.world.lookahead.enabled"));
         assertEquals("15", strAt(env(), "holzyn.actor.world.lookahead.game-minutes"));
-        // 环境变量覆盖（松弛绑定：连字符直接删除 → HOLOZYN_ACTOR_WORLD_LOOKAHEAD_GAMEMINUTES）
+        // Environment override, where relaxed binding deletes the hyphens outright, so the variable name carries the
+        // key without separators.
         System.setProperty("HOLOZYN_ACTOR_WORLD_LOOKAHEAD_GAMEMINUTES", "20");
         try {
             assertEquals("20", strAt(env(), "holzyn.actor.world.lookahead.game-minutes"),
@@ -165,11 +166,13 @@ class WorldConfigYamlTest {
     @Test
     @DisplayName("P0-2 遗留根治②：learning.reflection.budget-per-cycle 默认 0（自动浮动）且可被环境变量覆盖")
     void reflectionBudgetKeyResolvesAndOverridable() throws IOException {
-        // 键路径以生产读取方式为准：ReflectionService @Value 读
-        // holzyn.actor.learning.reflection.budget-per-cycle（默认 0=自动浮动：特殊 NPC 数×每日上限）
+        // The key path follows the way production reads it, through the reflection service value injection of the
+        // per cycle budget, where the default of 0 floats automatically as the number of special NPCs times the daily
+        // ceiling.
         assertEquals("0", strAt(env(), "holzyn.actor.learning.reflection.budget-per-cycle"),
                 "默认 0=自动浮动预算（世界人数多时自动放大，无需改配置）");
-        // 环境变量覆盖（松弛绑定：连字符直接删除 → HOLOZYN_ACTOR_LEARNING_REFLECTION_BUDGET_PER_CYCLE）
+        // Environment override, where relaxed binding deletes the hyphens outright, so the documented variable keeps
+        // its underscores between the words of the key.
         System.setProperty("HOLOZYN_ACTOR_LEARNING_REFLECTION_BUDGET_PER_CYCLE", "7");
         try {
             assertEquals("7", strAt(env(), "holzyn.actor.learning.reflection.budget-per-cycle"),
@@ -184,9 +187,9 @@ class WorldConfigYamlTest {
     @Test
     @DisplayName("worldgen 配置契约：max-tokens 8192 / parallelism 3 / roster-limit 20 / story-character-limit 12 且可被环境变量覆盖")
     void worldgenKeysResolveAndOverridable() throws IOException {
-        // 键路径以生产读取方式为准：WorldGenProperties @ConfigurationProperties(prefix = holzyn.actor.worldgen)
-        // ⚠️ 2026-09-29_05 适配：max-tokens 4096→8192（对齐 routing tool 档位）；parallelism/roster-limit 新增
-        // ⚠️ 2026-09-29_06 适配：story-character-limit 新增（story-plan 角色摘要限流）
+        // The key path follows the way production reads it, through the world generation properties binding. The output
+        // ceiling was raised to align with the tool routing tier, and the parallelism, roster limit, and story
+        // character limit were added later.
         assertEquals("8192", strAt(env(), "holzyn.actor.worldgen.max-tokens"),
                 "max-tokens 默认应 8192（tool 档位对齐，防复杂维度截断）");
         assertEquals("3", strAt(env(), "holzyn.actor.worldgen.parallelism"),
@@ -195,9 +198,10 @@ class WorldConfigYamlTest {
                 "roster-limit 默认应 20（character 阵容上限）");
         assertEquals("12", strAt(env(), "holzyn.actor.worldgen.story-character-limit"),
                 "story-character-limit 默认应 12（story-plan 角色摘要注入上限）");
-        // 环境变量覆盖：yml 键为占位符 ${HOLOZYN_ACTOR_WORLDGEN_ROSTER_LIMIT:20}，占位符名=精确匹配 env 名
-        // （冒烟 2026-09-29_05 曾因 yml 缺键 + 只设连字符删除名 HOLOZYN_ACTOR_WORLDGEN_ROSTERLIMIT
-        //  而 @ConfigurationProperties 绑定需连字符删除 → 两径皆失效跑默认 20；补 yml 键后占位符径生效）
+        // Environment override: the yml key is a placeholder whose name matches the environment variable exactly. A
+        // smoke run once failed both routes at once, because the key was missing from the yml and only a
+        // hyphen-stripped variable name had been set, while binding the properties also requires that stripped form,
+        // so both fell back to the default of 20; adding the key made the placeholder route work again.
         System.setProperty("HOLOZYN_ACTOR_WORLDGEN_ROSTER_LIMIT", "5");
         try {
             assertEquals("5", strAt(env(), "holzyn.actor.worldgen.roster-limit"),

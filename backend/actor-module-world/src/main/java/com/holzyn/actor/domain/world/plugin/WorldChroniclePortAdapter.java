@@ -20,8 +20,8 @@ package com.holzyn.actor.domain.world.plugin;
 
 import com.holzyn.actor.domain.world.entity.ActorWorldChronicle;
 import com.holzyn.actor.domain.world.repository.ActorWorldChronicleRepository;
-import com.holzyn.actor.shared.dto.WorldChronicleCommand;
-import com.holzyn.actor.shared.port.WorldChroniclePort;
+import com.holzyn.actor.shared.dto.world.WorldChronicleCommand;
+import com.holzyn.actor.shared.port.world.WorldChroniclePort;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 

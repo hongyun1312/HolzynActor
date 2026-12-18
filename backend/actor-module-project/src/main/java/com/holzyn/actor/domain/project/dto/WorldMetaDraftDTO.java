@@ -29,7 +29,7 @@ package com.holzyn.actor.domain.project.dto;
  *
  * @param genre       题材（八类之一）
  *
- * @param tone        世界程度（casual/light/standard/hard）
+ * @param worldMode   世界模式（daily/normal）
  *
  * @param era         时代背景
  *
@@ -48,7 +48,7 @@ package com.holzyn.actor.domain.project.dto;
 public record WorldMetaDraftDTO(
         String name,
         String genre,
-        String tone,
+        String worldMode,
         String era,
         String geography,
         String factions,

@@ -27,29 +27,28 @@ import org.springframework.stereotype.Service;
 import java.time.LocalDateTime;
 
 /**
- * 群聊配置服务（用户级）。
- * <p>职责：提供每轮回复上限的读取（默认 12）与保存（upsert），
- * 供 GroupChatService 编排读取与前端配置接口调用。</p>
+ * User-level conversation settings (soc.dialogue_config).
+ *
+ * <p>Single writer of the table: the group-chat reply cap and the reply-suggestion flag are both
+ * read here and saved here, so a second caller never has to know how a missing row is defaulted.
+ * Defaults only apply to users without a row; a stored row keeps whatever value it has.
  */
 @Service
 @RequiredArgsConstructor
 public class GroupChatConfigService {
 
-    /** 默认每轮回复上限（一群人围坐闲聊时，一轮 5 句刚够每人开口一次就散场） */
+    /** Default reply cap per round (a dozen lines is enough for everyone at the table to speak once). */
     public static final int DEFAULT_MAX_REPLIES = 12;
 
-    /** 群聊配置仓库 */
+    /** Settings repository. */
     private final ActorGroupChatConfigRepository repository;
 
     /**
-     * 读取用户每轮回复上限（无配置时返回默认 12）。
+     * Reply cap for one round.
      *
-     * <p>注意：库里存在旧版本按当时默认值写入的行时，本方法会照旧返回那个值——
-     * 默认值只对「没有配置行」的用户生效，存量行的抬升由 Flyway 迁移负责。</p>
+     * @param userId owning user
      *
-     * @param userId 归属用户 ID
-     *
-     * @return 每轮回复上限（1~20）
+     * @return cap in 1..20; the default when the user has no row
      */
     public int getMaxReplies(Long userId) {
         return repository.findByUserId(userId)
@@ -59,26 +58,61 @@ public class GroupChatConfigService {
     }
 
     /**
-     * 保存用户每轮回复上限（不存在则新建，存在则更新）。
+     * Save the reply cap (upsert).
      *
-     * @param userId 归属用户 ID
+     * @param userId owning user
      *
-     * @param maxReplies 每轮回复上限（1~20）
+     * @param maxReplies desired cap, 1..20
      *
-     * @return 保存后的上限
+     * @return the stored cap
      */
     public int saveMaxReplies(Long userId, Integer maxReplies) {
         if (maxReplies == null || maxReplies < 1 || maxReplies > 20) {
             throw new BizException(400, "每轮回复上限须在 1~20 之间");
         }
-        ActorGroupChatConfig cfg = repository.findByUserId(userId).orElseGet(() -> {
-            ActorGroupChatConfig c = new ActorGroupChatConfig();
-            c.setUserId(userId);
-            return c;
-        });
+        ActorGroupChatConfig cfg = findOrCreate(userId);
         cfg.setMaxReplies(maxReplies);
         cfg.setUpdatedAt(LocalDateTime.now());
         repository.save(cfg);
         return maxReplies;
+    }
+
+    /**
+     * Whether reply candidates may be generated automatically after a round.
+     *
+     * @param userId owning user
+     *
+     * @return true when the user has no row or the stored flag is true
+     */
+    public boolean isSuggestionsEnabled(Long userId) {
+        return repository.findByUserId(userId)
+                .map(ActorGroupChatConfig::getSuggestionsEnabled)
+                .orElse(Boolean.TRUE);
+    }
+
+    /**
+     * Save the reply-suggestion flag (upsert).
+     *
+     * @param userId owning user
+     *
+     * @param enabled desired value
+     *
+     * @return the stored value
+     */
+    public boolean saveSuggestionsEnabled(Long userId, boolean enabled) {
+        ActorGroupChatConfig cfg = findOrCreate(userId);
+        cfg.setSuggestionsEnabled(enabled);
+        cfg.setUpdatedAt(LocalDateTime.now());
+        repository.save(cfg);
+        return enabled;
+    }
+
+    /** Existing row for the user, or a fresh one with the column defaults. */
+    private ActorGroupChatConfig findOrCreate(Long userId) {
+        return repository.findByUserId(userId).orElseGet(() -> {
+            ActorGroupChatConfig c = new ActorGroupChatConfig();
+            c.setUserId(userId);
+            return c;
+        });
     }
 }

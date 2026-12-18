@@ -18,16 +18,18 @@
 
 // 项目功能域 API：项目 CRUD / 世界观设定 / 角色卡生成 / .holzyn 导入导出
 //
-// R6-A3：函数签名保持不变，内部改调「由 OpenAPI 契约生成的客户端」（./generated）。
+// 函数签名保持不变，内部改调「由 OpenAPI 契约生成的客户端」（./generated）。
 // 生成客户端的方法名 = 契约里的 operationId（如 worldlifecycle_list → worldlifecycleList），
 // 路径来自契约（已由 prefix-v1.mjs 重写为 /api/v1/**）。解包与错误语义统一在 ./client.js。
 import { configuration, unwrap } from './client'
+import { t } from '@/i18n'
 import { WorldLifecycleApi } from './generated/api/world-lifecycle-api'
 import { ProjectApi } from './generated/api/project-api'
 import { ProjectImportApi } from './generated/api/project-import-api'
 import { CharacterApi } from './generated/api/character-api'
 import { WorldEngineApi } from './generated/api/world-engine-api'
 import { AI_TIMEOUT } from './http'
+import http from './http'
 // SSE 流不经过生成客户端（契约描述的是普通响应，EventSource/streamFetch 无法由 axios 表达）
 import { streamFetch, SSE_EVENTS } from '@/shared/sse/sseClient'
 
@@ -46,6 +48,11 @@ export const updateProject = (id, data) => unwrap(worldLifecycleApi.worldlifecyc
 export const deleteProject = (id) => unwrap(worldLifecycleApi.worldlifecycleDelete(id))
 export const fetchWorldSetting = (projectId) => unwrap(projectApi.projectWorldSetting(projectId))
 export const saveWorldSetting = (projectId, data) => unwrap(projectApi.projectSaveWorldSetting(projectId, data))
+// World output language. Hand-written instead of generated: the operation is newer than the
+// generated client, and switching language must not re-save the whole setting (that would drag the
+// knowledge sync along and rewrite sections from a possibly stale form).
+export const updateContentLanguage = (projectId, language) =>
+  http.put(`/api/v1/worlds/${projectId}/content-language`, { language })
 export const generateCards = (projectId) =>
   unwrap(characterApi.characterGenerateCards(projectId, { timeout: AI_TIMEOUT }))
 
@@ -76,7 +83,7 @@ export const importParseStream = async (files, onProgress) => {
   })
   const result = await promise
   if (lastErr) throw lastErr
-  if (!result) throw new Error('解析未返回结果')
+  if (!result) throw new Error(t('shared.api.noResult'))
   return result
 }
 // AI 自动生成符合世界观的角色档案
@@ -86,7 +93,7 @@ export const importGenerateCharacters = (data) =>
 export const importConfirm = (data) => unwrap(projectImportApi.projectimportConfirm(data, { timeout: 60000 }))
 
 // 存档包（.holzyn v3）的导入/导出在 shared/api/worldStore.js：exportWorld / importWorld
-// （V1.1.2-beta.1 M6 删除了 v2 逐表 JSON 的 exportProjectPackage / importProjectPackage）
+// （V1.1.2-beta.1 删除了 v2 逐表 JSON 的 exportProjectPackage / importProjectPackage）
 
 // ==================== 世界引擎配置（运行模式三档 minimal/standard/ultimate） ====================
 // 读取世界引擎配置 → {projectId, runMode, runModeLabel, budgetPerTick, maxStepHours}

@@ -17,7 +17,7 @@
  */
 
 // 决策与协调 API：前瞻推演 / 决策 state delta / 冲突检测与资源占用 / ToM 档位
-// R6-A3：换成生成客户端。参数仍以 params 原样透传（契约只声明了常用键，其余筛选键由后端解释）。
+// 换成生成客户端。参数仍以 params 原样透传（契约只声明了常用键，其余筛选键由后端解释）。
 import { configuration, unwrap } from './client'
 import { DecisionCoordinationApi } from './generated/api/decision-coordination-api'
 

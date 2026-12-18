@@ -27,7 +27,7 @@ import java.util.List;
  * @param reasonCode      原因码（失败/降级必填；成功为 OK）
  * @param observedText    旁人可观察到的结果文本（失败尤其需要）
  * @param durationMinutes 行动耗时（分钟；0=不改变既有节奏）
- * @param effects         效果草稿（M3 才应用；M2 只落 effects_json）
+ * @param effects 效果草稿（才应用； 只落 effects_json）
  * @param adjudicatedBy   裁决者（rule / ai / fallback）
  */
 public record ActionVerdict(Verdict verdict, String reasonCode, String observedText,

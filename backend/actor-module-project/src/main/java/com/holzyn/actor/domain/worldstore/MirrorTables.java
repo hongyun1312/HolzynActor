@@ -30,7 +30,7 @@ import java.util.stream.Collectors;
  * 都存在，世界库缺了它们，任何一条按 {@code userId}/{@code projectId} 关联的查询都会在挂载后返回空。
  * 其余世界表都是世界自己的数据。</p>
  *
- * <p><b>R5 起两侧不同名</b>：世界库的表已改为 10 schema + 去 {@code actor_} 前缀
+ * <p><b> 起两侧不同名</b>：世界库的表已改为 10 schema + 去 {@code actor_} 前缀
  * （{@code sys.setting} 而不是 {@code actor_setting}），目录库要保留数据所以仍是旧名
  * （A4 才在线迁移）。因此本清单从"字符串列表"升级为"旧名 → 世界库限定名"的映射：
  * 复制时读 {@code registryTable}、写 {@code worldTable}，两个名字显式成对出现，
@@ -43,12 +43,12 @@ public final class MirrorTables {
     /**
      * 一张镜像表的两侧名字。
      *
-     * <p>R5 起两侧都进了 10 schema 体系，名字<b>相同</b>（{@code sys.setting}）；保留"成对"这个形状
+ * <p> 起两侧都进了 10 schema 体系，名字<b>相同</b>（{@code sys.setting}）；保留"成对"这个形状
      * 是因为它表达的是"读目录库、写世界库"这两个不同的库，而不是"两个名字"——未来某一侧再改名时，
      * 这里仍然只需要改一个字段，不用去动同步循环。</p>
      *
      * @param registryTable 目录库限定名（{@code schema.table}）
-     * @param worldTable    世界库限定名（{@code schema.table}，R5 基线 v2）
+ * @param worldTable 世界库限定名（{@code schema.table}， 基线 v2）
      */
     public record Entry(String registryTable, String worldTable) {
     }

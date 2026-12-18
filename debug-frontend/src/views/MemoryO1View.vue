@@ -207,7 +207,7 @@ import { ref, onMounted } from 'vue'
 import { get, post } from '../api'
 
 /**
- * 记忆内核 O1 调试页（2026-09-16，O1a+b+c 一屏总览）。
+ * 记忆内核 O1 调试页（O1a+b+c 一屏总览）。
  * 职责：L1 模糊状态（艾宾浩斯 + 睡眠清洗 + 手动触发）、记忆谱系（L1→L2→L3 反向链）、
  * 注入路由（tier 判定预览 + L1 候选排序 + 环形缓冲 trace 回放）。
  * 数据源：/memories/fuzz* / /memories/lineage / /memories/inject-route*。

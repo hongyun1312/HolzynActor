@@ -19,6 +19,7 @@
 package com.holzyn.actor.domain.world.dialog.service;
 
 import com.holzyn.actor.domain.world.fact.service.WorldFactQuery;
+import com.holzyn.actor.shared.util.PromptSections;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -28,7 +29,7 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * 轮末情境缓冲（V1.2 M1 R6 / A7）。
+ * 轮末情境缓冲（V1.2 / A7）。
  * <p>对谈结束后，{@code AgentRuntime.evaluateMembers(after_dialog)} 会为每个 NPC 组装决策情境；
  * 本服务把「本轮对话摘要 + 已知事实 Top-8 + 在场者」暂存到会话级缓冲，供该路径读取。
  * 只保存在内存：情境是「刚刚这一轮」的短时上下文，重启丢失不影响世界状态。</p>
@@ -84,7 +85,7 @@ public class DialogSituationBuffer {
         }
         StringBuilder sb = new StringBuilder();
         if (!rs.summary().isBlank()) {
-            sb.append("【本轮对话】").append(rs.summary());
+            sb.append(PromptSections.THIS_EXCHANGE).append(rs.summary());
         }
         String facts = factsSegment(projectId, characterRef, gameSecond);
         if (!facts.isBlank()) {
@@ -97,12 +98,12 @@ public class DialogSituationBuffer {
             if (sb.length() > 0) {
                 sb.append('\n');
             }
-            sb.append("【在场】").append(String.join("、", rs.presentNames()));
+            sb.append(PromptSections.PRESENT).append(String.join(", ", rs.presentNames()));
         }
         return sb.length() == 0 ? null : sb.toString();
     }
 
-    /** 已知事实 Top-8（复用 M0 digest；失败零阻断）。 */
+    /** 已知事实 Top-8（复用 digest；失败零阻断）。 */
     private String factsSegment(Long projectId, String characterRef, Long gameSecond) {
         if (worldFactQuery == null || projectId == null || characterRef == null || characterRef.isBlank()) {
             return "";

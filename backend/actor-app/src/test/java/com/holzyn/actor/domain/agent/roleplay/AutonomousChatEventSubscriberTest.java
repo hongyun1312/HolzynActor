@@ -17,10 +17,12 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
 /**
- * AutonomousChatEventSubscriber（社会对话层修复 B 层）单元测试（与实现同包，domain/agent/roleplay）。
+ * Unit tests for AutonomousChatEventSubscriber, from layer B of the social dialogue fix, in the same package as the
+ * implementation, domain/agent/roleplay.
  *
- * <p>职责：验证「事件 → 无玩家群聊回应轮」统一接线的事件过滤与护栏——重要度阈值、
- * kind 自触发/反馈环排除（roleplay/relation）、地点必需、总开关、每日上限（跨游戏日重置）。</p>
+ * It verifies the event filtering and guardrails of the unified wiring that turns an event into a group chat response
+ * round without a player: the importance threshold, the exclusion of self-triggering and feedback-loop kinds such as
+ * roleplay and relation, the location requirement, the master switch and the daily cap with its reset across game days.
  */
 class AutonomousChatEventSubscriberTest {
 
@@ -33,18 +35,20 @@ class AutonomousChatEventSubscriberTest {
         worldEventBus = Mockito.mock(WorldEventBus.class);
         autonomousChatService = Mockito.mock(AutonomousChatService.class);
         subscriber = new AutonomousChatEventSubscriber(worldEventBus, autonomousChatService);
-        // @Value 字段在单元测试中不注入，统一回填生产默认值
+        // @Value fields are not injected in unit tests, so the production defaults are filled in explicitly.
         ReflectionTestUtils.setField(subscriber, "chatEnabled", true);
         ReflectionTestUtils.setField(subscriber, "eventResponseEnabled", true);
         ReflectionTestUtils.setField(subscriber, "eventImportanceThreshold", 2);
         ReflectionTestUtils.setField(subscriber, "eventResponseDailyCap", 12);
         ReflectionTestUtils.setField(subscriber, "eventResponseMinGapHours", 1);
-        // B 层 2026-09-25「先查后记账」：前置检查默认放行（个别用例按需覆盖为 false）
+        // Layer B introduced check before charge, so the pre-check passes by default and individual cases
+        // override it to false when needed.
         Mockito.when(autonomousChatService.canTriggerEventResponse(anyLong(), any(), anyString()))
                 .thenReturn(true);
+        com.holzyn.actor.testsupport.PortStubs.fill(subscriber);
     }
 
-    /** 事件构造（kind/重要度/地点/时刻/内容）。 */
+    /** Builds an event from its kind, importance, location, instant and content. */
     private ActorEvent event(String kind, Integer importance, Long locationId, String locationName,
                              Long gameHour, String content) {
         ActorEvent e = new ActorEvent();
@@ -143,7 +147,7 @@ class AutonomousChatEventSubscriberTest {
 
         subscriber.onEvent(event("action", 3, 33L, "青禾茶馆", 130L, "事件1").toView());
         subscriber.onEvent(event("action", 3, 33L, "青禾茶馆", 131L, "事件2").toView());
-        subscriber.onEvent(event("action", 3, 33L, "青禾茶馆", 132L, "事件3").toView()); // 超上限
+        subscriber.onEvent(event("action", 3, 33L, "青禾茶馆", 132L, "事件3").toView()); // Over the cap.
 
         verify(autonomousChatService, times(2)).triggerEventResponseAsync(
                 anyLong(), anyLong(), any(), anyString(), any(), anyString());
@@ -154,9 +158,9 @@ class AutonomousChatEventSubscriberTest {
     void dailyCapResetsNextGameDay() {
         ReflectionTestUtils.setField(subscriber, "eventResponseDailyCap", 1);
 
-        subscriber.onEvent(event("action", 3, 33L, "青禾茶馆", 130L, "第5日事件").toView());   // 第 5 日
-        subscriber.onEvent(event("action", 3, 33L, "青禾茶馆", 131L, "第5日第2件").toView()); // 第 5 日超限
-        subscriber.onEvent(event("action", 3, 33L, "青禾茶馆", 154L, "第6日事件").toView());   // 第 6 日重置
+        subscriber.onEvent(event("action", 3, 33L, "青禾茶馆", 130L, "第5日事件").toView());   // Game day 5.
+        subscriber.onEvent(event("action", 3, 33L, "青禾茶馆", 131L, "第5日第2件").toView()); // Over the cap on game day 5.
+        subscriber.onEvent(event("action", 3, 33L, "青禾茶馆", 154L, "第6日事件").toView());   // Reset on game day 6.
 
         verify(autonomousChatService, times(2)).triggerEventResponseAsync(
                 anyLong(), anyLong(), any(), anyString(), any(), anyString());
@@ -176,7 +180,8 @@ class AutonomousChatEventSubscriberTest {
     void respectsSameLocationMinGap() {
         ReflectionTestUtils.setField(subscriber, "eventResponseMinGapHours", 1);
 
-        // 同一地点（id=33）同一游戏小时连来 3 起事件 → 只开一场（B 层 2026-09-25 修复爆发式烧额度）
+        // Three events arriving at the same location, id=33, within one game hour open only one round, which is the
+        // layer B fix of for burst spending of the quota.
         subscriber.onEvent(event("action", 3, 33L, "青禾茶馆", 130L, "事件1").toView());
         subscriber.onEvent(event("action", 3, 33L, "青禾茶馆", 130L, "事件2").toView());
         subscriber.onEvent(event("action", 3, 33L, "青禾茶馆", 130L, "事件3").toView());
@@ -190,9 +195,9 @@ class AutonomousChatEventSubscriberTest {
     void gapIsPerLocationAndAllowsAfterInterval() {
         ReflectionTestUtils.setField(subscriber, "eventResponseMinGapHours", 1);
 
-        subscriber.onEvent(event("action", 3, 33L, "青禾茶馆", 130L, "茶馆事件").toView());   // 地点 33 首场
-        subscriber.onEvent(event("action", 3, 44L, "青禾集市", 130L, "集市事件").toView());   // 不同地点 → 放行
-        subscriber.onEvent(event("action", 3, 33L, "青禾茶馆", 131L, "茶馆再议").toView());   // 地点 33 满 1 小时 → 放行
+        subscriber.onEvent(event("action", 3, 33L, "青禾茶馆", 130L, "茶馆事件").toView());   // The first round at location 33.
+        subscriber.onEvent(event("action", 3, 44L, "青禾集市", 130L, "集市事件").toView());   // A different location, so it passes.
+        subscriber.onEvent(event("action", 3, 33L, "青禾茶馆", 131L, "茶馆再议").toView());   // One hour has passed at location 33, so it passes.
 
         verify(autonomousChatService, times(3)).triggerEventResponseAsync(
                 anyLong(), anyLong(), any(), anyString(), any(), anyString());
@@ -202,13 +207,14 @@ class AutonomousChatEventSubscriberTest {
     @DisplayName("同地点不足 2 名 NPC → 跳过且不占当日额度（先查后记账，B 层 2026-09-25 修复）")
     void insufficientNpcsSkipsWithoutConsumingQuota() {
         ReflectionTestUtils.setField(subscriber, "eventResponseDailyCap", 1);
-        // 首起事件同地点仅 1 人（不可开轮）→ 不得扣额度；其后事件可开轮
+        // The first event has only one person at the location, so no round can open and no quota may be charged, while
+        // later events can open one.
         Mockito.when(autonomousChatService.canTriggerEventResponse(anyLong(), any(), anyString()))
                 .thenReturn(false, true, true);
 
-        subscriber.onEvent(event("action", 3, 33L, "青禾茶馆", 130L, "无人可议").toView()); // 前置不通过 → 不计额
-        subscriber.onEvent(event("action", 3, 33L, "青禾茶馆", 131L, "有人可议").toView()); // 用掉当日唯一额度
-        subscriber.onEvent(event("action", 3, 33L, "青禾茶馆", 132L, "超额事件").toView()); // 达上限 → 不再触发
+        subscriber.onEvent(event("action", 3, 33L, "青禾茶馆", 130L, "无人可议").toView()); // The pre-check fails, so no quota is charged.
+        subscriber.onEvent(event("action", 3, 33L, "青禾茶馆", 131L, "有人可议").toView()); // The only quota of the day is used.
+        subscriber.onEvent(event("action", 3, 33L, "青禾茶馆", 132L, "超额事件").toView()); // The cap is reached, so nothing triggers again.
 
         verify(autonomousChatService, times(1)).triggerEventResponseAsync(
                 anyLong(), anyLong(), any(), anyString(), any(), anyString());
@@ -218,7 +224,8 @@ class AutonomousChatEventSubscriberTest {
     @DisplayName("每日上限达线仅播报一次（降噪：修复前每起事件各打一行 info）")
     void capBreachLoggedOnceOnly() {
         ReflectionTestUtils.setField(subscriber, "eventResponseDailyCap", 1);
-        // 行为断言：达线后的事件一律不触发（日志降噪为可读性改进，此处锁定行为不变）
+        // Behavioural assertion: events after the cap never trigger anything; the quieter logging is only a readability
+        // improvement and this case locks the behaviour.
         subscriber.onEvent(event("action", 3, 33L, "青禾茶馆", 130L, "首场").toView());
         subscriber.onEvent(event("action", 3, 44L, "青禾集市", 130L, "第二场").toView());
         subscriber.onEvent(event("action", 3, 55L, "青禾村塾", 130L, "第三场").toView());

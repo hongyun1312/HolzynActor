@@ -20,17 +20,17 @@ package com.holzyn.actor.domain.growth.evolution;
 
 import com.holzyn.actor.shared.util.NpcRefs;
 import com.holzyn.actor.domain.growth.stage.GrowthStage;
-import com.holzyn.actor.shared.port.WorkingMemoryPort;
-import com.holzyn.actor.shared.dto.BooleanVerdictView;
-import com.holzyn.actor.shared.dto.DecisionSubjectView;
-import com.holzyn.actor.shared.dto.NpcDiagnosticView;
-import com.holzyn.actor.shared.dto.NpcStateDiagnosticView;
-import com.holzyn.actor.shared.dto.SubjectBooleanVerdictView;
-import com.holzyn.actor.shared.dto.WorldEventView;
-import com.holzyn.actor.shared.port.DecisionGatePort;
-import com.holzyn.actor.shared.port.NpcDiagnosticsPort;
-import com.holzyn.actor.shared.port.StimulusPort;
-import com.holzyn.actor.shared.port.WorldEventListener;
+import com.holzyn.actor.shared.port.memory.WorkingMemoryPort;
+import com.holzyn.actor.shared.dto.decision.BooleanVerdictView;
+import com.holzyn.actor.shared.dto.decision.DecisionSubjectView;
+import com.holzyn.actor.shared.dto.character.NpcDiagnosticView;
+import com.holzyn.actor.shared.dto.character.NpcStateDiagnosticView;
+import com.holzyn.actor.shared.dto.decision.SubjectBooleanVerdictView;
+import com.holzyn.actor.shared.dto.world.WorldEventView;
+import com.holzyn.actor.shared.port.decision.DecisionGatePort;
+import com.holzyn.actor.shared.port.character.NpcDiagnosticsPort;
+import com.holzyn.actor.shared.port.agent.StimulusPort;
+import com.holzyn.actor.shared.port.world.WorldEventListener;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -67,19 +67,23 @@ public class AccidentJudge implements WorldEventListener {
     // ==================== 依赖（字段注入，构造器不变——治理纪律） ====================
 
     /** 决策模型 判定门 */
-    @Autowired(required = false)
+    @Autowired
     private DecisionGatePort decisionGate;
 
     /** 角色档案只读面（存活名单/名称/位置/当前行动； 起不再直连实体仓储） */
-    @Autowired(required = false)
+    @Autowired
     private NpcDiagnosticsPort npcDiagnosticsPort;
 
-    /** L1 工作记忆（意外留痕；null=跳过记忆写入） */
-    @Autowired(required = false)
+    /**
+     * L1 工作记忆（意外留痕）。
+     */
+    @Autowired
     private WorkingMemoryPort workingMemory;
 
-    /** 实时决策打断（意外刺激投递面；null=跳过打断） */
-    @Autowired(required = false)
+    /**
+     * 实时决策打断（意外刺激投递面）。
+     */
+    @Autowired
     private StimulusPort stimulusPort;
 
     // ==================== 对外入口 ====================
@@ -105,7 +109,7 @@ public class AccidentJudge implements WorldEventListener {
         if (event.getImportance() == null || event.getImportance() < 2) {
             return; // 琐碎事件不值得意外判定
         }
-        if (decisionGate == null || !decisionGate.enabled(DecisionGatePort.SCENE_ACCIDENT)) {
+        if (!decisionGate.enabled(DecisionGatePort.SCENE_ACCIDENT)) {
             return; // accident 场景未启用（默认关）→ 零成本跳过
         }
         executor.submit(() -> {
@@ -135,11 +139,9 @@ public class AccidentJudge implements WorldEventListener {
                     buildStateText(projectId, ch, eventText, gameSecond)));
         }
         Map<String, BooleanVerdictView> verdicts = new LinkedHashMap<>();
-        if (decisionGate != null) {
-            for (SubjectBooleanVerdictView verdict : decisionGate.judgeAccident(projectId, subjects)) {
-                if (verdict != null && verdict.subject() != null && verdict.verdict() != null) {
-                    verdicts.put(verdict.subject(), verdict.verdict());
-                }
+        for (SubjectBooleanVerdictView verdict : decisionGate.judgeAccident(projectId, subjects)) {
+            if (verdict != null && verdict.subject() != null && verdict.verdict() != null) {
+                verdicts.put(verdict.subject(), verdict.verdict());
             }
         }
         int hits = 0;
@@ -151,20 +153,16 @@ public class AccidentJudge implements WorldEventListener {
             }
             hits++;
             String why = "遭遇小意外（" + truncate(eventText, 40) + "）";
-            if (workingMemory != null) {
-                try {
-                    workingMemory.writePerception(projectId, npcRef,
-                            "出了点意外：" + why + "，人没事但吓了一跳", 2);
-                } catch (Exception e) {
-                    log.debug("[意外判定] 记忆写入失败（跳过）: ref={} : {}", npcRef, e.getMessage());
-                }
+            try {
+                workingMemory.writePerception(projectId, npcRef,
+                        "出了点意外：" + why + "，人没事但吓了一跳", 2);
+            } catch (Exception e) {
+                log.debug("[意外判定] 记忆写入失败（跳过）: ref={} : {}", npcRef, e.getMessage());
             }
-            if (stimulusPort != null) {
-                try {
-                    stimulusPort.onWorldEvent(projectId, npcRef, why, gameSecond);
-                } catch (Exception e) {
-                    log.debug("[意外判定] 即时决策打断失败（跳过）: ref={} : {}", npcRef, e.getMessage());
-                }
+            try {
+                stimulusPort.onWorldEvent(projectId, npcRef, why, gameSecond);
+            } catch (Exception e) {
+                log.debug("[意外判定] 即时决策打断失败（跳过）: ref={} : {}", npcRef, e.getMessage());
             }
             log.debug("[意外判定] 命中：ref={} 意外={} pTrue={}", npcRef, why,
                     bo.pTrue() == null ? "?" : String.format("%.3f", bo.pTrue()));
@@ -176,9 +174,6 @@ public class AccidentJudge implements WorldEventListener {
 
     /** 存活角色名单（排除 DECEASED；软删已在投影侧过滤）。 */
     private List<NpcDiagnosticView> aliveCharacters(Long projectId) {
-        if (npcDiagnosticsPort == null) {
-            return List.of();
-        }
         List<NpcDiagnosticView> out = new ArrayList<>();
         for (NpcDiagnosticView ch : npcDiagnosticsPort.charactersOfProject(projectId)) {
             if (ch == null || ch.characterId() == null) {
@@ -202,12 +197,10 @@ public class AccidentJudge implements WorldEventListener {
             sb.append("，在").append(truncate(ch.location().trim(), 30));
         }
         NpcStateDiagnosticView st = null;
-        if (npcDiagnosticsPort != null) {
-            try {
-                st = npcDiagnosticsPort.stateOf(projectId, NpcRefs.of(ch.characterId()));
-            } catch (Exception ignored) {
-                // 状态读取失败按未知
-            }
+        try {
+            st = npcDiagnosticsPort.stateOf(projectId, NpcRefs.of(ch.characterId()));
+        } catch (Exception ignored) {
+            // 状态读取失败按未知
         }
         if (st != null) {
             List<String> flags = new ArrayList<>();

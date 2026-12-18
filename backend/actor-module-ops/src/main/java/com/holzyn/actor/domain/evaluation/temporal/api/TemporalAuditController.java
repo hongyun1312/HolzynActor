@@ -122,7 +122,7 @@ public class TemporalAuditController {
     }
 
     /**
-     * 因果蕴含断言（R1-R3，零 AI）。
+ * 因果蕴含断言（零 AI）。
      *
      * @param projectId 项目 ID
      * @param days 回看天数（默认 7）

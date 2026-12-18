@@ -50,4 +50,12 @@ public class MacroStateVO {
 
     /** 是否已初始化（无状态时 false，前端提示先初始化） */
     private boolean initialized = true;
+
+    /**
+     * 这个世界的宏观层是否存在（日常世界为 false）。
+     *
+     * <p>为什么不靠「字段全空」判断：正常世界在首个 tick 之前指标也是空的，两者必须能分开——
+     * 否则日常世界会被前端提示「先初始化宏观」，而它根本没有这一步。</p>
+     */
+    private boolean macroEnabled = true;
 }

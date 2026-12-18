@@ -18,10 +18,11 @@
 
 package com.holzyn.actor.domain.worldgen.service;
 
-import com.holzyn.actor.shared.dto.WorldSettingView;
+import com.holzyn.actor.shared.dto.world.WorldSettingView;
 import com.holzyn.actor.shared.error.BizException;
-import com.holzyn.actor.shared.port.ProjectPort;
-import com.holzyn.actor.shared.port.WorldSeedPort;
+import com.holzyn.actor.shared.port.project.ProjectPort;
+import com.holzyn.actor.shared.port.worldgen.WorldSeedPort;
+import com.holzyn.actor.shared.util.AgeDemography;
 import com.holzyn.actor.domain.worldgen.dto.CreateWorldGenTaskRequest;
 import com.holzyn.actor.domain.worldgen.entity.ActorWorldgenNodeAttempt;
 import com.holzyn.actor.domain.worldgen.entity.ActorWorldgenTask;
@@ -97,12 +98,10 @@ public class WorldGenTaskService {
     private WorldGenStoryPlanService storyPlanService;
 
     /**
-     * 世界观设定仓库（仅用于「生成角色前必须有设定」的前置校验）。
-     *
-     * <p>字段注入 {@code required=false}：本类构造器由 {@code @RequiredArgsConstructor} 生成，
-     * AGENTS §8.1.2 禁止改既有构造器签名；未装配时跳过校验（单测 new 出来的实例照常工作）。</p>
+     * 世界观设定仓库（仅用于「生成角色前必须有设定」的前置校验）。字段注入 {@code required=false}：本类构造器由 {@code @RequiredArgsConstructor} 生成，AGENTS
+     * §8.1.2 禁止改既有构造器签名。
      */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @org.springframework.beans.factory.annotation.Autowired
     private WorldSeedPort worldSeedPort;
 
     /**
@@ -117,9 +116,6 @@ public class WorldGenTaskService {
      * @throws BizException 设定缺失或不完整
      */
     private void requireWorldSettingReady(Long projectId) {
-        if (worldSeedPort == null) {
-            return;
-        }
         WorldSettingView setting = worldSeedPort.latestSetting(projectId);
         if (setting == null || setting.name() == null || setting.name().isBlank()) {
             throw new BizException(400, "请先保存世界观设定（至少填写世界名与地理/势力等一个分节），再生成角色");
@@ -178,11 +174,23 @@ public class WorldGenTaskService {
     private WorldGenPipelineService pipelineService;
 
     /**
-     * character 工作流输入注入：worldSetting/genre 缺省时从项目最新世界设定自动拼装。
+     * character workflow input injection: fill worldSetting, genre and language from the project's
+     * latest world setting when the caller left them out, then attach the cohort plan, the kin pair
+     * plan and the relation catalog.
      *
-     * @param req 创建请求
+     * <p>language is part of the contract, not a nicety: the cast prompt declares an output language
+     * and falls back to Chinese when the input is absent, so an English world that did not pass it
+     * through got a cast named in Chinese transliteration — which then leaks back into every prompt
+     * that mentions those characters.</p>
      *
-     * @param inputs 已冻结的输入 Map（原地补全）
+     * <p>Both plans are always overwritten rather than filled when missing: they are derived from the
+     * requested cast size, so a caller-supplied text would be a second source of truth for the same
+     * numbers, and the guard would then check the roster against a plan nobody was given. They come
+     * from one {@link AgeDemography.Plan} instance so the ages and the kin pairs cannot disagree.</p>
+     *
+     * @param req creation request
+     *
+     * @param inputs already frozen input map (completed in place)
      */
     private void enrichCharacterInputs(CreateWorldGenTaskRequest req, Map<String, String> inputs) {
         if (!WorldGenCharacterService.CODE_CHARACTER_V1.equals(req.workflowCode())
@@ -190,31 +198,35 @@ public class WorldGenTaskService {
             return;
         }
         Map<String, String> injected = characterService.buildCharacterInputs(req.projectId());
-        if ((inputs.get("worldSetting") == null || inputs.get("worldSetting").isBlank())
-                && injected.get("worldSetting") != null && !injected.get("worldSetting").isBlank()) {
-            inputs.put("worldSetting", injected.get("worldSetting"));
-        }
-        if ((inputs.get("genre") == null || inputs.get("genre").isBlank())
-                && injected.get("genre") != null && !injected.get("genre").isBlank()) {
-            inputs.put("genre", injected.get("genre"));
-        }
+        copyMissing(inputs, injected, "worldSetting", "genre", "language");
+        AgeDemography.Plan plan = AgeDemography.planCast(req.projectId(),
+                AgeDemography.parseCastSize(inputs.get("castCount")));
+        inputs.put("agePlan", AgeDemography.promptBlockForCast(plan));
+        inputs.put("pairPlan", AgeDemography.promptBlockForPairs(plan));
+        // Derived from the same code table the parser enforces, so the prompt cannot promise a cap
+        // the parser then rejects.
+        inputs.put("relationCatalog", RelationWebCatalog.promptBlock());
     }
 
     /**
-     * story-plan 工作流输入注入：
-     * worldSetting/characterSummaries/genre 缺省时从项目最新世界设定 + 既有角色自动拼装。
+     * story-plan workflow input injection: worldSetting, characterSummaries, genre and language.
      *
-     * @param req 创建请求
+     * @param req creation request
      *
-     * @param inputs 已冻结的输入 Map（原地补全）
+     * @param inputs already frozen input map (completed in place)
      */
     private void enrichStoryInputs(CreateWorldGenTaskRequest req, Map<String, String> inputs) {
         if (!WorldGenStoryPlanService.CODE_STORY_PLAN_V1.equals(req.workflowCode())
                 || storyPlanService == null) {
             return;
         }
-        Map<String, String> injected = storyPlanService.buildStoryInputs(req.projectId());
-        for (String key : new String[]{"worldSetting", "characterSummaries", "genre"}) {
+        copyMissing(inputs, storyPlanService.buildStoryInputs(req.projectId()),
+                "worldSetting", "characterSummaries", "genre", "language");
+    }
+
+    /** Copy injected values into the input map, leaving anything the caller already set untouched. */
+    private static void copyMissing(Map<String, String> inputs, Map<String, String> injected, String... keys) {
+        for (String key : keys) {
             if ((inputs.get(key) == null || inputs.get(key).isBlank())
                     && injected.get(key) != null && !injected.get(key).isBlank()) {
                 inputs.put(key, injected.get(key));
@@ -235,7 +247,10 @@ public class WorldGenTaskService {
             WorldGenWorkflowVO vo = new WorldGenWorkflowVO();
             vo.setId(w.getId());
             vo.setCode(w.getCode());
-            vo.setName(w.getName());
+            vo.setName(com.holzyn.actor.domain.worldgen.model.WorldGenDisplayNames.workflowName(
+                    com.holzyn.actor.shared.i18n.RequestLanguage.resolve(
+                            com.holzyn.actor.shared.view.ContentLanguage.DEFAULT),
+                    w.getCode(), w.getName()));
             vo.setVersion(w.getVersion());
             vo.setEnabled(w.getEnabled());
             vo.setNodeCount(countNodes(w.getNodesJson()));
@@ -249,6 +264,40 @@ public class WorldGenTaskService {
     }
 
     // ==================== 任务创建 ====================
+
+    /**
+     * 世界观生成工作流必须与世界模式一致（角色/故事规划工作流不受限）。
+     *
+     * <p>日常世界用全量工作流会在第三维直接生成「种族/阶层/势力/权力格局」，那是从源头
+     * 把一个生活向世界变成权力游戏；反过来，正常世界用日常工作流会缺掉宏观设定。
+     * 两种错配都在服务端拒绝，而不是靠前端下拉约束。</p>
+     *
+     * @param projectId    项目 ID
+     *
+     * @param workflowCode 请求的工作流编码
+     *
+     * @throws BizException 工作流与世界模式不匹配（400）
+     */
+    private void requireWorkflowAllowedByMode(Long projectId, String workflowCode) {
+        boolean worldviewFlow = WorldGenWorkflowSeeder.CODE_BUILD_V1.equals(workflowCode)
+                || WorldGenWorkflowSeeder.CODE_BUILD_DAILY_V1.equals(workflowCode);
+        if (!worldviewFlow) {
+            return;
+        }
+        com.holzyn.actor.shared.view.WorldMode mode = com.holzyn.actor.shared.view.WorldMode.NORMAL;
+        try {
+            com.holzyn.actor.shared.dto.project.WorldIndexView index = projectPort.worldIndexOf(projectId);
+            if (index != null) {
+                mode = com.holzyn.actor.shared.view.WorldMode.ofCode(index.worldMode());
+            }
+        } catch (RuntimeException e) {
+            log.debug("[worldgen] 世界模式读取失败，按正常模式校验 project={}：{}", projectId, e.toString());
+        }
+        if (!mode.workflowCode().equals(workflowCode)) {
+            throw new BizException(400, "「" + mode.label() + "」世界只能使用对应的工作流（"
+                    + mode.workflowCode() + "），不能使用 " + workflowCode);
+        }
+    }
 
     /**
      * 创建并异步执行世界观生成任务（POST /api/worldgen/tasks）。
@@ -266,6 +315,10 @@ public class WorldGenTaskService {
         if (req.projectId() == null || !projectPort.exists(req.projectId())) {
             throw new BizException(404, "项目不存在：" + req.projectId());
         }
+        // 世界模式决定世界观从哪来：日常世界只能走日常版工作流，正常世界只能走全量版。
+        // 这道闸放在建任务之前——否则一条"日常世界用 6 维全量工作流"的任务会先烧掉几分钟 AI，
+        // 再把势力写进一个本该只有生活的世界。
+        requireWorkflowAllowedByMode(req.projectId(), req.workflowCode());
         // 角色必须「活在设定里」：没有世界观就没有锚点，AI 只会在真空里造人（用户明确要求不凭空产生角色）。
         // 校验放在建任务前：否则用户要等几分钟才在节点失败里看到原因。
         if (WorldGenCharacterService.CODE_CHARACTER_V1.equals(req.workflowCode())) {
@@ -278,11 +331,17 @@ public class WorldGenTaskService {
             throw new BizException(400, "工作流无可执行节点：" + req.workflowCode());
         }
 
-        // 输入冻结：应用变量默认值 + 必填校验
+        // Input freeze: project-derived inputs first, then variable defaults, then required checks.
+        // Order matters: the defaults include language=中文, so enriching afterwards left every
+        // project-derived value looking like "the caller set it" and the default won.
         Map<String, String> inputs = new LinkedHashMap<>();
         if (req.inputs() != null) {
             inputs.putAll(req.inputs());
         }
+        // character and story-plan workflows pull worldSetting/genre/language from the project so the
+        // cast is anchored in the setting and written in the world's own language.
+        enrichCharacterInputs(req, inputs);
+        enrichStoryInputs(req, inputs);
         for (WorkflowVariable v : def.getVariables()) {
             if (!inputs.containsKey(v.getKey()) && v.getDefaultValue() != null) {
                 inputs.put(v.getKey(), v.getDefaultValue());
@@ -293,10 +352,6 @@ public class WorldGenTaskService {
                 throw new BizException(400, "缺少必填输入：" + v.getKey() + "（" + v.getName() + "）");
             }
         }
-        // 适配：character 工作流自动注入世界设定（worldSetting/genre 缺省时从项目最新设定拼装，
-        // 供阵容节点锚定「角色须活在设定里」；字段注入缺失时降级为不注入，零阻断）
-        enrichCharacterInputs(req, inputs);        // story-plan 适配（_06）：story-plan 工作流自动注入世界设定 + 角色摘要
-        enrichStoryInputs(req, inputs);
         // 生成模式落 input_json（confirm 时读取决定是否串接完整模式）
         inputs.put("_mode", req.mode() == null || req.mode().isBlank()
                 ? CreateWorldGenTaskRequest.MODE_WORLDVIEW_ONLY : req.mode());
@@ -622,7 +677,7 @@ public class WorldGenTaskService {
         WorkflowNode node = def.node(nodeId);
         WorldGenNodeVO vo = new WorldGenNodeVO();
         vo.setNodeId(nodeId);
-        vo.setLabel(node == null ? nodeId : node.getLabel());
+        vo.setLabel(node == null ? nodeId : nodeLabel(node));
         vo.setStepType(node == null ? null : node.getNodeType());
         ActorWorldgenNodeAttempt latest = attempts.get(attempts.size() - 1);
         vo.setStatus(latest.getStatus());
@@ -658,6 +713,20 @@ public class WorldGenTaskService {
     }
 
     /**
+     * Node label in the language in scope.
+     *
+     * @param node node definition
+     *
+     * @return the label the interface should show
+     */
+    private static String nodeLabel(WorkflowNode node) {
+        return com.holzyn.actor.domain.worldgen.model.WorldGenDisplayNames.nodeLabel(
+                com.holzyn.actor.shared.i18n.RequestLanguage.resolve(
+                        com.holzyn.actor.shared.view.ContentLanguage.DEFAULT),
+                node.getId(), node.getLabel());
+    }
+
+    /**
      * 节点定义摘要（按执行顺序；解析失败返回 null，前端回退占位文案）。
      *
      * <p>顺序取 {@code executionOrder}（拓扑序），与任务实际执行顺序一致——若直接按
@@ -677,7 +746,7 @@ public class WorldGenTaskService {
                 if (node == null) {
                     continue;
                 }
-                briefs.add(new WorldGenWorkflowNodeVO(node.getId(), node.getLabel(), node.getNodeType()));
+                briefs.add(new WorldGenWorkflowNodeVO(node.getId(), nodeLabel(node), node.getNodeType()));
             }
             return briefs.isEmpty() ? null : briefs;
         } catch (Exception e) {

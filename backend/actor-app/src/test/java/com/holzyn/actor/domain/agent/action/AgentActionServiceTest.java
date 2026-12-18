@@ -11,7 +11,7 @@ import com.holzyn.actor.domain.memory.service.AgentMemoryService;
 import com.holzyn.actor.domain.npc.profile.entity.ActorCharacter;
 import com.holzyn.actor.domain.npc.profile.repository.ActorCharacterRepository;
 import com.holzyn.actor.domain.project.entity.ActorProject;
-import com.holzyn.actor.shared.port.ProjectPort;
+import com.holzyn.actor.shared.port.project.ProjectPort;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -34,16 +34,19 @@ import static org.mockito.Mockito.when;
 import com.holzyn.actor.domain.agent.action.service.AgentActionService;
 
 /**
- * 行动组件（C2 收编 ActionEngine.execute）单元测试（domain/agent/action，同包）。
- * <p>职责：验证——行动执行（改角色状态/写日志/plan done）、行动事件发布（WorldEventBus.publish）、
- * 记忆沉淀（重要度≥阈值写 observation）、低重要度不沉淀。</p>
+ * Unit tests for the action component, taken over from ActionEngine.execute by C2, in the same package
+ * domain/agent/action.
+ *
+ * It verifies action execution (updating character state, writing the log, marking the plan done), action event
+ * publication through WorldEventBus.publish, memory deposition (writing an observation when importance reaches the
+ * threshold), and the absence of deposition for low importance.
  */
 class AgentActionServiceTest {
 
     private ActorCharacterRepository characterRepository;
     private ActorActionPlanRepository planRepository;
     private ActorActionLogRepository logRepository;
-    private com.holzyn.actor.shared.port.ProjectPort projectPort;
+    private com.holzyn.actor.shared.port.project.ProjectPort projectPort;
     private WorldEventBus worldEventBus;
     private AgentMemoryService agentMemoryService;
     private AgentActionService service;
@@ -53,7 +56,7 @@ class AgentActionServiceTest {
         characterRepository = Mockito.mock(ActorCharacterRepository.class);
         planRepository = Mockito.mock(ActorActionPlanRepository.class);
         logRepository = Mockito.mock(ActorActionLogRepository.class);
-        projectPort = Mockito.mock(com.holzyn.actor.shared.port.ProjectPort.class);
+        projectPort = Mockito.mock(com.holzyn.actor.shared.port.project.ProjectPort.class);
         ActionSseHub actionSseHub = Mockito.mock(ActionSseHub.class);
         IdentityPort currentUserProvider = Mockito.mock(IdentityPort.class);
         worldEventBus = Mockito.mock(WorldEventBus.class);
@@ -69,12 +72,16 @@ class AgentActionServiceTest {
                 projectPort, actionSseHub, currentUserProvider, worldEventBus,
                 com.holzyn.actor.testsupport.ViewFixtures.memoryPort(agentMemoryService),
                 new ObjectMapper(),
-                // 重复行动回查：本套件不覆盖合并逻辑，返回空结果即可（null 时服务内部跳过检查）
-                Mockito.mock(com.holzyn.actor.shared.port.WorldEventQueryPort.class));
-        // @Value 字段在单元测试中不注入，统一回填生产默认值
+                // Duplicate action lookup: this suite does not cover merge logic, so an empty result is enough (a null
+                // makes the service skip the check internally).
+                Mockito.mock(com.holzyn.actor.shared.port.world.WorldEventQueryPort.class),
+                // Language stub: a null language renders the Chinese note, which is what these assertions pin.
+                Mockito.mock(com.holzyn.actor.shared.port.world.WorldSettingPort.class));
+        // @Value fields are not injected in unit tests, so the production defaults are filled in explicitly.
         ReflectionTestUtils.setField(service, "actionMemoryImportanceThreshold", 4);
         when(planRepository.save(any(ActorActionPlan.class))).thenAnswer(inv -> inv.getArgument(0));
         when(logRepository.save(any(ActorActionLog.class))).thenAnswer(inv -> inv.getArgument(0));
+        com.holzyn.actor.testsupport.PortStubs.fill(service);
     }
 
     private ActorActionPlan plan(String actionJson) {
@@ -83,13 +90,14 @@ class AgentActionServiceTest {
         p.setCharacterId(3L);
         p.setActionJson(actionJson);
         p.setStatus("planned");
-        // 端口写面按 id 定位行：不登记这一行，markDone/recordVerdict 就写不到这份实体上
+        // The write side of the port locates rows by id: without registering this row, markDone and recordVerdict
+        // cannot write to this entity.
         when(planRepository.findById(42L)).thenReturn(Optional.of(p));
         return p;
     }
 
-    /** 实体 → 契约视图（服务的执行入口收 {@code ActionPlanView}）。 */
-    private static com.holzyn.actor.shared.dto.ActionPlanView viewOf(ActorActionPlan p) {
+    /** Entity to contract view; the execution entry point of the service takes an ActionPlanView. */
+    private static com.holzyn.actor.shared.dto.agent.ActionPlanView viewOf(ActorActionPlan p) {
         return com.holzyn.actor.testsupport.ViewFixtures.plan()
                 .planId(p.getId()).characterId(p.getCharacterId())
                 .actionJson(p.getActionJson()).status(p.getStatus()).build();
@@ -116,13 +124,15 @@ class AgentActionServiceTest {
 
     private void stubBase(ActorCharacter ch) {
         when(characterRepository.findById(3L)).thenReturn(Optional.of(ch));
-        //：项目归属经 P17 投影（id + owner），不再注入项目仓储
+        // project ownership comes through the P17 projection (id plus owner), and the project repository is
+        // no longer injected.
         when(projectPort.projectOf(100L)).thenReturn(
-                new com.holzyn.actor.shared.dto.ProjectView(100L, 1L, null, null));
+                new com.holzyn.actor.shared.dto.project.ProjectView(100L, 1L, null, null));
     }
 
     /**
-     * 行动执行：改角色状态 + plan done + 发布行动事件 + 高重要度（urgency=5≥4）写 observation 记忆。
+     * Action execution updates character state, marks the plan done, publishes the action event, and writes an
+     * observation memory for high importance, where urgency=5 is at least the threshold of 4.
      */
     @Test
     void executeUpdatesStatePublishesEventAndWritesMemory() {
@@ -131,7 +141,8 @@ class AgentActionServiceTest {
         ActorActionPlan row = plan(decisionJson(5));
         service.execute(viewOf(row));
 
-        // R7：MemoryPort 走 4 参重载（决策来源由 MemoryWrite 的 byAi 位表达，不再作为独立实参）
+        // MemoryPort uses the four-argument overload; the decision source is carried by the byAi flag of
+        // MemoryWrite instead of a separate argument.
         verify(agentMemoryService).recordObservation(eq(100L), eq("npc:3"),
                 eq("前往城东市场采购药材（目标：城东市场）"), eq(5));
         verify(worldEventBus).publish(eq(1L), eq(100L), any());
@@ -139,7 +150,8 @@ class AgentActionServiceTest {
     }
 
     /**
-     * 低重要度行动（urgency=3 < 阈值 4）不沉淀记忆，但行动仍正常完成 + 事件发布。
+     * A low-importance action, urgency=3 below the threshold of 4, deposits no memory, yet the action still completes
+     * normally and the event is still published.
      */
     @Test
     void lowUrgencySkipsMemoryButActionCompletes() {
@@ -154,7 +166,8 @@ class AgentActionServiceTest {
     }
 
     /**
-     * 行动执行失败（决策 JSON 非法）→ 状态置 cancelled，不发布事件（异常捕获降级）。
+     * A failed action execution caused by illegal decision JSON sets the state to cancelled and publishes no event,
+     * because the exception is caught and handled by degradation.
      */
     @Test
     void executeFailureMarksCancelled() {
@@ -167,9 +180,12 @@ class AgentActionServiceTest {
     }
 
     /**
-     * 已软删除角色的存量计划：执行入口直接取消，不得发事件/写记忆/改状态。
-     * <p>回归背景（2026-11-06 七日跑）：角色删除只置 deleted=1，删除前排下的计划仍会被
-     * 定时执行器扫到并真实执行，出现「已删除的人还在行动」的幽灵行为。</p>
+     * Existing plans of an already soft-deleted character are cancelled right at the execution entry: no event, no
+     * memory write and no state change is allowed.
+     *
+ * Regression background from the seven-day run: deleting a character only sets deleted=1, and plans
+     * scheduled before the deletion were still picked up by the scheduled executor and really executed, producing the
+     * ghost behaviour of a deleted person still acting.
      */
     @Test
     void deletedCharacterPlanIsCancelledWithoutSideEffects() {
@@ -185,13 +201,15 @@ class AgentActionServiceTest {
         verify(agentMemoryService, never()).recordObservation(any(), any(), any(), any(), any());
     }
 
-    // ==================== 治理批次 0 · 卡1 回归：特殊 NPC move 行动 locationId 归一 ====================
+    // ============= Governance batch 0, card 1 regression: locationId normalisation for special NPC move actions =============
 
     /**
-     * G-ACTION-LOC-01（卡1 回归断言，起始 PASS）：特殊 NPC move 行动后 locationId 归一正确 +
-     * onNpcMoved 挂钩不被卡1 修复波及。
-     * <p>与 G-CROWD-LOC-01 互为对照：特殊路径已对（L192 normalizeLocationId + L196 挂钩）、
-     * 人群路径待修（applyCrowdAction 不写 locationId）。</p>
+     * G-ACTION-LOC-01, the card 1 regression assertion, which already passed at the start: after a move action of a
+     * special NPC the locationId is normalised correctly, and the onNpcMoved hook is not disturbed by the card 1 fix.
+     *
+     * It is the counterpart of G-CROWD-LOC-01: the special path was already correct (normalizeLocationId around line
+     * 192 plus the hook around line 196), while the crowd path still needed fixing, because applyCrowdAction does not
+     * write locationId.
      */
     @Test
     void execute_moveAction_normalizesLocationIdAndHooksSandbox() {
@@ -204,15 +222,22 @@ class AgentActionServiceTest {
         ch.setLocationId(5L);
         when(characterRepository.findById(5L)).thenReturn(Optional.of(ch));
         when(projectPort.projectOf(1L)).thenReturn(
-                new com.holzyn.actor.shared.dto.ProjectView(1L, 1L, null, null));
-        // 地点归一真实服务（内存地点表：集市=21）
-        com.holzyn.actor.shared.port.LocationQueryPort locPort =
-                Mockito.mock(com.holzyn.actor.shared.port.LocationQueryPort.class);
+                new com.holzyn.actor.shared.dto.project.ProjectView(1L, 1L, null, null));
+        // The real location normalisation service, backed by an in-memory location table where the market is 21.
+        com.holzyn.actor.shared.port.world.LocationQueryPort locPort =
+                Mockito.mock(com.holzyn.actor.shared.port.world.LocationQueryPort.class);
         when(locPort.canonicalLocationName(1L, "集市")).thenReturn("集市");
         when(locPort.locationIdOf(1L, "集市")).thenReturn(21L);
         ReflectionTestUtils.setField(service, "locationQueryPort", locPort);
-        com.holzyn.actor.shared.port.SandboxStatePort sandbox =
-                Mockito.mock(com.holzyn.actor.shared.port.SandboxStatePort.class);
+        // The authoritative movement port fails here, which is the only case where the sandbox teleport fallback runs;
+        // the movement path itself is asserted right below.
+        com.holzyn.actor.shared.port.map.MovementPort movement =
+                Mockito.mock(com.holzyn.actor.shared.port.map.MovementPort.class);
+        Mockito.doThrow(new IllegalStateException("移动通道不可用")).when(movement)
+                .startMove(anyLong(), any(), any(), any(), any(), any(), any());
+        ReflectionTestUtils.setField(service, "movementService", movement);
+        com.holzyn.actor.shared.port.map.SandboxStatePort sandbox =
+                Mockito.mock(com.holzyn.actor.shared.port.map.SandboxStatePort.class);
         ReflectionTestUtils.setField(service, "worldSandboxStateService", sandbox);
 
         ActorActionPlan p = new ActorActionPlan();
@@ -227,18 +252,23 @@ class AgentActionServiceTest {
 
         assertEquals("集市", ch.getLocation(), "中间态：位置已更新");
         assertEquals(21L, ch.getLocationId(), "move 行动后 locationId 归一（集市=21）");
+        verify(movement).startMove(eq(1L), eq("npc:5"), eq("special"),
+                eq(com.holzyn.actor.shared.port.map.MovementPort.REASON_DECISION), any(), any(), any());
         verify(sandbox).onNpcMoved(eq(1L), eq("npc:5"), eq("special"), eq("集市"), any(), isNull());
     }
 
 
-    // ============ 2026-09-27 第 2 轮长跑缺陷 P2-10 回归：AI 行动回写 actor_state.activity_state ============
+    // ========== long-run defect P2-10 regression: AI actions write back actor_state.activity_state ==========
 
     /**
-     * P2-10 回归（移动语义）：{@code all-npc-hourly=true}（全员走 AI 决策）时，程序化两条路径
-     * （applyCrowdAction / programmaticUpdate）都不再执行，{@code actor_state.activity_state}
-     * 曾恒为初始值 {@code idle}（第 2 轮长跑实测 23/23 全 idle，导演视角看不到「此刻在做什么」）。
-     * 本类是所有 AI 行动的唯一执行出口 → 必须按映射表唯一来源 {@code toActivityState} 回写：
-     * 「前往城东市场采购药材」含移动语义 → {@code walk}，且 last_action=行动原文。
+     * P2-10 regression for movement semantics: with all-npc-hourly=true, where every NPC goes through AI decision
+     * making, both programmatic paths (applyCrowdAction and programmaticUpdate) no longer run, and
+ * actor_state.activity_state used to stay at its initial value idle. of the long run measured 23 NPCs out
+     * of 23 as idle, so the director view could not see what anyone was doing at that moment.
+     *
+     * This class is the only execution outlet for AI actions, so it must write back through toActivityState, the
+     * single source provided by the mapping table: "going to the east market to buy herbs" carries movement
+     * semantics, hence walk, and last_action holds the original action text.
      */
     @Test
     void execute_mapsActionTextToActivityState_walk() {
@@ -254,8 +284,8 @@ class AgentActionServiceTest {
     }
 
     /**
-     * P2-10 回归（非移动语义）：同一写入点按映射表给出 {@code rest}——
-     * 证明回写走的是共用映射表（而非在行动层硬编码某一种状态）。
+     * P2-10 regression for non-movement semantics: the same write point yields rest from the mapping table, which
+     * proves the write-back goes through the shared table instead of hard-coding one state in the action layer.
      */
     @Test
     void execute_mapsActionTextToActivityState_rest() {
@@ -271,19 +301,21 @@ class AgentActionServiceTest {
         verify(activity).setActivity(eq(100L), eq("npc:3"), eq("rest"), eq("回屋就寝歇息"));
     }
 
-    // ============ P4：裁决结论不再由角色侧写 ============
+    // ========== P4: the adjudication verdict is no longer written on the character side ==========
     //
-    // 这里原有 executeWithVerdictFailCancelsAndPublishesFailure / executeWithVerdictPartialRunsNormally
-    // 两条用例：它们断言的是「角色侧写 verdict 三列 + 发 source=adjudication 的失败事件」。
-    // P4 把这两件事收进世界的 ActionResolutionService（单一写者、同一事务），判定逻辑
-    // 随实现迁到 actor-module-world 的 ActionResolutionServiceTest。
+    // Two cases used to live here, executeWithVerdictFailCancelsAndPublishesFailure and
+    // executeWithVerdictPartialRunsNormally. They asserted that the character side writes the three verdict columns and
+    // publishes the failure event with source=adjudication. P4 moved both responsibilities into the world-side
+    // ActionResolutionService, as a single writer inside the same transaction, and the decision logic moved with the
+    // implementation to ActionResolutionServiceTest in actor-module-world.
 
-    // ============ 2026-11-07 闭环实测回归：speak_to 的 target 是「人」，不能写成 location ============
+    // ========== closed-loop regression: the target of speak_to is a person, not a location ==========
 
     /**
-     * 回归：speak 决策的 target 命中项目内角色名时，位置应落到该角色当前所在地，
-     * 而不是把人物名写进 {@code actor_profile.location}（实测 npc:65 行动后 location=沈伯远，
-     * 后续当前位置/同地点可见性/事实过滤全部失真）。
+     * Regression: when the target of a speak decision matches a character name inside the project, the position must
+     * resolve to where that character currently is, instead of writing a person name into actor_profile.location. A
+     * real run left npc:65 with location set to Shen Boyuan after acting, which corrupted the current position,
+     * same-location visibility and fact filtering alike.
      */
     @Test
     @DisplayName("speak 行动目标是角色：位置取对方所在地，绝不写成人物名")
@@ -298,6 +330,12 @@ class AgentActionServiceTest {
         target.setLocation("长明灯塔");
         when(characterRepository.findByProjectIdAndDeletedOrderByIdAsc(100L, 0))
                 .thenReturn(List.of(ch, target));
+        // The resolved destination still has to be a known place, so the location table knows the lighthouse.
+        com.holzyn.actor.shared.port.world.LocationQueryPort locPort =
+                Mockito.mock(com.holzyn.actor.shared.port.world.LocationQueryPort.class);
+        when(locPort.canonicalLocationName(100L, "长明灯塔")).thenReturn("长明灯塔");
+        when(locPort.locationIdOf(100L, "长明灯塔")).thenReturn(31L);
+        ReflectionTestUtils.setField(service, "locationQueryPort", locPort);
 
         service.execute(viewOf(plan("{\"type\":\"speak\",\"action\":\"向沈伯远拱手问安\",\"target\":\"沈伯远\","
                 + "\"reason\":\"同族长辈\",\"urgency\":2}")));
@@ -306,7 +344,8 @@ class AgentActionServiceTest {
     }
 
     /**
-     * 回归：目标是角色但对方地点未知 → 保持行动者原位置，不做任何猜测。
+     * Regression: when the target is a character whose location is unknown, the actor keeps its original position and
+     * no guess is made.
      */
     @Test
     @DisplayName("speak 行动目标角色无地点：位置保持原值")
@@ -328,8 +367,9 @@ class AgentActionServiceTest {
     }
 
     /**
-     * 回归：主动性计划的行动事件 gameHour 取 {@code _initiative.createdGameSecond/3600}，
-     * 而不是执行瞬间的持久化时钟（引擎 tick 结束才拨钟，实测「扫描 16:00、事件 14:00」）。
+     * Regression: the gameHour of the action event of an initiative plan comes from _initiative.createdGameSecond
+     * divided by 3600, not from the persisted clock at the instant of execution. The engine advances the clock only at
+     * the end of a tick, and a real run recorded a scan at 16:00 against events stamped 14:00.
      */
     @Test
     @DisplayName("initiative 行动事件使用计划扫描时刻作为 gameHour")

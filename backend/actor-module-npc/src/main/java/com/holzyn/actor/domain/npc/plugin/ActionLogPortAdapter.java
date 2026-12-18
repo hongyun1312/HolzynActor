@@ -20,8 +20,8 @@ package com.holzyn.actor.domain.npc.plugin;
 
 import com.holzyn.actor.domain.npc.action.entity.ActorActionLog;
 import com.holzyn.actor.domain.npc.action.repository.ActorActionLogRepository;
-import com.holzyn.actor.shared.dto.ActionLogView;
-import com.holzyn.actor.shared.port.ActionLogPort;
+import com.holzyn.actor.shared.dto.character.ActionLogView;
+import com.holzyn.actor.shared.port.character.ActionLogPort;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;

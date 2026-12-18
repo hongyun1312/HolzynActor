@@ -32,7 +32,7 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * M2「地形语义化」守门测试：契约定下的方位，地形上必须真的长成那个样子。
+ * 「地形语义化」守门测试：契约定下的方位，地形上必须真的长成那个样子。
  *
  * <p>为什么必须有这个测试：地形生成的参数链很长（AI 契约 → TerrainSemantics → TerrainParams →
  * TerrainGenerator），任何一环把「方位角」解释错（比如用了旋转后的局部坐标系、把罗盘角当成

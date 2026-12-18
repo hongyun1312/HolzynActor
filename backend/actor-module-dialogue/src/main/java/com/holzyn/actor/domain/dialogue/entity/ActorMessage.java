@@ -34,11 +34,11 @@ public class ActorMessage {
 
     /**
      * 世界事件注入 AI 上下文的前缀（语义梳理， A5）：
-     * 事件消息存储为 role=system/type=event，组装侧统一以该前缀作为「情境段」注入
-     * （单聊 ChatService.toAiMessage 与群聊 GroupChatService 共用，避免前缀漂移）；
-     * 语义：事件是「世界发生了什么」的情境，不是系统指令。
+     * An event row is stored as role=system/type=event, and both the single-chat and the group-chat
+     * assemblers prepend this prefix when injecting it, so the two can never drift apart. An event is
+     * context about what happened in the world, not an instruction.
      */
-    public static final String EVENT_CONTEXT_PREFIX = "【世界事件】";
+    public static final String EVENT_CONTEXT_PREFIX = "【World event】";
 
     /** 主键（自增） */
     @Id
@@ -69,7 +69,16 @@ public class ActorMessage {
     @Column(name = "raw_stream", columnDefinition = "LONGTEXT")
     private String rawStream;
 
-    /** SSE 状态：streaming / done / failed */
+    /**
+     * Player reply suggestions generated for this turn: a JSON array of {tone,text}.
+     *
+     * <p>Stored on the message it answers so the client shows a batch only while that message is
+     * still the last one; nothing is cleared by a background job.
+     */
+    @Column(name = "suggestions_json", columnDefinition = "LONGTEXT")
+    private String suggestionsJson;
+
+    /** SSE 状态：streaming / done / failed / stopped（stopped=玩家主动停止，正文是片段） */
     @Column(length = 10, nullable = false)
     private String status = "done";
 
@@ -96,11 +105,11 @@ public class ActorMessage {
     /**
      * 插入前回调：填充时间与默认值。
      */
-    /** 世界时间轴（游戏秒）：R5 起由 {@code WorldTimeListener} 统一填充，读不到时钟写 0 并告警。 */
+    /** 世界时间轴（游戏秒）： 起由 {@code WorldTimeListener} 统一填充，读不到时钟写 0 并告警。 */
     @Column(name = "game_second")
     private Long gameSecond;
 
-    /** 乐观锁版本号（R5 标准列）：JPA {@code @Version} 维护，每次更新 +1。 */
+    /** 乐观锁版本号（标准列）：JPA {@code @Version} 维护，每次更新 +1。 */
     @Version
     @Column(name = "row_version", nullable = false)
     private long rowVersion;

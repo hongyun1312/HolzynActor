@@ -24,11 +24,11 @@ import com.holzyn.actor.domain.world.entity.ActorOperatingMode;
 import com.holzyn.actor.domain.world.repository.ActorOperatingModeRepository;
 import com.holzyn.actor.domain.world.service.WorldClockService;
 import com.holzyn.actor.domain.world.vo.WorldClockVO;
-import com.holzyn.actor.shared.dto.ModeView;
+import com.holzyn.actor.shared.dto.world.ModeView;
 import com.holzyn.actor.shared.error.BizException;
-import com.holzyn.actor.shared.port.DecisionActivationPort;
+import com.holzyn.actor.shared.port.decision.DecisionActivationPort;
 import com.holzyn.actor.shared.port.IdentityPort;
-import com.holzyn.actor.shared.port.WorldEngineConfigPort;
+import com.holzyn.actor.shared.port.world.WorldEngineConfigPort;
 import com.holzyn.actor.shared.util.ModeCapabilities;
 import com.holzyn.actor.shared.util.ModeCapabilityState;
 import com.holzyn.actor.shared.util.OperatingMode;
@@ -185,22 +185,6 @@ class OperatingModeServiceTest {
     }
 
     @Test
-    @DisplayName("世界 → 陪伴：冻结世界并关闭常驻开关（这一层没有世界可跑）")
-    void switchToCompanionStopsWorld() {
-        when(repository.findByProjectId(PROJECT_ID)).thenReturn(Optional.of(row("world", false, true, false)));
-        when(worldClockService.findClockView(PROJECT_ID))
-                .thenReturn(clock(false, 1), clock(true, 0));
-        when(engineConfigPort.realtimeDecisionEnabled(PROJECT_ID)).thenReturn(false);
-
-        service.switchMode(PROJECT_ID, OperatingMode.COMPANION, "manual", false);
-
-        ArgumentCaptor<WorldClockDTO> clockCap = ArgumentCaptor.forClass(WorldClockDTO.class);
-        verify(worldClockService).updateClock(eq(PROJECT_ID), eq(1L), clockCap.capture());
-        assertTrue(clockCap.getValue().paused());
-        assertEquals(0, clockCap.getValue().worldRunning());
-    }
-
-    @Test
     @DisplayName("聊天 → 世界（确认解冻）：解冻世界但不自动打开实时决策")
     void switchBackToWorldThaws() {
         when(repository.findByProjectId(PROJECT_ID)).thenReturn(Optional.of(row("chat", true, true, false)));
@@ -235,16 +219,15 @@ class OperatingModeServiceTest {
     void capabilityOfRejectsUnknownToken() {
         assertThrows(IllegalArgumentException.class,
                 () -> service.capabilityOf(PROJECT_ID, "not.a.capability"));
-        // 缺行项目按世界模式：陪伴空间与任何世界无关，在世界模式里不可用
-        assertEquals(ModeCapabilityState.UNAVAILABLE,
-                service.capabilityOf(PROJECT_ID, ModeCapabilities.COMPANION_SPACE));
+        assertEquals(ModeCapabilityState.SWITCH_REQUIRED,
+                service.capabilityOf(PROJECT_ID, ModeCapabilities.DIALOGUE_FROZEN));
     }
 
     @Test
-    @DisplayName("能力矩阵：三个模式各一行，键集与词表一致")
+    @DisplayName("能力矩阵：两个模式各一行，键集与词表一致")
     void capabilityMatrixCoversAllModes() {
         ModeCapabilityMatrixView matrix = service.capabilityMatrix();
-        assertEquals(3, matrix.modes().size());
+        assertEquals(2, matrix.modes().size());
         assertEquals(ModeCapabilities.ALL, matrix.capabilities());
         for (ModeCapabilityMatrixView.ModeEntry entry : matrix.modes()) {
             assertEquals(ModeCapabilities.ALL.size(), entry.states().size());

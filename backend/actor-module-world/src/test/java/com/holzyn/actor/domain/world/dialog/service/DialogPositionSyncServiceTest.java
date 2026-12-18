@@ -18,10 +18,10 @@
 
 package com.holzyn.actor.domain.world.dialog.service;
 
-import com.holzyn.actor.shared.dto.CharacterProfileView;
-import com.holzyn.actor.shared.dto.MapNpcPosition;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
+import com.holzyn.actor.shared.dto.map.MapNpcPosition;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
-import com.holzyn.actor.shared.port.MapRuntimePort;
+import com.holzyn.actor.shared.port.map.MapRuntimePort;
 import com.holzyn.actor.domain.world.entity.ActorWorldLocation;
 import com.holzyn.actor.domain.world.repository.WorldLocationRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -43,7 +43,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * 对话位置同步测试（V1.2 M1 R3/A4）。
+ * 对话位置同步测试（V1.2 /A4）。
  *
  * <p>写坐标必须走 {@link MapRuntimePort}（地图域坐标的单一写入口）；同步保留旧行的
  * mapId/朝向/室内/活动/特征，地点解析不到时零写入（绝不把人物丢到 0,0）。</p>

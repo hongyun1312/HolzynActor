@@ -1,7 +1,7 @@
 package com.holzyn.actor.ai.spring;
 
 import com.holzyn.actor.shared.error.AiCallException;
-import com.holzyn.actor.shared.dto.AiProviderConfig;
+import com.holzyn.actor.shared.dto.ai.AiProviderConfig;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.openai.OpenAiChatModel;
 
@@ -12,7 +12,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * DynamicChatModelFactory 单元测试（AI 接入层重构 M1，2026-09-02，方案 §9 M1）。
+ * DynamicChatModelFactory 单元测试（AI 接入层重构，方案 §9）。
  * <p>职责：验证模型工厂——①按 AiProviderConfig 构建 OpenAiChatModel；②同配置缓存复用（同一实例）；
  * ③配置变更（Key/模型名/Base URL）惰性失效重建（用户决策 Q4 = 惰性校验 + 快照比对）；
  * ④模型名缺失抛 AiCallException；⑤invalidate 显式逐键清除。</p>

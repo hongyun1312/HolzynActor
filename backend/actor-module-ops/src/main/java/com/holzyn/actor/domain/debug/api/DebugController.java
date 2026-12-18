@@ -19,8 +19,8 @@
 package com.holzyn.actor.domain.debug.api;
 
 import com.holzyn.actor.shared.error.BizException;
-import com.holzyn.actor.shared.dto.NpcDiagnosticView;
-import com.holzyn.actor.shared.port.NpcDiagnosticsPort;
+import com.holzyn.actor.shared.dto.character.NpcDiagnosticView;
+import com.holzyn.actor.shared.port.character.NpcDiagnosticsPort;
 import com.holzyn.actor.domain.debug.entity.ActorAiCallLog;
 import com.holzyn.actor.domain.debug.repository.ActorAiCallLogRepository;
 import com.holzyn.actor.domain.debug.service.DebugAgentOverviewService;
@@ -33,7 +33,7 @@ import com.holzyn.actor.domain.debug.service.DebugOverviewService;
 import com.holzyn.actor.domain.debug.service.DebugTraceService;
 import com.holzyn.actor.domain.debug.service.DebugUsageStatsService;
 import com.holzyn.actor.shared.util.AiUsageTexts;
-import com.holzyn.actor.shared.port.ProjectPort;
+import com.holzyn.actor.shared.port.project.ProjectPort;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -47,13 +47,9 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
-import jakarta.persistence.criteria.Predicate;
-import java.time.LocalDate;
-import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 
@@ -80,7 +76,7 @@ public class DebugController {
     private final DebugDbService dbService;
     private final DebugEventHub eventHub;
     private final DebugConfigService configService;
-    private final com.holzyn.actor.shared.port.ProjectPort projectPort;
+    private final com.holzyn.actor.shared.port.project.ProjectPort projectPort;
     /** 诊断只读端口（调试台不再直连 actor_profile） */
     private final NpcDiagnosticsPort npcDiagnosticsPort;
 
@@ -97,7 +93,7 @@ public class DebugController {
     }
 
     /**
-     * 世界引擎快照（W-2 最小回滚手段前置，B3）：按项目 dump 世界关键表为 JSON——
+ * 世界引擎快照（W-2 最小回滚手段前置）：按项目 dump 世界关键表为 JSON——
      * 时钟（world_running/暂停/推进位置/回补基准）+ 引擎配置（预算/步长）+ 角色/居民状态 +
      * 近期事件 + 近期 AI 调用。调试前端「世界快照」入口消费；纯只读。
      *
@@ -391,10 +387,10 @@ public class DebugController {
         return traceService.characterTraces(characterId, limit);
     }
 
-    // ==================== ③.2 漂移度量视图（R4，） ====================
+    // ==================== ③.2 漂移度量视图（） ====================
 
     /**
-     * 漂移度量聚合（R4：目标一致率/矛盾率/Token 成本 + 按日趋势 + 按角色排行）。
+ * 漂移度量聚合（目标一致率/矛盾率/Token 成本 + 按日趋势 + 按角色排行）。
      * <p>数据源：actor_character_goal（目标状态占比）+ actor_memory kind=reflection（矛盾关键词
      * 命中占比）+ actor_ai_call_log（窗口内 Token 成本，按日/按角色聚合）。</p>
      *
@@ -427,7 +423,7 @@ public class DebugController {
         m.put("projectName", projectName(l.getProjectId()));
         m.put("characterId", l.getCharacterId());
         m.put("characterName", characterName(l.getCharacterId()));
-        // B5（决策链路）：trace_id（业务动作级贯穿）/ attempt（重试尝试序号）/ step_type（环节类型）/ content（非 AI 环节摘要）
+        // （决策链路）：trace_id（业务动作级贯穿）/ attempt（重试尝试序号）/ step_type（环节类型）/ content（非 AI 环节摘要）
         m.put("traceId", l.getTraceId());
         m.put("attempt", l.getAttempt());
         m.put("stepType", l.getStepType());
@@ -500,58 +496,8 @@ public class DebugController {
      */
     private Specification<ActorAiCallLog> buildAiCallSpec(Long projectId, String scene, String status,
                                                           String keyword, String startDate, String endDate) {
-        return (root, query, cb) -> {
-            List<Predicate> ps = new ArrayList<>();
-            if (projectId != null) {
-                ps.add(cb.equal(root.get("projectId"), projectId));
-            }
-            if (scene != null && !scene.isBlank()) {
-                ps.add(cb.equal(root.get("scene"), scene));
-            }
-            if (status != null && !status.isBlank()) {
-                ps.add(cb.equal(root.get("status"), status));
-            }
-            if (keyword != null && !keyword.isBlank()) {
-                String like = "%" + keyword.trim().toLowerCase(Locale.ROOT) + "%";
-                ps.add(cb.or(
-                        cb.like(cb.lower(root.get("systemPrompt")), like),
-                        cb.like(cb.lower(root.get("userPrompt")), like),
-                        cb.like(cb.lower(root.get("response")), like),
-                        cb.like(cb.lower(cb.coalesce(root.get("errorMessage"), "")), like)
-                ));
-            }
-            if (startDate != null && !startDate.isBlank()) {
-                LocalDateTime start = parseDateStart(startDate);
-                if (start != null) {
-                    ps.add(cb.greaterThanOrEqualTo(root.get("createdAt"), start));
-                }
-            }
-            if (endDate != null && !endDate.isBlank()) {
-                LocalDateTime end = parseDateEnd(endDate);
-                if (end != null) {
-                    ps.add(cb.lessThanOrEqualTo(root.get("createdAt"), end));
-                }
-            }
-            return cb.and(ps.toArray(new Predicate[0]));
-        };
-    }
-
-    /** 日期 → 当天起始（可空，解析失败返回 null） */
-    private LocalDateTime parseDateStart(String raw) {
-        try {
-            return LocalDate.parse(raw.trim()).atStartOfDay();
-        } catch (Exception e) {
-            return null;
-        }
-    }
-
-    /** 日期 → 当天结束（可空） */
-    private LocalDateTime parseDateEnd(String raw) {
-        try {
-            return LocalDate.parse(raw.trim()).atStartOfDay().plusDays(1).minusNanos(1);
-        } catch (Exception e) {
-            return null;
-        }
+        return com.holzyn.actor.domain.debug.service.AiCallLogSpecs.filter(
+                projectId, null, scene, status, keyword, startDate, endDate);
     }
 
     // ==================== ④ 用量聚合 ====================

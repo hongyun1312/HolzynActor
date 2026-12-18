@@ -19,13 +19,13 @@
 package com.holzyn.actor.domain.dialogue.service;
 
 import com.holzyn.actor.shared.error.AiCallException;
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiChatResult;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
 import com.holzyn.actor.shared.util.TokenEstimator;
 import com.holzyn.actor.shared.port.AiGateway;
 import com.holzyn.actor.shared.error.BizException;
 import com.holzyn.actor.shared.util.NpcRefs;
-import com.holzyn.actor.shared.port.MemoryPort;
+import com.holzyn.actor.shared.port.memory.MemoryPort;
 import com.holzyn.actor.shared.port.PromptCatalog;
 import com.holzyn.actor.shared.port.TraceContextPort;
 import com.holzyn.actor.domain.dialogue.dto.DialogueConsolidationApplyDTO;
@@ -38,8 +38,8 @@ import com.holzyn.actor.domain.dialogue.vo.DialogueConsolidationVO;
 import com.holzyn.actor.domain.dialogue.vo.DialogueGroupMemberVO;
 import com.holzyn.actor.domain.dialogue.vo.PlayerRelationVO;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
-import com.holzyn.actor.shared.dto.MemoryWrite;
-import com.holzyn.actor.shared.dto.AiUsageRecord;
+import com.holzyn.actor.shared.dto.memory.MemoryWrite;
+import com.holzyn.actor.shared.dto.ai.AiUsageRecord;
 import com.holzyn.actor.shared.port.UsageMeter;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -58,7 +58,7 @@ import com.holzyn.actor.domain.dialogue.service.DialogueContextAssembler;
 import com.holzyn.actor.domain.dialogue.service.DialogueRelationService;
 
 /**
- * 对谈沉淀服务（M6 沉淀收尾）。
+ * 对谈沉淀服务（沉淀收尾）。
  * <p>职责：把会话最近的对话<b>显式沉淀</b>为——① 玩家-角色关系 delta（好感/信任/阶段/备注/
  * 「关系状态摘要」，写 {@code actor_talk_player_relation}，version 幂等）+ ② 该角色 NPC 记忆
  * 「与玩家的活动」（走既有记忆写入通道 {@link AgentMemoryService#recordObservation}）+
@@ -136,7 +136,7 @@ public class DialogueConsolidationService {
     private DialogueRelationService relationService;
 
     /** NPC 记忆写入通道（P03 MemoryPort，替代直连 AgentMemoryService） */
-    @Autowired(required = false)
+    @Autowired
     private MemoryPort agentMemoryService;
 
     /** 关系行仓库（preview 只读当前值，不惰性创建——保持 preview 零写入） */
@@ -144,11 +144,11 @@ public class DialogueConsolidationService {
     private ActorPlayerRelationRepository relationRepository;
 
     /** 角色名契约（名字走 P01，不再直连 actor_profile 仓储） */
-    @Autowired(required = false)
+    @Autowired
     private CharacterQueryPort characterQueryPort;
 
     /** 用量日志（scene=dialogue_consolidation 记账，仅 preview 发生 AI 调用；：P16 契约） */
-    @Autowired(required = false)
+    @Autowired
     private UsageMeter usageLogService;
 
     /** 决策链路上下文（P25，替代静态工具 AiCallContext） */
@@ -161,7 +161,7 @@ public class DialogueConsolidationService {
 
     /** AI 网关（非流式 JSON 抽取） */
     @Lazy
-    @Autowired(required = false)
+    @Autowired
     private AiGateway aiChatGateway;
 
     // ==================== 确认卡片（AI 抽取，只读不落库） ====================
@@ -349,40 +349,43 @@ public class DialogueConsolidationService {
      */
     private List<ExtractedRelation> extract(Long userId, Long projectId, ActorDialogueSession session,
                                             List<ScopeChar> scope, String playerName, List<String> dialogLines) {
-        if (aiChatGateway == null) {
-            throw new BizException(500, "AI 网关未就绪，暂时无法沉淀");
-        }
         StringBuilder charactersContext = new StringBuilder();
         for (ScopeChar sc : scope) {
             ActorPlayerRelation r = currentRelation(projectId, sc.characterRef());
             charactersContext.append("- ").append(sc.characterName() == null ? sc.characterRef() : sc.characterName())
-                    .append("（").append(sc.characterRef()).append("）：当前关系 好感 ")
-                    .append(r == null || r.getAffinity() == null ? 0 : r.getAffinity()).append("/信任 ")
-                    .append(r == null || r.getTrust() == null ? 0 : r.getTrust()).append("/阶段「")
-                    .append(r == null || r.getStage() == null ? "陌生" : r.getStage()).append("」\n");
+                    .append(" (").append(sc.characterRef()).append("): affinity ")
+                    .append(r == null || r.getAffinity() == null ? 0 : r.getAffinity()).append(" / trust ")
+                    .append(r == null || r.getTrust() == null ? 0 : r.getTrust()).append(" / stage \"")
+                    .append(r == null || r.getStage() == null ? "stranger" : r.getStage()).append("\"\n");
         }
         StringBuilder dialog = new StringBuilder();
         for (String line : dialogLines) {
             dialog.append(line).append("\n");
         }
-        // 2026-10-13 第 61 轮真实冒烟抓修★：旧 system 只说「只输出 JSON」，契约只在模板里（「见模板契约」），
-        // 运行时未注入 → 模型自由发挥成中文键变体 {"赵万金":{"关系_delta":{…}}} → parseRelations 严格读
-        // relations 数组全部丢弃 → preview 恒返回空卡片（沉淀功能实际不可用）。修复：契约内联进 system，
-        // 键名/结构强制锁定（character_ref 必须取自【对谈角色】列表）。
-        String system = "你是对谈沉淀记录员：从玩家与对谈角色的对话中，克制地判定每位角色的关系变化与值得记住的记忆要点。"
-                + "严格只输出如下 JSON，键名与结构不得改动、不要输出任何其他文字："
-                + "{\"relations\":[{\"character_ref\":\"角色引用\",\"affinity_delta\":整数,\"trust_delta\":整数,"
-                + "\"stage\":\"新关系阶段或保持\",\"note\":\"备注或省略\","
-                + "\"state_summary\":\"跨会话关系状态摘要(≤80字)\",\"memory_points\":[\"要点1\",\"要点2\"]}]}"
-                + "约束：1. affinity_delta/trust_delta 为 -20~20 的整数，无明显变化用 0，不要臆测或大幅波动；"
-                + "2. stage 无变化则不填（保持现状）；note/state_summary 无内容可省略；"
-                + "3. memory_points 只写明确发生的与玩家的活动/共识/承诺（每条 ≤60 字，1~3 条），宁缺毋滥；"
-                + "4. 无实质变化时 relations 可为空数组；"
-                + "5. character_ref 必须写纯引用（如 npc:3），不要附带角色名或括号。";
-        String user = "【对谈角色】\n" + charactersContext
-                + "【玩家】" + playerName + "\n"
-                + "【最近对话】\n" + dialog
-                + "\n【任务】为每位对谈角色输出关系 delta 与记忆要点（character_ref 必须取自【对谈角色】列表）。";
+        // Fixed after a real run: the old system only said "output JSON" while
+        // the contract lived in the template ("see template contract") and was never injected at run
+        // time, so the model invented key variants and parseRelations dropped every relation, leaving
+        // the preview permanently empty. Fix: inline the contract in system and pin the key names.
+        String system = "You consolidate conversations. From the dialogue between the player and the"
+                + " characters, judge each character's relationship change and what is worth remembering,"
+                + " conservatively. Output exactly this JSON, with these key names and structure, and"
+                + " nothing else:"
+                + "{\"relations\":[{\"character_ref\":\"character ref\",\"affinity_delta\":integer,"
+                + "\"trust_delta\":integer,\"stage\":\"new stage or keep\",\"note\":\"optional note\","
+                + "\"state_summary\":\"cross-session relationship summary (80 characters or less)\","
+                + "\"memory_points\":[\"point 1\",\"point 2\"]}]}"
+                + "Rules: 1. affinity_delta and trust_delta are integers in -20..20; use 0 for no clear"
+                + " change and never guess or swing wildly; 2. leave stage out when it does not change;"
+                + " note and state_summary may be omitted when empty; 3. memory_points record only events,"
+                + " agreements or promises that clearly happened with the player (60 characters or less"
+                + " each, one to three of them); 4. relations may be an empty array when nothing"
+                + " substantial changed; 5. character_ref must be the bare ref (e.g. npc:3), with no name"
+                + " or brackets attached.";
+        String user = "[Characters]\n" + charactersContext
+                + "[Player] " + playerName + "\n"
+                + "[Recent conversation]\n" + dialog
+                + "\n[Task] For each character output the relationship deltas and memory points"
+                + " (character_ref must come from the [Characters] list).";
         AiChatRequest request = new AiChatRequest(null,
                 List.of(new AiChatRequest.ChatMessage("system", system),
                         new AiChatRequest.ChatMessage("user", user)),
@@ -415,9 +418,6 @@ public class DialogueConsolidationService {
     /** 用量记账（仅 preview 的 AI 抽取；失败忽略）。 */
     private void recordUsage(Long userId, Long projectId, List<ScopeChar> scope,
                              AiChatRequest request, String answer, AiChatResult result) {
-        if (usageLogService == null) {
-            return;
-        }
         try {
             Long npcId = scope.isEmpty() ? null : NpcRefs.idOf(scope.get(0).characterRef());
             Integer in = result.promptTokens() != null ? result.promptTokens()
@@ -472,10 +472,15 @@ public class DialogueConsolidationService {
                 continue;
             }
             String role = m.getRole();
+            // Speech only: consolidation feeds memory, so a stage direction or an inner thought must not land there.
+            String spoken = com.holzyn.actor.shared.util.DialogueFormat.speechOnly(m.getContent());
+            if (spoken.isBlank()) {
+                continue;
+            }
             if ("user".equals(role)) {
-                out.add("玩家：" + m.getContent().trim());
+                out.add("玩家：" + spoken);
             } else if ("assistant".equals(role) || "group".equals(role)) {
-                out.add(nameOf(m.getCharacterRef()) + "：" + m.getContent().trim());
+                out.add(nameOf(m.getCharacterRef()) + "：" + spoken);
             }
         }
         return out;
@@ -484,7 +489,7 @@ public class DialogueConsolidationService {
     /** 写该角色的 NPC 记忆要点（「与{玩家}的对谈：…」；既有记忆通道去重 + 预算淘汰；单条失败跳过）。 */
     private int writeMemories(Long projectId, String characterRef, String playerName, List<String> memoryPoints) {
         int written = 0;
-        if (agentMemoryService == null || memoryPoints == null || memoryPoints.isEmpty()) {
+        if (memoryPoints == null || memoryPoints.isEmpty()) {
             return 0;
         }
         String who = playerName == null || playerName.isBlank() ? "你" : playerName;
@@ -524,18 +529,16 @@ public class DialogueConsolidationService {
         if (characterRef == null || characterRef.isBlank()) {
             return "角色";
         }
-        if (characterQueryPort != null) {
-            try {
-                Long id = NpcRefs.idOf(characterRef);
-                if (id != null) {
-                    String n = characterQueryPort.nameOf(id);
-                    if (n != null && !n.isBlank()) {
-                        return n;
-                    }
+        try {
+            Long id = NpcRefs.idOf(characterRef);
+            if (id != null) {
+                String n = characterQueryPort.nameOf(id);
+                if (n != null && !n.isBlank()) {
+                    return n;
                 }
-            } catch (Exception e) {
-                log.debug("[对谈沉淀] 角色名解析失败（回退引用）: {}", e.getMessage());
             }
+        } catch (Exception e) {
+            log.debug("[对谈沉淀] 角色名解析失败（回退引用）: {}", e.getMessage());
         }
         return characterRef;
     }
@@ -573,7 +576,7 @@ public class DialogueConsolidationService {
             if (n == null || !n.isObject()) {
                 continue;
             }
-            // 2026-10-13 第 61 轮冒烟抓修★：模型可能把 character_ref 写成带名变体「赵万金（npc:3）」
+            // 第 61 轮冒烟抓修★：模型可能把 character_ref 写成带名变体「赵万金（npc:3）」
             // （角色清单展示格式）→ 容错归一为允许集内的纯引用，避免被越界过滤丢弃
             String ref = normalizeRef(textOrNull(n.get("character_ref")), allowedRefs);
             if (ref == null) {

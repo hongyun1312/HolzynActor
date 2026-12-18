@@ -17,7 +17,7 @@
  */
 
 //
-// 世界（存档）生命周期 API（V1.1.2-beta.1 M5 建立，M6 补导入/导出）
+// 世界（存档）生命周期 API（V1.1.2-beta.1 建立， 补导入/导出）
 //
 // 这一层的唯一职责：把后端 WorldLifecycleController（`/api/worlds`）的动作
 // 映射成前端可用的函数（列表/详情/当前/新建/打开/关闭/改名删除/清单/导出/导入）。**不在这里拼项目/世界的领域语义**——列表只为世界画廊服务，
@@ -28,6 +28,7 @@
 // 避免世界画廊里一半"项目"一半"世界"。
 //
 import axios from 'axios'
+import { t } from '@/i18n'
 import http from './http'
 import { configuration, unwrap } from './client'
 import { WorldLifecycleApi } from './generated/api/world-lifecycle-api'
@@ -140,7 +141,7 @@ export const exportWorld = async (id) => {
   const blob = resp.data
   if (blob && blob.type && blob.type.indexOf('application/json') === 0) {
     const text = await blob.text()
-    let msg = '导出失败'
+    let msg = t('shared.api.exportFailed')
     try {
       const parsed = JSON.parse(text)
       msg = parsed.message || msg

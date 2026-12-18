@@ -40,7 +40,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 
 /**
- * 模拟账本实现（R4a-A3；施工图 §4.4 / §6.2 / §6.5）——{@code actor_sim_journal} 的<b>唯一写入口</b>。
+ * 模拟账本实现（施工图 §4.4 / §6.2 / §6.5）——{@code actor_sim_journal} 的<b>唯一写入口</b>。
  *
  * <p><b>它做什么</b>：两个来源（{@code WORLD} 世界事件 / {@code DOMAIN} 域事件旁路）往同一张表追加行，
  * 按时间窗回放，按真实时间保留，按单世界上限削峰。写入唯一入口是 {@link #append}——
@@ -60,7 +60,7 @@ import java.util.function.Consumer;
  * </ul>
  *
  * <p><b>为什么 {@code enabled} 默认 false</b>：默认开着会让所有存量世界的每条事件多一次 insert，
- * 而 R4a 还没有回放消费方——无收益成本。运维显式打开前应先确认 {@code V219} 已在世界库执行
+ * 而 还没有回放消费方——无收益成本。运维显式打开前应先确认 {@code V219} 已在世界库执行
  * （否则每条写入都降级，日志会刷 ERROR，这一点在 {@code /actuator/modules} 的
  * {@code journalStatus=DEGRADED} 上也看得见）。</p>
  *

@@ -35,8 +35,8 @@ import com.holzyn.actor.domain.mapgen.model.MapAssetType;
 import com.holzyn.actor.domain.mapgen.model.MapProfile;
 import com.holzyn.actor.domain.mapnav.algo.NavGrid;
 import com.holzyn.actor.domain.mapnav.algo.NavGridCodec;
-import com.holzyn.actor.shared.dto.ClockView;
-import com.holzyn.actor.shared.port.WorldRuntimePort;
+import com.holzyn.actor.shared.dto.world.ClockView;
+import com.holzyn.actor.shared.port.world.WorldRuntimePort;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -83,6 +83,9 @@ public class MapGenOrchestrator {
     /** 正在跑的项目（幂等锁） */
     private static final Set<Long> RUNNING = ConcurrentHashMap.newKeySet();
 
+    /** 已尝试续跑的地图/阶段（同一张图同一阶段只自动恢复一次；失败后交给用户重跑） */
+    private static final Set<String> RESUME_ATTEMPTED = ConcurrentHashMap.newKeySet();
+
     /** 阶段中文名（SSE 与 DB 用同一套文案） */
     private static final Map<String, String> STAGE_NAMES = Map.of(
             "S0", "世界档案", "S1", "地形", "S2", "建筑资产",
@@ -105,7 +108,7 @@ public class MapGenOrchestrator {
     private final WorldRuntimePort worldRuntimePort;
 
     /**
-     * 导航缓存失效钩子（地图可编辑布局 · M2）：S4 重跑后道路/建筑就变了，
+ * 导航缓存失效钩子（地图可编辑布局）：S4 重跑后道路/建筑就变了，
      * 运行期还在用旧代价场会让 NPC 绕着「已经不在那儿的房子」走。
      * 非必装配（单测直接 new 出来时为 null，跳过）。
      */
@@ -126,7 +129,7 @@ public class MapGenOrchestrator {
     private com.holzyn.actor.domain.mapnav.repository.ActorNpcPathRepository npcPathRepository;
 
     /**
-     * 手改重放钩子（地图可编辑布局 · M4）：S4 落位把要素整张重建了，
+ * 手改重放钩子（地图可编辑布局）：S4 落位把要素整张重建了，
      * 这里立刻把用户的覆盖层按 {@code feature_code} 贴回去——重跑一次不该抹掉手改。
      * null=未装配[单测]跳过。
      */
@@ -147,7 +150,7 @@ public class MapGenOrchestrator {
     /**
      * 启动一次完整生成（建行 + 异步跑，立刻返回）。
      *
-     * <p><b>种子语义（地图可编辑布局 · M4）</b>：不传种子且不要求重掷时，沿用上一张图的种子。
+ * <p><b>种子语义（地图可编辑布局）</b>：不传种子且不要求重掷时，沿用上一张图的种子。
      * 原因不是省事——布局覆盖层是按 {@code feature_code} 重放的（决策 #7），种子一变，
      * {@code f_house_stone_4} 就落到另一块地上，重放只能全部丢弃，用户的编辑等于白做。
      * 想换一座岛就显式传种子或 {@code reroll=true}。</p>
@@ -259,6 +262,38 @@ public class MapGenOrchestrator {
         return RUNNING.contains(projectId);
     }
 
+    /**
+     * Resumes a run that was cut off mid-pipeline, once per map and stage.
+     *
+     * Switching worlds closes the schemas the generation thread writes to, so the thread dies and the
+     * row stays at {@code running}. Nothing used to pick it up again: the page kept showing a
+     * half-built map with no residents. The first overview read after the world is open again restarts
+     * from the stage that was interrupted, and each map/stage pair is attempted once so a map that
+     * keeps failing cannot spin.
+     *
+     * @param projectId project whose latest map should be checked
+     */
+    public void resumeIfInterrupted(Long projectId) {
+        if (projectId == null || !props.isEnabled() || RUNNING.contains(projectId)) {
+            return;
+        }
+        var overview = query.overview(projectId);
+        if (overview == null || !"running".equalsIgnoreCase(overview.getStatus())) {
+            return;
+        }
+        String stage = overview.getStage() == null ? "S0" : overview.getStage().trim().toUpperCase(Locale.ROOT);
+        int fromStage = MapPersistService.stageIndex(stage);
+        String key = projectId + ":" + overview.getId() + ":" + stage;
+        if (!RESUME_ATTEMPTED.add(key)) {
+            return;
+        }
+        hub.beginRun(projectId);
+        hub.log(projectId, "[恢复] 上次生成在 " + stage + " 阶段中断，从该阶段续跑（map=" + overview.getId() + "）");
+        log.info("[mapgen] 检测到中断的生成（project={}, map={}, stage={}），从 {} 续跑",
+                projectId, overview.getId(), stage, stage);
+        submit(overview.getId(), projectId, fromStage);
+    }
+
     // ==================== 异步调度 ====================
 
     /** 提交异步任务（幂等锁在 finally 释放，异常也不会把项目永久锁死）。 */
@@ -324,7 +359,7 @@ public class MapGenOrchestrator {
             stage = "S1";
             beginStage(projectId, mapId, "S1");
             long t1 = System.currentTimeMillis();
-            // M2 地形语义化：把契约的区域方位/高程/植被写进地形参数，
+            // 地形语义化：把契约的区域方位/高程/植被写进地形参数，
             // 让「新月形海湾、北端海岬、南岸滩涂、东侧雾林」真的长在地形上。
             int regionCount = TerrainSemantics.apply(profile.params(), brief);
             TerrainData terrain = TerrainGenerator.generate(profile.params());
@@ -387,7 +422,7 @@ public class MapGenOrchestrator {
                 specs.add(t.toPlacerSpec());
             }
             MapPlacer.Result placed = MapPlacer.place(terrain, profile.params(), seed * 31 + 7,
-                    specs, plan.roads(), allSites, brief);
+                    specs, plan.roads(), allSites, brief, profile.eraLevel(), profile.coastal());
             persist.savePlacement(mapId, placed);
             // 手改重放：S4 刚刚重建了全部要素，把覆盖层按 feature_code 贴回去
             if (layoutOverrideService != null) {
@@ -428,11 +463,11 @@ public class MapGenOrchestrator {
                 // 合成图只是「给人看的自检产物」，画失败不该让整张图变 failed
                 log.warn("[mapgen] 写实底图生成失败（不影响地图数据）：{}", e.getMessage());
             }
-            // 角色日程（M7）：家 → 工作地 → 集市 → 夜归。让图上的人真的在走动。
+            // 角色日程：家 → 工作地 → 集市 → 夜归。让图上的人真的在走动。
             long tRoutine = System.currentTimeMillis();
             int routineCount = 0;
             try {
-                var routines = routineService.build(projectId, mapId, placed.features());
+                var routines = routineService.build(projectId, mapId, placed.features(), profile.eraLevel());
                 persist.saveRoutines(mapId, routines);
                 routineCount = routines.size();
             } catch (Exception e) {

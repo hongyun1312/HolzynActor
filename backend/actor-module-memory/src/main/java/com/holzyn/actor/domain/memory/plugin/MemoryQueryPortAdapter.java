@@ -24,16 +24,16 @@ import com.holzyn.actor.domain.memory.entity.ActorCoreMemory;
 import com.holzyn.actor.domain.memory.entity.ActorMemory;
 import com.holzyn.actor.domain.memory.repository.ActorCoreMemoryRepository;
 import com.holzyn.actor.domain.memory.repository.ActorMemoryRepository;
-import com.holzyn.actor.shared.dto.CoreMemoryView;
-import com.holzyn.actor.shared.dto.MemoryEntryView;
-import com.holzyn.actor.shared.dto.MemoryEvidenceView;
-import com.holzyn.actor.shared.port.MemoryQueryPort;
+import com.holzyn.actor.shared.dto.memory.CoreMemoryView;
+import com.holzyn.actor.shared.dto.memory.MemoryEntryView;
+import com.holzyn.actor.shared.dto.memory.MemoryEvidenceView;
+import com.holzyn.actor.shared.port.memory.MemoryQueryPort;
 
 import java.util.ArrayList;
 import java.util.List;
 
 /**
- * {@link MemoryQueryPort} 的过渡实现（P116， 新增；R7 随 memory 构件收口）。
+ * {@link MemoryQueryPort} 的过渡实现（P116， 新增； 随 memory 构件收口）。
  *
  * <p><b>为什么不直接让调用方拿仓储</b>：成长域原来自己拿 {@code ActorMemoryRepository} 查两张表，
  * 于是「按 createdAt 倒序、过滤 deleted、只要 L2 的四列」这套口径在每个调用方各写一遍。

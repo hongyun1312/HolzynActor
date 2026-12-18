@@ -36,8 +36,8 @@ import com.holzyn.actor.domain.dialogue.service.DialogueWorldbookService;
 
 /**
  * 对谈上下文配置/用量服务（零 AI，只读）。
- * <p>职责：① 上下文配置视图（M4：作者注释 + 滚动窗口摘要 + 世界书条目数）——供前端
- * 上下文面板展示与编辑回填；② 上下文用量估算（M4：消息/段字符 + 估算 token，复用
+ * <p>职责：① 上下文配置视图（作者注释 + 滚动窗口摘要 + 世界书条目数）——供前端
+ * 上下文面板展示与编辑回填；② 上下文用量估算（消息/段字符 + 估算 token，复用
  * {@link TokenEstimator}）——token 用量实时显示。真实 token 由供应商返回并记入
  * actor_usage_log（scene=dialogue_chat 等），本服务只做本地展示估算。</p>
  * <p><b>边界</b>：本服务零 AI、只读；配置写入口 = {@link DialogueSessionService}

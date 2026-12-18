@@ -28,10 +28,10 @@ import com.holzyn.actor.domain.world.fact.service.FactSweepService;
 import com.holzyn.actor.domain.world.fact.service.WorldFactQuery;
 import com.holzyn.actor.domain.world.fact.service.WorldFactService;
 import com.holzyn.actor.domain.world.fact.service.WorldFactViews;
-import com.holzyn.actor.shared.dto.WorldFactCommand;
-import com.holzyn.actor.shared.dto.WorldFactKnowledgeView;
-import com.holzyn.actor.shared.dto.WorldFactView;
-import com.holzyn.actor.shared.port.WorldFactPort;
+import com.holzyn.actor.shared.dto.world.WorldFactCommand;
+import com.holzyn.actor.shared.dto.world.WorldFactKnowledgeView;
+import com.holzyn.actor.shared.dto.world.WorldFactView;
+import com.holzyn.actor.shared.port.world.WorldFactPort;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Component;
 
@@ -43,7 +43,7 @@ import java.util.List;
  *
  * <p><b>为什么住在 {@code domain.world.plugin}</b>：它把「事实表的存储细节」翻译成契约。
  * 宿主模块（item / craft / equip / market / agent）从此只见 {@link WorldFactView}，
- * 不再 import {@code ActorWorldFact} 与四个仓储——这正是 B5 收尾要消掉的那条边。</p>
+ * 不再 import {@code ActorWorldFact} 与四个仓储——这正是 收尾要消掉的那条边。</p>
  *
  * <p><b>为什么 {@code authority} 在边界上转一次</b>：契约用字符串（不把世界域枚举变成跨模块常量），
  * world 内部仍用 {@link FactAuthority} 强类型。转换只发生在这一处，非法值回落 {@code BRAIN}

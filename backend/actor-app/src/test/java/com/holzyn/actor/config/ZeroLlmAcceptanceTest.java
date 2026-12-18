@@ -1,8 +1,8 @@
 package com.holzyn.actor.app.config;
 
 import com.holzyn.actor.shared.error.AiCallException;
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiChatResult;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
 import com.holzyn.actor.ai.spring.AiSpringChatGateway;
 import com.holzyn.actor.shared.port.IdentityPort;
 import com.holzyn.actor.domain.agent.brain.service.BrainProfileService;
@@ -10,7 +10,7 @@ import com.holzyn.actor.domain.agent.brain.strategy.DecisionContext;
 import com.holzyn.actor.domain.agent.brain.strategy.DevelopmentalGatingStrategy;
 import com.holzyn.actor.domain.agent.brain.strategy.NpcKind;
 import com.holzyn.actor.domain.agent.brain.strategy.SelfCheckStrategy;
-import com.holzyn.actor.shared.port.WorldEventPublishPort;
+import com.holzyn.actor.shared.port.world.WorldEventPublishPort;
 import com.holzyn.actor.domain.agent.learning.ReflectionService;
 import com.holzyn.actor.domain.memory.service.AgentMemoryService;
 import com.holzyn.actor.domain.agent.memory.ProactiveRetrievalService;
@@ -25,12 +25,12 @@ import com.holzyn.actor.domain.debug.service.AiCallContext;
 import com.holzyn.actor.domain.debug.service.AiCallTrace;
 import com.holzyn.actor.domain.growth.config.GrowthProperties;
 import com.holzyn.actor.domain.growth.infant.InfantBehaviorService;
-import com.holzyn.actor.shared.dto.NpcDiagnosticView;
-import com.holzyn.actor.shared.dto.NpcNeedDraft;
-import com.holzyn.actor.shared.dto.NpcStateDiagnosticView;
-import com.holzyn.actor.shared.port.CharacterCommandPort;
-import com.holzyn.actor.shared.port.NpcDiagnosticsPort;
-import com.holzyn.actor.shared.port.NpcStatePort;
+import com.holzyn.actor.shared.dto.character.NpcDiagnosticView;
+import com.holzyn.actor.shared.dto.character.NpcNeedDraft;
+import com.holzyn.actor.shared.dto.character.NpcStateDiagnosticView;
+import com.holzyn.actor.shared.port.character.CharacterCommandPort;
+import com.holzyn.actor.shared.port.character.NpcDiagnosticsPort;
+import com.holzyn.actor.shared.port.character.NpcStatePort;
 import com.holzyn.actor.domain.growth.lineage.LineageService;
 import com.holzyn.actor.domain.growth.stage.GrowthGateService;
 import com.holzyn.actor.domain.growth.stage.GrowthStage;
@@ -48,9 +48,9 @@ import com.holzyn.actor.domain.npc.state.config.NpcStateProperties;
 import com.holzyn.actor.domain.npc.state.entity.ActorNpcState;
 import com.holzyn.actor.domain.npc.state.repository.ActorNpcStateRepository;
 import com.holzyn.actor.domain.npc.state.service.NpcStateService;
-import com.holzyn.actor.shared.port.ProjectPort;
+import com.holzyn.actor.shared.port.project.ProjectPort;
 import com.holzyn.actor.shared.port.PromptCatalog;
-import com.holzyn.actor.shared.port.PromptScenePort;
+import com.holzyn.actor.shared.port.platform.PromptScenePort;
 import com.holzyn.actor.shared.port.UsageMeter;
 import com.holzyn.actor.domain.world.service.WorldClockService;
 import org.junit.jupiter.api.AfterEach;
@@ -85,26 +85,29 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * 零 LLM 验收测试组（Zero-Llm Acceptance，P1 ③-2）。
+ * Zero language model acceptance group.
  *
- * <p><b>核心语义</b>：即使 AI 网关全部不可用（mock 全失败），世界核心行为路径仍
- * <b>正确运转</b>——「无 AI 也正确」的程序化基座验收。与 {@link AiCallOutsideTransactionTest}
- * 同属跨域架构约束回归：前者守「AI 调用不得在事务内」，本组守「核心路径不依赖 AI 也能产出正确结果」。</p>
+ * The core semantics are that the core behaviour paths of a world keep working correctly even when every AI gateway
+ * fails, which is the acceptance of the programmatic base that stays correct without AI. It belongs with the guard that
+ * forbids transactions around AI calls: that one enforces where AI may run, and this group enforces that the core paths
+ * produce correct results without depending on it.
  *
- * <p><b>验收方法</b>：每项用例注入「AI 全失败」网关（所有 chat 调用抛
- * {@link AiCallException}），执行程序化路径，断言①产出正确 ②零 AI 调用发生
- * （{@code verify(gateway, never())} 或调用计数不增长）。</p>
+ * The method of each case is to inject a gateway whose every chat call throws, execute the programmatic path, and
+ * assert both that the output is correct and that no AI call happened, by verifying that the gateway was never invoked
+ * or that the call counter did not grow.
  *
- * <p><b>9 项覆盖点</b>：①决策链 ProgrammaticFallback 兜底产出 ②生理危险区强制（0 AI）
- * ③发育阶段候选池（AI 润色失败回退骨架）④婴儿状态机 ⑤主动检索冷却拦截
- * ⑥自省校验 fail-open ⑦反思 AI 失败降级 ⑧状态衰减/时间推进纯程序化
- * ⑨记忆检索 0 AI（Smallville 评分纯程序化）。</p>
+ * The nine covered points are the decision chain falling back to the programmatic path, the physiological danger zone
+ * forcing an action with no AI, the growth stage candidate pool with its skeleton fallback when AI polish fails, the
+ * infant state machine, the proactive retrieval cooldown interception, the introspection check failing open, the
+ * reflection degrading when AI fails, the pure programmatic state decay and time advance, and the memory retrieval
+ * scoring that calls no AI.
  *
- * <p>所属模块：config（跨域验收，与被验收域解耦）。</p>
+ * The class belongs to the config module, which holds cross-domain acceptance and stays decoupled from the domains it
+ * accepts.
  */
 class ZeroLlmAcceptanceTest {
 
-    /** AI 全失败网关：任何 chat 调用抛 AiCallException（模拟网关宕机/密钥失效/限流超时）。 */
+    /** A gateway that always fails: every chat call throws, which models an outage, an invalid key, or a rate limit. */
     private AiSpringChatGateway failingGateway() {
         AiSpringChatGateway g = Mockito.mock(AiSpringChatGateway.class);
         when(g.chatCompletion(anyLong(), anyLong(), any(), any()))
@@ -118,11 +121,12 @@ class ZeroLlmAcceptanceTest {
         AiCallContext.clearProactiveSegment();
     }
 
-    // ==================== ① 决策链 ProgrammaticFallback 兜底产出 ====================
+    // ==================== 1. Decision chain falls back to the programmatic path ====================
 
     /**
-     * programmatic 档决策链：AI 全失败 → 程序化兜底产出 continue 决策（0 AI）。
-     * <p>脑力门控=programmatic 直接程序化决策（0 AI 成本），AI 网关全失败也不影响——</p>
+     * The programmatic decision chain: with every AI call failing, the programmatic fallback still produces a continue
+     * decision at no AI cost.
+     * The programmatic tier decides directly with no AI budget, so a completely failing gateway has no effect.
      */
     @Test
     @DisplayName("① 决策链兜底：programmatic 档 AI 全失败仍产出 continue（0 AI）")
@@ -136,7 +140,10 @@ class ZeroLlmAcceptanceTest {
         when(brainProfileService.resolveByRef("npc:3")).thenReturn(brainProfile("programmatic"));
         DecisionService service = new DecisionService(gateway, promptService, usageLogService,
                 perceptionService, worldClockService, brainProfileService, new ObjectMapper());
-        ReflectionTestUtils.setField(service, "personaService", mock(com.holzyn.actor.shared.port.PersonaPort.class));
+        ReflectionTestUtils.setField(service, "personaService", mock(com.holzyn.actor.shared.port.growth.PersonaPort.class));
+        // Ports are required at the injection point, so the hand-built instance gets stubs for the slots it
+        // leaves open; the neutral answers keep this case at zero AI cost.
+        com.holzyn.actor.testsupport.PortStubs.fill(service);
 
         Map<String, Object> d = service.generateDecision(character(), 1L, "当前情境");
 
@@ -145,10 +152,11 @@ class ZeroLlmAcceptanceTest {
         verify(gateway, never()).chatCompletion(anyLong(), anyLong(), any(), any());
     }
 
-    // ==================== ② 生理危险区强制（0 AI 强制行动） ====================
+    // ==================== 2. Physiological danger zone forces an action ====================
 
     /**
-     * 生理危险区强制：AI 全失败 + 危险区命中 → 程序化强制行动仍产出（0 AI，先于任何 AI）。
+     * Physiological danger zone: with every AI call failing and a danger threshold crossed, the programmatic forced
+     * action is still produced at no AI cost, ahead of any AI decision.
      */
     @Test
     @DisplayName("② 生理危险强制：AI 全失败时危险区仍强制产出（0 AI，先于 AI）")
@@ -162,10 +170,10 @@ class ZeroLlmAcceptanceTest {
         when(brainProfileService.resolveByRef("npc:3")).thenReturn(brainProfile("full"));
         DecisionService service = new DecisionService(gateway, promptService, usageLogService,
                 perceptionService, worldClockService, brainProfileService, new ObjectMapper());
-        ReflectionTestUtils.setField(service, "personaService", mock(com.holzyn.actor.shared.port.PersonaPort.class));
+        ReflectionTestUtils.setField(service, "personaService", mock(com.holzyn.actor.shared.port.growth.PersonaPort.class));
         PhysioNeedService physio = mock(PhysioNeedService.class);
         when(physio.dangerCandidates(anyLong(), any())).thenReturn(dangerCandidates());
-        //：生理端口按 (characterId, projectId) 取实体再交给 npc 侧服务
+        // The physiological port resolves the entity by character and project before handing it to the NPC side.
         com.holzyn.actor.domain.npc.profile.repository.ActorCharacterRepository characters =
                 mock(com.holzyn.actor.domain.npc.profile.repository.ActorCharacterRepository.class);
         com.holzyn.actor.domain.npc.profile.entity.ActorCharacter entity =
@@ -185,10 +193,11 @@ class ZeroLlmAcceptanceTest {
         verify(gateway, never()).chatCompletion(anyLong(), anyLong(), any(), any());
     }
 
-    // ==================== ③ 发育阶段候选池（AI 润色失败回退骨架） ====================
+    // ==================== 3. Growth stage candidate pool with skeleton fallback ====================
 
     /**
-     * 发育阶段候选池：AI 润色全失败 → 回退程序化骨架（0 AI 产出，reason 标注「程序化骨架」）。
+     * Growth stage candidate pool: when every AI polish call fails, the programmatic skeleton takes over and the
+     * reason records that a programmatic skeleton was used.
      */
     @Test
     @DisplayName("③ 发育候选池：AI 润色失败回退骨架（0 AI 产出）")
@@ -196,12 +205,13 @@ class ZeroLlmAcceptanceTest {
         GrowthProperties growthProperties = new GrowthProperties();
         growthProperties.getStageGating().setPolishRateSpecial(1.0);
         growthProperties.getStageGating().setPolishRateCommon(1.0);
-        com.holzyn.actor.shared.port.GrowthCompliancePort compliance =
-                mock(com.holzyn.actor.shared.port.GrowthCompliancePort.class);
+        com.holzyn.actor.shared.port.growth.GrowthCompliancePort compliance =
+                mock(com.holzyn.actor.shared.port.growth.GrowthCompliancePort.class);
         when(compliance.forbiddenItems(anyLong(), any())).thenReturn(java.util.List.of());
         WorldClockService worldClockService = mock(WorldClockService.class);
         when(worldClockService.currentEngineGameSecond(any())).thenReturn(14L * 3600);
-        //：该策略已改走 growth 合规契约（禁止项 + 阶段信息），不再持有 GrowthGateService
+        // The strategy now uses the growth contract, which carries the forbidden items and stage information, and no
+        // longer holds the growth gate service.
         PromptCatalog pts = mock(PromptCatalog.class);
         when(pts.render(any(), any(), anyString(), any())).thenReturn("润色 Prompt");
         when(pts.systemMessage(any(), any(), anyString(), any())).thenReturn("system");
@@ -215,6 +225,9 @@ class ZeroLlmAcceptanceTest {
         ReflectionTestUtils.setField(strategy, "promptTemplateService", pts);
         ReflectionTestUtils.setField(strategy, "aiChatGateway", gateway);
         ReflectionTestUtils.setField(strategy, "usageLogService", usageLogService);
+        // No actionable fact is known to the character, so the stage gate does not step aside.
+        ReflectionTestUtils.setField(strategy, "worldFactDecisionSignal",
+                com.holzyn.actor.testsupport.PortStubs.stub(com.holzyn.actor.shared.port.world.WorldFactPort.class));
 
         DecisionContext ctx = new DecisionContext(100L, character("CHILD"), 1L, NpcKind.SPECIAL,
                 "full", null, 14L * 3600, null, false);
@@ -222,14 +235,17 @@ class ZeroLlmAcceptanceTest {
 
         assertTrue(d.isPresent(), "AI 润色失败仍产出阶段行为");
         String reason = String.valueOf(d.get().get("reason"));
-        assertTrue(reason.contains("程序化骨架（0 AI）"), "reason 标注程序化骨架: " + reason);
+        // A degraded form, either skeleton or polished, is only recorded in the trace and never reaches the reason the
+        // player sees.
+        assertFalse(reason.contains("程序化骨架"), "reason 不得含实现层标记: " + reason);
         assertNotNull(d.get().get("actionDetail"), "骨架行动文本非空");
     }
 
-    // ==================== ④ 婴儿状态机（纯程序化） ====================
+    // ==================== 4. Infant state machine, fully programmatic ====================
 
     /**
-     * 婴儿状态机：advanceInfants 纯程序化推进（构造器无 AI 依赖），饥饿跌破阈值 → 啼哭 + 喂食恢复。
+     * Infant state machine: advancing infants is fully programmatic with no AI dependency, and hunger below the
+     * threshold produces crying followed by feeding recovery.
      */
     @Test
     @DisplayName("④ 婴儿状态机：纯程序化推进（0 AI），饥饿触发啼哭喂食")
@@ -265,10 +281,11 @@ class ZeroLlmAcceptanceTest {
         assertTrue(activity.getValue().contains("啼哭"), "活动文本反映啼哭：" + activity.getValue());
     }
 
-    // ==================== ⑤ 主动检索冷却拦截（冷却内不发 AI） ====================
+    // ==================== 5. Proactive retrieval cooldown blocks the call ====================
 
     /**
-     * 主动记忆检索冷却：need=true 后冷却期内再次自问 → 拦截不调 AI（AI 调用计数不增长）。
+     * Proactive memory retrieval cooldown: asking again inside the cooldown after a positive answer is intercepted and
+     * makes no AI call, so the call counter does not grow.
      */
     @Test
     @DisplayName("⑤ 主动检索冷却：need=true 后冷却期内不再发起 AI（调用计数不增长）")
@@ -278,7 +295,8 @@ class ZeroLlmAcceptanceTest {
         AgentMemoryService agentMemoryService = mock(AgentMemoryService.class);
         KnowledgeRetrievalService knowledgeRetrievalService = mock(KnowledgeRetrievalService.class);
         WorldClockService worldClockService = mock(WorldClockService.class);
-        // ProactiveRetrievalService 仍在 agent 域（legacy 字段类型），契约化留到 agent 批次
+        // The service still lives in the agent domain with legacy field types, and its contract conversion comes with
+        // the agent batch.
         PromptCatalog promptTemplateService = mock(PromptCatalog.class);
         AiSpringChatGateway gateway = mock(AiSpringChatGateway.class);
         UsageMeter usageLogService = mock(UsageMeter.class);
@@ -311,15 +329,16 @@ class ZeroLlmAcceptanceTest {
         ProactiveRetrievalService.ProactiveResult first = service.maybeRetrieve(100L, "npc:3", 1L, "情境一");
         assertNotNull(first, "第一次判定 need=true 命中");
         verify(gateway, times(1)).chatCompletion(anyLong(), eq(100L), any(), any());
-        // 冷却期内第二次：拦截，不发 AI（计数仍为 1）
+        // The second attempt inside the cooldown is intercepted and makes no AI call, so the count stays at one.
         assertNull(service.maybeRetrieve(100L, "npc:3", 1L, "情境二"), "冷却期内拦截");
         verify(gateway, times(1)).chatCompletion(anyLong(), eq(100L), any(), any());
     }
 
-    // ==================== ⑥ 自省校验 fail-open（AI 失败不标记） ====================
+    // ==================== 6. Introspection check fails open ====================
 
     /**
-     * 自省-行为一致性校验：AI 判定全失败 → fail-open（不标记、不写 trace、不阻断主决策）。
+     * Introspection and behaviour consistency check: when every AI verdict fails, the check fails open, so nothing is
+     * marked, nothing is written to the trace, and the main decision is never blocked.
      */
     @Test
     @DisplayName("⑥ 自省校验 fail-open：AI 失败不标记不 trace（零阻断）")
@@ -330,7 +349,8 @@ class ZeroLlmAcceptanceTest {
         SelfCheckStrategy strategy = new SelfCheckStrategy();
         ActorMemoryRepository memoryRepository = mock(ActorMemoryRepository.class);
         WorldClockService worldClockService = mock(WorldClockService.class);
-        // SelfCheckStrategy 仍在 agent 域（legacy 字段类型），契约化留到 agent 批次
+        // The strategy still lives in the agent domain with legacy field types, and its contract conversion comes with
+        // the agent batch.
         PromptCatalog promptTemplateService = mock(PromptCatalog.class);
         AiSpringChatGateway gateway = failingGateway();
         UsageMeter usageLogService = mock(UsageMeter.class);
@@ -361,10 +381,11 @@ class ZeroLlmAcceptanceTest {
                 "AI 失败 fail-open：不写漂移 trace");
     }
 
-    // ==================== ⑦ 反思 AI 失败降级（不崩溃） ====================
+    // ==================== 7. Reflection degrades when AI fails ====================
 
     /**
-     * 反思：AI 返回非 JSON（失败）→ 重试用尽后静默降级返回 false，不崩溃。
+     * Reflection: when AI returns something that is not JSON, the retries are exhausted and the call returns false
+     * quietly instead of crashing.
      */
     @Test
     @DisplayName("⑦ 反思 AI 失败降级：返回 false 不崩溃（静默降级）")
@@ -372,10 +393,10 @@ class ZeroLlmAcceptanceTest {
         ActorMemoryRepository memoryRepository = mock(ActorMemoryRepository.class);
         ActorCharacterGoalRepository goalRepository = mock(ActorCharacterGoalRepository.class);
         ActorCharacterRepository characterRepository = mock(ActorCharacterRepository.class);
-        com.holzyn.actor.shared.port.WorldEngineConfigPort engineConfigPort =
-                mock(com.holzyn.actor.shared.port.WorldEngineConfigPort.class);
-        com.holzyn.actor.shared.port.ProjectPort projectPort =
-                mock(com.holzyn.actor.shared.port.ProjectPort.class);
+        com.holzyn.actor.shared.port.world.WorldEngineConfigPort engineConfigPort =
+                mock(com.holzyn.actor.shared.port.world.WorldEngineConfigPort.class);
+        com.holzyn.actor.shared.port.project.ProjectPort projectPort =
+                mock(com.holzyn.actor.shared.port.project.ProjectPort.class);
         BrainProfileService brainProfileService = mock(BrainProfileService.class);
         WorldClockService worldClockService = mock(WorldClockService.class);
         PromptCatalog promptTemplateService = mock(PromptCatalog.class);
@@ -417,10 +438,11 @@ class ZeroLlmAcceptanceTest {
         assertFalse(service.reflect(100L, "npc:3", 50L), "AI 失败静默降级（返回 false 不崩溃）");
     }
 
-    // ==================== ⑧ 状态衰减/时间推进纯程序化 ====================
+    // ==================== 8. State decay and time advance are fully programmatic ====================
 
     /**
-     * 状态衰减：applyDecay 纯静态（0 AI）——按游戏时间差惰性补偿衰减数值正确。
+     * State decay: applying decay is a pure static computation at no AI cost, and the numbers it derives from the
+     * elapsed game time are correct.
      */
     @Test
     @DisplayName("⑧ 状态衰减纯程序化：applyDecay 静态数值正确（0 AI）")
@@ -436,11 +458,12 @@ class ZeroLlmAcceptanceTest {
         assertEquals(80, st.getComfort(), "舒适不随时间自衰减");
     }
 
-    // ==================== ⑨ 记忆检索 0 AI（Smallville 评分纯程序化） ====================
+    // ==================== 9. Memory retrieval calls no AI ====================
 
     /**
-     * 记忆检索：AgentMemoryService.retrieve 纯程序化 Smallville 评分（重要度+新近+相关性），
-     * 构造器无 AI 依赖 → AI 全失败时检索仍按评分返回 top-K。
+     * Memory retrieval: the retrieval method scores memories purely programmatically on importance, recency, and
+     * relevance, and its constructor has no AI dependency, so retrieval still returns the top results by score when
+     * every AI call fails.
      */
     @Test
     @DisplayName("⑨ 记忆检索 0 AI：Smallville 评分纯程序化，AI 全失败仍返回 top-K")
@@ -464,29 +487,29 @@ class ZeroLlmAcceptanceTest {
                 "重要度最高且 query 相关应排第一");
     }
 
-    // ==================== 辅助 ====================
+    // ==================== helpers ====================
 
-    private com.holzyn.actor.shared.dto.CharacterProfileView character() {
+    private com.holzyn.actor.shared.dto.character.CharacterProfileView character() {
         return com.holzyn.actor.testsupport.ViewFixtures.profile()
                 .id(3L).projectId(100L).name("林安").type("special").importance(4)
                 .currentActivity("在茶馆喝茶").build();
     }
 
-    private com.holzyn.actor.shared.dto.CharacterProfileView character(String stage) {
+    private com.holzyn.actor.shared.dto.character.CharacterProfileView character(String stage) {
         return com.holzyn.actor.testsupport.ViewFixtures.profile()
                 .id(3L).projectId(100L).name("林安").type("special").importance(4)
                 .currentActivity("在茶馆喝茶").stage(stage).age(8).build();
     }
 
-    /** Agent 档案夹具（脑力档位）。 */
-    private static com.holzyn.actor.shared.dto.AgentProfileView brainProfile(String brainLevel) {
+    /** Agent profile fixture carrying the mental tier. */
+    private static com.holzyn.actor.shared.dto.character.AgentProfileView brainProfile(String brainLevel) {
         return com.holzyn.actor.testsupport.ViewFixtures.agent()
                 .profileId(10L).agentType("special").agentRefId(3L).brainLevel(brainLevel).build();
     }
 
-    /** 危险区候选（npc 只给候选，决策 Map 由 {@code PhysioDangerDecisions} 翻译）。 */
-    private java.util.List<com.holzyn.actor.shared.dto.SpaceCandidateView> dangerCandidates() {
-        return java.util.List.of(new com.holzyn.actor.shared.dto.SpaceCandidateView(
+    /** Danger zone candidates: the NPC side only offers candidates, and the decision map is translated from them. */
+    private java.util.List<com.holzyn.actor.shared.dto.agent.SpaceCandidateView> dangerCandidates() {
+        return java.util.List.of(new com.holzyn.actor.shared.dto.agent.SpaceCandidateView(
                 "physio_danger", "前往云来茶馆用餐", "前往云来茶馆用餐（倾向 100%）",
                 "云来茶馆", null, 1.0, false));
     }
@@ -517,8 +540,8 @@ class ZeroLlmAcceptanceTest {
         return m;
     }
 
-    private com.holzyn.actor.shared.dto.ProjectView project() {
-        return new com.holzyn.actor.shared.dto.ProjectView(100L, 1L, null, null);
+    private com.holzyn.actor.shared.dto.project.ProjectView project() {
+        return new com.holzyn.actor.shared.dto.project.ProjectView(100L, 1L, null, null);
     }
 
     private ActorWorldEngine engine() {

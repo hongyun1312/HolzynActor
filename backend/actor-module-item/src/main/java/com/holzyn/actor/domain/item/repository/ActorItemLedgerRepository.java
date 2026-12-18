@@ -58,7 +58,7 @@ public interface ActorItemLedgerRepository extends JpaRepository<ActorItemLedger
     /**
      * 某项目最近的账本（新→旧，可分页）。
      *
-     * <p>M6 物品面板的「最近流水」：世界跑久了账本会有上万行，绝不能整表往回读。</p>
+ * <p> 物品面板的「最近流水」：世界跑久了账本会有上万行，绝不能整表往回读。</p>
      *
      * @param projectId 项目 ID
      *

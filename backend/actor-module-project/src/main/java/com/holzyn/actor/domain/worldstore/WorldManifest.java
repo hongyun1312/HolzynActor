@@ -45,7 +45,7 @@ import java.util.Map;
  * @param checksums     关键表 sha256 快照（迁移/导入校验用）
  * @param resources     该世界目录下的资源子目录名（vector-store / worldmap / worldgen / uploads）
  * @param dbFile        世界库文件名（相对本目录，默认 {@code world.mv.db}）
- * @param worldFormat   世界库结构格式版本（R5 起为 {@link #CURRENT_WORLD_FORMAT}；不匹配即拒绝挂载）
+ * @param worldFormat 世界库结构格式版本（起为 {@link #CURRENT_WORLD_FORMAT}；不匹配即拒绝挂载）
  */
 public record WorldManifest(
         String formatVersion,
@@ -66,10 +66,10 @@ public record WorldManifest(
     public static final String CURRENT_FORMAT_VERSION = "3.0";
 
     /**
-     * 当前世界库结构版本（R5 基线 v2）。
+ * 当前世界库结构版本（基线 v2）。
      *
      * <p>与 {@link #CURRENT_FORMAT_VERSION} 的区别：后者是 {@code .holzyn} 存档<b>包</b>格式，
-     * 前者是世界<b>库结构</b>格式。R5 把 133 张表重建为 10 schema 后必须拒绝旧库，
+ * 前者是世界<b>库结构</b>格式。 把 133 张表重建为 10 schema 后必须拒绝旧库，
      * 否则 Flyway 会把 V2000 跑进旧库的 PUBLIC schema（ADR-0003 §4）。</p>
      */
     public static final String CURRENT_WORLD_FORMAT = "2";
@@ -77,7 +77,7 @@ public record WorldManifest(
     /**
      * 当前应用/schema 版本（写入 {@code schemaVersion}）。
      *
-     * <p>只作诊断展示，不作硬门槛（见 {@link WorldManifestService}）；M7 统一版本号时随
+ * <p>只作诊断展示，不作硬门槛（见 {@link WorldManifestService}）； 统一版本号时随
      * {@code backend/pom.xml}、{@code VERSION}、{@code package.json} 一起改。</p>
      */
     public static final String SCHEMA_VERSION = "1.1.2-beta.1";

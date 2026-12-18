@@ -26,15 +26,16 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * N3 判定类落地单测：社交意愿门控（SocialWillingnessGate）。
+ * Unit tests for the N3 judgement landing: the social willingness gate.
  *
- * <p>测试纪律（V1.3 第六层）：字段注入 + {@code ReflectionTestUtils.setField}，不改构造器；
- * 判定门/升级客户端全 mock（零真实 AI）。</p>
+ * Testing discipline, the sixth layer of V1.3: field injection with ReflectionTestUtils.setField and no change to the
+ * constructor, while the judgement gate and the upgrade client are fully mocked, so no real AI is called.
  *
- * <p>覆盖：未启用 fail-open 愿意、决策模型 采纳拒绝/接受、升级 → Qwen 重问、Qwen 失败 fail-open、
- * 批量判定（升级项升 Qwen）、拒绝文本。</p>
+ * Coverage: the disabled case passing fail-open as willing, the decision model accepting or refusing, the upgrade
+ * re-asking Qwen, a Qwen failure falling back fail-open, the batch judgement where upgraded items go to Qwen, and the
+ * refusal text.
  *
- * <p>所属模块：domain/agent/roleplay（N 轨道 N3 社交意愿门控）</p>
+ * Owning module: domain/agent/roleplay, the N3 social willingness gate of track N.
  */
 class SocialWillingnessGateTest {
 
@@ -85,7 +86,7 @@ class SocialWillingnessGateTest {
         SocialWillingnessGate.WillingnessResult r = gate.evaluate(1L, 1L, "孙二娘", "情境");
         assertFalse(r.willing());
         assertEquals("decision", r.source());
-        // 拒绝文本
+        // The refusal text.
         String denial = gate.denialText("孙二娘", "正忙，无暇应答");
         assertTrue(denial.contains("孙二娘"));
         assertTrue(denial.contains("正忙"));
@@ -95,17 +96,17 @@ class SocialWillingnessGateTest {
     @DisplayName("升级（分布平坦）→ Qwen 重问决定；Qwen 失败 → fail-open 愿意")
     void evaluateEscalatedToQwen() {
         when(decisionGate.isEnabled(SocialWillingnessGate.SCENE)).thenReturn(true);
-        // 决策模型 升级
+        // The decision model upgrades the item.
         when(decisionGate.booleanDecision(eq(1L), eq(1L), eq(SocialWillingnessGate.SCENE), any(), any()))
                 .thenReturn(new DecisionGate.BooleanOutcome(false, false,
                         DecisionGate.DISP_ESCALATED, 0.52, 0.52, 0.99, 100));
-        // Qwen 判定不愿意
+        // Qwen judges the character unwilling.
         when(escalationClient.ask(eq(1L), eq(1L), eq(SocialWillingnessGate.ESCALATION_SCENE),
                 anyString(), anyString(), any())).thenReturn(new DecisionEscalationClient.ParsedAnswer(false));
         SocialWillingnessGate.WillingnessResult r = gate.evaluate(1L, 1L, "孙二娘", "情境");
         assertFalse(r.willing());
         assertEquals("qwen_escalation", r.source());
-        // Qwen 失败 → fail-open 愿意
+        // Qwen fails, so fail-open reports willing.
         when(escalationClient.ask(eq(1L), eq(1L), eq(SocialWillingnessGate.ESCALATION_SCENE),
                 anyString(), anyString(), any())).thenReturn(null);
         SocialWillingnessGate.WillingnessResult r2 = gate.evaluate(1L, 1L, "孙二娘", "情境");
@@ -151,7 +152,7 @@ class SocialWillingnessGateTest {
         assertEquals(4, willing.size());
         assertTrue(willing.get("npc:1"));
         assertFalse(willing.get("npc:2"));
-        assertTrue(willing.get("npc:3")); // 升级 Qwen=true
-        assertTrue(willing.get("npc:4")); // 失败 fail-open
+        assertTrue(willing.get("npc:3")); // Upgraded to Qwen, which answers true.
+        assertTrue(willing.get("npc:4")); // The failure falls back fail-open.
     }
 }

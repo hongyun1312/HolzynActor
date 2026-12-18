@@ -19,39 +19,45 @@
       size="page"
       tone="warn"
       icon="ic_public_ring"
-      title="预览暂不可用"
-      desc="可能某个维度被跳过导致产物不完整，或该任务的数据已被清理。"
+      :title="t('common.worldgenPreview.unavailableTitle')"
+      :desc="t('common.worldgenPreview.unavailableDesc')"
     />
     <template v-else>
-      <!-- 一眼看清"这是什么世界"：名称 + 题材 + 时代，其余细节留给正文 -->
+      <!-- Lead with name, genre and era so the reader knows what world this is; details follow below -->
       <header class="wgp-meta">
         <div class="wgp-meta-main">
-          <h2 class="wgp-name">{{ meta.name || '未命名世界' }}</h2>
+          <h2 class="wgp-name">{{ meta.name || t('common.worldgenPreview.unnamed') }}</h2>
           <div class="wgp-tags">
-            <el-tag v-if="meta.genre" size="small" effect="plain">{{ meta.genre }}</el-tag>
+            <el-tag v-if="meta.genre" size="small" effect="plain">{{ genreLabel(meta.genre) }}</el-tag>
             <span v-if="meta.era" class="wgp-era" :title="meta.era">{{ meta.era }}</span>
           </div>
         </div>
         <div class="wgp-counts">
-          <span v-if="chapters.length">{{ chapters.length }} 个分节</span>
-          <span v-if="locations.length">{{ locations.length }} 处地点</span>
+          <span v-if="chapters.length">{{ t('common.worldgenPreview.sectionCount', { count: chapters.length }) }}</span>
+          <span v-if="locations.length">{{
+            t('common.worldgenPreview.locationCount', { count: locations.length })
+          }}</span>
         </div>
       </header>
 
-      <!-- 分节目录：正文较长，先给出结构再阅读 -->
+      <!-- Section index first: the body is long, so give the outline before the prose -->
       <nav v-if="chapters.length > 1" class="wgp-toc">
         <button v-for="c in chapters" :key="c.key" type="button" class="wgp-toc-chip" @click="jumpTo(c.key)">
           {{ c.label }}
         </button>
       </nav>
 
-      <!-- 正文：按落库顺序串成一篇文档，分节内容按 Markdown 渲染 -->
+      <!-- Body: sections chained in persist order, each rendered from Markdown -->
       <article class="wgp-doc wgp-card">
         <section v-for="c in chapters" :key="c.key" :ref="(el) => registerSection(c.key, el)" class="wgp-chapter">
           <div class="wgp-chapter-head">
             <h2 class="wgp-chapter-title">{{ c.label }}</h2>
             <button v-if="c.collapsible" type="button" class="wgp-toggle" @click="toggleChapter(c.key)">
-              {{ isOpen(c.key) ? '收起' : `展开全文（${c.length} 字）` }}
+              {{
+                isOpen(c.key)
+                  ? t('common.action.collapse')
+                  : t('common.worldgenPreview.expandFull', { count: c.length })
+              }}
             </button>
           </div>
           <div v-show="isOpen(c.key)" class="markdown-body wgp-prose" v-html="c.html"></div>
@@ -59,12 +65,12 @@
       </article>
 
       <section v-if="locations.length" class="wgp-locations wgp-card">
-        <h2 class="wgp-chapter-title">关键地点（{{ locations.length }} 处）</h2>
-        <p class="wgp-hint">确认后按名称去重合并写入地点表。</p>
+        <h2 class="wgp-chapter-title">{{ t('common.worldgenPreview.locationsTitle', { count: locations.length }) }}</h2>
+        <p class="wgp-hint">{{ t('common.worldgenPreview.locationsHint') }}</p>
         <el-table :data="locations" size="small" border class="wgp-table">
-          <el-table-column prop="name" label="名称" width="150" />
-          <el-table-column prop="type" label="地形" width="120" />
-          <el-table-column label="特征 · 风险 · 势力">
+          <el-table-column prop="name" :label="t('common.worldgenPreview.columnName')" width="150" />
+          <el-table-column prop="type" :label="t('common.worldgenPreview.columnType')" width="120" />
+          <el-table-column :label="t('common.worldgenPreview.columnIntro')">
             <template #default="{ row }">
               <div v-for="(line, i) in introLines(row.intro)" :key="i" class="wgp-intro-line">{{ line }}</div>
             </template>
@@ -72,9 +78,9 @@
         </el-table>
       </section>
 
-      <!-- 原始产物只对排障有用，默认收起，不干扰阅读 -->
+      <!-- Raw output only helps when debugging, so it stays collapsed by default -->
       <el-collapse v-if="dimensions.length" v-model="rawOpen" class="wgp-raw">
-        <el-collapse-item name="raw" :title="`生成原始数据（${dimensions.length} 个维度，排障用）`">
+        <el-collapse-item name="raw" :title="t('common.worldgenPreview.rawTitle', { count: dimensions.length })">
           <div v-for="d in dimensions" :key="d.key" class="wgp-raw-dim">
             <div class="wgp-raw-head">
               <span class="wgp-raw-name">{{ d.label || d.key }}</span>
@@ -91,48 +97,49 @@
 
 <script setup>
 /**
- * worldgen 6 维产物预览的正文渲染体（跨功能复用）。
+ * Renders a six-dimension worldgen output as a readable document, shared across features.
  *
- * <p>职责：把 WorldGenPreviewVO 渲染成一篇可通读的文档——元信息、分节目录、Markdown 正文、
- * 关键地点表、原始数据折叠。只读、不发请求、不持有业务状态；操作按钮由调用方放在自己的
- * 容器里，因此面板内联预览与只读弹窗能共用同一套排版。</p>
- *
- * <p>为什么正文按分节而不是按维度组织：分节就是确认落库后世界详情页展示的内容，用户在这里
- * 看到的样子应与落库后一致；6 个维度的原始 JSON 属于排障信息，默认收起。</p>
+ * It only displays the preview VO: no requests, no business state. Callers own the action buttons, so the
+ * inline gallery preview and the read only dialog share one layout. Sections mirror what the world detail
+ * page shows after persisting, while the raw per-dimension JSON is debugging material and stays collapsed.
  */
 import { computed, nextTick, reactive, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import EmptyState from '@/shared/components/EmptyState.vue'
 import { demoteHeadings, renderMarkdown } from '@/shared/markdown'
+import { genreLabel } from '@/shared/worldGenres'
+
+const { t } = useI18n()
 
 const props = defineProps({
-  /** 6 维产物预览 VO（WorldGenPreviewVO：dimensions / sections / locations） */
+  /** Six dimension preview VO with dimensions, sections and locations */
   preview: { type: Object, default: null },
-  /** 预览加载中（尚无数据时展示加载态） */
+  /** Preview request in flight; the loading state shows only while there is no data yet */
   loading: { type: Boolean, default: false }
 })
 
 /**
- * 正文分节：按落库语义排序，短字段（名称/题材/时代）归入页头元信息，不占正文章节。
- * 标签与 {@code WorldGenPersistService} 的分节组装口径一一对应。
+ * Body sections in persist order. Short fields such as name, genre and era move into the header instead
+ * of taking a chapter. Keys line up with the section assembly in WorldGenPersistService.
  *
- * <p>{@code defaultOpen=false} 的分节默认收起：完整世界观是同一批内容的整篇复述，
- * 与前面分节重复度高，展开会把这页撑长一倍，因此改为按需展开。</p>
+ * Sections with openByDefault false stay collapsed: the full worldview restates the other sections, so
+ * expanding it by default would double the page length.
  */
 const CHAPTERS = [
-  { key: 'magicSystem', label: '规则体系' },
-  { key: 'geography', label: '地理设定' },
-  { key: 'factions', label: '势力阵营' },
-  { key: 'culture', label: '文化风俗' },
-  { key: 'history', label: '历史背景' },
-  { key: 'freeText', label: '完整世界观', defaultOpen: false }
+  { key: 'magicSystem', labelKey: 'common.worldgenPreview.chapter.magicSystem' },
+  { key: 'geography', labelKey: 'common.worldgenPreview.chapter.geography' },
+  { key: 'factions', labelKey: 'common.worldgenPreview.chapter.factions' },
+  { key: 'culture', labelKey: 'common.worldgenPreview.chapter.culture' },
+  { key: 'history', labelKey: 'common.worldgenPreview.chapter.history' },
+  { key: 'freeText', labelKey: 'common.worldgenPreview.chapter.freeText', openByDefault: false }
 ]
 
 const rawOpen = ref([])
 
-/** 默认收起的分节是否已展开（键 = 分节键） */
+/** Chapters that started collapsed and have been expanded, keyed by section key */
 const opened = reactive({})
 
-/** 正文锚点引用（分节键 → 元素） */
+/** Section anchors keyed by section key */
 const sectionRefs = new Map()
 
 function registerSection(key, el) {
@@ -143,17 +150,17 @@ function registerSection(key, el) {
   }
 }
 
-/** 该分节当前是否展示（默认收起的章节未点开前不渲染正文） */
+/** Whether the section currently shows its body; collapsed ones render nothing until expanded */
 function isOpen(key) {
   const spec = CHAPTERS.find((c) => c.key === key)
-  return spec?.defaultOpen !== false || opened[key] === true
+  return spec?.openByDefault !== false || opened[key] === true
 }
 
 function toggleChapter(key) {
   opened[key] = !isOpen(key)
 }
 
-/** 滚动到指定分节；目标若默认收起，先展开再定位 */
+/** Scroll to a section, expanding it first when it starts collapsed */
 async function jumpTo(key) {
   if (!isOpen(key)) {
     opened[key] = true
@@ -174,21 +181,21 @@ const meta = computed(() => {
   }
 })
 
-/** 有内容的分节（顺序固定；空分节不占版面） */
+/** Sections that carry text, in fixed order; empty ones take no space */
 const chapters = computed(() => {
   const secs = props.preview?.sections || {}
   return CHAPTERS.filter(({ key }) => {
     const text = secs[key]
     return text != null && String(text).trim() !== ''
-  }).map(({ key, label, defaultOpen }) => {
+  }).map(({ key, labelKey, openByDefault }) => {
     const text = String(secs[key]).trim()
     return {
       key,
-      label,
-      defaultOpen,
-      collapsible: defaultOpen === false,
+      label: t(labelKey),
+      openByDefault,
+      collapsible: openByDefault === false,
       length: text.length,
-      // 分节正文自带 # 标题，整体下沉一级后挂在章节标题之下，保持大纲正确
+      // Section bodies bring their own # heading; demote one level so the outline stays correct
       html: renderMarkdown(demoteHeadings(text))
     }
   })
@@ -198,7 +205,7 @@ const locations = computed(() => props.preview?.locations || [])
 
 const dimensions = computed(() => props.preview?.dimensions || [])
 
-/** 地点简介按中文分号拆行，避免"特征·风险·势力"挤成一行 */
+/** Split a place intro on semicolons so traits, risks and powers do not run together on one line */
 function introLines(intro) {
   return String(intro || '')
     .split(/[；;]/)
@@ -226,7 +233,7 @@ function prettyJson(obj) {
   min-height: 160px;
 }
 
-/* ===== 元信息 ===== */
+/* ===== Header ===== */
 .wgp-meta {
   display: flex;
   align-items: flex-start;
@@ -238,7 +245,7 @@ function prettyJson(obj) {
 }
 .wgp-name {
   margin: 0;
-  font-size: 1.05rem;
+  font-size: var(--fs-subtitle);
   font-weight: 700;
   color: var(--text-primary);
   line-height: 1.4;
@@ -251,7 +258,7 @@ function prettyJson(obj) {
   min-width: 0;
 }
 .wgp-era {
-  font-size: 0.78rem;
+  font-size: var(--fs-body-sm);
   color: var(--text-secondary);
   line-height: 1.6;
   overflow: hidden;
@@ -264,12 +271,12 @@ function prettyJson(obj) {
   display: flex;
   gap: 12px;
   flex: none;
-  font-size: 0.75rem;
+  font-size: var(--fs-body-sm);
   color: var(--text-tertiary);
   line-height: 1.8;
 }
 
-/* ===== 分节目录 ===== */
+/* ===== Section index ===== */
 .wgp-toc {
   display: flex;
   flex-wrap: wrap;
@@ -277,28 +284,28 @@ function prettyJson(obj) {
 }
 .wgp-toc-chip {
   padding: 3px 10px;
-  font-size: 0.75rem;
+  font-size: var(--fs-body-sm);
   color: var(--text-secondary);
   background: var(--bg-layer-2);
   border: 1px solid var(--border-l1);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   cursor: pointer;
   transition:
-    color 0.15s,
-    border-color 0.15s;
+    color var(--duration-hover) var(--ease-standard),
+    border-color var(--duration-hover) var(--ease-standard);
 }
 .wgp-toc-chip:hover {
   color: var(--accent-text);
   border-color: var(--accent-text);
 }
 
-/* ===== 正文 ===== */
-/* 大块内容用自己的卡片样式：通用 tech-card 的悬停阴影与描边变化用在这类整页高度
-   的区域上会显得整页都在闪，这里只要稳定的底色与边框。 */
+/* ===== Body ===== */
+/* Long-form regions get their own card style: the shared tech-card hover shadow and border shift
+   make a full page height block flicker, so this only needs a steady background and border. */
 .wgp-card {
   background: var(--bg-layer-2);
   border: 1px solid var(--border-l1);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-md);
 }
 .wgp-doc {
   padding: 6px 22px 14px;
@@ -319,11 +326,11 @@ function prettyJson(obj) {
 .wgp-toggle {
   flex: none;
   padding: 2px 10px;
-  font-size: 0.75rem;
+  font-size: var(--fs-body-sm);
   color: var(--text-secondary);
   background: var(--bg-layer-2);
   border: 1px solid var(--border-l1);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   cursor: pointer;
 }
 .wgp-toggle:hover {
@@ -332,7 +339,7 @@ function prettyJson(obj) {
 }
 .wgp-chapter-title {
   margin: 0 0 8px;
-  font-size: 1rem;
+  font-size: var(--fs-subtitle);
   font-weight: 700;
   color: var(--text-primary);
   line-height: 1.5;
@@ -345,12 +352,12 @@ function prettyJson(obj) {
   width: 3px;
   height: 0.95em;
   background: var(--accent-text);
-  border-radius: 2px;
+  border-radius: var(--radius-xs);
 }
 
-/* 正文排版：字号与行高向世界详情页看齐，减少同一份内容在两处的观感落差 */
+/* Prose typography mirrors the world detail page so the same content does not change look between views */
 .wgp-prose {
-  font-size: 0.9rem;
+  font-size: var(--fs-subtitle);
   line-height: 1.8;
   color: var(--text-regular);
 }
@@ -358,13 +365,13 @@ function prettyJson(obj) {
   margin: 0 0 8px;
 }
 .wgp-prose :deep(h3) {
-  font-size: 1rem;
+  font-size: var(--fs-subtitle);
   font-weight: 600;
   margin: 14px 0 6px;
   color: var(--text-primary);
 }
 .wgp-prose :deep(h4) {
-  font-size: 0.9rem;
+  font-size: var(--fs-subtitle);
   font-weight: 600;
   margin: 12px 0 4px;
   color: var(--text-primary);
@@ -379,7 +386,7 @@ function prettyJson(obj) {
 }
 .wgp-prose :deep(table) {
   margin: 8px 0 12px;
-  font-size: 0.84rem;
+  font-size: var(--fs-body);
 }
 .wgp-prose :deep(th),
 .wgp-prose :deep(td) {
@@ -390,13 +397,13 @@ function prettyJson(obj) {
   margin: 8px 0;
 }
 
-/* ===== 地点 ===== */
+/* ===== Places ===== */
 .wgp-locations {
   padding: 14px 22px 18px;
 }
 .wgp-hint {
   margin: -2px 0 10px;
-  font-size: 0.75rem;
+  font-size: var(--fs-body-sm);
   color: var(--text-tertiary);
 }
 .wgp-table {
@@ -404,15 +411,15 @@ function prettyJson(obj) {
 }
 .wgp-intro-line {
   line-height: 1.6;
-  font-size: 0.8rem;
+  font-size: var(--fs-body);
 }
 
-/* ===== 原始数据 ===== */
+/* ===== Raw output ===== */
 .wgp-raw {
   border-top: none;
 }
 .wgp-raw :deep(.el-collapse-item__header) {
-  font-size: 0.82rem;
+  font-size: var(--fs-body);
   color: var(--text-secondary);
 }
 .wgp-raw-dim + .wgp-raw-dim {
@@ -424,17 +431,17 @@ function prettyJson(obj) {
   gap: 8px;
 }
 .wgp-raw-name {
-  font-size: 0.84rem;
+  font-size: var(--fs-body);
   font-weight: 600;
   color: var(--text-primary);
 }
 .wgp-raw-key {
-  font-size: 0.72rem;
+  font-size: var(--fs-meta);
   color: var(--text-tertiary);
   font-family: 'JetBrains Mono', Consolas, monospace;
 }
 .wgp-raw-essence {
-  font-size: 0.78rem;
+  font-size: var(--fs-body-sm);
   color: var(--text-secondary);
   margin: 2px 0 6px;
 }
@@ -442,10 +449,10 @@ function prettyJson(obj) {
   margin: 0;
   background: var(--bg-layer-3);
   border: 1px solid var(--border-l1);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   padding: 10px 12px;
   font-family: 'JetBrains Mono', Consolas, monospace;
-  font-size: 12px;
+  font-size: var(--fs-meta);
   line-height: 1.6;
   color: var(--text-regular);
   overflow-x: auto;

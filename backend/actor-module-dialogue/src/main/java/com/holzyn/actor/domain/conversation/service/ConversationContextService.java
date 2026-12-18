@@ -18,11 +18,11 @@
 
 package com.holzyn.actor.domain.conversation.service;
 
-import com.holzyn.actor.shared.dto.KnowledgeHit;
-import com.holzyn.actor.shared.port.CharacterKnowledgePort;
+import com.holzyn.actor.shared.dto.memory.KnowledgeHit;
+import com.holzyn.actor.shared.port.memory.CharacterKnowledgePort;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
-import com.holzyn.actor.shared.port.CrowdRuntimePort;
-import com.holzyn.actor.shared.port.MemoryQueryPort;
+import com.holzyn.actor.shared.port.character.CrowdRuntimePort;
+import com.holzyn.actor.shared.port.memory.MemoryQueryPort;
 import com.holzyn.actor.shared.util.NpcRefs;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -90,9 +90,9 @@ public class ConversationContextService {
     }
 
     /**
-     * 生成对话上下文片段（character_ref 版，B5：普通型 NPC 进会话用）。
+ * 生成对话上下文片段（character_ref 版，：普通型 NPC 进会话用）。
      * <p>普通型 ref（actor_profile.type=common）→ 记忆经 {@link AgentMemoryService#memoryContextByRef}
-     * 注入（B4 character_ref 双轨），RAG 知识按项目级检索（普通型无角色级知识）；
+ * 注入（character_ref 双轨），RAG 知识按项目级检索（普通型无角色级知识）；
      * 特殊型 ref → 等价于 {@link #buildContext}。</p>
      *
      * @param userId 归属用户 ID
@@ -142,7 +142,7 @@ public class ConversationContextService {
         // ① 长期记忆：角色卡之后、RAG 之前；记忆开关关闭时返回空串，行为与 一致
         // ：注入侧剔除与历史窗口文本重叠的记忆（excludeTexts=最近 N 轮对话文本）；
         //   query=最近用户消息（情境文本）——tier 判定（scene=memory_tier）与 L2 语义检索共用，
-        //   修复「对话注入空查询→tier 恒 LOW + L2 相关性=0」缺陷（2026-09-30 长跑实测 72/72 空跑）
+        // 修复「对话注入空查询→tier 恒 LOW + L2 相关性=0」缺陷（长跑实测 72/72 空跑）
         String memory = crowdRef != null
                 ? memoryService.promptContextByRef(userId, projectId, crowdRef, lastUserText, excludeTexts)
                 : memoryService.promptContextOf(userId, projectId, characterId, lastUserText, excludeTexts);
@@ -159,7 +159,9 @@ public class ConversationContextService {
                         retrievalService.search(userId, projectId, characterId, lastUserText, TOP_K);
                 if (!hits.isEmpty()) {
                     if (sb.length() > 0) sb.append("\n");
-                    sb.append("【知识参考】以下是与当前话题相关的世界设定片段，回答时可参考，不得编造超出这些片段的知识：\n");
+                    sb.append("[Knowledge] These are fragments of the world setting related to the current"
+                            + " topic. You may use them when answering; never invent knowledge beyond"
+                            + " them:\n");
                     for (KnowledgeHit h : hits) {
                         // RAG 适配：片段带来源标题（对齐感知路径「标题：文本」）——AI 可识别知识类别
                         // （世界设定·地理/世界地点志/知识领域等），也便于事后核对 AI 引用来源（消费链证据）
@@ -178,7 +180,7 @@ public class ConversationContextService {
         String env = buildCrowdEnv(projectId);
         if (!env.isBlank()) {
             if (sb.length() > 0) sb.append("\n");
-            sb.append("【当前环境】").append(env);
+            sb.append("[Environment] ").append(env);
         }
         return sb.toString().trim();
     }

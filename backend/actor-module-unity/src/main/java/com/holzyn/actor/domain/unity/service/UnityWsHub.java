@@ -20,7 +20,7 @@ package com.holzyn.actor.domain.unity.service;
 
 import com.holzyn.actor.domain.unity.config.UnityProperties;
 import com.holzyn.actor.domain.unity.model.UnityEnvelope;
-import com.holzyn.actor.shared.port.SandboxSsePort;
+import com.holzyn.actor.shared.port.map.SandboxSsePort;
 import jakarta.annotation.PostConstruct;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Scheduled;

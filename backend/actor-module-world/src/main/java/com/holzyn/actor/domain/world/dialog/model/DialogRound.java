@@ -24,7 +24,7 @@ import lombok.Data;
 import java.util.List;
 
 /**
- * 一轮对话的世界回写快照（V1.2 M1，domain/world/dialog）。
+ * 一轮对话的世界回写快照（V1.2，domain/world/dialog）。
  * <p>两套聊天链路（新「对谈」{@code actor_talk_*}、旧「对话」{@code actor_dialogue*}）与
  * 无玩家自主群聊统一用本对象描述「这一轮世界该记住什么」，避免 {@code DialogWorldService}
  * 直接依赖任一聊天域的内部实体。</p>

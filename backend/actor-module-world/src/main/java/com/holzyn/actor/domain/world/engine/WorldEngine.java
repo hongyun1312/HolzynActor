@@ -20,35 +20,30 @@ package com.holzyn.actor.domain.world.engine;
 
 import com.holzyn.actor.domain.world.engine.entity.ActorWorldEngine;
 import com.holzyn.actor.shared.error.BizException;
-import com.holzyn.actor.shared.dto.ProjectView;
-import com.holzyn.actor.shared.dto.CharacterProfileView;
-import com.holzyn.actor.shared.dto.ClockView;
-import com.holzyn.actor.shared.dto.DecisionRetryJobView;
-import com.holzyn.actor.shared.dto.WorldEventCommand;
-import com.holzyn.actor.shared.dto.WorldLocationView;
-import com.holzyn.actor.shared.port.AgentDecisionPort;
-import com.holzyn.actor.shared.port.AgentRuntimePort;
-import com.holzyn.actor.shared.port.AiIntensityPort;
-import com.holzyn.actor.shared.port.AutonomousChatPort;
+import com.holzyn.actor.shared.dto.project.ProjectView;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
+import com.holzyn.actor.shared.dto.world.ClockView;
+import com.holzyn.actor.shared.dto.decision.DecisionRetryJobView;
+import com.holzyn.actor.shared.dto.world.WorldEventCommand;
+import com.holzyn.actor.shared.dto.world.WorldLocationView;
+import com.holzyn.actor.shared.port.agent.AgentDecisionPort;
+import com.holzyn.actor.shared.port.agent.AgentRuntimePort;
+import com.holzyn.actor.shared.port.ai.AiIntensityPort;
+import com.holzyn.actor.shared.port.dialogue.AutonomousChatPort;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
-import com.holzyn.actor.shared.port.ConversationPort;
-import com.holzyn.actor.shared.port.DecisionActivationPort;
-import com.holzyn.actor.shared.port.DecisionLedgerPort;
-import com.holzyn.actor.shared.port.DecisionRetryPort;
-import com.holzyn.actor.shared.port.EnvironmentStimulusPort;
-import com.holzyn.actor.shared.port.LocationQueryPort;
-import com.holzyn.actor.shared.port.PerceptionTextPort;
-import com.holzyn.actor.shared.port.ProjectPort;
+import com.holzyn.actor.shared.port.dialogue.ConversationPort;
+import com.holzyn.actor.shared.port.decision.DecisionActivationPort;
+import com.holzyn.actor.shared.port.decision.DecisionLedgerPort;
+import com.holzyn.actor.shared.port.decision.DecisionRetryPort;
+import com.holzyn.actor.shared.port.agent.EnvironmentStimulusPort;
+import com.holzyn.actor.shared.port.world.LocationQueryPort;
+import com.holzyn.actor.shared.port.agent.PerceptionTextPort;
+import com.holzyn.actor.shared.port.project.ProjectPort;
 import com.holzyn.actor.shared.port.TraceContextPort;
-import com.holzyn.actor.shared.port.WorldEngineEventPort;
-import com.holzyn.actor.shared.port.WorldEngineIdlePort;
-import com.holzyn.actor.shared.port.WorldEngineInitiativePort;
-import com.holzyn.actor.shared.port.WorldEngineLearningPort;
-import com.holzyn.actor.shared.port.WorldEnginePlanningPort;
-import com.holzyn.actor.shared.port.WorldEngineSolitudePort;
-import com.holzyn.actor.shared.port.WorldEngineWaitPlanPort;
-import com.holzyn.actor.shared.port.WorldEventPublishPort;
-import com.holzyn.actor.shared.port.WorldRuntimePort;
+import com.holzyn.actor.shared.port.world.WorldEngineEventPort;
+import com.holzyn.actor.shared.port.world.WorldEngineMindPort;
+import com.holzyn.actor.shared.port.world.WorldEventPublishPort;
+import com.holzyn.actor.shared.port.world.WorldRuntimePort;
 import com.holzyn.actor.shared.util.RunModes;
 import com.holzyn.actor.shared.util.WorldTimeText;
 import com.holzyn.actor.support.tick.TickBarrier;
@@ -71,7 +66,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * 世界推进引擎（B3；P2b 从 agent 迁入 world，domain/world/engine）——「无人值守持续运行」的核心。
+ * 世界推进引擎（P2b 从 agent 迁入 world，domain/world/engine）——「无人值守持续运行」的核心。
  * <p>目标：把「推进」从「活跃窗口门槛 + 每 3 分钟扫描 +
  * 封顶 24h + 双线并发」重构为「<b>无人值守持续运行 + 按游戏小时逐步推进 + 回补 + 统一暂停 + 预算</b>」。
  * 推进产物流入事件 /感知，为自治环主干（感知→决策→行动→事件→记忆）提供持续驱动。</p>
@@ -103,7 +98,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 @RequiredArgsConstructor
 public class WorldEngine {
 
-    /** 记忆巩固触发间隔（游戏小时，缺省 24=每跨 1 游戏日；B4 学习钩子占位） */
+    /** 记忆巩固触发间隔（游戏小时，缺省 24=每跨 1 游戏日； 学习钩子占位） */
     static final int CONSOLIDATE_INTERVAL = 24;
 
     /** 每游戏日小时数（编年史每日提炼时刻换算用） */
@@ -112,6 +107,21 @@ public class WorldEngine {
     /** 编年史每日批量提炼时刻（游戏日小时，默认 1=01:00 错峰帧生成 00:00；用户 决策） */
     @Value("${holzyn.actor.world-memory.daily-distill-hour:1}")
     private int dailyDistillHour;
+
+    /**
+     * 编年史当日断档补齐间隔（游戏小时，缺省 6）。
+     *
+     * <p>每日提炼只在 {@link #dailyDistillHour} 触发，世界从中途开局时首日没有条目；
+     * 按本间隔补提炼（幂等）后，玩家在第一天最迟 6 游戏小时内就能读到当日编年史。</p>
+     */
+    @Value("${holzyn.actor.world-memory.chronicle-backfill-hours:6}")
+    private int chronicleBackfillHours;
+
+    /** 断档补齐间隔（配置非法时回落 6，且不得与每日提炼时刻重合导致空转） */
+    private int chronicleBackfillInterval() {
+        int hours = chronicleBackfillHours <= 0 ? 6 : chronicleBackfillHours;
+        return Math.min(hours, HOURS_PER_DAY);
+    }
 
     /** 默认速率（每真实小时推进的游戏小时数） */
     private static final int DEFAULT_RATE = 24;
@@ -125,13 +135,31 @@ public class WorldEngine {
             "第%d日：%s的告示栏贴出新的通告，往来行人驻足阅读，随后各自散去。"
     };
 
+    /**
+     * English pool for {@link #MECHANISM_EVENT_TEMPLATES}, one entry per Chinese entry.
+     *
+     * <p>The two pools are rotated by the same day index, so switching a world's language keeps the
+     * day-to-theme mapping instead of restarting the cycle. The draft becomes both the event title
+     * (first line) and its content, so a Chinese template in an English world shows up twice.</p>
+     */
+    private static final String[] MECHANISM_EVENT_TEMPLATES_EN = {
+            "Day %d: something stirs around %s - travellers report strange doings, the watch doubled"
+                    + " its rounds, and the streets are full of talk.",
+            "Day %d: freak weather breaks over %s; people duck under the eaves and the market shuts early.",
+            "Day %d: a batch of goods of unknown origin appears at the market of %s, and the traders"
+                    + " trade whispers about where it came from.",
+            "Day %d: a quarrel breaks out in %s; the crowd drifts away and leaves nothing behind but"
+                    + " guesses and rumour.",
+            "Day %d: a fresh notice goes up on the board in %s; passers-by stop to read it and move on."
+    };
+
     private final ProjectPort projectPort;
     private final ConversationPort conversationPort;
     private final CharacterQueryPort characterQueryPort;
     private final ActorWorldEngineRepository engineRepository;
     private final LocationQueryPort locationRepository;
     private final WorldRuntimePort worldRuntimePort;
-    private final com.holzyn.actor.shared.port.CrowdRuntimePort crowdRuntimePort;
+    private final com.holzyn.actor.shared.port.character.CrowdRuntimePort crowdRuntimePort;
     /** 跨日事件编排（P2b；替代直连 WorldEventService / EventRoutingService）。 */
     private final WorldEngineEventPort worldEngineEventPort;
     /** 世界 tick 到点决策（P151；替代直连 AgentRuntime）。 */
@@ -142,6 +170,14 @@ public class WorldEngine {
     private final WorldEventPublishPort worldEventPublishPort;
     /** 世界推进用到的 AI 预算窗口（P99 扩宽；替代直连 BudgetGuard）。 */
     private final AgentRuntimePort agentRuntimePort;
+
+    /**
+     * World setting port, read only for the content language of the text the engine persists.
+     *
+     * <p>Required: the outcome is not cosmetic. The summary is stored in the clock row and rendered
+     * to the user, so a world must not silently fall back to another language for lack of a source.</p>
+     */
+    private final com.holzyn.actor.shared.port.world.WorldSettingPort worldSettingPort;
 
     /**
      * 决策台账端口（P0-03 决策源可追溯 / P0-02 诚实化止血）：决策失败→决策缺失留痕
@@ -182,35 +218,37 @@ public class WorldEngine {
     /** 实时决策激活闸门（P2b；替代直连 RealtimeDecisionActivationService）。 */
     private DecisionActivationPort decisionActivationPort;
 
-    /** 独处段（P2b；替代直连 SolitudeService）。 */
-    private WorldEngineSolitudePort worldEngineSolitudePort;
-
-    /** 等待计划（P2b；替代直连 WaitPlanService）。 */
-    private WorldEngineWaitPlanPort worldEngineWaitPlanPort;
+    /** 角色心智钩子（P2b；替代直连 Solitude / WaitPlan / IdleFrequency / Planning / Learning / NpcInitiative）。 */
+    private WorldEngineMindPort worldEngineMindPort;
 
     /** 环境刺激小时复查（P2b；替代直连 EnvironmentStimulusService）。 */
     private EnvironmentStimulusPort environmentStimulusPort;
 
-    /** 空闲降频（P2b；替代直连 IdleFrequencyService）。 */
-    private WorldEngineIdlePort worldEngineIdlePort;
-
     /** AI 强度（P2b；替代直连 AiIntensityGate）。 */
     private AiIntensityPort aiIntensityPort;
-
-    /** 跨日规划（P2b；替代直连 PlanningService）。 */
-    private WorldEnginePlanningPort worldEnginePlanningPort;
-
-    /** 学习周期（P2b；替代直连 LearningService）。 */
-    private WorldEngineLearningPort worldEngineLearningPort;
 
     /** 无玩家群聊（P2b；替代直连 AutonomousChatService）。 */
     private AutonomousChatPort autonomousChatPort;
 
-    /** 主动性扫描（P2b；替代直连 NpcInitiativeService）。 */
-    private WorldEngineInitiativePort worldEngineInitiativePort;
-
     /** 决策链路 trace（P2b；替代静态 AgentCallContext）。 */
     private TraceContextPort traceContextPort;
+
+    /**
+     * 叙事导演（日界编排）：setter 注入且可空——引擎构造器不新增依赖，避免
+     * 「引擎 → 导演 → 目标/事件端口 → 引擎」的 Bean 环；单测未装配时引擎行为与旧版一致。
+     */
+    private com.holzyn.actor.domain.world.narrative.service.NarrativeDirector narrativeDirector;
+
+    /**
+     * 注入叙事导演（可缺失）。
+     *
+     * @param narrativeDirector 叙事导演
+     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setNarrativeDirector(
+            com.holzyn.actor.domain.world.narrative.service.NarrativeDirector narrativeDirector) {
+        this.narrativeDirector = narrativeDirector;
+    }
 
     /** 注入实时决策激活闸门（可缺失）。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -219,7 +257,7 @@ public class WorldEngine {
     }
 
     /**
-     * 运行模式闸门（模式为聊天/陪伴时世界完全不推进）。
+     * 运行模式闸门（模式为聊天时世界完全不推进）。
      * <p>与开关类闸门不同，它拦的是「这一层此刻在运行什么」——模式是 {@code paused} 与
      * {@code world_running} 的<b>因</b>。setter 注入（R03 禁止字段注入）；null=未装配[单测]跳过。</p>
      */
@@ -231,16 +269,10 @@ public class WorldEngine {
         this.operatingModeGate = operatingModeGate;
     }
 
-    /** 注入独处段端口（可缺失）。 */
+    /** 注入角色心智钩子（可缺失）。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
-    public void setWorldEngineSolitudePort(WorldEngineSolitudePort worldEngineSolitudePort) {
-        this.worldEngineSolitudePort = worldEngineSolitudePort;
-    }
-
-    /** 注入等待计划端口（可缺失）。 */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    public void setWorldEngineWaitPlanPort(WorldEngineWaitPlanPort worldEngineWaitPlanPort) {
-        this.worldEngineWaitPlanPort = worldEngineWaitPlanPort;
+    public void setWorldEngineMindPort(WorldEngineMindPort worldEngineMindPort) {
+        this.worldEngineMindPort = worldEngineMindPort;
     }
 
     /** 注入环境刺激端口（可缺失）。 */
@@ -249,40 +281,16 @@ public class WorldEngine {
         this.environmentStimulusPort = environmentStimulusPort;
     }
 
-    /** 注入空闲降频端口（可缺失）。 */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    public void setWorldEngineIdlePort(WorldEngineIdlePort worldEngineIdlePort) {
-        this.worldEngineIdlePort = worldEngineIdlePort;
-    }
-
     /** 注入 AI 强度端口（可缺失）。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     public void setAiIntensityPort(AiIntensityPort aiIntensityPort) {
         this.aiIntensityPort = aiIntensityPort;
     }
 
-    /** 注入跨日规划端口（可缺失）。 */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    public void setWorldEnginePlanningPort(WorldEnginePlanningPort worldEnginePlanningPort) {
-        this.worldEnginePlanningPort = worldEnginePlanningPort;
-    }
-
-    /** 注入学习周期端口（可缺失）。 */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    public void setWorldEngineLearningPort(WorldEngineLearningPort worldEngineLearningPort) {
-        this.worldEngineLearningPort = worldEngineLearningPort;
-    }
-
     /** 注入无玩家群聊端口（可缺失）。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     public void setAutonomousChatPort(AutonomousChatPort autonomousChatPort) {
         this.autonomousChatPort = autonomousChatPort;
-    }
-
-    /** 注入主动性端口（可缺失）。 */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    public void setWorldEngineInitiativePort(WorldEngineInitiativePort worldEngineInitiativePort) {
-        this.worldEngineInitiativePort = worldEngineInitiativePort;
     }
 
     /** 注入 trace 端口（可缺失）。 */
@@ -355,16 +363,16 @@ public class WorldEngine {
     }
 
     /**
-     * 世界闸门（V1.1.2-beta.1 M4）：{@link #scanAndAdvance()} 在未挂载世界时必须直接返回。
+ * 世界闸门（V1.1.2-beta.1）：{@link #scanAndAdvance} 在未挂载世界时必须直接返回。
      *
      * <p>字段注入 {@code required=false}：AGENTS §8.1.2 禁止改既有服务构造器；单测直接
      * {@code new WorldEngine(...)} 时未装配 → 退化为改造前的直驱行为（既有断言不变）。</p>
      */
-    private com.holzyn.actor.shared.port.WorldGatePort worldGate;
+    private com.holzyn.actor.shared.port.project.WorldGatePort worldGate;
 
     /** 注入世界闸门（可缺失）。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
-    public void setWorldGate(com.holzyn.actor.shared.port.WorldGatePort worldGate) {
+    public void setWorldGate(com.holzyn.actor.shared.port.project.WorldGatePort worldGate) {
         this.worldGate = worldGate;
     }
 
@@ -450,11 +458,11 @@ public class WorldEngine {
         long droppedGameSeconds;
     }
 
-    // ==================== R1 引擎 AI 异步化/前瞻缓冲 ====================
+    // ==================== 引擎 AI 异步化/前瞻缓冲 ====================
 
     /**
      * 前瞻预热总开关（默认 true；false=退回「小时边界同步扇出等待」旧行为——仅供快速回退）。
-     * <p>R1 目标：消除小时边界 4~6 分钟世界时钟停顿（同步扇出等待 27 角色 × 40~88s/次 ÷ 并行度 4）。
+ * <p> 目标：消除小时边界 4~6 分钟世界时钟停顿（同步扇出等待 27 角色 × 40~88s/次 ÷ 并行度 4）。
      * 做法：① 小时中段（整点前 {@link #lookaheadGameMinutes} 游戏分钟）预热触发下一小时全体角色
      * 决策（异步、不进 tick 屏障、预算走独立批次命名空间）——边界到达时决策已就绪或在途；
      * ② 边界对未预热角色（重启冷启动/暂停恢复/新角色）异步补发不等待——边界 tick 永不阻塞；
@@ -465,7 +473,7 @@ public class WorldEngine {
 
     /**
      * 前瞻预热提前量（游戏分钟，默认 15；用户 决策）。
-     * <p>语义（B1 口径）：预热决策的感知与行动时间戳 = 预热触发 tick 时刻（如 10:45 触发 11 点档
+ * <p>语义（口径）：预热决策的感知与行动时间戳 = 预热触发 tick 时刻（如 10:45 触发 11 点档
      * 决策，NPC 立即开始 11 点档的活动，行动自然跨过 11:00 边界——行为连续且相位自然错开）。
      * rate=4 时 15 游戏分钟 = 3.75 真实分钟，远大于扇出 p95 88s → 绝大多数角色边界前完成；
      * 感知只旧 15 游戏分钟，突发由刺激通道（RealTimeDecisionService）即时打断，感知新鲜度无感。</p>
@@ -474,7 +482,7 @@ public class WorldEngine {
     private int lookaheadGameMinutes = 15;
 
     /**
-     * R1 去重记账：projectId → 角色 ref → 已派发决策的目标游戏小时（内存态）。
+ * 去重记账：projectId → 角色 ref → 已派发决策的目标游戏小时（内存态）。
      * <p>预热时记录目标小时（如 10:45 预热 → 记 11），边界到达时命中即跳过（不重复触发）；
      * 边界补发时记录当前小时。小时推进后旧键自然被新值覆盖，无需清理；重启清空 →
      * 重启后首个小时边界全量异步补发（冷启动兜底，边界仍零阻塞）。</p>
@@ -492,20 +500,20 @@ public class WorldEngine {
     private boolean allNpcAiEnabled = true;
 
     /** 成长生命周期调度（注意力 tick 改走契约；字段注入保持构造器不变） */
-    private com.holzyn.actor.shared.port.GrowthLifecyclePort growthLifecyclePort;
+    private com.holzyn.actor.shared.port.growth.GrowthLifecyclePort growthLifecyclePort;
 
     /** 注入成长生命周期端口（可缺失）。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
-    public void setGrowthLifecyclePort(com.holzyn.actor.shared.port.GrowthLifecyclePort growthLifecyclePort) {
+    public void setGrowthLifecyclePort(com.holzyn.actor.shared.port.growth.GrowthLifecyclePort growthLifecyclePort) {
         this.growthLifecyclePort = growthLifecyclePort;
     }
 
     /** 沙盘状态端口（S2 clock 广播：推进/暂停后推送时钟事件；字段注入避免改构造器） */
-    private com.holzyn.actor.shared.port.SandboxStatePort sandboxStateService;
+    private com.holzyn.actor.shared.port.map.SandboxStatePort sandboxStateService;
 
     /** 注入沙盘状态端口（可缺失）。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
-    public void setSandboxStateService(com.holzyn.actor.shared.port.SandboxStatePort sandboxStateService) {
+    public void setSandboxStateService(com.holzyn.actor.shared.port.map.SandboxStatePort sandboxStateService) {
         this.sandboxStateService = sandboxStateService;
     }
 
@@ -513,11 +521,11 @@ public class WorldEngine {
      * 作息运行态访问器（治理批次 0 · 卡4-A：引擎程序化决策同步写 actor_state——普通 NPC 感知读方
      * 统一读 actor_state；字段注入避免改构造器，null=未装配[单测]跳过同步）
      */
-    private com.holzyn.actor.shared.port.NpcActivityPort npcActivityStateService;
+    private com.holzyn.actor.shared.port.character.NpcActivityPort npcActivityStateService;
 
     /** 注入作息运行态端口（可缺失）。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
-    public void setNpcActivityStateService(com.holzyn.actor.shared.port.NpcActivityPort npcActivityStateService) {
+    public void setNpcActivityStateService(com.holzyn.actor.shared.port.character.NpcActivityPort npcActivityStateService) {
         this.npcActivityStateService = npcActivityStateService;
     }
 
@@ -525,35 +533,35 @@ public class WorldEngine {
      * 角色档案写面（仅 {@link #programmaticUpdate} 用：程序化兜底要把新的活动文本写回
      * {@code actor_profile.current_activity}）。字段注入避免改构造器。
      */
-    private com.holzyn.actor.shared.port.CharacterCommandPort characterCommandPort;
+    private com.holzyn.actor.shared.port.character.CharacterCommandPort characterCommandPort;
 
     /** 注入角色写面端口（可缺失）。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
-    public void setCharacterCommandPort(com.holzyn.actor.shared.port.CharacterCommandPort characterCommandPort) {
+    public void setCharacterCommandPort(com.holzyn.actor.shared.port.character.CharacterCommandPort characterCommandPort) {
         this.characterCommandPort = characterCommandPort;
     }
 
     /** 状态；字段注入避免改构造器） */
-    private com.holzyn.actor.shared.port.NpcStatePort npcStateService;
+    private com.holzyn.actor.shared.port.character.NpcStatePort npcStateService;
 
     /** 注入角色状态端口（可缺失）。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
-    public void setNpcStateService(com.holzyn.actor.shared.port.NpcStatePort npcStateService) {
+    public void setNpcStateService(com.holzyn.actor.shared.port.character.NpcStatePort npcStateService) {
         this.npcStateService = npcStateService;
     }
 
     /**
-     * 世界心跳挂钩（剩余次批：每日世界帧生成 / 信息包扩散 / 事实小时清扫 /
+ * 世界心跳挂钩（剩余次批：每日世界帧生成 / 信息包扩散 / 事实小时清扫 /
      * 宏观多周期调度 / 项目记忆编年史提炼，五个定时任务统一经 {@code WorldTickPort} 触发）。
      *
      * <p>为什么合成一个端口：它们都是「世界到点了该干活了」的无返回值触发，引擎对它们的期待
      * 只有「别抛出去」。任务清单归 world，新增第 6 个任务时改端口实现，不改引擎。</p>
      */
-    private com.holzyn.actor.shared.port.WorldTickPort worldTickPort;
+    private com.holzyn.actor.shared.port.world.WorldTickPort worldTickPort;
 
     /** 注入世界心跳端口（可缺失）。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
-    public void setWorldTickPort(com.holzyn.actor.shared.port.WorldTickPort worldTickPort) {
+    public void setWorldTickPort(com.holzyn.actor.shared.port.world.WorldTickPort worldTickPort) {
         this.worldTickPort = worldTickPort;
     }
 
@@ -563,14 +571,14 @@ public class WorldEngine {
      * 记忆系统重构：记忆批量巩固编排挂钩（③-d 游戏日边界统一巩固：L1 批量提升/
      * 事实合并/编年史补漏归档；字段注入避免改构造器）。
      *
-     * <p>：原 {@code MemoryConsolidationService} 字段改走 {@code MemoryPort.batchConsolidate}——
+ * <p>：原 {@code MemoryConsolidationService} 字段改走 {@code MemoryPort.batchConsolidate}——
      * 巩固的四层合并判据属于记忆域，引擎只负责「到点了叫一声」。</p>
      */
-    private com.holzyn.actor.shared.port.MemoryPort memoryConsolidationService;
+    private com.holzyn.actor.shared.port.memory.MemoryPort memoryConsolidationService;
 
     /** 注入记忆巩固端口（可缺失）。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
-    public void setMemoryConsolidationService(com.holzyn.actor.shared.port.MemoryPort memoryConsolidationService) {
+    public void setMemoryConsolidationService(com.holzyn.actor.shared.port.memory.MemoryPort memoryConsolidationService) {
         this.memoryConsolidationService = memoryConsolidationService;
     }
 
@@ -581,7 +589,7 @@ public class WorldEngine {
     /**
      * 外部时钟权威状态（Unity 连接期间引擎自走跳过——时钟权威=Unity 上报驱动）。
      *
-     * <p><b>为什么是契约而不是 unity 的服务</b>： 收尾要求 `agent -> unity` 归零（插件之间
+ * <p><b>为什么是契约而不是 unity 的服务</b>： 收尾要求 `agent -> unity` 归零（插件之间
      * 零编译期依赖）。本字段只需要一个事实——「现在该不该自走」，那是 P49 的全部内容；
      * 上报、偏移、钳制都留在 unity 侧实现里。</p>
      *
@@ -589,12 +597,12 @@ public class WorldEngine {
      * 本字段因此是反向注入；{@code @Lazy} 让 Spring 注入代理、构造期不解析实现，环因此不成环。
      * null=未装配（单测直接 new）时跳过外部时钟判定，行为退化为纯自走。</p>
      */
-    private com.holzyn.actor.shared.port.ExternalClockPort externalClockService;
+    private com.holzyn.actor.shared.port.unity.ExternalClockPort externalClockService;
 
     /** 注入外部时钟权威端口（可缺失；@Lazy 破环）。 */
     @org.springframework.context.annotation.Lazy
     @org.springframework.beans.factory.annotation.Autowired(required = false)
-    public void setExternalClockService(com.holzyn.actor.shared.port.ExternalClockPort externalClockService) {
+    public void setExternalClockService(com.holzyn.actor.shared.port.unity.ExternalClockPort externalClockService) {
         this.externalClockService = externalClockService;
     }
 
@@ -618,51 +626,51 @@ public class WorldEngine {
      * 生命周期配置（dispatch.all-npc-hourly 决定普通 NPC 是否逐人走引擎决策；
      * null=未装配[单测]按 行为）
      */
-    private com.holzyn.actor.shared.port.GrowthRuntimePort growthProperties;
+    private com.holzyn.actor.shared.port.growth.GrowthRuntimePort growthProperties;
 
     /** 注入成长运行期配置端口（可缺失）。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
-    public void setGrowthProperties(com.holzyn.actor.shared.port.GrowthRuntimePort growthProperties) {
+    public void setGrowthProperties(com.holzyn.actor.shared.port.growth.GrowthRuntimePort growthProperties) {
         this.growthProperties = growthProperties;
     }
 
     /**
      * 此刻可发生空间（每小时定期兜底重算 + LOD 升档重算 + 决策前保障；
-     * 改走契约 {@code GrowthSpacePort}；null=未装配[单测]跳过）
+ * 改走契约 {@code GrowthSpacePort}；null=未装配[单测]跳过）
      */
-    private com.holzyn.actor.shared.port.GrowthSpacePort growthSpacePort;
+    private com.holzyn.actor.shared.port.growth.GrowthSpacePort growthSpacePort;
 
     /** 注入可发生空间端口（可缺失）。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
-    public void setGrowthSpacePort(com.holzyn.actor.shared.port.GrowthSpacePort growthSpacePort) {
+    public void setGrowthSpacePort(com.holzyn.actor.shared.port.growth.GrowthSpacePort growthSpacePort) {
         this.growthSpacePort = growthSpacePort;
     }
 
     /**
-     * 连续移动状态机（位置移动与地图生成系统 · M2：每 tick 插值推进在途移动，坐标权威仍是
+ * 连续移动状态机（位置移动与地图生成系统 ·：每 tick 插值推进在途移动，坐标权威仍是
      * ActorSandboxState；null=未装配[单测]跳过移动推进）
      */
-    private com.holzyn.actor.shared.port.MovementPort movementService;
+    private com.holzyn.actor.shared.port.map.MovementPort movementService;
 
     /** 注入旧沙盘移动端口（可缺失）。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
-    public void setMovementService(com.holzyn.actor.shared.port.MovementPort movementService) {
+    public void setMovementService(com.holzyn.actor.shared.port.map.MovementPort movementService) {
         this.movementService = movementService;
     }
 
     /**
-     * 新管线移动引擎（地图可编辑布局与 NPC 沿路移动 · M2）：日程/决策 → 沿路轨迹 → 坐标权威。
+ * 新管线移动引擎（地图可编辑布局与 NPC 沿路移动）：日程/决策 → 沿路轨迹 → 坐标权威。
      *
      * <p>与上面的 {@code movementService} 分属两个坐标域——那个服务旧沙盘（500×500 场景格、
      * 中心化），这个只服务 mapgen 米制地图（1024²、西南原点）。两套并存是刻意的：
      * Unity 端还在读沙盘坐标，硬合并会让老客户端的人站到墙里。
      * null=未装配[单测]跳过，行为与改动前一致。</p>
      */
-    private com.holzyn.actor.shared.port.NpcMovementPort npcMovementService;
+    private com.holzyn.actor.shared.port.map.NpcMovementPort npcMovementService;
 
     /** 注入新管线移动端口（可缺失）。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
-    public void setNpcMovementService(com.holzyn.actor.shared.port.NpcMovementPort npcMovementService) {
+    public void setNpcMovementService(com.holzyn.actor.shared.port.map.NpcMovementPort npcMovementService) {
         this.npcMovementService = npcMovementService;
     }
 
@@ -670,7 +678,7 @@ public class WorldEngine {
 
     /**
      * 世界是否「持续运行」（world_running 常驻开关）。
-     * <p>存量行（B3 升级前已存在的时钟）该列为 NULL → 视为 0（存量默认关，需用户手动开启，
+ * <p>存量行（升级前已存在的时钟）该列为 NULL → 视为 0（存量默认关，需用户手动开启，
      * ）；新建时钟行默认 1。</p>
      *
      * @param clock 时钟实体（可空）
@@ -769,40 +777,107 @@ public class WorldEngine {
     }
 
     /**
-     * 程序化角色状态更新（逐时，零 AI 成本）：深夜歇息、白天按位置忙于日常。
-     * <p>与旧 WorldSimulationJob 同口径（B3 收编迁入），静态可测。</p>
+     * Snap the configured tick length to a divisor of one game hour.
      *
-     * @param location 角色位置（可空）
+     * <p>The tick grid is absolute (see {@link #firstAlignedTick}), so an hour boundary only gets a
+     * tick of its own while the tick length divides 3600. A non-divisor (13 game minutes, say) lets
+     * a short batch stop a few seconds past the boundary with no tick inside the new hour; the next
+     * batch then treats that hour as already processed and every hourly and daily hook for it is
+     * lost without a trace — the exact failure this guard prevents.</p>
      *
-     * @param hourOfDay 当日小时（0-23）
+     * @param configuredSeconds configured tick length in game seconds (values &lt;= 0 fall back to 300)
      *
-     * @return 行动描述文本
+     * @return tick length in [60, 3600] that divides 3600
      */
-    static String programmaticActivity(String location, int hourOfDay) {
-        int h = Math.floorMod(hourOfDay, 24);
-        String period = WorldTimeText.periodText(h);
-        if (h >= 23 || h <= 5) {
-            return period + "在驻地歇息就寝";
+    static int alignedTickSeconds(int configuredSeconds) {
+        int wanted = configuredSeconds <= 0 ? 300 : Math.min(configuredSeconds, 3600);
+        // Minute granularity only: a tick length is a whole number of game minutes by contract.
+        wanted = Math.max(60, wanted / 60 * 60);
+        for (int candidate = wanted; candidate >= 60; candidate -= 60) {
+            if (Math.floorMod(3600, candidate) == 0) {
+                return candidate;
+            }
         }
-        String loc = location == null || location.isBlank() ? "驻地" : location;
-        return period + "在" + loc + "忙于日常事务";
+        return 300;
     }
 
     /**
-     * 机制生成跨日世界事件草稿（T-4 双通道第一通道，零 AI 成本）：按游戏日序号从模板池轮换
-     * + 优先引用世界观地点名（无地点回退「城中」）。静态可测。
+     * First tick instant of a batch on the absolute grid (multiples of {@code tickSeconds}).
      *
-     * @param dayIndex 游戏日序号（第几天，>=1）
+     * <p>Ticks used to start at {@code fromSecond + tickSeconds}, which ties the grid to wherever
+     * the previous batch stopped. A batch ending just past an hour boundary could then contain no
+     * tick inside the new hour at all, and the following batch swallowed that hour as already
+     * processed — the reason the day-crossing hook (world event, beat, frame, chronicle slot) stayed
+     * silent for an entire game day on a live run.</p>
      *
-     * @param hourOfDay 当日小时（0-23）
+     * @param fromSecond committed game second the batch starts from (exclusive)
      *
-     * @param locations 世界观地点名列表（可空/空）
+     * @param tickSeconds positive tick length in game seconds
      *
-     * @return 事件草稿文本
+     * @return the smallest multiple of {@code tickSeconds} strictly greater than {@code fromSecond}
+     */
+    static long firstAlignedTick(long fromSecond, int tickSeconds) {
+        return (Math.floorDiv(fromSecond, tickSeconds) + 1) * tickSeconds;
+    }
+
+    /**
+     * Programmatic activity text (hourly, no AI cost): resting at night, busy in the daytime.
+     *
+     * <p>Chinese worlds keep the original sentence byte for byte; the overload only picks the
+     * spelling. Kept because the state update path is still wired for the programmatic fallback
+     * tier, even though decision failures no longer route through it.</p>
+     */
+    static String programmaticActivity(String location, int hourOfDay) {
+        return programmaticActivity(location, hourOfDay,
+                com.holzyn.actor.shared.view.ContentLanguage.ZH_CN);
+    }
+
+    /**
+     * Same activity text in the world's own language.
+     *
+     * <p>A null or blank location falls back to the quarters, which is the only place the engine can
+     * name without asking the location table.</p>
+     */
+    static String programmaticActivity(String location, int hourOfDay,
+                                       com.holzyn.actor.shared.view.ContentLanguage language) {
+        int h = Math.floorMod(hourOfDay, 24);
+        boolean night = h >= 23 || h <= 5;
+        String place = location == null || location.isBlank() ? null : location;
+        if (com.holzyn.actor.shared.i18n.LocalizedText.isEnglish(language)) {
+            String period = WorldTimeText.periodText(h, language);
+            return night
+                    ? period + ", resting at the quarters"
+                    : period + ", busy with routine chores at " + (place == null ? "the quarters" : place);
+        }
+        String period = WorldTimeText.periodText(h);
+        if (night) {
+            return period + "在驻地歇息就寝";
+        }
+        return period + "在" + (place == null ? "驻地" : place) + "忙于日常事务";
+    }
+
+    /**
+     * Mechanism draft of the day-crossing world event (first channel, no AI cost): a template pool
+     * rotated by game day plus a location name where one exists.
+     *
+     * <p>Chinese worlds keep the original sentence byte for byte.</p>
      */
     static String mechanismWorldEventDraft(int dayIndex, int hourOfDay, List<String> locations) {
+        return mechanismWorldEventDraft(dayIndex, hourOfDay, locations,
+                com.holzyn.actor.shared.view.ContentLanguage.ZH_CN);
+    }
+
+    /**
+     * Same draft in the world's own language, rotated by the same day index.
+     *
+     * <p>The draft is persisted as both the event title and its content, so an untranslated draft
+     * leaks Chinese into an English world twice.</p>
+     */
+    static String mechanismWorldEventDraft(int dayIndex, int hourOfDay, List<String> locations,
+                                           com.holzyn.actor.shared.view.ContentLanguage language) {
         int day = Math.max(1, dayIndex);
-        String location = "城中";
+        boolean english = com.holzyn.actor.shared.i18n.LocalizedText.isEnglish(language);
+        String location = english ? "the city" : "城中";
         if (locations != null) {
             List<String> named = locations.stream()
                     .filter(n -> n != null && !n.isBlank()).toList();
@@ -810,10 +885,12 @@ public class WorldEngine {
                 location = named.get(Math.floorMod(day - 1, named.size()));
             }
         }
-        int idx = Math.floorMod(day - 1, MECHANISM_EVENT_TEMPLATES.length);
-        String text = String.format(MECHANISM_EVENT_TEMPLATES[idx], day, location);
-        // 充当日时刻描述（如「深夜」），增强成文感
-        return text + "（" + WorldTimeText.periodText(hourOfDay) + "时分发生）";
+        String[] templates = english ? MECHANISM_EVENT_TEMPLATES_EN : MECHANISM_EVENT_TEMPLATES;
+        int idx = Math.floorMod(day - 1, templates.length);
+        String text = String.format(templates[idx], day, location);
+        return text + (english
+                ? " (" + WorldTimeText.periodText(hourOfDay, language) + ")"
+                : "（" + WorldTimeText.periodText(hourOfDay) + "时分发生）");
     }
 
     /**
@@ -840,18 +917,23 @@ public class WorldEngine {
     }
 
     /**
-     * 事件正文 → 标题（取首行，超长截断；空回退「世界事件」）。
-     *
-     * @param content 事件正文（可空）
-     *
-     * @return 标题文本
+     * Event content to title (first line, truncated; blank content falls back to a generic title).
      */
     static String titleOf(String content) {
+        return titleOf(content, com.holzyn.actor.shared.view.ContentLanguage.ZH_CN);
+    }
+
+    /**
+     * Same title in the world's own language, including the generic fallback.
+     */
+    static String titleOf(String content, com.holzyn.actor.shared.view.ContentLanguage language) {
+        String fallback = com.holzyn.actor.shared.i18n.LocalizedText.of(
+                language, "世界事件", "World event");
         if (content == null || content.isBlank()) {
-            return "世界事件";
+            return fallback;
         }
         String[] lines = content.trim().split("\\n");
-        String first = lines.length > 0 && !lines[0].isBlank() ? lines[0].trim() : "世界事件";
+        String first = lines.length > 0 && !lines[0].isBlank() ? lines[0].trim() : fallback;
         return first.length() > 200 ? first.substring(0, 200) : first;
     }
 
@@ -860,7 +942,7 @@ public class WorldEngine {
     /**
      * 推进「当前挂载的世界」一轮（调度壳调用，默认每 12.5 真实秒）。
      *
-     * <p>单世界语义（V1.1.2-beta.1 M4）：入口先过世界闸门。世界未挂载时不能靠"路由回落到目录库
+ * <p>单世界语义（V1.1.2-beta.1）：入口先过世界闸门。世界未挂载时不能靠"路由回落到目录库
      * 于是读不到项目"来兜底——目录库的 {@code actor_project} 恰恰有世界的<b>索引行</b>
      * （id/名字/摘要/游戏时间），遍历推进等于拿索引当世界数据跑。未挂载 → 直接返回。</p>
      *
@@ -965,7 +1047,7 @@ public class WorldEngine {
         }
         ClockView clock = worldRuntimePort.requireClockView(projectId);
 
-        // 运行模式闸门（第七条件）：聊天/陪伴模式下世界时间不前进——<b>不受 force 影响</b>，
+        // 运行模式闸门（第七条件）：聊天模式下世界时间不前进——<b>不受 force 影响</b>，
         // 也不受页面重新激活影响。放在暂停之前，是因为切到聊天模式本身就是「冻结」的实现方式：
         // 先判模式才能说出「是谁停的」，否则所有模式拦截都会伪装成「用户暂停了世界」。
         if (operatingModeGate != null) {
@@ -1060,11 +1142,11 @@ public class WorldEngine {
             long fromSecond = clock.getLastGameSecond() == null ? 0L : clock.getLastGameSecond();
             long fromHour = fromSecond / 3600L;
             int rate = rateOf(clock);
-            int tickSeconds = tickGameMinutes > 0 ? tickGameMinutes * 60 : 300;
+            int tickSeconds = alignedTickSeconds(tickGameMinutes * 60);
             // 队列前沿（存量/首次运行 NULL=尚未授权，视为=已消费位置：无积压；防御性不与已消费位置回退）
             long frontier = clock.getAuthorizedTargetSecond() == null
                     ? fromSecond : Math.max(fromSecond, clock.getAuthorizedTargetSecond());
-            // 生产者锚点：last_engine_run_at 优先；兼容 B3 前旧库（活跃窗口时代的 last_sim_time）；
+            // 生产者锚点：last_engine_run_at 优先；兼容 前旧库（活跃窗口时代的 last_sim_time）；
             // 两者皆空=首次运行，以当前为基准不补推
             LocalDateTime base = clock.getLastEngineRunAt();
             if (base == null) {
@@ -1222,7 +1304,7 @@ public class WorldEngine {
             // Unity 是时钟权威：上报目标直接作为授权前沿（单调不回退）；已消费位置只由消费前进。
             // 同自走路径：未消费 tick 显式留在队列里，本轮按 maxCatchUpTicks 收敛，余量由后续上报
             // （或队列本身）继续追平——不再依赖 Unity 重新上报才自愈（旧实现封顶后余量即丢）。
-            int tickSeconds = tickGameMinutes > 0 ? tickGameMinutes * 60 : 300;
+            int tickSeconds = alignedTickSeconds(tickGameMinutes * 60);
             long frontier = clock.getAuthorizedTargetSecond() == null
                     ? fromSecond : Math.max(fromSecond, clock.getAuthorizedTargetSecond());
             long dropped = clock.getDroppedGameSeconds() == null ? 0L : clock.getDroppedGameSeconds();
@@ -1329,7 +1411,7 @@ public class WorldEngine {
         int actions = 0, crowds = 0, events = 0, missingDecisions = 0;
         // 长跑抓修：调度名单必须排除已故（DECEASED）角色——死亡链路只置 stage 标记
         // 不改 deleted，旧查询会把死人拉进每小时决策/感知/闲聊，产出荒谬行动并浪费 AI 预算
-        // V1.2 M0：玩家角色（controller=player）同构进 actor_profile，但不由 NPC 自主决策循环驱动
+        // V1.2：玩家角色（controller=player）同构进 actor_profile，但不由 NPC 自主决策循环驱动
         List<CharacterProfileView> characters = characterQueryPort.profilesOfProject(projectId)
                 .stream().filter(ch -> ch != null && !ch.deceased() && !ch.player()).toList();
         if (tickSeconds <= 0) {
@@ -1342,7 +1424,10 @@ public class WorldEngine {
                 .sorted(Comparator.comparingInt(WorldEngine::importanceOf).reversed())
                 .toList();
 
-        // 小时级钩子触发基准：起始时刻所在游戏小时（首次跨小时边界时触发新小时）
+        // Hour hook baseline: the grid is absolute, so the hour containing the committed position
+        // has already been handled by the round whose last tick reached it. Starting from
+        // `fromSecond + tickSeconds` instead let a batch end just past a boundary ticket with no
+        // tick in the new hour; that hour was then treated as processed and its hooks vanished.
         long lastHour = Math.floorDiv(fromSecond, 3600L);
         // 认知注意力：每 tick 计数器（按 period-ticks 间隔触发全 NPC 批量）
         long tickIndex = 0;
@@ -1353,17 +1438,20 @@ public class WorldEngine {
         // 扇出等待超时放弃的角色数（jstack 抓修可观测项）：>0 说明本 tick 有 AI 调用
         // 悬挂到超过 dispatch-wait-seconds 预算，引擎已放弃等待继续推进（世界不停摆，那些角色
         // 本游戏小时表现为「没动作」）。世界运行测试据此判断是否出现 AI 悬挂。
-        // ⚠️ R1 起同步等待被「预热+异步补发」取代，该计数恒为 0（字段保留接口兼容）。
+        // ⚠️ 起同步等待被「预热+异步补发」取代，该计数恒为 0（字段保留接口兼容）。
         int dispatchTimeouts = 0;
-        // R1 前瞻预热：本小时是否已触发下一小时预热（每小时窗口至多触发一次；
+        // 前瞻预热：本小时是否已触发下一小时预热（每小时窗口至多触发一次；
         // 跨小时边界时复位——新的目标小时需要新的预热）
         boolean lookaheadTriggered = false;
-        // R1 去重统计：边界时因预热命中被跳过（不重复触发）的角色数（可观测：每角色每游戏小时
+        // 去重统计：边界时因预热命中被跳过（不重复触发）的角色数（可观测：每角色每游戏小时
         // 恰好一次决策入口——预热命中跳过数 + 边界补发派发数 = 角色数）
         int lookaheadSkipped = 0;
-        // R1 异步派发统计：预热 + 边界补发实际派发的角色数（摘要可观测）
+        // 异步派发统计：预热 + 边界补发实际派发的角色数（摘要可观测）
         int lookaheadDispatched = 0;
-        for (long s = fromSecond + tickSeconds; s <= toSecond; s += tickSeconds) {
+        // Tick instants sit on the absolute game-time grid (multiples of tickSeconds), not on
+        // "batch start + tickSeconds": every hour boundary is then guaranteed to own a tick, so
+        // the hourly and daily hooks can never be skipped because of where the last batch stopped.
+        for (long s = firstAlignedTick(fromSecond, tickSeconds); s <= toSecond; s += tickSeconds) {
             // ==================== ⓪ tick 屏障（，：每 tick 等所有请求完成后才推进） ====================
             // 为什么在 tick 循环最外层：本 tick 派生出的异步写回链（角色决策/刺激即时决策/情绪评估）
             // 必须在「世界时间推进到下一 tick」之前全部落地，否则会出现「NPC 基于 tick N 的感知、
@@ -1388,7 +1476,7 @@ public class WorldEngine {
                     }
                 }
 
-                // ①-M2 连续移动状态机（位置移动与地图生成系统 · M2）：每 tick 推进在途移动——
+                // ①- 连续移动状态机（位置移动与地图生成系统）：每 tick 推进在途移动——
                 // 按当前游戏秒插值更新 ActorSandboxState.posX/posZ/heading；到点 → arrived 落位 +
                 // SSE npc:arrived + 到达挂钩（刺激③）+ moveState 复位。零 AI、失败隔离不阻断推进
                 // （未装配[单测]/配置关闭时跳过，既有「瞬移」语义不受影响）。
@@ -1400,7 +1488,7 @@ public class WorldEngine {
                     }
                 }
 
-                // ①-M2 新管线移动引擎（米制地图）：日程段切换 → 沿路寻路 → 按游戏秒推进坐标。
+                // ①- 新管线移动引擎（米制地图）：日程段切换 → 沿路寻路 → 按游戏秒推进坐标。
                 // 零 AI、失败隔离不阻断推进；未装配[单测]或没有地图时直接跳过。
                 if (npcMovementService != null) {
                     try {
@@ -1435,11 +1523,11 @@ public class WorldEngine {
                 // ==================== ② 主决策周期（每游戏小时边界） ====================
                 long hour = Math.floorDiv(s, 3600L);
 
-                // ==================== ②-R1 前瞻预热（，小时边界零停顿的核心） ====================
+                // ==================== ②- 前瞻预热（小时边界零停顿的核心） ====================
                 // 本小时末段首次跨过「下一小时边界 − 提前量」的 tick（如 10:45 跨过 11:00−15min）
                 // 预热触发下一小时全体角色决策（异步、不进 tick 屏障、预算走独立批次命名空间）——
                 // 边界到达时决策已就绪或在途，边界 tick 零等待（消除实测 4~6 分钟停顿）。
-                // 感知口径（用户 B1 决策）：感知与行动时间戳 = 预热触发 tick 时刻
+                // 感知口径（用户 决策）：感知与行动时间戳 = 预热触发 tick 时刻
                 // （NPC 提前开始下一小时的活动，行为连续、相位自然错开；突发由刺激通道即时打断）。
                 // 注意：必须放在 `hour == lastHour` 的 continue 之前——continue tick 也要有机会触发。
                 if (lookaheadEnabled && lookaheadGameMinutes > 0 && !lookaheadTriggered) {
@@ -1458,17 +1546,21 @@ public class WorldEngine {
                 if (hour == lastHour) {
                     continue;
                 }
+                long processedHour = lastHour;
                 lastHour = hour;
-                // 新小时 → 新的目标小时（hour+1）待预热
+                // New hour → new target hour (hour+1) to preheat
                 lookaheadTriggered = false;
                 int hourOfDay = (int) Math.floorMod(hour, 24);
-                boolean dayCrossed = crossesDay(hour - 1, hour);
+                // Day crossing is measured against the last processed hour, not `hour - 1`: with a
+                // lagging or capped batch the hour index can jump, and `hour - 1` then reports no
+                // crossing for a day that was in fact entered.
+                boolean dayCrossed = crossesDay(processedHour, hour);
 
                 // ②-a 特殊 NPC： 起每游戏小时全部角色获得决策机会（不再限跨日边界 + 重要度门槛）。
                 // 统一经 AgentRuntime——感知→记忆→思考→行动→学习，预算在门面内部门控
                 // （BudgetGuard.tryConsume），用尽程序化兜底不冻结（修）；脑力分层 brainProfile
                 // 由门面解析（programmatic 纯程序化 0 AI）；失败程序化兜底不阻断推进。
-                // R1：改为「预热命中跳过 + 未预热异步补发」——本小时决策已由
+                // 改为「预热命中跳过 + 未预热异步补发」——本小时决策已由
                 // 前瞻预热提前触发（去重记账 preparedHour 命中即跳过），未预热角色（重启冷启动/
                 // 暂停恢复/新角色）在此异步补发不等待；边界 tick 永不阻塞（见 dispatchHourlyDecisions）。
                 DispatchOutcome dispatched = dispatchHourlyDecisions(decisionPriority, projectId, userId,
@@ -1479,10 +1571,10 @@ public class WorldEngine {
                 lookaheadSkipped += dispatched.skipped();
                 lookaheadDispatched += dispatched.completed();
 
-                // ②-a2 V1.2 M5：NPC 主动性小时扫描（契约到期/久别/传闻；零 AI，项目级每小时最多 2 个）
-                if (worldEngineInitiativePort != null) {
+                // ②-a2 V1.2：NPC 主动性小时扫描（契约到期/久别/传闻；零 AI，项目级每小时最多 2 个）
+                if (worldEngineMindPort != null) {
                     try {
-                        worldEngineInitiativePort.scan(projectId, hour * 3600L);
+                        worldEngineMindPort.scan(projectId, hour * 3600L);
                     } catch (Exception e) {
                         log.warn("[世界引擎] NPC 主动性扫描失败（隔离继续）: project={} : {}",
                                 projectId, e.getMessage());
@@ -1547,7 +1639,7 @@ public class WorldEngine {
                                     for (String promotedRef : promotedRefs) {
                                         try {
                                             growthSpacePort.triggerRegenerate(projectId, promotedRef,
-                                                    com.holzyn.actor.shared.port.GrowthSpacePort.TRIGGER_LOD_PROMOTE,
+                                                    com.holzyn.actor.shared.port.growth.GrowthSpacePort.TRIGGER_LOD_PROMOTE,
                                                     hour * 3600L);
                                         } catch (Exception e) {
                                             log.warn("[世界引擎] LOD 升档空间重算失败（隔离继续）: ref={} : {}",
@@ -1599,15 +1691,38 @@ public class WorldEngine {
                 // 这条同步钩子正是最后一处能让 tick 等 AI 的地方。异步后 tick 线程零 AI：
                 // 最坏情况只是事件晚几秒发布，而幂等键 engine:{projectId}:{dayIndex} 保证同一天不会双发。
                 if (dayCrossed) {
+                    // Boundary observability: a day that is silently skipped leaves no other trace,
+                    // and every downstream daily hook (beat, frame, chronicle) depends on this line.
+                    log.info("[世界引擎] 跨日边界已触发：project={} 游戏小时={} 零基日={} 时点={}",
+                            projectId, hour, Math.floorDiv(hour, HOURS_PER_DAY), hourOfDay);
                     // 计数乐观提前（派发即记一次；任务内部失败只 WARN，不回收计数——与既有
                     // 「跨日日计划」的口径一致：这是「本日已触发」的统计，不是「发布成功」的统计）
                     events++;
-                    runDailyTaskAsync(projectId, "跨日世界事件",
-                            () -> advanceWorldEventWithBudget(project, hour, hourOfDay, budgetPerTick));
+                    runDailyTaskAsync(projectId, "跨日叙事与事件", () -> {
+                        long narrativeDay = Math.floorDiv(hour, HOURS_PER_DAY);
+                        if (narrativeDirector != null) {
+                            // 顺序约束：节拍先于背景事件（节拍是当日主事件），故事在事件之后写。
+                            try {
+                                narrativeDirector.prepareDay(project.userId(), projectId, narrativeDay, hour);
+                            } catch (Exception e) {
+                                log.warn("[世界引擎] 叙事节拍编排失败（隔离继续）: project={} : {}",
+                                        projectId, e.getMessage());
+                            }
+                        }
+                        advanceWorldEventWithBudget(project, hour, hourOfDay, budgetPerTick);
+                        if (narrativeDirector != null) {
+                            try {
+                                narrativeDirector.finishDay(project.userId(), projectId, narrativeDay);
+                            } catch (Exception e) {
+                                log.warn("[世界引擎] 叙事日结算失败（隔离继续）: project={} : {}",
+                                        projectId, e.getMessage());
+                            }
+                        }
+                    });
                     // ：跨日边界为特殊 NPC 自动生成日计划（双保险之跨日通道）与目标（全自动 AI 生成）。
-                    // 冒烟抓修（R1「引擎线程同步 AI 钩子清理」补漏）：原为引擎线程同步执行——
+                    // 冒烟抓修（「引擎线程同步 AI 钩子清理」补漏）：原为引擎线程同步执行——
                     // plan_day 每角色 40~120s 串行，网关慢时实测把引擎冻结 10+ 分钟（世界卡在日边界，
-                    // 反思/世界帧等日级任务全部延后）。与 R1 已清理的 reactCrowds / WaitPlanService /
+                    // 反思/世界帧等日级任务全部延后）。与 已清理的 reactCrowds / WaitPlanService /
                     // 宏 tick 同族，改 runDailyTaskAsync 虚拟线程异步（跨日重活屏障外执行先例）——
                     // 引擎立即继续推进，计划/目标异步落库；失败各有既有兜底（机制计划），零阻断。
                     runDailyTaskAsync(projectId, "跨日日计划", () -> {
@@ -1648,7 +1763,7 @@ public class WorldEngine {
                     }
                 }
 
-                // ②-e2 M4 事实 sweep：契约/事实到期 + 腐坏扩展钩子（零 AI；到期事实由
+                // ②-e2 事实 sweep：契约/事实到期 + 腐坏扩展钩子（零 AI；到期事实由
                 // WorldFactPort 统一发 fact 过期事件，感知层据此不再展示）
                 if (worldTickPort != null) {
                     try {
@@ -1662,9 +1777,9 @@ public class WorldEngine {
                 // （actor_plan.planned_game_second ≤ 当前游戏秒 → 标记完成 + 重新 AI 决策；
                 // ：到点重新决策，原动作仅作提示；连续等待超限直接执行原动作；
                 // 失败降级继续不阻断推进）
-                if (worldEngineWaitPlanPort != null) {
+                if (worldEngineMindPort != null) {
                     try {
-                        worldEngineWaitPlanPort.runDueWaitPlans(projectId, hour * 3600L);
+                        worldEngineMindPort.runDueWaitPlans(projectId, hour * 3600L);
                     } catch (Exception e) {
                         log.warn("[世界引擎] 等待计划到点处理失败（隔离继续）: project={} : {}", projectId, e.getMessage());
                     }
@@ -1687,14 +1802,18 @@ public class WorldEngine {
                 // LearningService.scheduleConsolidation； 显式标注为记忆周期，节奏不变）。
                 // ：跨日重活（巩固/世界帧/编年史提炼/批量巩固）统一改为屏障外异步执行
                 // （待收口项②）——不再占住引擎线程的小时边界 tick。
-                if (Math.floorMod(hour, CONSOLIDATE_INTERVAL) == 0 && worldEngineLearningPort != null) {
+                if (Math.floorMod(hour, CONSOLIDATE_INTERVAL) == 0 && worldEngineMindPort != null) {
                     runDailyTaskAsync(projectId, "周期巩固/反思", () ->
-                            worldEngineLearningPort.scheduleConsolidation(projectId, hour));
+                            worldEngineMindPort.scheduleConsolidation(projectId, hour));
                 }
                 // ③-b 世界演化与游戏时间系统：每日世界帧体系——每游戏日 00:00（跨日边界
                 // 所在时刻，hour 为 24 的倍数）生成当日世界帧（天气/宏观事件/信息包/环境变化，AI 主通道
                 // +机制兜底双通道 + 边界校验 + 缓存 24h[uk project_id+game_day 幂等]）；失败降级继续不阻断推进
-                if (Math.floorMod(hour, CONSOLIDATE_INTERVAL) == 0 && worldTickPort != null) {
+                // Every hour, not only at 00:00: the generator is idempotent per game day (existence
+                // check, no AI when the frame is already there), and an hourly attempt removes the
+                // first-day dead zone - a world started at 10:00 showed "今天的世界帧还没生成" until
+                // the next midnight, which reads like a broken feature rather than a pending one.
+                if (worldTickPort != null) {
                     runDailyTaskAsync(projectId, "每日世界帧生成", () ->
                             worldTickPort.generateDailyFrameIfNeeded(projectId, Math.floorDiv(hour, 24), hour * 3600L));
                 }
@@ -1703,6 +1822,14 @@ public class WorldEngine {
                 // AI 独立每日预算 + 机制兜底；失败降级继续不阻断推进）
                 if (Math.floorMod(hour, HOURS_PER_DAY) == dailyDistillHour && worldTickPort != null) {
                     runDailyTaskAsync(projectId, "编年史每日提炼", () ->
+                            worldTickPort.dailyDistillIfNeeded(projectId, Math.floorDiv(hour, 24), hour * 3600L));
+                }
+                // ③-c' 编年史当日断档补齐（首日保护）：每日提炼固定在 01:00，世界却常常从上午/下午
+                // 开局——那一天要等到次日 01:00 才有第一条编年史，玩家连跑 8 小时看到的是「编年史 0 条」。
+                // 这里按 CHRONICLE_BACKFILL_INTERVAL 游戏小时补一次，幂等（当日已有 source=daily 即跳过），
+                // 与 01:00 的正式提炼共用同一实现与同一预算。
+                if (Math.floorMod(hour, chronicleBackfillInterval()) == 0 && worldTickPort != null) {
+                    runDailyTaskAsync(projectId, "编年史断档补齐", () ->
                             worldTickPort.dailyDistillIfNeeded(projectId, Math.floorDiv(hour, 24), hour * 3600L));
                 }
                 // ③-d 记忆系统重构：批量巩固统一编排——游戏日边界（00:00）触发
@@ -1735,36 +1862,66 @@ public class WorldEngine {
         // 全部经 BudgetGuard.tryConsume 记账，比「进入决策循环的角色数」更能反映真实 AI 开销）
         int aiCalls = agentRuntimePort.usedAiBudget(projectId);
 
-        String summary = "游戏推进至" + WorldTimeText.formatGameTime(toSecond / 3600L)
-                + "，角色行动 " + actions + " 次，普通居民调度 " + crowds + " 次，世界事件 " + events + " 起。"
-                + (missingDecisions > 0
-                ? "⚠️ 决策缺失 " + missingDecisions + " 次（决策失败，本时段暂无决策记录，不伪造活动文本"
-                + "；已入队重试的将补算回填原定时刻）。"
-                : "")
-                + (lookaheadSkipped > 0 || lookaheadDispatched > 0
-                ? "前瞻预热（提前 " + lookaheadGameMinutes + " 游戏分钟），边界跳过 " + lookaheadSkipped
-                + " 个已预热角色，异步派发 " + lookaheadDispatched + " 个。"
-                : "")
-                + (barrierWaits > 0
-                ? "屏障等待 " + barrierWaits + " 次/" + barrierWaitedMs + "ms"
-                + (barrierTimeouts > 0 ? "（超时放行 " + barrierTimeouts + " 次）" : "")
-                + "，排队刺激重派发 " + barrierDeferred + " 个。"
-                : "")
-                + (dispatchTimeouts > 0
-                ? "⚠️ 有 " + dispatchTimeouts + " 个角色因 AI 调用悬挂超过等待预算被跳过决策"
-                + "（世界照常推进，其 AI 结果不再计入本小时）。"
-                : "");
+        // The summary is persisted with the clock row and shown to the user, so it follows the world's
+        // own language instead of always being Chinese. Chinese worlds render byte-identically.
+        com.holzyn.actor.shared.view.ContentLanguage engineLanguage = worldSettingPort.contentLanguage(projectId);
+        boolean summaryInEnglish = com.holzyn.actor.shared.i18n.LocalizedText.isEnglish(engineLanguage);
+        String summary;
+        if (summaryInEnglish) {
+            summary = "World advanced to " + WorldTimeText.formatGameTime(toSecond / 3600L, engineLanguage)
+                    + ": " + actions + " character actions, " + crowds + " resident dispatches, "
+                    + events + " world events."
+                    + (missingDecisions > 0
+                    ? " ⚠ " + missingDecisions + " missing decisions (the decisions failed, so this window has"
+                    + " no record; no activity text is invented, and queued retries backfill the original time)."
+                    : "")
+                    + (lookaheadSkipped > 0 || lookaheadDispatched > 0
+                    ? " Lookahead warm-up (" + lookaheadGameMinutes + " game minutes ahead): "
+                    + lookaheadSkipped + " characters skipped at the boundary, "
+                    + lookaheadDispatched + " dispatched asynchronously."
+                    : "")
+                    + (barrierWaits > 0
+                    ? " Barrier waited " + barrierWaits + " times / " + barrierWaitedMs + " ms"
+                    + (barrierTimeouts > 0 ? " (" + barrierTimeouts + " released on timeout)" : "")
+                    + ", " + barrierDeferred + " queued stimuli redelivered."
+                    : "")
+                    + (dispatchTimeouts > 0
+                    ? " ⚠ " + dispatchTimeouts + " characters had their decision skipped because the model call"
+                    + " hung past the wait budget (the world advanced normally; their results do not count"
+                    + " for this hour)."
+                    : "");
+        } else {
+            summary = "游戏推进至" + WorldTimeText.formatGameTime(toSecond / 3600L)
+                    + "，角色行动 " + actions + " 次，普通居民调度 " + crowds + " 次，世界事件 " + events + " 起。"
+                    + (missingDecisions > 0
+                    ? "⚠️ 决策缺失 " + missingDecisions + " 次（决策失败，本时段暂无决策记录，不伪造活动文本"
+                    + "；已入队重试的将补算回填原定时刻）。"
+                    : "")
+                    + (lookaheadSkipped > 0 || lookaheadDispatched > 0
+                    ? "前瞻预热（提前 " + lookaheadGameMinutes + " 游戏分钟），边界跳过 " + lookaheadSkipped
+                    + " 个已预热角色，异步派发 " + lookaheadDispatched + " 个。"
+                    : "")
+                    + (barrierWaits > 0
+                    ? "屏障等待 " + barrierWaits + " 次/" + barrierWaitedMs + "ms"
+                    + (barrierTimeouts > 0 ? "（超时放行 " + barrierTimeouts + " 次）" : "")
+                    + "，排队刺激重派发 " + barrierDeferred + " 个。"
+                    : "")
+                    + (dispatchTimeouts > 0
+                    ? "⚠️ 有 " + dispatchTimeouts + " 个角色因 AI 调用悬挂超过等待预算被跳过决策"
+                    + "（世界照常推进，其 AI 结果不再计入本小时）。"
+                    : "");
+        }
         return new EngineStats(actions, crowds, events, aiCalls, dispatchTimeouts, barrierWaits, barrierWaitedMs,
                 barrierTimeouts, barrierDeferred, lookaheadSkipped, missingDecisions, summary);
     }
 
     /**
-     * 一个游戏小时的「全部 NPC 决策机会」派发（R1 起为<b>异步派发</b>：
+ * 一个游戏小时的「全部 NPC 决策机会」派发（起为<b>异步派发</b>：
      * 预热命中跳过 + 未预热异步补发，引擎线程永不阻塞）。
-     * <p><b>R1 改造背景</b>：原实现（有界并发扇出）在小时边界<b>同步等待</b>全部角色
+ * <p><b> 改造背景</b>：原实现（有界并发扇出）在小时边界<b>同步等待</b>全部角色
      * AI 决策收齐（并行度 4 × 27 角色 × 40~88s/次 → 边界 tick 实测 4~6 分钟），世界时钟
-     * 「冻结 4~6 分钟再跳」。R1：
-     * 小时中段预热下一小时决策（感知=预热时刻，B1 口径），边界对未预热角色<b>异步补发不等待</b>，
+ * 「冻结 4~6 分钟再跳」。：
+ * 小时中段预热下一小时决策（感知=预热时刻， 口径），边界对未预热角色<b>异步补发不等待</b>，
      * 在途任务跳过不等待（跑完照常落库，不丢已付费 AI 结果）。</p>
      * <p><b>调用方语义</b>（{@link #simulate} 两处）：</p>
      * <ul>
@@ -1866,7 +2023,7 @@ public class WorldEngine {
 
     /**
      * 本小时角色决策扇出的等待总预算（秒；配置 holzyn.actor.world.dispatch-wait-seconds，默认 180）。
-     * <p>⚠️ R1 起同步等待被「预热+异步补发」取代，本预算不再被使用（字段保留兼容，
+ * <p>⚠️ 起同步等待被「预热+异步补发」取代，本预算不再被使用（字段保留兼容，
      * 供回退旧行为与配置解析测试）。</p>
      */
     private long dispatchWaitBudgetSeconds() {
@@ -1900,8 +2057,8 @@ public class WorldEngine {
     }
 
     /**
-     * 单个角色的每小时周期决策（从 {@link #simulate} 串行循环抽出；R1
-     * 感知时刻参数由「整点 hour」细化为「gameSecond」——预热批次传预热触发 tick 秒，B1 口径）。
+ * 单个角色的每小时周期决策（从 {@link #simulate} 串行循环抽出；
+ * 感知时刻参数由「整点 hour」细化为「gameSecond」——预热批次传预热触发 tick 秒， 口径）。
      * <p>内容与改造前逐行一致：空闲降频跳过 → {@link #attemptDecisionOnce} 组装【当前所见】
      * 感知文本 + 追加【独处】段 → {@code AgentDecisionPort.triggerEngineTick(...)}；任何异常 →
      * <b>P0-02 根治（可重试性）</b>：先入队决策重试作业（指数退避；max 档不限次数），入队
@@ -1921,7 +2078,7 @@ public class WorldEngine {
      * 2=决策缺失（决策失败；已入队重试=本时段暂无决策待补算，或未入队=本时段无决策记录）
      */
     private int dispatchOneCharacter(CharacterProfileView ch, Long projectId, Long userId, long gameSecond) {
-        // V1.2 M0（§7.2）：玩家同构进 actor_profile，但不参与 NPC 每小时 AI 决策派发
+        // V1.2 （§7.2）：玩家同构进 actor_profile，但不参与 NPC 每小时 AI 决策派发
         if (ch == null || ch.player()) {
             return 0;
         }
@@ -1933,7 +2090,7 @@ public class WorldEngine {
             // 本小时周期决策跳过（延续当前行动零 AI）；行动完成[窗口过后]或有刺激
             // [即时通道立即响应]自动恢复。真人不会每分钟都想一次「我该干嘛」——
             // 省 AI 成本且行为更真实（决策频率随情境自适应，对齐自适应决策频率研究）。
-            if (worldEngineIdlePort != null && worldEngineIdlePort.shouldSkipPeriodic(
+            if (worldEngineMindPort != null && worldEngineMindPort.shouldSkipPeriodic(
                     projectId, ref, gameSecond)) {
                 log.debug("[世界引擎] 空闲降频跳过周期决策: char={} hour={}", ch.characterId(), hour);
                 return 0;
@@ -2003,7 +2160,7 @@ public class WorldEngine {
         // 此刻可发生空间：感知组装前空间保障——buildPerceptionText 内注入的
         // 空间段必须是最新生成结果（空间缺失/过期才 AI 生成，有效复用零成本；失败零阻断）
         ensureDecisionSpace(projectId, ref, gameSecond);
-        // B3 统一时间口径：感知按引擎推进到的游戏时刻（gameSecond）组装【当前所见】，
+        // 统一时间口径：感知按引擎推进到的游戏时刻（gameSecond）组装【当前所见】，
         // 而非读世界时钟当前值——回补推进时决策看到的也是「当时的世界」（修 L-07/）
         String situation = perceptionTextPort.perceptionText(projectId, ref, gameSecond);
         if (situation == null || situation.isBlank()) {
@@ -2014,9 +2171,9 @@ public class WorldEngine {
         // 独处行为：同地点无其他
         // 特殊 NPC 且无人群 NPC → 追加【独处】段（AI 自行决定独处时的真实行为；
         // 判定失败/未装配跳过不阻断决策）
-        if (worldEngineSolitudePort != null) {
+        if (worldEngineMindPort != null) {
             try {
-                String solitude = worldEngineSolitudePort.solitudeSegment(projectId, ref);
+                String solitude = worldEngineMindPort.solitudeSegment(projectId, ref);
                 if (solitude != null && !solitude.isBlank()) {
                     situation = situation + "\n\n" + solitude;
                 }
@@ -2024,7 +2181,7 @@ public class WorldEngine {
                 log.warn("[世界引擎] 独处段注入失败（跳过）: char={} : {}", ch.characterId(), e.getMessage());
             }
         }
-        agentDecisionPort.triggerEngineTick(new com.holzyn.actor.shared.dto.EngineDecisionCommand(
+        agentDecisionPort.triggerEngineTick(new com.holzyn.actor.shared.dto.agent.EngineDecisionCommand(
                 projectId, userId, ref, gameSecond, situation, retry));
     }
 
@@ -2253,7 +2410,7 @@ public class WorldEngine {
      *
      * <p><b>为什么要等两个池</b>：引擎有两个异步出口——角色决策扇出（{@code world-dispatch-*}）
      * 与跨日任务（{@code dailyTaskExecutor}）。两者都会读写<b>世界库</b>，而世界库是按存档
-     * 打开/关闭的。实测（真跑）关世界之后仍有 {@code world-dispatch-2} 在查
+ * 打开/关闭的。实测（真跑）关世界之后仍有 {@code world-dispatch-2} 在查
      * {@code wld.world_frame} / {@code wld.world_climate_config}，日志刷出一片
      * {@code Schema "wld" not found}——这不是宏观 tick 独有的问题，而是「关库时还有谁在跑」。</p>
      *
@@ -2503,6 +2660,8 @@ public class WorldEngine {
         Long userId = project.userId();
         Long projectId = project.id();
         int dayIndex = (int) Math.floorDiv(hour, 24);
+        // Both the draft and its title are persisted, so they follow the world's own language.
+        com.holzyn.actor.shared.view.ContentLanguage language = worldSettingPort.contentLanguage(projectId);
 
         // 第一通道：机制生成草稿（零 AI 成本，时序由机制定——Hawkes 式节律后续可扩展）
         // ：保留地点实体列表——事件选点（与草稿一致的确定性轮换）携带 location_id/locationName，
@@ -2514,10 +2673,10 @@ public class WorldEngine {
         Long eventLocationId = picked == null ? null : picked.getId();
         String eventLocationName = picked == null ? null : picked.getName();
         long draftStart = System.currentTimeMillis();
-        String draft = mechanismWorldEventDraft(dayIndex, hourOfDay, locations);
+        String draft = mechanismWorldEventDraft(dayIndex, hourOfDay, locations, language);
         String content = draft;
         boolean polished = false;
-        // B5：跨日世界事件 = 一个业务动作级 trace_id（机制草稿/AI 润色/发布 同一决策链路）；
+        // 跨日世界事件 = 一个业务动作级 trace_id（机制草稿/AI 润色/发布 同一决策链路）；
         // 机制草稿（非 AI）记 trace 行
         String traceId = traceContextPort == null ? null : traceContextPort.beginTraceIfAbsent();
         boolean ownsTrace = traceId != null;
@@ -2532,7 +2691,11 @@ public class WorldEngine {
         if (aiPolishEnabled && tryConsumeEventAiBudget(projectId)) {
             try {
                 String polishedText = worldEngineEventPort.polishEventByAi(userId, projectId, draft,
-                        "第 " + dayIndex + " 游戏日，游戏时刻 " + WorldTimeText.formatGameTime(hour));
+                        com.holzyn.actor.shared.i18n.LocalizedText.isEnglish(language)
+                                ? "game day " + dayIndex + ", "
+                                + WorldTimeText.periodText(hourOfDay, language)
+                                : "第 " + dayIndex + " 游戏日，游戏时刻 "
+                                + WorldTimeText.formatGameTime(hour));
                 if (polishedText != null && !polishedText.isBlank()) {
                     content = polishedText;
                     polished = true;
@@ -2546,10 +2709,10 @@ public class WorldEngine {
         // ：携带 location_id/locationName（机制选点）供按地点路由/感知过滤；
         // 幂等键按游戏日唯一，防重复发布）
         worldEventPublishPort.publish(userId, projectId, new WorldEventCommand(
-                "world", "engine", "global", titleOf(content), content, 4, hour,
+                "world", "engine", "global", titleOf(content, language), content, 4, hour,
                 "engine:" + projectId + ":" + dayIndex,
                 null, null, null, null, eventLocationId, eventLocationName, null, null, null));
-        // B5：发布环节（非 AI）记 trace 行
+        // 发布环节（非 AI）记 trace 行
         if (traceContextPort != null) {
             traceContextPort.recordStep(projectId, "world_event", "event",
                     "跨日世界事件发布（kind=world source_key=engine:" + projectId + ":" + dayIndex
@@ -2598,7 +2761,7 @@ public class WorldEngine {
      * @param hour 跨日边界游戏小时（计划所属游戏日编号基准）
      */
     private void advanceDayPlanning(ProjectView project, long hour) {
-        if (worldEnginePlanningPort == null) {
+        if (worldEngineMindPort == null) {
             return;
         }
         Long projectId = project.id();
@@ -2606,24 +2769,24 @@ public class WorldEngine {
         // 顺序不能反：先扫出「卡住了」的目标，才轮得到后面的规划把它们换掉；
         // 且扫描是确定性规则（0 AI 成本），失败隔离不影响规划。
         try {
-            worldEnginePlanningPort.sweepGoalLifecycle(projectId, hour * 3600L);
+            worldEngineMindPort.sweepGoalLifecycle(projectId, hour * 3600L);
         } catch (Exception e) {
             log.warn("[世界引擎] 目标生命周期扫描失败（隔离继续）: project={} : {}", projectId, e.getMessage());
         }
         // 长跑抓修：已故角色不做跨日规划（plan_day/目标生成）
-        // V1.2 M0：玩家不做 NPC 的跨日规划（玩家行动由人驱动，规划由对话/行动入口承担）
+        // V1.2：玩家不做 NPC 的跨日规划（玩家行动由人驱动，规划由对话/行动入口承担）
         List<CharacterProfileView> characters = characterQueryPort.profilesOfProject(projectId)
                 .stream().filter(ch -> ch != null && !ch.deceased() && !ch.player()).toList();
         for (CharacterProfileView ch : characters) {
             try {
                 String ref = com.holzyn.actor.shared.util.NpcRefs.of(ch.characterId());
-                com.holzyn.actor.shared.dto.CharacterBrainView brain = characterQueryPort.brainOf(ch.characterId());
+                com.holzyn.actor.shared.dto.character.CharacterBrainView brain = characterQueryPort.brainOf(ch.characterId());
                 if (brain != null && brain.planningEnabled()
                         && !"programmatic".equals(brain.brainLevel())) {
-                    worldEnginePlanningPort.ensurePlanDay(projectId, ref, hour);
+                    worldEngineMindPort.ensurePlanDay(projectId, ref, hour);
                 }
                 // 目标全自动 AI 生成（无 active 时；minimal 模式内部跳过）
-                worldEnginePlanningPort.generateGoal(projectId, ref, hour);
+                worldEngineMindPort.generateGoal(projectId, ref, hour);
             } catch (Exception e) {
                 log.warn("[世界引擎] 角色跨日规划失败（隔离继续）: char={} : {}",
                         ch.characterId(), e.getMessage());
@@ -2694,11 +2857,11 @@ public class WorldEngine {
                 return;
             }
             if (activity == null || activity.isBlank()
-                    || !com.holzyn.actor.shared.port.NpcActivityPort.STATE_WALK.equals(
+                    || !com.holzyn.actor.shared.port.character.NpcActivityPort.STATE_WALK.equals(
                     npcActivityStateService.toActivityState(activity))) {
                 sandboxStateService.setMoveState(projectId,
                         com.holzyn.actor.shared.util.NpcRefs.of(ch.characterId()),
-                        com.holzyn.actor.shared.port.NpcActivityPort.DEFAULT_ACTIVITY);
+                        com.holzyn.actor.shared.port.character.NpcActivityPort.DEFAULT_ACTIVITY);
             }
         } catch (Exception e) {
             log.warn("[世界引擎] moveState 复位失败（不阻断推进）: char={} : {}",
@@ -2864,8 +3027,8 @@ public class WorldEngine {
      * <p>同日 jstack 抓修新增 {@code dispatchTimeouts}：小时级决策扇出中因 AI 悬挂超过等待总预算
      * （{@code dispatch-wait-seconds}）而被放弃等待的角色数——&gt;0 表示本 tick 出现过悬挂调用，
      * 世界已按设计继续推进（不停摆），是排查模型服务端半死连接的关键指标。
-     * ⚠️ R1 起同步等待被「预热+异步补发」取代，本字段恒为 0（保留接口兼容）。</p>
-     * <p>R1 新增 {@code lookaheadSkipped}：边界时预热命中被跳过（不重复触发）的角色数——
+ * ⚠️ 起同步等待被「预热+异步补发」取代，本字段恒为 0（保留接口兼容）。</p>
+ * <p> 新增 {@code lookaheadSkipped}：边界时预热命中被跳过（不重复触发）的角色数——
      * 与边界补发派发数相加 = 角色数（每角色每游戏小时恰好一次决策入口的可观测口径）。</p>
      * <p>P0-02 新增 {@code missingDecisions}：决策缺失数（决策失败→本时段无决策记录，
      * 不伪造活动文本；串行路径统计，异步路径缺失落台账但不在本统计）。</p>
@@ -2876,7 +3039,7 @@ public class WorldEngine {
     }
 
     /**
-     * 小时级决策派发结果（R1 起为异步派发）。
+ * 小时级决策派发结果（起为异步派发）。
      *
      * @param completed 本批派发的角色数（异步路径=提交数；串行路径=完成数）
      *

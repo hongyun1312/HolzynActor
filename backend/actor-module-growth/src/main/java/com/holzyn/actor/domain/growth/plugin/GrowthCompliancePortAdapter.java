@@ -25,15 +25,15 @@ import com.holzyn.actor.domain.growth.metrics.GrowthMetricsService;
 import com.holzyn.actor.domain.growth.stage.GrowthGateService;
 import com.holzyn.actor.domain.growth.stage.GrowthStage;
 import com.holzyn.actor.domain.growth.stage.HardGateResult;
-import com.holzyn.actor.shared.dto.GuardVerdictView;
-import com.holzyn.actor.shared.dto.StageInfoView;
-import com.holzyn.actor.shared.port.GrowthCompliancePort;
+import com.holzyn.actor.shared.dto.growth.GuardVerdictView;
+import com.holzyn.actor.shared.dto.growth.StageInfoView;
+import com.holzyn.actor.shared.port.growth.GrowthCompliancePort;
 import org.springframework.beans.factory.ObjectProvider;
 
 import java.util.List;
 
 /**
- * 成长合规契约的过渡实现（R7 随 growth 构件收口）。
+ * 成长合规契约的过渡实现（随 growth 构件收口）。
  *
  * <p><b>为什么护栏缺席时全部放行</b>：护栏是<b>保护网</b>，不是决策前置条件。服务没装配
  * （裁剪装配/单测）时拦不下任何东西，只能放行——这与 legacy 三处

@@ -25,13 +25,13 @@ import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
 
 /**
- * 「一对多」契约标记（R4a；施工图 §5.4 第 4 步的例外声明）。
+ * 「一对多」契约标记（施工图 §5.4 第 4 步的例外声明）。
  *
  * <p><b>为什么需要它</b>：容器的端口自检默认假设「一个契约恰好一个提供方」——这是绝大多数
- * port 的形状（{@code MemoryPort}、{@code SimClock}… 多一个就是装配歧义）。但 R3 之后
+ * port 的形状（{@code MemoryPort}、{@code SimClock}… 多一个就是装配歧义）。但 之后
  * {@code shared.port} 里有两种契约天然是<b>一对多</b>的：
- * {@link com.holzyn.actor.shared.port.WorldEventListener}（14 个订阅方）与
- * {@link com.holzyn.actor.shared.port.FactDecayHook}（2 个钩子）。
+ * {@link com.holzyn.actor.shared.port.world.WorldEventListener}（14 个订阅方）与
+ * {@link com.holzyn.actor.shared.port.world.FactDecayHook}（2 个钩子）。
  * 用同一把尺子量它们，容器会在启动时把「正常的广播订阅」判成冲突并拒绝启动。</p>
  *
  * <p><b>为什么是注解而不是容器里的白名单</b>：白名单只有写它的那个人知道。

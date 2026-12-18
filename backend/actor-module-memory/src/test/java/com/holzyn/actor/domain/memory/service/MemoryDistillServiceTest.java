@@ -1,7 +1,7 @@
 package com.holzyn.actor.domain.memory.service;
 
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiChatResult;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
 import com.holzyn.actor.domain.memory.entity.ActorCoreMemory;
 import com.holzyn.actor.domain.memory.entity.ActorMemory;
 import com.holzyn.actor.domain.memory.entity.ActorMemoryFuzzState;
@@ -12,10 +12,10 @@ import com.holzyn.actor.domain.memory.repository.ActorMemoryFuzzStateRepository;
 import com.holzyn.actor.domain.memory.repository.ActorMemoryLineageRepository;
 import com.holzyn.actor.domain.memory.repository.ActorMemoryRepository;
 import com.holzyn.actor.domain.memory.repository.ActorMemoryWorkingRepository;
-import com.holzyn.actor.shared.port.ActionPlanPort;
-import com.holzyn.actor.shared.port.AfterCommitPort;
-import com.holzyn.actor.shared.port.ContextSegmentPort;
-import com.holzyn.actor.shared.port.AiIntensityPort;
+import com.holzyn.actor.shared.port.agent.ActionPlanPort;
+import com.holzyn.actor.shared.port.kernel.AfterCommitPort;
+import com.holzyn.actor.shared.port.agent.ContextSegmentPort;
+import com.holzyn.actor.shared.port.ai.AiIntensityPort;
 import com.holzyn.actor.shared.port.PromptCatalog;
 import com.holzyn.actor.shared.port.UsageMeter;
 import com.holzyn.actor.shared.kernel.SimClock;
@@ -110,6 +110,11 @@ class MemoryDistillServiceTest {
         ReflectionTestUtils.setField(service, "promptVersion", "v1");
         // programmatic 档：规则蒸馏路径（确定性）
         when(aiIntensityPort.allowsAi(anyLong())).thenReturn(false);
+        // 归属用户：AI 调用记账需要它（本地单用户恒为 1）
+        com.holzyn.actor.shared.port.IdentityPort identity =
+                Mockito.mock(com.holzyn.actor.shared.port.IdentityPort.class);
+        when(identity.currentUserId()).thenReturn(1L);
+        ReflectionTestUtils.setField(service, "identityPort", identity);
         // 保存桩（分配 id）
         when(memoryRepository.save(any(ActorMemory.class))).thenAnswer(inv -> {
             ActorMemory m = inv.getArgument(0);
@@ -203,6 +208,16 @@ class MemoryDistillServiceTest {
         assertFalse(out.contains("记不太清"));
     }
 
+    /** 规则蒸馏：句末优先，不得把记忆拦腰截断成省略号。 */
+    @Test
+    void rulesDistillCutsAtSentenceBoundary() {
+        String src = "碰见吴老六，他问起我腌鱼卖完没有。我说还剩半篓，等春汛过了再腌一批。";
+        String out = MemoryDistillService.rulesDistill(src, "L2");
+        assertFalse(out.endsWith("…"), "不应以省略号结尾：" + out);
+        assertTrue(out.endsWith("。"), "应在句末断开：" + out);
+        assertTrue(src.startsWith(out.substring(0, out.length() - 1)), "截断必须是原文前缀：" + out);
+    }
+
     // ==================== L1→L2 蒸馏 ====================
 
     /** 单条蒸馏：写 L2 semantic（evidence_ids=L1 id）+ 谱系 + fuzz_state 状态流转。 */
@@ -237,7 +252,7 @@ class MemoryDistillServiceTest {
     }
 
     /**
-     * P0-2 蒸馏幂等守卫（2026-09-28）：evidence_ids 已存在巩固 L2 行时重跑——
+ * P0-2 蒸馏幂等守卫：evidence_ids 已存在巩固 L2 行时重跑——
      * 只复用该行标记 fuzz_state distilled，不新建 L2、不重复写谱系（拆事务后
      * 「L2 已写、状态未标」的半截重跑不会产生重复行）。
      */
@@ -264,7 +279,7 @@ class MemoryDistillServiceTest {
     }
 
     /**
-     * P0-2 蒸馏幂等查询契约（2026-09-28）：evidence_ids 为逗号分隔 token 列表，仓库 @Query
+ * P0-2 蒸馏幂等查询契约：evidence_ids 为逗号分隔 token 列表，仓库 @Query
      * 必须按 token 边界精确匹配（= :wid / 前缀 / 后缀 / 中段四种形态），不得退化为裸 LIKE
      * 子串（如 34 会误命中 134）。本测试固化查询文本契约（无 @SpringBootTest 环境下的
      * 契约快照），防止日后「简化」回 LIKE 造成幂等误命中。
@@ -336,7 +351,7 @@ class MemoryDistillServiceTest {
         when(aiChatGateway.chatCompletion(anyLong(), eq(100L), any(), any(AiChatRequest.class)))
                 .thenReturn(new AiChatResult("{\"content\":\"与赵屠户议价过肉价\"}", "qwen", 10, 5, 15, 1L));
         when(contextSegmentPort.memoryChainContext(eq(100L), eq("npc:3"), any()))
-                .thenReturn("【世界观】青禾村【我的身份与处境】屠户【当前世界动态】春日【当前状态】集市开市");
+                .thenReturn("【World setting】青禾村【Who you are】屠户【World now】春日【Current state】集市开市");
 
         ActorMemoryFuzzState fs = state(1L, 10L, 0.7, 0.5, 0, "昨天在集市与赵屠户议价，肉价三文一斤", "active");
         when(workingRepository.findById(10L)).thenReturn(Optional.of(workingRow(10L)));
@@ -347,7 +362,7 @@ class MemoryDistillServiceTest {
         ArgumentCaptor<AiChatRequest> cap = ArgumentCaptor.forClass(AiChatRequest.class);
         verify(aiChatGateway).chatCompletion(anyLong(), eq(100L), any(), cap.capture());
         String user = cap.getValue().messages().get(1).content();
-        assertTrue(user.startsWith("【世界观】青禾村"), "前置记忆链段位 1A：" + user);
+        assertTrue(user.startsWith("【World setting】青禾村"), "前置记忆链段位 1A：" + user);
         assertTrue(user.endsWith("\n\nprompt"), "原始提示保留在后：" + user);
     }
 

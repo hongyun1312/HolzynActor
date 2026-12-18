@@ -20,7 +20,7 @@ package com.holzyn.actor.domain.growth.space;
 
 import com.holzyn.actor.domain.growth.stage.GrowthStage;
 import com.holzyn.actor.domain.growth.stage.HardGateResult;
-import com.holzyn.actor.shared.dto.MapPlaceView;
+import com.holzyn.actor.shared.dto.map.MapPlaceView;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -62,7 +62,7 @@ public final class ProgrammaticSpaceFactory {
     /**
      * 生成「带地点」的程序化空间（位置变化时按新地点重算，零 AI）。
      *
-     * <p><b>为什么要有这一版（2026-11-05）</b>：可发生空间一次生成、TTL 6~12 游戏小时，而角色会走动。
+ * <p><b>为什么要有这一版</b>：可发生空间一次生成、TTL 6~12 游戏小时，而角色会走动。
      * 实测：角色走到阿珍家门口，空间里仍是铁匠铺的「补墙、取工具」，于是候选动作跟身体脱节——
      * 环境进了 prompt 却没进选项集。这一版把「地点」直接变成候选池与禁止项：
      * 在别人家门口就只会想到敲门、门外等、说明来意，不会想到「进屋拿东西」。</p>

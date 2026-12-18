@@ -21,7 +21,7 @@ package com.holzyn.actor.domain.agent.perception;
 import java.util.List;
 
 /**
- * 感知上下文视图（B2 感知组件，domain/agent/perception）。
+ * 感知上下文视图（感知组件，domain/agent/perception）。
  * <p>为一切「以角色视角」的认知（思考/对话/行动/演化）提供当前世界状态的视角化视图——
  * 对齐系统框架 §4.1 与闭环评估 §7.2：游戏时间 / 所在地 / 自身状态 / 可见事件（≤5，经事件总线
  * visibility 过滤）/ 关系摘要。 基础版不含在场者聚合与记忆提示（在场者留 在场登记，记忆由既有

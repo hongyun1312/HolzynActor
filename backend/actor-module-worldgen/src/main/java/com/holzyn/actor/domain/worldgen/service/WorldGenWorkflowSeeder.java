@@ -53,6 +53,9 @@ public class WorldGenWorkflowSeeder implements ApplicationRunner {
     /** 内置工作流编码：世界观生成（6 维） */
     public static final String CODE_BUILD_V1 = "worldgen_build_v1";
 
+    /** 内置工作流编码：生活世界观生成（日常模式 6 维，第三维是人际与营生） */
+    public static final String CODE_BUILD_DAILY_V1 = "worldgen_build_daily_v1";
+
     /** 内置工作流编码：角色阵容生成 */
     public static final String CODE_CHARACTER_V1 = "worldgen_character_v1";
 
@@ -64,6 +67,7 @@ public class WorldGenWorkflowSeeder implements ApplicationRunner {
 
     static {
         BUILTIN_RESOURCES.put(CODE_BUILD_V1, "worldgen/worldgen_build_v1.json");
+        BUILTIN_RESOURCES.put(CODE_BUILD_DAILY_V1, "worldgen/worldgen_build_daily_v1.json");
         BUILTIN_RESOURCES.put(CODE_CHARACTER_V1, "worldgen/worldgen_character_v1.json");
         BUILTIN_RESOURCES.put(CODE_STORY_PLAN_V1, "worldgen/worldgen_story_plan_v1.json");
     }

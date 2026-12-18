@@ -98,22 +98,23 @@
  *
  * <p><b>只读</b>：不提供任何编辑入口（档案编辑器属 G1b）。空维显示"（该维暂无内容）"，不留白。</p>
  *
- * <p><b>双前端复用</b>：本文件是主前端 {@code frontend/src/features/character/components/PersonaArchivePanel.vue}
- * 的<b>同源镜像</b>（两个 Vite 工程各自独立构建，沿用既有 {@code EChart.vue} 在两侧各存一份的工程惯例；
- * 逻辑层 {@code personaArchive.js} 同样镜像为 {@code src/utils/personaArchive.js}）。修改时请两侧同步。</p>
+ * <p><b>双前端复用</b>：展示形态在本端独立维护（调试台多显示 schema 版本与生成场景），
+ * 但档案解析与字段模型 {@code personaArchive.js} 只有一份实现，构建期从主前端解析（别名 @persona）。</p>
  *
  * <p>所属模块：components（调试前端通用展示组件）</p>
  */
 import { computed, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import {
-  DIM_EMPTY_TEXT,
   buildArchive,
   fmtDateTime,
   sceneLabel,
   sourceLabel,
   splitDimLine
-} from '../utils/personaArchive'
+} from '@persona/personaArchive.js'
+
+// The shared archive model no longer exports the display string; keep the debug view self-contained.
+const DIM_EMPTY_TEXT = '（该维暂无内容）'
 
 const props = defineProps({
   /** 档案 VO（CharacterCardVO；null=该角色尚未生成档案） */

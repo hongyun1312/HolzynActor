@@ -13,18 +13,17 @@
 -->
 <template>
   <div class="lineage-view project-col">
-    <!-- 页头：改前是工具栏里一行小字标题 + 两段技术说明，没有 h1、与其它项目页层级不一致；
-         现在标题/说明走统一 PageHeader，角色选择与刷新收进右侧操作区。 -->
-    <PageHeader title="家族谱系" desc="血缘谱系与遗传档案">
+    <!-- Shared page header; character selection and refresh live in the action area. -->
+    <PageHeader :title="t('lineage.header.title')" :desc="t('lineage.header.desc')">
       <template #actions>
-        <el-select v-model="npcRef" filterable placeholder="选择角色（本人视角）" class="lg-select" @change="loadAll">
+        <el-select v-model="npcRef" filterable :placeholder="t('lineage.header.selectPlaceholder')" class="lg-select" @change="loadAll">
           <el-option v-for="ch in characters" :key="ch.id" :label="charLabel(ch)" :value="refOf(ch)" />
         </el-select>
-        <el-button type="primary" :disabled="!npcRef" :loading="loading" @click="loadAll">刷新</el-button>
+        <el-button type="primary" :disabled="!npcRef" :loading="loading" @click="loadAll">{{ t('lineage.header.refresh') }}</el-button>
       </template>
     </PageHeader>
 
-    <!-- 加载失败要说出来：改前只 console.error，页面静默停在空态，用户只会看到「什么都没有」 -->
+    <!-- Surface load failures instead of leaving the page silently empty. -->
     <el-alert
       v-if="loadError"
       class="lg-error"
@@ -32,18 +31,18 @@
       show-icon
       :closable="false"
       :title="loadError"
-      description="谱系数据来自 /api/debug/growth/lineage（后端 18080）。若刚升级过前端，请确认后端已重启。"
+      :description="t('lineage.alerts.loadErrorDesc')"
     />
 
     <template v-if="npcRef">
       <el-row :gutter="12">
-        <!-- 家族树（代际列布局） -->
+        <!-- Family tree by generation -->
         <el-col :span="15">
           <el-card shadow="never" class="lg-card">
             <template #header>
               <div class="lg-card-head">
-                <span>家族树（按代际分列：祖辈 → 父母 → 本人/兄弟姐妹 → 子女）</span>
-                <el-button size="small" :disabled="!tree" @click="loadAll">刷新</el-button>
+                <span>{{ t('lineage.tree.title') }}</span>
+                <el-button size="small" :disabled="!tree" @click="loadAll">{{ t('lineage.tree.refresh') }}</el-button>
               </div>
             </template>
             <template v-if="tree && tree.nodes.length">
@@ -61,93 +60,95 @@
                       <div class="lg-node-name">{{ node.name }}</div>
                       <div class="lg-node-rel">
                         <el-tag size="small" :type="relTagType(node.relation)" effect="plain">{{
-                          node.relation
+                          relationLabel(node.relation)
                         }}</el-tag>
                       </div>
                       <div class="lg-node-meta">
                         <el-tag size="small" :type="genderType(node.gender)" effect="plain">{{
-                          node.gender || '—'
+                          genderLabel(node.gender)
                         }}</el-tag>
                         <span class="lg-node-stage">{{ stageLabel(node.stage) }}</span>
-                        <span class="lg-node-age">{{ node.age ?? '?' }} 岁</span>
+                        <span class="lg-node-age">{{ t('lineage.tree.age', { age: node.age ?? t('lineage.tree.unknownAge') }) }}</span>
                       </div>
-                      <div v-if="node.deceased" class="lg-node-dead">已故</div>
+                      <div v-if="node.deceased" class="lg-node-dead">{{ t('lineage.tree.deceased') }}</div>
                     </div>
                   </div>
-                  <div v-if="!gen.nodes.length" class="lg-gen-empty">（无）</div>
+                  <div v-if="!gen.nodes.length" class="lg-gen-empty">{{ t('lineage.tree.emptyCell') }}</div>
                 </div>
               </div>
-              <div class="lg-tree-hint">点击任意节点切换聚焦视角（重新加载该角色三代家族树）</div>
+              <div class="lg-tree-hint">{{ t('lineage.tree.hint') }}</div>
             </template>
-            <EmptyState v-else size="inline" title="该角色暂无谱系信息（未登记婚姻/亲子边）" />
+            <EmptyState v-else size="inline" :title="t('lineage.tree.empty')" />
           </el-card>
 
-          <!-- 谱系边明细 -->
+          <!-- Lineage edge details -->
           <el-card shadow="never" class="lg-card">
             <template #header>
               <div class="lg-card-head">
-                <span>谱系边（{{ tree ? tree.relations.length : 0 }}）</span>
+                <span>{{ t('lineage.independent.title', { count: tree ? tree.relations.length : 0 }) }}</span>
               </div>
             </template>
             <el-table v-if="tree && tree.relations.length" :data="tree.relations" size="small" max-height="240">
-              <el-table-column label="类型" width="90">
+              <el-table-column :label="t('lineage.independent.columns.type')" width="90">
                 <template #default="{ row }">
                   <el-tag size="small" :type="isMarriage(row) ? 'danger' : 'success'" effect="plain">
-                    {{ isMarriage(row) ? '婚姻' : '亲子' }}
+                    {{ isMarriage(row) ? t('lineage.independent.kinds.marriage') : t('lineage.independent.kinds.parentChild') }}
                   </el-tag>
                 </template>
               </el-table-column>
-              <el-table-column label="关系" width="80">
+              <el-table-column :label="t('lineage.independent.columns.relation')" width="80">
                 <template #default="{ row }">
-                  <!-- 婚姻边的 relation 由 LineageService.marry 留空（历史边不写关系文本），
-                       这里按"婚姻"补成「配偶」，不给用户看「—」 -->
+                  <!-- Marriage edges leave relation empty; fill in Spouse rather than a dash. -->
                   <span class="lg-rel">{{ relLabel(row.relation, row.type) }}</span>
                 </template>
               </el-table-column>
-              <el-table-column label="当事人" min-width="170">
+              <el-table-column :label="t('lineage.independent.columns.parties')" min-width="170">
                 <template #default="{ row }">
                   <span class="lg-ref">{{ refName(row.from) }}</span>
                   <span class="lg-arrow">→</span>
                   <span class="lg-ref">{{ refName(row.to) }}</span>
                 </template>
               </el-table-column>
-              <el-table-column label="游戏时刻" width="110">
+              <el-table-column :label="t('lineage.independent.columns.gameTime')" width="110">
                 <template #default="{ row }">
                   <span class="sub-text">{{ row.gameSecond ?? '—' }}</span>
                 </template>
               </el-table-column>
-              <el-table-column label="存续" width="70">
+              <el-table-column :label="t('lineage.independent.columns.active')" width="70">
                 <template #default="{ row }">
                   <el-tag size="small" :type="row.active === 1 ? 'success' : 'info'" effect="plain">
-                    {{ row.active === 1 ? '存续' : '已终止' }}
+                    {{ row.active === 1 ? t('lineage.independent.active') : t('lineage.independent.ended') }}
                   </el-tag>
                 </template>
               </el-table-column>
             </el-table>
-            <EmptyState v-else size="inline" title="暂无谱系边——登记婚姻 / 亲子关系后出现" />
+            <EmptyState v-else size="inline" :title="t('lineage.independent.empty')" />
           </el-card>
         </el-col>
 
-        <!-- 基因档案 -->
+        <!-- Genome record -->
         <el-col :span="9">
           <el-card shadow="never" class="lg-card">
             <template #header>
               <div class="lg-card-head">
-                <span>基因档案：{{ focusName }}</span>
+                <span>{{ t('lineage.genome.title', { name: focusName }) }}</span>
                 <el-tag v-if="genome" size="small" :type="genome.present ? 'success' : 'info'" effect="plain">
-                  {{ genome.present ? '已建档' : '未建档' }}
+                  {{ genome.present ? t('lineage.genome.present') : t('lineage.genome.missing') }}
                 </el-tag>
               </div>
             </template>
             <template v-if="genome && genome.present">
               <div class="lg-genome-src">
-                来源：{{ sourceLabel(genome.source) }}
+                {{ t('lineage.genome.source', { value: sourceLabel(genome.source) }) }}
                 <template v-if="genome.sourceParentA || genome.sourceParentB">
-                  ｜父母：{{ refName(toNpcRef(genome.sourceParentA)) }} × {{ refName(toNpcRef(genome.sourceParentB)) }}
+                  {{ t('lineage.genome.parents', {
+                    a: refName(toNpcRef(genome.sourceParentA)),
+                    b: refName(toNpcRef(genome.sourceParentB))
+                  }) }}
                 </template>
               </div>
-              <!-- 派生特征（OCEAN + 气质/学习/天赋） -->
-              <div class="lg-genome-sec-title">派生特征（遗传度框架 midparent 输入）</div>
+              <!-- Derived traits: OCEAN plus temperament, learning and aptitude -->
+              <div class="lg-genome-sec-title">{{ t('lineage.genome.derivedTitle') }}</div>
               <div v-for="t in derivedList" :key="t.key" class="lg-trait">
                 <div class="lg-trait-head">
                   <span class="lg-trait-key">{{ traitLabel(t.key) }}</span>
@@ -160,28 +161,28 @@
                   :color="t.value >= 0.6 ? '#67c23a' : t.value >= 0.4 ? '#e6a23c' : '#909399'"
                 />
               </div>
-              <!-- 15 位点 -->
-              <div class="lg-genome-sec-title">位点（{{ (genome.geneLoci?.loci || []).length }}）</div>
+              <!-- Gene loci -->
+              <div class="lg-genome-sec-title">{{ t('lineage.genome.lociTitle', { count: (genome.geneLoci?.loci || []).length }) }}</div>
               <el-table
                 v-if="(genome.geneLoci?.loci || []).length"
                 :data="genome.geneLoci.loci"
                 size="small"
                 height="240"
               >
-                <el-table-column prop="locus_id" label="位点" width="130" />
-                <el-table-column label="等位基因" width="110">
+                <el-table-column prop="locus_id" :label="t('lineage.genome.columns.locus')" width="130" />
+                <el-table-column :label="t('lineage.genome.columns.alleles')" width="110">
                   <template #default="{ row }">{{ (row.alleles || []).join(' / ') }}</template>
                 </el-table-column>
-                <el-table-column label="效应" width="80">
+                <el-table-column :label="t('lineage.genome.columns.effect')" width="80">
                   <template #default="{ row }">
                     <el-tag size="small" :type="row.effect === 'dominant' ? 'warning' : 'info'" effect="plain">
-                      {{ row.effect === 'dominant' ? '显性' : '加性' }}
+                      {{ row.effect === 'dominant' ? t('lineage.genome.effects.dominant') : t('lineage.genome.effects.additive') }}
                     </el-tag>
                   </template>
                 </el-table-column>
               </el-table>
-              <!-- 表观印记 -->
-              <div class="lg-genome-sec-title">表观印记（{{ (epigeneticMarks || []).length }}，7 岁前随年龄衰减）</div>
+              <!-- Epigenetic marks -->
+              <div class="lg-genome-sec-title">{{ t('lineage.genome.epigeneticTitle', { count: (epigeneticMarks || []).length }) }}</div>
               <div v-if="(epigeneticMarks || []).length" class="lg-epi-list">
                 <div v-for="(m, i) in epigeneticMarks" :key="i" class="lg-epi-item">
                   <span class="lg-epi-target">{{ epiTargetLabel(m.target) }}</span>
@@ -189,9 +190,9 @@
                   <span class="lg-epi-src">{{ m.sourceEvent || '—' }}</span>
                 </div>
               </div>
-              <div v-else class="sub-text">（无表观印记——出生后 90 游戏日内父母经历创伤/饥荒/孤寂/丰裕才会留下）</div>
+              <div v-else class="sub-text">{{ t('lineage.genome.noMarks') }}</div>
             </template>
-            <EmptyState v-else size="inline" title="选择左侧角色可查看基因档案" />
+            <EmptyState v-else size="inline" :title="t('lineage.genome.empty')" />
           </el-card>
         </el-col>
       </el-row>
@@ -200,35 +201,29 @@
       v-else
       size="page"
       icon="ic_public_albums"
-      title="请选择一位角色"
-      desc="左侧列出本项目的全部角色；选中后查看三代家族树、谱系边与基因档案。"
+      :title="t('lineage.pageEmpty.title')"
+      :desc="t('lineage.pageEmpty.desc')"
     />
   </div>
 </template>
 
 <script setup>
 /**
- * 家族谱系页。
- * 职责：以任一 NPC 为「本人」查看三代家族树（祖辈/父母/本人与兄弟姐妹/子女 + 婚姻/亲子边），
- * 以及该角色基因档案（15 位点孟德尔位点 + derived_traits 派生特征 + 表观印记）。
- * 数据源：/api/debug/growth/lineage（LineageService.familyTree）+ /api/debug/growth/genome。
- *
- * <p><b>2026-10-25 修复「页面什么都显示不出来」</b>：本页所有请求都要 {@code npcRef}（形如
- * {@code npc:12}），而改前选择器的 {@code :value} 取的是 {@code ch.npcRef}——角色接口
- * （CharacterVO）当时并没有这个字段 → 选项能列出、但选中后 {@code npcRef} 仍是 undefined
- * → {@code v-if="npcRef"} 恒假 → 页面永远停在「请选择一位角色」，谱系/基因两个请求一次都没发。
- * 现在取值走 {@link refOf}（{@code ch.npcRef} 优先，缺失时用 {@code shared/npcRef.js} 拼装，
- * 与后端 {@code NpcRefs} 同源，不手写前缀），后端 CharacterVO 也补了 npcRef/stage/age。</p>
+ * Family lineage page: a three-generation family tree with marriage and parent-child edges, and
+ * the genome record of the focused character. Data comes from /api/debug/growth/lineage and
+ * /api/debug/growth/genome. Every request needs an npcRef built through the shared helper.
  */
 import { ref, computed, watch, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import { fetchCharacters, fetchLineageTree, fetchGenome } from '@/shared/api'
 import { npcRef as toNpcRef } from '@/shared/npcRef'
 import PageHeader from '@/shared/layout/PageHeader.vue'
-// V2.0 批次二：空态统一走 EmptyState
+// Shared empty state component
 import EmptyState from '@/shared/components/EmptyState.vue'
 
 const route = useRoute()
+const { t } = useI18n()
 const projectId = computed(() => Number(route.params.id))
 
 const characters = ref([])
@@ -236,27 +231,25 @@ const npcRef = ref(null)
 const tree = ref(null)
 const genome = ref(null)
 const loading = ref(false)
-/** 加载失败原因（有内容就顶部红条提示，不再静默空白） */
+/** Load failure shown as an alert at the top. */
 const loadError = ref('')
 
-/**
- * 角色 → 统一身份引用 {@code npc:{id}}。
- * <p>优先用后端返回的 npcRef（CharacterVO 新增字段）；旧后端没有这个字段时回落到
- * {@code shared/npcRef.js} 的唯一拼装点——绝不能取 {@code ch.npcRef} 当选择值还可能为 undefined。</p>
- */
+/** Character to canonical npc:{id} reference, using the backend field when present. */
 function refOf(ch) {
   return ch?.npcRef || toNpcRef(ch?.id) || null
 }
 
-/** 选择器标签：有阶段/年龄才拼括号（旧后端缺字段时不会显示「— ?岁」） */
+/** Selector label with stage and age when present. */
 function charLabel(ch) {
   const parts = []
   if (ch?.stage) parts.push(stageLabel(ch.stage))
-  if (ch?.age != null) parts.push(`${ch.age}岁`)
-  return parts.length ? `${ch.name}（${parts.join(' ')}）` : ch?.name || '未命名角色'
+  if (ch?.age != null) parts.push(t('lineage.characters.age', { age: ch.age }))
+  return parts.length
+    ? t('lineage.characters.withMeta', { name: ch.name, meta: parts.join(' ') })
+    : ch?.name || t('lineage.characters.unnamed')
 }
 
-/** 代际分列（relation 标签 → 代际） */
+/** Generation column for each relation label returned by the backend. */
 const GEN = {
   祖辈: -2,
   祖父: -2,
@@ -266,6 +259,8 @@ const GEN = {
   祖辈配偶: -2,
   父亲: -1,
   母亲: -1,
+  继父: -1,
+  继母: -1,
   岳父: -1,
   岳母: -1,
   公公: -1,
@@ -283,10 +278,10 @@ const GEN = {
 const generations = computed(() => {
   if (!tree.value) return []
   const cols = [
-    { key: 'g-2', title: '祖辈（祖父母/外祖父母）', gen: -2 },
-    { key: 'g-1', title: '父母辈', gen: -1 },
-    { key: 'g0', title: '本人 / 配偶 / 兄弟姐妹', gen: 0 },
-    { key: 'g1', title: '子女辈', gen: 1 }
+    { key: 'g-2', title: t('lineage.tree.generations.ancestors'), gen: -2 },
+    { key: 'g-1', title: t('lineage.tree.generations.parents'), gen: -1 },
+    { key: 'g0', title: t('lineage.tree.generations.self'), gen: 0 },
+    { key: 'g1', title: t('lineage.tree.generations.children'), gen: 1 }
   ]
   return cols.map((c) => ({
     ...c,
@@ -301,13 +296,13 @@ const focusName = computed(() => {
 })
 
 const derivedList = computed(() => {
-  const t = genome.value?.geneLoci?.derived_traits || {}
+  const traits = genome.value?.geneLoci?.derived_traits || {}
   return [
     ...['OCEAN_OPENNESS', 'OCEAN_CONSCIENTIOUSNESS', 'OCEAN_EXTRAVERSION', 'OCEAN_AGREEABLENESS', 'OCEAN_NEUROTICISM'],
     ...['TEMPO_AROUSAL', 'TEMPO_RECOVERY', 'LEARN_SOCIAL', 'LEARN_HABIT', 'APTITUDE_GENERAL']
   ]
-    .filter((k) => t[k] != null)
-    .map((k) => ({ key: k, value: t[k] }))
+    .filter((k) => traits[k] != null)
+    .map((k) => ({ key: k, value: traits[k] }))
 })
 
 const epigeneticMarks = computed(() => {
@@ -323,7 +318,9 @@ async function loadCharacters() {
     characters.value = (await fetchCharacters(projectId.value)) || []
   } catch (e) {
     characters.value = []
-    loadError.value = '读取角色列表失败：' + (e?.message || '未知错误')
+    loadError.value = t('lineage.messages.charactersFailed', {
+      message: e?.message || t('lineage.messages.unknownError')
+    })
   }
 }
 
@@ -332,17 +329,19 @@ async function loadAll() {
   loading.value = true
   loadError.value = ''
   try {
-    const [t, g] = await Promise.all([
+    const [treeRes, genomeRes] = await Promise.all([
       fetchLineageTree(projectId.value, npcRef.value),
       fetchGenome(projectId.value, npcRef.value)
     ])
-    tree.value = t
-    genome.value = g
+    tree.value = treeRes
+    genome.value = genomeRes
   } catch (e) {
     tree.value = null
     genome.value = null
-    loadError.value = '加载谱系失败：' + (e?.message || '未知错误')
-    console.error('[lineage] 加载失败', e)
+    loadError.value = t('lineage.messages.lineageFailed', {
+      message: e?.message || t('lineage.messages.unknownError')
+    })
+    console.error('[lineage] load failed', e)
   } finally {
     loading.value = false
   }
@@ -361,27 +360,61 @@ function refName(ref) {
   return ch ? ch.name : ref
 }
 
+const STAGE_CODES = [
+  'INFANT',
+  'TODDLER',
+  'CHILD',
+  'ADOLESCENT',
+  'YOUTH',
+  'PRIME',
+  'MIDDLE',
+  'ELDER',
+  'ANCIENT',
+  'DECEASED'
+]
+
 function stageLabel(s) {
-  return (
-    {
-      INFANT: '婴儿',
-      TODDLER: '幼儿',
-      CHILD: '儿童',
-      ADOLESCENT: '少年',
-      YOUTH: '青年',
-      PRIME: '壮年',
-      MIDDLE: '中年',
-      ELDER: '老年',
-      ANCIENT: '耄耋',
-      DECEASED: '已故'
-    }[s] ||
-    s ||
-    '—'
-  )
+  return STAGE_CODES.includes(s) ? t(`lineage.stages.${s}`) : s || '—'
+}
+
+const RELATION_KEYS = {
+  本人: 'self',
+  配偶: 'spouse',
+  父亲: 'father',
+  母亲: 'mother',
+  子女: 'child',
+  兄弟姐妹: 'sibling',
+  祖父: 'grandfather',
+  祖母: 'grandmother',
+  继母: 'stepmother',
+  继父: 'stepfather',
+  亲属: 'relative',
+  祖辈: 'grandparent',
+  外祖父: 'maternalGrandfather',
+  外祖母: 'maternalGrandmother',
+  祖辈配偶: 'grandparentSpouse',
+  岳父: 'fatherInLaw',
+  岳母: 'motherInLaw',
+  公公: 'husbandFather',
+  婆婆: 'husbandMother',
+  女婿: 'sonInLaw',
+  儿媳: 'daughterInLaw',
+  孙辈: 'grandchild'
+}
+
+function relationLabel(value) {
+  const key = RELATION_KEYS[value]
+  return key ? t(`lineage.relations.${key}`) : value || '—'
 }
 
 function genderType(g) {
   return g === '女' ? 'danger' : 'success'
+}
+
+function genderLabel(g) {
+  if (g === '女') return t('lineage.genders.female')
+  if (g === '男') return t('lineage.genders.male')
+  return g || '—'
 }
 
 function relTagType(r) {
@@ -392,58 +425,44 @@ function relTagType(r) {
   return 'info'
 }
 
-/**
- * 是否婚姻边。
- * <p>后端 {@code ActorGrowthLineage.EDGE_MARRIAGE = "marriage"}（小写），改前前端拿
- * {@code 'MARRIAGE'} 大写比对 → 婚姻边被渲染成「亲子」，当事人那一列还显示「阿澈 → 苏晚晴」
- * （夫妻被当成父子）。这里统一按小写 + 兼容旧大写。</p>
- */
+/** Whether an edge is a marriage; the backend stores the lower-case code. */
 function isMarriage(row) {
-  const t = String(row?.type || '').toLowerCase()
-  return t === 'marriage'
+  const type = String(row?.type || '').toLowerCase()
+  return type === 'marriage'
 }
 
-/**
- * 关系文本。
- *
- * @param {string} r 关系码（father/mother/spouse…）
- * @param {string} type 边类型（marriage/parent_child）
- * @returns {string} 中文
- */
+/** Edge relation label from its code and edge type. */
 function relLabel(r, type) {
-  if (r === 'father') return '父'
-  if (r === 'mother') return '母'
+  if (r === 'father') return t('lineage.relations.edgeFather')
+  if (r === 'mother') return t('lineage.relations.edgeMother')
   if (r) return r
-  return String(type || '').toLowerCase() === 'marriage' ? '配偶' : '—'
+  return String(type || '').toLowerCase() === 'marriage' ? t('lineage.relations.spouse') : '—'
 }
 
 function sourceLabel(s) {
-  return (
-    { inherited: '父母遗传（孟德尔重组）', inferred: '程序化推断（存量角色）', random: '随机初始化' }[s] || s || '—'
-  )
+  return ['inherited', 'inferred', 'random'].includes(s) ? t(`lineage.sources.${s}`) : s || '—'
 }
 
 function traitLabel(k) {
-  return (
-    {
-      OCEAN_OPENNESS: '开放性 Openness',
-      OCEAN_CONSCIENTIOUSNESS: '尽责性 Conscientiousness',
-      OCEAN_EXTRAVERSION: '外向性 Extraversion',
-      OCEAN_AGREEABLENESS: '宜人性 Agreeableness',
-      OCEAN_NEUROTICISM: '神经质 Neuroticism',
-      TEMPO_AROUSAL: '唤醒阈值（气质）',
-      TEMPO_RECOVERY: '恢复速率（气质）',
-      LEARN_SOCIAL: '社交学习倾向',
-      LEARN_HABIT: '习惯形成倾向',
-      APTITUDE_GENERAL: '天赋综合倾向'
-    }[k] || k
-  )
+  const keys = [
+    'OCEAN_OPENNESS',
+    'OCEAN_CONSCIENTIOUSNESS',
+    'OCEAN_EXTRAVERSION',
+    'OCEAN_AGREEABLENESS',
+    'OCEAN_NEUROTICISM',
+    'TEMPO_AROUSAL',
+    'TEMPO_RECOVERY',
+    'LEARN_SOCIAL',
+    'LEARN_HABIT',
+    'APTITUDE_GENERAL'
+  ]
+  return keys.includes(k) ? t(`lineage.traits.${k}`) : k
 }
 
-function epiTargetLabel(t) {
-  return (
-    { NEUROTICISM: '神经质', METABOLISM: '代谢基线', EXTRAVERSION: '外向性', AGREEABLENESS: '宜人性' }[t] || t || '—'
-  )
+function epiTargetLabel(target) {
+  return ['NEUROTICISM', 'METABOLISM', 'EXTRAVERSION', 'AGREEABLENESS'].includes(target)
+    ? t(`lineage.epigenetic.${target}`)
+    : target || '—'
 }
 
 watch(projectId, () => {
@@ -455,7 +474,7 @@ watch(projectId, () => {
 
 onMounted(async () => {
   await loadCharacters()
-  // 默认聚焦第一个特殊型 NPC（如有）
+  // Focus the first special NPC when one exists.
   const first = characters.value.find((c) => c.type === 'special') || characters.value[0]
   const ref = refOf(first)
   if (ref) {
@@ -472,18 +491,18 @@ onMounted(async () => {
   gap: 12px;
 }
 
-/* 页头右侧的选择器宽度（原来的 .lg-toolbar/.lg-title 已被 PageHeader 取代） */
+/* Selector width in the page header actions */
 .lg-select {
   width: 280px;
 }
-/* 加载失败提示条（改前失败只进 console，页面静默空白） */
+/* Load failure alert */
 .lg-error {
   margin: 0;
 }
 
 .lg-card {
   border: 1px solid var(--border-l1);
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   margin-bottom: 12px;
 }
 .lg-card-head {
@@ -493,8 +512,7 @@ onMounted(async () => {
   font-weight: 600;
 }
 
-/* 家族树代际列：列框各自贴合内容（align-items:start），不再四列强行拉齐到最高一列——
-   改前没有子女/祖辈时，三个空列各撑出 300px 的虚框，整块像没画完。 */
+/* Generation columns hug their content instead of stretching to the tallest column. */
 .lg-tree {
   display: grid;
   grid-template-columns: repeat(4, minmax(150px, 1fr));
@@ -505,12 +523,12 @@ onMounted(async () => {
 .lg-gen {
   background: var(--bg-layer-2, #f5f7fb);
   border: 1px dashed var(--border-l1);
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   padding: 10px;
   min-width: 150px;
 }
 .lg-gen-title {
-  font-size: 0.8rem;
+  font-size: var(--fs-body);
   font-weight: 600;
   color: var(--text-secondary);
   margin-bottom: 8px;
@@ -521,7 +539,7 @@ onMounted(async () => {
   gap: 8px;
 }
 .lg-gen-empty {
-  font-size: 0.75rem;
+  font-size: var(--fs-body-sm);
   color: var(--text-placeholder);
   padding: 6px 0;
 }
@@ -529,10 +547,10 @@ onMounted(async () => {
 .lg-node {
   background: var(--bg-page, #fff);
   border: 1px solid var(--border-l1);
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   padding: 8px 10px;
   cursor: pointer;
-  transition: all 0.15s;
+  transition: all var(--duration-hover) var(--ease-standard);
   position: relative;
 }
 .lg-node:hover {
@@ -549,7 +567,7 @@ onMounted(async () => {
 }
 .lg-node-name {
   font-weight: 600;
-  font-size: 0.88rem;
+  font-size: var(--fs-body);
   color: var(--text-primary);
 }
 .lg-node-rel {
@@ -559,7 +577,7 @@ onMounted(async () => {
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 0.74rem;
+  font-size: var(--fs-body-sm);
   color: var(--text-secondary);
 }
 .lg-node-stage {
@@ -570,22 +588,22 @@ onMounted(async () => {
   position: absolute;
   top: 6px;
   right: 8px;
-  font-size: 0.7rem;
+  font-size: var(--fs-meta);
   color: var(--state-error, #f56c6c);
   font-weight: 600;
 }
 .lg-tree-hint {
   margin-top: 8px;
-  font-size: 0.75rem;
+  font-size: var(--fs-body-sm);
   color: var(--text-placeholder);
 }
 
-/* 谱系边 */
+/* Lineage edges */
 .lg-rel {
-  font-size: 0.78rem;
+  font-size: var(--fs-body-sm);
 }
 .lg-ref {
-  font-size: 0.78rem;
+  font-size: var(--fs-body-sm);
   color: var(--text-primary);
 }
 .lg-arrow {
@@ -593,14 +611,14 @@ onMounted(async () => {
   color: var(--text-placeholder);
 }
 
-/* 基因档案 */
+/* Genome record */
 .lg-genome-src {
-  font-size: 0.78rem;
+  font-size: var(--fs-body-sm);
   color: var(--text-secondary);
   margin-bottom: 8px;
 }
 .lg-genome-sec-title {
-  font-size: 0.8rem;
+  font-size: var(--fs-body);
   font-weight: 600;
   color: var(--text-secondary);
   margin: 10px 0 6px;
@@ -613,7 +631,7 @@ onMounted(async () => {
 .lg-trait-head {
   display: flex;
   justify-content: space-between;
-  font-size: 0.76rem;
+  font-size: var(--fs-body-sm);
   margin-bottom: 2px;
 }
 .lg-trait-key {
@@ -632,9 +650,9 @@ onMounted(async () => {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 0.78rem;
+  font-size: var(--fs-body-sm);
   background: var(--bg-layer-2, #f5f7fb);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   padding: 6px 8px;
 }
 .lg-epi-target {
@@ -650,5 +668,18 @@ onMounted(async () => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Phone: the generation strip is a four-column grid with a sideways scroll, which hides two of the
+   four generations behind a gesture the page never advertises. Stacked, every generation reads
+   top to bottom in the same order as the title explains. */
+html[data-viewport='phone'] .lg-tree {
+  grid-template-columns: 1fr;
+}
+html[data-viewport='phone'] .lg-gen-cards {
+  flex-wrap: wrap;
+}
+html[data-viewport='phone'] .lg-select {
+  width: 100%;
 }
 </style>

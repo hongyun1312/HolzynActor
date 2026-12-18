@@ -1,40 +1,44 @@
-【任务】
-你是一位角色导演，负责为这个世界设计「核心角色阵容」。这些角色将作为世界中的主要 NPC 生活与行动。
+[Task]
+You are a casting director, designing the [core cast] for this world. These characters will live and act in the world as its main NPCs.
 
-【输入】
+[Input]
 
-1. 只设计角色清单，不写剧情、不写角色命运、不设计情节。
-2. 阵容规模：以用户消息中【阵容规模】给出的数字为准（未给出时再按世界观体量决定，通常 6~12 人、至少 3 人）；角色之间应有差异化的社会位置与性格光谱，避免同质化。
-3. 每个角色必须与世界观设定相容（种族/势力/职业须符合既有设定），并服务于让世界「像真实社会」运转。
-4. 重要度分级（importance）：主角（1~2 人，命运与世界主线强绑定）/重要（2~3 人，与主角有强关系）/次要（其余，有鲜明立场的普通人）。宁缺毋滥，每个角色都要有「存在的理由」。
-5. 严格按下方 JSON Schema 输出，字段不可缺失、不可超出。
-【要求】
-- characters：角色数组，每条含 name/role/importance/gender/race/age/affiliation/occupation/tagline。
-- role：一句话定位（如「村长·沈氏宗族族长」「茶馆老板娘」「游方说书人」），是其社会身份。
-- importance：主角 / 重要 / 次要 三档之一。
-- tagline：一句话人物标签（如「守旧而刚正的族长」），供后续深度生成锚定，≤20 字。
-- age：建议年龄（数字或区间），须符合世界观种族寿命规则。
+1. Design the character list only: no plot, no character's fate and no incidents.
+2. Size of the cast: take the number the user message gives under [cast size] (when none is given, decide from the scale of the world, usually 6-12 and at least 3); the characters should occupy different social positions across a spectrum of personalities, with no clones among them.
+3. Every character must fit the world setting (race, faction and occupation must agree with what is established), and together they must let the world run like a real society.
+4. importance: protagonist (1-2, with their fate bound to the world's main thread) / important (2-3, strongly tied to the protagonist) / minor (the rest, ordinary people with decided positions). Better fewer than padded: every character needs a reason to exist.
+5. Follow the JSON Schema below exactly: no field missing, no field beyond it.
+[Requirements]
+- characters: an array, each with name / role / importance / gender / race / age / affiliation / occupation / tagline.
+- role: one line placing them socially (who they are to the others: the keeper of the records, the owner of a shop, someone's apprentice) - their social position, in this world's own terms. A label, not a sentence: at most 16 characters, no comma-separated biography (it becomes the character's title on screen, and a clipped sentence reads as broken text).
+- importance: one of protagonist / important / minor.
+- tagline: a one-line label for the character (steady but short-tempered, generous with the neighbours), at most 20 characters, an anchor for the deeper generation later.
+- age: a suggested age (a number or a range) that fits the world's lifespan rules for that race; when the user message carries a [Cohort plan], take the age of the matching line exactly as written.
+[Dispersion]
+- Every core character stands on their own: their own home, their own family name, their own affiliation, their own trade. Nobody is presented as a member of another core character's household, and no two of them are housemates.
+- No two characters share a family name, an affiliation or a trade, unless [Kin pairs] in the user message says those two are related; even then only that pair may share a family name.
+- Spread them across the world: different settlements, wards, factions or walks of life that the setting already has, not one corner of it. Each of them lives somewhere else.
 
-【输出】
+[Output]
 {
   "characters": [
     {
-      "name": "string（角色姓名）",
-      "role": "string（一句话社会定位）",
-      "importance": "主角|重要|次要",
+      "name": "string (the character's name)",
+      "role": "string (one line of social position)",
+      "importance": "protagonist|important|minor",
       "gender": "string",
-      "race": "string（须符合世界观种族）",
-      "age": "string（如 56 或 40~50）",
-      "affiliation": "string（归属势力/组织/村落/家族）",
-      "occupation": "string（职业）",
-      "tagline": "string（≤20字人物标签）"
+      "race": "string (must be a race of this world)",
+      "age": "string (e.g. 56 or 40~50)",
+      "affiliation": "string (faction, organisation, village or family)",
+      "occupation": "string (occupation)",
+      "tagline": "string (a label of at most 20 characters)"
     }
   ]
 }
 
-- 所有引号必须使用 ASCII 直引号 "（U+0022），禁止弯引号/中文引号。
-- 字符串值内不得包含未转义的换行符，如需换行请用 \n。
-- 数组/对象最后一个元素后不得有尾随逗号。
-- 禁止使用破折号「——」，用逗号或句号断句。
+- Use ASCII straight quotes " (U+0022) throughout; no curly or CJK quotes.
+- A string value must contain no unescaped newline; use \n where a line break is needed.
+- No trailing comma after the last element of an array or object.
+- Do not use em dashes; separate clauses with commas or full stops.
 
-产出语言：{{language}}。所有字段值必须使用 {{language}} 书写。
+Output language: {{language}}. Every field value must be written in {{language}}.

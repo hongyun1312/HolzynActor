@@ -20,10 +20,11 @@ package com.holzyn.actor.domain.agent.conversation.api;
 
 import com.holzyn.actor.shared.port.IdentityPort;
 import com.holzyn.actor.domain.agent.roleplay.service.RoleplayService;
+import com.holzyn.actor.domain.agent.conversation.autoplay.service.AutoPlayService;
 import com.holzyn.actor.domain.agent.conversation.event.service.WorldEventService;
 import com.holzyn.actor.shared.error.BizException;
 import com.holzyn.actor.shared.error.R;
-import com.holzyn.actor.shared.port.ConversationPort;
+import com.holzyn.actor.shared.port.dialogue.ConversationPort;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -55,6 +56,8 @@ public class ConversationController {
     private final RoleplayService roleplayService;
     /** 世界事件服务（注入 / 无玩家推进； 起归 agent，编排语义而非对话表语义） */
     private final WorldEventService worldEventService;
+    /** 自动演出编排（单聊：给一个情景，角色自己往下演，直到玩家停止） */
+    private final AutoPlayService autoPlayService;
     private final IdentityPort currentUserProvider;
 
     /** 会话实时订阅 Hub（NPC 内群围观：订阅型长连接，被动推送已落库消息） */
@@ -110,6 +113,22 @@ public class ConversationController {
         return roleplayService.stream(id, forceCharacterId);
     }
 
+    // Stops the generation running in this conversation. The turn keeps the text it already produced and is
+    // stored as interrupted, so the bubble reads "stopped" instead of "failed". Idempotent: with nothing
+    // running it sweeps placeholder rows left behind by a restart.
+    @PostMapping("/conversations/{id}/stop")
+    public R<Map<String, Object>> stop(@PathVariable("id") Long id) {
+        Long userId = currentUserProvider.currentUserId();
+        Map<String, Object> out = new java.util.LinkedHashMap<>(roleplayService.stopGeneration(id, userId));
+        // A running performance owns the conversation, so one stop button ends both the beat and the loop;
+        // an explicit stop deserves the closing note that a silent stop deliberately skips.
+        Map<String, Object> auto = autoPlayService.stop(id, userId, false);
+        if (Boolean.TRUE.equals(auto.get("stopping"))) {
+            out.put("autoPlay", "stopped");
+        }
+        return R.ok(out);
+    }
+
     /**
      * 会话实时消息订阅（NPC 内群围观：被动订阅，不触发任何生成）：
      * 无玩家群聊轮/世界推进写消息后经 {@code ConversationLiveSseHub} 实时推送
@@ -155,14 +174,52 @@ public class ConversationController {
         return R.ok(worldEventService.advance(id, currentUserProvider.currentUserId()));
     }
 
+    // Starts auto play on a single chat: the scenario is stored, then the character keeps the scene moving
+    // until stopped or capped. The loop runs on the server because a performance spans minutes and a
+    // page-driven loop dies when the tab closes or the player switches conversations; the page is only a
+    // viewer that can reconnect. Returns the status snapshot (running/turns/maxTurns/intervalMs/scenarioMessageId).
+    @PostMapping("/conversations/{id}/auto-play")
+    public R<Map<String, Object>> startAutoPlay(@PathVariable("id") Long id,
+                                                @Valid @RequestBody(required = false) AutoPlayDTO dto) {
+        String scenario = dto == null ? null : dto.scenario();
+        return R.ok(autoPlayService.start(id, currentUserProvider.currentUserId(), scenario));
+    }
+
+    // Stops auto play: the running beat is aborted at the next token and only stored content remains.
+    // silent=true means the player is about to speak, so the loop ends without a closing note.
+    @PostMapping("/conversations/{id}/auto-play/stop")
+    public R<Map<String, Object>> stopAutoPlay(@PathVariable("id") Long id,
+                                               @RequestBody(required = false) AutoPlayStopDTO dto) {
+        boolean silent = dto != null && Boolean.TRUE.equals(dto.silent());
+        return R.ok(autoPlayService.stop(id, currentUserProvider.currentUserId(), silent));
+    }
+
+    // Auto play status, so a reloaded page or a re-entered conversation can restore the running badge and
+    // its subscription. Returns running/turns/maxTurns/elapsedMs.
+    @GetMapping("/conversations/{id}/auto-play")
+    public R<Map<String, Object>> autoPlayStatus(@PathVariable("id") Long id) {
+        return R.ok(autoPlayService.status(id, currentUserProvider.currentUserId()));
+    }
+
     // ==================== REST 入参（agent 侧专用，故与控制器同住一个包） ====================
+
+    // Auto play request body. A null or blank scenario continues from the existing scene.
+    public record AutoPlayDTO(
+            @jakarta.validation.constraints.Size(max = 2000, message = "情景最长 2000 字符") String scenario
+    ) {
+    }
+
+    // Auto play stop body. silent=true means the player's own message ended the performance, so no closing
+    // note is written; null or false is an ordinary stop.
+    public record AutoPlayStopDTO(Boolean silent) {
+    }
 
     /**
      * 发送消息请求体。
      *
      * <p><b>为什么是嵌套 record 而不是 {@code domain.conversation.dto} 里的独立文件</b>：那个包归
      * 对话构件（会话 CRUD 的入参都在那儿）。这个请求体只服务于「发消息 → 触发扮演编排」这一条
-     * agent 链路，放进对话构件会让 agent 的控制器反过来 import 对话域的包——正是 B9 要清掉的入边。
+ * agent 链路，放进对话构件会让 agent 的控制器反过来 import 对话域的包——正是 要清掉的入边。
      * JSON 形状与校验注解逐字未变，前端零改动。</p>
      *
      * @param content 消息正文（必填）

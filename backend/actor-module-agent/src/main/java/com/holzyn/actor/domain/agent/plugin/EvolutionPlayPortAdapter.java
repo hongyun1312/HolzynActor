@@ -19,8 +19,8 @@
 package com.holzyn.actor.domain.agent.plugin;
 
 import com.holzyn.actor.domain.agent.roleplay.service.RoleplayService;
-import com.holzyn.actor.shared.port.EvolutionPlayPort;
-import com.holzyn.actor.shared.port.EvolutionStream;
+import com.holzyn.actor.shared.port.world.EvolutionPlayPort;
+import com.holzyn.actor.shared.port.world.EvolutionStream;
 import tools.jackson.databind.ObjectMapper;
 
 import java.util.List;

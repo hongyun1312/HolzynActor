@@ -6,7 +6,7 @@
     <parent>
         <groupId>com.holzyn</groupId>
         <artifactId>holzyn-actor-parent</artifactId>
-        <version>1.1.4-beta.1</version>
+        <version>1.1.5-beta.1</version>
     </parent>
 
     <artifactId>actor-infra-ai</artifactId>
@@ -17,11 +17,11 @@
       依赖铁律（设计文档 §4.3 / §4.7）：
         · 只允许依赖 actor-shared + 第三方库；
         · 不依赖任何 actor-module-*（供应商配置/用量/护栏/追踪一律走 shared.port）；
-        · 不依赖 actor-runtime / actor-legacy（反向：legacy 允许依赖本构件，R7 消失）。
+ · 不依赖 actor-runtime / actor-legacy（反向：legacy 允许依赖本构件， 消失）。
 
-      B1 本体起本构件装真代码：15 个 AI 文件（网关/工厂/缓存/向量/RAG/场景路由）。
+ 本体起本构件装真代码：15 个 AI 文件（网关/工厂/缓存/向量/RAG/场景路由）。
       它们与 legacy 之间的全部接缝就是 com.holzyn.actor.transition.ai 下的 6 个适配器，
-      R7 删除 legacy 时那 6 个适配器由各领域自己的端口实现替代。
+ 删除 legacy 时那 6 个适配器由各领域自己的端口实现替代。
     -->
 
     <dependencies>
@@ -83,7 +83,7 @@
         </dependency>
 
         <!--
-          测试（R8-M4 B11）：11 个 AI 基础设施单测从 actor-app 回迁本构件。
+ 测试：11 个 AI 基础设施单测从 actor-app 回迁本构件。
           此前本构件 0 测试，所以没有 test 作用域依赖；回迁的用例需要 JUnit 5 + Spring 测试设施
           （RoutingYamlMaxTokensTest / GatewayConcurrencyYamlTest 读 yml 绑定）与 Mockito
           （ChatModelProbeTest / HolzynTraceAdvisorTest 打桩 ChatModel）。

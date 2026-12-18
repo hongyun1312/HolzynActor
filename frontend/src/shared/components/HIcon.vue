@@ -12,7 +12,8 @@
   SPDX-License-Identifier: Apache-2.0
 -->
 <template>
-  <!-- 渲染 HarmonyOS 图标：fill=currentColor 随文字色/主色；name 传 Element Plus 图标名或 HarmonyOS 文件名 -->
+  <!-- Renders a HarmonyOS icon with fill=currentColor. `name` accepts either an
+       Element Plus icon name or a raw HarmonyOS file name. -->
   <svg
     v-if="innerSvg"
     class="h-icon"
@@ -26,64 +27,72 @@
 </template>
 
 <script>
-// 模块级唯一 id 计数器（必须放在普通 <script>块 = 模块作用域，只执行一次）。
-// ⚠ 关键：若放在 <script setup>里，该代码会在【每个组件实例】都执行一次，
-// 每个实例的计数器都从 0 开始 → 所有 HIcon 实例都生成后缀 h1 →
-// 文档中所有 <use href="#path-1-h1">都解析到第一个图标的 path-1 →
-// 全页图标全部串扰成「文档中第一个图标的形状」（画廊=搜索、项目空间=抽屉箭头）。
-// 计数器提升到模块级，跨实例递增（h1/h2/h3…）保证唯一。
+// Module scoped id counter, deliberately placed in a plain <script> block so it runs
+// once per module instead of once per component instance.
+//
+// A counter inside <script setup> would restart at zero for every instance, so every
+// HIcon would emit the suffix h1 and every <use href="#path-1-h1"> would resolve to the
+// first icon in the document. All icons would then render the same shape.
 let uidSeed = 0
 </script>
 
 <script setup>
 /**
- * HIcon 全局图标组件（接入华为鸿蒙图标集）。
- * <p>职责：替代 Element Plus 图标——根据传入 name（Element Plus 图标名，如 Plus/Delete/Setting，
- * 或 HarmonyOS 文件名 ic_public_xxx）从 harmonyIcons 注册表取 SVG 文本，渲染为 24×24 的
- * currentColor 图标（随文字颜色/主色自动换色，深浅主题自适应）。</p>
- * <p>设计：HarmonyOS SVG 内部使用 `<defs><path/><mask><use/></mask><use fill="currentColor"/></defs>` 结构；
- * 为避免多个图标实例的同名 id（path-1/mask-2）互相串扰，渲染时按实例分配唯一后缀。</p>
- * <p>用法：保持外层 `<el-icon>` 包裹可复用其尺寸/居中/loading 旋转；也可独立使用（size 默认 1em）。</p>
+ * Global icon component backed by the HarmonyOS icon set.
+ *
+ * Replaces Element Plus icons: `name` is either an Element Plus icon name such as
+ * Plus or a HarmonyOS file name such as ic_public_add, and the SVG is looked up in the
+ * harmonyIcons registry and rendered at 24x24 in currentColor, so it follows the text
+ * colour and adapts to both themes.
+ *
+ * HarmonyOS SVGs use `<defs><path/><mask><use/></mask><use fill="currentColor"/></defs>`,
+ * and their ids repeat across files. Each instance therefore gets a unique suffix.
+ * Wrap in `<el-icon>` to reuse its sizing, centring and loading spin; standalone use
+ * works too, with size defaulting to 1em.
  */
 import { computed, ref } from 'vue'
 import { ELEMENT_TO_HARMONY, HARMONY_ICONS } from './harmonyIcons'
 
 const props = defineProps({
-  /** 图标名：Element Plus 图标名（如 Plus）或 HarmonyOS 文件名（如 ic_public_add） */
+  /** Icon name: an Element Plus name such as Plus, or a HarmonyOS file such as ic_public_add */
   name: { type: String, default: '' },
-  /** 尺寸：默认 1em（跟随字体大小） */
+  /** Size, defaults to 1em so the icon follows the font size */
   size: { type: [String, Number], default: '1em' }
 })
 
-// 实例唯一后缀计数器在顶部普通 <script>块（模块级，跨实例共享）；
-// ⚠ 此处【不得】再声明 uidSeed——setup 内声明会遮蔽模块级变量，
-// 导致每个实例都从 0 计数（全部后缀 h1）→ 图标互相串扰成同一形状。
-// 视口：默认 24×24；从原始 SVG 提取（个别图标非标准，如 spinner 为 12×24，避免拉伸变形）
+// The unique suffix counter lives in the plain script block above.
+// Do not declare uidSeed here: a setup scoped copy would shadow it and every instance
+// would restart at zero, collapsing all icons into the first shape.
+
+// Viewport defaults to 24x24 and is read from the source SVG, since a few icons use
+// other ratios such as 12x24 for the spinner and would otherwise be stretched.
 const viewBox = ref('0 0 24 24')
 
 const innerSvg = computed(() => {
   const file = ELEMENT_TO_HARMONY[props.name] || props.name
   const raw = HARMONY_ICONS[file] || ''
   if (!raw) return ''
-  // 提取 <svg ...>与</svg>之间的内容（defs/mask/use 等），同时捕获开始标签属性以便解析 viewBox
+  // Keep everything between the svg tags, capturing the opening attributes for viewBox
   const m = raw.match(/<svg([^>]*)>([\s\S]*)<\/svg>/)
   if (!m) return ''
-  // 解析原始 viewBox：不同图标视口可能不一致（spinner 12×24），跟随原始值保证纵横比正确
+  // Follow the source viewBox so non-square icons keep their aspect ratio
   const vb = m[1].match(/viewBox="([^"]+)"/)
   viewBox.value = vb ? vb[1] : '0 0 24 24'
   const uid = `h${++uidSeed}`
-  return m[2]
-    // 剔除源 SVG 自带的 <title>/<desc>：它们是「Public/ic_public_xxx」这类路径样文本，
-    // 经 v-html 渲染成原生 tooltip，悬停任何带图标的按钮都会冒出来、盖过按钮自身的
-    // title（功能名）。图标语义已由外层按钮 title / aria-label 承担，这里直接移除。
-    .replace(/<title\b[^>]*>[\s\S]*?<\/title>/gi, '')
-    .replace(/<desc\b[^>]*>[\s\S]*?<\/desc>/gi, '')
-    // 给所有 id / 引用加实例后缀，避免多图标共存时引用错乱。
-    // ⚠ 关键：xlink:href 与 href 必须在同一条正则里处理（(xlink:href|href)）。
-    // 若分两条写，第二条 /href="#..."/ 会命中已改写的 xlink:href="#...-h1" 中的 href 子串，
-    // 导致「双重后缀」（#path-1-h1-h1）→ 引用指向不存在的 id → 图标整体空白。
-    .replace(/id="([^"]+)"/g, (_, id) => `id="${id}-${uid}"`)
-    .replace(/(xlink:href|href)="#([^"]+)"/g, (_, attr, id) => `${attr}="#${id}-${uid}"`)
+  return (
+    m[2]
+      // Drop the source <title> and <desc> nodes. They carry path-like text such as
+      // "Public/ic_public_xxx" which v-html turns into a native tooltip that would cover
+      // the button's own title. The surrounding button owns the accessible name instead.
+      .replace(/<title\b[^>]*>[\s\S]*?<\/title>/gi, '')
+      .replace(/<desc\b[^>]*>[\s\S]*?<\/desc>/gi, '')
+      // Suffix every id and reference so co-existing icons cannot cross-reference each other.
+      // href and xlink:href must share one expression: a separate href pattern would also
+      // match the href inside an already rewritten xlink:href, producing a double suffix
+      // that points at a missing id and leaves the icon blank.
+      .replace(/id="([^"]+)"/g, (_, id) => `id="${id}-${uid}"`)
+      .replace(/(xlink:href|href)="#([^"]+)"/g, (_, attr, id) => `${attr}="#${id}-${uid}"`)
+  )
 })
 </script>
 

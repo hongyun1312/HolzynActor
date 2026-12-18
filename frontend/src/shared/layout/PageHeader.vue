@@ -1,20 +1,30 @@
 <!--
-  SPDX-License-Identifier: AGPL-3.0-or-later
-  Copyright (C) 2026 HolzynActor
+  Copyright (c) 2026 HONGYUN
+  Licensed under the Apache License, Version 2.0 (the "License");
+  you may not use this file except in compliance with the License.
+  You may obtain a copy of the License at
+  http://www.apache.org/licenses/LICENSE-2.0
+  Unless required by applicable law or agreed to in writing, software
+  distributed under the License is distributed on an "AS IS" BASIS,
+  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+  See the License for the specific language governing permissions and
+  limitations under the License.
+  SPDX-License-Identifier: Apache-2.0
 
-  PageHeader：全站统一页头（界面布局重构 V1.0 批次②）。
+  PageHeader: the shared page header (interface layout rebuild V1.0, batch two).
 
-  为什么要有它：此前 `.page-header / .page-title / .page-desc` 在 11 个文件里各自 scoped 重复定义，
-  字号（1.3rem / 1.25rem / 1.15rem）、间距、对齐方式各不相同，且每新增一页就复制一遍。
-  现在样式由 `styles/global.css` 的全局类提供，本组件只负责**结构**与插槽，页面不再写页头样式。
+  Why it exists: .page-header, .page-title and .page-desc were each redefined in scoped styles across
+  11 files with different sizes (1.3rem, 1.25rem, 1.15rem), spacing and alignment, and every new page
+  copied them again. The styles now live as global classes in styles/global.css and this component
+  only owns structure and slots, so pages never write header styles.
 
-  用法：
-    <PageHeader title="世界详情" desc="只读全文展示" icon="ic_public_file">
-      <template #actions><el-button>修改</el-button></template>
-    </PageHeader>
+  Usage:
+  <PageHeader title="World detail" desc="Read-only full text" icon="ic_public_file">
+    <template #actions><el-button>Edit</el-button></template>
+  </PageHeader>
 
-  标题需要追加标签（版本号/来源标记）时用默认插槽覆盖 title：
-    <PageHeader><template #default>名称 <el-tag>v1</el-tag></template></PageHeader>
+  To append a tag (version or source marker) to the title, override it with the default slot:
+  <PageHeader><template #default>Name <el-tag>v1</el-tag></template></PageHeader>
 -->
 <template>
   <header class="page-header" :class="size === 'sm' ? 'is-sm' : ''">
@@ -35,24 +45,31 @@
 
 <script setup>
 /**
- * 统一页头。
- * <p>只保证结构与插槽，视觉一律来自全局类 `.page-header/.page-title/.page-desc/.page-actions`，
- * 因此调整全站页头只改 `global.css` 一处。</p>
- * <p>`HIcon` 由 `main.js` 全局注册（与全站其它视图一致），此处不再重复 import。</p>
+ * Shared page header.
+ *
+ * Owns structure and slots only; every visual rule comes from the global classes .page-header,
+ * .page-title, .page-desc and .page-actions, so restyling all headers touches global.css once.
+ * HIcon is registered globally in main.js like everywhere else, so it is not imported here.
  */
 defineProps({
-  /** 标题文本（需要内联标签时改用默认插槽） */
+  /** Title text; use the default slot when the title needs inline tags */
   title: { type: String, default: '' },
-  /** 副标题/说明文本 */
+  /** Subtitle or description text */
   desc: { type: String, default: '' },
-  /** 可选前导图标（鸿蒙图标名或已映射的 Element 名） */
+  /** Optional leading icon, a Harmony icon name or a mapped Element name */
   icon: { type: String, default: '' },
-  /** md = 页面级页头（默认）；sm = 嵌在页面内的子面板页头（画廊各标签面板/工作流面板） */
+  /** md for a page-level header (default), sm for a sub-panel header inside a page */
   size: { type: String, default: 'md' }
 })
 </script>
 
 <style scoped>
-.ph-main { min-width: 0; }
-.ph-icon { margin-right: 6px; vertical-align: -2px; color: var(--text-secondary); }
+.ph-main {
+  min-width: 0;
+}
+.ph-icon {
+  margin-right: 6px;
+  vertical-align: -2px;
+  color: var(--text-secondary);
+}
 </style>

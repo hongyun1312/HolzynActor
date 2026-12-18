@@ -19,10 +19,10 @@
 package com.holzyn.actor.domain.agent.plugin;
 
 import com.holzyn.actor.domain.agent.perception.PerceptionService;
-import com.holzyn.actor.shared.port.PerceptionTextPort;
+import com.holzyn.actor.shared.port.agent.PerceptionTextPort;
 
 /**
- * 决策用感知文本端口的过渡实现（P152；R7 随 agent 构件收口）。
+ * 决策用感知文本端口的过渡实现（P152； 随 agent 构件收口）。
  *
  * <p><b>为什么只是直委托</b>：端口存在的意义是「把有副作用的完整感知链从只读契约里分出来」，
  * 不是再造一层文本处理。适配器一旦开始兜底/裁剪/缓存，世界侧看到的文本就会与角色真实感知

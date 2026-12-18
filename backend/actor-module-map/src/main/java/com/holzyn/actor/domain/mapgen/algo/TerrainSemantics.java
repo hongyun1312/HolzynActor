@@ -17,7 +17,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 把「世界→地图契约」的语义区域写进 {@link TerrainParams}（M2 地形语义化）。
+ * 把「世界→地图契约」的语义区域写进 {@link TerrainParams}（地形语义化）。
  *
  * <p>旧管线只有全局标量，于是无论世界观怎么写，出来的都是一座浑圆绿岛——
  * 「岛形如弯月、凹面朝西抱海湾、北端海岬有灯塔」这类描述在图上完全看不出来。

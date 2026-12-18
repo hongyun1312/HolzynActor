@@ -21,33 +21,36 @@ package com.holzyn.actor.domain.project.plugin;
 import com.holzyn.actor.domain.project.service.WorkflowLog;
 import com.holzyn.actor.domain.project.service.WorldInitService;
 import com.holzyn.actor.domain.project.vo.WorldInitResultVO;
-import com.holzyn.actor.shared.dto.WorldInitResult;
-import com.holzyn.actor.shared.port.WorkflowProgress;
-import com.holzyn.actor.shared.port.WorldLifecyclePort;
+import com.holzyn.actor.domain.worldstore.WorldIndexDao;
+import com.holzyn.actor.shared.dto.project.WorldInitResult;
+import com.holzyn.actor.shared.port.world.WorkflowProgress;
+import com.holzyn.actor.shared.port.project.WorldLifecyclePort;
+import com.holzyn.actor.shared.view.ContentLanguage;
+import com.holzyn.actor.shared.view.WorldCategory;
 
 /**
- * 世界生命周期端口的过渡实现（R7 随 project 构件收口）。
+ * Transitional implementation of the world lifecycle contract (folded away with the rest of
+ * the project module).
  *
- * <p><b>为什么进度是「回调翻译」而不是复用 {@code WorkflowLog}</b>：{@code WorkflowLog} 是
- * project 领域里的内部回调（还给项目导入/解析用），把它放进契约就是把 project 的内部形状外泄。
- * 适配器做一对一翻译：{@code info → info}、{@code stage → stage}。翻译层薄到可以逐行对照，
- * 是为了让「worldgen 的进度条」与「项目导入的进度条」将来可以各走各的。</p>
+ * Progress is a translated callback rather than {@code WorkflowLog}: that type is project-internal
+ * (project import and parsing use it too), and exporting it through the contract would leak a
+ * project shape. The translation is one-to-one and thin enough to check line by line, so the
+ * worldgen progress bar and the project import progress bar can diverge later without touching it.
  *
- * <p><b>为什么 null 进度也要接受</b>：手动重跑（运维/测试）不需要 SSE 推送；让实现里到处判空
- * 不如在边界收口一次。传 {@code null} 时适配器给一个空实现，下游永远拿到非空回调。</p>
+ * A null progress is accepted: manual re-runs (ops, tests) push nothing, and checking for null at the
+ * boundary once beats doing it at every call inside the implementation.
  */
 public class WorldLifecyclePortAdapter implements WorldLifecyclePort {
 
-    /** 世界初始化服务（6 步流水线） */
+    /** World initialization service (the six-step pipeline). */
     private final WorldInitService worldInitService;
 
-    /**
-     * 构造器。
-     *
-     * @param worldInitService 世界初始化服务
-     */
-    public WorldLifecyclePortAdapter(WorldInitService worldInitService) {
+    /** Registry index writer; the only write entry for the gallery classification snapshot. */
+    private final WorldIndexDao indexDao;
+
+    public WorldLifecyclePortAdapter(WorldInitService worldInitService, WorldIndexDao indexDao) {
         this.worldInitService = worldInitService;
+        this.indexDao = indexDao;
     }
 
     @Override
@@ -57,24 +60,32 @@ public class WorldLifecyclePortAdapter implements WorldLifecyclePort {
                 vo.relations(), vo.gameTimeText(), vo.vectorized());
     }
 
+    @Override
+    public void recordClassification(long projectId, String genre, String worldMode) {
+        // The index column keeps the Chinese label, and coalesce treats null as "leave it alone";
+        // an empty string would wipe the column, so null must stay null.
+        String label = genre == null ? null : WorldCategory.labelOf(genre, ContentLanguage.DEFAULT);
+        indexDao.updateClassification(projectId, label, worldMode);
+    }
+
     /**
-     * 契约回调 → 领域回调（{@code null} 进度给空实现）。
+     * Contract callback to domain callback; a null progress becomes a no-op implementation.
      *
-     * @param progress 契约进度回调（可空）
+     * @param progress contract progress callback, may be null
      *
-     * @return 领域回调（非 null）
+     * @return domain callback, never null
      */
     private static WorkflowLog adapt(WorkflowProgress progress) {
         if (progress == null) {
             return new WorkflowLog() {
                 @Override
                 public void info(String message) {
-                    // 无需推送：手动重跑的进度只进后端日志（由 WorldInitService 自己打）
+                    // Nothing to push: a manual re-run only writes the backend log, done by WorldInitService.
                 }
 
                 @Override
                 public void stage(String name, int index, int total) {
-                    // 同上
+                    // Same as above.
                 }
             };
         }

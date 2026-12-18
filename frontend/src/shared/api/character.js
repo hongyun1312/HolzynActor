@@ -17,7 +17,7 @@
  */
 
 // 角色功能域 API：NPC 角色 / 角色档案 / 行动
-// 传输层=R6-A3 生成客户端：path 前缀 / R 解包 / 错误语义统一由 client.js 承担，本文件只做参数收口；
+// 传输层= 生成客户端：path 前缀 / R 解包 / 错误语义统一由 client.js 承担，本文件只做参数收口；
 // AI 长任务的超时经生成方法最后一个参数 options 透传（AI_TIMEOUT 仍从 http.js 取常量）。
 // 例外：行动事件流 SSE 的 URL 构建函数（保留手写，仅把前缀切到 /api/v1）。
 import { configuration, unwrap } from './client'
@@ -26,7 +26,7 @@ import { CharacterApi } from './generated/api/character-api'
 import { GoalApi } from './generated/api/goal-api'
 import { GrowthDebugApi } from './generated/api/growth-debug-api'
 import { MemoryApi } from './generated/api/memory-api'
-import { AI_TIMEOUT } from './http'
+import { runUnaryTask } from './unaryTasks'
 
 const actionApi = new ActionApi(configuration)
 const characterApi = new CharacterApi(configuration)
@@ -44,13 +44,13 @@ export const updateCharacter = (id, data) => unwrap(characterApi.characterUpdate
 export const deleteCharacter = (id) => unwrap(characterApi.characterDelete(id))
 // 含 AI：11 维档案长输出，超时统一走 AI_TIMEOUT（300s）——旧的 60s 会把仍在生成的请求掐断
 export const generateCharacterCard = (characterId) =>
-  unwrap(characterApi.characterGenerateCard(characterId, { timeout: AI_TIMEOUT }))
+  runUnaryTask(`/api/v1/characters/${characterId}/generate-card/runs`)
 export const fetchCharacterCard = (characterId) => unwrap(characterApi.characterCard(characterId))
 export const fetchCharacterCardVersions = (characterId) => unwrap(characterApi.characterCardVersions(characterId))
 export const editCharacterCard = (characterId, data) => unwrap(characterApi.characterEditCard(characterId, data))
 // ：AI 补全缺失维（只填真空维，已覆盖维保留；无缺失零 AI 调用）
 export const completeCharacterCard = (characterId) =>
-  unwrap(characterApi.characterCompleteCard(characterId, { timeout: AI_TIMEOUT }))
+  runUnaryTask(`/api/v1/characters/${characterId}/card/complete/runs`)
 // ：回滚到指定版本（保存为新版本 source=restored；版本号继续自增）
 export const restoreCharacterCard = (characterId, version) =>
   unwrap(characterApi.characterRestoreCard(characterId, { version }, { timeout: 60000 }))
@@ -62,7 +62,7 @@ export const restoreCharacterCard = (characterId, version) =>
 export const fetchCharacterRelations = (projectId) => unwrap(characterApi.characterRelationsGraph(projectId))
 // AI 生成关系预览（scope=character|project，不落库）→ [{from,to,relationType,description}]
 export const generateCharacterRelations = (projectId, data) =>
-  unwrap(characterApi.characterGenerateRelations(projectId, data, { timeout: AI_TIMEOUT }))
+  runUnaryTask(`/api/v1/worlds/${projectId}/character-relations/generate/runs`, data)
 // 关系批量入库（预览确认后写入）→ {added, total}
 export const batchSaveCharacterRelations = (projectId, data) =>
   unwrap(characterApi.characterBatchSaveRelations(projectId, data))
@@ -78,7 +78,7 @@ export const updateCharacterRelation = (id, data) => unwrap(characterApi.charact
 export const deleteCharacterRelation = (id) => unwrap(characterApi.characterDeleteRelation(id))
 // AI 精修 → POST /api/worlds/{projectId}/character-relations/{id}/ai-refine（好感/信任/状态交 AI 综合判断）
 export const aiRefineCharacterRelation = (projectId, id) =>
-  unwrap(characterApi.characterAiRefineRelation(projectId, id, { timeout: AI_TIMEOUT }))
+  runUnaryTask(`/api/v1/worlds/${projectId}/character-relations/${id}/ai-refine/runs`)
 
 // ==================== 行动 ====================
 export const fetchActions = (characterId) => unwrap(actionApi.actionList(characterId))
@@ -113,7 +113,7 @@ export const fetchGoals = (projectId, characterId) => unwrap(goalApi.goalListGoa
 export const createGoal = (projectId, characterId, data) => unwrap(goalApi.goalCreateGoal(projectId, characterId, data))
 // AI 生成目标（goal_gen，无 active 目标时生成，失败静默）→ 新建目标数
 export const generateGoals = (projectId, characterId) =>
-  unwrap(goalApi.goalGenerateGoal(projectId, characterId, { timeout: AI_TIMEOUT }))
+  runUnaryTask(`/api/v1/worlds/${projectId}/characters/${characterId}/goals/generate/runs`)
 // 目标（状态/标题/优先级；空字段保持原值）→ {status?, title?, priority?}
 export const updateGoal = (goalId, data) => unwrap(goalApi.goalUpdateGoal(goalId, data))
 // 删除目标（软删）

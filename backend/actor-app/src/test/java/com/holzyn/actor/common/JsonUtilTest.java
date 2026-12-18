@@ -7,13 +7,13 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
 /**
- * JsonUtil 单元测试（P2 结构化输出通用工具）。
- * <p>职责：验证从模型输出中提取 JSON 的能力（剥离代码块 / 截取花括号 / 空输入）。</p>
+ * Unit test of the JSON extraction helper used for structured model output.
+ * It covers stripping a code fence, cutting out the braces, and handling empty input.
  */
 class JsonUtilTest {
 
     /**
-     * 纯净 JSON 直接通过。
+     * Pure JSON passes through unchanged.
      */
     @Test
     void extractPlainJson() {
@@ -21,7 +21,7 @@ class JsonUtilTest {
     }
 
     /**
-     * Markdown 代码块包裹的 JSON 被剥离。
+     * JSON wrapped in a Markdown code block is unwrapped.
      */
     @Test
     void extractFromCodeBlock() {
@@ -30,7 +30,7 @@ class JsonUtilTest {
     }
 
     /**
-     * 首尾有说明文字时截取花括号之间的 JSON。
+     * When explanatory text surrounds the payload, the JSON between the braces is cut out.
      */
     @Test
     void extractFromSurroundingText() {
@@ -39,7 +39,7 @@ class JsonUtilTest {
     }
 
     /**
-     * JSON 数组（角色解析等场景）被完整提取（含代码块包裹）。
+     * A JSON array, as produced when several characters are parsed, is extracted whole, including from a code block.
      */
     @Test
     void extractJsonArray() {
@@ -47,7 +47,7 @@ class JsonUtilTest {
         assertEquals("[{\"a\":1},{\"b\":2}]", JsonUtil.extractJson("```json\n[{\"a\":1},{\"b\":2}]\n```"));
     }
     /**
-     * 空输入返回 null。
+     * Empty input yields null.
      */
     @Test
     void extractBlankReturnsNull() {

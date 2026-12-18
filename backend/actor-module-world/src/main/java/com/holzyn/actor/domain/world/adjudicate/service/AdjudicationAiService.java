@@ -18,12 +18,13 @@
 
 package com.holzyn.actor.domain.world.adjudicate.service;
 
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiChatResult;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
 import com.holzyn.actor.shared.port.AiGateway;
 import com.holzyn.actor.shared.port.TraceContextPort;
+import com.holzyn.actor.shared.util.PromptPhrases;
 import com.holzyn.actor.shared.util.PromptResources;
-import com.holzyn.actor.shared.dto.CraftRecipeView;
+import com.holzyn.actor.shared.dto.item.CraftRecipeView;
 import com.holzyn.actor.domain.world.adjudicate.model.ActionVerdict;
 import com.holzyn.actor.domain.world.adjudicate.model.AdjudicationContext;
 import com.holzyn.actor.domain.world.adjudicate.model.Verdict;
@@ -59,11 +60,11 @@ public class AdjudicationAiService {
     /** 决策链路上下文（构造器注入：R03 只禁字段注入，不禁构造器）。 */
     private final TraceContextPort traceContextPort;
 
-    @Autowired(required = false)
+    @Autowired
     private AiGateway aiChatGateway;
 
-    @Autowired(required = false)
-    private com.holzyn.actor.shared.port.ProjectPort projectRepository;
+    @Autowired
+    private com.holzyn.actor.shared.port.project.ProjectPort projectRepository;
 
     @Autowired(required = false)
     private WorldLoopProperties properties;
@@ -76,21 +77,22 @@ public class AdjudicationAiService {
      * @return 三态裁决；不可用时 PARTIAL + AI_UNAVAILABLE
      */
     public ActionVerdict adjudicate(AdjudicationContext ctx) {
-        if (ctx == null || aiChatGateway == null) {
+        if (ctx == null ) {
             return ActionVerdict.of(Verdict.PARTIAL, "AI_UNAVAILABLE",
                     "他试了，但结果一时说不清。", 0, List.of(), "fallback");
         }
         try {
             String system = PromptResources.system(SCENE);
             if (system == null || system.isBlank()) {
-                system = "你是世界的行为裁决员，只输出 JSON；无法确定时给 PARTIAL，不编造世界事实。";
+                system = "You adjudicate actions in this world. When you cannot tell, answer PARTIAL - "
+                        + "never invent world facts. " + PromptPhrases.JSON_ONLY;
             }
             String user = renderUser(ctx);
             AiChatRequest req = new AiChatRequest(null, List.of(
                     new AiChatRequest.ChatMessage("system", system),
                     new AiChatRequest.ChatMessage("user", user)),
                     0.0, 500, true);
-            com.holzyn.actor.shared.dto.ProjectView project = projectId(ctx) == null || projectRepository == null
+            com.holzyn.actor.shared.dto.project.ProjectView project = projectId(ctx) == null
                     ? null : projectRepository.projectOf(projectId(ctx));
             Long userId = project == null ? null : project.userId();
             Long actorId = ctx.getActor() == null ? null : ctx.getActor().characterId();
@@ -121,31 +123,31 @@ public class AdjudicationAiService {
     private String renderUser(AdjudicationContext ctx) {
         String template = PromptResources.user(SCENE);
         if (template == null || template.isBlank()) {
-            template = "行动者：{{actor_name}}\n行动：{{action}}\n意图：{{intent}}\n"
-                    + "地点：{{location}}\n已知事实：{{known_facts}}\n规则：{{rule_hint}}";
+            template = "[Actor] {{actor_name}}\n[Action] {{action}}\n[Intent] {{intent}}\n"
+                    + "[Place] {{location}}\n[Known facts] {{known_facts}}\n[Rules] {{rule_hint}}";
         }
         String actorName = ctx.getActor() == null || ctx.getActor().name() == null
-                ? "某人" : ctx.getActor().name();
+                ? "someone" : ctx.getActor().name();
         String actorRef = ctx.getActor() == null ? "" : "npc:" + ctx.getActor().characterId();
         String action = ctx.getDecision() == null ? "" : ctx.getDecision().path("action").asText("");
-        String state = "精力=" + (ctx.getEnergy() == null ? "未知" : ctx.getEnergy())
-                + "；声望=" + (ctx.getReputation() == null ? "无记录" : ctx.getReputation());
+        String state = "energy=" + (ctx.getEnergy() == null ? "unknown" : ctx.getEnergy())
+                + "; reputation=" + (ctx.getReputation() == null ? "unrecorded" : ctx.getReputation());
         String known = knownFacts(ctx);
         String inventory = ctx.isInventoryKnown()
-                ? (ctx.getInventory() == null || ctx.getInventory().isEmpty() ? "空"
+                ? (ctx.getInventory() == null || ctx.getInventory().isEmpty() ? "empty"
                 : ctx.getInventory().stream()
                         .map(i -> i.name() + "x" + i.quantity())
-                        .collect(Collectors.joining("、")))
-                : "未知（当前世界还没有物品系统）";
+                        .collect(Collectors.joining(", ")))
+                : "unknown (this world has no item system yet)";
         String relation = ctx.getTargetName() == null || ctx.getTargetName().isBlank()
-                ? "（无目标）" : ctx.getTargetName() + "：affinity=" + ctx.getRelationToTarget();
+                ? "(no target)" : ctx.getTargetName() + ": affinity=" + ctx.getRelationToTarget();
         return template
                 .replace("{{actor_name}}", actorName)
                 .replace("{{actor_ref}}", actorRef)
                 .replace("{{intent}}", ctx.getIntent() == null ? "OTHER" : ctx.getIntent().name())
                 .replace("{{action}}", action)
                 .replace("{{location}}", nullSafe(ctx.getLocationName()))
-                .replace("{{game_time}}", "游戏秒 " + ctx.getGameSecond())
+                .replace("{{game_time}}", "game second " + ctx.getGameSecond())
                 .replace("{{state}}", state)
                 .replace("{{relation}}", relation)
                 .replace("{{known_facts}}", known)
@@ -164,18 +166,18 @@ public class AdjudicationAiService {
      */
     private static String market(AdjudicationContext ctx) {
         if (ctx.getSellerRef() == null || !ctx.isCounterpartyStockKnown()) {
-            return "（无市场数据）";
+            return "(no market data)";
         }
         String currency = ctx.getCurrencyKey() == null ? "coin" : ctx.getCurrencyKey();
         String stock = ctx.getCounterpartyStock() == null || ctx.getCounterpartyStock().isEmpty()
-                ? "柜台空"
+                ? "counter empty"
                 : ctx.getCounterpartyStock().stream()
                         .map(i -> i.name() + "x" + i.quantity())
-                        .collect(Collectors.joining("、"));
-        String price = ctx.getUnitPrice() == null ? "未标价" : ctx.getUnitPrice() + " " + currency;
-        String funds = ctx.getFunds() == null ? "未知" : ctx.getFunds() + " " + currency;
-        return "柜台 " + ctx.getSellerRef() + "：" + stock + "；单价 " + price
-                + "；我身上 " + funds + (ctx.isCredit() ? "；这一笔是赊账" : "");
+                        .collect(Collectors.joining(", "));
+        String price = ctx.getUnitPrice() == null ? "no price marked" : ctx.getUnitPrice() + " " + currency;
+        String funds = ctx.getFunds() == null ? "unknown" : ctx.getFunds() + " " + currency;
+        return "counter " + ctx.getSellerRef() + ": " + stock + "; unit price " + price
+                + "; on me " + funds + (ctx.isCredit() ? "; this one is on credit" : "");
     }
 
     /**
@@ -186,30 +188,30 @@ public class AdjudicationAiService {
      */
     private static String craft(AdjudicationContext ctx) {
         if (!ctx.isCraftDataKnown()) {
-            return "（无制作数据）";
+            return "(no crafting data)";
         }
         CraftRecipeView recipe = ctx.getRecipe();
         if (recipe == null) {
-            return "（不知道这东西该怎么配）";
+            return "(no known recipe for this)";
         }
         int batches = Math.max(1, ctx.getCraftBatches());
-        String inputs = recipe.inputs() == null || recipe.inputs().isEmpty() ? "无需材料"
+        String inputs = recipe.inputs() == null || recipe.inputs().isEmpty() ? "no materials needed"
                 : recipe.inputs().stream()
                         .map(i -> i.itemKey() + "x" + i.totalFor(batches))
-                        .collect(Collectors.joining("、"));
+                        .collect(Collectors.joining(", "));
         String facility;
         if (!recipe.needsFacility()) {
-            facility = "随处可做";
+            facility = "can be done anywhere";
         } else if (ctx.getCraftFacilityRef() == null) {
-            facility = "缺「" + recipe.facilityType() + "」";
+            facility = "missing a " + recipe.facilityType();
         } else {
-            facility = recipe.facilityType() + "（" + nullSafe(ctx.getCraftFacilityName()) + "）";
+            facility = recipe.facilityType() + " (" + nullSafe(ctx.getCraftFacilityName()) + ")";
         }
         String busy = ctx.getCraftBusyRecipeKey() == null ? ""
-                : "；手上还有「" + ctx.getCraftBusyRecipeKey() + "」没做完";
-        return recipe.recipeKey() + " → " + recipe.outputItemKey() + "x" + recipe.totalOutput(batches)
-                + "；材料 " + inputs + "；设施 " + facility
-                + "；耗时 " + recipe.totalMinutes(batches) + " 分钟" + busy;
+                : "; still unfinished: " + ctx.getCraftBusyRecipeKey();
+        return recipe.recipeKey() + " -> " + recipe.outputItemKey() + "x" + recipe.totalOutput(batches)
+                + "; materials " + inputs + "; facility " + facility
+                + "; takes " + recipe.totalMinutes(batches) + " minutes" + busy;
     }
 
     /**
@@ -220,32 +222,33 @@ public class AdjudicationAiService {
      */
     private static String wear(AdjudicationContext ctx) {
         if (!ctx.isWearDataKnown()) {
-            return "（无损耗/装备数据）";
+            return "(no wear or equipment data)";
         }
         if (!ctx.isEquipmentKnown()) {
-            return "（不知道他手上拿着什么）";
+            return "(unknown what he is holding)";
         }
         if (ctx.getEquipment() == null || ctx.getEquipment().isEmpty()) {
-            return "两手空空";
+            return "empty-handed";
         }
         StringBuilder sb = new StringBuilder();
-        for (com.holzyn.actor.shared.dto.EquipmentView view : ctx.getEquipment()) {
+        for (com.holzyn.actor.shared.dto.item.EquipmentView view : ctx.getEquipment()) {
             if (view == null) {
                 continue;
             }
             if (sb.length() > 0) {
-                sb.append("；");
+                sb.append("; ");
             }
-            sb.append(view.slot()).append('：').append(view.name())
-                    .append("（成色 ").append(view.condition())
-                    .append('，').append(view.conditionLabel())
-                    .append("，耐久 ").append(view.durability()).append('）');
+            sb.append(view.slot()).append(": ").append(view.name())
+                    .append(" (condition ").append(view.condition())
+                    .append(", ").append(view.conditionLabel())
+                    .append(", durability ").append(view.durability()).append(')');
         }
-        return sb.length() == 0 ? "两手空空" : sb.toString();
+        return sb.length() == 0 ? "empty-handed" : sb.toString();
     }
 
-    private static String knownFacts(AdjudicationContext ctx) {        if (ctx.getKnownFacts() == null || ctx.getKnownFacts().isEmpty()) {
-            return "（无）";
+    private static String knownFacts(AdjudicationContext ctx) {
+        if (ctx.getKnownFacts() == null || ctx.getKnownFacts().isEmpty()) {
+            return "(none)";
         }
         StringBuilder sb = new StringBuilder();
         for (ActorWorldFact f : ctx.getKnownFacts()) {
@@ -255,23 +258,26 @@ public class AdjudicationAiService {
             if (sb.length() > 0) {
                 sb.append('\n');
             }
-            sb.append("- ").append(nullSafe(f.getName())).append("：").append(nullSafe(f.getStateText()));
+            sb.append("- ").append(nullSafe(f.getName())).append(": ").append(nullSafe(f.getStateText()));
         }
-        return sb.length() == 0 ? "（无）" : sb.toString();
+        return sb.length() == 0 ? "(none)" : sb.toString();
     }
 
-    /** 规则初步结论提示（UNSURE 的原因）。 */
+    /** Hint from the rule pre-check, the reason a rule verdict came back unsure. */
     private static String ruleHint(AdjudicationContext ctx) {
         if (ctx.getIntent() == null) {
-            return "规则无法归类，请按常识判断。";
+            return "The rules cannot classify this; judge it by common sense.";
         }
         return switch (ctx.getIntent()) {
-            case TRADE -> "柜台库存/价格/资金里有未知项；不要凭空创造库存或金钱。";
-            case CRAFT -> "配方/材料/设施里有未知项；不要凭空创造材料或产物，也不要替他把活直接做成。";
-            case ATTACK -> "装备/耐久里有未知项；不要凭空创造武器，也不要把人砍死（本期没有死亡）。";
-            case REPAIR -> "他手上/身上的东西或耐久里有未知项；不要凭空修好一件不在身上的东西。";
-            case EQUIP -> "他身上到底带着什么里有未知项；不要凭空给他一件装备。";
-            default -> "规则未发现明确阻碍。";
+            case TRADE -> "Something in the stock, price or funds is unknown; do not invent stock or money.";
+            case CRAFT -> "Something in the recipe, materials or facility is unknown; do not invent materials or "
+                    + "output, and do not finish the work for him.";
+            case ATTACK -> "Something in the equipment or durability is unknown; do not invent a weapon, and do "
+                    + "not kill anyone (this build has no death).";
+            case REPAIR -> "Something in what he holds or wears, or its durability, is unknown; do not repair "
+                    + "something he is not carrying.";
+            case EQUIP -> "It is unknown what he actually carries; do not hand him equipment out of nowhere.";
+            default -> "The rules found no clear obstacle.";
         };
     }
 

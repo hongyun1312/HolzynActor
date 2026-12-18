@@ -51,12 +51,10 @@ class OperatingModeGateTest {
     }
 
     @Test
-    @DisplayName("聊天/陪伴模式拦截，并把模式作为原因返回")
+    @DisplayName("聊天模式拦截，并把模式作为原因返回")
     void otherModesBlock() {
         when(service.modeOf(2L)).thenReturn(OperatingMode.CHAT);
-        when(service.modeOf(3L)).thenReturn(OperatingMode.COMPANION);
         assertFalse(gate.allowsWorldAdvance(2L));
         assertEquals(Optional.of(OperatingMode.CHAT), gate.blockingModeOf(2L));
-        assertEquals(Optional.of(OperatingMode.COMPANION), gate.blockingModeOf(3L));
     }
 }

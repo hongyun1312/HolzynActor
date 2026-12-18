@@ -23,11 +23,11 @@ import com.holzyn.actor.domain.npc.state.entity.ActorNpcState;
 import com.holzyn.actor.domain.npc.state.repository.ActorNpcStateRepository;
 import com.holzyn.actor.domain.npc.state.service.NpcActivityStateService;
 import com.holzyn.actor.domain.npc.state.service.NpcStateService;
-import com.holzyn.actor.shared.dto.NpcInnerStateView;
-import com.holzyn.actor.shared.dto.NpcNeedDraft;
-import com.holzyn.actor.shared.dto.NpcStateDiagnosticView;
-import com.holzyn.actor.shared.dto.NpcStateView;
-import com.holzyn.actor.shared.port.NpcStatePort;
+import com.holzyn.actor.shared.dto.character.NpcInnerStateView;
+import com.holzyn.actor.shared.dto.character.NpcNeedDraft;
+import com.holzyn.actor.shared.dto.character.NpcStateDiagnosticView;
+import com.holzyn.actor.shared.dto.character.NpcStateView;
+import com.holzyn.actor.shared.port.character.NpcStatePort;
 import org.springframework.beans.factory.ObjectProvider;
 
 /**
@@ -169,6 +169,13 @@ public class NpcStatePortAdapter implements NpcStatePort {
         if (needs == null) {
             return;
         }
+        NpcStateService service = stateService.getIfAvailable();
+        if (service != null) {
+            service.applyNeeds(projectId, npcRef, needs);
+            return;
+        }
+        // Without the service the gauges still land, but mood is left to the state service:
+        // it is a derived column and a fallback that invented its own value would be a second rule.
         patch(projectId, npcRef, st -> {
             if (needs.hunger() != null) {
                 st.setHunger(needs.hunger());
@@ -185,9 +192,7 @@ public class NpcStatePortAdapter implements NpcStatePort {
             if (needs.health() != null) {
                 st.setHealth(needs.health());
             }
-            if (needs.mood() != null) {
-                st.setMood(needs.mood());
-            }
+            st.setMood(NpcStateService.deriveMood(st, stateProperties.getIfAvailable()));
         });
     }
 
@@ -203,7 +208,7 @@ public class NpcStatePortAdapter implements NpcStatePort {
 
     @Override
     public void applyPhysioBaseline(long projectId, String npcRef, String physioJson,
-                                    com.holzyn.actor.shared.dto.PhysioDimsView physioDims,
+                                    com.holzyn.actor.shared.dto.character.PhysioDimsView physioDims,
                                     Integer personaVersion, Integer endurance) {
         patch(projectId, npcRef, st -> {
             st.setPhysioJson(physioJson);
@@ -300,7 +305,7 @@ public class NpcStatePortAdapter implements NpcStatePort {
      * 实体 → 原样投影（与 {@code NpcDiagnosticsPortAdapter} 同一张表的同一份映射）。
      *
      * <p>这里刻意重复一份而不是抽公共类：两个适配器都在 {@code transition} 过渡层，
-     * R7 搬 {code npc} 时它们会一起消失（映射改由构件内部持有）；此刻抽出来只会多一个
+ * 搬 {code npc} 时它们会一起消失（映射改由构件内部持有）；此刻抽出来只会多一个
      * 过渡期临时类，反而增加搬迁面。</p>
      */
     static NpcStateDiagnosticView toView(ActorNpcState st) {

@@ -20,8 +20,8 @@ package com.holzyn.actor.domain.world.plugin;
 
 import com.holzyn.actor.domain.world.entity.ActorEvent;
 import com.holzyn.actor.domain.world.repository.ActorEventRepository;
-import com.holzyn.actor.shared.dto.EventBriefView;
-import com.holzyn.actor.shared.port.EventLogPort;
+import com.holzyn.actor.shared.dto.world.EventBriefView;
+import com.holzyn.actor.shared.port.world.EventLogPort;
 
 import java.util.ArrayList;
 import java.util.List;

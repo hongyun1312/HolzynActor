@@ -24,13 +24,13 @@ import java.util.Locale;
 import java.util.Optional;
 
 /**
- * 项目运行模式（世界 / 聊天 / 陪伴）。
+ * 项目运行模式（世界 / 聊天）。
  *
- * <p><b>它回答的问题</b>：这一层「在运行什么」。三个取值的<b>作用域不同</b>——世界模式属于项目
- * （{@code projectId}）、聊天模式属于会话、陪伴模式属于角色，因此它们可以同时存在于同一份数据里，
- * 不是三选一的状态机。判断「某个能力现在能不能用」不读本枚举，走
- * {@link com.holzyn.actor.shared.port.OperatingModePort#capabilityOf(long, String)}：
- * 模式是主语，能力是谓语，两件事分开才能表达「世界跑着、另有一个会话冻结着、陪伴跟着你走」。</p>
+ * <p><b>它回答的问题</b>：这一层「在运行什么」。两个取值的<b>作用域不同</b>——世界模式属于项目
+ * （{@code projectId}）、聊天模式属于会话，因此它们可以同时存在于同一份数据里，
+ * 不是二选一的状态机。判断「某个能力现在能不能用」不读本枚举，走
+ * {@link com.holzyn.actor.shared.port.world.OperatingModePort#capabilityOf(long, String)}：
+ * 模式是主语，能力是谓语，两件事分开才能表达「世界跑着、另有一个会话冻结着」。</p>
  *
  * <p><b>与 {@code run_mode} 正交</b>：{@code run_mode}（minimal/standard/ultimate）是引擎节奏档，
  * 管每 tick 的预算与自动能力；本枚举只管「跑不跑、按哪个时钟跑、往哪里写」。切换模式<b>不改</b>
@@ -39,7 +39,7 @@ import java.util.Optional;
  * <p><b>为什么放在 {@code shared.util} 而不是 {@code shared.dto}</b>：契约层的包形状是硬约束
  * （{@code dto} 只允许 record、{@code port} 只允许接口、{@code kernel} 只允许接口/record/异常），
  * 枚举放哪里都不合形状规则；{@code shared.util} 是全仓既有枚举的家（{@code EquipmentSlot} /
- * {@code CraftOutputKind} / {@code WorldTone}），且它能被任意构件依赖而不产生耦合边。</p>
+ * {@code CraftOutputKind}），且它能被任意构件依赖而不产生耦合边。</p>
  */
 @FrozenApi(since = "1.2.0", owner = "world", status = FrozenApi.Status.DRAFT,
         note = "取值写在 {@code wld.operating_mode.mode} 列；新增取值必须同时给能力矩阵与预设快照补行")
@@ -49,10 +49,7 @@ public enum OperatingMode {
     WORLD("world"),
 
     /** 聊天模式：世界冻结，只有用户与角色之间的对话。 */
-    CHAT("chat"),
-
-    /** 陪伴模式：没有世界，角色按真实时间生活。 */
-    COMPANION("companion");
+    CHAT("chat");
 
     /** 落库与接口上的取值（小写，与 {@code operating_mode} 列的存储值一致）。 */
     private final String token;
@@ -64,7 +61,7 @@ public enum OperatingMode {
     /**
      * 落库与接口上的取值。
      *
-     * @return 小写取值（{@code world} / {@code chat} / {@code companion}）
+     * @return 小写取值（{@code world} / {@code chat}）
      */
     public String token() {
         return token;

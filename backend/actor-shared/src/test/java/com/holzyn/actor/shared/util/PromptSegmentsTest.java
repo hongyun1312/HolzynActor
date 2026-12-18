@@ -11,7 +11,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *
  * <p>职责：锁定两条边界——① 同一段头 + 同一内容（含截断长度不同的前缀关系）只留一份，
  * 且保留更完整的那份；② <b>同一段头 + 不同内容必须都留下</b>——实跑里
- * {@code 【当前状态】有点闷}（体感一句）与 {@code 【当前状态】}+需求/心情清单（状态模块详细段）
+ * {@code 【Current state】有点闷}（体感一句）与 {@code 【Current state】}+需求/心情清单（状态模块详细段）
  * 同名不同义，按段头硬删会删掉角色的真实状态。</p>
  */
 class PromptSegmentsTest {
@@ -20,8 +20,9 @@ class PromptSegmentsTest {
     @Test
     void headerKeyRecognizesOnlyLineStartHeaders() {
         assertEquals("【当前环境】", PromptSegments.headerKey("【当前环境】冬日的傍晚，天已经全黑了"));
-        assertEquals("世界状态版本", PromptSegments.headerKey("[世界状态版本 gs62287774161/v7]"));
-        assertEquals("【所处之地】", PromptSegments.headerKey("  【所处之地】河神庙"));
+        assertEquals("world-state-version", PromptSegments.headerKey("[世界状态版本 gs62287774161/v7]"));
+        assertEquals("world-state-version", PromptSegments.headerKey("[World state version gs1/v1]"));
+        assertEquals("【Where you are】", PromptSegments.headerKey("  【Where you are】河神庙"));
         // 句中出现的段名不是段头（【决策要求】正文里常顺带提【时间感】：那一段的行首是普通文字）
         assertNull(PromptSegments.headerKey("由你自己判断。【时间感】留意现在的时刻与处境，时机未到可以先等"));
         // 普通文本
@@ -61,11 +62,11 @@ class PromptSegmentsTest {
     /** 版本行重复（同一版本两次）→ 只留一份。 */
     @Test
     void dedupeRemovesRepeatedVersionLine() {
-        String prompt = "【我所知道的事】\n- 井水变浑（来源：事件#12）\n[世界状态版本 gs1/v3]\n\n"
-                + "【当前所见】\n[世界状态版本 gs1/v3]";
+        String prompt = "【What I know】\n- 井水变浑（来源：事件#12）\n[World state version gs1/v3]\n\n"
+                + "【当前所见】\n[World state version gs1/v3]";
         String out = PromptSegments.dedupe(prompt);
-        assertEquals(1, count(out, "[世界状态版本"), "版本行只允许一份");
-        assertEquals(1, count(out, "【我所知道的事】"));
+        assertEquals(1, count(out, "[World state version"), "版本行只允许一份");
+        assertEquals(1, count(out, "【What I know】"));
         assertTrue(out.contains("【当前所见】"), "后续段保留");
     }
 
@@ -83,15 +84,15 @@ class PromptSegmentsTest {
 
     /**
      * <b>安全边界</b>：同一段头 + 不同内容 = 两个不同的东西，必须都留下。
-     * （实跑 {@code proactive_retrieval} 里 【当前状态】 同时承载「一句体感」与「状态清单」）
+     * （实跑 {@code proactive_retrieval} 里 【Current state】 同时承载「一句体感」与「状态清单」）
      */
     @Test
     void dedupeKeepsSameHeaderWithDifferentContent() {
-        String prompt = "【当前状态】有点闷\n\n"
-                + "【当前世界动态】\n- 河神庙夜聚\n\n"
-                + "【当前状态】\n- 需求：饥饿 43/100（欠佳）\n- 心情：47/100；情绪：calm（强度 81）";
+        String prompt = "【Current state】有点闷\n\n"
+                + "【World now】\n- 河神庙夜聚\n\n"
+                + "【Current state】\n- 需求：饥饿 43/100（欠佳）\n- 心情：47/100；情绪：calm（强度 81）";
         String out = PromptSegments.dedupe(prompt);
-        assertEquals(2, count(out, "【当前状态】"), "同名不同义必须都留下：" + out);
+        assertEquals(2, count(out, "【Current state】"), "同名不同义必须都留下：" + out);
         assertTrue(out.contains("有点闷"), "体感那句保留");
         assertTrue(out.contains("饥饿 43/100"), "状态清单保留");
     }
@@ -106,7 +107,7 @@ class PromptSegmentsTest {
     /** 单段（含同行正文）原样返回。 */
     @Test
     void dedupeKeepsSingleOccurrenceContent() {
-        String prompt = "【当前环境】冬日傍晚，天已经全黑了\n【所处之地】河神庙\n- 这里眼下：老樟树下有人夜谈";
+        String prompt = "【当前环境】冬日傍晚，天已经全黑了\n【Where you are】河神庙\n- 这里眼下：老樟树下有人夜谈";
         assertEquals(prompt, PromptSegments.dedupe(prompt));
     }
 

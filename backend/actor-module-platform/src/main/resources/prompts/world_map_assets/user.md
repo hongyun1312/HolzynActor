@@ -1,47 +1,59 @@
-【任务】
-你是聚落营造师。请依据世界观，为这片土地设计一整套<b>建筑资产类型</b>——
-回答「这里该有什么房子」，<b>不要指定它们在哪里</b>（位置由后续规则在地形上求得）。
+[Task]
+You are a settlement builder. From the world setting, design the full set of <b>building asset types</b> for this land -
+answer "what buildings belong here"; <b>do not say where any of them goes</b> (placement is solved on the terrain by rules later).
 
-【输入】
+[Input]
 
 {{world_setting}}
 
 {{profile_summary}}
-【要求】
+[Requirements]
 {{forbidden}}
 
-1. 数量：12~22 个类型，覆盖「民居 / 商铺 / 工坊 / 公共 / 生产 / 水工」六个大类，
-   民居占 40% 左右（小镇以住为主），公共 15%，其余各 10~15%。
-2. 尺寸要真实（米）：民居开间 6~12、进深 5~9；店铺面宽 5~9；工坊 8~16；
-   公共建筑（议事厅/学堂/祠）12~24；仓库 8~14。层数：小镇 1~2 层，不要 4 层以上。
-3. 形制要符合世界观与技术代差：没有现代材料就不要玻璃幕墙/钢筋；没有宗教就不要神殿。
-4. 配色取自当地材料：木/石/夯土/茅草/瓦——给出 hex 颜色，同一聚落内要协调
-   （墙色偏暖灰或土黄，屋顶偏深褐、青灰、苔绿）。
-5. roofShape 只能取 flat / gable / hip / shed / dome / spire / thatch。
-6. code 用英文小写下划线，全局唯一；name 用世界观里的叫法（「渔家小院」「晒盐棚」）。
-7. weight 是出现权重（1~20）：民居类高（10~16），地标类低（1~3）。
-8. description 一句话说清「谁在用、用来干什么」，不超过 40 字。
+1. Count: 12-22 types spanning the seven categories dwelling / shop / workshop / public / production /
+   waterworks / nature, with dwellings around 40% (a town is mostly homes), public 15% and the rest
+   10-15% each.
+2. Sizes must be realistic (metres): a dwelling is 6-12 wide and 5-9 deep; a shop front 5-9; a workshop 8-16;
+   a public building (council hall, school, clinic, station) 12-24; a storehouse 8-14.
+   Storeys follow the world's age: premodern 1-3, industrial up to 6, modern and later as tall as its own
+   setting already builds. Never go lower than the age builds, and never higher.
+3. The form must fit the world and its age: no glass curtain walls or steel before those materials exist, and no
+   timber-and-thatch village where the setting already has concrete, mains power and motor traffic.
+4. Colours come from the materials the age actually builds with: timber, stone, rammed earth, thatch or tile in an
+   older world; brick, painted render, concrete, metal sheet or glass in a modern one. Give hex colours that sit
+   together inside one settlement (walls a warm grey or earth yellow, roofs dark brown, blue-grey or moss green).
+5. roofShape is only ever flat / gable / hip / shed / dome / spire / thatch.
+6. code is lower-case English with underscores and globally unique; name uses the name this world would give it
+   ("fisher's yard", "salt-drying shed", "ferry terminal", "cold store", "bus shelter").
+7. weight is how often it appears (1-20): dwellings high (10-16), landmarks low (1-3).
+8. description says in one sentence who uses it and what for, within 40 characters.
+9. **The world's own facility list, when given, is authoritative**: build the buildings it names, do not invent
+   facilities the world does not have, and do not leave out the ones it does.
+10. `category` is a fixed token, not a free word: copy one of the seven tokens listed under [Output] exactly.
+    The build rejects anything else, and a rejected type is a building that will not exist on the map.
 
-【输出】
-民居：住人的（农舍/渔家院/长屋/吊脚楼）
-商铺：做买卖的（杂货铺/茶摊/酒肆/粮行/布庄）
-工坊：做东西的（铁匠铺/木工房/染坊/磨坊/窑）
-公共：大家共用的（议事厅/学堂/祠庙/井亭/钟楼/医馆）
-生产：种与养的（谷仓/畜棚/晒场/渔获棚/盐田）
-水工：与水相关的（码头/渡口/水车/洗衣埠/防波堤）
+[Output]
+The seven category tokens, with what belongs to each (the examples only illustrate the kind of thing):
+民居 (dwelling): somewhere people live (farmhouse, fisher's yard, longhouse, stilt house, terraced house, apartment block)
+商铺 (shop): somewhere people trade (general store, tea stall, tavern, grain merchant, convenience store, market hall)
+工坊 (workshop): somewhere things are made (smithy, joiner's shop, dye works, mill, kiln, repair garage, cannery)
+公共 (public): shared by everyone (council hall, school, shrine, well pavilion, bell tower, clinic, station, library)
+生产 (production): growing and raising, or making at scale (granary, byre, drying floor, catch shed, salt pan, warehouse)
+水工 (waterworks): anything to do with water (wharf, ferry crossing, waterwheel, washing steps, breakwater, quay crane)
+自然 (nature): land nobody built on (woodlot, pond, reed bed, orchard, grazing common)
 
-输出严格 JSON 对象（键名严格照抄，禁止输出任何其他文字）：
+Output a strict JSON object (copy the key names exactly and output nothing else):
 {
   "assetTypes": [
-    { "code": "house_fisher", "name": "渔家小院", "category": "民居",
+    { "code": "house_fisher", "name": "fisher's yard", "category": "民居",
       "kind": "building", "baseW": 9.0, "baseD": 7.5, "floorsMin": 1, "floorsMax": 2,
       "wallColor": "#d9c9a8", "roofColor": "#8a5a3c", "roofShape": "gable",
-      "material": "wood", "styleTags": ["坡屋顶", "木构", "晾网架"], "weight": 14,
-      "description": "渔民一家三代同住，院里晒网、檐下挂鱼干" }
+      "material": "wood", "styleTags": ["pitched roof", "timber frame", "net-drying rack"], "weight": 14,
+      "description": "a fishing family's house; nets out in the yard, gear under the eaves" }
   ],
   "districts": [
-    { "code": "old_street", "name": "老街", "character": "石板路两侧是铺面，早市最热闹" }
+    { "code": "old_street", "name": "old street", "character": "shopfronts on both sides of the flagstones, busiest at the morning market" }
   ]
 }
-铁律：只给类型不给坐标；不得出现禁忌清单里的东西；配色必须协调。
-DO NOT OUTPUT ANYTHING OTHER THAN VALID JSON.（不要用 Markdown 代码块包裹）
+Hard rules: types only, never coordinates; nothing from the forbidden list; the palette must sit together.
+DO NOT OUTPUT ANYTHING OTHER THAN VALID JSON. (Do not wrap it in a Markdown code block.)

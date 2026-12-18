@@ -260,7 +260,7 @@
 
 <script setup>
 /**
- * 角色档案（11 维）可视化编辑器对话框（O6 轨道 G1b「前端档案编辑开放」，2026-09-22）。
+ * 角色档案（11 维）可视化编辑器对话框（O6 轨道 G1b「前端档案编辑开放」）。
  *
  * <p><b>形态（用户决策：结构化表单为主 + JSON 兜底）</b>：每维 = 表单字段控件（文本/数字/滑条/
  * 枚举/标签列表/键值对）+ 「原始 JSON」切换（表单未覆盖字段的兜底入口）；保存拼回完整档案 JSON
@@ -270,15 +270,15 @@
  * <p><b>能力</b>：保存（新版本）/ AI 补全缺失维（只填真空维）/ 重新生成（AI 全量，force）/
  * 版本历史 + 回滚（保存为新版本 source=restored）。</p>
  *
- * <p><b>双前端复用</b>：本组件在主前端与调试前端各持一份同源镜像（两个 Vite 工程各自独立构建，
- * 沿用既有 {@code PersonaArchivePanel.vue} 的工程惯例；逻辑层 {@code personaEditor.js} 同样镜像）。</p>
+ * <p><b>双前端复用</b>：外壳与空状态在本端独立维护，表单模型与 JSON 拼装只有一份实现，
+ * 构建期从主前端解析（别名 @persona）；本端不得再复制字段表。</p>
  *
  * <p>所属模块：features/character/components（角色/档案功能域组件）。</p>
  */
 import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import { PERSONA_DIMS, fmtDateTime, sourceLabel } from '../utils/personaArchive'
-import { DIM_FORM_FIELDS, buildPersonaJson, formValuesOf } from '../utils/personaEditor'
+import { PERSONA_DIMS, fmtDateTime, sourceLabel } from '@persona/personaArchive.js'
+import { DIM_FORM_FIELDS, buildPersonaJson, formValuesOf } from '@persona/personaEditor.js'
 import { get, post, put } from '../api'
 
 const props = defineProps({

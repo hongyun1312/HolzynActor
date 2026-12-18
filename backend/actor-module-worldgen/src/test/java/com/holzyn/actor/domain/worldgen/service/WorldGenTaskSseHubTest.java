@@ -18,7 +18,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * WorldGenTaskSseHub（M1 引擎骨架：任务 SSE 进度中枢 + 最近事件回放）单元测试。
+ * WorldGenTaskSseHub（引擎骨架：任务 SSE 进度中枢 + 最近事件回放）单元测试。
  * <p>职责：验证——先订阅回放缓冲历史事件再接实时、广播送达在线订阅者、
  * 终态 complete 后迟到订阅者回放含 result 且不再实时订阅、unsubscribe 移除订阅者。</p>
  * <p>说明：SseLifecycle 用 Mockito mock（send 恒 true）；SseEmitter 用真实对象（无容器，仅记录调用）。</p>

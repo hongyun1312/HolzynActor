@@ -23,9 +23,9 @@ import com.holzyn.actor.domain.worldgen.service.WorldGenTaskService;
 import com.holzyn.actor.domain.worldgen.service.WorldGenWorkflowSeeder;
 import com.holzyn.actor.domain.worldgen.vo.WorldGenNodeVO;
 import com.holzyn.actor.domain.worldgen.vo.WorldGenTaskVO;
-import com.holzyn.actor.shared.dto.CastProgress;
+import com.holzyn.actor.shared.dto.worldgen.CastProgress;
 import com.holzyn.actor.shared.error.BizException;
-import com.holzyn.actor.shared.port.WorldGenCastPort;
+import com.holzyn.actor.shared.port.worldgen.WorldGenCastPort;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
@@ -33,7 +33,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 角色阵容生成端口的实现（SPI 出口，R7 随 worldgen 构件收口）。
+ * 角色阵容生成端口的实现（SPI 出口， 随 worldgen 构件收口）。
  *
  * <p><b>为什么实现放在 {@code plugin/} 而不是直接让 {@code WorldGenTaskService} 实现接口</b>：
  * 服务本身的方法签名是「http 请求对象进、VO 出」（{@code CreateWorldGenTaskRequest} 带

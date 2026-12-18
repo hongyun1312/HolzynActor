@@ -27,7 +27,7 @@ import java.security.NoSuchAlgorithmException;
 import java.util.Random;
 
 /**
- * {@link DeterministicRandom} 的唯一实现：SHA-256 派生种子（施工图 §4.6 / R4b-B1）。
+ * {@link DeterministicRandom} 的唯一实现：SHA-256 派生种子（施工图 §4.6）。
  *
  * <p><b>为什么是 SHA-256 而不是 {@link Object#hashCode()} 或 {@code String.hashCode()}</b>：
  * 后者只有 32 位且实现随 JDK 不保证稳定（{@code String.hashCode} 是规范的，但 {@code Objects.hash}

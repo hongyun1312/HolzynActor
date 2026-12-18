@@ -18,17 +18,18 @@
 
 package com.holzyn.actor.domain.growth.lineage;
 
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiChatResult;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
 import com.holzyn.actor.shared.port.AiGateway;
 import com.holzyn.actor.domain.growth.config.GrowthProperties;
 import com.holzyn.actor.domain.growth.persona.PersonaJson;
 import com.holzyn.actor.domain.growth.stage.GrowthStage;
-import com.holzyn.actor.shared.dto.NpcDiagnosticView;
-import com.holzyn.actor.shared.port.CharacterCommandPort;
+import com.holzyn.actor.shared.dto.character.NpcDiagnosticView;
+import com.holzyn.actor.shared.port.character.CharacterCommandPort;
+import com.holzyn.actor.shared.util.PromptPhrases;
 import com.holzyn.actor.shared.util.NpcRefs;
-import com.holzyn.actor.shared.dto.AiUsageRecord;
-import com.holzyn.actor.shared.dto.PromptVars;
+import com.holzyn.actor.shared.dto.ai.AiUsageRecord;
+import com.holzyn.actor.shared.dto.platform.PromptVars;
 import com.holzyn.actor.shared.port.PromptCatalog;
 import com.holzyn.actor.shared.port.TraceContextPort;
 import com.holzyn.actor.shared.port.UsageMeter;
@@ -44,7 +45,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 成长档案补齐（开局家族建档第一步 · M1）。
+ * 成长档案补齐（开局家族建档第一步）。
  *
  * <p><b>解决什么问题</b>：世界里大量角色 `gender / age / birth_game_second / stage` 四列全空
  * （实测 world 33：9 个主要角色全 NULL，只有 3 个普通 NPC 有性别年龄）。后果是连锁的——
@@ -99,17 +100,21 @@ public class ProfileCompletionService {
     private final CharacterCommandPort characterCommandPort;
     private final GrowthProperties growthProperties;
 
-    /** AI 网关（未装配 → 全走确定性推断；单测直接构造时不需要）。 */
-    @Autowired(required = false)
+    /**
+     * AI 网关（）。
+     */
+    @Autowired
     private AiGateway aiChatGateway;
     /** 提示词模板（AI 精修用）；：换 P15 契约，读模板不再依赖 platform 构件。 */
-    @Autowired(required = false)
+    @Autowired
     private PromptCatalog promptTemplateService;
     /** 用量入账（AI 精修用）；：换 UsageMeter 契约。 */
-    @Autowired(required = false)
+    @Autowired
     private UsageMeter usageLogService;
-    /** AI 调用埋点（原 AiCallContext；null=未装配直接执行）。 */
-    @Autowired(required = false)
+    /**
+ * AI 调用埋点（原 AiCallContext）。
+     */
+    @Autowired
     private TraceContextPort traceContextPort;
 
     /**
@@ -172,9 +177,13 @@ public class ProfileCompletionService {
                 touched = true;
             }
             Integer age = ageValue == null ? AGE_MIN : ageValue;
-            if (birth == null) {
-                birth = (gameSecond == null ? 0L : gameSecond) - age * yearSeconds;
-                touched = true;
+            if (birth == null && gameSecond != null && gameSecond > 0) {
+                // 出生时刻必须是「纪元内的绝对秒」：当前秒还没锚定（=0/空）时算出来的是负偏移，
+                // 读侧会把它当纪元绝对秒，于是 45 岁的人被算成上千岁。宁可不写（留空，读侧回落到
+                // age 列），也不写一个恒错的数。
+                long derived = gameSecond - age * yearSeconds;
+                birth = derived > 0 ? derived : null;
+                touched = birth != null;
             }
             if (isBlank(stage)) {
                 stage = GrowthStage.ofAge(age).name();
@@ -214,7 +223,7 @@ public class ProfileCompletionService {
     private Map<String, InferResult> refineByAi(Long userId, Long projectId, List<NpcDiagnosticView> need,
                                                 Long gameSecond) {
         Map<String, InferResult> out = new LinkedHashMap<>();
-        if (userId == null || aiChatGateway == null || promptTemplateService == null) {
+        if (userId == null  ) {
             return out;
         }
         try {
@@ -233,7 +242,7 @@ public class ProfileCompletionService {
                     PromptVars.fromMap(ph));
             String system = promptTemplateService.systemMessage(userId, projectId, SCENE_PROFILE_INFER, null);
             if (system == null || system.isBlank()) {
-                system = "你是角色档案整理员，只输出 JSON，不要任何解释。";
+                system = "You sort out character profiles. " + PromptPhrases.JSON_ONLY;
             }
             AiChatRequest req = new AiChatRequest(null, List.of(
                     new AiChatRequest.ChatMessage("system", system),
@@ -241,9 +250,7 @@ public class ProfileCompletionService {
                     promptTemplateService.temperatureOf(SCENE_PROFILE_INFER),
                     promptTemplateService.maxOutputTokensOf(SCENE_PROFILE_INFER),
                     true);
-            AiChatResult result = traceContextPort == null
-                    ? aiChatGateway.chatCompletion(userId, projectId, null, req)
-                    : traceContextPort.traceAiCall(SCENE_PROFILE_INFER, null, 1,
+            AiChatResult result = traceContextPort.traceAiCall(SCENE_PROFILE_INFER, null, 1,
                             () -> aiChatGateway.chatCompletion(userId, projectId, null, req));
             if (result == null || result.content() == null || result.content().isBlank()) {
                 return out;
@@ -280,9 +287,6 @@ public class ProfileCompletionService {
 
     /** 用量入账（失败只告警）。 */
     private void recordUsage(Long userId, Long projectId, AiChatResult result) {
-        if (usageLogService == null) {
-            return;
-        }
         try {
             usageLogService.record(new AiUsageRecord(userId, projectId, null, result.providerId(),
                     result.model(), SCENE_PROFILE_INFER, result.promptTokens(), result.completionTokens(),
@@ -341,25 +345,30 @@ public class ProfileCompletionService {
     }
 
     /**
-     * 确定性年龄推断：明确先验（称谓/姓名前缀）→ 村庄年龄分布 → 确定性取模。
+     * Deterministic age inference: an explicit prior (a form of address or a name prefix) first, then the
+     * population structure of the world, then a fixed modulo.
      *
-     * <p><b>为什么不用"按重要度给固定年龄"</b>：那样全世界的主要角色都落在 34~54 岁这一段，
-     * 代际分层里全挤进同一带，结果是既没有老人也没有孩子、谁都不是谁的父母
-     * （world 33 首次补齐实测：12 个角色只配出 2 对夫妻、1 条亲子边）。
-     * 改成按村庄人口结构铺开（儿童/青年/壮年/中年/老年都有），家族才立得起来。</p>
+     * <p><b>Why not a fixed age per importance</b>: that put every main character in the 34-54 band, so the
+     * world had neither elders nor children and nobody could be anybody's parent (world 33: twelve
+     * characters produced two couples and one parent edge).</p>
      *
-     * @param ch 角色
+     * <p><b>Why the two populations differ</b>: a core cast is the part of the world the player actually
+     * talks to, so it is the young that carry it; ordinary residents are a village sample and keep the
+     * older household heads that make a settlement run. Both are only a fallback: the generation path
+     * fixes the ages in the prompt, and this fills the characters that never went through it.</p>
      *
-     * @param seed 种子（通常 projectId）
+     * @param ch character
      *
-     * @return 年龄（{@value #AGE_MIN}~{@value #AGE_MAX}）
+     * @param seed seed (usually the project id)
+     *
+     * @return age in {@value #AGE_MIN}..{@value #AGE_MAX}
      */
     static int inferAge(NpcDiagnosticView ch, Long seed) {
         String name = nz(ch.name());
         String text = nz(ch.title()) + nz(ch.occupation());
         long h = (seed == null ? 0L : seed) * 131L + name.hashCode();
         int r = (int) Math.floorMod(h, 100L);
-        // ① 明确先验：称谓/名号已经把年龄段说死了
+        // ① An explicit prior: the form of address already settles the band.
         if (name.startsWith("老") || name.contains("翁") || name.contains("婆") || name.contains("公")
                 || text.contains("老汉") || text.contains("老太太") || text.contains("族长") || text.contains("里正")) {
             return clampAge(58 + r % 17);
@@ -369,7 +378,7 @@ public class ProfileCompletionService {
             return clampAge(7 + r % 10);
         }
         if (isNickPrefixName(name)) {
-            // 阿澈 / 阿苔 这类小名：多为青壮年
+            // Names of the "阿X" kind are mostly young adults.
             return clampAge(18 + r % 12);
         }
         if (name.contains("伯") || name.contains("叔") || name.contains("婶") || name.contains("姨")
@@ -379,17 +388,24 @@ public class ProfileCompletionService {
         if (text.contains("掌柜") || text.contains("先生") || text.contains("大夫") || text.contains("教书")) {
             return clampAge(38 + r % 16);
         }
-        // ② 一般人群：按"一个村子该有的人口结构"铺开
-        if (r < 10) {
-            return clampAge(8 + r);
+        // ② Everyone else follows the structure of their population.
+        boolean cast = "special".equals(nz(ch.type()));
+        if (cast) {
+            if (r < 70) {
+                return clampAge(18 + r % 8);
+            }
+            if (r < 85) {
+                return clampAge(26 + r % 10);
+            }
+            return clampAge(38 + r % 18);
         }
-        if (r < 32) {
-            return clampAge(18 + r % 8);
+        if (r < 40) {
+            return clampAge(18 + r % 11);
         }
-        if (r < 68) {
-            return clampAge(26 + r % 15);
+        if (r < 66) {
+            return clampAge(29 + r % 12);
         }
-        if (r < 90) {
+        if (r < 88) {
             return clampAge(41 + r % 15);
         }
         return clampAge(56 + r % 15);

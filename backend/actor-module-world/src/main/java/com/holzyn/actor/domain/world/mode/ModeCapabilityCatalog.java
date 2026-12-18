@@ -30,7 +30,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 三模式能力矩阵（「这个能力现在能不能用」的<b>唯一</b>判定表）。
+ * 两模式能力矩阵（「这个能力现在能不能用」的<b>唯一</b>判定表）。
  *
  * <p>矩阵的每一格是三态而非布尔：{@link ModeCapabilityState#SWITCH_REQUIRED} 表示「切一下模式就能用」，
  * 界面据此把入口显示成可引导而不是藏掉或放出去等 403。</p>
@@ -134,9 +134,7 @@ public final class ModeCapabilityCatalog {
                 ModeCapabilities.DIALOGUE_WORLDBOOK, ModeCapabilityState.SWITCH_REQUIRED,
                 ModeCapabilities.RELATION_MULTI_ROLE, ModeCapabilityState.AVAILABLE,
                 ModeCapabilities.MEMORY_TIERED, ModeCapabilityState.AVAILABLE,
-                ModeCapabilities.COMPANION_LIFE, ModeCapabilityState.SWITCH_REQUIRED,
-                ModeCapabilities.PLAYER_AVATAR, ModeCapabilityState.AVAILABLE,
-                ModeCapabilities.COMPANION_PRESENCE, ModeCapabilityState.AVAILABLE)));
+                ModeCapabilities.PLAYER_AVATAR, ModeCapabilityState.AVAILABLE)));
         matrix.put(OperatingMode.CHAT, row(Map.of(
                 ModeCapabilities.WORLD_ADVANCE, ModeCapabilityState.SWITCH_REQUIRED,
                 ModeCapabilities.DIALOGUE_FROZEN, ModeCapabilityState.AVAILABLE,
@@ -144,22 +142,6 @@ public final class ModeCapabilityCatalog {
                 ModeCapabilities.DIALOGUE_WORLDBOOK, ModeCapabilityState.AVAILABLE,
                 ModeCapabilities.RELATION_MULTI_ROLE, ModeCapabilityState.AVAILABLE,
                 ModeCapabilities.MEMORY_TIERED, ModeCapabilityState.AVAILABLE)));
-        matrix.put(OperatingMode.COMPANION, row(Map.ofEntries(
-                Map.entry(ModeCapabilities.MEMORY_TIERED, ModeCapabilityState.AVAILABLE),
-                Map.entry(ModeCapabilities.COMPANION_LIFE, ModeCapabilityState.AVAILABLE),
-                Map.entry(ModeCapabilities.COMPANION_SPACE, ModeCapabilityState.AVAILABLE),
-                // 世界侧与对谈能力在陪伴模式下是「切回去就能用」，不是「没有」：
-                // 判成不可用会把所有世界页面变成弹回原地的死路——用户在陪伴模式里点任何
-                // 世界入口都只会看到「当前模式下不可用」，而且没有任何入口能切回去（模式成了单行道）。
-                Map.entry(ModeCapabilities.WORLD_ADVANCE, ModeCapabilityState.SWITCH_REQUIRED),
-                Map.entry(ModeCapabilities.WORLD_LIVE_DIALOGUE, ModeCapabilityState.SWITCH_REQUIRED),
-                Map.entry(ModeCapabilities.DIALOGUE_FROZEN, ModeCapabilityState.SWITCH_REQUIRED),
-                Map.entry(ModeCapabilities.DIALOGUE_GROUP, ModeCapabilityState.SWITCH_REQUIRED),
-                Map.entry(ModeCapabilities.DIALOGUE_WORLDBOOK, ModeCapabilityState.SWITCH_REQUIRED),
-                Map.entry(ModeCapabilities.RELATION_MULTI_ROLE, ModeCapabilityState.SWITCH_REQUIRED),
-                Map.entry(ModeCapabilities.PLAYER_AVATAR, ModeCapabilityState.SWITCH_REQUIRED),
-                // 入场（变成世界里的跟随者）依赖世界侧的位置与感知，属于切回世界才成立的能力。
-                Map.entry(ModeCapabilities.COMPANION_PRESENCE, ModeCapabilityState.SWITCH_REQUIRED))));
         return Collections.unmodifiableMap(matrix);
     }
 

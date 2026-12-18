@@ -16,51 +16,43 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-// 项目级 AI 助手对话编排（从 AssistantWidget.vue 纯提取，逻辑逐行照搬）。
-//
-// 职责：会话 CRUD（列表 / 新建 / 切换）、消息累加（SSE meta/tool/token/done）、
-// 干预确认（确认 / 取消 / 修改后执行）、待发送问题队列消费。
-// 不持有 DOM：滚动交给宿主传入的 onScroll（列表 DOM 归 AssistantMessageList）。
-//
-// SSE 生命周期归本 composable：chatAssistant 返回的 { cancel } 句柄保留在 activeStream，
-// 由 cancelStream() 释放。拆分前该句柄被直接丢弃、也没有「中断 / 重试」入口，
-// 因此 cancelStream 目前无 UI 调用（只保留能力，不改变任何交互）。
+// Project assistant chat orchestration: sessions, message accumulation, intervention
+// confirmation and the pending-question queue. Scrolling is delegated through onScroll.
 import { watch } from 'vue'
+import { t } from '@/i18n'
 import {
   cancelAssistantIntervention,
   chatAssistant,
   confirmAssistantIntervention,
   createAssistantSession,
+  findActiveAssistantTurn,
   listAssistantMessages,
   listAssistantSessions,
   reviseAssistantIntervention,
+  subscribeAssistantTask,
   updateAssistantSessionConfirmMode
 } from '@/shared/api/assistant'
 import { assistantState, enterProject } from '../assistantStore'
 
 /**
- * @param {object} options
- * @param {import('vue').ComputedRef<number|null>} options.projectId 当前项目 ID（非项目页为 null）
- * @param {() => void} [options.onScroll] 消息追加 / 切换后滚到底部（宿主转发到消息列表）
+ * options.projectId is the current project id or null; onScroll scrolls the message list.
  */
 export function useAssistantChat({ projectId, onScroll }) {
   let msgSeq = 0
-  /** 当前 SSE 句柄（{ cancel }）；拆分前被丢弃，这里仅保留以便后续「停止生成」接线。 */
+  /** Current SSE handle with a cancel method. */
   let activeStream = null
 
   function scrollBottom() {
     if (typeof onScroll === 'function') onScroll()
   }
 
-  // ==================== 会话与消息 ====================
+  // Sessions and messages
 
   function pushMsg(msg) {
     msgSeq += 1
     assistantState.messages.push({ key: `m${msgSeq}`, ...msg })
     scrollBottom()
-    // 关键：返回「响应式代理包裹后的元素」——流式回调（content/card/sources/confirmPlan/streaming）
-    // 对返回对象的原地变更才会被模板追踪。直接持有 push 前的原始对象变更不会触发更新
-    // （第 61 轮冒烟抓修：此前返回 void，answer 的变更全部丢失，卡片/确认卡/流式内容均不渲染）。
+    // Return the reactive proxy so streaming callbacks mutate tracked state.
     return assistantState.messages[assistantState.messages.length - 1]
   }
 
@@ -78,7 +70,7 @@ export function useAssistantChat({ projectId, onScroll }) {
         await selectSession(last.id)
       }
     } catch (e) {
-      assistantState.lastError = e?.message || '会话加载失败'
+      assistantState.lastError = e?.message || t('assistant.messages.sessionLoadFailed')
     } finally {
       assistantState.loading = false
     }
@@ -91,12 +83,13 @@ export function useAssistantChat({ projectId, onScroll }) {
       assistantState.sessions.unshift(s)
       await selectSession(s.id)
     } catch (e) {
-      assistantState.lastError = e?.message || '新建会话失败'
+      assistantState.lastError = e?.message || t('assistant.messages.newSessionFailed')
     }
   }
 
   async function selectSession(id) {
     if (!projectId.value) return
+    detachStream()
     assistantState.activeSessionId = id
     assistantState.messages = []
     try {
@@ -117,44 +110,58 @@ export function useAssistantChat({ projectId, onScroll }) {
           toolCalls: safeJson(m.toolCallsJson),
           confirmPlan: cp,
           confirmDone: !!cp,
-          confirmResult: cp ? '该干预已处理（历史消息）' : ''
+          confirmResult: cp ? t('assistant.history.handled') : ''
         }
       })
       scrollBottom()
+      await attachActiveTurn()
       drainPendingAsks()
     } catch (e) {
-      assistantState.lastError = e?.message || '消息加载失败'
+      assistantState.lastError = e?.message || t('assistant.messages.messageLoadFailed')
     }
   }
 
-  /** 历史消息里的确认卡片 → 还原为 confirm 计划载荷（展示执行/取消态）。 */
+  /** Reconstruct a confirm plan from a historical confirmation card. */
   function confirmPlanOf(card) {
     if (!card || card.type !== 'confirm') return null
-    const field = (label) => {
-      const hit = (card.fields || []).find((f) => f && f.label === label)
+    const field = (labels) => {
+      const hit = (card.fields || []).find((f) => f && labels.includes(f.label))
       return hit ? hit.value : null
     }
-    // 历史消息无 planId（已处理），标记为已处理态不可再操作
+    const titlePrefix = /^(?:干预确认|Intervention confirmation)\s*·\s*/i
+    const riskValue = field([t('assistant.history.fieldRisk'), '风险等级'])
+    const highRisk = riskValue === t('assistant.history.riskHigh') || riskValue === '高' || riskValue === 'High'
     return {
       operation: null,
-      operationLabel: card.title ? card.title.replace(/^干预确认\s*·\s*/, '') : '世界干预',
-      detail: field('操作详情'),
-      impact: field('影响范围'),
-      risk: field('风险等级') === '高' ? 'high' : 'low',
-      riskLabel: field('风险等级') || '低',
+      operationLabel: card.title ? card.title.replace(titlePrefix, '') : t('assistant.history.worldIntervention'),
+      detail: field([t('assistant.history.fieldDetail'), '操作详情']),
+      impact: field([t('assistant.history.fieldImpact'), '影响范围']),
+      risk: highRisk ? 'high' : 'low',
+      riskLabel: highRisk ? t('assistant.confirm.riskHigh') : t('assistant.confirm.riskLow'),
       status: 'resolved'
     }
   }
 
-  /** 直接以给定问题发起一轮对话（内部入口共用）。 */
+  /** Send a question directly. */
   function sendQuestion(question) {
     if (!question || !projectId.value || !assistantState.activeSessionId || assistantState.streaming) return
     assistantState.lastError = null
     pushMsg({ role: 'user', content: question })
-    // answer 必须是 pushMsg 返回的响应式元素，流式回调对其原地变更才能驱动模板更新
+    // answer must be the reactive element returned by pushMsg.
     const answer = pushMsg({ role: 'assistant', content: '', streaming: true, toolCalls: [] })
     assistantState.streaming = true
-    activeStream = chatAssistant(projectId.value, assistantState.activeSessionId, question, undefined, {
+    activeStream = chatAssistant(
+      projectId.value,
+      assistantState.activeSessionId,
+      question,
+      undefined,
+      turnHandlers(answer)
+    )
+  }
+
+  /** Event handlers shared by a fresh turn and a resumed subscription. */
+  function turnHandlers(answer) {
+    return {
       onMeta: (data) => {
         if (data?.mode) assistantState.defaultMode = data.mode
       },
@@ -192,37 +199,75 @@ export function useAssistantChat({ projectId, onScroll }) {
         scrollBottom()
       },
       onError: (err) => {
-        answer.content = (answer.content || '') + (err?.message || '回答生成失败')
+        answer.content = (answer.content || '') + (err?.message || t('assistant.messages.answerFailed'))
         answer.error = true
         answer.streaming = false
         assistantState.streaming = false
         activeStream = null
         scrollBottom()
       }
-    })
+    }
   }
 
-  /** 中断当前流式回答（当前无 UI 入口；拆分前同样没有，保留给后续「停止生成」按钮）。 */
-  function cancelStream() {
-    if (activeStream && typeof activeStream.cancel === 'function') activeStream.cancel()
+  /** Reconnect to a backend-owned turn after returning to the session. */
+  async function attachActiveTurn() {
+    const sessionId = assistantState.activeSessionId
+    if (!projectId.value || !sessionId || assistantState.streaming) return
+    let task
+    try {
+      task = await findActiveAssistantTurn(sessionId)
+    } catch (_) {
+      return
+    }
+    if (!task || assistantState.activeSessionId !== sessionId || assistantState.streaming) return
+    const answer = pushMsg({ role: 'assistant', content: '', streaming: true, toolCalls: [] })
+    assistantState.streaming = true
+    activeStream = subscribeAssistantTask(
+      task.taskId,
+      turnHandlers(answer),
+      () => activeStream !== null && assistantState.activeSessionId === sessionId,
+      () => {
+        activeStream = null
+      }
+    )
+  }
+
+  /** Leave the current view without cancelling the backend-owned turn. */
+  function detachStream() {
+    if (activeStream && typeof activeStream.detach === 'function') activeStream.detach()
+    const row = [...assistantState.messages].reverse().find((m) => m.streaming)
+    if (row) row.streaming = false
+    assistantState.streaming = false
     activeStream = null
   }
 
-  /** 更新当前会话干预确认粒度（strict/standard/trust）。 */
+  /** Cancel the current streaming answer. */
+  function cancelStream() {
+    if (activeStream && typeof activeStream.cancel === 'function') activeStream.cancel()
+    const row = [...assistantState.messages].reverse().find((m) => m.streaming)
+    if (row) {
+      row.streaming = false
+      if (!row.content) assistantState.messages = assistantState.messages.filter((m) => m !== row)
+    }
+    assistantState.streaming = false
+    activeStream = null
+  }
+
+  /** Update the active session's confirmation level. */
   async function onConfirmModeChange(mode) {
-    // 拆分前由选择器的 v-model setter 写入（setConfirmMode 也只是同一赋值），此处等价前置
+    // Update state before the request.
     assistantState.confirmMode = mode
     if (!projectId.value || !assistantState.activeSessionId) return
     try {
       const s = await updateAssistantSessionConfirmMode(projectId.value, assistantState.activeSessionId, mode)
       if (s) assistantState.confirmMode = s.confirmMode || mode
     } catch (e) {
-      assistantState.lastError = e?.message || '确认粒度更新失败'
+      assistantState.lastError = e?.message || t('assistant.messages.confirmModeFailed')
       assistantState.confirmMode = 'standard'
     }
   }
 
-  /** 确认执行干预。 */
+  /** Confirm an intervention. */
   async function onInterventionConfirm(m) {
     const plan = m.confirmPlan
     if (!plan || !plan.planId || !projectId.value || !assistantState.activeSessionId) return
@@ -231,11 +276,11 @@ export function useAssistantChat({ projectId, onScroll }) {
     try {
       const r = await confirmAssistantIntervention(projectId.value, assistantState.activeSessionId, plan.planId)
       m.confirmDone = true
-      m.confirmResult = r?.resultText || '已执行'
+      m.confirmResult = r?.resultText || t('assistant.messages.executed')
       if (r?.detail) m.content = r.detail
       refreshSessionsQuietly()
     } catch (e) {
-      assistantState.lastError = e?.message || '干预执行失败'
+      assistantState.lastError = e?.message || t('assistant.messages.interventionFailed')
       m.confirmResult = ''
       m.confirmDone = false
     } finally {
@@ -243,7 +288,7 @@ export function useAssistantChat({ projectId, onScroll }) {
     }
   }
 
-  /** 取消干预。 */
+  /** Cancel an intervention. */
   async function onInterventionCancel(m) {
     const plan = m.confirmPlan
     if (!plan || !plan.planId || !projectId.value || !assistantState.activeSessionId) return
@@ -252,17 +297,17 @@ export function useAssistantChat({ projectId, onScroll }) {
     try {
       const r = await cancelAssistantIntervention(projectId.value, assistantState.activeSessionId, plan.planId)
       m.confirmDone = true
-      m.confirmResult = r?.resultText || '已取消'
+      m.confirmResult = r?.resultText || t('assistant.messages.canceled')
       refreshSessionsQuietly()
     } catch (e) {
-      assistantState.lastError = e?.message || '取消失败'
+      assistantState.lastError = e?.message || t('assistant.messages.cancelFailed')
       m.confirmDone = false
     } finally {
       m.confirmBusy = false
     }
   }
 
-  /** 修改后执行（M5）：用户修改计划参数后直接执行。 */
+  /** Revise plan params and execute. */
   async function onInterventionRevise(m, payload) {
     const plan = m.confirmPlan || (payload && payload.plan)
     if (!plan || !plan.planId || !projectId.value || !assistantState.activeSessionId) return
@@ -272,24 +317,24 @@ export function useAssistantChat({ projectId, onScroll }) {
     try {
       const r = await reviseAssistantIntervention(projectId.value, assistantState.activeSessionId, plan.planId, params)
       if (r?.status === 'failed') {
-        // 修改不合法：计划保持 pending，提示后用户可继续修改重试
-        assistantState.lastError = r.resultText || '修改后执行失败（参数不合法）'
+        // Invalid revisions keep the plan pending.
+        assistantState.lastError = r.resultText || t('assistant.messages.reviseInvalidParams')
         m.confirmDone = false
         return
       }
       m.confirmDone = true
-      m.confirmResult = r?.resultText || '已执行'
+      m.confirmResult = r?.resultText || t('assistant.messages.executed')
       if (r?.detail) m.content = r.detail
       refreshSessionsQuietly()
     } catch (e) {
-      assistantState.lastError = e?.message || '修改后执行失败'
+      assistantState.lastError = e?.message || t('assistant.messages.reviseFailed')
       m.confirmDone = false
     } finally {
       m.confirmBusy = false
     }
   }
 
-  /** 消费待发送问题队列（会话就绪后逐条发送）。 */
+  /** Send queued questions once a session is ready. */
   function drainPendingAsks() {
     if (!assistantState.activeSessionId) return
     while (assistantState.pendingAsks.length && !assistantState.streaming) {
@@ -298,16 +343,16 @@ export function useAssistantChat({ projectId, onScroll }) {
     }
   }
 
-  /** 静默刷新会话列表（更新时间/标题变化）。 */
+  /** Refresh sessions without surfacing errors. */
   async function refreshSessionsQuietly() {
     try {
       assistantState.sessions = (await listAssistantSessions(projectId.value)) || []
     } catch (_) {
-      // 静默
+      /* Stay silent. */
     }
   }
 
-  /** 后端 JSON 字符串 → 对象（损坏返回 null）。 */
+  /** Parse a backend JSON string, returning null on corrupt input. */
   function safeJson(s) {
     if (!s) return null
     try {
@@ -317,7 +362,7 @@ export function useAssistantChat({ projectId, onScroll }) {
     }
   }
 
-  // 会话就绪后消费待发送问题队列（「问问助手」可能先于会话加载完成触发）
+  // Drain questions queued before the session became ready.
   watch(
     () => assistantState.activeSessionId,
     (id) => {
@@ -334,6 +379,7 @@ export function useAssistantChat({ projectId, onScroll }) {
     onInterventionConfirm,
     onInterventionCancel,
     onInterventionRevise,
-    cancelStream
+    cancelStream,
+    detachStream
   }
 }

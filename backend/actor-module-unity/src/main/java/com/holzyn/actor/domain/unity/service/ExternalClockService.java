@@ -19,7 +19,7 @@
 package com.holzyn.actor.domain.unity.service;
 
 import com.holzyn.actor.domain.unity.config.UnityProperties;
-import com.holzyn.actor.shared.port.WorldRuntimePort;
+import com.holzyn.actor.shared.port.world.WorldRuntimePort;
 import jakarta.annotation.PreDestroy;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -54,7 +54,7 @@ import com.holzyn.actor.domain.unity.service.UnitySessionRegistry;
 @Slf4j
 @Service
 @RequiredArgsConstructor
-public class ExternalClockService implements com.holzyn.actor.shared.port.ExternalClockPort {
+public class ExternalClockService implements com.holzyn.actor.shared.port.unity.ExternalClockPort {
 
     /** Unity 对接配置（时钟源/封顶） */
     private final UnityProperties props;

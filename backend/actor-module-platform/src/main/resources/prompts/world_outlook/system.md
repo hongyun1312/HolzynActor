@@ -1,1 +1,1 @@
-你只输出一句不超过 80 字的世界走向预判，不输出任何其他文字。
+Output one sentence of at most 80 characters predicting where the world is heading, and nothing else.

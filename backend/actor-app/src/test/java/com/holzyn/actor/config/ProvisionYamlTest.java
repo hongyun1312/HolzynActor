@@ -37,22 +37,20 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 开局供给配置校验（M×I 对接，2026-11-08）。
+ * Validation of the initial provisioning configuration.
  *
- * <p>为什么必须有：本仓库没有任何 {@code @SpringBootTest}，yml 键名拼错/占位符写坏不会被
- * 既有套件发现，只会在真实启动时炸（AGENTS §8.4.3）。本测试直载 yml、不启 Spring 上下文。</p>
+ * This repository has no test that loads the whole context, so a mistyped yml key or a broken placeholder is not
+ * discovered by the existing suites and only fails on a real start. This test loads the yml directly and starts no
+ * Spring context.
  *
- * <p>锁定内容：</p>
- * <ol>
- *   <li>{@code provision.enabled} 默认 true——但只在 {@code item.enabled=true} 时生效；</li>
- *   <li>四个分项（npc-kit / location-stock / player-kit / auto-wear）默认全开，可单独关；</li>
- *   <li>{@code max-holders} 默认 500；</li>
- *   <li>关键项可被 {@code HOLOZYN_ACTOR_PROVISION_*} 覆盖（占位符名精确匹配）。</li>
- * </ol>
+ * The locked content is as follows. Provisioning is enabled by default but only takes effect when the item domain is
+ * enabled. The four parts, the NPC kit, the location stock, the player kit, and automatic wearing, are all on by
+ * default and can be disabled individually. The holder ceiling defaults to 500. The key entries can be overridden by
+ * the provisioning environment variables, with the placeholder names matching exactly.
  */
 class ProvisionYamlTest {
 
-    /** 合并加载 application.yml + application-actor.yml 到 StandardEnvironment（占位符可解析）。 */
+    /** Loads both configuration files merged into a standard environment, so that placeholders resolve. */
     private static StandardEnvironment env() throws IOException {
         List<PropertySource<?>> sources = new YamlPropertySourceLoader()
                 .load("application", new ClassPathResource("application.yml"));

@@ -34,7 +34,7 @@ import java.time.LocalDateTime;
 /**
  * 项目运行模式实体，对应表 wld.operating_mode。
  *
- * <p>职责：每项目一行，记录「这一层在运行什么」（世界 / 聊天 / 陪伴），以及切换到该模式时
+ * <p>职责：每项目一行，记录「这一层在运行什么」（世界 / 聊天），以及切换到该模式时
  * <b>落定</b>的那三个底层开关值。模式本身只是标签，真正被执行的是它写下去的开关——
  * 因此本行必须能在不读时钟与引擎表的前提下回答「用户有没有把开关掰离预设」。</p>
  *
@@ -61,7 +61,7 @@ public class ActorOperatingMode {
     @Column(name = "project_id", nullable = false)
     private Long projectId;
 
-    /** 运行模式取值：world / chat / companion（落库用 {@code OperatingMode.token()}） */
+    /** 运行模式取值：world / chat（落库用 {@code OperatingMode.token()}） */
     @Column(name = "mode", nullable = false, length = 32)
     private String mode = "world";
 
@@ -101,7 +101,7 @@ public class ActorOperatingMode {
     @Column(name = "updated_at", nullable = false)
     private LocalDateTime updatedAt;
 
-    /** 乐观锁版本号（R5 标准列）：JPA {@code @Version} 维护，每次更新 +1 */
+    /** 乐观锁版本号（标准列）：JPA {@code @Version} 维护，每次更新 +1 */
     @Version
     @Column(name = "row_version", nullable = false)
     private long rowVersion;

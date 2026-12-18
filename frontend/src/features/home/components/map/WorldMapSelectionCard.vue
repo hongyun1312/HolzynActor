@@ -12,7 +12,7 @@
   SPDX-License-Identifier: Apache-2.0
 -->
 <template>
-  <!-- 选中要素卡（点地图上的房子/田地/码头）。R6-A4 从 WorldMapPixi 拆出，显隐条件仍由父组件判 -->
+  <!-- Selected feature card; the parent controls visibility. -->
   <div class="wm-pick">
     <div class="wm-pick-head">
       <span class="wm-pick-name">{{ picked.name || picked.code }}</span>
@@ -20,36 +20,50 @@
       <button type="button" class="wm-pick-close" @click="emit('close')">✕</button>
     </div>
     <div class="wm-pick-body">
-      <span v-if="picked.category">{{ picked.category }}</span>
-      <span v-if="picked.floors">{{ picked.floors }} 层</span>
-      <span v-if="picked.w && picked.d">{{ Math.round(picked.w) }}×{{ Math.round(picked.d) }} 米</span>
-      <span v-if="picked.locationCode">属 {{ picked.locationCode }}</span>
+      <span v-if="picked.category">{{ mapCategoryLabel(picked.category, t) }}</span>
+      <span v-if="picked.floors">{{
+        t('home.map.floors', { count: picked.floors })
+      }}</span>
+      <span v-if="picked.w && picked.d">{{
+        t('home.map.sizeMeters', {
+          width: Math.round(picked.w),
+          height: Math.round(picked.d)
+        })
+      }}</span>
+      <span v-if="picked.locationCode">{{
+        t('home.map.selection.belongs', { code: picked.locationCode })
+      }}</span>
     </div>
   </div>
 </template>
 
 <script setup>
-/**
- * 选中要素信息卡（名称 / 类型 / 面积 / 所属地点）。
- *
- * <p>只管展示：点的关闭按钮发 `close`，清高亮由父组件转给渲染器。</p>
- */
+/** Selected feature card: name, type, size and owning location. */
 import { ElTag } from 'element-plus'
+import { useI18n } from 'vue-i18n'
+import { mapCategoryLabel } from '../../homeLabels'
+
+const { t } = useI18n()
 
 defineProps({
-  /** 当前选中的要素（舞台拾取结果） */
+  /** Feature picked from the stage */
   picked: { type: Object, required: true }
 })
 
 const emit = defineEmits(['close'])
 
-/** 要素类型 → 中文（用户看到的是"渔家石屋"而不是 "building"） */
+/** Display a feature kind. */
 const kindLabel = (f) => {
-  const map = {
-    building: '建筑', field: '农田', forest: '林地', plaza: '广场',
-    pier: '码头', bridge: '桥', wall: '院墙'
-  }
-  return map[f?.kind] || f?.kind || '要素'
+  const key = {
+    building: 'building',
+    field: 'field',
+    forest: 'forest',
+    plaza: 'plaza',
+    pier: 'pier',
+    bridge: 'bridge',
+    wall: 'wall'
+  }[f?.kind]
+  return key ? t(`home.map.selection.kinds.${key}`) : f?.kind || t('home.map.selection.kinds.fallback')
 }
 </script>
 
@@ -62,7 +76,7 @@ const kindLabel = (f) => {
   min-width: 180px;
   max-width: 260px;
   padding: 8px 10px;
-  border-radius: 9px;
+  border-radius: var(--radius-sm);
   background: rgba(9, 16, 28, 0.86);
   border: 1px solid rgba(140, 175, 255, 0.3);
   backdrop-filter: blur(10px);
@@ -74,7 +88,7 @@ const kindLabel = (f) => {
   gap: 6px;
 }
 .wm-pick-name {
-  font-size: 13px;
+  font-size: var(--fs-body-sm);
   font-weight: 600;
   color: #f2f7ff;
 }
@@ -84,14 +98,14 @@ const kindLabel = (f) => {
   background: transparent;
   color: #8fa8cc;
   cursor: pointer;
-  font-size: 12px;
+  font-size: var(--fs-meta);
 }
 .wm-pick-body {
   margin-top: 5px;
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  font-size: 12.5px;
+  font-size: var(--fs-body-sm);
   color: #a8bcda;
 }
 </style>

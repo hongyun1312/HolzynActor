@@ -479,14 +479,14 @@ function goBack() { router.push('/dev/npcs') }
   grid-template-columns: 56px minmax(120px, 1fr) 110px;
   align-items: center;
   gap: var(--space-3, 12px);
-  font-size: var(--density-font-sm, 0.82rem);
+  font-size: var(--fs-body);
 }
 .dev-need-name { color: var(--text-secondary); }
 .dev-need-label { color: var(--text-tertiary); text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* 可见事件列表 */
 .dev-event-list { display: flex; flex-direction: column; gap: 6px; max-height: 320px; overflow: auto; }
-.dev-event-item { display: flex; gap: 8px; font-size: var(--density-font-sm, 0.82rem); line-height: 1.7; }
+.dev-event-item { display: flex; gap: 8px; font-size: var(--fs-body); line-height: 1.7; }
 .dev-event-index {
   flex: 0 0 22px;
   color: var(--text-tertiary);

@@ -21,10 +21,10 @@ package com.holzyn.actor.domain.world.api;
 import com.holzyn.actor.domain.world.dto.ModeCapabilityMatrixView;
 import com.holzyn.actor.domain.world.dto.OperatingModeSwitchDTO;
 import com.holzyn.actor.domain.world.mode.OperatingModeService;
-import com.holzyn.actor.shared.dto.ModeView;
+import com.holzyn.actor.shared.dto.world.ModeView;
 import com.holzyn.actor.shared.error.BizException;
 import com.holzyn.actor.shared.error.R;
-import com.holzyn.actor.shared.port.OperatingModePort;
+import com.holzyn.actor.shared.port.world.OperatingModePort;
 import com.holzyn.actor.shared.util.OperatingMode;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -35,7 +35,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * 运行模式控制器：读当前模式、切换模式、取三模式能力矩阵。
+ * 运行模式控制器：读当前模式、切换模式、取模式能力矩阵。
  *
  * <p>三个端点覆盖「模式」这件事的全部对外面：一个要知道现在是什么模式与还差哪几项，
  * 一个要能切，一个要能拿到「切过去以后有什么」。矩阵单独成端点而不是并进模式视图，是因为它
@@ -80,17 +80,17 @@ public class OperatingModeController {
     public R<ModeView> switchMode(@PathVariable("projectId") Long projectId,
                                   @RequestBody(required = false) OperatingModeSwitchDTO body) {
         if (body == null || body.mode() == null || body.mode().isBlank()) {
-            throw new BizException(400, "请指定目标运行模式（world/chat/companion）");
+            throw new BizException(400, "请指定目标运行模式（world/chat）");
         }
         OperatingMode target = OperatingMode.fromToken(body.mode())
                 .orElseThrow(() -> new BizException(400,
-                        "未知运行模式：" + body.mode() + "（取值 world/chat/companion）"));
+                        "未知运行模式：" + body.mode() + "（取值 world/chat）"));
         return R.ok(operatingModePort.switchMode(projectId, target, body.source(),
                 Boolean.TRUE.equals(body.confirmThaw())));
     }
 
     /**
-     * 三模式能力矩阵（前端裁剪入口与守卫的唯一来源）。
+     * 模式能力矩阵（前端裁剪入口与守卫的唯一来源）。
      *
      * @return 能力词表 + 每个模式的三态行
      */

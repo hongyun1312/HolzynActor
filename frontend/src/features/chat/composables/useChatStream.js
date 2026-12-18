@@ -17,73 +17,67 @@
  */
 
 /**
- * 对话页会话与流式状态（R6-A4 施工图 §4.4.2，从 ChatView.vue 纯提取）。
- * <p>职责：会话列表 / 当前会话 / 历史消息加载，NPC 内群围观订阅（订阅型），发送与生成流
- * （生成型 SSE）、生成计时与中断；另含头部实时世界时钟与 30s 轮询、新建/编辑场景弹窗共用的
- * 所在地候选。会话/群聊/归档等纯判定函数一并在此导出，避免子组件各写一份。</p>
- * <p>滚动定位归 ChatMessageStream.vue 所有（模板 ref + scrollTop/scrollHeight 都在子组件里），
- * 本模块只在原本调用「滚动到底」的同一位置回调 {@code options.scrollToBottom}。</p>
- * <p>生命周期一对一集中在本模块：onMounted 加载会话 + 世界时钟并启动 30s 轮询；
- * onBeforeUnmount 关闭生成流 + 围观订阅 + 时钟轮询。父组件不得再建第二个订阅点或定时器。</p>
+ * Chat sessions and streaming state: conversation list, active conversation, history,
+ * NPC group watching, generation streams, the live world clock and shared location choices.
+ * Scrolling stays in ChatMessageStream. This module owns the subscriptions and timers.
  */
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
+import { t } from '@/i18n'
 import {
   fetchConversations,
   fetchMessages,
   sendMessage,
+  stopGeneration as stopGenerationApi,
   fetchCharacters,
-  conversationStreamUrl,
   conversationLiveStreamUrl,
+  findActiveConversationTurn,
+  runConversationTurn,
+  subscribeConversationTask,
   fetchOrdinaryNpcs,
   fetchWorldClock,
   fetchWorldSetting,
   fetchWorldLocations
 } from '@/shared/api'
-import { createGeneration, createSubscription, SSE_EVENTS } from '@/shared/sse/sseClient'
+import { createSubscription, SSE_EVENTS } from '@/shared/sse/sseClient'
 
-/** 是否群聊会话 */
+/** Whether a conversation is a group chat. */
 export function isGroup(c) {
   return c && c.mode === 'group'
 }
 
-/** 是否 NPC 内群会话（conversation_type=npc_group， 自主对话承载会话） */
+/** Whether a conversation is an NPC inner group. */
 export function isNpcGroup(c) {
   return c && c.conversationType === 'npc_group'
 }
 
-/** NPC 内群地点名（优先会话 location，回退标题去「 · NPC 内群」后缀） */
+/** NPC group location: the conversation location, or the title without its suffix. */
 export function npcGroupLocation(c) {
   if (!c) return ''
   if (c.location) return c.location
   const t = c.title || ''
-  return t.replace(/\s*·\s*NPC 内群\s*$/, '').trim() || ''
+  return t.replace(/\s*·\s*(NPC 内群|NPC inner group)\s*$/i, '').trim() || ''
 }
 
-/** NPC 内群是否已归档（收尾关闭，下次触发重新建会话） */
+/** Whether an NPC group has been archived. */
 export function isArchived(c) {
   return c && c.status === 'archived'
 }
 
-/** NPC 内群玩家是否已参与（发过消息即参与，player_participated_at 非空） */
+/** Whether the player has joined an NPC group. */
 export function isPlayerParticipated(c) {
   return c && !!c.playerParticipatedAt
 }
 
-/** 会话时间显示 */
+/** Format a conversation timestamp. */
 export function convTime(t) {
   if (!t) return ''
   return String(t).slice(0, 16).replace('T', ' ')
 }
 
 /**
- * 对话页会话 / 流式状态。
- *
- * @param {number} projectId 项目 ID
- * @param {{ scrollToBottom?: () => void, onConversationOpened?: (conv: object) => void, onGenerationSettled?: () => void }} [options]
- *        scrollToBottom：滚动到底（ChatMessageStream.vue 通过 defineExpose 提供）；
- *        onConversationOpened：切换会话后加载右栏角色信息（右栏状态仍在父组件）；
- *        onGenerationSettled：一轮生成完成 3s 后刷新记忆（父组件持有 currentRole / memories）
+ * Chat sessions and streaming state for a project.
+ * scrollToBottom and the generation callbacks are supplied by the page.
  */
 export function useChatStream(projectId, options = {}) {
   const { scrollToBottom = () => {}, onConversationOpened = () => {}, onGenerationSettled = () => {} } = options
@@ -92,37 +86,35 @@ export function useChatStream(projectId, options = {}) {
   const currentConv = ref(null)
   const messages = ref([])
   const characters = ref([])
-  // B5（普通 NPC 参与通道）：普通 NPC 列表（可与特殊角色并列创建单聊/群聊）
+  // Ordinary NPCs can be used as chat members
   const npcs = ref([])
   const input = ref('')
   const streaming = ref(false)
-  // ：生成流统一客户端（对话 SSE，生成型：断线不重连）+ NPC 内群围观订阅（订阅型：自动重连）
+  // Generation stream client plus the NPC group watching subscription
   let genClient = null
   let liveSub = null
   const liveWatching = ref(false)
   const liveConnected = ref(false)
-  // 生成中计时（DSH TurnStatus：15s 后显示耗时）
+  // Generation timer
   let streamStartAt = null
   const elapsedSec = ref(0)
   let streamTimer = null
-  // 群聊指定发言人（可选，空 = AI 调度）
+  // Forced speaker; empty means AI scheduling
   const forceSpeaker = ref(null)
-  // 单聊本地流式占位
+  // Local placeholder for one-on-one streaming
   let aiMsg = null
-  // 世界时钟：当前项目游戏时刻与推进控制
+  // Polling timer for resuming a turn still generating on the server
+  let pendingPollTimer = null
+  // World clock for the current project
   const worldClock = ref(null)
-  // （B2）：对话头部世界时间实时随时钟刷新——优先显示世界时钟实时时间，回退会话快照
+  // Prefer live world time; fall back to the conversation snapshot
   const liveGameTimeText = computed(() => worldClock.value?.gameTimeText || currentConv.value?.gameTimeText || '')
-  // ：世界时钟轮询定时器（实时刷新头部时间，默认每 30 秒）
+  // World clock poll timer
   let clockTimer = null
-  // 对话所在地候选（从世界观地理文本启发式提取；新建/编辑场景弹窗共享同一份）
+  // Location choices shared by the creation and edit dialogs
   const locationOptions = ref([])
 
-  /**
-   * 消息归属角色名（按当前会话成员解析：memberName 优先[含普通居民快照]，回退特殊角色表）。
-   * <p>修：历史消息/围观消息加载时若 characterId 存在需要显示角色名——此前引用未定义的
-   * memberNameOfMsg 会导致整批消息加载失败（catch 吞掉显示「加载消息失败」）。</p>
-   */
+  /** Resolve the speaker name for a message from current members, then characters. */
   function memberNameOfMsg(cid) {
     if (cid == null) return null
     const ms = (currentConv.value && currentConv.value.members) || []
@@ -131,13 +123,13 @@ export function useChatStream(projectId, options = {}) {
     return charName(cid)
   }
 
-  /** 角色名（按 ID 从角色列表解析） */
+  /** Character name by id. */
   function charName(cid) {
     const ch = characters.value.find((x) => x.id === cid)
     return ch ? ch.name : null
   }
 
-  /** 加载会话列表与角色（恢复群聊：不再过滤 group 会话；B5：一并加载普通 NPC 供创建会话选择） */
+  /** Load conversations, characters and ordinary NPCs. */
   async function loadAll() {
     try {
       conversations.value = await fetchConversations(projectId)
@@ -148,23 +140,21 @@ export function useChatStream(projectId, options = {}) {
       } catch (_) {
         npcs.value = []
       }
-      // 首屏不留空态：没有选中会话就直接打开最近活跃的那一条。
-      // 服务端按 updatedAt 倒序返回，[0] 即「最后有动静的会话」——NPC 自发群聊会自动进入实时围观，
-      // 玩家一进「对话」页就能看到世界里正在发生的对话，而不是一片空白。
+      // Open the most recently updated conversation on load.
       if (!currentConv.value && conversations.value.length) {
         await switchConv(conversations.value[0])
       }
     } catch (e) {
-      ElMessage.error(e.message || '加载失败')
+      ElMessage.error(e.message || t('chat.errors.loadFailed'))
     }
   }
 
-  /** 只刷新会话列表（删除/新建会话后由父组件调用，与原 removeConv 的刷新口径一致） */
+  /** Reload only the conversation list. */
   async function reloadConversations() {
     conversations.value = await fetchConversations(projectId)
   }
 
-  /** 加载当前会话历史消息 */
+  /** Load the current conversation's history. */
   async function loadMessages() {
     if (!currentConv.value) {
       messages.value = []
@@ -177,12 +167,101 @@ export function useChatStream(projectId, options = {}) {
         characterName: m.characterId ? memberNameOfMsg(m.characterId) : null,
         _key: `h${m.id}`
       }))
+      await resumePendingTurn()
     } catch (e) {
-      ElMessage.error(e.message || '加载消息失败')
+      ElMessage.error(e.message || t('chat.errors.loadMessagesFailed'))
     }
   }
 
-  /** 切换会话并加载历史（：NPC 内群打开实时围观订阅，其余会话关闭订阅） */
+  /** Resume a turn whose history row is still streaming. */
+  async function resumePendingTurn() {
+    stopPendingPoll()
+    const pending = [...messages.value].reverse().find((m) => m.role === 'assistant' && m.status === 'streaming')
+    if (!pending) {
+      return false
+    }
+    aiMsg = pending
+    streaming.value = true
+    startStreamTimer()
+    scrollToBottom()
+    const convId = currentConv.value.id
+    let task
+    try {
+      task = await findActiveConversationTurn(convId)
+    } catch (_) {
+      return true
+    }
+    if (!currentConv.value || currentConv.value.id !== convId || !streaming.value) return true
+    if (task) {
+      openTaskStream(task.taskId)
+      return true
+    }
+    openLiveStream()
+    startPendingPoll()
+    return true
+  }
+
+  /** Fallback poll while a resumed turn finishes. */
+  function startPendingPoll() {
+    stopPendingPoll()
+    pendingPollTimer = setInterval(async () => {
+      const convId = currentConv.value && currentConv.value.id
+      if (!convId) {
+        stopPendingPoll()
+        return
+      }
+      try {
+        const list = await fetchMessages(convId)
+        const stillStreaming = list.some((m) => m.role === 'assistant' && m.status === 'streaming')
+        if (!stillStreaming) {
+          await settlePendingTurn()
+        }
+      } catch (_) {
+        /* Ignore a failed poll; the next tick retries. */
+      }
+    }, 3000)
+  }
+
+  /** Stop the fallback poll. */
+  function stopPendingPoll() {
+    if (pendingPollTimer) {
+      clearInterval(pendingPollTimer)
+      pendingPollTimer = null
+    }
+  }
+
+  /** Finish a resumed turn, reload messages and refresh memory. */
+  async function settlePendingTurn() {
+    if (!streaming.value) {
+      return
+    }
+    const convId = currentConv.value && currentConv.value.id
+    stopPendingPoll()
+    if (!isNpcGroup(currentConv.value)) {
+      closeLiveStream()
+    }
+    streaming.value = false
+    stopStreamTimer()
+    aiMsg = null
+    if (convId) {
+      try {
+        const list = await fetchMessages(convId)
+        messages.value = list.map((m) => ({
+          ...m,
+          characterName: m.characterId ? memberNameOfMsg(m.characterId) : null,
+          _key: `h${m.id}`
+        }))
+        scrollToBottom()
+      } catch (_) {
+        /* Ignore refresh failures. */
+      }
+    }
+    setTimeout(() => {
+      onGenerationSettled()
+    }, 3000)
+  }
+
+  /** Switch conversations and load history; NPC groups keep a live subscription. */
   async function switchConv(c) {
     closeStream()
     closeLiveStream()
@@ -195,20 +274,21 @@ export function useChatStream(projectId, options = {}) {
   }
 
   /**
-   * 打开 NPC 内群实时围观订阅：订阅型长连接（15s 心跳），断线自动重连（指数退避）。
-   * 后端将无玩家群聊轮逐条消息实时广播（event:message 载荷自描述类型——见 handleLiveEvent；
-   * 另有 connected/ping 心跳事件），玩家打开页面即可实时围观 NPC 自发对话；
-   * 玩家直接发消息即插话（sendMessage 自动标记参与，NPC 正常群聊回应）。
+   * Opens the live subscription of the current conversation (15s heartbeat, auto reconnect with backoff).
+   *
+   * The backend broadcasts headless group rounds and auto-play beats onto the same conversation channel,
+   * with a self-describing payload (message-start / token / done / system, see handleLiveEvent), so a page
+   * only needs this one subscription to watch either of them.
    */
-  function openLiveStream() {
+  function watchLive() {
     closeLiveStream()
     const conv = currentConv.value
-    if (!conv || !isNpcGroup(conv)) return
+    if (!conv) return
     liveWatching.value = true
     liveSub = createSubscription({
       url: conversationLiveStreamUrl(conv.id),
       events: [SSE_EVENTS.ERROR, SSE_EVENTS.CONNECTED],
-      heartbeatTimeoutMs: 45000, // 15s 心跳 ×3：超时视为死连自动重连
+      heartbeatTimeoutMs: 45000, // Three 15s heartbeats before reconnecting.
       onConnected: () => {
         liveConnected.value = true
       },
@@ -225,7 +305,16 @@ export function useChatStream(projectId, options = {}) {
     })
   }
 
-  /** 关闭围观订阅 */
+  // Default watch mode of an NPC inner group: subscribe as soon as the conversation opens. Auto play is
+  // triggered by the page instead, so it subscribes on start rather than here. A normal conversation also
+  // subscribes while a turn is still generating, so a page that comes back mid-turn can pick the reply up.
+  function openLiveStream() {
+    const pending = messages.value.some((m) => m.role === 'assistant' && m.status === 'streaming')
+    if (!isNpcGroup(currentConv.value) && !pending) return
+    watchLive()
+  }
+
+  /** Close the watching subscription. */
   function closeLiveStream() {
     if (liveSub) {
       liveSub.close()
@@ -236,15 +325,12 @@ export function useChatStream(projectId, options = {}) {
   }
 
   /**
-   * 围观事件分发（与后端 ConversationLiveSseHub 载荷对齐）。
-   * <p><b>契约说明</b>：无玩家轮经 {@code HubSink} 广播时<b>事件名统一为 message</b>（事件名被丢弃），
-   * 事件类型由载荷结构自描述：{@code {assistantMessageId, characterName, 无 content}} = 新消息开始；
-   * {@code {delta, characterId}} = token 增量；{@code {assistantMessageId, content}} = 消息完成；
-   * {@code {messageId, role:'system', content}} = 系统消息（退场/收尾叙述）。</p>
+   * Dispatch conversation live events. Payload shape identifies the event type:
+   * new message, token delta, completed message or system note.
    */
   function handleLiveEvent(name, d) {
     if (!d || typeof d !== 'object') return
-    // 系统消息（退场/收尾叙述，role=system）：居中展示，按 messageId 防重复
+    // System notes, deduplicated by message id
     if (d.role === 'system') {
       if (d.content) {
         if (!messages.value.some((m) => m._liveMsgId === d.messageId)) {
@@ -262,7 +348,22 @@ export function useChatStream(projectId, options = {}) {
       }
       return
     }
-    // token 增量
+    // One-on-one completion payload uses messageId
+    if (d.messageId != null && d.role === 'assistant') {
+      if (streaming.value) {
+        settlePendingTurn()
+        return
+      }
+      const row = messages.value.find((m) => m.id === d.messageId)
+      if (row) {
+        if (d.content) row.content = d.content
+        row.status = 'done'
+        row.streaming = false
+        scrollToBottom()
+      }
+      return
+    }
+    // Token delta
     if (typeof d.delta === 'string') {
       const row = [...messages.value].reverse().find((m) => m.streaming && m.characterId === d.characterId)
       if (row) {
@@ -271,7 +372,7 @@ export function useChatStream(projectId, options = {}) {
       }
       return
     }
-    // 新消息开始（有 assistantMessageId 但尚无 content）
+    // New message start
     if (d.assistantMessageId != null && d.content == null) {
       messages.value.push({
         id: d.assistantMessageId,
@@ -286,20 +387,33 @@ export function useChatStream(projectId, options = {}) {
       scrollToBottom()
       return
     }
-    // 消息完成（assistantMessageId + content）
+    // Message completion
     if (d.assistantMessageId != null) {
       const row = messages.value.find((m) => m.id === d.assistantMessageId)
       if (row) {
         row.streaming = false
         row.content = d.content || row.content
-        scrollToBottom()
+      } else if (d.content) {
+        // Subscribed after the start frame (page reopened mid-beat): deltas were dropped,
+        // recover the finished line from done instead of losing it.
+        messages.value.push({
+          id: d.assistantMessageId,
+          characterId: d.characterId,
+          characterName: d.characterName || memberNameOfMsg(d.characterId),
+          role: 'assistant',
+          type: 'text',
+          content: d.content,
+          streaming: false,
+          _key: `live-d${d.assistantMessageId}`
+        })
       }
+      scrollToBottom()
       return
     }
-    // 未知载荷：忽略
+    // Ignore unknown payloads.
   }
 
-  /** 开始生成计时（流光 + 时钟） */
+  /** Start the generation timer. */
   function startStreamTimer() {
     stopStreamTimer()
     streamStartAt = Date.now()
@@ -309,7 +423,7 @@ export function useChatStream(projectId, options = {}) {
     }, 1000)
   }
 
-  /** 停止生成计时 */
+  /** Stop the generation timer. */
   function stopStreamTimer() {
     if (streamTimer) {
       clearInterval(streamTimer)
@@ -319,14 +433,14 @@ export function useChatStream(projectId, options = {}) {
     elapsedSec.value = 0
   }
 
-  /** 发送消息：单聊预建占位；群聊交由 SSE 动态创建多角色消息 */
+  /** Send a message; group chats create character messages from SSE. */
   async function send() {
     const content = input.value.trim()
     if (!content || !currentConv.value || streaming.value) return
     input.value = ''
     streaming.value = true
 
-    // 本地先推 user 消息
+    // Append the player message locally
     const userMsg = {
       id: `u${Date.now()}`,
       role: 'user',
@@ -344,7 +458,7 @@ export function useChatStream(projectId, options = {}) {
         forceCharacterId: isGroup(currentConv.value) ? forceSpeaker.value || undefined : undefined
       })
       if (isGroup(currentConv.value)) {
-        // 群聊：不预建占位，靠 SSE message-start 动态创建
+        // Group chats create placeholders from SSE message-start.
         await openStream(data.forceCharacterId || undefined)
       } else {
         aiMsg = {
@@ -362,38 +476,83 @@ export function useChatStream(projectId, options = {}) {
     } catch (e) {
       streaming.value = false
       stopStreamTimer()
-      ElMessage.error(e.message || '发送失败')
+      ElMessage.error(e.message || t('chat.errors.sendFailed'))
     }
   }
 
-  /** 打开 SSE 流式通道（单聊/群聊共用， 统一生成型客户端：断线标记失败不重连） */
+  /**
+   * Stops the turn that is generating right now.
+   *
+   * The local stream is closed first: the server cuts the turn at the next token, and a client that stayed
+   * subscribed would receive a terminal frame for a bubble it has already labelled stopped. The fragment
+   * produced so far is kept - a stop is not a failure, so nothing is deleted.
+   */
+  async function stopGeneration() {
+    const convId = currentConv.value && currentConv.value.id
+    if (!convId || !streaming.value) return
+    // The live row is the one carrying the streaming flag; aiMsg is only a fallback for a turn that never
+    // reached the message list (it can be a leftover object after a conversation switch)
+    const row = [...messages.value].reverse().find((m) => m.role === 'assistant' && m.streaming) || aiMsg
+    if (genClient && typeof genClient.cancel === 'function') genClient.cancel()
+    closeStream()
+    stopPendingPoll()
+    if (row) {
+      row.streaming = false
+      row.status = 'stopped'
+    }
+    aiMsg = null
+    streaming.value = false
+    try {
+      await stopGenerationApi(convId)
+    } catch (e) {
+      ElMessage.error(e.message || t('chat.errors.stopFailed'))
+    }
+    // The server may hold one more token than the page saw, and a group round ends at the current speaker:
+    // adopt its version rather than keep a locally guessed fragment.
+    setTimeout(() => {
+      if (currentConv.value && currentConv.value.id === convId) loadMessages()
+    }, 700)
+  }
+
+  /** Open the SSE generation stream shared by both chat modes. */
   async function openStream(forceCharacterId) {
     closeStream()
     const convId = currentConv.value && currentConv.value.id
     if (!convId) {
-      // 会话尚未就绪（如创建中/未选择）：直接终止，避免请求 /api/conversations/null/stream 触发后端 400
+      // Stop early when no conversation is ready.
       streaming.value = false
-      ElMessage.warning('会话尚未就绪，请先创建或选择会话')
+      ElMessage.warning(t('chat.errors.sessionNotReady'))
       return
     }
     streaming.value = true
     startStreamTimer()
-    genClient = createGeneration({
-      url: conversationStreamUrl(convId, forceCharacterId),
-      events: [SSE_EVENTS.MESSAGE_START, SSE_EVENTS.TOKEN, SSE_EVENTS.DONE, SSE_EVENTS.ERROR],
-      // 终止判定：单聊 done / 群聊「整轮结束」done（group=true）才是终止；单角色回复完成不算
-      isTerminal: (name, d) => name === SSE_EVENTS.DONE && (!isGroup(currentConv.value) || (d && d.group === true)),
+    genClient = runConversationTurn(convId, forceCharacterId, {
       onEvent: (name, d) => handleGenEvent(name, d),
-      onDone: (finalData) => handleGenDone(finalData),
+      onResult: (finalData) => handleGenDone(finalData),
       onError: (err) => handleGenError(err)
     })
   }
 
-  /** 生成流事件分发（message-start/token/done） */
+  /** Attach to a live backend turn and replay its buffered events into the current bubbles. */
+  function openTaskStream(taskId) {
+    genClient = subscribeConversationTask(taskId, {
+      onEvent: (name, d) => handleGenEvent(name, d),
+      onResult: (finalData) => handleGenDone(finalData),
+      onError: (err) => handleGenError(err)
+    })
+  }
+
+  /** Dispatch message-start, token and done events. */
   function handleGenEvent(name, d) {
     if (!d || typeof d !== 'object') return
     if (name === SSE_EVENTS.MESSAGE_START) {
-      // 群聊：新角色消息动态创建
+      // Create new character messages in group chats.
+      if (d.assistantMessageId != null && messages.value.some((m) => m.id === d.assistantMessageId)) {
+        const existing = messages.value.find((m) => m.id === d.assistantMessageId)
+        existing.streaming = true
+        scrollToBottom()
+        return
+      }
       messages.value.push({
         id: d.assistantMessageId,
         characterId: d.characterId,
@@ -415,7 +574,7 @@ export function useChatStream(projectId, options = {}) {
       }
     } else if (name === SSE_EVENTS.DONE) {
       if (isGroup(currentConv.value)) {
-        // 单角色回复完成（整轮结束由 isTerminal 判定走 onDone）：回填最终内容
+        // Fill in final content for one completed character reply.
         if (!d.group && d.characterId) {
           const row = messages.value.find((m) => m.id === d.assistantMessageId)
           if (row) {
@@ -431,7 +590,7 @@ export function useChatStream(projectId, options = {}) {
     }
   }
 
-  /** 生成流正常结束（单聊 done / 群聊整轮 done）：收尾 + 刷新消息 + 延迟刷新记忆 */
+  /** Finish a generation, reload messages and refresh memory. */
   async function handleGenDone(finalData) {
     const convId = currentConv.value && currentConv.value.id
     try {
@@ -446,32 +605,43 @@ export function useChatStream(projectId, options = {}) {
             aiMsg.id = last.id
           }
         } catch (_) {
-          /* 忽略刷新失败 */
+          /* Ignore refresh failures. */
         }
         scrollToBottom()
       } else {
         await loadMessages()
       }
-      // ：对话轮次完成后，后端会异步抽取长期记忆（AI 抽取约数秒后才落库），
-      // 延迟刷新右栏「记忆」Tab，避免一直显示陈旧空数据（如最初的「暂无记忆」）。
+      // Memory extraction runs asynchronously after the turn; refresh later.
       setTimeout(() => {
         onGenerationSettled()
       }, 3000)
     } finally {
-      // 终止帧到达即复位 streaming：否则输入框会一直停在「角色正在思考…」的禁用态（刷新页面才恢复）
+      // Reset streaming when the terminal frame arrives.
       closeStream()
     }
   }
 
-  /** 生成流失败（后端 error 事件 / 断线 / 超时：统一分类提示，不自动重连防重复生成） */
+  /** Classify generation failures; no automatic reconnect to avoid duplicates. */
   function handleGenError(err) {
-    let msg = '对话生成失败，请重试'
+    // A dropped connection is not a failed turn: the server keeps generating and stores the whole reply, so the
+    // page switches to the resume path (live subscription + polling) instead of writing an error into the bubble.
+    if (err && err.kind === 'connection' && aiMsg) {
+      closeStream()
+      streaming.value = true
+      startStreamTimer()
+      openLiveStream()
+      startPendingPoll()
+      ElMessage.warning(t('chat.errors.connectionLost'))
+      scrollToBottom()
+      return
+    }
+    let msg = t('chat.errors.generateFailed')
     if (err && err.kind === 'event' && err.data && err.data.message) {
       msg = err.data.message
     } else if (err && err.kind === 'connection') {
-      msg = '生成连接已中断，请重试'
+      msg = t('chat.errors.streamInterrupted')
     } else if (err && err.kind === 'timeout') {
-      msg = '生成超时，请重试'
+      msg = t('chat.errors.timeout')
     } else if (err && err.message) {
       msg = err.message
     }
@@ -484,7 +654,7 @@ export function useChatStream(projectId, options = {}) {
     scrollToBottom()
   }
 
-  /** 关闭当前生成流 */
+  /** Close the current generation stream. */
   function closeStream() {
     if (genClient) {
       genClient.close()
@@ -494,25 +664,25 @@ export function useChatStream(projectId, options = {}) {
     stopStreamTimer()
   }
 
-  // ==================== 世界时钟（头部实时时间 + 场景弹窗快照） ====================
+  // World clock
 
-  /** 加载项目世界时钟状态（创建/编辑对话场景时读取世界时间快照；同时回填头部实时时间） */
+  /** Load the project world clock and update the header time. */
   async function loadWorldClock() {
     try {
       worldClock.value = await fetchWorldClock(projectId)
     } catch (_) {
-      /* 无权限/失败时静默 */
+      /* Stay silent when the clock is unavailable. */
     }
     return worldClock.value
   }
 
-  /** 启动世界时钟轮询（头部世界时间实时刷新，每 30 秒；仅对话页打开时） */
+  /** Start the world clock poll while the chat page is mounted. */
   function startClockPolling() {
     stopClockPolling()
     clockTimer = setInterval(loadWorldClock, 30000)
   }
 
-  /** 停止世界时钟轮询 */
+  /** Stop the world clock poll. */
   function stopClockPolling() {
     if (clockTimer) {
       clearInterval(clockTimer)
@@ -520,15 +690,9 @@ export function useChatStream(projectId, options = {}) {
     }
   }
 
-  // ==================== 对话场景（所在地候选） ====================
+  // Scene location choices
 
-  /**
-   * 从世界观地理文本启发式提取地点候选（按换行/常见分隔符切分，去重，限长）。
-   *
-   * @param geography 世界观「地理/地图设定」文本
-   *
-   * @return 候选地点数组（≤30 条）
-   */
+  /** Heuristically extract location candidates from worldview geography text. */
   function parseLocationOptions(geography) {
     if (!geography) return []
     const set = new Set()
@@ -541,7 +705,7 @@ export function useChatStream(projectId, options = {}) {
     return [...set].slice(0, 30)
   }
 
-  /** 加载对话所在地候选：地点表优先（名称列表），地点表为空时回退启发式切分；保留自由输入 */
+  /** Load location choices from the place table, falling back to geography text. */
   async function loadLocationOptions() {
     try {
       const locs = await fetchWorldLocations(projectId)
@@ -551,7 +715,7 @@ export function useChatStream(projectId, options = {}) {
         return
       }
     } catch (_) {
-      /* 地点表不可用则回退 */
+      /* Fall back when the place table is unavailable. */
     }
     try {
       const w = await fetchWorldSetting(projectId)
@@ -561,15 +725,18 @@ export function useChatStream(projectId, options = {}) {
     }
   }
 
-  // 生命周期一对一：加载会话 + 启动时钟轮询；卸载时关闭生成流、围观订阅、时钟轮询
+  // Lifecycle: load conversations and start polling; clean everything up on unmount
   onMounted(() => {
     loadAll()
     loadWorldClock()
     startClockPolling()
   })
   onBeforeUnmount(() => {
+    // Closing the local stream frees the connection; the turn itself keeps running on the server and is stored
+    // whole, so coming back to this conversation resumes it instead of finding half a sentence.
     closeStream()
     closeLiveStream()
+    stopPendingPoll()
     stopClockPolling()
   })
 
@@ -595,8 +762,10 @@ export function useChatStream(projectId, options = {}) {
     loadMessages,
     switchConv,
     send,
+    stopGeneration,
     openStream,
     closeStream,
+    watchLive,
     openLiveStream,
     closeLiveStream
   }

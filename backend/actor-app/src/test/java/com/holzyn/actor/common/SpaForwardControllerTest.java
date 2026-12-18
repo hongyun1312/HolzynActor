@@ -27,36 +27,35 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * SPA 深链转发白名单测试。
+ * Test of the deep link forwarding allow list of the single page application.
  *
- * <p>职责：锁定 {@link SpaForwardController} 必须登记的顶层前端路由。</p>
+ * It pins the top level front-end routes that the forward controller must register.
  *
- * <p>为什么值得一条测试：开发态由 Vite 的 history 回退兜住，**只有打到 jar 的生产态**
- * 才会暴露「直接访问 /tutorial 返回 404 JSON」这类问题（布局重构批次③ 就真实踩到过一次）。
- * 用反射读注解断言白名单，可以在不启动 Spring 上下文的前提下把这条约定钉住。</p>
+ * The test earns its place because the Vite history fallback hides the problem during development, and only the
+ * production form inside the jar exposes it, where a direct visit to a route such as the tutorial page returns a
+ * 404 JSON response; the layout refactor really hit this once. Reading the annotation by reflection pins the
+ * agreement without starting a Spring context.
  */
 class SpaForwardControllerTest {
 
-    /** 取出 forwardPortal 方法上 @GetMapping 的路径列表 */
+    /** Reads the path list of the mapping annotation on the forward method. */
     private String[] portalPaths() throws Exception {
         Method m = SpaForwardController.class.getMethod("forwardPortal");
         return m.getAnnotation(org.springframework.web.bind.annotation.GetMapping.class).value();
     }
 
-    /** 所有现存顶层前端路由都要在白名单里（漏一个 = 该页面刷新即 404） */
+    /** Every existing top level front-end route must be on the allow list, since a missing one returns 404 on refresh. */
     @Test
     void portalWhitelistCoversTopLevelRoutes() throws Exception {
         String[] paths = portalPaths();
         for (String required : new String[]{
                 "/login", "/register", "/worlds", "/worlds/**", "/world", "/world/**", "/admin", "/admin/**",
-                "/settings", "/settings/**", "/account", "/onboarding", "/tutorial",
-                // 陪伴空间是项目外的顶层路由：刷新/收藏夹直达都必须能落到 index.html
-                "/companion", "/companion/**"}) {
+                "/settings", "/settings/**", "/account", "/onboarding", "/tutorial"}) {
             assertTrue(contains(paths, required), "SPA 白名单缺少顶层路由：" + required);
         }
     }
 
-    /** M5 改名后旧 `/project(s)` 必须彻底消失（留下只会把用户带进空页面） */
+    /** After the rename the old project routes must be gone entirely, since keeping them only leads users to an empty page. */
     @Test
     void legacyProjectRoutesAreGone() throws Exception {
         String[] paths = portalPaths();
@@ -65,7 +64,7 @@ class SpaForwardControllerTest {
         }
     }
 
-    /** 返回值必须是 forward:/index.html（写错前缀会变成渲染字面量或 404） */
+    /** The returned view must be a forward to the index page, since a wrong prefix renders a literal string or returns 404. */
     @Test
     void portalForwardsToIndex() throws Exception {
         SpaForwardController controller = new SpaForwardController();
@@ -74,7 +73,7 @@ class SpaForwardControllerTest {
         assertEquals("forward:/index.html", controller.forwardHome());
     }
 
-    /** 调试台入口两个变体都要登记（/debug 与 /debug/） */
+    /** Both variants of the debug console entry must be registered, with and without the trailing slash. */
     @Test
     void debugEntryHasBothVariants() throws Exception {
         Method m = SpaForwardController.class.getMethod("forwardDebug");
@@ -82,7 +81,7 @@ class SpaForwardControllerTest {
         assertArrayEquals(new String[]{"/debug", "/debug/"}, paths);
     }
 
-    /** 数组包含判定 */
+    /** Array containment check. */
     private boolean contains(String[] arr, String v) {
         for (String s : arr) {
             if (s.equals(v)) {

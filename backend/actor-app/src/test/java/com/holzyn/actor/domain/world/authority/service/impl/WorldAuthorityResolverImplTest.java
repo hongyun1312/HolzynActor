@@ -33,7 +33,8 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
- * 权威模式解析（V1.2 §4.11.1）：桌面端 auto 恒 BRAIN，接引擎后 auto 自动 ENGINE。
+ * Authority mode resolution (V1.2 section 4.11.1): auto stays BRAIN on the desktop and switches to ENGINE once an
+ * engine session is connected.
  */
 class WorldAuthorityResolverImplTest {
 

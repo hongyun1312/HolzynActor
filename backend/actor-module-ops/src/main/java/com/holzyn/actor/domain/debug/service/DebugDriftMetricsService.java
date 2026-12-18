@@ -18,11 +18,11 @@
 
 package com.holzyn.actor.domain.debug.service;
 
-import com.holzyn.actor.shared.dto.MemoryEvidenceView;
-import com.holzyn.actor.shared.dto.NpcDiagnosticView;
-import com.holzyn.actor.shared.dto.NpcGoalDiagnosticView;
-import com.holzyn.actor.shared.port.MemoryInspectionPort;
-import com.holzyn.actor.shared.port.NpcDiagnosticsPort;
+import com.holzyn.actor.shared.dto.memory.MemoryEvidenceView;
+import com.holzyn.actor.shared.dto.character.NpcDiagnosticView;
+import com.holzyn.actor.shared.dto.character.NpcGoalDiagnosticView;
+import com.holzyn.actor.shared.port.memory.MemoryInspectionPort;
+import com.holzyn.actor.shared.port.character.NpcDiagnosticsPort;
 import com.holzyn.actor.domain.debug.entity.ActorAiCallLog;
 import com.holzyn.actor.domain.debug.repository.ActorAiCallLogRepository;
 import lombok.RequiredArgsConstructor;
@@ -39,9 +39,9 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * 漂移度量聚合服务（阶段 D 决策链路可视化 · 漂移度量视图[R4]，
+ * 漂移度量聚合服务（阶段 D 决策链路可视化 · 漂移度量视图[]，
  * domain/debug/service）。
- * <p>职责：基于现有数据为调试前端「漂移度量」页聚合三个指标（R4：目标一致率 / 矛盾率 /
+ * <p>职责：基于现有数据为调试前端「漂移度量」页聚合三个指标（目标一致率 / 矛盾率 /
  * Token 成本）——<ul>
  * <li><b>目标一致率</b>：actor_character_goal 状态分布（active 进行中/done 已完成/abandoned
  * 已放弃），一致率 = done / 全部目标（目标频繁被放弃/更换 = 叙事漂移信号）；</li>
@@ -50,7 +50,7 @@ import java.util.Map;
  * 识别到与自身事实/目标矛盾 = 一致性漂移信号；</li>
  * <li><b>Token 成本</b>：actor_ai_call_log 在统计窗口内（默认近 30 天）的调用次数 / token 用量 /
  * 耗时，按日趋势（ECharts 用）+ 按角色排行。</li>
- * </ul>全部只读；口径为「现有数据简单聚合」（R4 正式护栏在阶段 E4 落地）。</p>
+ * </ul>全部只读；口径为「现有数据简单聚合」（正式护栏在阶段 E4 落地）。</p>
  */
 @Service
 @RequiredArgsConstructor

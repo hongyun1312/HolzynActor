@@ -20,8 +20,8 @@ package com.holzyn.actor.domain.world.plugin;
 
 import com.holzyn.actor.domain.world.entity.ActorWorldEntity;
 import com.holzyn.actor.domain.world.repository.ActorWorldEntityRepository;
-import com.holzyn.actor.shared.dto.WorldEntityView;
-import com.holzyn.actor.shared.port.WorldEntityPort;
+import com.holzyn.actor.shared.dto.world.WorldEntityView;
+import com.holzyn.actor.shared.port.world.WorldEntityPort;
 
 import java.util.List;
 

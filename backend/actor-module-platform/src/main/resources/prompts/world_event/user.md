@@ -1,15 +1,15 @@
-【任务】
-生成一个发生在当前世界的事件。
-【输入】
+[Task]
+Generate an event that happens in the current world.
+[Input]
 
-世界设定：{{world_setting}}
-当前情境：{{context}}
-【要求】
-事件要有时刻、地点、经过、对在场角色的影响；与设定和情境一致，不引入世界之外的东西。
-【输出】
-只输出一个 JSON 对象：
+World setting: {{world_setting}}
+Current situation: {{context}}
+[Requirements]
+The event needs a moment, a place, a course, and an effect on the characters present; stay consistent with the setting and situation, and bring in nothing from outside this world.
+[Output]
+Output a single JSON object:
 {
-  "title": "一句话标题",
-  "content": "事件描述，含时间、地点、经过与影响，150 字以内",
-  "targetCharacterIds": [在场或受影响的角色 ID]
+  "title": "one-line title",
+  "content": "event description with time, place, course and effect, within 150 characters",
+  "targetCharacterIds": [ids of the characters present or affected]
 }

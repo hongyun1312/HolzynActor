@@ -21,30 +21,31 @@ package com.holzyn.actor.domain.agent.thinking.service;
 import com.holzyn.actor.shared.error.BizException;
 import com.holzyn.actor.shared.util.JsonUtil;
 import com.holzyn.actor.shared.util.NpcRefs;
+import com.holzyn.actor.shared.util.PromptSections;
 import com.holzyn.actor.domain.agent.brain.service.BrainProfileService;
-import com.holzyn.actor.shared.dto.MemoryEvidenceView;
-import com.holzyn.actor.shared.port.MemoryPort;
-import com.holzyn.actor.shared.port.MemoryQueryPort;
-import com.holzyn.actor.shared.port.WorldEngineConfigPort;
+import com.holzyn.actor.shared.dto.memory.MemoryEvidenceView;
+import com.holzyn.actor.shared.port.memory.MemoryPort;
+import com.holzyn.actor.shared.port.memory.MemoryQueryPort;
+import com.holzyn.actor.shared.port.world.WorldEngineConfigPort;
 import com.holzyn.actor.domain.agent.runtime.BudgetGuard;
 import com.holzyn.actor.shared.util.RunModes;
-import com.holzyn.actor.shared.dto.ActionLogView;
-import com.holzyn.actor.shared.dto.CharacterGoalView;
-import com.holzyn.actor.shared.dto.CharacterProfileView;
-import com.holzyn.actor.shared.port.ActionLogPort;
-import com.holzyn.actor.shared.port.CharacterGoalPort;
+import com.holzyn.actor.shared.dto.character.ActionLogView;
+import com.holzyn.actor.shared.dto.character.CharacterGoalView;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
+import com.holzyn.actor.shared.port.character.ActionLogPort;
+import com.holzyn.actor.shared.port.character.CharacterGoalPort;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
 import com.holzyn.actor.domain.agent.context.AgentCallContext;
-import com.holzyn.actor.shared.port.ProjectPort;
-import com.holzyn.actor.shared.port.ProjectPort;
-import com.holzyn.actor.shared.dto.AiUsageRecord;
-import com.holzyn.actor.shared.dto.PromptVars;
+import com.holzyn.actor.shared.port.project.ProjectPort;
+import com.holzyn.actor.shared.port.project.ProjectPort;
+import com.holzyn.actor.shared.dto.ai.AiUsageRecord;
+import com.holzyn.actor.shared.dto.platform.PromptVars;
 import com.holzyn.actor.shared.port.PromptCatalog;
 import com.holzyn.actor.shared.port.UsageMeter;
-import com.holzyn.actor.shared.port.WorldClockReadPort;
+import com.holzyn.actor.shared.port.world.WorldClockReadPort;
 import com.holzyn.actor.shared.util.WorldTimeText;
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiChatResult;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
 import com.holzyn.actor.shared.port.AiGateway;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -131,8 +132,10 @@ public class PlanningService {
     /** 【你刚做过的事】段列举条数上限（D1③：够表达「别重复」又不吃 token） */
     private static final int RECENT_ACTION_INJECT_MAX = 3;
 
-    /** 行动日志端口（P0-3 进展判定：目标标题关键词命中近期行动 = 有进展；可空=跳过进展判定） */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    /**
+     * 行动日志端口（P0-3 进展判定：目标标题关键词命中近期行动 = 有进展）。
+     */
+    @org.springframework.beans.factory.annotation.Autowired
     private ActionLogPort actionLogPort;
 
 
@@ -144,10 +147,10 @@ public class PlanningService {
     private final CharacterGoalPort characterGoalPort;
     private final MemoryQueryPort memoryRepository;
     private final CharacterQueryPort characterQueryPort;
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.holzyn.actor.shared.port.PersonaPort personaService;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.holzyn.actor.shared.port.growth.PersonaPort personaService;
     private final WorldEngineConfigPort engineConfigPort;
-    private final com.holzyn.actor.shared.port.ProjectPort projectPort;
+    private final com.holzyn.actor.shared.port.project.ProjectPort projectPort;
     private final BrainProfileService brainProfileService;
     private final WorldClockReadPort worldClockService;
     private final PromptCatalog promptTemplateService;
@@ -158,7 +161,7 @@ public class PlanningService {
     private final ObjectMapper objectMapper;
 
     /**
-     * 确定性随机源（R4b-B2；施工图 §4.6 / P150）：机制化日计划的显式种子入口。
+ * 确定性随机源（施工图 §4.6 / P150）：机制化日计划的显式种子入口。
      *
      * <p>机制计划本来就是确定性的（{@code seed * 31 + gameDay}），改造只是把「构造随机源」
      * 从静态方法里挪到容器：{@code randomOf(seed)} 与 {@code new Random(seed)} 逐位同序列，
@@ -177,7 +180,7 @@ public class PlanningService {
      * 按约定「构造点 ≤ 2 → 改构造器注入」。声明在 final 块末尾，`@RequiredArgsConstructor`
      * 会把它排在参数表最后，既有调用点只需补一个实参。</p>
      */
-    private final com.holzyn.actor.shared.port.NpcActivityPort npcActivityPort;
+    private final com.holzyn.actor.shared.port.character.NpcActivityPort npcActivityPort;
 
     /**
      * 统一 AI 上下文注入器（日计划/重排属「角色视角」生成——world_setting 占位符
@@ -323,11 +326,11 @@ public class PlanningService {
         placeholders.put("character_info", characterInfo(ch));
         placeholders.put("world_setting", worldSetting(projectId));
         placeholders.put("current_state", currentState(ch, gameHour));
-        placeholders.put("existing_goals", "（暂无）");
+        placeholders.put("existing_goals", "(none yet)");
         String prompt = promptTemplateService.render(userId, projectId, PromptCatalog.CODE_GOAL_GEN,
                 PromptVars.fromMap(placeholders));
         String sys = promptTemplateService.systemMessage(userId, projectId, PromptCatalog.CODE_GOAL_GEN, null);
-        // 批5 世界与叙事（2026-10-10）：目标生成属「角色视角」生成——前置 V2.0 段1A+1C+2D+2E
+        // 批5 世界与叙事：目标生成属「角色视角」生成——前置 V2.0 段1A+1C+2D+2E
         // （memoryChainContext：世界观+角色核心卡+当前世界动态+当前状态；未装配/失败零阻断）
         String goalCtx = aiContextInjector == null ? ""
                 : aiContextInjector.memoryChainContext(projectId, characterRef,
@@ -639,20 +642,20 @@ public class PlanningService {
                 return "";
             }
             long day = gameSecond == null || gameSecond <= 0 ? -1L : Math.floorDiv(gameSecond, 86400L);
-            StringBuilder sb = new StringBuilder("【卡住的目标】");
+            StringBuilder sb = new StringBuilder(PromptSections.STALLED_GOALS);
             int n = 0;
             for (CharacterGoalView g : blocked) {
                 if (n >= STALLED_INJECT_MAX) {
                     break;
                 }
-                sb.append("\n- 「").append(g.title()).append("」");
+                sb.append("\n- \"").append(g.title()).append('"');
                 if (day > 0 && g.progressGameDay() != null) {
                     long idle = day - g.progressGameDay();
                     if (idle > 0) {
-                        sb.append("已经 ").append(idle).append(" 天没动过了");
+                        sb.append(" has not moved for ").append(idle).append(" days");
                     }
                 }
-                sb.append("。要么换个法子，要么就此认了，别再空耗着。");
+                sb.append(". Either find another way or give it up; do not keep burning time on it.");
                 n++;
             }
             return n == 0 ? "" : sb.toString();
@@ -683,7 +686,7 @@ public class PlanningService {
      * @return 段落文本（无行动记录/未装配/异常 → 空串）
      */
     public String recentActionsSegment(Long projectId, String characterRef, int limit) {
-        if (actionLogPort == null || characterRef == null || characterRef.isBlank()) {
+        if (characterRef == null || characterRef.isBlank()) {
             return "";
         }
         Long id = NpcRefs.idOf(characterRef);
@@ -696,7 +699,8 @@ public class PlanningService {
             if (logs == null || logs.isEmpty()) {
                 return "";
             }
-            StringBuilder sb = new StringBuilder("【你刚做过的事】这一小时别再来一遍：");
+            StringBuilder sb = new StringBuilder(
+                    PromptSections.WHAT_YOU_DID + " Do not do any of it again this hour:");
             int n = 0;
             for (ActionLogView l : logs) {
                 if (n >= max) {
@@ -712,8 +716,9 @@ public class PlanningService {
             if (n == 0) {
                 return "";
             }
-            sb.append("\n换成一件和上面不同、也更具体的事；不要写「稍候片刻」「闲着」这类空话，")
-                    .append("要说清在哪儿、对谁、做什么。");
+            sb.append("\nPick something different from the list above and more concrete."
+                    + " Do not write filler such as \"wait a moment\" or \"idle about\";"
+                    + " say where, with whom and what.");
             return sb.toString();
         } catch (Exception e) {
             log.debug("[规划] 近期行动段组装失败（跳过）: project={} ref={} : {}",
@@ -723,7 +728,7 @@ public class PlanningService {
     }
 
     /** 某角色近期行动文本（summary 拼接，最多 {@link #PROGRESS_LOOKBACK_ACTIONS} 条；失败返回空串）。 */
-    private String recentActionText(String agentRef) {        if (actionLogPort == null || agentRef == null || agentRef.isBlank()) {
+    private String recentActionText(String agentRef) {        if (agentRef == null || agentRef.isBlank()) {
             return "";
         }
         Long id = NpcRefs.idOf(agentRef);
@@ -817,7 +822,7 @@ public class PlanningService {
                     .comparingInt((CharacterGoalView g) -> g.priority() == null ? 3 : g.priority()).reversed()
                     .thenComparing(g -> g.createdAt() == null ? java.time.LocalDateTime.MIN : g.createdAt(),
                             java.util.Comparator.reverseOrder()));
-            StringBuilder sb = new StringBuilder("【当前目标】");
+            StringBuilder sb = new StringBuilder(PromptSections.CURRENT_GOAL);
             int n = 0;
             for (CharacterGoalView g : goals) {
                 if (n >= GOALS_SUMMARY_MAX) {
@@ -825,8 +830,8 @@ public class PlanningService {
                 }
                 sb.append("\n- [").append(g.priority() == null ? 3 : g.priority()).append("] ").append(g.title());
                 if (g.description() != null && !g.description().isBlank()) {
-                    // 2026-10-10 决策：不设字数硬边界，目标描述全量注入（不再截断 40 字）
-                    sb.append("（").append(g.description()).append("）");
+                    // The goal description is injected in full: there is no character cap on it.
+                    sb.append(" (").append(g.description()).append(")");
                 }
                 n++;
             }
@@ -876,21 +881,25 @@ public class PlanningService {
                     upcoming.add(it);
                 }
             }
-            StringBuilder sb = new StringBuilder("【今日计划】");
+            StringBuilder sb = new StringBuilder(PromptSections.TODAYS_PLAN);
             if (current != null) {
-                sb.append("\n- 当前（").append(current.hour()).append("时）：")
-                        .append(current.action() == null || current.action().isBlank() ? "日常活动" : current.action());
+                sb.append("\n- now (").append(current.hour()).append(":00): ")
+                        .append(current.action() == null || current.action().isBlank()
+                                ? "ordinary daily activity" : current.action());
             } else if (!plan.items().isEmpty()) {
                 PlanItem first = plan.items().get(0);
-                sb.append("\n- 即将（").append(first.hour()).append("时）：")
-                        .append(first.action() == null || first.action().isBlank() ? "日常活动" : first.action());
+                sb.append("\n- next (").append(first.hour()).append(":00): ")
+                        .append(first.action() == null || first.action().isBlank()
+                                ? "ordinary daily activity" : first.action());
             }
-            // 即将条目（current==null 时第一条已是「即将」，后续条目才进「稍后」，避免重复）
+            // When there is no current item the first upcoming entry is already shown as "next",
+            // so the rest start from the second one.
             int skip = (current == null && !upcoming.isEmpty()) ? 1 : 0;
             for (int i = skip; i < upcoming.size(); i++) {
                 PlanItem it = upcoming.get(i);
-                sb.append("\n- 稍后（").append(it.hour()).append("时）：")
-                        .append(it.action() == null || it.action().isBlank() ? "日常活动" : it.action());
+                sb.append("\n- later (").append(it.hour()).append(":00): ")
+                        .append(it.action() == null || it.action().isBlank()
+                                ? "ordinary daily activity" : it.action());
             }
             return sb.toString();
         } catch (Exception e) {
@@ -936,8 +945,8 @@ public class PlanningService {
     private String weekdayHint(long gameSecond) {
         long dayIndex = Math.floorDiv(gameSecond, 86400L);
         int weekday = WorldTimeText.weekdayIndex(gameSecond);
-        String kind = WorldTimeText.isWeekend(weekday) ? "周末" : "工作日";
-        return "第 " + (dayIndex + 1) + " 日，" + WorldTimeText.weekdayLabel(weekday) + "，" + kind;
+        String kind = WorldTimeText.isWeekend(weekday) ? "weekend" : "weekday";
+        return "day " + (dayIndex + 1) + ", " + WorldTimeText.weekdayLabel(weekday) + ", " + kind;
     }
 
     /** AI 生成日计划（plan_day 模板，scene=plan_day 用量）；失败返回 null（调用方回退机制） */
@@ -953,7 +962,7 @@ public class PlanningService {
         String prompt = promptTemplateService.render(userId, projectId, PromptCatalog.CODE_PLAN_DAY,
                 PromptVars.fromMap(placeholders));
         String sys = promptTemplateService.systemMessage(userId, projectId, PromptCatalog.CODE_PLAN_DAY, null);
-        // 批5 世界与叙事（2026-10-10）：日计划生成属「角色视角」生成——前置 V2.0 段1A+1C+2D+2E
+        // 批5 世界与叙事：日计划生成属「角色视角」生成——前置 V2.0 段1A+1C+2D+2E
         // （memoryChainContext：世界观+角色核心卡+当前世界动态+当前状态；未装配/失败零阻断）
         String planCtx = aiContextInjector == null ? ""
                 : aiContextInjector.memoryChainContext(projectId, characterRef, (gameDay * 24L + 8) * 3600L);
@@ -989,12 +998,12 @@ public class PlanningService {
         placeholders.put("date_game_day", gameDay + 1);
         placeholders.put("current_hour", hourOfDay);
         placeholders.put("weekday_hint", weekdayHint(gameDay * 86400L + hourOfDay * 3600L));
-        placeholders.put("disruption_event", eventText == null || eventText.isBlank() ? "（无）" : eventText);
-        placeholders.put("old_plan", oldPlan == null ? "（无）" : oldPlan.content());
+        placeholders.put("disruption_event", eventText == null || eventText.isBlank() ? "(none)" : eventText);
+        placeholders.put("old_plan", oldPlan == null ? "(none)" : oldPlan.content());
         String prompt = promptTemplateService.render(userId, projectId, PromptCatalog.CODE_PLAN_REPLAN,
                 PromptVars.fromMap(placeholders));
         String sys = promptTemplateService.systemMessage(userId, projectId, PromptCatalog.CODE_PLAN_REPLAN, null);
-        // 批5 世界与叙事（2026-10-10）：计划中断重排属「角色视角」生成——前置 V2.0 段1A+1C+2D+2E
+        // 批5 世界与叙事：计划中断重排属「角色视角」生成——前置 V2.0 段1A+1C+2D+2E
         // （memoryChainContext：世界观+角色核心卡+当前世界动态+当前状态；未装配/失败零阻断）
         String replanCtx = aiContextInjector == null ? ""
                 : aiContextInjector.memoryChainContext(projectId, characterRef,
@@ -1039,7 +1048,7 @@ public class PlanningService {
      *
      * @param seed 角色稳定种子（如 characterRef.hashCode 或 npc.id）
      *
-     * @param rng 随机流（R4b-B2：由调用方按 {@code seed * 31 + gameDay} 派生，种子式保持不变）
+ * @param rng 随机流（由调用方按 {@code seed * 31 + gameDay} 派生，种子式保持不变）
      *
      * @return 计划数据
      */
@@ -1067,7 +1076,7 @@ public class PlanningService {
     }
 
     /**
-     * 计划随机流（R4b-B2）：容器随机源按 {@code seed * 31 + gameDay} 派生——与改造前
+ * 计划随机流：容器随机源按 {@code seed * 31 + gameDay} 派生——与改造前
      * {@code new Random(seed * 31L + gameDay)} 逐位同序列，同一角色同一游戏日的机制计划完全可复现。
      *
      * @param seed 角色稳定种子（见 {@link #seedOf(String)}）
@@ -1205,35 +1214,33 @@ public class PlanningService {
         return characterQueryPort.profileOf(id);
     }
 
-    /** 角色档案摘要（AI 生成输入） */
+    /** Character profile summary handed to the model. */
     private String characterInfo(CharacterProfileView ch) {
         if (ch == null) {
-            return "（角色信息缺失）";
+            return "(character profile missing)";
         }
         StringBuilder sb = new StringBuilder();
-        sb.append("姓名：").append(ch.name());
+        sb.append("Name: ").append(ch.name());
         if (ch.title() != null && !ch.title().isBlank()) {
-            sb.append("（").append(ch.title()).append("）");
+            sb.append(" (").append(ch.title()).append(")");
         }
-        sb.append("；重要度：").append(ch.importance() == null ? 1 : ch.importance());
+        sb.append("; importance: ").append(ch.importance() == null ? 1 : ch.importance());
         if (ch.currentActivity() != null && !ch.currentActivity().isBlank()) {
-            sb.append("；当前在做：").append(ch.currentActivity());
+            sb.append("; doing now: ").append(ch.currentActivity());
         }
         if (ch.location() != null && !ch.location().isBlank()) {
-            sb.append("；位置：").append(ch.location());
+            sb.append("; location: ").append(ch.location());
         }
-        if (personaService != null) {
-            try {
-                java.util.List<String> bits = new ArrayList<>();
-                bits.addAll(personaService.newTextsOf(ch.characterId(), bits, 3, "dims", "personality", "traits_summary"));
-                bits.addAll(personaService.newTextsOf(ch.characterId(), bits, 3, "dims", "values", "life_goals"));
-                bits.addAll(personaService.newTextsOf(ch.characterId(), bits, 3, "dims", "habits", "micro_movements"));
-                if (!bits.isEmpty()) {
-                    sb.append("；人设：").append(String.join("、", bits));
-                }
-            } catch (Exception ignored) {
-                // 忽略角色卡解析失败
+        try {
+            java.util.List<String> bits = new ArrayList<>();
+            bits.addAll(personaService.newTextsOf(ch.characterId(), bits, 3, "dims", "personality", "traits_summary"));
+            bits.addAll(personaService.newTextsOf(ch.characterId(), bits, 3, "dims", "values", "life_goals"));
+            bits.addAll(personaService.newTextsOf(ch.characterId(), bits, 3, "dims", "habits", "micro_movements"));
+            if (!bits.isEmpty()) {
+                sb.append("；人设：").append(String.join("、", bits));
             }
+        } catch (Exception ignored) {
+            // 忽略角色卡解析失败
         }
         return sb.toString();
     }
@@ -1299,7 +1306,7 @@ public class PlanningService {
 
     /** 项目归属用户（AI 调用凭据） */
     private Long projectOwner(Long projectId) {
-        com.holzyn.actor.shared.dto.ProjectView view = projectPort.projectOf(projectId);
+        com.holzyn.actor.shared.dto.project.ProjectView view = projectPort.projectOf(projectId);
         return view == null ? null : view.userId();
     }
 

@@ -18,10 +18,10 @@
 
 package com.holzyn.actor.domain.usage.service;
 
-import com.holzyn.actor.shared.port.ProjectPort;
+import com.holzyn.actor.shared.port.project.ProjectPort;
 import com.holzyn.actor.domain.usage.entity.ActorUsageLog;
 import com.holzyn.actor.domain.usage.repository.ActorUsageLogRepository;
-import com.holzyn.actor.shared.dto.CharacterProfileView;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -49,76 +49,91 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
- * AI 用量统计服务。
- * <p>职责：按当前用户聚合 actor_usage_log（项目/模型/场景/日期维度 + 明细分页），
- * 供首页「AI 用量」Tab 展示；所有数据按 userId 归属隔离。</p>
+ * AI usage statistics service.
  *
- * <p><b>分档存储（V1.1.2-beta.1 M4）之后有两种形态</b>：</p>
+ * <p>Responsibilities: aggregate {@code sys.usage_log} for the current user by project, model, scene
+ * and date, and return the detail rows behind the gallery usage page. Every read is scoped by user
+ * ownership.</p>
+ *
+ * <p>Storage has two shapes since split storage (V1.1.2-beta.1):</p>
  * <ul>
- *   <li><b>有世界挂载</b>：{@code actor_usage_log} 在当前世界库里，明细/场景/模型/日期全维度可用；</li>
- *   <li><b>无世界挂载</b>：路由回落目录库，而目录库里<b>没有</b> {@code actor_usage_log} 这张表
- *       （它是世界表）——直接查会 {@code Table "ACTOR_USAGE_LOG" not found} 500。
- *       此时只能读目录库 {@code actor_project} 的摘要列
- *       （{@code token_in_total/token_out_total/ai_call_count}，由世界关闭时回写），
- *       给出跨世界的「总量 + 分世界」两段，明细维度留空。</li>
+ *   <li><b>World mounted</b>: {@code sys.usage_log} is readable live and every dimension is exact.</li>
+ *   <li><b>No world mounted</b>: the catalog database has no usage rows of its own, so the archive
+ *       built by {@link UsageArchiveService} is the source. It mirrors world rows on first use and on
+ *       every world close, keeping scene/model/date/cache/latency available outside a world.</li>
  * </ul>
  *
- * <p>为什么摘要列在目录库而不是实时汇总：首页用量 Tab 是"浏览存档时"打开的页面，
- * 而分档存储的第一条纪律就是<b>不为了看一眼数字去打开所有世界库</b>。</p>
+ * <p>The catalog summary columns on {@code sys.project} remain the last-resort fallback when a world
+ * file is missing, so totals never silently disappear.</p>
  */
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class UsageService {
 
-    /** 用量日志仓库 */
+    /** Maximum detail rows returned in one response; totals and groups always cover every row. */
+    static final int DETAIL_LIMIT = 2000;
+
+    /** Usage log repository. */
     private final ActorUsageLogRepository logRepository;
 
-    /** 项目仓库（解析项目名） */
-    private final com.holzyn.actor.shared.port.ProjectPort projectPort;
+    /** Project port (resolves project names and ownership). */
+    private final ProjectPort projectPort;
 
     /**
-     * 角色读口（解析角色名，明细「角色ID → 角色名」）。
+     * Character read port.
      *
-     * <p><b> 入边批次</b>：原注入 {@code ActorCharacterRepository}（npc 的实体仓储）——
-     * 用量统计只需要「id → 名字」与「归属项目」，那是读模型不是实体；换 {@link CharacterQueryPort}
-     * 之后 usage 域不再 import npc 的 entity/repository 包（入边 {@code platform -> npc} 归零）。
-     * 字段名沿用 legacy 的 {@code characterRepository}，只为让 diff 读起来还是同一件事。</p>
+     * <p>Usage statistics only need the id-to-name mapping, which is a read model rather than an
+     * entity; the port keeps the usage domain from importing npc repositories.</p>
      */
     private final CharacterQueryPort characterRepository;
 
     /**
-     * 目录库数据源（无世界挂载时读 {@code actor_project} 摘要列）。
+     * Catalog data source, used by the legacy summary path when the archive is unavailable.
      *
-     * <p>为什么用 JDBC 而不是给 {@code ActorProject} 实体加字段：摘要列是"索引表的附加列"，
-     * 加进实体后所有 {@code save()} 都会把它们一起写回（旧值覆盖新值），
-     * 而摘要列的唯一写入口必须是世界关闭时的回写。</p>
+     * <p>Field injection keeps the constructor stable for existing tests.</p>
      */
     @Autowired(required = false)
     @Qualifier("registryDataSource")
     private DataSource registryDataSource;
 
+    /** Cross-world archive; a null value in narrow unit tests falls back to the catalog summary. */
+    private final UsageArchiveService usageArchiveService;
+
     /**
-     * 统计当前用户的 AI 用量（支持 projectId / scene / model / dateRange 筛选）。
+     * Aggregates usage for one user with optional project, scene, model and date filters.
      *
-     * @param userId 归属用户 ID
+     * @param userId owner id
+     * @param projectId optional project filter
+     * @param scene optional scene filter
+     * @param model optional model filter
+     * @param startDate optional start date (yyyy-MM-dd)
+     * @param endDate optional end date (yyyy-MM-dd)
      *
-     * @param projectId 项目筛选（可空）
-     *
-     * @param scene 场景筛选（可空：card_gen/dialog/action）
-     *
-     * @param model 模型筛选（可空）
-     *
-     * @param startDate 起始日期（可空，yyyy-MM-dd）
-     *
-     * @param endDate 结束日期（可空，yyyy-MM-dd）
+     * @return summary, grouped dimensions, detail rows and mode marker
      */
     public Map<String, Object> stats(Long userId, Long projectId, String scene, String model,
                                      String startDate, String endDate) {
-        if (!worldMounted()) {
-            // 无世界挂载：actor_usage_log 这张世界表在目录库里不存在，只能读摘要列（见类注释）
-            return registryStats(userId, projectId);
+        if (projectId != null && worldMounted()) {
+            return liveStats(userId, projectId, scene, model, startDate, endDate);
         }
+        return archivedStats(userId, projectId, scene, model, startDate, endDate);
+    }
+
+    /**
+     * Live aggregation while a world is mounted.
+     *
+     * @param userId owner id
+     * @param projectId project filter
+     * @param scene scene filter
+     * @param model model filter
+     * @param startDate start date
+     * @param endDate end date
+     *
+     * @return usage map
+     */
+    private Map<String, Object> liveStats(Long userId, Long projectId, String scene, String model,
+                                          String startDate, String endDate) {
         LocalDateTime start = parseDate(startDate, true);
         LocalDateTime end = parseDate(endDate, false);
         List<ActorUsageLog> logs;
@@ -127,61 +142,137 @@ public class UsageService {
         } else {
             logs = logRepository.findByUserIdOrderByIdDesc(userId);
         }
-        // 内存筛选（项目/场景/模型）
-        List<ActorUsageLog> filtered = logs.stream()
-                .filter(l -> projectId == null || projectId.equals(l.getProjectId()))
-                .filter(l -> scene == null || scene.isBlank() || scene.equals(l.getScene()))
-                .filter(l -> model == null || model.isBlank() || model.equals(l.getModel()))
-                .toList();
-
-        Map<String, Object> result = new LinkedHashMap<>();
-        result.put("summary", summary(filtered));
-        result.put("byProject", groupBy(filtered, l -> String.valueOf(l.getProjectId() == null ? 0 : l.getProjectId()),
-                id -> projectName(userId, id)));
-        result.put("byScene", groupBy(filtered, l -> l.getScene() == null ? "unknown" : l.getScene(),
-                s -> sceneName(s)));
-        result.put("byModel", groupBy(filtered, l -> l.getModel() == null ? "unknown" : l.getModel(),
-                m -> m));
-        result.put("byDate", groupBy(filtered, l -> l.getCreatedAt() == null
-                ? "" : l.getCreatedAt().toLocalDate().toString(), d -> d));
-        // 明细：为每行补充 characterName（角色名）与 sceneName（场景中文名），
-        // 避免前端直接展示 characterId 数字与 scene 编码（增强）
-        Set<Long> charIds = filtered.stream()
-                .map(ActorUsageLog::getCharacterId)
-                .filter(Objects::nonNull)
-                .collect(Collectors.toSet());
+        List<ActorUsageLog> filtered = filter(logs, projectId, scene, model);
+        Set<Long> charIds = characterIds(filtered);
         Map<Long, String> charNames = characterNameMap(userId, charIds);
-        result.put("detail", filtered.stream()
-                .map(l -> detailRow(l,
-                        charNames.getOrDefault(l.getCharacterId(),
-                                l.getCharacterId() == null ? "项目级" : "角色 " + l.getCharacterId()),
-                        sceneName(l.getScene())))
-                .toList());
+        Map<String, Object> result = baseResult(filtered, userId, charNames);
+        result.put("mode", "live");
         return result;
     }
 
     /**
-     * 当前是否有世界挂载。
+     * Aggregation from the cross-world archive while no world is mounted.
      *
-     * <p>字段为 null（未装配 Spring 上下文的单测）时按"有世界"处理：老测试走原来的
-     * {@code actor_usage_log} 路径，语义不变。</p>
+     * <p>Falls back to {@link #registryStats} when the archive is not wired or cannot copy a world,
+     * which keeps totals available even if an archive file is missing.</p>
      *
-     * @return true = 世界库可用，明细维度可查
+     * @param userId owner id
+     * @param projectId project filter
+     * @param scene scene filter
+     * @param model model filter
+     * @param startDate start date
+     * @param endDate end date
+     *
+     * @return usage map
+     */
+    private Map<String, Object> archivedStats(Long userId, Long projectId, String scene, String model,
+                                              String startDate, String endDate) {
+        if (usageArchiveService == null) {
+            return registryStats(userId, projectId);
+        }
+        UsageArchiveService.Slice slice = usageArchiveService.read(userId, projectId,
+                parseDate(startDate, true), parseDate(endDate, false));
+        if (!slice.available()) {
+            return registryStats(userId, projectId);
+        }
+        List<ActorUsageLog> filtered = filter(slice.logs(), projectId, scene, model);
+        Map<String, Object> result = baseResult(filtered, userId, slice.characterNames());
+        result.put("mode", "archive");
+        return result;
+    }
+
+    /** Applies the in-memory project/scene/model filters shared by both storage shapes. */
+    private static List<ActorUsageLog> filter(List<ActorUsageLog> logs, Long projectId, String scene, String model) {
+        return logs.stream()
+                .filter(l -> projectId == null || projectId.equals(l.getProjectId()))
+                .filter(l -> scene == null || scene.isBlank() || scene.equals(l.getScene()))
+                .filter(l -> model == null || model.isBlank() || model.equals(l.getModel()))
+                .toList();
+    }
+
+    /** Character ids referenced by the rows. */
+    private static Set<Long> characterIds(List<ActorUsageLog> logs) {
+        return logs.stream()
+                .map(ActorUsageLog::getCharacterId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+    }
+
+    /**
+     * Builds the response shared by live and archived aggregation.
+     *
+     * <p>Detail rows are capped at {@link #DETAIL_LIMIT}; totals and groups always cover the full
+     * filtered set, and {@code byCharacter} is computed here so the cap does not skew it.</p>
+     */
+    private Map<String, Object> baseResult(List<ActorUsageLog> filtered, Long userId,
+                                           Map<Long, String> charNames) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("summary", summary(filtered));
+        result.put("byProject", groupBy(filtered,
+                l -> String.valueOf(l.getProjectId() == null ? 0 : l.getProjectId()),
+                id -> projectName(userId, id)));
+        result.put("byScene", groupBy(filtered, l -> l.getScene() == null ? "unknown" : l.getScene(),
+                UsageService::sceneName));
+        result.put("byModel", groupBy(filtered, l -> l.getModel() == null ? "unknown" : l.getModel(),
+                m -> m));
+        result.put("byDate", groupBy(filtered, l -> l.getCreatedAt() == null
+                ? "" : l.getCreatedAt().toLocalDate().toString(), d -> d));
+        result.put("byCharacter", groupBy(filtered, UsageService::characterKey,
+                key -> characterLabel(key, charNames)));
+        result.put("detail", detailRows(filtered, charNames));
+        result.put("detailTruncated", filtered.size() > DETAIL_LIMIT);
+        return result;
+    }
+
+    /** Grouping key for character aggregation (0 means project-level rows). */
+    private static String characterKey(ActorUsageLog l) {
+        return l.getCharacterId() == null ? "0" : String.valueOf(l.getCharacterId());
+    }
+
+    /** Display label for a character grouping key. */
+    private static String characterLabel(String key, Map<Long, String> names) {
+        if ("0".equals(key)) {
+            return "项目级";
+        }
+        try {
+            Long id = Long.parseLong(key);
+            String name = names.get(id);
+            return name == null || name.isBlank() ? "角色 " + id : name;
+        } catch (NumberFormatException e) {
+            return "角色 " + key;
+        }
+    }
+
+    /** Detail rows, newest first, capped to {@link #DETAIL_LIMIT}. */
+    private static List<Map<String, Object>> detailRows(List<ActorUsageLog> logs, Map<Long, String> names) {
+        List<ActorUsageLog> page = logs.size() <= DETAIL_LIMIT ? logs : logs.subList(0, DETAIL_LIMIT);
+        return page.stream()
+                .map(l -> detailRow(l, characterLabel(characterKey(l), names), sceneName(l.getScene())))
+                .toList();
+    }
+
+    /**
+     * Whether a world library is currently readable.
+     *
+     * <p>A null project port (unit test without Spring) is treated as mounted so legacy tests keep
+     * exercising the {@code sys.usage_log} path.</p>
+     *
+     * @return true = live usage rows are available
      */
     boolean worldMounted() {
         return projectPort.worldSessionOpen();
     }
 
     /**
-     * 无世界挂载时的跨世界用量（只读目录库 {@code actor_project} 摘要列，<b>绝不打开世界库</b>）。
+     * Last-resort totals from {@code sys.project} summary columns.
      *
-     * <p>返回结构与 {@link #stats} 一致（summary / byProject / byScene / byModel / byDate / detail），
-     * 额外带 {@code mode=registry} 让前端知道"明细维度此时为空是正常的"。</p>
+     * <p>Only used when the archive cannot run. It never opens a world database and therefore has no
+     * scene/model/date detail, cache tokens or latency; those columns stay zero on purpose.</p>
      *
-     * @param userId    归属用户 ID
-     * @param projectId 项目筛选（可空）
+     * @param userId owner id
+     * @param projectId optional project filter
      *
-     * @return 用量 Map
+     * @return usage map with {@code mode=registry}
      */
     Map<String, Object> registryStats(Long userId, Long projectId) {
         List<Map<String, Object>> byProject = new ArrayList<>();
@@ -223,7 +314,7 @@ public class UsageService {
                     }
                 }
             } catch (SQLException e) {
-                log.warn("[usage] 读目录库用量摘要失败（本次返回空汇总）：{}", e.getMessage());
+                log.warn("[usage] reading project summary failed (empty totals returned): {}", e.getMessage());
             }
         }
         byProject.sort((a, b) -> Long.compare((long) b.get("count"), (long) a.get("count")));
@@ -244,16 +335,18 @@ public class UsageService {
         result.put("byScene", List.of());
         result.put("byModel", List.of());
         result.put("byDate", List.of());
+        result.put("byCharacter", List.of());
         result.put("detail", List.of());
+        result.put("detailTruncated", false);
         return result;
     }
 
     /**
-     * 汇总指标（调用次数 / 输入输出 token / 总耗时）。
+     * Summary counters (calls, input/output tokens, cache tokens, latency).
      *
-     * @param logs 日志列表
+     * @param logs usage rows
      *
-     * @return 汇总 Map
+     * @return summary map
      */
     static Map<String, Object> summary(List<ActorUsageLog> logs) {
         Map<String, Object> m = new LinkedHashMap<>();
@@ -271,32 +364,29 @@ public class UsageService {
     }
 
     /**
-     * 有效未命中 token（历史数据自愈）。
-     * <p>兼容网关（HolzynLLMServer / 部分 DeepSeek 风格代理）常只回传
-     * {@code prompt_cache_hit_tokens} 而省略 {@code prompt_cache_miss_tokens}，导致落库 miss=0、
-     * 命中率被算成恒 100%。按「prompt = hit + miss」约定：当 miss 缺失（0）但 hit&gt;0 且
-     * tokenIn&gt;hit 时，以 {@code tokenIn - hit} 推算未命中；否则原样返回。</p>
+     * Effective miss tokens (historical self-healing).
      *
-     * @param tokenIn 输入 token（可空）
+     * <p>Some gateways only return {@code prompt_cache_hit_tokens} and omit the miss count, which
+     * would make the hit rate a constant 100%. When miss is zero but hit is positive and the prompt is
+     * larger than the hit, the miss is derived as {@code tokenIn - hit}.</p>
      *
-     * @param hit 命中 token（可空）
+     * @param tokenIn input tokens (nullable)
+     * @param hit cached input tokens (nullable)
+     * @param miss reported miss tokens (nullable)
      *
-     * @param miss 未命中 token（可空）
-     *
-     * @return 有效未命中 token
+     * @return effective miss tokens
      */
     public static int effectiveMiss(Integer tokenIn, Integer hit, Integer miss) {
         return com.holzyn.actor.shared.util.AiUsageTexts.effectiveMiss(tokenIn, hit, miss);
     }
 
     /**
-     * 计算输入缓存命中率（命中 / (命中 + 未命中)，保留 1 位小数，单位 %）。
+     * Input cache hit rate (percent, one decimal).
      *
-     * @param hit 命中缓存的输入 token 数
+     * @param hit cached input tokens
+     * @param miss non-cached input tokens
      *
-     * @param miss 未命中缓存的输入 token 数
-     *
-     * @return 命中率（0-100）；无缓存数据时返回 0
+     * @return rate in 0-100, or 0 when no cache data exists
      */
     static double cacheHitRate(int hit, int miss) {
         long total = (long) hit + miss;
@@ -304,18 +394,16 @@ public class UsageService {
     }
 
     /**
-     * 按分组键聚合（count / tokenIn / tokenOut / durationMs）。
+     * Groups rows by a key and aggregates counters.
      *
-     * @param logs 日志列表
+     * @param logs usage rows
+     * @param keyExtractor grouping key
+     * @param labelResolver display label
      *
-     * @param keyExtractor 分组键提取器
-     *
-     * @param labelResolver 分组标签解析器
-     *
-     * @return 分组聚合列表
+     * @return groups sorted by call count descending
      */
     static List<Map<String, Object>> groupBy(List<ActorUsageLog> logs, Function<ActorUsageLog, String> keyExtractor,
-                                                Function<String, String> labelResolver) {
+                                             Function<String, String> labelResolver) {
         Map<String, List<ActorUsageLog>> groups = logs.stream().collect(Collectors.groupingBy(keyExtractor));
         return groups.entrySet().stream()
                 .map(e -> {
@@ -339,13 +427,12 @@ public class UsageService {
     }
 
     /**
-     * 解析项目名（id=0 视为「未归属项目」）。
+     * Resolves a project name (id=0 means unattributed rows).
      *
-     * @param userId 归属用户 ID
+     * @param userId owner id
+     * @param idStr project id string
      *
-     * @param idStr 项目 ID 字符串
-     *
-     * @return 项目名
+     * @return display name
      */
     private String projectName(Long userId, String idStr) {
         if ("0".equals(idStr)) {
@@ -353,7 +440,7 @@ public class UsageService {
         }
         try {
             Long id = Long.parseLong(idStr);
-            com.holzyn.actor.shared.dto.ProjectDetailView view =
+            com.holzyn.actor.shared.dto.project.ProjectDetailView view =
                     userId == null ? null : projectPort.detailOf(id);
             if (view == null || !userId.equals(view.userId()) || view.name() == null) {
                 return "项目 " + id;
@@ -365,21 +452,17 @@ public class UsageService {
     }
 
     /**
-     * 批量解析角色名（角色ID → 角色名，仅限当前用户所属项目的角色）。
-     * <p>角色归属经「角色→项目→用户」校验：先取当前用户的全部项目 ID，
-     * 再过滤角色列表，只保留属于这些项目的角色——避免越权泄露其他用户角色名。</p>
+     * Resolves character names in bulk, limited to characters owned by the current user.
      *
-     * @param userId 归属用户 ID
+     * @param userId owner id
+     * @param ids character ids (nullable)
      *
-     * @param ids 角色 ID 集合（可空）
-     *
-     * @return 角色ID → 角色名 映射（找不到的角色不包含）
+     * @return id-to-name map (missing characters omitted)
      */
     private Map<Long, String> characterNameMap(Long userId, Collection<Long> ids) {
         if (ids == null || ids.isEmpty()) {
             return Map.of();
         }
-        // 当前用户的项目集合（角色归属校验）
         Set<Long> ownedProjectIds = new HashSet<>(projectPort.projectIdsOf(userId));
         return characterRepository.profilesOf(new ArrayList<>(ids)).stream()
                 .filter(c -> c.projectId() != null && ownedProjectIds.contains(c.projectId()))
@@ -388,18 +471,16 @@ public class UsageService {
     }
 
     /**
-     * 明细行转换：实体 → 前端可读 Map。
-     * <p>保留原实体全部字段（时间/模型/token/缓存/耗时/角色ID/场景编码），
-     * 额外补充 characterName（角色名，无角色=项目级）与 sceneName（场景中文名）。
-     * 静态包私有便于单测。</p>
+     * Converts one usage row to the front-end shape.
      *
-     * @param l 用量日志实体
+     * <p>Keeps every persisted field and adds the resolved character name and scene label. Package
+     * private so unit tests can assert the shape.</p>
      *
-     * @param characterName 角色名（已解析，缺失时传入兜底文案）
+     * @param l usage row
+     * @param characterName resolved name or fallback text
+     * @param sceneName resolved scene label
      *
-     * @param sceneName 场景中文名（已解析，未知场景回退原始编码）
-     *
-     * @return 明细行 Map
+     * @return detail row
      */
     static Map<String, Object> detailRow(ActorUsageLog l, String characterName, String sceneName) {
         Map<String, Object> m = new LinkedHashMap<>();
@@ -423,27 +504,26 @@ public class UsageService {
     }
 
     /**
-     * 场景标签。
-     * <p>齐：title_gen / location_extract / memory / import / embedding 等
-     * 既有记录场景此前缺标签（按场景页显示原始编码）。静态包私有便于单测；
-     * 提升为 public 供调试前端用量聚合复用（与 AI Trace 场景标签同源）。</p>
+     * Scene label.
      *
-     * @param scene 场景编码
+     * <p>Kept public because the debug usage aggregation reuses the same labels; two label tables
+     * would drift apart on the next new scene code.</p>
      *
-     * @return 中文标签
+     * @param scene scene code
+     *
+     * @return readable label
      */
     public static String sceneName(String scene) {
         return com.holzyn.actor.shared.util.AiUsageTexts.sceneName(scene);
     }
 
     /**
-     * 解析日期范围（isStart=true 取当天 00:00；false 取当天 23:59:59）。
+     * Parses a date filter bound.
      *
-     * @param raw 原始日期字符串
+     * @param raw raw yyyy-MM-dd text
+     * @param isStart true for 00:00, false for 23:59:59.999
      *
-     * @param isStart 是否为起始
-     *
-     * @return 时间（可空）
+     * @return bound or null when unparseable
      */
     private LocalDateTime parseDate(String raw, boolean isStart) {
         if (raw == null || raw.isBlank()) {

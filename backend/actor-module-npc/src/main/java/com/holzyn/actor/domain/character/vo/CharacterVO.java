@@ -25,7 +25,7 @@ import java.time.LocalDateTime;
  * 角色视图对象（CharacterVO）。
  * <p>职责：向前端返回角色基础档案（含是否已有角色卡标记）。</p>
  *
- * <p><b>为什么带 npcRef / stage / age（2026-10-25 家族谱系页全空白的事故）</b>：
+ * <p><b>为什么带 npcRef / stage / age（家族谱系页全空白的事故）</b>：
  * 谱系页要先列出「本项目全部角色」让用户选一个「本人视角」，选中后拿到的必须是统一身份引用
  * {@code npc:{id}}（谱系/基因接口的 {@code npcRef} 入参）。改前本 VO 没有 npcRef，
  * 前端只能拿 {@code ch.npcRef}（undefined）当选择值 → 选项能显示、但选完 {@code npcRef} 仍是空
@@ -42,7 +42,7 @@ public record CharacterVO(
         /** 统一身份引用 {@code npc:{id}}（谱系/基因/记忆等接口的入参） */
         String npcRef,
         String type,
-        /** 控制方：npc=自主 NPC，player=玩家同构角色（V1.2 M0/M6 关系图高亮） */
+        /** 控制方：npc=自主 NPC，player=玩家同构角色（V1.2 / 关系图高亮） */
         String controller,
         String name,
         String title,

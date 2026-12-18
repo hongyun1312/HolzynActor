@@ -18,7 +18,7 @@
 
 package com.holzyn.actor.domain.agent.runtime;
 
-import com.holzyn.actor.shared.port.WorldEngineConfigPort;
+import com.holzyn.actor.shared.port.world.WorldEngineConfigPort;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -42,7 +42,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * （进程内存态）；</li>
  * <li><b>消费方</b>：WorldEngine.advanceProject（未激活→跳过推进，等同 world_running=0）、
  * RealTimeDecisionService 三入口（未激活→不触发即时决策）、容器的 WorldTickScheduler.runDuePlans
- * （未激活→不执行到期计划；R4a-A2 前是 agent 的 EngineScheduler）、EvolutionDramatizeTrigger（未激活→不自动演绎）；
+ * （未激活→不执行到期计划； 前是 agent 的 EngineScheduler）、EvolutionDramatizeTrigger（未激活→不自动演绎）；
  * <b>全模块门控</b>：记忆批量巩固 cron / L1 模糊维护 / 归档维护 /
  * L1 工作记忆维护等后台调度按项目激活跳过——未运行世界的记忆蒸馏、批量巩固、L3 核心
  * 自编辑等一律不发生，世界静止=数据静止。</li>
@@ -99,9 +99,11 @@ public class RealtimeDecisionActivationService {
     /** P2b：配置行归 world，经契约读写。 */
     private final WorldEngineConfigPort engineConfigPort;
 
-    /** 世界时钟服务（激活时重置引擎回补基准——世界静止/接续语义；null=未装配[单测]跳过） */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.holzyn.actor.shared.port.WorldRuntimePort worldRuntimePort;
+    /**
+     * 世界时钟服务（激活时重置引擎回补基准——世界静止/接续语义）。
+     */
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.holzyn.actor.shared.port.world.WorldRuntimePort worldRuntimePort;
 
     /**
      * 当前是否激活（引擎推进与实时决策的<b>唯一判定口径</b>）：
@@ -226,6 +228,17 @@ public class RealtimeDecisionActivationService {
         }
         engineConfigPort.setRealtimeDecisionEnabled(projectId, enabled);
         manualEnabledCache.put(projectId, enabled);
+        // A stop must actually stop: page-level sources are cleared as well, because a page that
+        // disappeared without calling markClose (tab killed, browser crash, laptop asleep) would
+        // otherwise keep the world running with nobody watching.
+        if (!enabled) {
+            boolean sandbox = Boolean.TRUE.equals(sandboxActive.put(projectId, false));
+            boolean evolution = Boolean.TRUE.equals(evolutionActive.put(projectId, false));
+            if (sandbox || evolution) {
+                log.info("[实时决策激活] 手动停止同时清除页面激活源：project={} sandbox={} evolution={}",
+                        projectId, sandbox, evolution);
+            }
+        }
         log.info("[实时决策激活] 手动开关：project={} enabled={} → active={}", projectId, enabled, isActive(projectId));
         if (enabled) {
             // 世界静止/接续语义：手动开启即重置引擎回补基准（不补开启前积压）
@@ -241,13 +254,11 @@ public class RealtimeDecisionActivationService {
      * @param projectId 项目 ID
      */
     private void resetEngineAnchor(Long projectId) {
-        if (worldRuntimePort != null) {
-            try {
-                worldRuntimePort.anchorEngineToNow(projectId);
-            } catch (Exception e) {
-                // 锚点重置失败不影响激活（世界仍可推进，仅可能补一段离线时间）
-                log.warn("[实时决策激活] 引擎回补基准重置失败（跳过）: project={} : {}", projectId, e.getMessage());
-            }
+        try {
+            worldRuntimePort.anchorEngineToNow(projectId);
+        } catch (Exception e) {
+            // 锚点重置失败不影响激活（世界仍可推进，仅可能补一段离线时间）
+            log.warn("[实时决策激活] 引擎回补基准重置失败（跳过）: project={} : {}", projectId, e.getMessage());
         }
     }
 

@@ -21,7 +21,7 @@ package com.holzyn.actor.runtime.journal;
 import com.holzyn.actor.shared.event.DomainEvent;
 import com.holzyn.actor.shared.kernel.EventJournal;
 import com.holzyn.actor.shared.kernel.JournalEntry;
-import com.holzyn.actor.shared.port.WorldGatePort;
+import com.holzyn.actor.shared.port.project.WorldGatePort;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -43,7 +43,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * 域事件账本旁路（R4a-A3；施工图 §6.3 的 {@code JournalSink}）。
+ * 域事件账本旁路（施工图 §6.3 的 {@code JournalSink}）。
  *
  * <p><b>四条必须钉住的语义</b>：</p>
  * <ol>

@@ -32,7 +32,7 @@ import org.hibernate.annotations.DynamicUpdate;
 import java.time.LocalDateTime;
 
 /**
- * 对谈群聊成员实体，对应表 actor_talk_group_member（M5 群聊新增）。
+ * 对谈群聊成员实体，对应表 actor_talk_group_member（群聊新增）。
  * <p>职责：承载群聊会话的成员名单——<b>在场</b>（source=present：冻结时刻同一地点
  * 在场的角色，换场时重算）与<b>拉人</b>（source=manual：用户临时加入、换场保留）。
  * 成员写入<b>唯一入口</b>为 {@code DialogueGroupService}（零 AI 短事务），会话行本身
@@ -75,11 +75,11 @@ public class ActorTalkGroupMember {
     /** 加入时间 */
     @Column(name = "created_at")
     private LocalDateTime createdAt;
-    /** 世界时间轴（游戏秒）：R5 起由 {@code WorldTimeListener} 统一填充，读不到时钟写 0 并告警。 */
+    /** 世界时间轴（游戏秒）： 起由 {@code WorldTimeListener} 统一填充，读不到时钟写 0 并告警。 */
     @Column(name = "game_second")
     private Long gameSecond;
 
-    /** 乐观锁版本号（R5 标准列）：JPA {@code @Version} 维护，每次更新 +1。 */
+    /** 乐观锁版本号（标准列）：JPA {@code @Version} 维护，每次更新 +1。 */
     @Version
     @Column(name = "row_version", nullable = false)
     private long rowVersion;

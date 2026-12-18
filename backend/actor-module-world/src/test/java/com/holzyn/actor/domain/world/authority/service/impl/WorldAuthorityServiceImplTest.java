@@ -40,7 +40,7 @@ import static org.mockito.Mockito.when;
 import com.holzyn.actor.domain.world.authority.service.impl.service.WorldAuthorityServiceImpl;
 
 /**
- * 权威状态写入口（V1.2 M0，{@code actor_world_authority_state} 唯一写者）。
+ * 权威状态写入口（V1.2，{@code actor_world_authority_state} 唯一写者）。
  */
 class WorldAuthorityServiceImplTest {
 

@@ -49,7 +49,7 @@ import static org.junit.jupiter.api.Assertions.fail;
  * 引擎边界守卫（P1）：把「模块属于哪个引擎」「端口实现是否住在 owner 引擎」变成构建事实。
  *
  * <p><b>为什么现有 {@link ModuleBoundaryTest} 看不见问题</b>：它证明的是「构件之间零编译期
- * 依赖」，而 R3–R8 之后这条已经是 0 条。真正的问题是<b>行为所有权</b>：{@code WorldEngine}
+ * 依赖」，而 之后这条已经是 0 条。真正的问题是<b>行为所有权</b>：{@code WorldEngine}
  * 住在 {@code actor-module-agent}，但它只依赖 {@code shared} 契约，编译期完全合法——
  * import 守卫永远抓不到。本测试换一把尺子：从「端口 owner 引擎」与「实现类所在模块引擎」
  * 两侧比对，把倒置显性化。</p>
@@ -65,7 +65,7 @@ import static org.junit.jupiter.api.Assertions.fail;
  * </ol>
  *
  * <p><b>为什么跳过 {@code com.holzyn.actor.app..}</b>：{@code app} 是唯一装配点，里面的
- * {@code *PortAdapter} 是过渡适配器（R7/R8 之后仍有 8 个白名单），它们本来就要跨构件接线；
+ * {@code *PortAdapter} 是过渡适配器（之后仍有 8 个白名单），它们本来就要跨构件接线；
  * 把它们算成引擎倒置会让基线永远清不干净。装配层由 {@link ModuleBoundaryTest} 的白名单管。</p>
  *
  * <p><b>为什么跳过 {@link MultiProvider}</b>：{@code WorldEventListener}/{@code FactDecayHook}
@@ -93,7 +93,7 @@ public class EngineBoundaryTest {
     private static volatile Set<String> softViolationsCache;
 
     @Test
-    @DisplayName("覆盖：16 个 @ActorModule 全部登记，且归属表没有多余模块")
+    @DisplayName("覆盖：15 个 @ActorModule 全部登记，且归属表没有多余模块")
     void everyModuleIsRegisteredExactlyOnce() {
         Set<String> declared = new TreeSet<>();
         for (JavaClasses classes : ModuleBoundaryTest.Model.UNIVERSES.values()) {
@@ -102,7 +102,7 @@ public class EngineBoundaryTest {
                 annotation.ifPresent(module -> declared.add(module.id()));
             }
         }
-        assertEquals(16, declared.size(), "应扫描到 16 个 @ActorModule；实际 " + declared);
+        assertEquals(15, declared.size(), "应扫描到 15 个 @ActorModule；实际 " + declared);
         assertEquals(EngineCatalog.moduleEngines().keySet(), declared,
                 "EngineCatalog 的模块集合必须与 @ActorModule 声明完全一致（新增模块先登记）");
         for (String id : declared) {
@@ -238,7 +238,7 @@ public class EngineBoundaryTest {
                         }
                         String implName = javaClass.getSimpleName();
                         if (implName == null || implName.isBlank()) {
-                            // 匿名实现（如 new CrowdProgressListener(){...}）没有 simpleName，用全名保证可定位
+                            // 匿名实现（如 new NpcProvisionPort.ProgressListener(){...}）没有 simpleName，用全名保证可定位
                             implName = javaClass.getName();
                         }
                         violations.add(iface.getSimpleName()
@@ -325,7 +325,7 @@ public class EngineBoundaryTest {
         if (violation.startsWith("WorldAdvancePort ")) {
             return "真实倒置：owner 已改 world，实现仍在 agent 的 WorldAdvancePortAdapter；P2 迁移";
         }
-        if (violation.startsWith("CrowdProgressListener ")) {
+        if (violation.startsWith("ProgressListener ")) {
             return "合法回调：project 在世界初始化中实现，npc 的居民生成流程调用";
         }
         if (violation.startsWith("EvolutionStream ")) {

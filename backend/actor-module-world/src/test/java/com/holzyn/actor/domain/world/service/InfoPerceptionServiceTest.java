@@ -9,7 +9,7 @@ import com.holzyn.actor.domain.world.repository.ActorInfoDiffusionRepository;
 import com.holzyn.actor.domain.world.repository.ActorInfoPacketRepository;
 import com.holzyn.actor.domain.world.repository.WorldLocationRepository;
 import com.holzyn.actor.domain.world.service.InfoPerceptionService.VisibilityCondition;
-import com.holzyn.actor.shared.dto.CharacterProfileView;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -30,7 +30,7 @@ import static org.mockito.Mockito.when;
 import com.holzyn.actor.domain.world.service.InfoDiffusionService;
 
 /**
- * 信息感知三层过滤 + 【世界动态】段单元测试（世界演化与游戏时间系统 M5，domain/world/service）。
+ * 信息感知三层过滤 + 【世界动态】段单元测试（世界演化与游戏时间系统，domain/world/service）。
  * <p>职责：验证——① 双轨区域匹配（地点名精确 → affected_area 原文包含兜底）；② 社会层
  * 空则放行 + 或关系（职业/归属/地点/特殊头衔）；③ 空间层（未扩散到达不可见）+ 社会层
  * （不匹配不可见）；④ 认知层失真接入（失真文本随注入）；⑤ 排序（到达新→旧 + 可信度降序）与
@@ -265,9 +265,9 @@ class InfoPerceptionServiceTest {
                 .thenReturn("据说集市粮价飞涨，有人开始囤粮");
 
         String seg = service.worldDynamicsSegment(1L, "npc:1", 95000L);
-        assertTrue(seg.startsWith("【世界动态】"), "段头: " + seg);
+        assertTrue(seg.startsWith("【World changes】"), "段头: " + seg);
         assertTrue(seg.contains("集市"), "含到达区域");
-        assertTrue(seg.contains("经商队传来"), "含传播节点");
+        assertTrue(seg.contains("relayed through 商队"), "含传播节点");
         assertTrue(seg.length() <= 300 + 20, "预算内");
 
         // 注入开关关 → 空段

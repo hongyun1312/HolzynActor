@@ -20,7 +20,7 @@ package com.holzyn.actor.domain.agent.plugin;
 
 import com.holzyn.actor.domain.agent.initiative.service.NpcInitiativeService;
 import com.holzyn.actor.domain.agent.runtime.RealTimeDecisionService;
-import com.holzyn.actor.shared.port.NpcArrivalPort;
+import com.holzyn.actor.shared.port.map.NpcArrivalPort;
 import org.springframework.beans.factory.ObjectProvider;
 
 /**

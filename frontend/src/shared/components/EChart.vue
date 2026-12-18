@@ -19,13 +19,15 @@
 import { ref, onMounted, onBeforeUnmount, watch } from 'vue'
 
 /**
- * ECharts 轻量封装。
- * - 传入 option（响应式）自动 setOption
- * - ResizeObserver 自适应容器
- * - 卸载释放 GPU/实例
- * - **echarts 按需加载**（V2.0 §8.3）：静态 `import 'echarts'` 会让每个引用本组件的页面
- *   首屏无条件下载约 1.1 MB（gzip 361 KB）——实测沙盘直落就吃掉了 360 KB。
- *   改为首次真正要画时再 `import()`：首屏不含 echarts，图表页只多一次带缓存的异步请求。
+ * Thin ECharts wrapper.
+ *
+ * A reactive `option` is applied through setOption, a ResizeObserver follows the
+ * container, and unmounting disposes the instance and its GPU resources.
+ *
+ * echarts loads on demand. A static `import 'echarts'` made every page using this
+ * component download about 1.1 MB, 361 KB gzipped, on first paint, and the sandbox
+ * measured 360 KB of that before anything rendered. A dynamic import keeps the first
+ * paint clean and costs chart pages one cached async request.
  */
 const props = defineProps({
   option: { type: Object, required: true },
@@ -35,7 +37,7 @@ const props = defineProps({
 const el = ref(null)
 let chart = null
 let resizeObserver = null
-/** echarts 模块命名空间（动态 import 的结果，全局共用一次加载） */
+/** echarts namespace from the dynamic import; one shared load per session */
 let echartsLib = null
 
 async function ensureEcharts() {
@@ -50,7 +52,8 @@ function render() {
 
 onMounted(async () => {
   const ec = await ensureEcharts()
-  // 异步等待期间组件可能已卸载（快速切页）：此时不得再 init，否则画布泄漏
+  // The component may unmount while the import is in flight; initialising then would
+  // leak a canvas that nothing can dispose.
   if (!el.value || !ec) return
   chart = ec.init(el.value, null, { renderer: 'canvas' })
   render()

@@ -14,58 +14,58 @@
 <template>
   <div class="it-tab">
     <div class="it-filters">
-      <el-select v-model="holder" filterable placeholder="选择角色 / 货架" class="it-f-holder" @change="loadHolder">
+      <el-select v-model="holder" filterable :placeholder="t('worldMemory.item.holderPlaceholder')" class="it-f-holder" @change="loadHolder">
         <el-option v-for="h in holders" :key="h.holderRef"
-          :label="`${h.name}（${kindLabel(h.kind)} · ${h.totalQty} 件）`" :value="h.holderRef" />
+          :label="t('worldMemory.item.holderOption', { name: h.name, kind: kindLabel(h.kind), count: h.totalQty })"
+          :value="h.holderRef" />
       </el-select>
       <el-button @click="reloadAll">
-        <el-icon><HIcon name="Refresh" /></el-icon>&nbsp;刷新
+        <el-icon><HIcon name="Refresh" /></el-icon>&nbsp;{{ t('worldMemory.item.refresh') }}
       </el-button>
       <el-button type="primary" plain :loading="provisioning" @click="doProvision">
-        <el-icon><HIcon name="Box" /></el-icon>&nbsp;补发开局供给
+        <el-icon><HIcon name="Box" /></el-icon>&nbsp;{{ t('worldMemory.item.provision') }}
       </el-button>
       <span class="it-spacer"></span>
-      <span class="it-count">{{ holders.length }} 个持有者</span>
+      <span class="it-count">{{ t('worldMemory.item.holderCount', { count: holders.length }) }}</span>
     </div>
 
     <div v-if="!holders.length && !loading" class="it-empty">
-      <p>这个世界还没有任何物品。</p>
+      <p>{{ t('worldMemory.item.emptyTitle') }}</p>
       <p class="it-dim">
-        物品域可能没开（<code>HOLOZYN_ACTOR_ITEM_ENABLED=true</code>），或者还没跑过开局供给。
-        点「补发开局供给」可以按职业与店铺幂等补一次。
+        {{ t('worldMemory.item.emptyDescLead') }}<code>HOLOZYN_ACTOR_ITEM_ENABLED=true</code>{{ t('worldMemory.item.emptyDescTail') }}
       </p>
     </div>
 
     <div v-else class="it-grid">
       <section class="it-panel">
         <header class="it-panel-head">
-          <span>随身物品</span>
-          <span class="it-dim">{{ items.length }} 层 · 共 {{ totalQty }} 件</span>
+          <span>{{ t('worldMemory.item.carry') }}</span>
+          <span class="it-dim">{{ t('worldMemory.item.carrySummary', { layers: items.length, total: totalQty }) }}</span>
         </header>
         <div v-loading="loading" class="it-panel-body">
-          <el-table :data="items" height="100%" row-key="rowKey" empty-text="身上空空的，什么也没带">
-            <el-table-column label="物品" min-width="150">
+          <el-table :data="items" height="100%" row-key="rowKey" :empty-text="t('worldMemory.item.emptyItems')">
+            <el-table-column :label="t('worldMemory.item.columns.item')" min-width="150">
               <template #default="{ row }">
                 <span class="it-name">{{ row.name }}</span>
-                <el-tag v-if="row.weaponLike" size="small" effect="plain" class="it-mini">武器</el-tag>
-                <el-tag v-else-if="row.foodLike" size="small" type="success" effect="plain" class="it-mini">吃的</el-tag>
-                <el-tag v-else-if="row.drinkLike" size="small" type="info" effect="plain" class="it-mini">喝的</el-tag>
+                <el-tag v-if="row.weaponLike" size="small" effect="plain" class="it-mini">{{ t('worldMemory.item.kinds.weapon') }}</el-tag>
+                <el-tag v-else-if="row.foodLike" size="small" type="success" effect="plain" class="it-mini">{{ t('worldMemory.item.kinds.food') }}</el-tag>
+                <el-tag v-else-if="row.drinkLike" size="small" type="info" effect="plain" class="it-mini">{{ t('worldMemory.item.kinds.drink') }}</el-tag>
               </template>
             </el-table-column>
-            <el-table-column label="数量" width="70" align="right">
+            <el-table-column :label="t('worldMemory.item.columns.quantity')" width="70" align="right">
               <template #default="{ row }">{{ row.quantity }}</template>
             </el-table-column>
-            <el-table-column label="成色" width="120" align="center">
+            <el-table-column :label="t('worldMemory.item.columns.condition')" width="120" align="center">
               <template #default="{ row }">
                 <el-tag size="small" :type="condTag(row.condition)" effect="light">
                   {{ row.conditionLabel }} {{ row.condition }}
                 </el-tag>
               </template>
             </el-table-column>
-            <el-table-column label="分类" width="88" align="center">
+            <el-table-column :label="t('worldMemory.item.columns.category')" width="88" align="center">
               <template #default="{ row }">{{ row.category || '—' }}</template>
             </el-table-column>
-            <el-table-column label="槽位" width="72" align="center">
+            <el-table-column :label="t('worldMemory.item.columns.slot')" width="72" align="center">
               <template #default="{ row }">{{ row.equipSlot ? slotLabel(row.equipSlot) : '—' }}</template>
             </el-table-column>
           </el-table>
@@ -74,8 +74,8 @@
 
       <section class="it-panel">
         <header class="it-panel-head">
-          <span>装备</span>
-          <span class="it-dim">{{ equipmentEnabled ? '手上 / 身上' : '损耗域未启用' }}</span>
+          <span>{{ t('worldMemory.item.equipment') }}</span>
+          <span class="it-dim">{{ equipmentEnabled ? t('worldMemory.item.equipmentHint') : t('worldMemory.item.equipmentDisabled') }}</span>
         </header>
         <div class="it-slots">
           <div v-for="s in ['hand', 'body']" :key="s" class="it-slot">
@@ -87,35 +87,35 @@
                   {{ equippedOf(s).conditionLabel }} {{ equippedOf(s).condition }}
                 </el-tag>
               </template>
-              <span v-else class="it-dim">空着</span>
+              <span v-else class="it-dim">{{ t('worldMemory.item.emptySlot') }}</span>
             </div>
           </div>
         </div>
 
         <header class="it-panel-head it-panel-head-gap">
-          <span>最近流水</span>
-          <span class="it-dim">新 → 旧</span>
+          <span>{{ t('worldMemory.item.recentLedger') }}</span>
+          <span class="it-dim">{{ t('worldMemory.item.ledgerOrder') }}</span>
         </header>
         <div class="it-panel-body">
-          <el-table :data="ledger" height="100%" row-key="id" empty-text="还没有进出记录">
-            <el-table-column label="物品" width="110" show-overflow-tooltip>
+          <el-table :data="ledger" height="100%" row-key="id" :empty-text="t('worldMemory.item.emptyLedger')">
+            <el-table-column :label="t('worldMemory.item.columns.item')" width="110" show-overflow-tooltip>
               <template #default="{ row }">{{ row.name }}</template>
             </el-table-column>
-            <el-table-column label="增减" width="72" align="right">
+            <el-table-column :label="t('worldMemory.item.columns.delta')" width="72" align="right">
               <template #default="{ row }">
                 <span :class="row.qtyDelta >= 0 ? 'it-plus' : 'it-minus'">
                   {{ row.qtyDelta > 0 ? '+' : '' }}{{ row.qtyDelta }}
                 </span>
               </template>
             </el-table-column>
-            <el-table-column label="原因" width="82" align="center">
+            <el-table-column :label="t('worldMemory.item.columns.reason')" width="82" align="center">
               <template #default="{ row }">
                 <el-tag size="small" effect="plain">{{ reasonLabel(row.reason) }}</el-tag>
               </template>
             </el-table-column>
-            <el-table-column label="方向" min-width="150" show-overflow-tooltip>
+            <el-table-column :label="t('worldMemory.item.columns.direction')" min-width="150" show-overflow-tooltip>
               <template #default="{ row }">
-                <span class="it-mono">{{ row.fromRef || '产出' }} → {{ row.toRef || '消耗' }}</span>
+                <span class="it-mono">{{ row.fromRef || t('worldMemory.item.produced') }} → {{ row.toRef || t('worldMemory.item.consumed') }}</span>
               </template>
             </el-table-column>
           </el-table>
@@ -127,20 +127,21 @@
 
 <script setup>
 /**
- * 物品与装备 Tab（M×I 对接 · M6 欠下的物品面板）。
+ * Items and equipment tab.
  *
- * <p>职责：让玩家第一次「看得见」物品域——谁身上有什么、成色多少、手上握着什么、
- * 最近进出过什么。此前这些只存在于数据库里，玩家与前端都读不到。</p>
- *
- * <p>数据全部只读；唯一带副作用的按钮是「补发开局供给」（幂等，调后端 provision）。</p>
+ * Surfaces the item domain: who holds what, condition, equipped slots and recent movements.
+ * Everything is read-only except "Grant starting supplies", which is idempotent.
  */
 import { ref, computed, onMounted } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import { fetchItemHolders, fetchItemHolder, fetchItemLedger, provisionItems } from '@/shared/api'
 
 const props = defineProps({
   projectId: { type: Number, required: true }
 })
+
+const { t } = useI18n()
 
 const loading = ref(false)
 const provisioning = ref(false)
@@ -166,7 +167,7 @@ async function loadHolders() {
       await loadHolder()
     }
   } catch (e) {
-    ElMessage.error(e.message || '物品清单加载失败')
+    ElMessage.error(e.message || t('worldMemory.item.messages.holdersFailed'))
   } finally {
     loading.value = false
   }
@@ -182,7 +183,7 @@ async function loadHolder() {
     equipmentEnabled.value = !!detail.equipmentEnabled
     ledger.value = (await fetchItemLedger(props.projectId, { holder: holder.value, limit: 50 })) || []
   } catch (e) {
-    ElMessage.error(e.message || '背包加载失败')
+    ElMessage.error(e.message || t('worldMemory.item.messages.holderFailed'))
   } finally {
     loading.value = false
   }
@@ -198,13 +199,20 @@ async function doProvision() {
   try {
     const report = await provisionItems(props.projectId)
     if (report.skipped) {
-      ElMessage.warning(`未发放：${report.skipped}（物品域或供给开关关着）`)
+      ElMessage.warning(t('worldMemory.item.messages.provisionSkipped', { reason: report.skipped }))
     } else {
-      ElMessage.success(`发放 ${report.grants} 条（角色 ${report.characters} / 地点 ${report.locations} / 穿上 ${report.worn}）`)
+      ElMessage.success(
+        t('worldMemory.item.messages.provisionDone', {
+          grants: report.grants,
+          characters: report.characters,
+          locations: report.locations,
+          worn: report.worn
+        })
+      )
     }
     await reloadAll()
   } catch (e) {
-    ElMessage.error(e.message || '补发失败')
+    ElMessage.error(e.message || t('worldMemory.item.messages.provisionFailed'))
   } finally {
     provisioning.value = false
   }
@@ -215,11 +223,13 @@ function equippedOf(slot) {
 }
 
 function slotLabel(slot) {
-  return slot === 'hand' ? '手上' : slot === 'body' ? '身上' : slot
+  return ['hand', 'body'].includes(slot) ? t(`worldMemory.item.slots.${slot}`) : slot
 }
 
 function kindLabel(kind) {
-  return kind === 'location' ? '货架' : kind === 'npc' ? '角色' : '其它'
+  return ['location', 'npc'].includes(kind)
+    ? t(`worldMemory.item.kindsByHolder.${kind}`)
+    : t('worldMemory.item.kindsByHolder.other')
 }
 
 function condTag(condition) {
@@ -229,12 +239,11 @@ function condTag(condition) {
 }
 
 function reasonLabel(reason) {
-  const map = {
-    spawn: '开局', initial: '初始', craft: '制作', loot: '拾取', trade: '交易',
-    gift: '赠予', consume: '消耗', drink: '饮用', decay: '腐坏', wear: '磨损',
-    break: '折断', repair: '修理'
-  }
-  return map[reason] || reason || '—'
+  const keys = [
+    'spawn', 'initial', 'craft', 'loot', 'trade', 'gift',
+    'consume', 'drink', 'decay', 'wear', 'break', 'repair'
+  ]
+  return keys.includes(reason) ? t(`worldMemory.item.reasons.${reason}`) : reason || '—'
 }
 </script>
 
@@ -256,9 +265,9 @@ function reasonLabel(reason) {
 
 .it-f-holder { width: 320px; }
 .it-spacer { flex: 1; }
-.it-count { color: var(--text-tertiary); font-size: 13px; }
-.it-dim { color: var(--text-tertiary); font-size: 12px; }
-.it-mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+.it-count { color: var(--text-tertiary); font-size: var(--fs-body-sm); }
+.it-dim { color: var(--text-tertiary); font-size: var(--fs-meta); }
+.it-mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: var(--fs-meta); }
 .it-name { color: var(--text-primary); font-weight: 500; }
 .it-mini { margin-left: 6px; }
 .it-plus { color: #2f9e44; }
@@ -267,7 +276,7 @@ function reasonLabel(reason) {
 .it-empty {
   padding: 32px;
   border: 1px dashed var(--border-l2);
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   color: var(--text-secondary);
   line-height: 1.7;
 }
@@ -285,7 +294,7 @@ function reasonLabel(reason) {
   flex-direction: column;
   min-height: 0;
   border: 1px solid var(--border-l1);
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   background: var(--bg-layer-1);
   overflow: hidden;
 }
@@ -312,11 +321,11 @@ function reasonLabel(reason) {
 .it-slot {
   flex: 1;
   border: 1px solid var(--border-l1);
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   padding: 10px 12px;
   background: var(--bg-layer-2);
 }
 
-.it-slot-label { color: var(--text-tertiary); font-size: 12px; margin-bottom: 4px; }
+.it-slot-label { color: var(--text-tertiary); font-size: var(--fs-meta); margin-bottom: 4px; }
 .it-slot-value { color: var(--text-primary); }
 </style>

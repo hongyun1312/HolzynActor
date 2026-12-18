@@ -22,7 +22,7 @@ import com.holzyn.actor.shared.error.BizException;
 import com.holzyn.actor.shared.util.NpcRefs;
 import com.holzyn.actor.shared.error.PageResult;
 import com.holzyn.actor.shared.port.IdentityPort;
-import com.holzyn.actor.shared.port.ProjectPort;
+import com.holzyn.actor.shared.port.project.ProjectPort;
 import com.holzyn.actor.shared.kernel.SimClock;
 import com.holzyn.actor.domain.memory.common.ActorMemoryTypes;
 import com.holzyn.actor.shared.util.MemoryDedup;
@@ -62,8 +62,8 @@ import java.util.Map;
  * <b>保留策略</b>（每项目上限滚动软删 + 归档内软删超保留期物理清理）。</p>
  * <p>关键语义：归档<b>原文保留</b>（不摘要化，保 raw 记录）；<b>不参与日常注入</b>
  * （对话/决策/感知检索范围限定 L1+L2+L3，本服务仅按需检索/导出）。</p>
- * <p>超龄判定（对齐 §8.1 age）：重要度 ≥ {@code stale-importance-threshold}（默认 3，复用 R3 阈值）
- * 且 距上次复核超 {@code stale-after-game-days}（默认 3，复用 R3 阈值，last_access_at 优先/created_at 兜底）
+ * <p>超龄判定（对齐 §8.1 age）：重要度 ≥ {@code stale-importance-threshold}（默认 3，复用 阈值）
+ * 且 距上次复核超 {@code stale-after-game-days}（默认 3，复用 阈值，last_access_at 优先/created_at 兜底）
  * 且 access_count ≤ {@code low-access-count}（默认 1，长期无访问）——仅角色级 semantic/episodic 参与
  * （项目级大事记与 reflection/plan 不参与超龄归档，防误删世界史/洞察）。</p>
  * <p>反思降级（对齐 §8.1 downgraded）：反思成功后其证据记忆中重要度 ≤ {@code downgrade-importance-threshold}
@@ -150,11 +150,11 @@ public class MemoryArchiveService {
     @Value("${holzyn.actor.memory.archive.downgrade-importance-threshold:3}")
     private int downgradeImportanceThreshold;
 
-    /** 超龄判定复用 R3：重要度阈值（默认 3，与 AgentMemoryService stale-importance-threshold 对齐） */
+    /** 超龄判定复用：重要度阈值（默认 3，与 AgentMemoryService stale-importance-threshold 对齐） */
     @Value("${holzyn.actor.memory.archive.stale-importance-threshold:3}")
     private int staleImportanceThreshold;
 
-    /** 超龄判定复用 R3：超期游戏日阈值（默认 3，与 AgentMemoryService stale-after-game-days 对齐） */
+    /** 超龄判定复用：超期游戏日阈值（默认 3，与 AgentMemoryService stale-after-game-days 对齐） */
     @Value("${holzyn.actor.memory.archive.stale-after-game-days:3}")
     private int staleAfterGameDays;
 
@@ -175,15 +175,14 @@ public class MemoryArchiveService {
     @Autowired(required = false)
     private SimClock simClock;
     /** 当前用户端口（归属校验；字段注入，纯数据测试可置空跳过） */
-    @Autowired(required = false)
+    @Autowired
     private IdentityPort identityPort;
 
     /**
-     * 世界运行时门控（用户需求：启动全静止，进入沙盘才运行；null=未装配[单测]不过滤——
-     * 未运行世界跳过归档维护，世界静止=数据静止）
+     * 世界运行时门控（用户需求：启动全静止，进入沙盘才运行）。
      */
-    @Autowired(required = false)
-    private com.holzyn.actor.shared.port.DecisionActivationPort runtimeGate;
+    @Autowired
+    private com.holzyn.actor.shared.port.decision.DecisionActivationPort runtimeGate;
 
     /** Jackson 序列化器（导出 JSON，线程安全静态复用） */
     private static final ObjectMapper MAPPER = new ObjectMapper();
@@ -1015,7 +1014,7 @@ public class MemoryArchiveService {
             List<Long> projects = projectPort.allProjectIds();
             for (Long projectId : projects) {
                 // 世界运行时门控：未运行世界跳过归档维护（世界静止=数据静止）
-                if (runtimeGate != null && !runtimeGate.isActive(projectId)) {
+                if (!runtimeGate.isActive(projectId)) {
                     continue;
                 }
                 if (ageScanEnabled) {
@@ -1042,19 +1041,14 @@ public class MemoryArchiveService {
     }
 
     /**
-     * 世界闸门（V1.1.2-beta.1 M4）：世界未挂载时维护任务<b>零 DB 写入、零 AI 调用</b>（AC12）。
-     * 未装配（单测直接 {@code new}）时退化为直接执行；字段注入不改构造器（AGENTS §8.1.2）。
+ * 世界闸门（V1.1.2-beta.1）：世界未挂载时维护任务零 DB 写入、零 AI 调用（AC12）。
      */
-    @Autowired(required = false)
-    private com.holzyn.actor.shared.port.WorldGatePort worldGate;
+    @Autowired
+    private com.holzyn.actor.shared.port.project.WorldGatePort worldGate;
 
     /** 经世界闸门执行；未装配闸门（单测）时直接执行 */
     private void gated(String name, Runnable body) {
-        if (worldGate == null) {
-            body.run();
-        } else {
             worldGate.tryMaintenance(name, body);
-        }
     }
 
     // ==================== 私有辅助 ====================
@@ -1063,7 +1057,7 @@ public class MemoryArchiveService {
      * 校验项目归属当前用户（越权抛 404；纯数据测试上下文跳过）。
      */
     private void requireProject(Long projectId) {
-        if (identityPort == null || projectPort == null) {
+        if (projectPort == null) {
             return;
         }
         if (!projectPort.existsForUser(projectId, identityPort.currentUserId())) {

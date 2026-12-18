@@ -22,7 +22,7 @@ import com.holzyn.actor.domain.world.service.InfoDiffusionService;
 import com.holzyn.actor.domain.world.service.MacroScheduler;
 import com.holzyn.actor.domain.world.service.WorldFrameService;
 import com.holzyn.actor.domain.world.service.WorldMemoryService;
-import com.holzyn.actor.shared.port.WorldTickPort;
+import com.holzyn.actor.shared.port.world.WorldTickPort;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 

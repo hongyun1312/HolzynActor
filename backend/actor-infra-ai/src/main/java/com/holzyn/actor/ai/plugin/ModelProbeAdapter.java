@@ -20,9 +20,9 @@ package com.holzyn.actor.ai.plugin;
 
 import com.holzyn.actor.ai.spring.ChatModelProbe;
 import com.holzyn.actor.ai.spring.ModelCatalogClient;
-import com.holzyn.actor.shared.dto.AiProviderConfig;
-import com.holzyn.actor.shared.dto.ModelProbeResult;
-import com.holzyn.actor.shared.port.ModelProbePort;
+import com.holzyn.actor.shared.dto.ai.AiProviderConfig;
+import com.holzyn.actor.shared.dto.platform.ModelProbeResult;
+import com.holzyn.actor.shared.port.platform.ModelProbePort;
 
 import java.util.List;
 import java.util.Map;

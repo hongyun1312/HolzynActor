@@ -20,7 +20,7 @@ package com.holzyn.actor.domain.world.service;
 
 import com.holzyn.actor.shared.port.IdentityPort;
 import com.holzyn.actor.shared.util.WorldEventCommands;
-import com.holzyn.actor.shared.port.WorldEventPublishPort;
+import com.holzyn.actor.shared.port.world.WorldEventPublishPort;
 import com.holzyn.actor.domain.world.config.MacroProperties;
 import com.holzyn.actor.domain.world.config.MacroTemplate;
 import com.holzyn.actor.domain.world.entity.ActorWorldMacroEvent;
@@ -172,7 +172,7 @@ public class MacroEventService {
         // 回灌：信息包（扩散源头）+ 帧「社会宏观」板块追加
         macroFeedbackService.onMacroEvent(projectId, gameDay, ev, namedNpc);
         // ：中观协调——重大事件 → 组织指令下发（未装配[单测]跳过零阻断）
-        // ⚠️ R1 + 纪律：指令生成含 AI（generateDirective，10~105s）——
+        // ⚠️ + 纪律：指令生成含 AI（generateDirective，10~105s）——
         // 改经 AfterCommit 提交后执行（事务内→延迟到提交后；事务外→立即），AI 不再持本事务
         // 的写锁；宏观 tick 本身已由 MacroScheduler 异步化（引擎线程零阻塞）。
         if (mesoCoordinationService != null) {

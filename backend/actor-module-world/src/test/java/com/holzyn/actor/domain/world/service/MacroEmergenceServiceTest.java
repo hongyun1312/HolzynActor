@@ -33,7 +33,7 @@ import com.holzyn.actor.domain.world.service.MacroEmergenceService;
 import com.holzyn.actor.domain.world.service.MacroStateService;
 
 /**
- * 二阶涌现检测服务单元测试（宏观社会演化系统 M6.6，domain/world/service，同包）。
+ * 二阶涌现检测服务单元测试（宏观社会演化系统.6，domain/world/service，同包）。
  * <p>职责：验证行为类分组、达标判定（minMembers/比例）、冷却、涌现落库+成员明细、
  * 叠加入账（source=emergence）、排除自引用（防自我强化）、规则叙事、AI 回退、读接口。</p>
  */

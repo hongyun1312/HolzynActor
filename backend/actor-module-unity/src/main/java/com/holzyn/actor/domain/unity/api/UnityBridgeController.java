@@ -25,9 +25,9 @@ import com.holzyn.actor.domain.unity.service.UnityInitService;
 import com.holzyn.actor.domain.unity.service.UnitySessionRegistry;
 import com.holzyn.actor.shared.error.BizException;
 import com.holzyn.actor.shared.error.R;
-import com.holzyn.actor.shared.port.DecisionActivationPort;
-import com.holzyn.actor.shared.port.ProjectPort;
-import com.holzyn.actor.shared.port.SandboxInterventionPort;
+import com.holzyn.actor.shared.port.decision.DecisionActivationPort;
+import com.holzyn.actor.shared.port.project.ProjectPort;
+import com.holzyn.actor.shared.port.map.SandboxInterventionPort;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -58,7 +58,7 @@ import java.util.Map;
  * <li>不再持有 {@code SandboxController}——<b>控制器调控制器</b>的形态被消灭，改为经契约调用
  * 沙盘干预服务；响应仍是原 JSON（契约以字符串透传），客户端零感知。</li>
  * <li>不再持有 {@code RealtimeDecisionActivationService}——连接标记与激活判定都走
- * {@link DecisionActivationPort}，agent 构件 B13 收口时只换实现。</li>
+ * {@link DecisionActivationPort}，agent 构件 收口时只换实现。</li>
  * </ol>
  */
 @Slf4j

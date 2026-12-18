@@ -39,13 +39,13 @@ import com.holzyn.actor.domain.growth.stage.GrowthStageConstraint;
 import com.holzyn.actor.domain.growth.stage.GrowthStageConstraintRepository;
 import com.holzyn.actor.domain.growth.stage.GrowthStageGate;
 import com.holzyn.actor.domain.growth.stage.GrowthStageGateRepository;
-import com.holzyn.actor.shared.port.TestGatePort;
-import com.holzyn.actor.shared.dto.NpcDiagnosticView;
-import com.holzyn.actor.shared.dto.OffspringBrief;
+import com.holzyn.actor.shared.port.platform.TestGatePort;
+import com.holzyn.actor.shared.dto.character.NpcDiagnosticView;
+import com.holzyn.actor.shared.dto.growth.OffspringBrief;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
-import com.holzyn.actor.shared.port.GrowthDebugPort;
-import com.holzyn.actor.shared.port.NpcDiagnosticsPort;
-import com.holzyn.actor.shared.port.WorldClockReadPort;
+import com.holzyn.actor.shared.port.growth.GrowthDebugPort;
+import com.holzyn.actor.shared.port.character.NpcDiagnosticsPort;
+import com.holzyn.actor.shared.port.world.WorldClockReadPort;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -99,12 +99,10 @@ public class GrowthDebugController {
     private final TestGatePort testGatePort;
 
     /**
-     * 地点读口（权威坐标 → 要素 → 归属住户；null=未装配）。
-     * <p>字段注入而非 final：既有多处测试按 {@code @RequiredArgsConstructor} 的签名单建本类，
-     * 改构造器会让那些测试大改（AGENTS.md 8.1.2「禁止修改既有服务的构造器签名」同口径）。</p>
+     * 地点读口（权威坐标 → 要素 → 归属住户）。
      */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.holzyn.actor.shared.port.SpatialQueryPort placeView;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.holzyn.actor.shared.port.map.SpatialQueryPort placeView;
     private final tools.jackson.databind.ObjectMapper objectMapper;
     /** 人格演化（shift/assess 测试操作 + shift-log 只读） */
     private final PersonalityShiftService personalityShiftService;
@@ -138,7 +136,7 @@ public class GrowthDebugController {
     private com.holzyn.actor.domain.growth.lineage.FamilyGenesisService familyGenesisService;
 
     /** 当前用户（无登录态时为 null → 建档走确定性推断，不调 AI） */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @org.springframework.beans.factory.annotation.Autowired
     private com.holzyn.actor.shared.port.IdentityPort currentUserProvider;
 
     // ==================== 只读观测 ====================
@@ -250,7 +248,7 @@ public class GrowthDebugController {
     /**
      * 决策口径的空间（走 {@code ensureSpace}）：位置变化时按新地点零 AI 重算，并回显地点与候选。
      *
-     * <p><b>为什么需要这个只读口（2026-11-05）</b>：「环境进入决策」不能只验提示词里有没有那句话，
+ * <p><b>为什么需要这个只读口</b>：「环境进入决策」不能只验提示词里有没有那句话，
      * 必须能直接看到<b>候选集</b>随地点变化——站在阿珍家门口时选项应是「敲门/门外等」，
      * 站在自家灶房时是「生火做饭/取用工具」。这个接口把地点快照、空间来源、触发码、候选与禁止项
      * 一次列出来，供测试逐位比对。</p>
@@ -273,17 +271,15 @@ public class GrowthDebugController {
         GrowthSpace space = growthSpaceService.ensureSpace(projectId, npcRef, gs);
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("gameSecond", gs);
-        if (placeView != null) {
-            com.holzyn.actor.shared.dto.MapPlaceView place = placeView.placeAt(projectId, npcRef);
-            Map<String, Object> p = new LinkedHashMap<>();
-            p.put("name", place.name());
-            p.put("category", place.category());
-            p.put("known", place.known());
-            p.put("ownHome", place.atOwnHome());
-            p.put("othersHome", place.atOthersHome());
-            out.put("place", p);
-            out.put("arrivedAfter", placeView.arrivedAfter(projectId, npcRef, space == null ? null : space.getGameSecond()));
-        }
+        com.holzyn.actor.shared.dto.map.MapPlaceView place = placeView.placeAt(projectId, npcRef);
+        Map<String, Object> p = new LinkedHashMap<>();
+        p.put("name", place.name());
+        p.put("category", place.category());
+        p.put("known", place.known());
+        p.put("ownHome", place.atOwnHome());
+        p.put("othersHome", place.atOthersHome());
+        out.put("place", p);
+        out.put("arrivedAfter", placeView.arrivedAfter(projectId, npcRef, space == null ? null : space.getGameSecond()));
         if (space != null) {
             out.put("source", space.getSource());
             out.put("triggerCode", space.getTriggerCode());

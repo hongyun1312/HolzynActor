@@ -28,8 +28,8 @@ import java.util.function.Supplier;
 /**
  * AI 调用追踪上下文的唯一落点（静态 ThreadLocal 门面）。
  *
- * <p><b>为什么在 ops 构件而不是 {@code actor-support}</b>（R8-M5 归位）：
- * {@code support} 的准入边界要求「每个公共类型至少被 2 个构件复用」——R8 把
+ * <p><b>为什么在 ops 构件而不是 {@code actor-support}</b>（归位）：
+ * {@code support} 的准入边界要求「每个公共类型至少被 2 个构件复用」—— 把
  * {@code TraceContextPortAdapter} 下沉到本构件后，直接引用本类的只剩 ops 一个；
  * 其余业务模块一律走 {@code shared.port.TraceContextPort}（契约），不再看见静态门面。
  * 而载荷是 ops 的落库模型（{@code AiCallTrace} + {@code actor_ai_call_log}），
@@ -46,7 +46,7 @@ import java.util.function.Supplier;
  * 单独抽成顶层类型只会让「公共面」变大而不增加任何复用；
  * 嵌套让「本包对外只有一件事：追踪上下文」在字节码层面就成立。</p>
  *
- * <p><b>三层语义</b>（沿用 B5 立基的口径，逐位不变）</p>
+ * <p><b>三层语义</b>（沿用 立基的口径，逐位不变）</p>
  * <ul>
  * <li><b>业务动作级 trace_id 贯穿</b>：{@link #withTrace} 包裹一次业务动作，块内所有
  * {@link #run} 创建的调用共享同一 trace_id；{@link #beginTrace} / {@link #endTrace} 是命令式版本，

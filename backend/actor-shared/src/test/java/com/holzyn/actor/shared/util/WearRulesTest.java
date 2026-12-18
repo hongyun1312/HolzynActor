@@ -86,9 +86,9 @@ class WearRulesTest {
         // 武器口径不变
         assertEquals("锋利", WearRules.describe(100, true));
         // 装备视图按槽位/分类取措辞：body 槽的粗布衣不能出现「锋利」
-        assertEquals("齐整", new com.holzyn.actor.shared.dto.EquipmentView(
+        assertEquals("齐整", new com.holzyn.actor.shared.dto.item.EquipmentView(
                 "body", "粗布衣", "粗布衣", "wearable", 1, 100, 100, 0L).conditionLabel());
-        assertEquals("锋利", new com.holzyn.actor.shared.dto.EquipmentView(
+        assertEquals("锋利", new com.holzyn.actor.shared.dto.item.EquipmentView(
                 "hand", "柴刀", "柴刀", "weapon", 1, 100, 100, 0L).conditionLabel());
     }
 

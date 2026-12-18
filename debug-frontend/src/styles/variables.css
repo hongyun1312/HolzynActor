@@ -1,6 +1,6 @@
 /* ============================================================
    HolzynActor 调试前端 · 设计令牌（DSH 风格分层体系 · 浅/深双主题 + 可换肤主色）
-   —— 与主前端 frontend/src/shared/styles/variables.css 同源移植（2026-08-20 依用户要求统一 UI）。
+ —— 与主前端 frontend/src/shared/styles/variables.css 同源移植（依用户要求统一 UI）。
    用法：
    - 浅色：:root 默认；深色：<html data-theme="dark">（JS 设置，见 src/theme/index.js）
    - 主色：--accent 由 JS 动态设置（默认 DeepSeek 蓝 #4176E6），衍生色用 color-mix 自动生成
@@ -174,7 +174,7 @@
   --el-disabled-bg-color: var(--bg-layer-2);
   --el-mask-color: var(--bg-mask);
 
-  /* ===== Element Plus 语义色深色适配（对齐主前端 2026-08-19 适配）===== */
+  /* ===== Element Plus 语义色深色适配（对齐主前端 适配）===== */
   --el-color-primary: var(--accent);
   --el-color-primary-light-3: color-mix(in srgb, var(--accent) 70%, #000);
   --el-color-primary-light-5: color-mix(in srgb, var(--accent) 50%, #000);

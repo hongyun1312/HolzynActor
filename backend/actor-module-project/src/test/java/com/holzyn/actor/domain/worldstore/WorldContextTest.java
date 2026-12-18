@@ -13,7 +13,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 世界上下文（GLOBAL 标记）语义（V1.1.2-beta.1 M2）。
+ * 世界上下文（GLOBAL 标记）语义（V1.1.2-beta.1）。
  *
  * <p>这个类只有几十行，却是整套分档方案安全性论证的支点：如果"显式全局"标记会漏、
  * 会粘在复用线程上、或被异常路径遗留，后果就是**某个世界的写入落到目录库**

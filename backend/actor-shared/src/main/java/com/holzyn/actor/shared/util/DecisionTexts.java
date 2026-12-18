@@ -169,7 +169,13 @@ public final class DecisionTexts {
             String act = action == null || action.isBlank() ? "忙于日常事务" : action.trim();
             String tgt = target == null ? "" : target.trim();
             String actionType = inferActionType(act, tgt);
-            String reasoning = "此刻想" + act;
+            // A programmatic candidate carries no stated motive. The old value was
+            // "此刻想" + action, which reads as a reason while only repeating the action
+            // (「清理水渠 理由：此刻想清理水渠」), so only the generic candidates that do have
+            // a driver keep a motive; everything else leaves it empty and the display layer
+            // simply omits it.
+            String reasoning = KEY_REST.equals(key) ? "手头的事告一段落，先歇口气"
+                    : KEY_CHAT.equals(key) ? "想找个熟人搭两句话" : "";
             int priority = generic && KEY_REST.equals(key) ? 1 : (generic && KEY_CHAT.equals(key) ? 2 : 3);
             int duration = 30;
             decision = new LinkedHashMap<>();

@@ -37,10 +37,10 @@ import java.time.LocalDateTime;
  * （身份/背景/性格/说话风格/目标/能力等，persona_json），但<b>无记忆、无状态、
  * 无自主行动</b>（玩家=用户本人，不是被模拟对象）。relation_settings_json 存每角色
  * 「与我的关系」设定（过往/身份关系/态度，决策 ⑦），注入对谈上下文。</p>
- * <p><b>表名说明（设计偏差 2026-10-12 M1）</b>：设计稿 §7 拟定 actor_player_profile，
+ * <p><b>表名说明（设计偏差）</b>：设计稿 §7 拟定 actor_player_profile，
  * 对谈表族统一 actor_talk_* 前缀（与旧世界联动对话表 actor_dialogue* 区分）。</p>
- * <p><b>M1 只建表</b>：编辑流程在 M3（重构账户档案创建流程）落地；
- * M1 阶段 `DialogueRelationService.playerNameOf` 兜底账户昵称。</p>
+ * <p><b> 只建表</b>：编辑流程在 （重构账户档案创建流程）落地；
+ * 阶段 `DialogueRelationService.playerNameOf` 兜底账户昵称。</p>
  */
 @Data
 @Entity
@@ -78,11 +78,11 @@ public class ActorPlayerProfile {
     /** 更新时间 */
     @Column(name = "updated_at")
     private LocalDateTime updatedAt;
-    /** 世界时间轴（游戏秒）：R5 起由 {@code WorldTimeListener} 统一填充，读不到时钟写 0 并告警。 */
+    /** 世界时间轴（游戏秒）： 起由 {@code WorldTimeListener} 统一填充，读不到时钟写 0 并告警。 */
     @Column(name = "game_second")
     private Long gameSecond;
 
-    /** 乐观锁版本号（R5 标准列）：JPA {@code @Version} 维护，每次更新 +1。 */
+    /** 乐观锁版本号（标准列）：JPA {@code @Version} 维护，每次更新 +1。 */
     @Version
     @Column(name = "row_version", nullable = false)
     private long rowVersion;

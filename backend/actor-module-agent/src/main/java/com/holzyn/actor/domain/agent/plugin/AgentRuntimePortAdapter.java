@@ -24,16 +24,16 @@ import com.holzyn.actor.domain.agent.runtime.RealTimeDecisionService;
 import com.holzyn.actor.shared.util.RunModes;
 import com.holzyn.actor.domain.agent.runtime.StimulusType;
 import com.holzyn.actor.support.tick.TickBarrier;
-import com.holzyn.actor.shared.dto.NpcInnerStateView;
-import com.holzyn.actor.shared.port.AgentRuntimePort;
-import com.holzyn.actor.shared.port.NpcStatePort;
-import com.holzyn.actor.shared.port.WorldEngineConfigPort;
+import com.holzyn.actor.shared.dto.character.NpcInnerStateView;
+import com.holzyn.actor.shared.port.agent.AgentRuntimePort;
+import com.holzyn.actor.shared.port.character.NpcStatePort;
+import com.holzyn.actor.shared.port.world.WorldEngineConfigPort;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 
 /**
- * 代理运行时端口的过渡实现（R7 随 agent 构件收口）。
+ * 代理运行时端口的过渡实现（随 agent 构件收口）。
  *
  * <p><b>为什么每个协作者都走 {@link ObjectProvider}</b>：这四个组件在裁剪装配（单测、决策层
  * fail-closed、Unity 主导的纯大脑部署）下都可能不存在，而 npc 的状态推进会照常跑——

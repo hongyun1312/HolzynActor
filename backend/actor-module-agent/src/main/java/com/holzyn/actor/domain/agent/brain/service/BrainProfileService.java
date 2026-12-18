@@ -18,9 +18,9 @@
 
 package com.holzyn.actor.domain.agent.brain.service;
 
-import com.holzyn.actor.shared.dto.AgentProfileView;
-import com.holzyn.actor.shared.dto.CharacterProfileView;
-import com.holzyn.actor.shared.port.AgentProfilePort;
+import com.holzyn.actor.shared.dto.character.AgentProfileView;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
+import com.holzyn.actor.shared.port.character.AgentProfilePort;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
 import com.holzyn.actor.shared.util.NpcRefs;
 import lombok.RequiredArgsConstructor;
@@ -49,7 +49,7 @@ import java.util.List;
  *
  * <p><b>为什么把仓储换成端口</b>：{@code actor_profile_brain} 属 npc 插件
  * （{@code table-owners.yaml}）。本服务保留「缺省档位是什么」这条策略（它才是
- * 脑力档位的产品定义），而「行怎么落、唯一键怎么兜」交给提供方。于是 R3 的
+ * 脑力档位的产品定义），而「行怎么落、唯一键怎么兜」交给提供方。于是 的
  * {@code agent -> npc} 入边被摘掉，档位策略仍住在这里。</p>
  */
 @Slf4j
@@ -66,12 +66,9 @@ public class BrainProfileService {
     private final AgentProfilePort agentProfilePort;
 
     /**
-     * 角色读取端口（启动补行要遍历存量角色）。
-     *
-     * <p>字段注入保持构造器单参不变（存量单测直接 {@code new BrainProfileService(port)} 零改动）；
-     * 未装配时 {@link #backfillExisting()} 退化为「无可补行」返回 0。</p>
+     * 角色读取端口（启动补行要遍历存量角色）。字段注入保持构造器单参不变（存量单测直接 {@code new BrainProfileService(port)} 零改动）；。
      */
-    @Autowired(required = false)
+    @Autowired
     private CharacterQueryPort characterQueryPort;
 
     /**
@@ -173,10 +170,6 @@ public class BrainProfileService {
      * @return 已确保补行的智能体数量（含已有行）
      */
     public int backfillExisting() {
-        if (characterQueryPort == null) {
-            log.debug("[脑力配置] 角色读取端口未装配，跳过存量补行");
-            return 0;
-        }
         List<CharacterProfileView> all;
         try {
             // 一行一档：未删除角色在全表里只出现一次，按行自带 type 列分流（不再分别遍历两张表）
@@ -236,7 +229,7 @@ public class BrainProfileService {
         }
         // ：special/ordinary 是「类型」不是前缀，此处按意图 B 处理——查 actor_profile.type
         // （本方法上游无 projectId，走不做项目校验的宽松解析；解析器未装配时按特殊型回退）
-        String type = characterQueryPort == null ? null : characterQueryPort.typeOfLenient(characterRef);
+        String type = characterQueryPort.typeOfLenient(characterRef);
         boolean special = type == null || !NpcRefs.TYPE_COMMON.equals(type);
         return new ParsedRef(special ? TYPE_SPECIAL : TYPE_ORDINARY, id);
     }

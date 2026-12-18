@@ -24,31 +24,32 @@ import tools.jackson.databind.node.ObjectNode;
 import com.holzyn.actor.domain.craft.config.CraftProperties;
 import com.holzyn.actor.domain.craft.entity.ActorCraftJob;
 import com.holzyn.actor.domain.craft.facility.CraftFacilities;
-import com.holzyn.actor.shared.dto.CraftJobResult;
+import com.holzyn.actor.shared.dto.item.CraftJobResult;
 import com.holzyn.actor.shared.util.CraftOutputKind;
-import com.holzyn.actor.shared.dto.CraftRecipeView;
+import com.holzyn.actor.shared.dto.item.CraftRecipeView;
 import com.holzyn.actor.domain.craft.model.CraftRejectedException;
-import com.holzyn.actor.shared.dto.CraftStartRequest;
+import com.holzyn.actor.shared.dto.item.CraftStartRequest;
 import com.holzyn.actor.domain.craft.model.InsufficientMaterialException;
-import com.holzyn.actor.shared.dto.MaterialGap;
-import com.holzyn.actor.shared.dto.RecipeInput;
+import com.holzyn.actor.shared.dto.item.MaterialGap;
+import com.holzyn.actor.shared.dto.item.RecipeInput;
 import com.holzyn.actor.domain.craft.repository.ActorCraftJobRepository;
 import com.holzyn.actor.domain.item.config.ItemProperties;
 import com.holzyn.actor.domain.item.entity.ActorItemDef;
 import com.holzyn.actor.domain.item.entity.ActorItemRecipe;
 import com.holzyn.actor.shared.util.CraftRules;
+import com.holzyn.actor.shared.util.ItemAvailability;
 import com.holzyn.actor.shared.util.ItemRefs;
-import com.holzyn.actor.shared.dto.ItemView;
-import com.holzyn.actor.shared.port.InventoryPort;
+import com.holzyn.actor.shared.dto.item.ItemView;
+import com.holzyn.actor.shared.port.item.InventoryPort;
 import com.holzyn.actor.domain.item.repository.ActorItemRecipeRepository;
 import com.holzyn.actor.domain.item.service.InventoryService;
-import com.holzyn.actor.shared.dto.CharacterProfileView;
-import com.holzyn.actor.shared.dto.WorldLocationView;
-import com.holzyn.actor.shared.dto.WorldFactView;
-import com.holzyn.actor.shared.dto.WorldFactCommand;
-import com.holzyn.actor.shared.port.WorldFactPort;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
+import com.holzyn.actor.shared.dto.world.WorldLocationView;
+import com.holzyn.actor.shared.dto.world.WorldFactView;
+import com.holzyn.actor.shared.dto.world.WorldFactCommand;
+import com.holzyn.actor.shared.port.world.WorldFactPort;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
-import com.holzyn.actor.shared.port.LocationQueryPort;
+import com.holzyn.actor.shared.port.world.LocationQueryPort;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Lazy;
@@ -111,44 +112,36 @@ public class CraftService {
     private InventoryPort inventoryPort;
 
     /**
-     * 事实层（设施占用/建造产物；未装配时跳过，不影响结算）。
-     *
-     * <p>⚠️ {@code @Lazy}：B5 收口后 {@code WorldFactPort} 的适配器构造器注入 {@code FactSweepService}，
-     * 后者把 {@code CraftJobSweepHook} 收进 decayHooks，而本钩子又注入本服务——不延迟就是
-     * {@code WorldFactPort → FactSweepService → CraftJobSweepHook → CraftService → WorldFactPort} 的环
-     * （2026-11-14 上下文冒烟实测）。</p>
+     * 事实层（设施占用/建造产物）。
      */
     @Lazy
-    @Autowired(required = false)
+    @Autowired
     private WorldFactPort worldFactService;
 
     /** 事实查询（读设施现有属性，占用时只改 occupied 三项、不覆盖 open/operator） */
     @Lazy
-    @Autowired(required = false)
+    @Autowired
     private WorldFactPort worldFactQuery;
 
     /** 地点仓储（只读：把地点名翻成 id，给 facility:loc:{id} 与建造落点用） */
-    @Autowired(required = false)
+    @Autowired
     private LocationQueryPort locationRepository;
 
     /**
      * 角色读口（只读：结算时判「人还在不在原地」）。
      *
-     * <p><b> 入边批次</b>：原注入 {@code ActorCharacterRepository}；这里只读一个
+ * <p><b> 入边批次</b>：原注入 {@code ActorCharacterRepository}；这里只读一个
      * {@code location} 字段，换成 {@link CharacterQueryPort} 后 craft 不再 import npc 的 entity/repository。
      * 字段名沿用 legacy 的 {@code characterRepository}。</p>
      */
-    @Autowired(required = false)
+    @Autowired
     private CharacterQueryPort characterRepository;
 
     /**
-     * 记忆端口（M×I 对接：完工后让做的人记住「我亲手打了把刀」；未装配跳过）。
-     *
-     * <p>：原注入 {@code AgentMemoryService}（{@code item -> agent} 边），改走 P12
-     * {@code MemoryPort}；4 参重载等价于旧 5 参的 {@code source=null}，行为不变。</p>
+     * 记忆端口（M×I 对接：完工后让做的人记住「我亲手打了把刀」）。
      */
-    @Autowired(required = false)
-    private com.holzyn.actor.shared.port.MemoryPort memoryPort;
+    @Autowired
+    private com.holzyn.actor.shared.port.memory.MemoryPort memoryPort;
 
     /**
      * 构造（新类允许构造器注入；既有服务不改签名）。
@@ -175,7 +168,7 @@ public class CraftService {
      * @return true=可以开工/结算
      */
     public boolean enabled() {
-        return properties != null && properties.isEnabled() && inventoryPort != null;
+        return properties != null && properties.isEnabled() && ItemAvailability.inventoryPresent(inventoryPort);
     }
 
     /**
@@ -618,7 +611,7 @@ public class CraftService {
      * 三天后 NPC 被问到「你的刀哪来的」只能编。失败只 WARN，不影响已经落地的产物。</p>
      */
     private void rememberCraft(ActorCraftJob job) {
-        if (memoryPort == null || job == null || job.getActorRef() == null) {
+        if (job == null || job.getActorRef() == null) {
             return;
         }
         try {
@@ -637,7 +630,7 @@ public class CraftService {
      * 能被 R-USE-01 门控。写成事实才进入「看得见的」世界层（设计文档 §0.4）。</p>
      */
     private void buildOutput(ActorCraftJob job, String kind, long gameSecond) {
-        if (properties == null || !properties.isBuildFactSync() || worldFactService == null) {
+        if (properties == null || !properties.isBuildFactSync() ) {
             log.info("[制作] 建造事实同步关闭，仅在作业表留痕：job={}", job.getId());
             return;
         }
@@ -682,7 +675,7 @@ public class CraftService {
 
     /** 结算时判定「人还在不在原地」；任一侧未知按「在」（不冤枉人）。 */
     private boolean leftSite(ActorCraftJob job) {
-        if (characterRepository == null || job.getLocationName() == null || job.getLocationName().isBlank()) {
+        if (job.getLocationName() == null || job.getLocationName().isBlank()) {
             return false;
         }
         Long characterId = characterIdOf(job.getActorRef());
@@ -749,7 +742,7 @@ public class CraftService {
      * @return 设施事实；查不到返回 null
      */
     public WorldFactView resolveFacility(Long projectId, String facilityRef, String locationName) {
-        if (projectId == null || worldFactQuery == null) {
+        if (projectId == null ) {
             return null;
         }
         List<String> candidates = new ArrayList<>(2);
@@ -790,7 +783,7 @@ public class CraftService {
      * @param occupied true=占用，false=释放
      */
     private void occupy(ActorCraftJob job, boolean occupied) {
-        if (worldFactService == null || worldFactQuery == null || properties == null) {
+        if (properties == null) {
             return;
         }
         String ref = job.getFacilityRef();
@@ -927,7 +920,7 @@ public class CraftService {
 
     /** 地点名 → 地点 ID（查不到返回 null，不猜）。 */
     private Long locationIdOf(Long projectId, String locationName) {
-        if (projectId == null || locationName == null || locationName.isBlank() || locationRepository == null) {
+        if (projectId == null || locationName == null || locationName.isBlank() ) {
             return null;
         }
         try {
@@ -945,7 +938,7 @@ public class CraftService {
 
     /** 地点 ID → 地点名（查不到返回 null，不编地名）。 */
     private String locationNameOfId(Long locationId) {
-        if (locationId == null || locationRepository == null) {
+        if (locationId == null ) {
             return null;
         }
         try {

@@ -37,18 +37,16 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 制作配置校验（V1.2 I3，2026-11-08）。
+ * Validation of the crafting configuration.
  *
- * <p>本仓库没有任何 {@code @SpringBootTest}，yml 键名拼错不会被既有套件发现，
- * 只会在真实启动时炸（AGENTS §8.4.3）。本测试直载 yml、不启 Spring 上下文。</p>
+ * This repository has no test that loads the whole context, so a mistyped yml key is not discovered by the
+ * existing suites and only fails on a real start. This test loads the yml directly and starts no Spring context.
  *
- * <p>锁定内容：</p>
- * <ol>
- *   <li>制作段挂在 {@code holzyn.actor.craft}（不是 {@code item.craft}）；</li>
- *   <li>默认值与设计一致：<b>默认关</b>、单次 5 份、扫描 50 件、默认 30 分钟、上限 1440 分钟；</li>
- *   <li>关键项可被 {@code HOLOZYN_ACTOR_CRAFT_*} 覆盖（占位符名精确匹配）；</li>
- *   <li>建造事实同步默认开、可见性默认 location。</li>
- * </ol>
+ * The locked content is as follows. The crafting section hangs off the actor craft key rather than under the item
+ * section. The defaults match the design: disabled by default, five batches per job, fifty jobs per sweep, thirty
+ * minutes by default and 1440 minutes at most. The key entries can be overridden by the crafting environment
+ * variables, matching the placeholder names exactly. Building fact synchronisation is on by default and build
+ * visibility defaults to the location scope.
  */
 class CraftYamlTest {
 

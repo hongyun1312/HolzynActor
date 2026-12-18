@@ -19,7 +19,7 @@
 package com.holzyn.actor.app.web;
 
 import com.holzyn.actor.shared.error.BizException;
-import com.holzyn.actor.shared.port.OperatingModePort;
+import com.holzyn.actor.shared.port.world.OperatingModePort;
 import com.holzyn.actor.shared.util.ModeCapabilities;
 import com.holzyn.actor.shared.util.ModeCapabilityState;
 import com.holzyn.actor.shared.util.OperatingMode;
@@ -47,14 +47,15 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * 运行模式接口守卫单元测试。
+ * Unit test of the interceptor that guards interfaces by operating mode.
  *
- * <p>断言的是三件容易写错、错了又不会报错的事：</p>
- * <ol>
- *   <li><b>放行边界</b>：没注解、解析不到项目 ID 时必须放行——守卫误拦会让一次抖动变成全站写失败；</li>
- *   <li><b>拒绝形状</b>：拒绝走 409 而不是 403，且说明里带当前模式（用户要知道该切到哪边）；</li>
- *   <li><b>能力词写错</b>：500 而不是静默放行，否则注解拼错等于把守卫关掉且没人知道。</li>
- * </ol>
+ * It asserts three things that are easy to get wrong and that fail silently.
+ * First, the boundary of passing through: without an annotation, or when the project identifier cannot be
+ * resolved, the request must pass, because a false rejection turns a hiccup into a whole-site write failure.
+ * Second, the shape of a rejection: it returns 409 rather than 403 and names the current mode in the message,
+ * because the user needs to know which mode to switch to.
+ * Third, a mistyped capability name: it returns 500 rather than passing silently, since a typo in the annotation
+ * would otherwise switch the guard off with nobody noticing.
  */
 class ModeCapabilityInterceptorTest {
 
@@ -62,7 +63,7 @@ class ModeCapabilityInterceptorTest {
     private ModeCapabilityInterceptor interceptor;
     private MockHttpServletResponse response;
 
-    /** 世界推进类接口夹具：方法级注解，带自定义理由。 */
+    /** Fixture for a world advance interface: a method-level annotation carrying a custom reason. */
     static class WorldAdvanceApi {
         @RequiresModeCapability(value = ModeCapabilities.WORLD_ADVANCE, reason = "聊天模式下世界不推进")
         public void advance() {
@@ -76,7 +77,7 @@ class ModeCapabilityInterceptorTest {
         }
     }
 
-    /** 整个控制器同属一种能力：类级注解。 */
+    /** The whole controller shares one capability, expressed as a class-level annotation. */
     @RequiresModeCapability(value = ModeCapabilities.WORLD_ADVANCE, reason = "整个控制器都要世界模式")
     static class ClassLevelApi {
         public void anything() {
@@ -90,7 +91,7 @@ class ModeCapabilityInterceptorTest {
         response = new MockHttpServletResponse();
     }
 
-    /** 构造处理器方法（方法名在夹具上是唯一的，不需要参数类型）。 */
+    /** Builds a handler method; method names are unique across the fixtures, so parameter types are unnecessary. */
     private HandlerMethod handler(Object bean, String method) throws NoSuchMethodException {
         return new HandlerMethod(bean, bean.getClass().getMethod(method));
     }
@@ -139,13 +140,13 @@ class ModeCapabilityInterceptorTest {
     void blockedWithoutReasonStillExplains() throws Exception {
         when(port.capabilityOf(1L, ModeCapabilities.WORLD_ADVANCE))
                 .thenReturn(ModeCapabilityState.UNAVAILABLE);
-        when(port.modeOf(1L)).thenReturn(OperatingMode.COMPANION);
+        when(port.modeOf(1L)).thenReturn(OperatingMode.CHAT);
         HandlerMethod handler = handler(new WorldAdvanceApi(), "advanceWithoutReason");
 
         BizException e = assertThrows(BizException.class,
                 () -> interceptor.preHandle(requestWithProjectId(1L), response, handler));
         assertTrue(e.getMessage().startsWith("当前运行模式不允许该操作"), e.getMessage());
-        assertTrue(e.getMessage().contains("companion"), e.getMessage());
+        assertTrue(e.getMessage().contains("chat"), e.getMessage());
     }
 
     @Test
@@ -197,7 +198,7 @@ class ModeCapabilityInterceptorTest {
         assertTrue(e.getMessage().contains("守卫能力词未登记"), e.getMessage());
     }
 
-    /** 能力词拼错的夹具。 */
+    /** Fixture whose capability name is misspelled. */
     static class UnknownTokenApi {
         @RequiresModeCapability("world.advanceX")
         public void advance() {

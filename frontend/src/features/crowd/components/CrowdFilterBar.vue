@@ -11,21 +11,16 @@
   limitations under the License.
   SPDX-License-Identifier: Apache-2.0
 
-  CrowdFilterBar：普通型人群筛选栏（features/crowd/components）。
-  纯提取自 CrowdView.vue 的「筛选条（全部字段可筛：性别/种族/次级种族/归属/职业/所在地/年龄区间/关键词）」：
-  控件顺序、宽度、placeholder、class 名与文案逐字保留。
-  数据口径：filters 由父级持有（只读 props.filters，字段回写走 update:filters，不就地改 props）；
-  下拉候选由外部传入的字段字典条目在本组件内派生；查询/重置/批量删除只发事件，不发请求。
+  Crowd filter bar. Filter state belongs to the parent; this component only emits actions.
+  Dropdown options are derived from the field dictionary entries passed in.
 -->
 <template>
-  <!-- 两行：第一行放「搜索 + 查询/重置」（最常用的入口，按使用习惯放最左），危险操作贴右；
-       第二行放全部字段筛选。改前是十多个控件一条 flex-wrap，搜索框被挤到第七个位置、
-       批量删除混在筛选里，扫视成本高。 -->
+  <!-- Two rows: search and query/reset first, then all field filters. -->
   <div class="filter-bar">
     <div class="fb-row fb-row-main">
       <el-input
         v-model="keywordModel"
-        placeholder="搜索名称 / 角色详情"
+        :placeholder="t('crowd.filter.keywordPlaceholder')"
         clearable
         class="fb-keyword"
         @keyup.enter="emit('search')"
@@ -35,18 +30,18 @@
           ><el-icon><HIcon name="Search" /></el-icon
         ></template>
       </el-input>
-      <el-button type="primary" @click="emit('search')">查询</el-button>
-      <el-button @click="emit('reset')">重置</el-button>
+      <el-button type="primary" @click="emit('search')">{{ t('common.action.query') }}</el-button>
+      <el-button @click="emit('reset')">{{ t('common.action.reset') }}</el-button>
       <span class="fb-spacer"></span>
       <el-button type="danger" plain :disabled="!selectionCount" @click="emit('batch-delete')">
-        批量删除（{{ selectionCount }}）
+        {{ t('crowd.filter.batchDelete', { count: selectionCount }) }}
       </el-button>
     </div>
 
     <div class="fb-row">
       <el-select
         v-model="genderModel"
-        placeholder="性别"
+        :placeholder="t('crowd.fields.gender')"
         clearable
         filterable
         allow-create
@@ -54,11 +49,11 @@
         style="width: 96px"
         @change="emit('search')"
       >
-        <el-option v-for="g in genderOptions" :key="g" :label="g" :value="g" />
+        <el-option v-for="g in genderOptions" :key="g" :label="genderLabel(g)" :value="g" />
       </el-select>
       <el-select
         v-model="raceModel"
-        placeholder="种族"
+        :placeholder="t('crowd.fields.race')"
         clearable
         filterable
         allow-create
@@ -70,7 +65,7 @@
       </el-select>
       <el-select
         v-model="subRaceModel"
-        placeholder="次级种族"
+        :placeholder="t('crowd.fields.subRace')"
         clearable
         filterable
         allow-create
@@ -83,7 +78,7 @@
       </el-select>
       <el-select
         v-model="affiliationModel"
-        placeholder="归属"
+        :placeholder="t('crowd.fields.affiliation')"
         clearable
         filterable
         allow-create
@@ -95,7 +90,7 @@
       </el-select>
       <el-select
         v-model="occupationModel"
-        placeholder="职业"
+        :placeholder="t('crowd.fields.occupation')"
         clearable
         filterable
         allow-create
@@ -107,7 +102,7 @@
       </el-select>
       <el-select
         v-model="locationModel"
-        placeholder="所在地"
+        :placeholder="t('crowd.fields.location')"
         clearable
         filterable
         allow-create
@@ -118,13 +113,13 @@
         <el-option v-for="l in locationOptions" :key="l" :label="l" :value="l" />
       </el-select>
       <span class="fb-age">
-        <span class="muted">年龄</span>
+        <span class="muted">{{ t('crowd.fields.age') }}</span>
         <el-input-number
           v-model="ageMinModel"
           :min="0"
           :max="10000"
           controls-position="right"
-          placeholder="不限"
+          :placeholder="t('crowd.filter.unlimited')"
           style="width: 92px"
         />
         <span class="muted">~</span>
@@ -133,7 +128,7 @@
           :min="0"
           :max="10000"
           controls-position="right"
-          placeholder="不限"
+          :placeholder="t('crowd.filter.unlimited')"
           style="width: 92px"
         />
       </span>
@@ -143,34 +138,37 @@
 
 <script setup>
 /**
- * 筛选栏：性别/种族/次级种族/归属/职业/所在地/年龄区间/关键词 + 查询/重置/批量删除。
- * <p>props.filters 是父级唯一的筛选模型；本组件通过 update:filters 回写整份对象（不修改 props 成员），
- * 因此每次改动的时序与原实现一致（改完立即查询）。</p>
+ * Filter bar: every resident field, age range and keyword, plus query, reset and batch delete.
+ *
+ * Filter state is replaced as a whole through update:filters.
  */
 import { computed } from 'vue'
-import { GENDER_OPTIONS, unique } from '../crowdMeta'
+import { useI18n } from 'vue-i18n'
+import { GENDER_OPTIONS, genderLabel, unique } from '../crowdMeta'
+
+const { t } = useI18n()
 
 const props = defineProps({
-  /** 筛选模型（父级 reactive；字段回写走 update:filters 整份替换） */
+  /** Filter model owned by the parent. */
   filters: { type: Object, required: true },
-  /** 种族字段字典条目（含 level1/level2，用于派生种族与次级种族候选） */
+  /** Race entries with level1 and level2 values. */
   raceEntries: { type: Array, default: () => [] },
-  /** 归属字段字典条目 */
+  /** Affiliation entries. */
   affiliationEntries: { type: Array, default: () => [] },
-  /** 职业字段字典条目 */
+  /** Occupation entries. */
   occupationEntries: { type: Array, default: () => [] },
-  /** 所在地候选（世界观地点表 + 既有居民地点） */
+  /** Location candidates from the world and existing residents. */
   locationOptions: { type: Array, default: () => [] },
-  /** 表格已勾选行数（批量删除按钮的计数与可用性） */
+  /** Selected row count for the batch delete button. */
   selectionCount: { type: Number, default: 0 }
 })
 
 const emit = defineEmits(['search', 'reset', 'race-change', 'batch-delete', 'update:filters'])
 
-/** 性别候选（与编辑弹窗共用同一份常量） */
+/** Gender values shared with the resident dialog. */
 const genderOptions = GENDER_OPTIONS
 
-/** 筛选字段 → 可 v-model 的读写代理（读 props.filters，写回整份对象）。 */
+/** Build a readable and writable model that replaces the whole filter object. */
 function filterModel(key) {
   return computed({
     get: () => props.filters[key],
@@ -188,7 +186,7 @@ const ageMinModel = filterModel('ageMin')
 const ageMaxModel = filterModel('ageMax')
 const keywordModel = filterModel('keyword')
 
-/** 筛选/编辑下拉选项（取自字段字典，去重保序）。 */
+/** Filter dropdown options derived from the field dictionary. */
 const raceOptions = computed(() => unique(props.raceEntries.map((r) => r.level1)))
 const subRaceOptions = computed(() =>
   unique(
@@ -231,9 +229,9 @@ const occupationOptions = computed(() => unique(props.occupationEntries.map((r) 
 }
 .muted {
   color: var(--text-secondary);
-  font-size: 0.8rem;
+  font-size: var(--fs-body);
 }
-/* 窄屏：搜索框与筛选控件各自整行，避免挤成残缺一行 */
+/* Narrow screens: the search box spans the row. */
 @media (max-width: 900px) {
   .fb-keyword {
     width: 100%;

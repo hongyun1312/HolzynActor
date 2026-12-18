@@ -21,11 +21,11 @@ package com.holzyn.actor.domain.growth.lineage;
 import com.holzyn.actor.shared.util.NpcRefs;
 import com.holzyn.actor.domain.growth.config.GrowthProperties;
 import com.holzyn.actor.domain.growth.genetic.GenomeService;
-import com.holzyn.actor.shared.dto.CharacterRelationView;
-import com.holzyn.actor.shared.dto.NpcDiagnosticView;
+import com.holzyn.actor.shared.dto.character.CharacterRelationView;
+import com.holzyn.actor.shared.dto.character.NpcDiagnosticView;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
-import com.holzyn.actor.shared.port.NpcDiagnosticsPort;
-import com.holzyn.actor.shared.port.WorldClockReadPort;
+import com.holzyn.actor.shared.port.character.NpcDiagnosticsPort;
+import com.holzyn.actor.shared.port.world.WorldClockReadPort;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -36,36 +36,32 @@ import java.util.Optional;
 import java.util.Random;
 
 /**
- * 开局家族与基因建档编排（M3–M4）。
+ * Family and genome archiving at world start, in two scopes.
  *
- * <p><b>一句话</b>：让每个世界开局就有一张真实的家谱——每个角色有性别年龄与出生时刻，
- * 有父母、可能有配偶与子女，并且都有基因档案（有父母的按孟德尔重组，没父母的按人格反推）。</p>
+ * {@link #ensure} is the full pass and serves the manual backfill runner: complete the growth profiles,
+ * plan a family graph from surnames and bands, write marriage and parent edges, then file the genomes.
+ * {@link #ensureProfileAndGenome} is the initialisation pass: profiles and genomes, no kinship edge.
  *
- * <p><b>四步（顺序不可换）</b>：
- * <ol>
- *   <li>{@link ProfileCompletionService} 补齐 {@code gender/age/birth_game_second/stage}；
- *       不补这一步，婚配判定永远不过（婚龄判定读 age，空值按 0 处理）；</li>
- *   <li>{@link FamilyGraphPlanner} 纯函数算一份边计划（同簇聚类 → 代际分层 → 婚配 → 亲子）；</li>
- *   <li>落库：婚姻边走 {@link LineageService#marry}，亲子边走 {@link LineageService#addParentChild}
- *       （两者都自带"已存在则跳过"，所以本方法天然幂等）；</li>
- *   <li>基因建档：先落边、后建基因——这样"有父母的按父母重组"才拿得到父母。</li>
- * </ol></p>
+ * The initialisation pass writes no kinship edge on purpose. Every kinship edge of a new world comes from
+ * the relation web and the resident fill step, and the relation step validates the caps those edges have to
+ * respect (one sibling pair, one collateral pair, no parent edge inside the core cast). A surname-clustering
+ * pass runs after that validation, so it would add back exactly the edges the check had just removed.
  *
- * <p><b>为什么不加 {@code @Transactional}</b>：第 1 步里可能调 AI 判性别年龄（{@code ProfileCompletionService}），
- * 而 AI 调用绝不能包在事务里（AGENTS 8.1.1，H2 行锁跨 AI 时长会锁超时并丢掉已付费的结果）。
- * 本方法只做编排，每一步自己走短事务；中途失败只记录、不抛出（世界初始化不允许被单个角色炸掉）。</p>
+ * No transaction on either method. The profile pass may call the model, and an AI call must stay outside a
+ * transaction: H2 row locks held across a model round trip time out and the paid answer is lost. Each step
+ * opens its own short transaction, and a failure is logged rather than thrown, because one character must
+ * not break a world.
  *
- * <p><b>刻意不做的事</b>：不写 {@code actor_relation} 的 MARRIAGE 行、不广播婚礼事件、
- * 不推进世界时钟。理由：{@code actor_relation} 的写入口属于关系/婚礼链路
- * （{@code MarriageService.performWedding} 会带 AI 叙事与事件广播，开局跑它会制造大量"AI 编的婚礼"），
- * 而谱系页/生育链路只读 {@code actor_growth_lineage}，所以本批只落谱系边。</p>
+ * Deliberately untouched: {@code actor_relation} rows, wedding events and the world clock. The relation table
+ * has its own writer and a wedding carries narration plus a broadcast, so an opening world would start with
+ * invented weddings; the lineage page and the birth chain read {@code actor_growth_lineage} only.
  */
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class FamilyGenesisService {
 
-    /** 每簇每代最大婚配对数的默认口径（与规划器一致，便于日志解释）。 */
+    /** Marriage pairs per band and cluster, kept in step with the planner so logs explain the plan. */
     private static final int MAX_PAIRS = FamilyGraphPlanner.MAX_PAIRS_PER_BAND;
 
     private final NpcDiagnosticsPort npcDiagnosticsPort;
@@ -77,56 +73,56 @@ public class FamilyGenesisService {
     private final WorldClockReadPort worldClockService;
 
     /**
-     * 确定性随机源（R4b-B2；施工图 §4.6 / P150）。
+ * Deterministic random source (build plan 4.6 / P150).
      *
-     * <p>本类两处随机都自带显式种子（{@code projectId} 与 {@code projectId*1000+角色ID}），
-     * 换成 {@code randomOf(seed)} 后序列逐位不变——B 类调用点的唯一收益是「业务代码里不再出现
-     * {@code new Random}」，随机源只从容器来。</p>
+     * Both draws in this class already carry an explicit seed ({@code projectId} and
+     * {@code projectId * 1000 + characterId}), so switching to {@code randomOf(seed)} keeps the sequence
+     * bit for bit; the only gain is that business code no longer builds a {@link Random} itself.
      */
     private final com.holzyn.actor.shared.kernel.DeterministicRandom deterministicRandom;
 
     /**
-     * 建档结果（同时用于调试接口返回与日志）。
+     * Result of one archive pass, used by the debug endpoint and the logs.
      *
-     * @param profilesFixed 补齐成长档案的角色数
+     * @param profilesFixed characters whose growth profile was completed
      *
-     * @param families 识别出的家族簇数
+     * @param families family clusters recognised
      *
-     * @param marriages 本次新写婚姻边数
+     * @param marriages marriage edges written by this pass
      *
-     * @param parentEdges 本次新写亲子边数
+     * @param parentEdges parent edges written by this pass
      *
-     * @param genomes 本次新写基因档案数
+     * @param genomes genome rows written by this pass
      */
     public record Result(int profilesFixed, int families, int marriages, int parentEdges, int genomes) {
 
-        /** 空结果。 */
+        /** Empty result. */
         public static final Result EMPTY = new Result(0, 0, 0, 0, 0);
     }
 
     /**
-     * 用世界时钟当前秒数执行一次建档（幂等）。
+     * Runs one full archive pass at the current world time (idempotent).
      *
-     * @param userId 归属用户（null → 不做 AI 精修）
+     * @param userId owner of the AI usage, null skips the model
      *
-     * @param projectId 项目 ID
+     * @param projectId project id
      *
-     * @return 结果（永不 null）
+     * @return result, never null
      */
     public Result ensure(Long userId, Long projectId) {
         return ensure(userId, projectId, worldClockService.currentEngineGameSecond(projectId));
     }
 
     /**
-     * 执行一次建档（幂等）。
+     * Runs one full archive pass (idempotent): profiles, family graph, edges, genomes.
      *
-     * @param userId 归属用户（null → 不做 AI 精修）
+     * @param userId owner of the AI usage, null skips the model
      *
-     * @param projectId 项目 ID
+     * @param projectId project id
      *
-     * @param gameSecond 世界当前秒数（null → 按 0 处理，出生时刻可能为负）
+     * @param gameSecond current world second, null treated as zero
      *
-     * @return 结果（永不 null）
+     * @return result, never null
      */
     public Result ensure(Long userId, Long projectId, Long gameSecond) {
         if (projectId == null) {
@@ -137,17 +133,10 @@ public class FamilyGenesisService {
         if (chars == null || chars.isEmpty()) {
             return Result.EMPTY;
         }
-        // ① 成长档案补齐（可能触发一次 AI，事务外）
-        int profilesFixed = 0;
-        try {
-            profilesFixed = profileCompletionService.complete(userId, projectId, chars, gs);
-        } catch (Exception e) {
-            log.warn("[家族] 成长档案补齐失败（继续用现有字段）: project={} 原因={}", projectId, e.getMessage());
-        }
+        int profilesFixed = completeProfiles(userId, projectId, chars, gs);
         if (profilesFixed > 0) {
             chars = npcDiagnosticsPort.charactersOfProject(projectId);
         }
-        // ② 规划家族图
         List<FamilyGraphPlanner.CharSnap> snaps = new ArrayList<>();
         for (NpcDiagnosticView c : chars) {
             if (c == null || c.characterId() == null) {
@@ -179,7 +168,78 @@ public class FamilyGenesisService {
             log.warn("[家族] 家族图规划失败: project={} 原因={}", projectId, e.getMessage());
             return new Result(profilesFixed, 0, 0, 0, 0);
         }
-        // ③ 落边（marry / addParentChild 自带幂等；已婚后不再重复配）
+        int marriages = writeMarriages(projectId, plan);
+        int parentEdges = writeParentEdges(projectId, plan);
+        // Genomes come last: a child can only inherit once its parents are on record
+        int genomes = fileGenomes(projectId, chars);
+        Result result = new Result(profilesFixed, plan.families().size(), marriages, parentEdges, genomes);
+        log.info("[家族] 建档完成：project={}, 档案 +{}, 家族 {} 簇（每簇每代 ≤{} 对）, 婚姻 +{}, 亲子 +{}, 基因 +{}",
+                projectId, profilesFixed, plan.families().size(), MAX_PAIRS, marriages, parentEdges, genomes);
+        return result;
+    }
+
+    /**
+     * Runs the initialisation pass: growth profiles and genomes, no kinship edge (idempotent).
+     *
+     * @param userId owner of the AI usage, null skips the model
+     *
+     * @param projectId project id
+     *
+     * @param gameSecond current world second, null treated as zero
+     *
+     * @return result with zero families, marriages and parent edges, never null
+     */
+    public Result ensureProfileAndGenome(Long userId, Long projectId, Long gameSecond) {
+        if (projectId == null) {
+            return Result.EMPTY;
+        }
+        long gs = gameSecond == null ? 0L : gameSecond;
+        List<NpcDiagnosticView> chars = npcDiagnosticsPort.charactersOfProject(projectId);
+        if (chars == null || chars.isEmpty()) {
+            return Result.EMPTY;
+        }
+        int profilesFixed = completeProfiles(userId, projectId, chars, gs);
+        if (profilesFixed > 0) {
+            chars = npcDiagnosticsPort.charactersOfProject(projectId);
+        }
+        int genomes = fileGenomes(projectId, chars);
+        log.info("[家族] 基因建档完成：project={}, 档案 +{}, 基因 +{}（不落婚姻与亲子边）",
+                projectId, profilesFixed, genomes);
+        return new Result(profilesFixed, 0, 0, 0, genomes);
+    }
+
+    /**
+     * Completes gender, age, birth second and stage for every character.
+     *
+     * @param userId owner of the AI usage, null skips the model
+     *
+     * @param projectId project id
+     *
+     * @param chars characters to complete
+     *
+     * @param gameSecond current world second
+     *
+     * @return number of characters whose profile changed, zero when the pass failed
+     */
+    private int completeProfiles(Long userId, Long projectId, List<NpcDiagnosticView> chars, long gameSecond) {
+        try {
+            return profileCompletionService.complete(userId, projectId, chars, gameSecond);
+        } catch (Exception e) {
+            log.warn("[家族] 成长档案补齐失败（继续用现有字段）: project={} 原因={}", projectId, e.getMessage());
+            return 0;
+        }
+    }
+
+    /**
+     * Writes the planned marriage edges, skipping anyone already married and any blood-related pair.
+     *
+     * @param projectId project id
+     *
+     * @param plan family graph plan
+     *
+     * @return number of edges written
+     */
+    private int writeMarriages(Long projectId, FamilyGraphPlanner.Plan plan) {
         int marriages = 0;
         for (FamilyGraphPlanner.MarriagePlan m : plan.marriages()) {
             try {
@@ -187,7 +247,7 @@ public class FamilyGenesisService {
                         || lineageService.isMarried(projectId, m.wifeRef())) {
                     continue;
                 }
-                // 三代内血亲禁婚：规划器已按簇/代隔离，这里再按权威判定复检一次
+                // The planner already isolates clusters and bands; the authoritative check runs again here
                 if (lineageService.isBloodRelated(projectId, m.husbandRef(), m.wifeRef())) {
                     log.warn("[家族] 跳过血亲婚配：{} × {}（家族 {}）", m.husbandRef(), m.wifeRef(), m.familyKey());
                     continue;
@@ -198,11 +258,25 @@ public class FamilyGenesisService {
                 log.warn("[家族] 婚姻边落库失败（跳过）: {} × {} 原因={}", m.husbandRef(), m.wifeRef(), e.getMessage());
             }
         }
+        return marriages;
+    }
+
+    /**
+     * Writes the planned parent edges.
+     *
+     * Only edges that are actually new are counted: counting a skipped existing edge as new made an idempotent
+     * rerun report "parent edges +3" while the table had not changed, which is a log that lies.
+     *
+     * @param projectId project id
+     *
+     * @param plan family graph plan
+     *
+     * @return number of edges written
+     */
+    private int writeParentEdges(Long projectId, FamilyGraphPlanner.Plan plan) {
         int parentEdges = 0;
         for (FamilyGraphPlanner.ParentPlan p : plan.parentEdges()) {
             try {
-                // 只有真的新增了边才计数：改前把「已存在被跳过」也算成新增，
-                // 幂等复跑会报「亲子 +3」而库里一行没变，日志骗人
                 if (lineageService.addParentChild(projectId, p.parentRef(), p.childRef(), p.relation(), p.gameSecond())) {
                     parentEdges++;
                 }
@@ -210,9 +284,23 @@ public class FamilyGenesisService {
                 log.warn("[家族] 亲子边落库失败（跳过）: {} → {} 原因={}", p.parentRef(), p.childRef(), e.getMessage());
             }
         }
-        // ④ 基因建档（先有边，后有基因：有父母才能按父母重组）
-        // 同一角色只算一次：角色清单可能把同一个人给出两次（多来源合并），
-        // 重复遍历会重复建基因行——基因组表按 (project_id, npc_ref) 唯一，第二次就是唯一索引冲突。
+        return parentEdges;
+    }
+
+    /**
+     * Files one genome row per character: inherited from the recorded parents when there are any, inferred
+     * from the persona otherwise.
+     *
+     * A character is visited once even when the roster lists it twice (merged sources), because the genome
+     * table is unique on (project_id, npc_ref) and the second write would be a unique index violation.
+     *
+     * @param projectId project id
+     *
+     * @param chars characters to file
+     *
+     * @return number of rows written
+     */
+    private int fileGenomes(Long projectId, List<NpcDiagnosticView> chars) {
         int genomes = 0;
         java.util.Set<String> genomeSeen = new java.util.LinkedHashSet<>();
         for (NpcDiagnosticView c : chars) {
@@ -221,8 +309,8 @@ public class FamilyGenesisService {
                 continue;
             }
             try {
-                // ensureXxx 对「已有行」会直接回读并返回数据（不是 null），所以计数必须先探一次存在性，
-                // 否则幂等复跑永远报「基因 +2」，与库里 0 新增不符
+                // ensureXxx returns the existing row rather than null, so presence is probed first; otherwise
+                // an idempotent rerun always reports "genomes +2" against zero rows written
                 boolean existed = genomeService.find(projectId, cRef).isPresent();
                 Optional<String> fatherRef = lineageService.fatherOf(projectId, cRef);
                 Optional<String> motherRef = lineageService.motherOf(projectId, cRef);
@@ -239,20 +327,17 @@ public class FamilyGenesisService {
                 log.warn("[家族] 基因建档失败（跳过）: {} 原因={}", cRef, e.getMessage());
             }
         }
-        Result result = new Result(profilesFixed, plan.families().size(), marriages, parentEdges, genomes);
-        log.info("[家族] 建档完成：project={}, 档案 +{}, 家族 {} 簇（每簇每代 ≤{} 对）, 婚姻 +{}, 亲子 +{}, 基因 +{}",
-                projectId, profilesFixed, plan.families().size(), MAX_PAIRS, marriages, parentEdges, genomes);
-        return result;
+        return genomes;
     }
 
     /**
-     * 按引用取角色（引用非法/不存在返回 null）。
+     * Resolves a character by reference.
      *
-     * @param projectId 项目 ID
+     * @param projectId project id
      *
-     * @param ref 统一身份引用
+     * @param ref unified character reference
      *
-     * @return 角色或 null
+     * @return the character, or null when the reference is invalid, unknown or from another project
      */
     private NpcDiagnosticView characterOf(Long projectId, String ref) {
         Long id = NpcRefs.idOf(ref);

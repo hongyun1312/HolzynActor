@@ -22,23 +22,24 @@ import com.holzyn.actor.domain.agent.context.AgentCallContext;
 import com.holzyn.actor.shared.error.BizException;
 import com.holzyn.actor.shared.util.JsonUtil;
 import com.holzyn.actor.shared.util.NpcRefs;
+import com.holzyn.actor.shared.util.PromptPhrases;
 import com.holzyn.actor.domain.agent.runtime.entity.ActorConflictRecord;
 import com.holzyn.actor.domain.agent.runtime.entity.ActorResourceOccupancy;
 import com.holzyn.actor.domain.agent.runtime.repository.ActorConflictRecordRepository;
 import com.holzyn.actor.domain.agent.runtime.repository.ActorResourceOccupancyRepository;
-import com.holzyn.actor.shared.dto.CharacterProfileView;
-import com.holzyn.actor.shared.dto.WorldLocationView;
-import com.holzyn.actor.shared.port.ActionPlanPort;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
+import com.holzyn.actor.shared.dto.world.WorldLocationView;
+import com.holzyn.actor.shared.port.agent.ActionPlanPort;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
-import com.holzyn.actor.shared.dto.AiUsageRecord;
-import com.holzyn.actor.shared.dto.PromptVars;
+import com.holzyn.actor.shared.dto.ai.AiUsageRecord;
+import com.holzyn.actor.shared.dto.platform.PromptVars;
 import com.holzyn.actor.shared.port.IdentityPort;
-import com.holzyn.actor.shared.port.LocationQueryPort;
+import com.holzyn.actor.shared.port.world.LocationQueryPort;
 import com.holzyn.actor.shared.port.PromptCatalog;
 import com.holzyn.actor.shared.port.UsageMeter;
-import com.holzyn.actor.shared.port.WorldClockReadPort;
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiChatResult;
+import com.holzyn.actor.shared.port.world.WorldClockReadPort;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
 import com.holzyn.actor.shared.port.AiGateway;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -114,17 +115,15 @@ public class ActionCoordinatorService {
     private AiIntensityGate aiIntensityGate;
 
     /**
-     * 决策模型 冲突仲裁判定（默认关场景；开启且采纳时优先，失败/升级回退 Qwen 协商；
-     * 字段注入保持构造器不变，null=未装配[单测]直接走 Qwen）。
-     *
-     * <p>：原 {@code NegotiateJudge} 字段改走 {@code DecisionGatePort.judgeNegotiation}——
-     * 判定实现类属于 decision 构件，智体域只认端口；{@code null}=未装配时行为不变。</p>
+     * 决策模型 冲突仲裁判定（默认关场景；开启且采纳时优先，失败/升级回退 Qwen 协商）。
      */
-    @Autowired(required = false)
-    private com.holzyn.actor.shared.port.DecisionGatePort decisionJudge;
+    @Autowired
+    private com.holzyn.actor.shared.port.decision.DecisionGatePort decisionJudge;
 
-    /** 世界时钟（游戏秒回退；null=纯数据单测/未装配） */
-    @Autowired(required = false)
+    /**
+     * 世界时钟（游戏秒回退）。
+     */
+    @Autowired
     private WorldClockReadPort worldClockService;
 
     /**
@@ -332,7 +331,7 @@ public class ActionCoordinatorService {
     /** 既有判定：同地点被其他 NPC 进行中计划占用（actor_plan status=planned/executing 目标同地点）。 */
     private PlanOccupant planOccupant(Long projectId, String npcRef, String target) {
         String key = resourceKey(target);
-        // 长跑抓修：排除已故角色（死人无计划、不占用资源）；V1.2 M0 排除玩家（玩家无 NPC 计划）
+        // 长跑抓修：排除已故角色（死人无计划、不占用资源）；V1.2 排除玩家（玩家无 NPC 计划）
         List<CharacterProfileView> chars = characterQueryPort.profilesOfProject(projectId)
                 .stream().filter(ch -> ch != null && !ch.deceased() && !ch.player()).toList();
         List<PlanOccupant> matches = new ArrayList<>();
@@ -374,7 +373,7 @@ public class ActionCoordinatorService {
 
     /** 既有判定：决策 target 命中项目内特殊 NPC 名且其 current_activity 非空（正忙）。 */
     private CharacterBusy targetCharacterBusy(Long projectId, String npcRef, String target) {
-        // 长跑抓修：排除已故角色（死人不算「正忙」）；V1.2 M0 排除玩家（玩家忙闲不由 NPC 计划表达）
+        // 长跑抓修：排除已故角色（死人不算「正忙」）；V1.2 排除玩家（玩家忙闲不由 NPC 计划表达）
         List<CharacterProfileView> chars = characterQueryPort.profilesOfProject(projectId)
                 .stream().filter(ch -> ch != null && !ch.deceased() && !ch.player()).toList();
         for (CharacterProfileView ch : chars) {
@@ -467,25 +466,23 @@ public class ActionCoordinatorService {
             String opponentNameText = (opponentName == null || opponentName.isBlank()) ? "对方" : opponentName;
             String myIntent = decision.path("action").asText("");
             // ：决策模型 冲突仲裁优先（默认关场景；采纳即用，否则回退 Qwen 协商）
-            if (decisionJudge != null) {
-                try {
-                    String stateText = "我（" + (npcName == null || npcName.isBlank() ? "该角色" : npcName)
-                            + "）想去" + target + "（意图：" + abbreviate(myIntent, 120)
-                            + "，紧要程度 " + myPriority + "），但" + opponentNameText + "也在使用/要去那里"
-                            + "（紧要程度 " + opponentPriority + "，意图："
-                            + abbreviate(opponentIntent(projectId, opponentRef, conflictType, target), 120) + "）。";
-                    String chosen = decisionJudge.judgeNegotiation(projectId,
-                            com.holzyn.actor.shared.util.NpcRefs.idOf(npcRef), stateText);
-                    if (chosen != null) {
-                        Map<String, Object> adjusted = decisionAdjusted(chosen, npcName, target, decision);
-                        if (adjusted != null) {
-                            log.info("[冲突协调] 决策模型 仲裁：ref={} → {}（目标 {}）", npcRef, chosen, target);
-                        }
-                        return adjusted; // proceed → null（原样执行放行）
+            try {
+                String stateText = "我（" + (npcName == null || npcName.isBlank() ? "该角色" : npcName)
+                        + "）想去" + target + "（意图：" + abbreviate(myIntent, 120)
+                        + "，紧要程度 " + myPriority + "），但" + opponentNameText + "也在使用/要去那里"
+                        + "（紧要程度 " + opponentPriority + "，意图："
+                        + abbreviate(opponentIntent(projectId, opponentRef, conflictType, target), 120) + "）。";
+                String chosen = decisionJudge.judgeNegotiation(projectId,
+                        com.holzyn.actor.shared.util.NpcRefs.idOf(npcRef), stateText);
+                if (chosen != null) {
+                    Map<String, Object> adjusted = decisionAdjusted(chosen, npcName, target, decision);
+                    if (adjusted != null) {
+                        log.info("[冲突协调] 决策模型 仲裁：ref={} → {}（目标 {}）", npcRef, chosen, target);
                     }
-                } catch (Exception e) {
-                    log.warn("[冲突协调] 决策模型 仲裁异常（回退 Qwen 协商）: ref={} : {}", npcRef, e.getMessage());
+                    return adjusted; // proceed → null（原样执行放行）
                 }
+            } catch (Exception e) {
+                log.warn("[冲突协调] 决策模型 仲裁异常（回退 Qwen 协商）: ref={} : {}", npcRef, e.getMessage());
             }
             Map<String, Object> ph = new LinkedHashMap<>();
             ph.put("my_name", npcName == null || npcName.isBlank() ? "我" : npcName);
@@ -497,14 +494,15 @@ public class ActionCoordinatorService {
             ph.put("opponent_priority", opponentPriority);
             String prompt = promptTemplateService.render(userId, projectId, CODE_NEGOTIATE(),
                 PromptVars.fromMap(ph));
-            // 上下文注入（2026-10-07）：协商属「角色视角」判定——AI 以我方角色视角决定
-            // 让路/等待/改道，前置世界观简报 + 我方角色核心卡（未装配/失败零阻断；
-            // 决策模型 仲裁路径已由 DecisionGate 统一富化）
+            // Injection: negotiation is a character-perspective judgement -- the model
+            // decides yield / wait / reroute from this character's point of view, so prepend the world
+            // brief and this character's card. Missing dependencies block nothing; the decision-model
+            // arbitration path is already enriched by DecisionGate.
             String injected = aiContextInjector == null ? ""
                     : aiContextInjector.compose(projectId, npcRef);
             String finalPrompt = injected.isBlank() ? prompt : injected + "\n\n" + prompt;
             AiChatRequest req = new AiChatRequest(null, List.of(
-                    new AiChatRequest.ChatMessage("system", "你只输出严格的 JSON，不输出任何其他文字。"),
+                    new AiChatRequest.ChatMessage("system", PromptPhrases.JSON_ONLY),
                     new AiChatRequest.ChatMessage("user", finalPrompt)),
                     0.7, realtimeProperties.getCoordination().getNegotiateMaxTokens(), true);
             // trace 包裹（scene=negotiate；与既有 AI 调用埋点一致）
@@ -650,7 +648,7 @@ public class ActionCoordinatorService {
         adjusted.put("type", "rest");
         adjusted.put("action", waitAction(who, target));
         adjusted.put("target", target);
-        adjusted.put("reason", "目标地点被其他 NPC 占用（优先级低于对方），确定性兜底：等待");
+        adjusted.put("reason", target + "正被别人用着，先在附近等一会儿");
         adjusted.put("urgency", Math.max(1, Math.min(5, priority)));
         adjusted.put("duration", decision == null ? 30 : Math.max(1, decision.path("duration").asInt(30)));
         adjusted.put("params", Map.of("move", Map.of("to", target)));
@@ -701,7 +699,7 @@ public class ActionCoordinatorService {
         adjusted.put("type", "move");
         adjusted.put("action", redirectAction(who, target, alt, nowSecond == null ? 0L : nowSecond / 3600L));
         adjusted.put("target", alt);
-        adjusted.put("reason", target + "被占用，确定性兜底：改道去" + alt);
+        adjusted.put("reason", target + "正被别人用着，改去" + alt);
         adjusted.put("urgency", Math.max(1, Math.min(5, priority)));
         adjusted.put("duration", decision == null ? 30 : Math.max(1, decision.path("duration").asInt(30)));
         adjusted.put("params", Map.of("move", Map.of("to", alt)));
@@ -1007,7 +1005,7 @@ public class ActionCoordinatorService {
     /** 当前游戏秒（世界时钟引擎推进位置；失败/未装配返回 null）。 */
     private Long currentGameSecond(Long projectId) {
         try {
-            return worldClockService == null ? null : worldClockService.currentEngineGameSecond(projectId);
+            return worldClockService.currentEngineGameSecond(projectId);
         } catch (Exception e) {
             return null;
         }

@@ -1,13 +1,13 @@
 package com.holzyn.actor.domain.worldgen.service;
 
-import com.holzyn.actor.shared.dto.CharacterProfileView;
-import com.holzyn.actor.shared.dto.StoryPlanCommand;
-import com.holzyn.actor.shared.dto.StoryPlanView;
-import com.holzyn.actor.shared.dto.WorldSettingView;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
+import com.holzyn.actor.shared.dto.world.StoryPlanCommand;
+import com.holzyn.actor.shared.dto.world.StoryPlanView;
+import com.holzyn.actor.shared.dto.world.WorldSettingView;
 import com.holzyn.actor.shared.error.BizException;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
-import com.holzyn.actor.shared.port.WorldEnvironmentPort;
-import com.holzyn.actor.shared.port.WorldSeedPort;
+import com.holzyn.actor.shared.port.world.WorldEnvironmentPort;
+import com.holzyn.actor.shared.port.worldgen.WorldSeedPort;
 import com.holzyn.actor.domain.worldgen.config.WorldGenProperties;
 import com.holzyn.actor.domain.worldgen.entity.ActorWorldgenNodeAttempt;
 import com.holzyn.actor.domain.worldgen.entity.ActorWorldgenTask;
@@ -42,7 +42,7 @@ import static org.mockito.Mockito.when;
 import com.holzyn.actor.domain.worldgen.service.WorldGenStoryPlanService;
 
 /**
- * WorldGenStoryPlanService（M4 story-plan 工作流，2026-09-29_06）单元测试。
+ * WorldGenStoryPlanService（story-plan 工作流，_06）单元测试。
  * <p>职责：验证——输入注入（世界设定/角色摘要/限流）、故事引擎落库（版本递增/幂等/渲染）、
  * 风格档案落库（同版本更新/氛围提取/缓存失效）、氛围片段元概念过滤、Markdown 渲染。</p>
  */

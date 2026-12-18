@@ -34,7 +34,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 进程内事件总线的投递语义（R4a；施工图 §4.3）。
+ * 进程内事件总线的投递语义（施工图 §4.3）。
  *
  * <p><b>为什么这几条必须有用例</b>：总线的三条承诺——「订阅方都收到」「一个坏了不影响别的」
  * 「没人订阅也不炸」——全是<b>负向</b>承诺，正常路径看不出来。真实世界里它们的失效方式分别是：

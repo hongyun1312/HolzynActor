@@ -56,9 +56,14 @@ import java.time.LocalDateTime;
  * @param initDone         已完成初始化步骤数（可空）
  * @param initTotal        初始化步骤总数（可空）
  *
- * @param genre            世界类别（固定八类之一的中文标签；可空 = 历史世界还没选过）
+ * @param genre            世界类别编码（固定八类之一，如 qihuan；可空 = 历史世界还没选过）
  *
- * @param tone             世界程度编码（casual/light/standard/hard；可空 = 按标准档处理）
+ * @param worldMode        世界模式编码（daily/normal；可空 = 按正常模式处理）
+ *
+ * @param elapsedGameSecond 已运行游戏秒（实际运行口径：只有引擎消费 tick 才增长，显式拨钟不改变它；
+ *                          null = 世界还没锚定，画廊显示「未开始」）
+ *
+ * @param calendarName     世界历名（如「青岩镇历」；null = 前端用默认「世界历」）
  */
 public record WorldSummaryVO(
         Long id,
@@ -85,5 +90,7 @@ public record WorldSummaryVO(
         Integer initDone,
         Integer initTotal,
         String genre,
-        String tone) {
+        String worldMode,
+        Long elapsedGameSecond,
+        String calendarName) {
 }

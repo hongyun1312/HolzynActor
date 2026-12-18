@@ -1,7 +1,7 @@
-—— 本次输出的要求（与上文冲突时以本段为准） ——
+—— Requirements for this output (these win over anything above) ——
 
-1. 只输出本次任务要求的那一份，不补写其他部分，不复述上文设定。
-2. 需要 JSON 时只输出一个 JSON，键名与枚举值照抄，不新造取值。
-3. 文本场景不分点、不加标题、不用剧本格式、不加括号说明。
-4. 长度按任务给的数字；没给时每个字段 1～3 句、不超过 200 字。
-5. 上文若有示例，只借密度与笔法，严禁复制其中的专名、事件与数值。
+1. Output only the one artefact this task asks for. Do not add the other parts, do not restate the setting above.
+2. When JSON is required, output a single JSON object or array, copying key names and enum values exactly. Never invent a new value.
+3. Prose scenes: no bullet points, no headings, no screenplay format, no bracketed stage directions unless the task's format section asks for them.
+4. Follow the length the task gives. When it gives none, use 1-3 sentences per field and never more than 200 characters.
+5. If an example appears above, borrow its density and craft only. Never copy its proper nouns, events or numbers.

@@ -11,40 +11,30 @@
   limitations under the License.
   SPDX-License-Identifier: Apache-2.0
 
-  PageShell：全站统一「页面骨架」（界面布局与 IA 人性化重构 V2.0 · 批次一）。
+  PageShell: the shared page skeleton.
 
-  为什么要有它（实测依据）：
-    改造前同一产品的页面级内容宽度出现 5 类——内联 1100（仪表盘）、内联 1200（归档/API 设置）、
-    令牌 1440（对谈）、铺满（角色/沙盘）；1920 宽下首个内容块左边界在 x=300 / 378 / 548 之间跳动，
-    用户切页时右边界会跳。根因是「页面级内联 max-width」散落 12 个文件、9 个不同值。
-    V2.0 规范：页面不再自写 max-width，一律经本组件声明档位。
+  The content column has exactly one width for the whole app, --content-max-w in variables.css.
+  Pages used to pick a tier here (720 / 1200 / 1440 / none) and that is what made the right edge
+  jump between pages, so the tiers are gone: every value now resolves to the same column. The
+  `width` prop is still accepted because existing callers pass it, and `fullbleed` still means
+  "draw edge to edge" for canvas pages, which are the only documented exception.
 
-  档位（与 variables.css 的 --page-w-* 同源）：
-    form       720px   表单 / 向导 / 账户 / 设置单页
-    content   1200px   正文 / 详情 / 列表（默认档）
-    wide      1440px   数据 / 图谱 / 表格 / 画布容器
-    fullbleed  无上限   画布类整高页（拓扑、图谱工作区）
-    「居中列 / 全宽」用户开关仍然有效：html[data-content-mode="wide"] 会把三档置为 none。
+  Horizontal padding comes from the shell's .shell-content (--content-pad-x, 18/24/28 by density),
+  so this component only handles width, centring and vertical rhythm, and there is never a second
+  source of padding.
 
-  左右留白由外壳 `.shell-content` 统一提供（--content-pad-x，随密度档 18/24/28），本组件只负责
-  「限宽 + 居中 + 纵向节奏」，避免出现第二处留白来源。
+  Usage:
+  <PageShell width="content" title="World detail" desc="Read-only full text" icon="ic_public_file">
+    <template #actions><el-button>Edit</el-button></template>
+    ...page content...
+  </PageShell>
 
-  用法：
-    <PageShell width="content" title="世界详情" desc="只读全文展示" icon="ic_public_file">
-      <template #actions><el-button>修改</el-button></template>
-      ...页面内容...
-    </PageShell>
-
-  只想要限宽、页头自己写（页面已用 <PageHeader>）时：不传 title 即可，页头插槽不会渲染。
-  需要整高不滚动（画布类）时：width="fullbleed" fill（或 fill 单独使用）。
+  For width only with a hand-written header (the page already uses PageHeader), omit title and the
+  header slot will not render. For a full-height non-scrolling page, use fill on its own.
 -->
 <template>
-  <div
-    class="page-shell"
-    :class="[`is-${width}`, { 'is-fill': fill }]"
-    :data-page-width="width"
-  >
-    <!-- 页头：仅在显式传 title / 使用 #header 插槽时渲染，避免与页面自带的 <PageHeader> 重复 -->
+  <div class="page-shell" :class="[`is-${width}`, { 'is-fill': fill }]" :data-page-width="width">
+    <!-- Header renders only when a title is passed or the #header slot is used, so it never duplicates a page's own PageHeader -->
     <template v-if="hasHeader">
       <slot name="header">
         <PageHeader :title="title" :desc="desc" :icon="icon">
@@ -53,7 +43,7 @@
       </slot>
     </template>
 
-    <!-- 页面主体：唯一的内容列，承载限宽与纵向节奏 -->
+    <!-- Page body: the single content column carrying width and vertical rhythm -->
     <div class="ps-body">
       <slot></slot>
     </div>
@@ -62,29 +52,28 @@
 
 <script setup>
 /**
- * 统一页面骨架。
+ * Shared page skeleton.
  *
- * <p>只做三件事：① 把 `--content-max-w` 按档位本地覆写（历史页面里已有的
- * `var(--content-max-w, 1440px)` 因此自动跟随）；② 居中；③ 提供确定的整高链路
- * （`height:100%` 一路传递，逐步替换各页 `calc(100vh - Npx)` 魔法高度）。</p>
+ * Does three things: centres the single content column, gives it the one shared width, and
+ * provides an unbroken full-height chain so pages can drop their calc(100vh - Npx) heights.
  *
- * @see docs/设计文档/HolzynActor_界面布局与IA人性化重构_方案_V2.0.md §5.2
+ * See docs/设计文档/HolzynActor_前端界面体验重构_设计文档_V1.0.md §4.2
  */
 import { computed, useSlots } from 'vue'
 import PageHeader from './PageHeader.vue'
 
 const props = defineProps({
-  /** 页面宽度档位：form | content | wide | fullbleed */
+  /** Legacy tier name; every value except fullbleed resolves to the one content width */
   width: { type: String, default: 'content' },
-  /** 页头标题（不传则不渲染页头） */
+  /** Header title; without one no header renders */
   title: { type: String, default: '' },
-  /** 页头说明 */
+  /** Header description */
   desc: { type: String, default: '' },
-  /** 页头前导图标 */
+  /** Header leading icon */
   icon: { type: String, default: '' },
   /**
-   * 是否让骨架成为「整高不滚动容器」（页面内部自己滚动/自绘画布时为 true）。
-   * 与 width 无关，可单独使用（如 content 档但内部是三栏工作区）。
+   * Make the skeleton a full-height non-scrolling container, for pages that scroll or draw inside
+   * themselves. Independent of width, so it can be used on its own.
    */
   fill: { type: Boolean, default: false }
 })
@@ -94,7 +83,7 @@ const hasHeader = computed(() => !!props.title || !!slots.header)
 </script>
 
 <style scoped>
-/* 骨架：整高纵向，内容列居中 */
+/* Skeleton: full-height column with a centred content column */
 .page-shell {
   display: flex;
   flex-direction: column;
@@ -103,7 +92,7 @@ const hasHeader = computed(() => !!props.title || !!slots.header)
   min-width: 0;
 }
 
-/* 限宽 + 居中：以 --content-max-w 为唯一出口，兼容历史页面的 var(--content-max-w) */
+/* Width and centring: --content-max-w is the only output, which keeps older pages working */
 .page-shell > .ps-body,
 .page-shell > :deep(.page-header) {
   width: 100%;
@@ -112,7 +101,7 @@ const hasHeader = computed(() => !!props.title || !!slots.header)
   min-width: 0;
 }
 
-/* 页面主体自带纵向节奏（页面不必再各写 gap；这也让"页面垂直节奏"只改一处） */
+/* The body carries the vertical rhythm, so a page never writes its own gap */
 .page-shell > .ps-body {
   display: flex;
   flex-direction: column;
@@ -120,18 +109,27 @@ const hasHeader = computed(() => !!props.title || !!slots.header)
   min-height: 0;
 }
 
-/* 各档位把 --content-max-w 指到对应令牌（纯 CSS 变量链，无需 JS 参与；
-   全宽模式由 html[data-content-mode="wide"] 把 --page-w-* 置为 none，本组规则自动跟随） */
-.is-form { --content-max-w: var(--page-w-form, 720px); }
-.is-content { --content-max-w: var(--page-w-content, 1200px); }
-.is-wide { --content-max-w: var(--page-w-wide, 1440px); }
-.is-fullbleed { --content-max-w: none; }
+/* Only full bleed escapes the column; the is-form / is-content / is-wide classes stay on the root
+   element so existing selectors and tests keep matching, but they no longer change the width. */
+.is-fullbleed {
+  --content-max-w: none;
+}
 
-/* 整高模式：让页面内部拿到确定高度（替代 calc(100vh - Npx)） */
-.page-shell.is-fill { height: 100%; min-height: 0; }
-.page-shell.is-fill > .ps-body { flex: 1; }
+/* Full-height mode gives inner content a definite height, replacing calc(100vh - Npx) */
+.page-shell.is-fill {
+  height: 100%;
+  min-height: 0;
+}
+.page-shell.is-fill > .ps-body {
+  flex: 1;
+}
 
-/* fullbleed 本身通常也是整高页 */
-.is-fullbleed { height: 100%; min-height: 0; }
-.is-fullbleed > .ps-body { flex: 1; }
+/* A full-bleed page is usually full height as well */
+.is-fullbleed {
+  height: 100%;
+  min-height: 0;
+}
+.is-fullbleed > .ps-body {
+  flex: 1;
+}
 </style>

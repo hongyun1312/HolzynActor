@@ -27,20 +27,26 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 
 /**
- * Web MVC 静态资源映射（世界沙盘 S3 补全，）。
- * <p>职责：把 {@code /uploads/**} URL 映射到上传根目录（{@code holzyn.actor.upload-dir}，
- * 默认仓库根 uploads/，由 {@code DataDirResolver} 统一重定向），使资产数据包
- * （uploads/scene-assets/&lt;pack&gt;/models/*.glb 等）可直接经 HTTP 加载——
- * 前端 dev 经 Vite 代理 {@code /uploads → 18080}，生产 jar 形态同源直接访问。</p>
- * <p>背景：世界沙盘 S5 设计「文生 3D 资产目录接入（uploads/scene-assets + actor_scene_asset）」；
- * 本轮 S3 补全先把资产目录服务化（GLB 运行时读取，不打进 jar，jar 体积保持 ~193MB）。</p>
- * <p>注意：uploads/ 已在 .gitignore（运行时资产不入库）；zip 数据包（data/sandbox-xianxia-v1.zip）
- * 随仓库提交作为权威源，由导入脚本解包到 uploads/scene-assets/ 后经本映射服务。</p>
+ * Web MVC mapping for the uploaded static resources.
+ *
+ * Maps /uploads/** URLs to the upload root directory, read from holzyn.actor.upload-dir and
+ * defaulting to uploads/ at the repository root, which DataDirResolver redirects consistently. Asset
+ * packs such as uploads/scene-assets/<pack>/models/*.glb can then be loaded over HTTP: the frontend
+ * development server proxies /uploads to port 18080 through Vite, and the production jar serves them
+ * from the same origin.
+ *
+ * The world sandbox design defines text-to-3D asset directory access through uploads/scene-assets and
+ * actor_scene_asset. This mapping makes the asset directory available over HTTP first, so that GLB
+ * files are read at runtime and never packed into the jar, which keeps the jar at about 193 MB.
+ *
+ * Note that uploads/ is listed in .gitignore because runtime assets are not committed. The zip data
+ * pack (data/sandbox-xianxia-v1.zip) is committed as the authoritative source and is unpacked into
+ * uploads/scene-assets/ by the import script before being served through this mapping.
  */
 @Configuration
 public class WebMvcConfig implements WebMvcConfigurer {
 
-    /** 上传根目录（application.yml holzyn.actor.upload-dir；DataDirResolver 已重定向到仓库根 uploads/） */
+    /** Upload root directory from holzyn.actor.upload-dir, which DataDirResolver redirects to uploads/ at the repository root. */
     private final String uploadDir;
 
     public WebMvcConfig(@Value("${holzyn.actor.upload-dir:./uploads}") String uploadDir) {
@@ -48,14 +54,14 @@ public class WebMvcConfig implements WebMvcConfigurer {
     }
 
     /**
-     * 注册 /uploads/** → file:&lt;upload-dir&gt;/ 静态映射（目录不存在时也注册，请求 404 由框架兜底）。
-     *
-     * @param registry 资源处理器注册表
+     * Registers the /uploads/** to file:<upload-dir>/ mapping. The mapping is registered even when the
+     * directory is absent, and the framework then answers 404.
      */
     @Override
     public void addResourceHandlers(ResourceHandlerRegistry registry) {
         Path dir = Paths.get(uploadDir).toAbsolutePath().normalize();
-        // 结尾补分隔符（file: 前缀 + 目录必须以 / 结尾才按目录解析）
+        // Append the trailing separator: with the file: prefix the location must end in / to be
+        // treated as a directory.
         String location = "file:" + dir.toString().replace('\\', '/') + "/";
         registry.addResourceHandler("/uploads/**").addResourceLocations(location);
     }

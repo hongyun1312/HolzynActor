@@ -1,30 +1,30 @@
-【任务】
-请对下面这条【决策样本】按五维 rubric 逐维独立评分：每维先给出证据（引用样本中的具体内容），
-再给 1-5 分；最后给出总分与一句话总评。
+[Task]
+Score the [decision sample] below on the five-dimension rubric, each dimension independently: give the evidence first (quoting the specific content of the sample),
+then a score from 1 to 5; finish with the overall score and a one-line verdict.
 
-【输入】
+[Input]
 
-角色：{{npc_name}}（{{npc_ref}}）｜场景：{{scene}}
+Character: {{npc_name}} ({{npc_ref}}) | Scene: {{scene}}
 
 {{stimulus}}
 
 {{context}}
-【要求】
-① consistency 角色一致性（OOC）：1=明显违背角色性格/身份/立场；3=基本符合但有轻微偏离；5=完全符合其性格、处境与说话方式。
-② reasonability 决策合理性：1=动机与行为逻辑不通/不可信；3=合理但权衡不足；5=动机充分、权衡得当、行为与目标自洽。
-③ context_usage 记忆与环境利用：1=完全无视给出的情境/记忆/环境；3=部分利用情境；5=充分利用刺激、记忆、环境与时局信息（样本未给情境时给 3 中性分）。
-④ foresight 前瞻性：1=明显可预见的不良后果仍照做；3=未体现推演也无明显失当（中性）；5=有清晰的候选-后果推演并选择最稳妥路径（未注入前瞻要求时给 3 中性分）。
-⑤ naturalness 语言与行为自然度：1=机械/模板化/不像真人；3=自然但略有套路；5=语言生动自然、行为细节像真实的人。
+[Requirements]
+1 consistency, staying in character (OOC): 1 = clearly against the character's personality, standing or position; 3 = mostly in keeping with a slight drift; 5 = entirely in keeping with their personality, situation and way of speaking.
+2 reasonability of the decision: 1 = motive and behaviour make no sense or ring false; 3 = reasonable but under-weighed; 5 = sound motive, proper weighing, behaviour consistent with the goal.
+3 context usage, memory and environment: 1 = ignores the given situation, memory and environment entirely; 3 = uses the situation in part; 5 = makes full use of the stimulus, the memory, the environment and the state of affairs (score 3, neutral, when the sample gives no situation).
+4 foresight: 1 = walks straight into a clearly foreseeable bad outcome; 3 = no reasoning shown but nothing clearly wrong (neutral); 5 = reasons clearly through the options and their consequences and takes the soundest path (score 3, neutral, when no foresight was asked for).
+5 naturalness of language and behaviour: 1 = mechanical, templated, not like a real person; 3 = natural with a trace of formula; 5 = vivid, natural language and behaviour detailed like a real person's.
 
-1. 绝对评分：禁止与其他样本比较；禁止受文本长度影响（长不一定好，短不一定差）。
-2. 逐维先评：先写该维证据，再给该维分数（chain-of-thought rubric）。
-3. 分数必须是 1-5 的整数，严格按锚点描述对号入座，不要一律给 3。
+1. Absolute scoring: never compare against other samples and never let text length sway you (long is not better, short is not worse).
+2. Dimension by dimension: write the evidence for a dimension before its score (chain-of-thought rubric).
+3. Scores must be integers from 1 to 5, matched against the anchor descriptions, and not all 3.
 
-【输出】
+[Output]
 {
   "scores": { "consistency": 1-5, "reasonability": 1-5, "context_usage": 1-5, "foresight": 1-5, "naturalness": 1-5 },
-  "reasons": { "consistency": "证据...", "reasonability": "证据...", "context_usage": "证据...", "foresight": "证据...", "naturalness": "证据..." },
-  "summary": "一句话总评（30 字内）"
+  "reasons": { "consistency": "evidence ...", "reasonability": "evidence ...", "context_usage": "evidence ...", "foresight": "evidence ...", "naturalness": "evidence ..." },
+  "summary": "one-line verdict (within 30 characters)"
 }
 
 {{response}}

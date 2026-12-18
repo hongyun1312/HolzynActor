@@ -30,7 +30,7 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * {@link LegacyDeterministicRandom} 单元测试（R4b-B4：{@code random.mode=legacy} 回退开关）。
+ * {@link LegacyDeterministicRandom} 单元测试（{@code random.mode=legacy} 回退开关）。
  *
  * <p>三条判据对应回退语义：① 四参派生<b>不再可复现</b>（这就是 legacy）；② 显式种子重载
  * 仍与 {@code new Random(seed)} 逐位一致（B 类 8 处不受回退影响）；③ {@code seedOf} 仍是纯函数

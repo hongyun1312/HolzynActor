@@ -22,7 +22,7 @@ import com.holzyn.actor.ai.decision.ab.entity.ActorDecisionAbRun;
 import com.holzyn.actor.ai.decision.ab.entity.ActorDecisionAbSample;
 import com.holzyn.actor.ai.decision.ab.repository.ActorDecisionAbRunRepository;
 import com.holzyn.actor.ai.decision.ab.repository.ActorDecisionAbSampleRepository;
-import com.holzyn.actor.shared.port.TestGatePort;
+import com.holzyn.actor.shared.port.platform.TestGatePort;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -85,11 +85,14 @@ public class DecisionAbController {
         return out;
     }
 
-    /** 只读：最近批跑列表（项目 1=青禾村；projectId 参数可空默认 1）。 */
+    /** 只读：最近批跑列表（projectId 必填，不猜默认世界）。 */
     @GetMapping("/runs")
     public Map<String, Object> runs(@org.springframework.web.bind.annotation.RequestParam(required = false)
                                     Long projectId) {
-        long pid = projectId == null ? 1L : projectId;
+        if (projectId == null) {
+            throw new com.holzyn.actor.shared.error.BizException(400, "projectId 必填");
+        }
+        long pid = projectId;
         List<Map<String, Object>> list = new ArrayList<>();
         for (ActorDecisionAbRun r : runRepository.findTop20ByProjectIdOrderByIdDesc(pid)) {
             Map<String, Object> m = new LinkedHashMap<>();

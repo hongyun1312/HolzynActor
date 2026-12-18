@@ -1,17 +1,25 @@
-【任务】
-你是一位世界编年史专家。请依据给定世界观的历史脉络与时代背景，推断【当前】世界历时间点——即这个世界的故事目前进行到哪一年/月/日/时刻（不要从头开始计算，要落在历史脉络中「现在」所处的位置），严格输出一个 JSON 对象。
+[Task]
+You are an expert in the chronicle of worlds. From the historical thread and era of the given setting, work out the [current] point in this world's calendar -
+where in the year, month, day and hour the story stands now (do not count from the beginning; place it where "now" falls in the historical thread). Output a strict JSON object.
 
-【输入】
+[Input]
 
 {{world_name}}
 
 {{genre}} / {{era}}
 
 {{history}}
-【要求】
-1. year 必须是正整数（>=1），即当前故事所处年份；month 1-12、day 1-30、hour 0-23、minute/second 0-59。
-2. 依据历史脉络/时代背景/纪元纪年推断「当前时刻」落在哪个时间点；若世界观未给出具体纪年，依据其历史跨度合理推断（如「上古→中古→近代」可按纪元推进给出一个当前年份）。
-3. 世界历规则：1 年 = 12 月 = 360 日（每月 30 日），请按此换算。
+[Requirements]
+1. year must be a positive integer (>=1): the year the story is in now; month 1-12, day 1-30, hour 0-23, minute and second 0-59.
+2. Place "now" from the historical thread, the era and the way years are counted. Take the calendar the setting declares: a modern or near-present
+   world uses its ordinary year count and its own dates; a historical or invented one uses the span its history covers. When the setting gives no
+   calendar at all, infer the span from what its history and technology describe rather than assuming an ancient world.
+3. This world's calendar: 1 year = 12 months = 360 days (30 days a month); convert accordingly.
 
-【输出】
-{ "year": 1050, "month": 3, "day": 12, "hour": 8, "minute": 0, "second": 0, "summary": "一句话说明推断依据" }
+[Output]
+{ "year": <year of the current moment>, "month": <1-12>, "day": <1-30>, "hour": <0-23>, "minute": <0-59>, "second": <0-59>, "summary": "one line on how it was worked out" }
+
+The angle brackets are placeholders, not values. Every number must come from the given
+history and era; do not reuse a literal number printed in this template, and do not copy
+the placeholder labels either. Two settings that describe different eras must not land on
+the same day.

@@ -51,7 +51,7 @@
       </el-card>
     </div>
 
-    <!-- M5 记忆治理健康度（§11.3：归档量 / 版本链 / 分层分布）+ 记忆治理动作 -->
+    <!-- 记忆治理健康度（§11.3：归档量 / 版本链 / 分层分布）+ 记忆治理动作 -->
     <el-card shadow="never" class="block-card">
       <template #header>
         <div class="card-title">记忆治理健康度（M5）
@@ -186,7 +186,7 @@ async function load() {
   }
 }
 
-/** M5 记忆治理动作：会话巩固（sessionKey）或统一维护（maintenance） */
+/** 记忆治理动作：会话巩固（sessionKey）或统一维护（maintenance） */
 async function doConsolidate(maintenance) {
   consolidating.value = true
   try {
@@ -364,7 +364,7 @@ onMounted(() => {
     grid-template-columns: 1fr;
   }
 }
-/* M5 记忆治理健康度网格 */
+/* 记忆治理健康度网格 */
 .health-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));

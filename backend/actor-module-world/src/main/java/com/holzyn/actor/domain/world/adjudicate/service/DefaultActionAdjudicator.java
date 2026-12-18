@@ -22,12 +22,12 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ObjectNode;
 import com.holzyn.actor.shared.util.NpcRefs;
-import com.holzyn.actor.shared.dto.CraftRecipeView;
+import com.holzyn.actor.shared.dto.item.CraftRecipeView;
 import com.holzyn.actor.shared.util.EquipmentSlot;
-import com.holzyn.actor.shared.dto.EquipmentView;
-import com.holzyn.actor.shared.dto.ItemView;
-import com.holzyn.actor.shared.dto.MaterialGap;
-import com.holzyn.actor.shared.port.ItemPolicyPort;
+import com.holzyn.actor.shared.dto.item.EquipmentView;
+import com.holzyn.actor.shared.dto.item.ItemView;
+import com.holzyn.actor.shared.dto.item.MaterialGap;
+import com.holzyn.actor.shared.port.item.ItemPolicyPort;
 import com.holzyn.actor.shared.util.CraftRules;
 import com.holzyn.actor.shared.util.WearRules;
 import com.holzyn.actor.domain.world.adjudicate.model.ActionVerdict;
@@ -69,7 +69,7 @@ public class DefaultActionAdjudicator implements ActionAdjudicator {
      * <p>字段注入而非构造器：本类是既有服务，改构造器会打断全部规则单测的构造点
      * （AGENTS §8.1.2）。</p>
      */
-    @Autowired(required = false)
+    @Autowired
     private ItemPolicyPort itemPolicyPort;
 
     @Override
@@ -97,8 +97,12 @@ public class DefaultActionAdjudicator implements ActionAdjudicator {
     /** R-TRAVEL-01 目标存在且路线未封锁；R-TRAVEL-02 体力足够。 */
     ActionVerdict travel(AdjudicationContext ctx) {
         if (Boolean.FALSE.equals(ctx.getTargetLocationExists())) {
+            // 文案里点名目的地：同一句「镇上并没有这个去处」连出 12 次会让时间线看起来是复读机，
+            // 而且玩家无从判断是哪个去处的问题。原因码只走 reasonCode（不上屏）。
+            String where = ctx.getTargetName() == null || ctx.getTargetName().isBlank()
+                    ? "那个去处" : "「" + ctx.getTargetName().trim() + "」";
             return ActionVerdict.fail("R-TRAVEL-01", "TARGET_NOT_FOUND",
-                    "他问了一圈，才发现镇上并没有这个去处。");
+                    "他问了一圈，镇上并没有" + where + "这个地方。");
         }
         if (ctx.getRouteFact() != null && blocked(ctx.getRouteFact())) {
             return ActionVerdict.fail("R-TRAVEL-01", "ROUTE_BLOCKED",
@@ -546,7 +550,7 @@ public class DefaultActionAdjudicator implements ActionAdjudicator {
 
     /** 卷刃阈值（配置未注入时用 {@link WearRules#BLUNT_CONDITION}）。 */
     private int bluntThreshold() {
-        return itemPolicyPort == null ? WearRules.BLUNT_CONDITION : itemPolicyPort.bluntThreshold();
+        return itemPolicyPort.bluntThreshold();
     }
 
     // ==================== REST（M×I 对接：真的吃掉背包里那件） ====================
@@ -563,7 +567,7 @@ public class DefaultActionAdjudicator implements ActionAdjudicator {
      * 那是别人做的饭、还没买的饼，跟背包无关。只有文本里出现他<b>确实带着</b>的那样
      * 吃食的名字（或键）时才扣，避免「去吃席结果把自家口粮扣光」。</p>
      *
-     * <p><b>为什么没点到就放行而不是失败</b>：fail-open 是 M2 的既定口径——明确否定才
+ * <p><b>为什么没点到就放行而不是失败</b>：fail-open 是 的既定口径——明确否定才
      * FAIL。文本里提到「面包房」不代表他要吃自家的面包，判死会误伤买面包这类正常行动。</p>
      */
     ActionVerdict rest(AdjudicationContext ctx) {

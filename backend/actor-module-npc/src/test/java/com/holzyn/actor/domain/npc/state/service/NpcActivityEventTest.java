@@ -50,7 +50,7 @@ import static org.mockito.Mockito.when;
 import com.holzyn.actor.domain.npc.state.service.NpcActivityStateService;
 
 /**
- * 「活动变更」域事件的发布口径（R4a-A4，E02）。
+ * 「活动变更」域事件的发布口径（E02）。
  *
  * <p><b>为什么这几条必须有用例</b>：发布点是「世界每 tick 都会走一遍」的热路径，而它要守的是
  * 三条<b>负向</b>承诺——「没变就不发」「发不出去不阻断」「保存后再发」。三条失效都不会报错：

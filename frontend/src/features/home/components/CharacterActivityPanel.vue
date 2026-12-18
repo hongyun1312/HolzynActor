@@ -12,45 +12,42 @@
   SPDX-License-Identifier: Apache-2.0
 -->
 <template>
-  <!--
-    新首页左栏「角色活动流」（M4 建；信息密度重构）。
-    用户反馈「数据栏太多、太繁杂」。原实现每个角色卡固定渲染 4 条
-    全宽进度条 + 心情 + 想法 + 紧急提示（12 个角色 = 约 1030px 长、满屏彩色条），
-    且普通人群与特殊角色混排。现改为「列表只扫、详情才细看」：
-      ① 行内只留「名字 + 状态 + 当前行动 + 最紧迫需求」四个信息点（行高 ~48px）；
-      ② 4 条需求条只在**选中角色的详情区**出现（含数值与健康条）；
-      ③ 特殊角色 / 普通人群分组，普通人群默认折叠（不占视线）；
-      ④ 顶部加搜索，长名单也能定位。
-    数据与操作均由父组件传入/派发（本组件纯展示 + 交互事件上抛）。
-  -->
+  <!-- Character activity drawer. Rows show four facts; need bars, mood and health only
+       appear for the selected character. Special characters and residents are grouped,
+       residents start collapsed, and the top search narrows long lists. -->
   <div class="hm-activity">
     <div class="hm-panel-head">
-      <span class="hm-panel-title">角色活动流</span>
+      <span class="hm-panel-title">{{ t('home.activity.title') }}</span>
       <el-tag size="small" effect="plain">{{ props.npcs.length }}</el-tag>
       <span class="hm-head-right">
         <button
           type="button"
           class="hm-seg"
           :class="{ on: filter !== 'special' }"
-          title="显示全部角色"
+          :title="t('home.activity.filters.showAllTitle')"
           @click="emit('change-filter', '')"
         >
-          全部
+          {{ t('home.activity.filters.all') }}
         </button>
         <button
           type="button"
           class="hm-seg"
           :class="{ on: filter === 'special' }"
-          title="只看特殊 NPC"
+          :title="t('home.activity.filters.showSpecialTitle')"
           @click="emit('change-filter', 'special')"
         >
-          特殊
+          {{ t('home.activity.filters.special') }}
         </button>
       </span>
     </div>
 
     <div class="hm-search">
-      <el-input v-model="keyword" size="small" clearable placeholder="搜索角色 / 行动">
+      <el-input
+        v-model="keyword"
+        size="small"
+        clearable
+        :placeholder="t('home.activity.searchPlaceholder')"
+      >
         <template #prefix
           ><el-icon><HIcon name="Search" /></el-icon
         ></template>
@@ -58,10 +55,10 @@
     </div>
 
     <div class="hm-activity-list">
-      <!-- 特殊角色 -->
+      <!-- Special characters -->
       <template v-if="specialList.length">
         <div class="hm-group-label">
-          特殊 NPC<span>{{ specialList.length }}</span>
+          {{ t('home.activity.specialGroup') }}<span>{{ specialList.length }}</span>
         </div>
         <div
           v-for="n in specialList"
@@ -77,7 +74,7 @@
               <span
                 v-if="n.urgencyLevel > 0"
                 class="hm-urgent-chip"
-                :title="n.urgencyText || '有紧急需求'"
+                :title="n.urgencyText || t('home.activity.urgent')"
                 :class="'lv' + Math.min(3, n.urgencyLevel)"
                 >⚠</span
               >
@@ -85,7 +82,11 @@
                 worst(n).text
               }}</span>
               <span class="hm-char-state" :class="moveCls(n.moveState)">{{ moveLabel(n.moveState) }}</span>
-              <button class="hm-ask-mini" title="问问助手：讲这个角色的情况" @click.stop="emit('ask', n.npcRef)">
+              <button
+                class="hm-ask-mini"
+                :title="t('home.activity.askAbout')"
+                @click.stop="emit('ask', n.npcRef)"
+              >
                 🤖
               </button>
             </div>
@@ -99,10 +100,11 @@
         </div>
       </template>
 
-      <!-- 普通人群（默认折叠：不参与视线竞争） -->
+      <!-- Residents, collapsed by default -->
       <template v-if="crowdList.length">
         <button type="button" class="hm-group-label is-btn" @click="crowdOpen = !crowdOpen">
-          <span class="hm-group-caret">{{ crowdOpen ? '▾' : '▸' }}</span>普通人群<span>{{ crowdList.length }}</span>
+          <span class="hm-group-caret">{{ crowdOpen ? '▾' : '▸' }}</span
+          >{{ t('home.activity.crowdGroup') }}<span>{{ crowdList.length }}</span>
         </button>
         <template v-if="crowdOpen">
           <div
@@ -130,26 +132,39 @@
       </template>
 
       <div v-if="!specialList.length && !crowdList.length" class="hm-empty">
-        {{ props.npcs.length ? '无匹配的角色' : '暂无角色状态' }}<br />
-        <span>{{ props.npcs.length ? '换个关键字试试' : '去「角色 / 普通人群」页创建后回到本页观察' }}</span>
+        {{ props.npcs.length ? t('home.activity.emptyNoMatchTitle') : t('home.activity.emptyTitle') }}<br />
+        <span>{{
+          props.npcs.length ? t('home.activity.emptyNoMatchHint') : t('home.activity.emptyHint')
+        }}</span>
       </div>
     </div>
 
-    <!-- 选中角色：详细状态（需求条 + 健康 + 情绪）+ 插话 / 触发行动 -->
+    <!-- Selected character: needs, health, mood, interjection and action controls -->
     <div v-if="selected" class="hm-intervene">
       <div class="hm-in-head">
         <span class="hm-in-title">{{ selected.npcName || selected.npcRef }}</span>
         <span v-if="actText(selected)" class="hm-in-action">{{ actText(selected) }}</span>
-        <button type="button" class="hm-in-close" title="取消选中" @click="emit('select', selected.npcRef)">✕</button>
+        <button
+          type="button"
+          class="hm-in-close"
+          :title="t('home.activity.deselect')"
+          @click="emit('select', selected.npcRef)"
+        >
+          ✕
+        </button>
       </div>
       <div v-if="selected.dominantEmotion || selected.urgencyLevel > 0 || selected.health != null" class="hm-sd">
-        <div v-if="selected.urgencyLevel > 0" class="hm-sd-urgent">⚠ {{ selected.urgencyText || '有紧急需求' }}</div>
+        <div v-if="selected.urgencyLevel > 0" class="hm-sd-urgent">
+          ⚠ {{ selected.urgencyText || t('home.activity.urgent') }}
+        </div>
         <div v-if="selected.dominantEmotion" class="hm-sd-emotion">
-          情绪：{{ emotionLabel(selected.dominantEmotion) }}
-          <span class="hm-sd-em-int">强度 {{ selected.emotionIntensity ?? 0 }}</span>
+          {{ t('home.activity.emotion', { emotion: emotionLabel(selected.dominantEmotion) }) }}
+          <span class="hm-sd-em-int">{{
+            t('home.activity.intensity', { value: selected.emotionIntensity ?? 0 })
+          }}</span>
         </div>
         <div v-if="selected.health != null" class="hm-sd-health">
-          健康：{{ selected.health }}
+          {{ t('home.activity.health', { value: selected.health }) }}
           <el-progress
             :percentage="selected.health || 0"
             :show-text="false"
@@ -158,10 +173,10 @@
           />
         </div>
       </div>
-      <!-- 需求条（只在详情区出现，列表里不再重复 12 份） -->
+      <!-- Need bars only appear in the selected character's detail area -->
       <div v-if="selected.hunger != null" class="hm-sd-needs">
         <div class="hm-sd-need">
-          <span class="hm-sd-need-k">饥饿</span>
+          <span class="hm-sd-need-k">{{ t('home.activity.needs.hunger') }}</span>
           <el-progress
             :percentage="selected.hunger"
             :show-text="false"
@@ -171,7 +186,7 @@
           <b>{{ selected.hunger }}</b>
         </div>
         <div v-if="selected.bladder != null" class="hm-sd-need">
-          <span class="hm-sd-need-k">如厕</span>
+          <span class="hm-sd-need-k">{{ t('home.activity.needs.bladder') }}</span>
           <el-progress
             :percentage="selected.bladder"
             :show-text="false"
@@ -181,7 +196,7 @@
           <b>{{ selected.bladder }}</b>
         </div>
         <div class="hm-sd-need">
-          <span class="hm-sd-need-k">精力</span>
+          <span class="hm-sd-need-k">{{ t('home.activity.needs.energy') }}</span>
           <el-progress
             :percentage="selected.energy"
             :show-text="false"
@@ -191,7 +206,7 @@
           <b>{{ selected.energy }}</b>
         </div>
         <div class="hm-sd-need">
-          <span class="hm-sd-need-k">心情</span>
+          <span class="hm-sd-need-k">{{ t('home.activity.needs.mood') }}</span>
           <el-progress
             :percentage="selected.mood"
             :show-text="false"
@@ -202,9 +217,16 @@
         </div>
       </div>
       <div v-if="selected.thoughtText" class="hm-sd-thought">💭 {{ selected.thoughtText }}</div>
-      <el-input v-model="talkText" size="small" placeholder="对 TA 说一句话…" @keyup.enter="doTalk">
+      <el-input
+        v-model="talkText"
+        size="small"
+        :placeholder="t('home.activity.talkPlaceholder')"
+        @keyup.enter="doTalk"
+      >
         <template #append>
-          <el-button :disabled="!talkText.trim()" :loading="talking" @click="doTalk">插话</el-button>
+          <el-button :disabled="!talkText.trim()" :loading="talking" @click="doTalk">{{
+            t('home.activity.talk')
+          }}</el-button>
         </template>
       </el-input>
       <div class="hm-in-btns">
@@ -213,43 +235,52 @@
           size="small"
           :loading="acting"
           @click="emit('act', selected.npcRef)"
-          >触发行动</el-button
+          >{{ t('home.activity.triggerAction') }}</el-button
         >
-        <el-tag v-else size="small" type="info" effect="plain">人群无行动触发</el-tag>
-        <el-button size="small" class="hm-ask-btn" @click="emit('ask', selected.npcRef)">🤖 问问助手</el-button>
+        <el-tag v-else size="small" type="info" effect="plain">{{
+          t('home.activity.crowdNoAction')
+        }}</el-tag>
+        <el-button size="small" class="hm-ask-btn" @click="emit('ask', selected.npcRef)"
+          >🤖 {{ t('home.activity.ask') }}</el-button
+        >
       </div>
     </div>
-    <!-- 未选中：世界事件注入 -->
+    <!-- With no selection: inject a world event -->
     <div v-else class="hm-intervene">
-      <div class="hm-in-title">世界干预</div>
-      <el-input v-model="eventText" size="small" placeholder="向世界注入一条事件…" @keyup.enter="doEvent">
+      <div class="hm-in-title">{{ t('home.activity.worldIntervene') }}</div>
+      <el-input
+        v-model="eventText"
+        size="small"
+        :placeholder="t('home.activity.eventPlaceholder')"
+        @keyup.enter="doEvent"
+      >
         <template #append>
-          <el-button :disabled="!eventText.trim()" :loading="injecting" @click="doEvent">注入</el-button>
+          <el-button :disabled="!eventText.trim()" :loading="injecting" @click="doEvent">{{
+            t('home.activity.inject')
+          }}</el-button>
         </template>
       </el-input>
-      <div class="hm-in-hint">选中一位角色可单独干预</div>
+      <div class="hm-in-hint">{{ t('home.activity.selectHint') }}</div>
     </div>
   </div>
 </template>
 
 <script setup>
-/**
- * 新首页左栏「角色活动流」（M4）。
- * <p>职责：角色列表（名字/状态/当前行动/最紧迫需求）+ 分组（特殊 / 普通人群）+ 搜索
- * + 选中角色详情（需求条/健康/情绪/想法）与干预（插话/触发行动）+ 未选中时世界事件注入。
- * 纯展示组件：数据由父组件传入（含 filter 过滤后的列表），交互事件上抛。</p>
- */
+/** Character activity drawer: list, grouping, search, selected details and intervention. */
 import { computed, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { toDisplayText } from '@/shared/narrative/displayText'
 
+const { t } = useI18n()
+
 const props = defineProps({
-  /** 角色状态列表（沙场状态数组，含需求/心情/想法/移动状态） */
+  /** Character states with needs, mood, thoughts and movement */
   npcs: { type: Array, default: () => [] },
-  /** 选中角色引用 */
+  /** Selected character reference */
   selectedRef: { type: String, default: null },
-  /** 在途移动表（npcRef → {targetLocationName, progress}；移动中状态展示用） */
+  /** In-transit movements, keyed by npcRef */
   movingMap: { type: Object, default: () => ({}) },
-  /** 当前筛选（'' 全部 / 'special' 仅特殊） */
+  /** Current filter: empty means all, special means special NPCs only */
   filter: { type: String, default: '' }
 })
 const emit = defineEmits(['select', 'change-filter', 'talk', 'act', 'event-inject', 'ask'])
@@ -260,12 +291,12 @@ const talking = ref(false)
 const acting = ref(false)
 const injecting = ref(false)
 const keyword = ref('')
-/** 普通人群分组是否展开（默认折叠：把视线留给特殊角色） */
+/** Residents are collapsed by default so special characters keep the view. */
 const crowdOpen = ref(false)
 
 const selected = computed(() => props.npcs.find((n) => n.npcRef === props.selectedRef) || null)
 
-/** 关键字过滤（名字 / 当前行动） */
+/** Filter by name or current action. */
 const matched = computed(() => {
   const kw = keyword.value.trim().toLowerCase()
   if (!kw) return props.npcs
@@ -277,36 +308,39 @@ const matched = computed(() => {
 const specialList = computed(() => matched.value.filter((n) => n.npcType === 'special'))
 const crowdList = computed(() => matched.value.filter((n) => n.npcType !== 'special'))
 
-/**
- * 最紧迫需求（列表行只显示一个，避免 12 行 × 4 条进度条的视觉噪声）。
- * 取值 &lt; 100 的最低项；全部饱满（≥85）时返回 null（没什么可说就不说）。
- */
+/** Lowest unmet need, shown as a single chip; returns null when nothing is low. */
 function worst(n) {
   const items = [
-    { k: '饥饿', v: n.hunger },
-    { k: '如厕', v: n.bladder },
-    { k: '精力', v: n.energy },
-    { k: '心情', v: n.mood }
+    { k: t('home.activity.needs.hunger'), v: n.hunger },
+    { k: t('home.activity.needs.bladder'), v: n.bladder },
+    { k: t('home.activity.needs.energy'), v: n.energy },
+    { k: t('home.activity.needs.mood'), v: n.mood }
   ].filter((it) => it.v != null)
   if (!items.length) return null
   items.sort((a, b) => a.v - b.v)
   const w = items[0]
   if (w.v >= 85 && (n.urgencyLevel || 0) === 0) return null
-  return { text: `${w.k} ${Math.round(w.v)}`, cls: w.v < 30 ? 'is-low' : w.v < 60 ? 'is-mid' : 'is-ok' }
+  return {
+    text: t('home.activity.needs.tooltip', { label: w.k, value: Math.round(w.v) }),
+    cls: w.v < 30 ? 'is-low' : w.v < 60 ? 'is-mid' : 'is-ok'
+  }
 }
 
-/** 需求行 tooltip（完整四项数值） */
+/** Tooltip with all need values. */
 function needTitle(n) {
   const parts = []
-  if (n.hunger != null) parts.push(`饥饿 ${n.hunger}`)
-  if (n.bladder != null) parts.push(`如厕 ${n.bladder}`)
-  if (n.energy != null) parts.push(`精力 ${n.energy}`)
-  if (n.mood != null) parts.push(`心情 ${n.mood}`)
-  if (n.health != null) parts.push(`健康 ${n.health}`)
-  return parts.join(' · ') || '无需求数据'
+  const add = (key, label, value) => {
+    if (value != null) parts.push(t('home.activity.needs.tooltip', { label: t(label), value }))
+  }
+  add('hunger', 'home.activity.needs.hunger', n.hunger)
+  add('bladder', 'home.activity.needs.bladder', n.bladder)
+  add('energy', 'home.activity.needs.energy', n.energy)
+  add('mood', 'home.activity.needs.mood', n.mood)
+  add('health', 'home.activity.needs.health', n.health)
+  return parts.join(' · ') || t('home.activity.needs.noData')
 }
 
-/** 行副标题（当前行动 / 目标地点）；与状态标签重复时返回空串（不重复显示「空闲 空闲」） */
+/** Row subtitle: avoid repeating the state label. */
 function subText(n) {
   if (n.moveState === 'walking' && movingTarget(n)) return `→ ${movingTarget(n)}`
   const act = actText(n).trim()
@@ -315,7 +349,7 @@ function subText(n) {
   return act
 }
 
-/** 当前行动文本（结构化对象/数字一律归一成可读字符串，避免模板渲染出 object） */
+/** Normalize structured action values to display text. */
 function actText(n) {
   return toDisplayText(n && n.actionText)
 }
@@ -327,14 +361,14 @@ function moveCls(s) {
   )
 }
 
-/** 移动中角色 → 目标地点名（来自移动表；无则回退 null） */
+/** Destination of a moving character, or null. */
 function movingTarget(n) {
   const m = props.movingMap[n.npcRef]
   if (m && m.targetLocationName) return m.targetLocationName
   return null
 }
 
-/** 移动进度百分比文案（刚起步 <5% 不显示：那点进度没有信息量，只是噪声） */
+/** Movement progress; below 5% it carries no useful information. */
 function travelProgress(n) {
   const m = props.movingMap[n.npcRef]
   if (!m || m.progress == null) return ''
@@ -343,7 +377,14 @@ function travelProgress(n) {
 }
 
 function moveLabel(s) {
-  return { idle: '空闲', walking: '移动中', acting: '行动中', talking: '交谈中', resting: '歇息中' }[s] || s || '—'
+  const keys = {
+    idle: 'home.activity.move.idle',
+    walking: 'home.activity.move.walking',
+    acting: 'home.activity.move.acting',
+    talking: 'home.activity.move.talking',
+    resting: 'home.activity.move.resting'
+  }
+  return keys[s] ? t(keys[s]) : s || '—'
 }
 function needColor(v) {
   if (v == null) return 'var(--hm-text-dim)'
@@ -364,13 +405,16 @@ function healthColor(v) {
   return 'var(--hm-green)'
 }
 function emotionLabel(e) {
-  return (
-    { calm: '平静', happy: '高兴', angry: '愤怒', sad: '悲伤', fearful: '恐惧', surprised: '惊讶', disgusted: '厌恶' }[
-      e
-    ] ||
-    e ||
-    '—'
-  )
+  const keys = {
+    calm: 'calm',
+    happy: 'happy',
+    angry: 'angry',
+    sad: 'sad',
+    fearful: 'fearful',
+    surprised: 'surprised',
+    disgusted: 'disgusted'
+  }
+  return keys[e] ? t(`home.activity.emotionValues.${keys[e]}`) : e || '—'
 }
 
 async function doTalk() {
@@ -406,7 +450,7 @@ async function doEvent() {
   background: var(--hm-panel);
   backdrop-filter: blur(8px);
   border: 1px solid var(--hm-border);
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   overflow: hidden;
 }
 .hm-panel-head {
@@ -416,7 +460,7 @@ async function doEvent() {
   padding: 10px 12px 8px;
 }
 .hm-panel-title {
-  font-size: 13px;
+  font-size: var(--fs-body-sm);
   font-weight: 700;
   color: var(--hm-text);
 }
@@ -430,10 +474,10 @@ async function doEvent() {
   background: transparent;
   cursor: pointer;
   color: var(--hm-text-faint);
-  font-size: 12.5px;
+  font-size: var(--fs-body-sm);
   padding: 2px 8px;
-  border-radius: 999px;
-  transition: all 0.15s var(--dsw-ease);
+  border-radius: var(--radius-pill);
+  transition: all var(--duration-hover) var(--ease-standard);
 }
 .hm-seg:hover {
   color: var(--hm-text);
@@ -460,7 +504,7 @@ async function doEvent() {
   align-items: center;
   gap: 6px;
   padding: 8px 4px 4px;
-  font-size: 12.5px;
+  font-size: var(--fs-body-sm);
   font-weight: 700;
   color: var(--hm-text-faint);
   letter-spacing: 0.02em;
@@ -476,7 +520,7 @@ async function doEvent() {
   background: transparent;
   cursor: pointer;
   text-align: left;
-  border-radius: 6px;
+  border-radius: var(--radius-xs);
 }
 .hm-group-label.is-btn:hover {
   background: var(--bg-hover);
@@ -492,13 +536,13 @@ async function doEvent() {
   align-items: flex-start;
   gap: 8px;
   padding: 6px 8px;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   cursor: pointer;
   margin-bottom: 2px;
   border: 1px solid transparent;
   transition:
-    background 0.15s,
-    border-color 0.15s;
+    background var(--duration-hover) var(--ease-standard),
+    border-color var(--duration-hover) var(--ease-standard);
 }
 .hm-char:hover {
   background: var(--accent-soft);
@@ -510,7 +554,7 @@ async function doEvent() {
 .hm-char-avatar {
   background: var(--accent-soft);
   color: var(--accent-text);
-  font-size: 12.5px;
+  font-size: var(--fs-body-sm);
   flex-shrink: 0;
 }
 .hm-char-avatar.is-crowd {
@@ -527,7 +571,7 @@ async function doEvent() {
   gap: 6px;
 }
 .hm-char-name {
-  font-size: 12.5px;
+  font-size: var(--fs-body-sm);
   font-weight: 700;
   color: var(--hm-text);
   white-space: nowrap;
@@ -536,7 +580,7 @@ async function doEvent() {
   max-width: 46%;
 }
 .hm-char-state {
-  font-size: 12px;
+  font-size: var(--fs-meta);
   color: var(--hm-text-faint);
   white-space: nowrap;
 }
@@ -553,10 +597,10 @@ async function doEvent() {
   font-weight: 600;
 }
 .hm-need-chip {
-  font-size: 12px;
+  font-size: var(--fs-meta);
   font-weight: 700;
   padding: 0 6px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   cursor: help;
@@ -576,7 +620,7 @@ async function doEvent() {
   background: var(--bg-hover);
 }
 .hm-char-sub {
-  font-size: 12.5px;
+  font-size: var(--fs-body-sm);
   color: var(--hm-text-dim);
   margin-top: 1px;
   overflow: hidden;
@@ -598,12 +642,12 @@ async function doEvent() {
 }
 /* 紧急需求：列表里只留一个告警标（文字进 tooltip / 详情区），避免 7 行重复同一句 */
 .hm-urgent-chip {
-  font-size: 12.5px;
+  font-size: var(--fs-body-sm);
   line-height: 1;
   cursor: help;
   flex-shrink: 0;
   color: var(--hm-red-soft);
-  animation: hm-urgent-pulse 1.6s ease-in-out infinite;
+  animation: hm-urgent-pulse var(--anim-breathe) var(--ease-standard) infinite;
 }
 .hm-urgent-chip.lv1 {
   opacity: 0.85;
@@ -626,14 +670,14 @@ async function doEvent() {
   align-items: center;
   justify-content: center;
   border: 1px solid var(--hm-border);
-  border-radius: 6px;
+  border-radius: var(--radius-xs);
   background: transparent;
-  font-size: 12.5px;
+  font-size: var(--fs-body-sm);
   cursor: pointer;
   opacity: 0;
   transition:
-    opacity 0.15s,
-    background 0.15s;
+    opacity var(--duration-hover) var(--ease-standard),
+    background var(--duration-hover) var(--ease-standard);
 }
 .hm-char:hover .hm-ask-mini {
   opacity: 0.7;
@@ -643,14 +687,14 @@ async function doEvent() {
   background: var(--accent-soft);
 }
 .hm-empty {
-  font-size: 12px;
+  font-size: var(--fs-meta);
   color: var(--hm-text-dim);
   text-align: center;
   padding: 26px 10px;
   line-height: 1.8;
 }
 .hm-empty span {
-  font-size: 12.5px;
+  font-size: var(--fs-body-sm);
   color: var(--hm-text-faint);
 }
 
@@ -671,12 +715,12 @@ async function doEvent() {
   gap: 8px;
 }
 .hm-in-title {
-  font-size: 12.5px;
+  font-size: var(--fs-body-sm);
   font-weight: 700;
   color: var(--hm-text);
 }
 .hm-in-action {
-  font-size: 12.5px;
+  font-size: var(--fs-body-sm);
   color: var(--hm-text-dim);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -688,7 +732,7 @@ async function doEvent() {
   background: transparent;
   cursor: pointer;
   color: var(--hm-text-faint);
-  font-size: 12.5px;
+  font-size: var(--fs-body-sm);
   padding: 0 2px;
 }
 .hm-in-close:hover {
@@ -699,28 +743,28 @@ async function doEvent() {
   flex-direction: column;
   gap: 5px;
   padding: 7px 9px;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   background: var(--accent-softer, var(--accent-soft));
   border: 1px solid var(--hm-border-soft);
 }
 .hm-sd-urgent {
-  font-size: 12.5px;
+  font-size: var(--fs-body-sm);
   font-weight: 700;
   color: var(--hm-red-soft);
 }
 .hm-sd-emotion {
-  font-size: 12px;
+  font-size: var(--fs-meta);
   font-weight: 700;
   color: var(--hm-gold-soft);
 }
 .hm-sd-em-int {
-  font-size: 12px;
+  font-size: var(--fs-meta);
   font-weight: 400;
   color: var(--hm-text-dim);
   margin-left: 6px;
 }
 .hm-sd-health {
-  font-size: 12.5px;
+  font-size: var(--fs-body-sm);
   color: var(--hm-text-dim);
 }
 .hm-sd-needs {
@@ -732,7 +776,7 @@ async function doEvent() {
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 12px;
+  font-size: var(--fs-meta);
   color: var(--hm-text-dim);
 }
 .hm-sd-need .el-progress {
@@ -750,7 +794,7 @@ async function doEvent() {
   font-variant-numeric: tabular-nums;
 }
 .hm-sd-thought {
-  font-size: 12.5px;
+  font-size: var(--fs-body-sm);
   color: var(--hm-gold-soft);
   line-height: 1.6;
 }
@@ -763,7 +807,7 @@ async function doEvent() {
   margin-left: auto;
 }
 .hm-in-hint {
-  font-size: 12px;
+  font-size: var(--fs-meta);
   color: var(--hm-text-faint);
   line-height: 1.6;
 }
@@ -774,6 +818,6 @@ async function doEvent() {
 .hm-activity-list::-webkit-scrollbar-thumb,
 .hm-intervene::-webkit-scrollbar-thumb {
   background: var(--hm-border);
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
 }
 </style>

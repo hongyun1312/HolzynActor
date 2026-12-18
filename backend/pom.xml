@@ -12,13 +12,13 @@
 
     <groupId>com.holzyn</groupId>
     <artifactId>holzyn-actor-parent</artifactId>
-    <version>1.1.4-beta.1</version>
+    <version>1.1.5-beta.1</version>
     <packaging>pom</packaging>
     <name>holzyn-actor-parent</name>
     <description>Holzyn 全境 - NPC 角色 AI 驱动模块（Spring Boot）· 重构期多构件聚合父 POM</description>
 
     <!--
-      重构 R1（B0 骨架，2026-11-10）：单体 → 星型多构件（设计文档 §4.1 / §4.2）。
+ 重构 （骨架）：单体 → 星型多构件（设计文档 §4.1 / §4.2）。
       本文件是唯一构建入口：mvn -B -ntp -f backend/pom.xml clean verify
 
       构件清单（18 构件 + 1 过渡）：
@@ -27,15 +27,15 @@
         actor-infra-ai    LLM 网关插件（AI 是插件，不是基础层）
         actor-module-*    ×14 业务插件（彼此零编译期依赖）
         actor-app         唯一打包点（启动类 + spring-boot repackage）
-        actor-legacy      过渡构件：承接尚未迁出的代码，R7 删除
+ actor-legacy 过渡构件：承接尚未迁出的代码， 删除
 
-      R1 事实说明（与设计文档 §4.2 的偏差，见验收报告）：
+ 事实说明（与设计文档 §4.2 的偏差，见验收报告）：
         1) actor-legacy 的源码根仍指向 backend/src/{main,test}（<sourceDirectory> 外置），
            而不是把 1,600+ 文件原地搬进 backend/actor-legacy/src/。
            原因：14 个「配置守卫」测试用 ClassPathResource("application.yml") 加载主资源，
            资源必须与测试同构件；而 build.bat/build.sh、AGENTS.md §8.4.6 的静态资源同步路径、
-           desktop/run 脚本全部锚定 backend/src/main/resources。R1 先让「构件边界」成为事实，
-           R7 删 legacy 时再一并把资源搬进 actor-app（届时没有测试再跨构件读资源）。
+ desktop/run 脚本全部锚定 backend/src/main/resources。 先让「构件边界」成为事实，
+ 删 legacy 时再一并把资源搬进 actor-app（届时没有测试再跨构件读资源）。
         2) 跨模块禁令单点定义在本 POM（而非复制 14 份），子构件只做豁免；理由同 §8.1「单一判定入口不得复制」。
     -->
 
@@ -50,9 +50,7 @@
         <module>actor-module-agent</module>
         <module>actor-module-growth</module>
         <module>actor-module-memory</module>
-        <module>actor-module-life-memory</module>
         <module>actor-module-dialogue</module>
-        <module>actor-module-companion</module>
         <module>actor-module-worldgen</module>
         <module>actor-module-item</module>
         <module>actor-module-project</module>
@@ -65,29 +63,29 @@
 
     <properties>
         <java.version>21</java.version>
-        <!-- AI 接入层重构 M1（2026-09-02）：Spring AI 版本锁定（方案《AI接入层重构_SpringAI_LangChain4j_技术方案_V1.0》§9 M1）：
-             2.0.1 = Maven Central 最新维护版（2026-08-21，2.0.0 GA 后首个维护版，含 CVE 修复），
+        <!-- AI 接入层重构：Spring AI 版本锁定（方案《AI接入层重构_SpringAI_LangChain4j_技术方案_V1.0》§9）：
+ 2.0.1 = Maven Central 最新维护版（2.0.0 GA 后首个维护版，含 CVE 修复），
              官方支持 Spring Boot 4.0/4.1 + Spring Framework 7.0（本仓库 Boot 4.1.0 在其支持范围）。 -->
         <spring-ai.version>2.0.1</spring-ai.version>
-        <!-- AI 接入层重构 M3（2026-09-05）：LangChain4j 版本锁定（方案《AI接入层重构_SpringAI_LangChain4j_技术方案_V1.0》§9 M3）：
-             1.19.0 = Maven Central 最新稳定版（2026-08-15 发布；Boot 4.0 兼容 bug #4268 已修复，
+        <!-- AI 接入层重构：LangChain4j 版本锁定（方案《AI接入层重构_SpringAI_LangChain4j_技术方案_V1.0》§9）：
+ 1.19.0 = Maven Central 最新稳定版（发布；Boot 4.0 兼容 bug #4268 已修复，
              本仓库不引入 langchain4j-spring-boot4-starter、程序化构建模型，核心库 + langchain4j-open-ai
              [OpenAiEmbeddingModel，自定义 Java 实现经 Spring RestClient 调 /embeddings，.baseUrl() 指向任意
              OpenAI 兼容端点] 与 Spring Boot 4.1 / Java 21 兼容）。 -->
         <langchain4j.version>1.19.0</langchain4j.version>
-        <!-- 重构护栏 R0（2026-11-10）：ArchUnit 1.5.1 = Maven Central 当前 release 版
+        <!-- 重构护栏：ArchUnit 1.5.1 = Maven Central 当前 release 版
              （https://central.sonatype.com/artifact/com.tngtech.archunit/archunit-junit5 ，本地核对
-             maven-metadata.xml 于 2026-11-10），junit5 集成、支持 Java 21；选型依据见
+ maven-metadata.xml 于），junit5 集成、支持 Java 21；选型依据见
              docs/架构/adr/ADR-0001-架构守卫技术选型.md。 -->
         <archunit.version>1.5.1</archunit.version>
-        <!-- 重构护栏 R0（2026-11-10）：Enforcer 3.7.0 = Maven Central 当前 release 版（2026-11-10 核对）。 -->
+        <!-- 重构护栏：Enforcer 3.7.0 = Maven Central 当前 release 版（核对）。 -->
         <maven-enforcer-plugin.version>3.7.0</maven-enforcer-plugin.version>
         <!-- 唯一打包点（设计文档 §4.7）：只有 actor-app 产出可执行 jar，且文件名保持 holzyn-actor-<version>.jar，
              让 build.bat/build.sh、desktop extraResources、run.bat/run.sh 的约定不用二次变更。 -->
         <app.jar.finalName>holzyn-actor-${project.version}</app.jar.finalName>
     </properties>
 
-    <!-- AI 接入层重构 M1（2026-09-02）：spring-ai-bom 统一管理 Spring AI 2.0.1 全部模块版本 -->
+    <!-- AI 接入层重构：spring-ai-bom 统一管理 Spring AI 2.0.1 全部模块版本 -->
     <dependencyManagement>
         <dependencies>
             <dependency>
@@ -152,17 +150,7 @@
             </dependency>
             <dependency>
                 <groupId>com.holzyn</groupId>
-                <artifactId>actor-module-life-memory</artifactId>
-                <version>${project.version}</version>
-            </dependency>
-            <dependency>
-                <groupId>com.holzyn</groupId>
                 <artifactId>actor-module-dialogue</artifactId>
-                <version>${project.version}</version>
-            </dependency>
-            <dependency>
-                <groupId>com.holzyn</groupId>
-                <artifactId>actor-module-companion</artifactId>
                 <version>${project.version}</version>
             </dependency>
             <dependency>
@@ -201,9 +189,9 @@
                 <version>${project.version}</version>
             </dependency>
 
-            <!-- ===== 测试期守卫（R2 起版本单点）=====
+            <!-- ===== 测试期守卫（起版本单点）=====
                  ArchUnit 由 actor-app 的架构守卫与 actor-shared 的契约守卫共用
-                 （R7 删 legacy 后，冻结规则与全量测试一起收敛到唯一装配点）。
+ （删 legacy 后，冻结规则与全量测试一起收敛到唯一装配点）。
                  版本只在上面的 archunit.version 写一次——两处各写一份就会重演「同一个库两个版本」。 -->
             <dependency>
                 <groupId>com.tngtech.archunit</groupId>
@@ -228,7 +216,7 @@
             </plugins>
         </pluginManagement>
         <plugins>
-            <!-- 重构护栏 R0（2026-11-10）：L2 物理约束（设计文档 §4.3 / §8.1）。
+            <!-- 重构护栏：L2 物理约束（设计文档 §4.3 / §8.1）。
                  拆成两个 execution：JDK/Maven 漂移检查对所有构件生效，跨模块禁令只对插件生效
                  （actor-app 是装配点、actor-legacy 是过渡承接方，两者按设计豁免）。 -->
             <plugin>
@@ -313,6 +301,7 @@
                                 <exclude>**/arch/ModuleBoundaryTest.java</exclude>
                                 <exclude>**/arch/ModuleCouplingBudgetTest.java</exclude>
                                 <exclude>**/arch/TableOwnershipTest.java</exclude>
+                                <exclude>**/arch/PortInventoryTest.java</exclude>
                                 <exclude>**/MappingsSnapshotTest.java</exclude>
                                 <exclude>**/OpenApiSpecExportTest.java</exclude>
                                 <exclude>**/RandomSourceGuardTest.java</exclude>

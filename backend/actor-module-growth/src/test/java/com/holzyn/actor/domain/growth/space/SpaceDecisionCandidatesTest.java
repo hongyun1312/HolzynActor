@@ -123,7 +123,7 @@ class SpaceDecisionCandidatesTest {
         assertEquals(3, c2.size());
     }
 
-    // ==================== C 层社交聚集注入（2026-09-24 社会对话层修复） ====================
+    // ==================== C 层社交聚集注入（社会对话层修复） ====================
 
     /** 构造注入候选（社交聚集：带目标地点、非通用项）。 */
     private static SpaceDecisionCandidates.SpaceCandidate injected(String key, String action, String target) {
@@ -217,7 +217,7 @@ class SpaceDecisionCandidatesTest {
         assertEquals("space0", c.get(3).key());
     }
 
-    // ==================== 4 参重载：轻行动抑制（生理需求耦合配比分层，2026-10-02） ====================
+    // ==================== 4 参重载：轻行动抑制（生理需求耦合配比分层） ====================
 
     @Test
     @DisplayName("suppressLightGeneric=true → 通用「歇/聊」不注入，「继续」恒在")

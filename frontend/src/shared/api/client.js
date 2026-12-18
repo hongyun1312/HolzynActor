@@ -16,7 +16,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-// 生成客户端的唯一适配层（R6-A3，施工图 §4.3.4）。
+// 生成客户端的唯一适配层（施工图 §4.3.4）。
 //
 // 三件事只允许在这里做，别处重复实现就会语义漂移：
 //   ① basePath：空字符串。契约里的 path 已经带 /api/v1（prefix-v1.mjs 重写），
@@ -33,10 +33,16 @@
 // 所以 10s 兜底会静默消失。生成客户端用的是同一个 axios 模块（`import globalAxios from 'axios'`），
 // 因此这里设一次 defaults 即可恢复旧语义，且显式 `{ timeout: 0 }` / AI_TIMEOUT 仍然覆盖它。
 import axios from 'axios'
+import { t } from '@/i18n'
 import { Configuration } from './generated/configuration'
+import { withLanguageHeader } from './language'
 
 /** 恢复旧 http.js 的 10s 默认超时（见上文）。 */
 axios.defaults.timeout = 10000
+
+// 生成客户端走全局 axios，旧实例走 http.js——两条链路都要带界面语言，否则
+// 后端只能按默认中文渲染（工作流名 / 初始化日志 / 状态标签）。
+axios.interceptors.request.use(withLanguageHeader)
 
 /** 生成客户端共享配置。 */
 export const configuration = new Configuration({ basePath: '' })
@@ -53,7 +59,7 @@ export function unwrap(request) {
       const body = response && response.data
       if (body && typeof body === 'object' && 'code' in body) {
         if (body.code === 200) return body.data
-        throw new Error(body.message || '请求失败')
+        throw new Error(body.message || t('shared.api.requestFailed'))
       }
       return body
     },

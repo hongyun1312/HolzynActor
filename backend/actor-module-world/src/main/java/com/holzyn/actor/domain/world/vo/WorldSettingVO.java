@@ -31,7 +31,8 @@ public record WorldSettingVO(
         Integer version,
         String name,
         String genre,
-        String tone,
+        String worldMode,
+        String contentLanguage,
         String era,
         String geography,
         String factions,
@@ -45,15 +46,16 @@ public record WorldSettingVO(
         LocalDateTime updatedAt
 ) {
     /**
-     * 从实体构造 VO。
+     * Builds the view from its entity.
      *
-     * @param w 世界观实体
-     *
-     * @return VO 对象
+     * The genre leaves as its stable code, never the stored Chinese label: display text belongs to
+     * the renderer, and a contract that ships the label can only show Chinese to an English screen.
      */
     public static WorldSettingVO of(ActorWorldSetting w) {
-        return new WorldSettingVO(w.getId(), w.getProjectId(), w.getVersion(), w.getName(), w.getGenre(),
-                w.getTone(), w.getEra(), w.getGeography(), w.getFactions(), w.getMagicSystem(), w.getCulture(),
+        return new WorldSettingVO(w.getId(), w.getProjectId(), w.getVersion(), w.getName(),
+                com.holzyn.actor.shared.view.WorldCategory.codeOf(w.getGenre()),
+                w.getWorldMode(), w.getContentLanguage(), w.getEra(), w.getGeography(), w.getFactions(),
+                w.getMagicSystem(), w.getCulture(),
                 w.getHistory(), w.getFreeText(), w.getStatus(), w.getWorldgenTaskId(),
                 w.getCreatedAt(), w.getUpdatedAt());
     }

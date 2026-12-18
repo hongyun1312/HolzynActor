@@ -20,11 +20,11 @@ package com.holzyn.actor.domain.character.service;
 
 import com.holzyn.actor.domain.character.vo.CharacterRelationGraphVO;
 import com.holzyn.actor.domain.npc.profile.entity.ActorCharacter;
-import com.holzyn.actor.shared.dto.LineageEdgeView;
-import com.holzyn.actor.shared.dto.WorldMesoGroupView;
-import com.holzyn.actor.shared.dto.WorldMesoMembershipView;
-import com.holzyn.actor.shared.port.GrowthLineagePort;
-import com.holzyn.actor.shared.port.WorldMesoPort;
+import com.holzyn.actor.shared.dto.growth.LineageEdgeView;
+import com.holzyn.actor.shared.dto.world.WorldMesoGroupView;
+import com.holzyn.actor.shared.dto.world.WorldMesoMembershipView;
+import com.holzyn.actor.shared.port.growth.GrowthLineagePort;
+import com.holzyn.actor.shared.port.world.WorldMesoPort;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;

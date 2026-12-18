@@ -6,7 +6,7 @@
     <parent>
         <groupId>com.holzyn</groupId>
         <artifactId>holzyn-actor-parent</artifactId>
-        <version>1.1.4-beta.1</version>
+        <version>1.1.5-beta.1</version>
     </parent>
 
     <artifactId>actor-module-platform</artifactId>
@@ -24,7 +24,7 @@
       （domain.assistant 21 + domain.settings 16 + domain.usage 5 + domain.account 10）。
       另有 3 个「长跑测试计量」类（原 domain.usage 下的 TestUsageLog 实体/仓库/服务）
       **留下不搬、改判给 ops**：它们由 ops 的 AiCallTraceService 驱动，属测试设施而非用量域概念。
-      施工顺序同 B7-B11「先清六条边、再搬文件」：
+ 施工顺序同 -「先清六条边、再搬文件」：
         · platform -> agent  → 0（P129 PromptScenePort 六个场景组装 + P25/P15；
           AssistantChatService 的场景参数改 PromptCatalog.temperatureOf/maxOutputTokensOf）
         · platform -> ops    → 0（P131 AiCallObservationPort；TestUsageLog 三件套改判 ops）
@@ -34,7 +34,7 @@
         · ops -> platform    → 0（P15 + P132 ConfigInspectPort + P133 UsageQueryPort + P16/P16b）
 
       prompts/ 为什么也在这个构件：187 个模板正文是 platform 的模板资产（P15 目录的实体），
-      渲染时由 PromptResources 从 classpath 读；R7 之后它随本构件发布，legacy 只是 classpath 消费者。
+ 渲染时由 PromptResources 从 classpath 读； 之后它随本构件发布，legacy 只是 classpath 消费者。
     -->
 
     <dependencies>
@@ -108,9 +108,9 @@
             <scope>test</scope>
         </dependency>
         <!--
-          R3 最终验证（2026-11-17 复核）：UsageServiceRegistryStatsTest 用
+ 最终验证（复核）：UsageServiceRegistryStatsTest 用
           DriverManagerDataSource 在真 H2 上建目录库 actor_project 表，验证「无世界挂载时只读摘要列」。
-          该用例随 B12 迁入本构件，但 H2 测试依赖没跟着迁——测试以
+ 该用例随 迁入本构件，但 H2 测试依赖没跟着迁——测试以
           「No suitable driver found for jdbc:h2:mem:...」报错（不是断言失败，是环境缺失）。
           生产库驱动由 actor-app 提供，这里只进测试类路径。
         -->

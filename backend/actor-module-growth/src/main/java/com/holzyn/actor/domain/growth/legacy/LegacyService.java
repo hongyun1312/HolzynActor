@@ -20,9 +20,9 @@ package com.holzyn.actor.domain.growth.legacy;
 
 import com.holzyn.actor.shared.util.NpcRefs;
 import com.holzyn.actor.shared.port.IdentityPort;
-import com.holzyn.actor.shared.dto.WorldEventCommand;
-import com.holzyn.actor.shared.port.WorldEventPublishPort;
-import com.holzyn.actor.shared.port.MemoryPort;
+import com.holzyn.actor.shared.dto.world.WorldEventCommand;
+import com.holzyn.actor.shared.port.world.WorldEventPublishPort;
+import com.holzyn.actor.shared.port.memory.MemoryPort;
 import com.holzyn.actor.domain.growth.config.GrowthProperties;
 import com.holzyn.actor.domain.growth.lineage.LineageService;
 import com.holzyn.actor.domain.growth.milestone.GrowthMilestone;
@@ -31,8 +31,8 @@ import com.holzyn.actor.domain.growth.persona.PersonaDims;
 import com.holzyn.actor.domain.growth.persona.PersonaJson;
 import com.holzyn.actor.domain.growth.persona.PersonaProfile;
 import com.holzyn.actor.domain.growth.persona.service.PersonaService;
-import com.holzyn.actor.shared.dto.NpcDiagnosticView;
-import com.holzyn.actor.shared.port.NpcDiagnosticsPort;
+import com.holzyn.actor.shared.dto.character.NpcDiagnosticView;
+import com.holzyn.actor.shared.port.character.NpcDiagnosticsPort;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -165,18 +165,9 @@ public class LegacyService {
         if (prop.getHouse() != null && !prop.getHouse().isBlank()) {
             sb.append(prop.getHouse());
         }
-        if (prop.getLandMu() != null) {
-            if (sb.length() > 0) sb.append("、");
-            sb.append("田 ").append(prop.getLandMu()).append(" 亩");
-        }
-        if (prop.getGrainShi() != null) {
-            if (sb.length() > 0) sb.append("、");
-            sb.append("存粮 ").append(prop.getGrainShi()).append(" 石");
-        }
-        if (prop.getMoneyGuan() != null) {
-            if (sb.length() > 0) sb.append("、");
-            sb.append("钱 ").append(prop.getMoneyGuan()).append(" 贯");
-        }
+        appendAmount(sb, "田", prop.getLand(), prop.getLandUnit(), prop.getLandMu(), "亩");
+        appendAmount(sb, "存粮", prop.getStores(), prop.getStoresUnit(), prop.getGrainShi(), "石");
+        appendAmount(sb, "钱", prop.getCash(), prop.getCashUnit(), prop.getMoneyGuan(), "贯");
         if (prop.getHeirlooms() != null && !prop.getHeirlooms().isEmpty()) {
             if (sb.length() > 0) sb.append("、");
             sb.append("传家物：").append(String.join("、", prop.getHeirlooms()));
@@ -185,6 +176,34 @@ public class LegacyService {
             return null;
         }
         return sb.toString();
+    }
+
+    /**
+     * 追加一处财产：优先用带单位的新字段，旧档三字段只在缺新值时兜底。
+     *
+     * 单位必须跟着世界走，现代世界的「钱 12 贯」比不写更糟。
+     *
+     * @param sb         追加目标
+     * @param label      字段名（田/存粮/钱）
+     * @param value      新字段数量
+     * @param unit       新字段单位词（可空）
+     * @param legacy     旧档数量
+     * @param legacyUnit 旧档单位词
+     */
+    private static void appendAmount(StringBuilder sb, String label, Double value, String unit,
+                                     Double legacy, String legacyUnit) {
+        String text = null;
+        if (value != null) {
+            text = label + " " + value + (unit == null || unit.isBlank() ? "" : " " + unit.trim());
+        } else if (legacy != null) {
+            text = label + " " + legacy + " " + legacyUnit;
+        }
+        if (text != null) {
+            if (sb.length() > 0) {
+                sb.append("、");
+            }
+            sb.append(text);
+        }
     }
 
     /** 遗产写入受让人档案（① 维 property.heirlooms 追加 + notes 说明来源）。 */

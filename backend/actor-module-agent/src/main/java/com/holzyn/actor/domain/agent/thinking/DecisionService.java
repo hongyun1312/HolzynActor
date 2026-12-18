@@ -19,19 +19,22 @@
 package com.holzyn.actor.domain.agent.thinking;
 
 import com.holzyn.actor.shared.error.BizException;
+import com.holzyn.actor.shared.util.ActionTexts;
 import com.holzyn.actor.shared.util.JsonUtil;
+import com.holzyn.actor.shared.util.NarrativeTexts;
+import com.holzyn.actor.shared.util.PromptSections;
 import com.holzyn.actor.domain.agent.brain.service.BrainProfileService;
 import com.holzyn.actor.domain.agent.perception.PerceptionService;
 import com.holzyn.actor.domain.agent.runtime.DecisionSource;
 import com.holzyn.actor.domain.agent.runtime.DecisionSources;
-import com.holzyn.actor.shared.dto.CharacterProfileView;
-import com.holzyn.actor.shared.dto.AiUsageRecord;
-import com.holzyn.actor.shared.port.PromptScenePort;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
+import com.holzyn.actor.shared.dto.ai.AiUsageRecord;
+import com.holzyn.actor.shared.port.platform.PromptScenePort;
 import com.holzyn.actor.shared.port.UsageMeter;
 import com.holzyn.actor.domain.agent.context.AgentCallContext;
-import com.holzyn.actor.shared.port.WorldClockReadPort;
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiChatResult;
+import com.holzyn.actor.shared.port.world.WorldClockReadPort;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
 import com.holzyn.actor.shared.port.AiGateway;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -83,9 +86,9 @@ public class DecisionService {
     /** D12 快照上限（再大就接近整条 prompt，失去「只存可变段」的意义） */
     private static final int SNAPSHOT_MAX_CHARS_MAX = 20_000;
 
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @org.springframework.beans.factory.annotation.Autowired
 
-    private com.holzyn.actor.shared.port.PersonaPort personaService;
+    private com.holzyn.actor.shared.port.growth.PersonaPort personaService;
     private final AiGateway aiChatGateway;
     private final PromptScenePort promptService;
     private final UsageMeter usageLogService;
@@ -94,12 +97,10 @@ public class DecisionService {
     private final BrainProfileService brainProfileService;
 
     /**
-     * 世界事实查询（M4 A33）：AI 决策前把当时 stateVersion 写入 trace，保证
-     * {@code actor_ai_call_log} 能复现“这条决策看到的是哪个世界版本”。
-     * 字段注入保持构造器不变，null=未装配（单测）跳过，不影响决策。
+ * 世界事实查询（A33）：AI 决策前把当时 stateVersion 写入 trace，保证 {@code actor_ai_call_log} 能复现“这条决策看到的是哪个世界版本”。
      */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.holzyn.actor.shared.port.WorldFactPort worldFactQuery;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.holzyn.actor.shared.port.world.WorldFactPort worldFactQuery;
 
     /**
      * 世界视图端口（P3）：决策 trace 里「这条决策看到的是哪一版世界」的版本来源。
@@ -110,7 +111,7 @@ public class DecisionService {
      *
      * <p>setter 注入保持构造器不变（本类构造点 30+，AGENTS §8.1.2）；{@code null}=未装配跳过。</p>
      */
-    private com.holzyn.actor.shared.port.WorldViewPort worldViewPort;
+    private com.holzyn.actor.shared.port.world.WorldViewPort worldViewPort;
 
     /**
      * 注入世界视图端口（P3 兜底路径）。
@@ -118,18 +119,20 @@ public class DecisionService {
      * @param worldViewPort 世界视图端口（可空）
      */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
-    public void setWorldViewPort(com.holzyn.actor.shared.port.WorldViewPort worldViewPort) {
+    public void setWorldViewPort(com.holzyn.actor.shared.port.world.WorldViewPort worldViewPort) {
         this.worldViewPort = worldViewPort;
     }
 
-    /** 世界事实待处理信号（阶段门控/空间快判让路 + 决策输入版本留证；null=未装配跳过）。 */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.holzyn.actor.shared.port.WorldFactPort worldFactDecisionSignal;
+    /**
+     * 世界事实待处理信号（阶段门控/空间快判让路 + 决策输入版本留证）。
+     */
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.holzyn.actor.shared.port.world.WorldFactPort worldFactDecisionSignal;
     private final ObjectMapper objectMapper;
 
     /** 沙盘状态端口（S2 npc:thought T1 决策源：AI 决策产物写入想法气泡；字段注入保持构造器不变） */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.holzyn.actor.shared.port.SandboxStatePort sandboxStateService;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.holzyn.actor.shared.port.map.SandboxStatePort sandboxStateService;
 
     /**
      * ToM 推断深度注入开关（realtime-decision.coordination.tom-inject-enabled；
@@ -159,52 +162,51 @@ public class DecisionService {
     private com.holzyn.actor.domain.agent.prompt.PromptMetricsService promptMetrics;
 
     /** 此刻可发生空间（决策前空间保障 + 决策后空间内行动记录；：改走契约 GrowthSpacePort） */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.holzyn.actor.shared.port.GrowthSpacePort growthSpacePort;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.holzyn.actor.shared.port.growth.GrowthSpacePort growthSpacePort;
 
     /**
      * 成长合规（三条护栏 stage_compliance/space_compliance/developmental_knowledge_bound；
-     * 决策解析后校验，blocked → 程序化 continue 兜底；：改走契约 GrowthCompliancePort）
+ * 决策解析后校验，blocked → 程序化 continue 兜底；：改走契约 GrowthCompliancePort）
      */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.holzyn.actor.shared.port.GrowthCompliancePort compliancePort;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.holzyn.actor.shared.port.growth.GrowthCompliancePort compliancePort;
 
     /**
-     * 判定层契约（空间候选判定的端口面——原来把 {@code DecisionGate} 直接交给 growth 的
-     * 编排工具，等于让两个模块共享同一个实现类；null=未装配[单测]时回退程序化候选集）。
-     *
-     * <p>：原 {@code DecisionGate} 字段（仅用于 {@code isEnabled(SPACE_DECISION)}）已删除，
-     * 改由本端口回答「这个场景开没开」——判定闸的实现类属于 decision 构件，智体域不得直接引用。</p>
+ * 判定层契约（空间候选判定的端口面——原来把 {@code DecisionGate} 直接交给 growth 的 编排工具，等于让两个模块共享同一个实现类）。
      */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.holzyn.actor.shared.port.DecisionGatePort decisionGatePort;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.holzyn.actor.shared.port.decision.DecisionGatePort decisionGatePort;
 
     /**
-     * 空间候选判定端口（整条候选链——空间文档/候选池/前置条件/距离标注/判定——
-     * 收敛到 {@code SpaceDecisionPort.pickSpace}；null=未装配[单测]时回退程序化候选集）
+ * 空间候选判定端口（整条候选链——空间文档/候选池/前置条件/距离标注/判定—— 收敛到 {@code SpaceDecisionPort.pickSpace}）。
      */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.holzyn.actor.shared.port.SpaceDecisionPort spaceDecisionPort;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.holzyn.actor.shared.port.agent.SpaceDecisionPort spaceDecisionPort;
 
-    /** 状态行（precondition 程序化判定用需求值；字段注入保持构造器不变，null=状态未知按 UNKNOWN 宽松） */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.holzyn.actor.shared.port.NpcStatePort npcStateService;
+    /**
+     * 状态行（precondition 程序化判定用需求值）。
+     */
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.holzyn.actor.shared.port.character.NpcStatePort npcStateService;
 
-    /** 角色主表（precondition 在场者/全村名单程序化判定用；字段注入保持构造器不变，null=名单未知） */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    /**
+     * 角色主表（precondition 在场者/全村名单程序化判定用）。
+     */
+    @org.springframework.beans.factory.annotation.Autowired
     private com.holzyn.actor.shared.port.CharacterQueryPort characterRepository;
 
-    /** 统一环境服务（天气 precondition 程序化判定用；字段注入保持构造器不变，null=天气未知） */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.holzyn.actor.shared.port.WorldPerceptionPort worldPerceptionPort;
+    /**
+     * 统一环境服务（天气 precondition 程序化判定用）。
+     */
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.holzyn.actor.shared.port.world.WorldPerceptionPort worldPerceptionPort;
 
     /**
-     * 生理需求→行动决策耦合服务（生理需求耦合轮：危险区程序化强制前置检查 +
-     * 低值区生理候选注入 + 轻行动抑制配比；字段注入保持构造器不变，null=未装配[单测]
-     * 跳过耦合，行为回到修复前）
+     * 生理需求→行动决策耦合服务（生理需求耦合轮：危险区程序化强制前置检查 + 低值区生理候选注入 + 轻行动抑制配比）。
      */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.holzyn.actor.shared.port.PhysioPort physioNeedService;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.holzyn.actor.shared.port.character.PhysioPort physioNeedService;
 
     /**
      * BrainStrategy 可插拔决策策略路由器（P2-3：决策管线显式化为有序策略链——
@@ -226,29 +228,27 @@ public class DecisionService {
     private com.holzyn.actor.domain.agent.memory.ProactiveRetrievalService proactiveRetrievalService;
 
     /**
-     * 潜在世界预测注入（P1 ③-2）：角色「脑内预演世界走向」——程序化趋势摘要（历史快照环比）
-     * + AI 预测【未来一天世界走向】段（缓存至下一游戏日）；AI 深思经 action_gen
-     * {{world_outlook}} 占位符（8 参重载）/ 决策模型 快判情境文本首部（仅程序化趋势摘要，零 AI）
-     * 注入；fail-open 零阻断；字段注入保持构造器不变，null=未装配[单测]跳过预测）
+     * 潜在世界预测注入（P1 ③-2）：角色「脑内预演世界走向」——程序化趋势摘要（历史快照环比） + AI 预测【未来一天世界走向】段（缓存至下一游戏日）；AI 深思经 action_gen
+     * {{world_outlook}} 占位符（8 参重载）/ 决策模型 快判情境文本首部（仅程序化趋势摘要，零 AI） 注入；fail-open 零阻断。
      */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @org.springframework.beans.factory.annotation.Autowired
     @org.springframework.context.annotation.Lazy
-    private com.holzyn.actor.shared.port.WorldPerceptionPort worldOutlookService;
+    private com.holzyn.actor.shared.port.world.WorldPerceptionPort worldOutlookService;
 
     /**
-     * 世界地图只读门面（M3 §4.5 ③ 决策情境路程远近/距离加权：空间候选带目标地点时附
-     * 「近/中/远 + 路程口语」，决策可据此权衡远近；字段注入保持构造器不变，null=未装配
-     * [单测]不附加距离标注，行为与 M3 前一致）
+ * 世界地图只读门面（§4.5 ③ 决策情境路程远近/距离加权：空间候选带目标地点时附 「近/中/远 + 路程口语」，决策可据此权衡远近）。
      */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.holzyn.actor.shared.port.SpatialQueryPort worldMapQueryService;
-
-    /** 沙盘状态读口（类型改为 {@code MapQueryPort}（P11），字段名沿用 legacy；M3 决策情境路程远近用当前坐标，null=跳过） */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.holzyn.actor.shared.port.MapQueryPort sandboxStateRepository;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.holzyn.actor.shared.port.map.SpatialQueryPort worldMapQueryService;
 
     /**
-     * 统一 AI 上下文注入器（批3 决策与感知：action_gen 情境缺【当前状态】段时，前置
+ * 沙盘状态读口（类型改为 {@code MapQueryPort}（P11），字段名沿用 legacy； 决策情境路程远近用当前坐标）。
+     */
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.holzyn.actor.shared.port.map.MapQueryPort sandboxStateRepository;
+
+    /**
+     * 统一 AI 上下文注入器（批3 决策与感知：action_gen 情境缺【Current state】段时，前置
      * 段2D 当前世界动态 + 段2E 当前状态——STIMULUS 个性刺激情境「只知刺激不知处境」的
      * 补齐；周期感知情境已含 段2E/2D，跳过防重复；字段注入保持构造器不变，null=未装配
      * [单测]跳过注入，行为与批3 前一致）
@@ -344,7 +344,7 @@ public class DecisionService {
             // 程序化强制生理行动（0 AI）——快饿死/尿急到极限的人不会因决策系统失效而继续发呆；
             // 本检查位于脑力门控之前，对 programmatic/full/light 全部档位生效；
             // 实时打断通道（PHYSIOLOGICAL_URGE）已让危险区角色「放下手头事」，此处兜底一切触发源
-            if (physioNeedService != null && ch != null && ch.projectId() != null) {
+            if (ch != null && ch.projectId() != null) {
                 Map<String, Object> physioDanger = PhysioDangerDecisions.of(
                         physioNeedService.dangerCandidates(ch.projectId(), ch.characterId()),
                         ch.currentActivity());
@@ -442,11 +442,11 @@ public class DecisionService {
         // 否则事实层已写、knowledge 已有，AI 深思的 prompt 仍看不见——L4 断链根因。
         situation = ensureDecisionSituation(ch, situation);
         String personaSummary = buildPersonaSummary(ch);
-        // 批3 决策与感知：action_gen 情境缺【当前状态】段时前置 段2D 当前世界动态 +
+        // 批3 决策与感知：action_gen 情境缺【Current state】段时前置 段2D 当前世界动态 +
         // 段2E 当前状态（STIMULUS 个性刺激情境「只知刺激不知处境」的补齐——AI 带着当下
         // 时节天气与自身生理/情绪做决定，真人感；周期感知情境已含 段2E/2D，跳过防重复）
         String decisionSituation = enrichDecisionSituation(ch, situation);
-        // M4 A33：把决策输入的 stateVersion + 决策情境快照落 trace（非 AI 步骤，零 AI 成本）；
+        // A33：把决策输入的 stateVersion + 决策情境快照落 trace（非 AI 步骤，零 AI 成本）；
         // user_prompt 存情境快照（含【我所知道的事】），让验收能直接检索事实文本。
         recordDecisionInputVersion(ch, decisionSituation, decisionSituation);
         // 主动记忆检索【主动想起】段（决策全局自问命中时）：经 action_gen 模板
@@ -464,7 +464,7 @@ public class DecisionService {
         final String worldOutlook = resolveWorldOutlook(ch);
         // 数组引用：lambda 内可写（最后错误信息仅用于日志兜底展示）
         Exception[] lastError = {null};
-        // B5：感知环节 + 每次重试 attempt 共享业务动作级 trace_id（同一条决策链路）
+        // 感知环节 + 每次重试 attempt 共享业务动作级 trace_id（同一条决策链路）
         long perceptionStart = System.currentTimeMillis();
         String perceptionNote = "行动决策感知组装（角色 special:" + ch.characterId()
                 + (situation == null || situation.isBlank() ? "" : "，情境 " + Math.min(situation.length(), 40) + " 字")
@@ -505,7 +505,8 @@ public class DecisionService {
                 // 让「段有没有注入」可从库里复核——此前行动决策的提示词不落库也不落文件。
                 snapshotDecisionPrompt(ch, decisionSituation, prompt == null ? 0 : prompt.length());
                 AiChatRequest req = new AiChatRequest(null, List.of(
-                        new AiChatRequest.ChatMessage("system", "你只输出严格的 JSON，不输出任何其他文字。"),
+                        new AiChatRequest.ChatMessage("system",
+                                com.holzyn.actor.shared.util.PromptPhrases.JSON_ONLY),
                         new AiChatRequest.ChatMessage("user", prompt)), 0.7, ACTION_MAX_TOKENS, true);
                 long startMs = System.currentTimeMillis();
                 AiChatResult result = aiChatGateway.chatCompletion(userId, ch.projectId(), null, req);
@@ -562,7 +563,7 @@ public class DecisionService {
      * fail-open 零阻断——异常已隔离，绝不影响决策主流程）。
      */
     private String resolveWorldOutlook(CharacterProfileView ch) {
-        if (worldOutlookService == null || ch == null || ch.projectId() == null) {
+        if (ch == null || ch.projectId() == null) {
             return null;
         }
         try {
@@ -574,7 +575,7 @@ public class DecisionService {
     }
 
     /**
-     * M4 A33：把本次 AI 决策输入的 stateVersion 写入决策 trace。
+ * A33：把本次 AI 决策输入的 stateVersion 写入决策 trace。
      * <p>只写非 AI 步骤，不改变决策内容；未装配事实查询/异常时静默跳过。
      * 验收可查 {@code actor_ai_call_log.scene='agent_decision'} 且
      * {@code step_type='state_version'} 的 content。</p>
@@ -586,7 +587,7 @@ public class DecisionService {
      * @param promptSnapshot 决策情境快照（实际进入 action_gen 的事实段；可空）
      */
     private void recordDecisionInputVersion(CharacterProfileView ch, String situation, String promptSnapshot) {
-        if (worldFactQuery == null || ch == null || ch.projectId() == null || ch.characterId() == null) {
+        if (ch == null || ch.projectId() == null || ch.characterId() == null) {
             return;
         }
         try {
@@ -669,16 +670,17 @@ public class DecisionService {
             return "无";
         }
         StringBuilder sb = new StringBuilder();
-        appendSegTag(sb, situation, "【世界观】", "1A");
-        appendSegTag(sb, situation, "【角色个性】", "1C");
-        appendSegTag(sb, situation, "【当前世界动态】", "2D");
-        appendSegTag(sb, situation, "【当前状态】", "2E");
-        appendSegTag(sb, situation, "【所处之地】", "2F");
-        appendSegTag(sb, situation, "【我所知道的事】", "known");
-        appendSegTag(sb, situation, "【你刚做过的事】", "recent");
-        appendSegTag(sb, situation, "【卡住的目标】", "stalled");
-        appendSegTag(sb, situation, "【推断深度】", "tom");
-        appendSegTag(sb, situation, "【未来一天世界走向】", "outlook");
+        appendSegTag(sb, situation, "【World setting】", "1A");
+        appendSegTag(sb, situation, PromptSections.CHARACTER_PROFILE, "1C");
+        appendSegTag(sb, situation, "【World now】", "2D");
+        appendSegTag(sb, situation, "【Current state】", "2E");
+        appendSegTag(sb, situation,
+                com.holzyn.actor.domain.agent.context.AiContextInjector.SEG_2F_HEADER, "2F");
+        appendSegTag(sb, situation, PromptSections.WHAT_I_KNOW, "known");
+        appendSegTag(sb, situation, PromptSections.WHAT_YOU_DID, "recent");
+        appendSegTag(sb, situation, PromptSections.STALLED_GOALS, "stalled");
+        appendSegTag(sb, situation, PromptSections.INFERENCE_DEPTH, "tom");
+        appendSegTag(sb, situation, PromptSections.WORLD_OUTLOOK, "outlook");
         return sb.length() == 0 ? "无" : sb.toString();
     }
 
@@ -734,7 +736,8 @@ public class DecisionService {
         if (situation == null || situation.isEmpty()) {
             return false;
         }
-        return situation.contains("【我所知道的事】") || situation.contains("[世界状态版本");
+        return situation.contains(PromptSections.WHAT_I_KNOW) || situation.contains("[World state version")
+                || situation.contains("[世界状态版本");
     }
 
     /**
@@ -767,7 +770,7 @@ public class DecisionService {
             // 已在情境内（重复调用）则不重复插段。
             String urgent = urgentFactSegment(ch);
             if (urgent != null && !urgent.isBlank()
-                    && (effective == null || !effective.contains("【待处理约定】"))) {
+                    && (effective == null || !effective.contains(PromptSections.OPEN_COMMITMENTS))) {
                 effective = effective == null || effective.isBlank() ? urgent : urgent + "\n\n" + effective;
             }
             // P1-6：判重不能只看【我所知道的事】——零认知角色的 worldFactsSegment 只会产出
@@ -806,12 +809,12 @@ public class DecisionService {
      * @param decision 决策 Map（可空/不可变 Map 时跳过）
      */
     private void tagWorldFactCause(CharacterProfileView ch, Map<String, Object> decision) {
-        if (decision == null || worldFactDecisionSignal == null || ch == null
+        if (decision == null || ch == null
                 || ch.projectId() == null || ch.characterId() == null) {
             return;
         }
         try {
-            com.holzyn.actor.shared.dto.WorldFactView fact =
+            com.holzyn.actor.shared.dto.world.WorldFactView fact =
                     worldFactDecisionSignal.nearestDueFact(ch.projectId(),
                             com.holzyn.actor.shared.util.NpcRefs.of(ch.characterId()), null);
             if (fact == null || fact.getSourceEventId() == null) {
@@ -838,7 +841,7 @@ public class DecisionService {
      * <p>为什么需要独立段：{@code digestForPrompt} 是固定格式的“我所知道的事”清单，
      * 排序按获知时间，契约常常埋在第 6~8 条；实测模型会把它当背景，继续做手头的事。
      * 本段只做<b>显著性</b>提升，不替模型决定行动（仍由 AI 在赴约/提醒/暂缓之间选择），
-     * 且复用 {@link com.holzyn.actor.shared.port.WorldFactPort}
+     * 且复用 {@link com.holzyn.actor.shared.port.world.WorldFactPort}
      * 的同一判定（最近到期的一条），不产生第二套“什么算待处理”的口径。</p>
      *
      * @param ch 角色实体
@@ -846,11 +849,11 @@ public class DecisionService {
      * @return 段文本；无待处理事实/未装配/异常返回空串
      */
     private String urgentFactSegment(CharacterProfileView ch) {
-        if (worldFactDecisionSignal == null || ch == null || ch.projectId() == null) {
+        if (ch == null || ch.projectId() == null) {
             return "";
         }
         try {
-            com.holzyn.actor.shared.dto.WorldFactView fact =
+            com.holzyn.actor.shared.dto.world.WorldFactView fact =
                     worldFactDecisionSignal.nearestDueFact(ch.projectId(),
                             com.holzyn.actor.shared.util.NpcRefs.of(ch.characterId()), null);
             if (fact == null) {
@@ -865,19 +868,20 @@ public class DecisionService {
             Long due = fact.getValidToGameSecond();
             if (due != null && gs > 0) {
                 long remainingSeconds = due - gs;
-                dueNote = remainingSeconds <= 0 ? "（已经到期）"
-                        : "（约 " + Math.max(1, remainingSeconds / 60L) + " 游戏分钟后到期）";
+                dueNote = remainingSeconds <= 0 ? " (already due)"
+                        : " (due in about " + Math.max(1, remainingSeconds / 60L) + " game minutes)";
             }
             String name = fact.getName() == null || fact.getName().isBlank()
                     ? fact.getFactKey() : fact.getName();
-            StringBuilder sb = new StringBuilder("【待处理约定】");
-            sb.append('\n').append("- ").append(name).append('：')
+            StringBuilder sb = new StringBuilder(PromptSections.OPEN_COMMITMENTS);
+            sb.append('\n').append("- ").append(name).append(": ")
                     .append(fact.getStateText() == null ? "" : fact.getStateText()).append(dueNote);
             if (fact.getLocationName() != null && !fact.getLocationName().isBlank()) {
-                sb.append("；地点：").append(fact.getLocationName());
+                sb.append("; place: ").append(fact.getLocationName());
             }
-            sb.append("\n这件事与你直接相关且即将到期。本次决策请优先考虑它"
-                    + "（去赴约、提醒对方、或先为它做安排）；只有更紧急的生存危险才可以暂缓。");
+            sb.append("\nThis concerns you directly and falls due soon. Give it priority in this"
+                    + " decision (turn up, remind the other party, or make arrangements for it);"
+                    + " only a more urgent survival need may postpone it.");
             return sb.toString();
         } catch (Exception e) {
             log.warn("[Thinking] 待处理约定段生成失败（跳过）: char={} : {}", ch.characterId(), e.getMessage());
@@ -887,8 +891,8 @@ public class DecisionService {
 
     /**
      * 批3 决策与感知：action_gen 情境前置 段2D/2E（世界动态 + 当前状态）。
-     * <p>判据：情境已含【当前状态】段（周期感知情境经 PerceptionService 注入 段2E/2D，
-     * 不重复）→ 原样返回；情境缺【当前状态】（STIMULUS 个性刺激情境「只知刺激不知处境」）
+     * <p>判据：情境已含【Current state】段（周期感知情境经 PerceptionService 注入 段2E/2D，
+     * 不重复）→ 原样返回；情境缺【Current state】（STIMULUS 个性刺激情境「只知刺激不知处境」）
      * → 前置 {@code AiContextInjector.decisionStatePrefix}（段2D + 段2E 全量状态段），
      * 让 AI 带着当下时节天气与自身生理/情绪做决定（真人感）。</p>
      * <p>fail-open：注入器未装配/角色缺失/读取失败 → 原样返回（零阻断，行为与批3 前一致）。</p>
@@ -903,12 +907,15 @@ public class DecisionService {
         if (ch == null || ch.projectId() == null) {
             return situation;
         }
-        // 段2E 已有时不重复注入 2D/2E（token 保护），但段2F【所处之地】必须恒在——
-        // P0-1：世界状态（脚下这块地的现状/刚发生的变化/全镇大动静）要进入<b>每一次</b>行动决策，
-        // 否则行动层只剩饥饿/口渴/心情的生理循环（澄江镇二日实跑根因：叙事会说话、决策不会动）。
-        // 注意：2F/卡住目标段各自有独立的装配口，不能被「注入器未装配」一并短路。
+        // Skip re-injecting 2D/2E when 2E is already present (token budget), but section 2F
+        // (where you are) must always be there: the state of the ground under the character, what
+        // changed there just now and town-wide news belong in every action decision, otherwise the
+        // action layer collapses into the hunger/thirst/mood loop (root cause from a two-day real
+        // run: the narration talked, the decisions did not move). Sections 2F and the stalled-goal
+        // block have their own entry points and must not be short-circuited by the injector being
+        // absent.
         String enriched = situation;
-        if (aiContextInjector != null && (situation == null || !situation.contains("【当前状态】"))) {
+        if (aiContextInjector != null && (situation == null || !situation.contains("【Current state】"))) {
             try {
                 Long gameSecond = worldClockService == null ? null
                         : worldClockService.currentEngineGameSecond(ch.projectId());
@@ -940,7 +947,7 @@ public class DecisionService {
         if (planningService == null || ch == null) {
             return situation;
         }
-        if (situation != null && situation.contains("【你刚做过的事】")) {
+        if (situation != null && situation.contains(PromptSections.WHAT_YOU_DID)) {
             return situation;
         }
         try {
@@ -972,7 +979,7 @@ public class DecisionService {
         if (planningService == null) {
             return situation;
         }
-        if (situation != null && situation.contains("【卡住的目标】")) {
+        if (situation != null && situation.contains(PromptSections.STALLED_GOALS)) {
             return situation;
         }
         try {
@@ -991,21 +998,16 @@ public class DecisionService {
     }
 
     /**
-     * 段2F【所处之地】追加（P0-1）：情境末尾补「这里眼下 / 刚刚的变化 / 四下里的动静 / 镇上的大动静」。
+     * Append section 2F (where you are) to the situation: here and now, what just changed, what is
+     * moving nearby, town-wide news.
      *
-     * <p>为什么放在决策侧而不是只放注入器：{@code decisionStatePrefix} 只在情境缺【当前状态】时
-     * 前置，而引擎周期的感知情境<b>自带</b>【当前状态】（段2E），那条主路径会整段跳过前缀注入——
-     * 实跑 1452 次决策里，真正带世界状态的只有少数刺激决策。放在这里等于给两条路径同一个兜底：
-     * 已含【所处之地】（去重键 {@link com.holzyn.actor.domain.agent.context.AiContextInjector#SEG_2F_HEADER}）
-     * 则跳过，否则追加。</p>
+     * <p>Why it also lives on the decision side: {@code decisionStatePrefix} only prefixed 2D/2E
+     * when the situation lacked section 2E, and the engine-cycle perception situation already
+     * carries 2E, so that main path skipped the prefix entirely - of 1,452 real decisions only a
+     * few stimulus decisions saw any world state. Doing it here gives both paths one fallback: skip
+     * when the situation already contains the 2F header, otherwise append it.</p>
      *
-     * <p>fail-open：注入器未装配/段为空/异常 → 原样返回（零阻断，行为与 P0-1 前一致）。</p>
-     *
-     * @param ch 角色实体
-     *
-     * @param situation 已补 2D/2E 的情境（可空）
-     *
-     * @return 追加段2F 后的情境
+     * <p>Fail-open: injector absent, empty section or exception returns the situation unchanged.</p>
      */
     private String appendLocalitySegment(CharacterProfileView ch, String situation) {
         if (situation != null
@@ -1074,27 +1076,23 @@ public class DecisionService {
      * @param decision 决策 Map（type/action/target/params/reason/urgency/duration）
      */
     private void publishDecisionThought(CharacterProfileView ch, Map<String, Object> decision) {
-        if (sandboxStateService == null || ch == null || ch.projectId() == null || decision == null) {
+        if (ch == null || ch.projectId() == null || decision == null) {
             return;
         }
         try {
-            Object action = decision.get("action");
-            Object target = decision.get("target");
-            Object reason = decision.get("reason");
-            String actionText = action == null ? "" : String.valueOf(action).trim();
-            if (actionText.isBlank()) {
+            // The bubble text is composed in one place so the JSON envelope and the echo-reason
+            // rules cannot drift between callers. A third-person narration ("郑老伯坐檐下…") is
+            // turned into the character's own voice first: 「我打算」 in front of a full sentence
+            // about oneself reads as a bug.
+            String rawAction = decision.get("action") == null ? null : String.valueOf(decision.get("action"));
+            String spoken = NarrativeTexts.toFirstPerson(NarrativeTexts.scrub(ActionTexts.unwrap(rawAction)), ch.name());
+            String text = NarrativeTexts.decisionThought(
+                    spoken,
+                    decision.get("target") == null ? null : String.valueOf(decision.get("target")),
+                    decision.get("reason") == null ? null : String.valueOf(decision.get("reason")));
+            if (text.isBlank()) {
                 return;
             }
-            StringBuilder sb = new StringBuilder("我打算").append(actionText);
-            if (target != null && !String.valueOf(target).isBlank()) {
-                sb.append("（目标：").append(String.valueOf(target).trim()).append("）");
-            }
-            if (reason != null && !String.valueOf(reason).isBlank()) {
-                String r = String.valueOf(reason).trim();
-                // 2026-10-10 决策：不设字数硬边界，理由全量（不再截断 40 字）
-                sb.append("，因为").append(r);
-            }
-            String text = sb.toString();
             sandboxStateService.publishThought(ch.projectId(), com.holzyn.actor.shared.util.NpcRefs.of(ch.characterId()), text, "ai", null);
         } catch (Exception e) {
             log.debug("[Thinking] 沙盘想法写入失败（静默）: char={} : {}", ch.characterId(), e.getMessage());
@@ -1102,7 +1100,7 @@ public class DecisionService {
     }
 
     /**
-     * 组装当前情境（角色状态 + 游戏时间 + 可见事件 + 关系，B2 感知上下文）。
+ * 组装当前情境（角色状态 + 游戏时间 + 可见事件 + 关系， 感知上下文）。
      * <p>由 {@link PerceptionService} 组装——游戏时间（统一时间口径）+ 自身状态 + 可见事件（≤5）+ 关系摘要；
      * 感知组装失败/无内容时回退「游戏时刻 + 角色状态」（仍用游戏时间，保证决策输入时间口径一致）。</p>
      *
@@ -1125,13 +1123,13 @@ public class DecisionService {
         } catch (Exception e) {
             log.warn("[Thinking] 感知情境组装失败，回退基础情境: char={} : {}", ch.characterId(), e.getMessage());
         }
-        // 兜底：游戏时刻（统一时间口径）+ 角色状态
+        // Fallback: the game moment (one clock convention) plus the character's state.
         Long gh = worldClockService.currentGameHour(ch.projectId());
-        return "当前游戏时刻：" + (gh == null ? "未知"
+        return "Current game moment: " + (gh == null ? "unknown"
                 : worldClockService.gameTimeTextOf(ch.projectId(), gh))
-                + "；角色当前状态：" + (ch.currentActivity() == null || ch.currentActivity().isBlank()
-                ? "空闲" : ch.currentActivity())
-                + (ch.location() == null || ch.location().isBlank() ? "" : "；位置：" + ch.location());
+                + "; character state: " + (ch.currentActivity() == null || ch.currentActivity().isBlank()
+                ? "idle" : ch.currentActivity())
+                + (ch.location() == null || ch.location().isBlank() ? "" : "; location: " + ch.location());
     }
 
     /**
@@ -1165,7 +1163,7 @@ public class DecisionService {
      * @return 决策 Map（actionType=continue，内部规范含旧键映射）
      */
     public static Map<String, Object> programmaticFallback(String name, Integer importance, String behavior) {
-        String activity = behavior != null && !behavior.isBlank() ? behavior : "手头的事";
+        String activity = behavior != null && !behavior.isBlank() ? behavior : "what they were doing";
         return com.holzyn.actor.domain.agent.prompt.DecisionReActParse.continueDecision(activity);
     }
 
@@ -1192,7 +1190,7 @@ public class DecisionService {
      * 本方法保证「AI 决策发生时空间恒有效」——任何失败零阻断（决策照常进行）。</p>
      */
     private void ensureDecisionSpace(CharacterProfileView ch) {
-        if (growthSpacePort == null || ch == null || ch.projectId() == null) {
+        if (ch == null || ch.projectId() == null) {
             return;
         }
         try {
@@ -1217,7 +1215,7 @@ public class DecisionService {
      * @return 原决策（放行）或 continue 决策（拦截后兜底）
      */
     private Map<String, Object> applyGrowthGuards(CharacterProfileView ch, Map<String, Object> decision) {
-        if (compliancePort == null || ch == null || decision == null) {
+        if (ch == null || decision == null) {
             return decision;
         }
         try {
@@ -1226,7 +1224,7 @@ public class DecisionService {
             String actionDetail = decision.get("actionDetail") == null ? null
                     : String.valueOf(decision.get("actionDetail"));
             Long gameSecond = worldClockService.currentEngineGameSecond(ch.projectId());
-            com.holzyn.actor.shared.dto.GuardVerdictView guardResult = compliancePort.validateDecision(
+            com.holzyn.actor.shared.dto.growth.GuardVerdictView guardResult = compliancePort.validateDecision(
                     ch.projectId(), ch.characterId(), ch.stage(), ch.personaJson(),
                     actionType, actionDetail, gameSecond);
             if (guardResult != null && guardResult.blocked()) {
@@ -1236,7 +1234,7 @@ public class DecisionService {
                         ch.currentActivity());
             }
             // 放行：记录「空间内/空间外」命中（指标验收口径）
-            if (growthSpacePort != null && actionDetail != null && !actionDetail.isBlank()) {
+            if (actionDetail != null && !actionDetail.isBlank()) {
                 try {
                     growthSpacePort.recordDecisionInSpace(ch.projectId(),
                             com.holzyn.actor.shared.util.NpcRefs.of(ch.characterId()), actionDetail);
@@ -1300,15 +1298,14 @@ public class DecisionService {
      * @return 内部规范决策 Map（null=未启用/空间无效/判定失败 → 调用方回退 Qwen 现状）
      */
     public Map<String, Object> trySpaceDecision(CharacterProfileView ch, String situation) {
-        //：判定闸与空间链都在端口后面——端口缺席即整条快判路径不可用（回退 AI 深思）
-        if (spaceDecisionPort == null || ch == null || ch.projectId() == null) {
+        // 判定闸与空间链都在端口后面——端口缺席即整条快判路径不可用（回退 AI 深思）
+        if (ch == null || ch.projectId() == null) {
             return null;
         }
         try {
             // 到期事实让路：空间快判只从当前空间候选里挑，天然看不见「一小时后还银币」
             // 这类跨地点约定；存在待处理事实时直接回退 AI 深思（action_gen）。
-            if (worldFactDecisionSignal != null
-                    && worldFactDecisionSignal.hasActionableFact(ch.projectId(),
+            if (worldFactDecisionSignal.hasActionableFact(ch.projectId(),
                     com.holzyn.actor.shared.util.NpcRefs.of(ch.characterId()), null)) {
                 AgentCallContext.recordStep(ch.projectId(), "agent_decision", "brain_strategy",
                         "space_decision 让路：存在待处理世界事实（6 游戏小时内到期），交给 AI 深思", 0);
@@ -1318,7 +1315,7 @@ public class DecisionService {
             // 感知与【我所知道的事】，否则第三人称事实（public/location）无法影响选择。
             situation = ensureDecisionSituation(ch, situation);
             // P0-1 世界状态进入快判：段2F 的单行版（此地刚有什么变化 / 镇上近来的动静）。
-            // 只给一行——0.6B 判定层要的是具体钩子，整段世界描述会撑爆报文（2026-11-04 超时事故）。
+            // 只给一行——0.6B 判定层要的是具体钩子，整段世界描述会撑爆报文（超时事故）。
             if (aiContextInjector != null) {
                 try {
                     Long gs = worldClockService == null ? null
@@ -1352,22 +1349,19 @@ public class DecisionService {
             // 潜在世界预测注入（P1 ③-2）：决策模型 快判只拼程序化趋势摘要（零 AI 零缓存——
             // 历史快照环比，事实锚点；AI 预测段留给深思/前瞻通道，快判保持低延迟）。
             // 同样拼入判定情境文本首部（快判路径也能感知「世界在变」；无趋势 → 原样零影响）
-            if (worldOutlookService != null) {
-                try {
-                    String worldTrend = worldOutlookService.outlookTrendSummary(ch.projectId());
-                    if (worldTrend != null && !worldTrend.isBlank()) {
-                        situation = situation == null || situation.isBlank()
-                                ? worldTrend : worldTrend + "\n" + situation;
-                    }
-                } catch (Exception e) {
-                    log.warn("[Thinking] 世界走向趋势摘要获取失败（跳过快判注入）: char={} : {}",
-                            ch.characterId(), e.getMessage());
+            try {
+                String worldTrend = worldOutlookService.outlookTrendSummary(ch.projectId());
+                if (worldTrend != null && !worldTrend.isBlank()) {
+                    situation = situation == null || situation.isBlank()
+                            ? worldTrend : worldTrend + "\n" + situation;
                 }
+            } catch (Exception e) {
+                log.warn("[Thinking] 世界走向趋势摘要获取失败（跳过快判注入）: char={} : {}",
+                        ch.characterId(), e.getMessage());
             }
             Long projectId = ch.projectId();
             String npcRef = com.holzyn.actor.shared.util.NpcRefs.of(ch.characterId());
-            boolean gateOn = decisionGatePort != null
-                    && decisionGatePort.enabled(com.holzyn.actor.shared.port.DecisionGatePort.SCENE_SPACE_DECISION);
+            boolean gateOn = decisionGatePort.enabled(com.holzyn.actor.shared.port.decision.DecisionGatePort.SCENE_SPACE_DECISION);
             if (!gateOn) {
                 // 判定层关闭：需要语义裁决的空间快判不可用，但「社交聚集」是 0 AI 的纯程序化选择
                 // （候选自带目标地点，无需裁决）。这里只走这一步，端口内部只会返回聚集候选；
@@ -1378,38 +1372,32 @@ public class DecisionService {
             // 空间段由 PerceptionService 注入（调用方已先 buildSituation/感知组装），此处为兜底
             // 保障：确保 AI 决策发生时空间恒有效。null gameSecond 视为有效，零阻断。
             ensureDecisionSpace(ch);
-            //：候选池/前置条件/距离标注/判定整条链已收进 SpaceDecisionPort.pickSpace；
+            // 候选池/前置条件/距离标注/判定整条链已收进 SpaceDecisionPort.pickSpace；
             // 决策链只负责「情境文本 + 生理低值候选」这两样只有它才知道的输入。
             Long gameSecond = worldClockService == null ? null
                     : worldClockService.currentEngineGameSecond(projectId);
             String npcRefOfChar = com.holzyn.actor.shared.util.NpcRefs.of(ch.characterId());
-            com.holzyn.actor.shared.dto.NpcInnerStateView st = npcStateService == null
-                    ? null : npcStateService.innerStateOf(projectId, npcRefOfChar);
+            com.holzyn.actor.shared.dto.character.NpcInnerStateView st = npcStateService.innerStateOf(projectId, npcRefOfChar);
             // 生理低值候选（npc 侧查；命中 → 抑制通用轻行动）与判定情境文本在调用方组装
-            java.util.List<com.holzyn.actor.shared.dto.SpaceCandidateView> physio =
+            java.util.List<com.holzyn.actor.shared.dto.agent.SpaceCandidateView> physio =
                     java.util.List.of();
             boolean suppressLight = false;
-            if (physioNeedService != null) {
-                java.util.List<com.holzyn.actor.shared.dto.SpaceCandidateView> injectable =
-                        physioNeedService.injectableCandidates(projectId, ch.characterId());
-                if (injectable != null && !injectable.isEmpty()) {
-                    physio = injectable;
-                    suppressLight = physioNeedService.suppressLight(projectId, ch.characterId());
-                }
+            java.util.List<com.holzyn.actor.shared.dto.agent.SpaceCandidateView> injectable =
+                    physioNeedService.injectableCandidates(projectId, ch.characterId());
+            if (injectable != null && !injectable.isEmpty()) {
+                physio = injectable;
+                suppressLight = physioNeedService.suppressLight(projectId, ch.characterId());
             }
             // 判定情境文本（含空间文档的主导内心念头）
-            String innerThought = spaceDecisionPort == null
-                    ? "" : spaceDecisionPort.innerThoughtOf(projectId, npcRefOfChar);
+            String innerThought = spaceDecisionPort.innerThoughtOf(projectId, npcRefOfChar);
             String spaceStateText = buildSpaceStateText(ch, st, innerThought, situation);
             // 空间快判同样属于一次决策输入：把 stateVersion + 情境快照留证
             // （user_prompt 内含【我所知道的事】，供 L6 第三人称事实核对）。
             recordDecisionInputVersion(ch, spaceStateText, spaceStateText);
-            com.holzyn.actor.shared.dto.SpacePickView picked = spaceDecisionPort == null
-                    ? com.holzyn.actor.shared.dto.SpacePickView.EMPTY
-                    : spaceDecisionPort.pickSpace(new com.holzyn.actor.shared.dto.SpacePickQuery(
+            com.holzyn.actor.shared.dto.agent.SpacePickView picked = spaceDecisionPort.pickSpace(new com.holzyn.actor.shared.dto.agent.SpacePickQuery(
                             projectId, ch.characterId(), gameSecond, ch.currentActivity(), ch.location(),
                             spaceStateText, physio, suppressLight));
-            com.holzyn.actor.shared.dto.SpaceChoiceView chosen = picked == null ? null : picked.chosen();
+            com.holzyn.actor.shared.dto.agent.SpaceChoiceView chosen = picked == null ? null : picked.chosen();
             if (chosen == null) {
                 return null;
             }
@@ -1448,7 +1436,7 @@ public class DecisionService {
      * @return 决策 Map（来源已打标为程序化兜底）；无聚集候选时 {@code null}
      */
     private Map<String, Object> pickGatheringWhenGateOff(CharacterProfileView ch, Long projectId) {
-        if (spaceDecisionPort == null || ch == null || ch.characterId() == null || projectId == null) {
+        if (ch == null || ch.characterId() == null || projectId == null) {
             return null;
         }
         try {
@@ -1456,10 +1444,10 @@ public class DecisionService {
             if (gs == null) {
                 return null;
             }
-            com.holzyn.actor.shared.dto.SpacePickView pick = spaceDecisionPort.pickSpace(
-                    new com.holzyn.actor.shared.dto.SpacePickQuery(projectId, ch.characterId(), gs,
+            com.holzyn.actor.shared.dto.agent.SpacePickView pick = spaceDecisionPort.pickSpace(
+                    new com.holzyn.actor.shared.dto.agent.SpacePickQuery(projectId, ch.characterId(), gs,
                             ch.currentActivity(), ch.location(), "", java.util.List.of(), false));
-            com.holzyn.actor.shared.dto.SpaceChoiceView gather = pick == null ? null : pick.chosen();
+            com.holzyn.actor.shared.dto.agent.SpaceChoiceView gather = pick == null ? null : pick.chosen();
             if (gather == null) {
                 return null;
             }
@@ -1481,21 +1469,26 @@ public class DecisionService {
 
     /** 空间判定情境文本（判据自包含：时刻/当前行动/地点/状态/内心念头/事件刺激）。 */
     private String buildSpaceStateText(CharacterProfileView ch,
-                                       com.holzyn.actor.shared.dto.NpcInnerStateView st,
+                                       com.holzyn.actor.shared.dto.character.NpcInnerStateView st,
                                        String innerThought,
                                        String situation) {
         StringBuilder sb = new StringBuilder();
-        sb.append(ch.name() == null || ch.name().isBlank() ? "该角色" : ch.name());
-        sb.append("此刻").append(ch.currentActivity() == null || ch.currentActivity().isBlank()
-                ? "正在忙自己的事" : ch.currentActivity().trim());
+        String who = ch.name() == null || ch.name().isBlank() ? "this character" : ch.name();
+        sb.append(who);
+        sb.append(" right now ").append(ch.currentActivity() == null || ch.currentActivity().isBlank()
+                ? "is busy with something of their own"
+                // Activity text often opens with the character's own name, and appending it to
+                // "who is doing what" would repeat the same fact twice.
+                : com.holzyn.actor.shared.util.ActionTexts.stripLeadingName(
+                ch.currentActivity().trim(), who));
         if (ch.location() != null && !ch.location().isBlank()) {
-            sb.append("，在").append(ch.location().trim());
+            sb.append(", at ").append(ch.location().trim());
         }
         if (worldClockService != null) {
             try {
                 Long h = worldClockService.currentGameHour(ch.projectId());
                 if (h != null) {
-                    sb.append("，游戏时刻约 ").append(h % 24L).append(" 点");
+                    sb.append(", around ").append(h % 24L).append(":00");
                 }
             } catch (Exception e) {
                 log.debug("[Thinking] 时刻读取失败（跳过）: {}", e.getMessage());
@@ -1504,30 +1497,30 @@ public class DecisionService {
         if (st != null) {
             java.util.List<String> flags = new java.util.ArrayList<>();
             if (st.hunger() != null && st.hunger() < 40) {
-                flags.add("饿了");
+                flags.add("hungry");
             }
             if (st.thirst() != null && st.thirst() < 40) {
-                flags.add("口渴");
+                flags.add("thirsty");
             }
             if (st.energy() != null && st.energy() < 40) {
-                flags.add("疲惫");
+                flags.add("tired");
             }
             if (st.social() != null && st.social() < 40) {
-                flags.add("有点闷");
+                flags.add("a little restless");
             }
             if (!flags.isEmpty()) {
-                sb.append("，").append(String.join("、", flags));
+                sb.append(", ").append(String.join(", ", flags));
             }
         }
         if (innerThought != null && !innerThought.isBlank()) {
-            // 2026-10-10 决策：不设字数硬边界，内心念头全量注入
-            sb.append("。内心念头：").append(innerThought.trim());
+            // The inner thought is injected in full: there is no character cap on it.
+            sb.append(". Inner thought: ").append(innerThought.trim());
         }
         if (situation != null && !situation.isBlank()) {
-            // 2026-10-10 决策：不设字数硬边界，此刻情况全量注入
-            sb.append("。此刻情况：").append(situation.trim());
+            // The situation is injected in full: there is no character cap on it.
+            sb.append(". Situation: ").append(situation.trim());
         }
-        sb.append("。");
+        sb.append(".");
         return sb.toString();
     }
 
@@ -1545,29 +1538,27 @@ public class DecisionService {
      */
     private String buildPersonaSummary(CharacterProfileView ch) {
         StringBuilder sb = new StringBuilder();
-        sb.append("姓名：").append(ch.name());
+        sb.append("Name: ").append(ch.name());
         if (ch.title() != null && !ch.title().isBlank()) {
-            sb.append("（").append(ch.title()).append("）");
+            sb.append(" (").append(ch.title()).append(")");
         }
-        sb.append("；重要度：").append(ch.importance() == null ? 1 : ch.importance());
+        sb.append("; importance: ").append(ch.importance() == null ? 1 : ch.importance());
         if (ch.currentActivity() != null && !ch.currentActivity().isBlank()) {
-            sb.append("；当前在做：").append(ch.currentActivity());
+            sb.append("; doing now: ").append(ch.currentActivity());
         }
         if (ch.location() != null && !ch.location().isBlank()) {
-            sb.append("；位置：").append(ch.location());
+            sb.append("; location: ").append(ch.location());
         }
-        if (personaService != null) {
-            try {
-                List<String> bits = new ArrayList<>();
-                bits.addAll(personaService.newTextsOf(ch.characterId(), bits, 3, "dims", "personality", "traits_summary"));
-                bits.addAll(personaService.newTextsOf(ch.characterId(), bits, 3, "dims", "values", "life_goals"));
-                bits.addAll(personaService.newTextsOf(ch.characterId(), bits, 3, "dims", "habits", "micro_movements"));
-                if (!bits.isEmpty()) {
-                    sb.append("；人设：").append(String.join("、", bits));
-                }
-            } catch (Exception ignored) {
-                // 忽略角色卡解析失败
+        try {
+            List<String> bits = new ArrayList<>();
+            bits.addAll(personaService.newTextsOf(ch.characterId(), bits, 3, "dims", "personality", "traits_summary"));
+            bits.addAll(personaService.newTextsOf(ch.characterId(), bits, 3, "dims", "values", "life_goals"));
+            bits.addAll(personaService.newTextsOf(ch.characterId(), bits, 3, "dims", "habits", "micro_movements"));
+            if (!bits.isEmpty()) {
+                sb.append("; persona: ").append(String.join(", ", bits));
             }
+        } catch (Exception ignored) {
+            // A persona that fails to parse simply contributes nothing.
         }
         return sb.toString();
     }
@@ -1578,7 +1569,7 @@ public class DecisionService {
      */
     private String tomSectionOf(CharacterProfileView ch) {
         try {
-            String persona = (personaService == null ? null : personaService.latestPersonaJson(ch.characterId()).orElse(null));
+            String persona = (personaService.latestPersonaJson(ch.characterId()).orElse(null));
             return com.holzyn.actor.domain.agent.runtime.TomInference.segmentOf(persona);
         } catch (Exception e) {
             return "";
@@ -1589,9 +1580,6 @@ public class DecisionService {
      * 从角色卡 persona_json 提取第一条行为模式（程序化兜底依据）。
      */
     private String firstBehavior(CharacterProfileView ch) {
-        if (personaService == null) {
-            return null;
-        }
         try {
             // ：v2 档案里的"行为模式"= dims.habits.micro_movements（旧平铺键 behaviorPatterns 已废弃——
             // 继续按旧键取会命中 MissingNode，本方法恒返回 null，决策情境会静默丢掉行为倾向位元）。
@@ -1613,7 +1601,7 @@ public class DecisionService {
             return null;
         }
         try {
-            com.holzyn.actor.shared.dto.AgentProfileView profile =
+            com.holzyn.actor.shared.dto.character.AgentProfileView profile =
                     brainProfileService.resolveByRef(com.holzyn.actor.shared.util.NpcRefs.of(ch.characterId()));
             return profile == null ? null : profile.brainLevel();
         } catch (Exception e) {

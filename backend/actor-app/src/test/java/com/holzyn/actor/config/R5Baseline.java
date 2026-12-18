@@ -11,20 +11,21 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * R5 数据守卫的共用夹具：把生成出来的基线真的跑进 H2，再让各守卫去查。
+ * Shared fixture of the data guards: it really runs the generated baseline into H2 and lets each guard query the
+ * result.
  *
- * <p>为什么守卫要在「跑过基线的库」上做而不是解析 SQL 文本：文本解析只能证明文件里写了什么，
- * 证明不了 H2 真的接受这堆 DDL（保留字、类型宽度、注释语法、约束名冲突都只有执行时才暴露）。
- * R5 的守卫因此统一走「Flyway 建库 → information_schema 查询」这条路，代价是每个守卫类多花
- * 两三秒迁移时间。</p>
+ * The guards run against a migrated database rather than parsing the SQL text, because text parsing only proves what
+ * a file says and never that H2 accepts the DDL, since reserved words, type widths, comment syntax, and constraint
+ * name conflicts only surface on execution. Every guard therefore follows the same path of creating the database
+ * with Flyway and querying the information schema, at the cost of a few seconds of migration per guard class.
  */
 final class R5Baseline {
 
-    /** 世界库 10 个 schema（顺序与 WorldSchemas.ALL 一致）。 */
+    /** The 10 schemas of the world database, in the same order as the production schema list. */
     static final List<String> WORLD_SCHEMAS = List.of(
             "act", "eco", "mnd", "ops", "per", "sct", "soc", "spc", "sys", "wld");
 
-    /** 目录库 7 个 schema（顺序与 RegistrySchema.SCHEMAS 一致）。 */
+    /** The 7 schemas of the catalog database, in the same order as the production schema list. */
     static final List<String> REGISTRY_SCHEMAS = List.of("act", "cmp", "ops", "per", "sct", "soc", "sys");
 
     private R5Baseline() {

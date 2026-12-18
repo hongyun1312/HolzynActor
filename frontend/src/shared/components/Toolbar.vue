@@ -11,39 +11,40 @@
   limitations under the License.
   SPDX-License-Identifier: Apache-2.0
 
-  Toolbar：统一页内工具条（界面布局与 IA 人性化重构 V2.0 · 批次一）。
+  Toolbar: the shared in-page toolbar (interface layout and IA rebuild V2.0, batch one).
 
-  为什么要有它（实测依据）：
-    ① 沙盘页顶栏在 ≥1440 时一行有 **8 个视觉权重几乎相同**的控件
-       （继续 / 推进一轮 / 世界运行中开关 / 天气 / 干预 / 对演·演绎 / 2 个图标），
-       用户不知道先看哪个；@1024 这行折行，第二行右侧对齐、**左半整片留白**；
-    ② PatternFly 工具条规范："工具栏内完整展示的动作不超过 3 个，其余进溢出菜单"；
-       Apple HIG：分组最多 3 组；
-    ③ 现状没有"优先级"概念，新增一个动作就往后排一个。
+  Why it exists, measured before the change: above 1440 the sandbox topbar put eight controls of
+  nearly equal visual weight on one line, so the user did not know where to look first; at 1024 the
+  line wrapped and the second line ended up right-aligned with the entire left half blank. PatternFly
+  guidance says a toolbar should show at most three complete actions and put the rest in an overflow
+  menu, and Apple HIG caps groups at three. The page had no notion of priority at all, so every new
+  action simply appended another control.
 
-  规范（本组件用 API 形状强制）：
-    常驻内联动作 ≤ maxInline（默认 3，宽屏档）；**空间不足时收进「⋯」而不是换行**——
-    窄屏档（内容区宽度 < 1152px，见 useShellLayout.contentIsNarrow）内联数自动降到
-    narrowMaxInline（默认 1），其余动作仍然一键可达（溢出菜单），因此工具条**永不折行**。
-    状态（如世界时钟/运行状态）走 #status 插槽固定在左侧，与动作区分层。
+  Rules, enforced through the API shape:
+  at most maxInline actions stay inline, three by default on the wide tier, and when space runs short
+  the rest fold into an overflow menu rather than wrapping. On the narrow tier, where the content area
+  is under 1152px as reported by useShellLayout.contentIsNarrow, the inline budget drops to
+  narrowMaxInline, one by default, and every other action stays one click away, so the toolbar never
+  wraps. Status such as the world clock or run state goes in the #status slot on the left, separated
+  from the actions.
 
-  用法：
-    <Toolbar :actions="[
-        { key:'advance', label:'推进一轮', kind:'primary' },
-        { key:'weather', label:'天气', icon:'Sunny' },
-        { key:'roleplay', label:'对演·演绎', icon:'VideoPlay' }
-      ]" @action="onAction">
-      <template #status><RuntimeStatusPill … /></template>
-    </Toolbar>
+  Usage:
+  <Toolbar :actions="[
+      { key:'advance', label:'...', kind:'primary' },
+      { key:'weather', label:'...', icon:'Sunny' },
+      { key:'roleplay', label:'...', icon:'VideoPlay' }
+    ]" @action="onAction">
+    <template #status><RuntimeStatusPill ... /></template>
+  </Toolbar>
 -->
 <template>
   <div class="tb">
-    <!-- 左：状态区（世界时钟/运行状态等），与动作区分层 -->
+    <!-- Left: status area such as the world clock, layered apart from the actions -->
     <div class="tb-status">
       <slot name="status"></slot>
     </div>
 
-    <!-- 右：内联动作（≤ 预算）+ 溢出菜单 -->
+    <!-- Right: inline actions within budget plus the overflow menu -->
     <div class="tb-actions">
       <slot name="before"></slot>
 
@@ -51,7 +52,7 @@
         v-for="a in inlineActions"
         :key="a.key"
         class="tb-act"
-        :type="a.kind === 'primary' ? 'primary' : (a.kind === 'danger' ? 'danger' : 'default')"
+        :type="a.kind === 'primary' ? 'primary' : a.kind === 'danger' ? 'danger' : 'default'"
         :size="a.size || 'default'"
         :disabled="a.disabled"
         :loading="a.loading"
@@ -62,10 +63,10 @@
         <span v-if="a.label" class="tb-act-label">{{ a.label }}</span>
       </el-button>
 
-      <el-dropdown v-if="overflowActions.length" trigger="click" @command="k => emit('action', k)">
-        <el-button class="tb-act tb-more" title="更多操作" :size="moreSize">
+      <el-dropdown v-if="overflowActions.length" trigger="click" @command="(k) => emit('action', k)">
+        <el-button class="tb-act tb-more" :title="t('common.action.more')" :size="moreSize">
           <span class="tb-more-dots" aria-hidden="true">⋯</span>
-          <span class="sr-only">更多操作</span>
+          <span class="sr-only">{{ t('common.action.more') }}</span>
         </el-button>
         <template #dropdown>
           <el-dropdown-menu>
@@ -84,25 +85,28 @@
 
 <script setup>
 /**
- * 统一页内工具条：状态区固定左侧，动作区固定右侧，并强制"常驻动作预算 + 溢出收纳"。
+ * Shared in-page toolbar: the status area stays on the left, the actions on the right, and an inline
+ * budget with overflow collection is enforced.
  *
- * <p>窄屏自动降低内联预算而不是折行——预算来自 {@link useShellLayout} 的 `contentIsNarrow`
- * （按**内容区实际宽度**判定：基准 1280 下侧栏常驻展开要吃掉 288px，用视口宽度会把 1280
- * 误判成宽屏），不写任何媒体查询，保证与外壳的折叠档位永远一致。</p>
+ * On narrow screens the inline budget drops instead of the row wrapping. The budget comes from
+ * useShellLayout.contentIsNarrow, which measures the real content width, because at the 1280 baseline
+ * the expanded sidebar takes 288px and a viewport check would misjudge it as wide. No media queries
+ * are used, so the toolbar always agrees with the shell's collapse tier.
  *
- * @see docs/设计文档/HolzynActor_界面布局与IA人性化重构_方案_V2.0.md §5.5
+ * See docs/设计文档/HolzynActor_界面布局与IA人性化重构_方案_V2.0.md §5.5
  */
 import { computed } from 'vue'
 import { useShellLayout } from '@/shared/layout/useShellLayout'
+import { t } from '@/i18n'
 
 const props = defineProps({
-  /** 动作数组：[{ key, label, icon, kind:'primary'|'default'|'danger', disabled, loading, title, size }] */
+  /** Actions: [{ key, label, icon, kind:'primary'|'default'|'danger', disabled, loading, title, size }] */
   actions: { type: Array, default: () => [] },
-  /** 宽屏档常驻内联动作上限（PatternFly：工具条内完整展示不超过 3 个） */
+  /** Inline action cap on the wide tier; PatternFly keeps at most three fully visible */
   maxInline: { type: Number, default: 3 },
-  /** 窄屏档（<1440）常驻内联动作上限（其余进溢出菜单，绝不折行） */
+  /** Inline action cap on the narrow tier; the rest go to the overflow menu and the row never wraps */
   narrowMaxInline: { type: Number, default: 1 },
-  /** 溢出按钮尺寸（与页面其它按钮对齐用） */
+  /** Overflow button size, to line up with the other buttons on the page */
   moreSize: { type: String, default: 'default' }
 })
 const emit = defineEmits(['action'])
@@ -115,23 +119,48 @@ const overflowActions = computed(() => props.actions.slice(budget.value))
 
 <style scoped>
 .tb {
-  display: flex; align-items: center; justify-content: space-between;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
   gap: var(--toolbar-group-gap, 12px);
   min-height: var(--toolbar-h, 44px);
   padding: 6px 10px;
   background: var(--bg-layer-1);
   border: 1px solid var(--border-l1);
-  border-radius: var(--radius-md, 12px);
-  /* 禁止折行：空间不足由「溢出菜单」消化，而不是换行（换行会留下整片空洞） */
+  border-radius: var(--radius-md);
+  /* Never wrap: a lack of space is absorbed by the overflow menu, because wrapping leaves a blank half row */
   flex-wrap: nowrap;
   overflow: hidden;
 }
-.tb-status { display: flex; align-items: center; gap: var(--toolbar-gap, 8px); min-width: 0; flex: 1 1 auto; }
-.tb-actions { display: flex; align-items: center; gap: var(--toolbar-gap, 8px); flex: 0 0 auto; }
-.tb-act-label { margin-left: 2px; }
-.tb-more-dots { font-weight: 700; letter-spacing: 1px; }
+.tb-status {
+  display: flex;
+  align-items: center;
+  gap: var(--toolbar-gap, 8px);
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.tb-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--toolbar-gap, 8px);
+  flex: 0 0 auto;
+}
+.tb-act-label {
+  margin-left: 2px;
+}
+.tb-more-dots {
+  font-weight: 700;
+  letter-spacing: 1px;
+}
 .sr-only {
-  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
-  overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
 }
 </style>

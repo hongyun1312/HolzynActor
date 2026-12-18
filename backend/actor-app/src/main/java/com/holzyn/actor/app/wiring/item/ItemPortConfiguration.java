@@ -38,43 +38,41 @@ import com.holzyn.actor.domain.item.repository.ActorItemStackRepository;
 import com.holzyn.actor.domain.item.service.InventoryService;
 import com.holzyn.actor.domain.item.wear.WearProperties;
 import com.holzyn.actor.domain.market.service.MarketService;
-import com.holzyn.actor.shared.port.CraftPort;
-import com.holzyn.actor.shared.port.EquipmentPort;
-import com.holzyn.actor.shared.port.ItemPolicyPort;
-import com.holzyn.actor.shared.port.ItemProvisionPort;
-import com.holzyn.actor.shared.port.ItemQueryPort;
-import com.holzyn.actor.shared.port.ItemStockPort;
-import com.holzyn.actor.shared.port.MarketPort;
-import com.holzyn.actor.shared.port.ProvisionQueryPort;
-import com.holzyn.actor.shared.port.ResourceLedgerPort;
+import com.holzyn.actor.shared.port.item.CraftPort;
+import com.holzyn.actor.shared.port.item.EquipmentPort;
+import com.holzyn.actor.shared.port.item.ItemPolicyPort;
+import com.holzyn.actor.shared.port.item.ItemProvisionPort;
+import com.holzyn.actor.shared.port.item.ItemQueryPort;
+import com.holzyn.actor.shared.port.item.ItemStockPort;
+import com.holzyn.actor.shared.port.item.MarketPort;
+import com.holzyn.actor.shared.port.project.ProvisionQueryPort;
+import com.holzyn.actor.shared.port.world.ResourceLedgerPort;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 /**
- * item 侧七个端口的过渡装配（起； 补 P18 / P127）。
+ * Transitional assembly of the item side ports, introduced with and completed for P18 and P127.
  *
- * <p><b>为什么放在一个配置类里</b>：它们最终都由 item 构件提供，且共享同一批表
- * （物品/库存/装备/市场）。拆成五个配置类只会让「item 插件提供哪些端口」散成五处。</p>
+ * They live in one configuration class because the item artifact ultimately provides all of them and they share the same
+ * tables for items, inventory, equipment, and markets. Splitting them into several classes would scatter the answer to
+ * which ports the item plugin provides.
  *
- * <p><b>为什么服务走 {@link ObjectProvider}</b>：三个服务（制作/装备/市场）各自依赖
- * 物品库存、世界事实、设施查询等一长串 Bean，其中若干会被世界侧的效果结算在启动期反向触达。
- * {@code @Bean} 的位置参数是必需依赖，在装配阶段就会把两边连起来；provider 只在自己被调用时取值，
- * 启动顺序就等于调用顺序（AGENTS §8.1.5：Bean 环只在真实启动时才炸）。</p>
+ * The services are resolved through ObjectProviders because the craft, equipment, and market services each depend on a
+ * long chain of beans covering inventory, world facts, and facility queries, several of which the effect settlement on
+ * the world side reaches during startup. Positional parameters of a @Bean method are required dependencies and would
+ * connect both sides during assembly, whereas a provider resolves the value only when it is called, so the startup order
+ * becomes the call order. This follows AGENTS section 8.1.5, since a bean cycle only blows up at a real startup.
  *
- * <p><b>{@code InventoryPort} 不在这里</b>：它由 {@code DbInventoryService} 直接实现，
- * 只在 {@code holzyn.actor.item.enabled=true} 时装配；未装配时世界侧按「物品域不可用」降级。</p>
+ * InventoryPort is not here: DbInventoryService implements it directly and it is assembled only when
+ * holzyn.actor.item.enabled is true. When it is absent the world side degrades to treating the item domain as unavailable.
  */
 @Configuration
 public class ItemPortConfiguration {
 
     /**
-     * 制作端口。
-     *
-     * @param craftServiceProvider 制作服务（可能不存在）
-     *
-     * @return 端口实现
+     * Craft port, backed by the craft service when it is present.
      */
     @Bean
     @ConditionalOnMissingBean(CraftPort.class)
@@ -83,11 +81,7 @@ public class ItemPortConfiguration {
     }
 
     /**
-     * 装备端口。
-     *
-     * @param equipmentServiceProvider 装备服务（可能不存在）
-     *
-     * @return 端口实现
+     * Equipment port, backed by the equipment service when it is present.
      */
     @Bean
     @ConditionalOnMissingBean(EquipmentPort.class)
@@ -96,11 +90,7 @@ public class ItemPortConfiguration {
     }
 
     /**
-     * 市场端口。
-     *
-     * @param marketServiceProvider 市场服务（可能不存在）
-     *
-     * @return 端口实现
+     * Market port, backed by the market service when it is present.
      */
     @Bean
     @ConditionalOnMissingBean(MarketPort.class)
@@ -109,13 +99,7 @@ public class ItemPortConfiguration {
     }
 
     /**
-     * 物品域开关端口。
-     *
-     * @param itemProperties 物品域配置
-     *
-     * @param wearProperties 损耗域配置
-     *
-     * @return 端口实现
+     * Item domain switch port, backed by the item and wear configuration.
      */
     @Bean
     @ConditionalOnMissingBean(ItemPolicyPort.class)
@@ -124,11 +108,7 @@ public class ItemPortConfiguration {
     }
 
     /**
-     * 库存事实同步端口。
-     *
-     * @param stockFactsProvider 库存事实同步器（可能不存在）
-     *
-     * @return 端口实现
+     * Inventory fact synchronisation port, backed by the stock facts synchroniser when it is present.
      */
     @Bean
     @ConditionalOnMissingBean(ItemStockPort.class)
@@ -137,11 +117,11 @@ public class ItemPortConfiguration {
     }
 
     /**
-     * 生活物资读面（npc 的「背包里最该吃/喝的那件」「这地方像不像市场」）。
+ * Read side of daily provisions, which answers which carried item is the best to eat or drink and whether a
+     * place looks like a market.
      *
-     * <p>无协作者：两个被委托的类都是纯静态工具（无状态、无外部依赖），恒可用。</p>
-     *
-     * @return 端口实现
+     * It has no collaborator because both delegates are pure static utilities with no state and no external dependency,
+     * so the port is always available.
      */
     @Bean
     @ConditionalOnMissingBean(ProvisionQueryPort.class)
@@ -150,11 +130,7 @@ public class ItemPortConfiguration {
     }
 
     /**
-     * 物品查询与转移（/ P18：agent 主动性扫描的首个真实消费方）。
-     *
-     * @param inventoryProvider 库存服务（可能不存在）
-     *
-     * @return 端口实现
+ * Item query and transfer (and P18), the first real consumer of the proactive scan in agent.
      */
     @Bean
     @ConditionalOnMissingBean(ItemQueryPort.class)
@@ -163,11 +139,8 @@ public class ItemPortConfiguration {
     }
 
     /**
-     * 开局供给（/ P127：世界打开时发初始物品，替代 project 直连 {@code ItemProvisionService}）。
-     *
-     * @param provisionProvider 开局供给服务（可能不存在）
-     *
-     * @return 端口实现
+ * Opening supply (and P127), which issues the initial items when a world opens and replaces the direct call
+     * from project into ItemProvisionService.
      */
     @Bean
     @ConditionalOnMissingBean(ItemProvisionPort.class)
@@ -177,16 +150,11 @@ public class ItemPortConfiguration {
     }
 
     /**
-     * 资源账本只读端口（P4/P166：world 的粮食流水对账）。
+     * Read-only resource ledger port (P4 and P166), used by world to reconcile the grain ledger.
      *
-     * <p>无协作者：两个仓储都是恒存在的 Spring Data 接口；物品域开关关闭时库存本身不会被写入，
-     * 对账读到「全 0」就是如实结果。写入口仍是 {@code InventoryService}，本端口只验算。</p>
-     *
-     * @param ledgerRepository 账本仓储
-     *
-     * @param stackRepository 持有栈仓储
-     *
-     * @return 端口实现
+     * It has no optional collaborator because both repositories are Spring Data interfaces that always exist. When the
+     * item domain switch is off the inventory is never written, and reading all zeros is the truthful result. The write
+     * entry point remains InventoryService and this port only verifies.
      */
     @Bean
     @ConditionalOnMissingBean(ResourceLedgerPort.class)

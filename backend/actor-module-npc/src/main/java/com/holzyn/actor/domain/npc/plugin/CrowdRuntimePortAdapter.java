@@ -20,7 +20,7 @@ package com.holzyn.actor.domain.npc.plugin;
 
 import com.holzyn.actor.domain.crowd.entity.ActorCrowdRuntime;
 import com.holzyn.actor.domain.crowd.repository.ActorCrowdRuntimeRepository;
-import com.holzyn.actor.shared.port.CrowdRuntimePort;
+import com.holzyn.actor.shared.port.character.CrowdRuntimePort;
 
 /**
  * {@link CrowdRuntimePort} 的过渡实现：{@code actor_crowd_runtime} 一行 → 两个只读结论（入边批次）。
@@ -34,7 +34,7 @@ import com.holzyn.actor.shared.port.CrowdRuntimePort;
  * 没有行就是 false；{@link #latestSummary} 要拼进对话上下文，没有行时必须是空串而不是
  * {@code "null"} 或「（无）」，否则提示词里会多出一句废字。</p>
  *
- * <p><b>R7 迁移</b>：本类随 npc 主源码一起搬进 {@code actor-module-npc} 的 {@code plugin/}，
+ * <p><b> 迁移</b>：本类随 npc 主源码一起搬进 {@code actor-module-npc} 的 {@code plugin/}，
  * 届时把仓储换成构件内的同名仓储即可，契约与消费方零改动。</p>
  */
 public class CrowdRuntimePortAdapter implements CrowdRuntimePort {

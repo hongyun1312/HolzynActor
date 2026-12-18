@@ -20,7 +20,7 @@ package com.holzyn.actor.domain.agent.runtime;
 
 import com.holzyn.actor.domain.agent.runtime.entity.ActorStateDelta;
 import com.holzyn.actor.domain.agent.runtime.repository.ActorStateDeltaRepository;
-import com.holzyn.actor.shared.dto.NpcInnerStateView;
+import com.holzyn.actor.shared.dto.character.NpcInnerStateView;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;

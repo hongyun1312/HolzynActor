@@ -24,11 +24,11 @@ import com.holzyn.actor.shared.kernel.SimClock;
 import com.holzyn.actor.shared.util.NpcRefs;
 import com.holzyn.actor.shared.port.IdentityPort;
 import com.holzyn.actor.domain.agent.event.WorldEventBus;
-import com.holzyn.actor.shared.port.WorldEventListener;
-import com.holzyn.actor.shared.dto.CharacterProfileView;
+import com.holzyn.actor.shared.port.world.WorldEventListener;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
-import com.holzyn.actor.shared.dto.WorldEventView;
-import com.holzyn.actor.shared.port.WorldClockReadPort;
+import com.holzyn.actor.shared.dto.world.WorldEventView;
+import com.holzyn.actor.shared.port.world.WorldClockReadPort;
 import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -135,10 +135,10 @@ public class RealTimeDecisionService implements WorldEventListener {
     private final CharacterQueryPort npcTypeResolver;
 
     /** 状态读取端口（紧急突破冷却判断：读 actor_state.urgency_level） */
-    private final com.holzyn.actor.shared.port.NpcStatePort npcStatePort;
+    private final com.holzyn.actor.shared.port.character.NpcStatePort npcStatePort;
 
     /**
-     * 域事件总线（R4a-A4：决策缺失留痕 {@code DecisionMissing}；{@code null}=未装配则不发布）。
+ * 域事件总线（决策缺失留痕 {@code DecisionMissing}；{@code null}=未装配则不发布）。
      *
      * <p>它解决的是一类<b>看不见的故障</b>：世界在跑、事件在来，但决策层因为开关关着或闸门没开
      * 一条决策都没做——过去这种情况只有一行 debug 日志，跑一天也没人发现。留痕之后，
@@ -147,12 +147,14 @@ public class RealTimeDecisionService implements WorldEventListener {
     private final DomainEventBus domainEventBus;
 
     /**
-     * 世界时钟（R4a-A4：事件的世界时刻，{@code SimClock} 是唯一读口径；{@code null}=未装配则不发布）。
+ * 世界时钟（事件的世界时刻，{@code SimClock} 是唯一读口径；{@code null}=未装配则不发布）。
      */
     private final SimClock simClock;
 
-    /** 世界时钟（游戏时刻基准；null=纯数据单测/未装配，冷却按 0 基准防同刻重复） */
-    @Autowired(required = false)
+    /**
+     * 世界时钟（游戏时刻基准）。
+     */
+    @Autowired
     private WorldClockReadPort worldClockService;
 
     /**
@@ -215,8 +217,10 @@ public class RealTimeDecisionService implements WorldEventListener {
     @Value("${holzyn.actor.agent.budget-per-tick:5}")
     private int defaultBudgetPerTick;
 
-    /** 当前用户解析（本地单用户 id=1；null=回退 1L） */
-    @Autowired(required = false)
+    /**
+     * 当前用户解析（本地单用户 id=1）。
+     */
+    @Autowired
     private IdentityPort currentUserProvider;
 
     /** 冷却表：key=projectId:npcRef:stimulusType → 上次触发游戏秒（进程内存态） */
@@ -235,7 +239,7 @@ public class RealTimeDecisionService implements WorldEventListener {
      * 同角色在途决策登记（key = {@code projectId:npcRef}）。
      *
      * <p>用途：同一角色已有决策流水线在跑时，后续刺激直接合并跳过——否则 AgentRuntime
-     * 的防重入会让它们空转重试，把小模型服务拖成超时风暴（2026-11-04 实跑事故）。</p>
+ * 的防重入会让它们空转重试，把小模型服务拖成超时风暴（实跑事故）。</p>
      */
     private final java.util.Set<String> pendingRefs = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
@@ -252,7 +256,7 @@ public class RealTimeDecisionService implements WorldEventListener {
     }
 
     /**
-     * 留痕一条「决策缺失」（R4a-A4，E10）。
+ * 留痕一条「决策缺失」（E10）。
      *
      * <p><b>什么时候发</b>：世界在转、刺激到岗，但决策因为「层关着」或「闸门没开」一条都没做。
      * 这是过去只有 debug 日志的一类静默故障——留痕之后，账本能直接回答
@@ -323,7 +327,7 @@ public class RealTimeDecisionService implements WorldEventListener {
             publishDecisionMissing(event.getProjectId(), null, "event", MISSING_REASON_GATE_BLOCKED);
             return;
         }
-        // M4：fact 事件的触发对象必须由 FactPerceptionSubscriber 按可见性精确计算
+        // fact 事件的触发对象必须由 FactPerceptionSubscriber 按可见性精确计算
         // （private 只给当事人），不能走这里的通用“同地点/global”解析，否则会泄露私密事实。
         if ("fact".equalsIgnoreCase(normalize(event.getKind()))) {
             return;
@@ -336,7 +340,7 @@ public class RealTimeDecisionService implements WorldEventListener {
         }
         Long projectId = event.getProjectId();
         // 长跑抓修：刺激目标名单排除已故角色（死人不应被刺激/触发反应）
-        // V1.2 M0：玩家不作为 NPC 刺激目标（玩家由人驱动，不被 AI 决策）
+        // V1.2：玩家不作为 NPC 刺激目标（玩家由人驱动，不被 AI 决策）
         List<CharacterProfileView> chars = characterQueryPort.profilesOfProject(projectId)
                 .stream().filter(ch -> ch != null && !ch.deceased() && !ch.player()).toList();
         List<String> targets = resolveEventTargets(event, chars);
@@ -390,7 +394,7 @@ public class RealTimeDecisionService implements WorldEventListener {
             return;
         }
         // 长跑抓修：靠近刺激目标名单排除已故角色
-        // V1.2 M0：玩家不作为 NPC 靠近刺激的 AI 决策目标
+        // V1.2：玩家不作为 NPC 靠近刺激的 AI 决策目标
         List<CharacterProfileView> chars = characterQueryPort.profilesOfProject(projectId)
                 .stream().filter(ch -> ch != null && !ch.deceased() && !ch.player()).toList();
         List<String> targets = resolveLocationTargets(locationName, chars, moverRef);
@@ -437,7 +441,7 @@ public class RealTimeDecisionService implements WorldEventListener {
     }
 
     /**
-     * 事实变更刺激（M4）：由 {@code FactPerceptionSubscriber} 精确给出“该知道的在场者”，
+ * 事实变更刺激：由 {@code FactPerceptionSubscriber} 精确给出“该知道的在场者”，
      * 避免通用事件目标解析把 private 事实扩散给同地点无关者。
      *
      * @param projectId 项目 ID
@@ -531,7 +535,7 @@ public class RealTimeDecisionService implements WorldEventListener {
         if (!props.isEnabled() || projectId == null || npcRef == null || type == null) {
             return;
         }
-        // V1.2 M0（§7.2）：玩家同构进 actor_profile，但玩家不做 AI 即时决策
+        // V1.2 （§7.2）：玩家同构进 actor_profile，但玩家不做 AI 即时决策
         // （玩家行动由人驱动；生理/情绪状态仍照常衰减，只是不触发 NPC 式反应）
         if (isPlayerRef(projectId, npcRef)) {
             log.debug("[实时决策] 玩家角色不触发即时决策（行动由人驱动）: ref={} type={}", npcRef, type.code());
@@ -894,6 +898,14 @@ public class RealTimeDecisionService implements WorldEventListener {
      */
     private void submitAsync(Long projectId, String npcRef, StimulusType type, DecisionContext base,
                              Integer importance, List<String> relatedNames) {
+        // 位置形态的刺激（ref=loc:N）不属于任何角色：下面的逐角色流水线处处按 npc:{id} 解析，
+        // 会对 null actorId 拆箱（实测 2 游戏日丢弃 443 次即时决策）。入口一次拦掉，
+        // 不登记屏障、不占在途配额——它的语义应由世界事件链消费，而不是走角色决策。
+        if (!NpcRefs.isNpcRef(npcRef)) {
+            log.info("[实时决策] 刺激引用不是角色，跳过逐角色决策: project={} ref={} type={}",
+                    projectId, npcRef, type == null ? null : type.code());
+            return;
+        }
         // ==================== 阶段⑤：tick 屏障（窄屏障成员 + 刺激排队） ====================
         // 本方法会写 actor_state/行动落库，属"窄屏障"范围。两条规则：
         // ① 屏障已过（本 tick 的在途任务已排空）→ 不立即执行，排队到**下一 tick 的派发相**，
@@ -908,7 +920,7 @@ public class RealTimeDecisionService implements WorldEventListener {
         // ==================== 同角色在途合并（防重入风暴第一道闸） ====================
         // 同一角色已有决策在途时，新刺激不再起第二条流水线：AgentRuntime 的防重入会让它
         // 空转重试（旧配置 20 次 × 3s），而决策模型侧只看到无意义的并发。这里直接合并跳过，
-        // 在途决策本身会读取角色最新状态，不会漏掉这次刺激的语义（2026-11-04 实跑事故修复）。
+        // 在途决策本身会读取角色最新状态，不会漏掉这次刺激的语义（实跑事故修复）。
         String pendingKey = projectId + ":" + npcRef;
         if (!pendingRefs.add(pendingKey)) {
             log.info("[实时决策] 同角色已有决策在途，刺激合并跳过: project={} ref={} type={} 刺激={}",
@@ -918,7 +930,7 @@ public class RealTimeDecisionService implements WorldEventListener {
         // ==================== 在途流水线上限（防洪水第二道闸） ====================
         // 决策模型单进程吞吐有限（实测 11KB 报文约 1.2s/次、并发 12 时尾延迟 8.8s），
         // 一次扫描可能同时对 12 个角色发刺激 → 必须限流，超出即降级跳过（角色保持当前计划），
-        // 下一 tick 若仍然紧急会再次触发（2026-11-04 实跑事故修复）。
+        // 下一 tick 若仍然紧急会再次触发（实跑事故修复）。
         int maxInFlight = Math.max(0, props.getMaxConcurrentDecisions());
         if (maxInFlight > 0 && inFlight.get() >= maxInFlight) {
             pendingRefs.remove(pendingKey);
@@ -1040,9 +1052,10 @@ public class RealTimeDecisionService implements WorldEventListener {
                                 projectId, npcRef, type.code());
                     }
                 } catch (Exception e) {
-                    // 单角色即时决策失败不阻断其他角色/刺激（AI 失败由 AgentRuntime 内部程序化兜底）
-                    log.warn("[实时决策] 即时决策执行失败: project={} ref={} type={} : {}",
-                            projectId, npcRef, type.code(), e.getMessage());
+                    // 单角色即时决策失败不阻断其他角色/刺激（AI 失败由 AgentRuntime 内部程序化兜底）；
+                    // 带栈输出——只剩一行 message 时，历史缺陷（loc 引用拆箱）无法定位到具体调用点
+                    log.warn("[实时决策] 即时决策执行失败: project={} ref={} type={}",
+                            projectId, npcRef, type.code(), e);
                 } finally {
                     // ：前瞻会话兜底清理（recordIfOpen 已消费则幂等；防虚拟线程复用泄漏）
                     if (foresightService != null) {
@@ -1118,7 +1131,7 @@ public class RealTimeDecisionService implements WorldEventListener {
             return false;
         }
         try {
-            com.holzyn.actor.shared.dto.NpcInnerStateView st =
+            com.holzyn.actor.shared.dto.character.NpcInnerStateView st =
                     npcStatePort.innerStateOf(projectId, npcRef);
             return st != null && st.urgencyLevel() != null && st.urgencyLevel() >= 2;
         } catch (Exception e) {
@@ -1130,7 +1143,7 @@ public class RealTimeDecisionService implements WorldEventListener {
     /** 当前游戏秒（世界时钟引擎推进位置；失败/未装配返回 null）。 */
     private Long currentEngineGameSecond(Long projectId) {
         try {
-            return worldClockService == null ? null : worldClockService.currentEngineGameSecond(projectId);
+            return worldClockService.currentEngineGameSecond(projectId);
         } catch (Exception e) {
             return null;
         }
@@ -1186,7 +1199,7 @@ public class RealTimeDecisionService implements WorldEventListener {
 
     /** 当前用户 ID（本地单用户 id=1；未装配回退 1L）。 */
     private Long currentUserId() {
-        return currentUserProvider == null ? 1L : currentUserProvider.currentUserId();
+        return currentUserProvider.currentUserId();
     }
 
     /** 角色名称（按 ref 从列表查找；找不到回退 ref）。 */
@@ -1325,7 +1338,7 @@ public class RealTimeDecisionService implements WorldEventListener {
     }
 
     /**
-     * 引用是否指向玩家角色（V1.2 M0）。
+ * 引用是否指向玩家角色（V1.2）。
      *
      * @param projectId 项目 ID
      *

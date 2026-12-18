@@ -7,9 +7,9 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 收成系数引擎单元测试（宏观社会演化系统 M3，domain/world/service，同包）。
+ * 收成系数引擎单元测试（宏观社会演化系统，domain/world/service，同包）。
  * <p>职责：验证季节基准×模板缩放、天气修正、连续累积（旱/涝/雪被保温）、极端季节事件判定
- * （大旱/洪涝/暴雪）、钳制与确定性——M3 全链联动源头（季节/天气→收成→粮价→生计→势力/舆论）。</p>
+ * （大旱/洪涝/暴雪）、钳制与确定性—— 全链联动源头（季节/天气→收成→粮价→生计→势力/舆论）。</p>
  */
 class MacroHarvestEngineTest {
 

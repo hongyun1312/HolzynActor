@@ -23,7 +23,7 @@ package com.holzyn.actor.shared.util;
  *
  * <p><b>为什么放进 shared</b>：这六个状态码（{@code hostile/rival/stranger/acquaintance/friend/intimate}）
  * 是<b>关系表的取值域</b>，agent（状态机、提示词）、npc（关系拓扑、关系编辑）、前端（展示）都要用同一份
- * 标签文案。B7 之前只有 agent 的 {@code RelationDynamicsService} 里有这份 map，npc 为了拿一个中文标签
+ * 标签文案。 之前只有 agent 的 {@code RelationDynamicsService} 里有这份 map，npc 为了拿一个中文标签
  * 就 import 了 agent 的整个服务——一条纯映射表撑起一条模块边。映射抽到 shared 后两端共用一份实现，
  * 谁的展示都不会和别人的对不上。</p>
  *

@@ -36,6 +36,24 @@ import java.util.Optional;
 public interface ActorEventRepository extends JpaRepository<ActorEvent, Long> {
 
     /**
+ * Events of one game day, by world time (canonical column {@code game_second}).
+     *
+     * <p>Day metrics must not use {@code game_hour}: legacy rows may carry a null hour while
+     * their second is filled by the world-time listener, and the narrative report counts by
+     * second. The half-open range keeps adjacent days from double counting a boundary event.</p>
+     *
+     * @param projectId project id
+     * @param fromSecond inclusive lower bound
+     * @param toSecond exclusive upper bound
+     * @return events, oldest first
+     */
+    @Query("select e from ActorEvent e where e.projectId = :projectId "
+            + "and e.gameSecond >= :fromSecond and e.gameSecond < :toSecond order by e.id asc")
+    List<ActorEvent> findByProjectIdAndGameSecondRange(@Param("projectId") Long projectId,
+                                                       @Param("fromSecond") long fromSecond,
+                                                       @Param("toSecond") long toSecond);
+
+    /**
      * 按项目查询事件（时间倒序）。
      *
      * @param projectId 项目 ID
@@ -45,7 +63,7 @@ public interface ActorEventRepository extends JpaRepository<ActorEvent, Long> {
     List<ActorEvent> findByProjectIdOrderByIdDesc(Long projectId);
 
     /**
-     * 按项目查询事件（时间正序，B1 滚动保留清理最旧记录用）。
+ * 按项目查询事件（时间正序， 滚动保留清理最旧记录用）。
      *
      * @param projectId 项目 ID
      *
@@ -68,7 +86,7 @@ public interface ActorEventRepository extends JpaRepository<ActorEvent, Long> {
     List<ActorEvent> findByProjectIdOrderByIdAsc(Long projectId, Pageable pageable);
 
     /**
-     * 按项目统计事件数（B1 滚动保留阈值判断用）。
+ * 按项目统计事件数（滚动保留阈值判断用）。
      *
      * @param projectId 项目 ID
      *
@@ -79,7 +97,7 @@ public interface ActorEventRepository extends JpaRepository<ActorEvent, Long> {
     /**
      * 统计某角色参与的事件数（MUSE 策略切换·经历卷计算用）。
      * <p>口径=旧列 {@code character_id}（行动者单值）∪ 新列 {@code character_ids}（参与角色
-     * ref 列表，逗号分隔，如 {@code npc:1,crowd:12}）任一命中即计入——兼容 B1 前后两代事件
+ * ref 列表，逗号分隔，如 {@code npc:1,crowd:12}）任一命中即计入——兼容 前后两代事件
      * 写入形态；{@code refFragment} 传 {@code npc:{id}} 统一前缀（{@code NpcRefs.of} 拼装）。</p>
      *
      * @param projectId 项目 ID
@@ -101,7 +119,7 @@ public interface ActorEventRepository extends JpaRepository<ActorEvent, Long> {
             @org.springframework.data.repository.query.Param("refFragment") String refFragment);
 
     /**
-     * 按项目 + 幂等键查唯一事件（B1 publish 幂等去重用，）。
+ * 按项目 + 幂等键查唯一事件（publish 幂等去重用）。
      *
      * @param projectId 项目 ID
      *
@@ -115,7 +133,7 @@ public interface ActorEventRepository extends JpaRepository<ActorEvent, Long> {
      * 查询某角色参与的事件（图谱查询层·角色视角「参与事件」用，时间倒序）。
      * <p>口径对齐 {@link #countByProjectIdAndCharacterRef}（MUSE 经历卷同源）：
      * 旧列 {@code character_id}（行动者单值）∪ 新列 {@code character_ids}（参与角色 ref
-     * 列表，逗号分隔，如 {@code npc:1,crowd:12}）任一命中即计入——兼容 B1 前后两代事件写入形态；
+ * 列表，逗号分隔，如 {@code npc:1,crowd:12}）任一命中即计入——兼容 前后两代事件写入形态；
      * {@code refFragment} 传 {@code npc:{id}} 统一前缀（{@code NpcRefs.of} 拼装）。</p>
      *
      * @param projectId 项目 ID
@@ -149,7 +167,7 @@ public interface ActorEventRepository extends JpaRepository<ActorEvent, Long> {
     List<ActorEvent> findByProjectIdAndLocationIdOrderByIdDesc(Long projectId, Long locationId);
 
     /**
-     * 查询某项目内某事件的直接子事件（V1.2 M6 因果抽屉，按 id 正序）。
+ * 查询某项目内某事件的直接子事件（V1.2 因果抽屉，按 id 正序）。
      *
      * @param projectId 项目 ID
      *
@@ -160,7 +178,7 @@ public interface ActorEventRepository extends JpaRepository<ActorEvent, Long> {
     List<ActorEvent> findByProjectIdAndCauseEventIdOrderByIdAsc(Long projectId, Long causeEventId);
 
     /**
-     * 按项目 + 事件 ID 查单条（V1.2 M6 因果抽屉，防跨项目越权）。
+ * 按项目 + 事件 ID 查单条（V1.2 因果抽屉，防跨项目越权）。
      *
      * @param projectId 项目 ID
      *
@@ -180,7 +198,7 @@ public interface ActorEventRepository extends JpaRepository<ActorEvent, Long> {
     List<ActorEvent> findTop20ByProjectIdOrderByIdDesc(Long projectId);
 
     /**
-     * 全局最近 N 条事件（调试前端事件流新连接补发用，B1 DebugEventHub 回放）。
+ * 全局最近 N 条事件（调试前端事件流新连接补发用， DebugEventHub 回放）。
      *
      * @return 最近事件列表（倒序）
      */

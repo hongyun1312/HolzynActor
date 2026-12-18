@@ -12,27 +12,32 @@
   SPDX-License-Identifier: Apache-2.0
 -->
 <template>
-  <!-- 图例：路网等级 + 角色活动（颜色都来自后端 palette / 前端同一份常量）。
-       R6-A4 从 WorldMapPixi 拆出；显隐条件仍由父组件判。 -->
+  <!-- Legend: road grades and character activity. Colors come from the backend palette
+       or the shared frontend constants. -->
   <div class="wm-legend">
-    <div v-for="g in legendRoads" :key="g.grade" class="wm-legend-row">
-      <i class="wm-legend-bar" :style="{ background: g.color, height: g.px + 'px' }" />
-      <span>{{ g.label }}</span>
-    </div>
-    <div v-if="legendActivities.length && charactersOn" class="wm-legend-sep" />
-    <div v-for="a in charactersOn ? legendActivities : []" :key="a.key" class="wm-legend-row">
-      <i class="wm-legend-dot" :style="{ background: a.color }" />
-      <span>{{ a.label }}</span>
-    </div>
+    <!-- On a phone the legend covers the whole canvas, so it starts folded into a single chip. -->
+    <button v-if="isPhone" type="button" class="wm-legend-toggle" @click="rowsOpen = !rowsOpen">
+      {{ t('home.map.legend.title')
+      }}<span class="wm-legend-caret">{{ rowsOpen ? '▾' : '▸' }}</span>
+    </button>
+    <template v-if="showRows">
+      <div v-for="g in legendRoads" :key="g.grade" class="wm-legend-row">
+        <i class="wm-legend-bar" :style="{ background: g.color, height: g.px + 'px' }" />
+        <span>{{ g.label }}</span>
+      </div>
+      <div v-if="legendActivities.length && charactersOn" class="wm-legend-sep" />
+      <div v-for="a in charactersOn ? legendActivities : []" :key="a.key" class="wm-legend-row">
+        <i class="wm-legend-dot" :style="{ background: a.color }" />
+        <span>{{ t(`home.map.legend.activity.${a.key}`) }}</span>
+      </div>
+    </template>
   </div>
 
-  <!-- 调试面板：按等级选择性显示道路（仅调试用，不参与正式交互）。
-       与图例共用「等级 → 颜色/粗细」这套色板，所以跟图例放在同一个组件里，
-       保证两者永远同一份推导，不出现第二套等级文案。
-       默认不面向玩家：只有解锁开发者模式后才渲染，避免把调试旋钮摆在地图角上。 -->
+  <!-- Road-grade debug panel, shown only after developer mode is unlocked. It shares the
+       legend's grade palette so labels and colors stay in sync. -->
   <div v-if="devUnlocked" class="wm-road-debug">
     <button type="button" class="wm-road-debug-head" @click="emit('toggle-debug')">
-      <span class="wm-road-debug-dot" /> 调试 · 道路等级
+      <span class="wm-road-debug-dot" /> {{ t('home.map.legend.debugTitle') }}
       <span class="wm-road-debug-caret">{{ debugOpen ? '▾' : '▸' }}</span>
     </button>
     <div v-if="debugOpen" class="wm-road-debug-body">
@@ -43,36 +48,42 @@
         <em>{{ roadGradeCount(g.grade) }}</em>
       </label>
       <div class="wm-road-debug-actions">
-        <button type="button" @click="setAllRoadGrades(true)">全选</button>
-        <button type="button" @click="setAllRoadGrades(false)">全不选</button>
+        <button type="button" @click="setAllRoadGrades(true)">{{
+          t('home.map.legend.selectAll')
+        }}</button>
+        <button type="button" @click="setAllRoadGrades(false)">{{
+          t('home.map.legend.selectNone')
+        }}</button>
       </div>
-      <div class="wm-road-debug-note">仅调试用：不影响生成数据，只改画布上的道路图层</div>
+      <div class="wm-road-debug-note">{{ t('home.map.legend.debugNote') }}</div>
     </div>
   </div>
 </template>
 
 <script setup>
-/**
- * 地图图例 + 道路等级调试面板。
- *
- * <p>两个根节点都是「贴着画布左下的浮层」，拆分前是相邻兄弟且显隐条件完全相同，
- * 放在同一个组件里可以保住它们之间的 DOM 顺序（相对图例仍在其后）。</p>
- *
- * <p>本组件只读渲染包（bundle）推导文案与色板，不请求后端、不改数据：
- * 勾选道路等级只发 `change-grades`，由父组件转给渲染器过滤画布图层。</p>
- */
-import { computed } from 'vue'
+/** Map legend and road-grade debug panel. It only emits grade changes. */
+import { computed, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { devUnlocked } from '@/shared/composables/useDevMode'
+import { useShellLayout } from '@/shared/layout/useShellLayout'
 import { ACTIVITY_LEGEND } from '../../map/mapRenderCharacters'
 
+const { t } = useI18n()
+
+/* Phone portrait: the legend is a key, not a control, and at 390px wide it covered most of the
+   canvas. It folds into one chip that the reader opens on demand; wider tiers always show it. */
+const { isPhone } = useShellLayout()
+const rowsOpen = ref(false)
+const showRows = computed(() => !isPhone.value || rowsOpen.value)
+
 const props = defineProps({
-  /** 渲染包（只有 palette / roads / characters 被用到） */
+  /** Render bundle (palette, roads and characters) */
   bundle: { type: Object, default: null },
-  /** 角色图层是否打开（决定活动图例行是否显示） */
+  /** Whether the character layer is on */
   charactersOn: { type: Boolean, default: true },
-  /** 当前参与绘制的道路等级 */
+  /** Road grades currently drawn */
   roadGrades: { type: Array, default: () => [] },
-  /** 调试面板是否展开（状态留在父组件：显隐条件把本组件整体卸载时不该丢） */
+  /** Debug panel expansion state, owned by the parent */
   debugOpen: { type: Boolean, default: false }
 })
 
@@ -82,30 +93,32 @@ const legendRoads = computed(() => {
   const palette = props.bundle?.palette || {}
   return [3, 2, 1, 0].map((grade) => ({
     grade,
-    label: palette.roadLabels?.[String(grade)] || `等级 ${grade}`,
+    label: palette.roadLabels?.[String(grade)] || t('home.map.legend.grade', { grade }),
     color: palette.roadColors?.[String(grade)] || '#a68f6a',
     px: 2 + grade * 1.6
   }))
 })
 const legendActivities = computed(() => ((props.bundle?.characters || []).length ? ACTIVITY_LEGEND : []))
 
-/** 调试面板：四个道路等级的选项（颜色/名称与图例同源）。 */
+/** Debug panel options using the same grade labels and colors. */
 const roadGradeOptions = computed(() =>
   [3, 2, 1, 0].map((grade) => ({
     grade,
-    label: props.bundle?.palette?.roadLabels?.[String(grade)] || `等级 ${grade}`,
+    label:
+      props.bundle?.palette?.roadLabels?.[String(grade)] ||
+      t('home.map.legend.grade', { grade }),
     color: props.bundle?.palette?.roadColors?.[String(grade)] || '#a68f6a',
     px: 2 + grade * 1.6
   }))
 )
 
-/** 某等级在 bundle 里有几条（调试时用来看"这一档到底生成了多少"）。 */
+/** Number of roads at a grade in the bundle. */
 function roadGradeCount(grade) {
   const roads = props.bundle?.roads || []
   return roads.filter((r) => (Number(r.grade) || 0) === grade).length
 }
 
-/** 调试：勾选/取消某个道路等级。 */
+/** Toggle one road grade. */
 function toggleRoadGrade(grade) {
   const next = props.roadGrades.includes(grade)
     ? props.roadGrades.filter((v) => v !== grade)
@@ -113,7 +126,7 @@ function toggleRoadGrade(grade) {
   emit('change-grades', next)
 }
 
-/** 调试：全选 / 全不选。 */
+/** Select or clear every road grade. */
 function setAllRoadGrades(on) {
   emit('change-grades', on ? [3, 2, 1, 0] : [])
 }
@@ -126,7 +139,7 @@ function setAllRoadGrades(on) {
   right: 84px;
   bottom: 10px;
   padding: 6px 9px;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   background: rgba(9, 16, 28, 0.6);
   border: 1px solid rgba(140, 175, 255, 0.22);
   backdrop-filter: blur(8px);
@@ -139,25 +152,40 @@ function setAllRoadGrades(on) {
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 12.5px;
+  font-size: var(--fs-body-sm);
   color: #c6d6ef;
 }
 .wm-legend-bar {
   display: inline-block;
   width: 16px;
-  border-radius: 2px;
+  border-radius: var(--radius-xs);
 }
 .wm-legend-dot {
   display: inline-block;
   width: 8px;
   height: 8px;
-  border-radius: 50%;
+  border-radius: var(--radius-circle);
   margin: 0 4px;
 }
 .wm-legend-sep {
   height: 1px;
   margin: 3px 0;
   background: rgba(140, 175, 255, 0.22);
+}
+.wm-legend-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #c6d6ef;
+  font-family: inherit;
+  font-size: var(--fs-body-sm);
+  cursor: pointer;
+}
+.wm-legend-caret {
+  opacity: 0.7;
 }
 
 /* ---- 调试面板：按等级显示道路（仅调试用；样式与图例一致，靠左下堆叠） ---- */
@@ -166,12 +194,12 @@ function setAllRoadGrades(on) {
   left: 10px;
   bottom: 96px;
   min-width: 168px;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   background: rgba(9, 16, 28, 0.72);
   border: 1px dashed rgba(255, 196, 120, 0.38);
   backdrop-filter: blur(8px);
   color: #d8c9a8;
-  font-size: 12.5px;
+  font-size: var(--fs-body-sm);
   z-index: 3;
   overflow: hidden;
 }
@@ -184,13 +212,13 @@ function setAllRoadGrades(on) {
   border: 0;
   background: transparent;
   color: inherit;
-  font-size: 12.5px;
+  font-size: var(--fs-body-sm);
   cursor: pointer;
 }
 .wm-road-debug-dot {
   width: 6px;
   height: 6px;
-  border-radius: 50%;
+  border-radius: var(--radius-circle);
   background: #ffc478;
   box-shadow: 0 0 6px rgba(255, 196, 120, 0.8);
 }
@@ -224,15 +252,26 @@ function setAllRoadGrades(on) {
 .wm-road-debug-actions button {
   flex: 1;
   padding: 2px 0;
-  border-radius: 5px;
+  border-radius: var(--radius-xs);
   border: 1px solid rgba(255, 196, 120, 0.35);
   background: rgba(255, 196, 120, 0.08);
   color: #ffd9a8;
-  font-size: 12px;
+  font-size: var(--fs-meta);
   cursor: pointer;
 }
 .wm-road-debug-note {
   opacity: 0.45;
   line-height: 1.35;
+}
+
+/* Phone portrait: the legend is a chip at the bottom-right corner, lifted clear of the floating
+   assistant bubble that sits in that corner, and the road-grade debug panel (a developer
+   affordance, already hidden unless dev mode is unlocked) stays out of the canvas. */
+html[data-viewport='phone'] .wm-legend {
+  right: 8px;
+  bottom: 56px;
+}
+html[data-viewport='phone'] .wm-road-debug {
+  display: none;
 }
 </style>

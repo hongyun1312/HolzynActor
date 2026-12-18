@@ -19,7 +19,7 @@
 package com.holzyn.actor.domain.world.plugin;
 
 import com.holzyn.actor.domain.world.dispatch.service.DueActionDispatchService;
-import com.holzyn.actor.shared.port.WorldActionDispatchPort;
+import com.holzyn.actor.shared.port.world.WorldActionDispatchPort;
 import com.holzyn.actor.shared.view.ActionDispatchReport;
 import lombok.extern.slf4j.Slf4j;
 

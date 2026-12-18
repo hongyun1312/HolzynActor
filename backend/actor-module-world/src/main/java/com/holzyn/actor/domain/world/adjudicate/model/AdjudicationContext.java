@@ -19,10 +19,10 @@
 package com.holzyn.actor.domain.world.adjudicate.model;
 
 import tools.jackson.databind.JsonNode;
-import com.holzyn.actor.shared.dto.CraftRecipeView;
-import com.holzyn.actor.shared.dto.EquipmentView;
-import com.holzyn.actor.shared.dto.ItemView;
-import com.holzyn.actor.shared.dto.CharacterProfileView;
+import com.holzyn.actor.shared.dto.item.CraftRecipeView;
+import com.holzyn.actor.shared.dto.item.EquipmentView;
+import com.holzyn.actor.shared.dto.item.ItemView;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
 import com.holzyn.actor.domain.world.fact.entity.ActorWorldFact;
 import lombok.Builder;
 import lombok.Data;
@@ -108,7 +108,7 @@ public class AdjudicationContext {
     /**
      * 对方货架/柜台库存（I1 恒空；I2 交易阶段由货架读取填充）。
      *
-     * <p>为什么不复用 {@link #inventory}：M2 曾把「自己的背包」当成「店里的货」，
+ * <p>为什么不复用 {@link #inventory}： 曾把「自己的背包」当成「店里的货」，
      * 结果物品域一开就会把所有人判成「掌柜摊手：卖完了」。两者必须分开。</p>
      */
     private List<ItemView> counterpartyStock;
@@ -151,7 +151,7 @@ public class AdjudicationContext {
     /**
      * 买方 reputation（赊账看的是<b>买方</b>信用）。
      *
-     * <p>M2 的 {@link #reputation} 是<b>对方</b>的声望，曾被误用于赊账判定——
+ * <p> 的 {@link #reputation} 是<b>对方</b>的声望，曾被误用于赊账判定——
      * 「掌柜的声望差」和「我赖账」是两件事，I2 把它们分开。卖出时买方是目标角色，
      * 因此这里存的是「本次交易里付钱那一方」的信用。</p>
      */

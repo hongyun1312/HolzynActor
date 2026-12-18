@@ -22,49 +22,61 @@ import org.springframework.stereotype.Controller;
 import org.springframework.web.bind.annotation.GetMapping;
 
 /**
- * SPA 路由回退控制器。
- * <p>职责：将所有前端 Vue Router 路由（非 API 请求）forward 到 index.html，
- * 使 history 模式在刷新页面或直接访问 URL 时不会返回 404。</p>
- * <p>原理：Spring Boot 默认仅对 static 目录下的静态文件做映射，
- * 不会将未知路径回退到 index.html。此控制器显式拦截前端路由并转发。</p>
- * <p>不影响：/api/** 由各自 Controller 处理；静态资源（JS/CSS/图片）由 Spring Boot 默认 ResourceHandler 优先匹配。</p>
- * <p>路由范围（actor）：/login（OIDC 登录引导）、/register（注册页）、/worlds（存档列表）、/world/**（世界内页）、/admin/**（管理后台）。</p>
+ * SPA routing fallback controller.
+ *
+ * Forwards every frontend Vue Router path that is not an API request to index.html, so that
+ * history mode survives a page refresh or a direct URL hit instead of returning 404.
+ *
+ * Spring Boot maps only the files that exist under static and does not fall unknown paths back
+ * to index.html, so this controller intercepts the frontend routes and forwards them
+ * explicitly.
+ *
+ * Nothing else is affected: /api/** is served by its own controllers, and static assets such as
+ * JS, CSS, and images are matched first by the default ResourceHandler.
+ *
+ * Routes of the actor application: /login for the OIDC login entry, /register for the
+ * registration page, /worlds for the save list, /world/** for in-world pages, and /admin/** for
+ * the admin console.
  */
 @Controller
 public class SpaForwardController {
 
     /**
-     * 前端 SPA 路由回退：/login、/register、/worlds、/world、/world/**、/admin、/admin/**、
-     * /settings、/settings/**、/account、/onboarding、/tutorial、/dev、/dev/**、
-     * /companion、/companion/** -> index.html。
+     * Frontend SPA route fallback mapping /login, /register, /worlds, /world, /world/**,
+     * /admin, /admin/**, /settings, /settings/**, /account, /onboarding, /tutorial, /dev,
+     * and /dev/** to index.html.
      *
-     * <p>V1.1.2-beta.1：`/project(s)` 整体改名 `/world(s)`（世界 = 存档）。旧路径不再转发——
-     * 前端已无 `/project` 路由，留着只会让"收藏夹里的旧地址"进到一个空页面而不报错。</p>
+     * Since V1.1.2-beta.1 the /project(s) tree was renamed to /world(s), where a world is a
+     * save. The old paths are no longer forwarded, because the frontend has no /project route
+     * and forwarding them would land a stale bookmark on an empty page without reporting
+     * anything.
      *
-     * <p>说明：登录/注册已随无登录化移除，但保留转发以兼容历史直达 URL；/settings 为首页全局设置四子页；
-     * /tutorial 为布局重构批次③ 的新手上手教程（全局页）；
-     * /dev 为开发者模式控制台（一轮新增：独立路由树 + 桌面端独立窗口，深链/刷新必须能直达）。</p>
+     * Login and registration were removed together with the loginless mode but keep their
+     * forwards for historical direct URLs. /settings hosts the four global settings pages,
+     * /tutorial hosts the onboarding tutorial introduced by layout restructuring batch 3 as a
+     * global page, and /dev hosts the developer mode console introduced in the first batch as
+     * an independent route tree with its own desktop window, so deep links and refreshes must
+     * resolve directly.
      *
-     * <p><b>维护提醒</b>：新增顶层前端路由（如 /tutorial、/dev）必须同步登记在此，否则直接访问该 URL
-     * （刷新页面、收藏夹直达、外部链接）会返回 404 JSON —— 开发态由 Vite 的 history 回退兜住，
-     * 只有打到 jar 的生产态才会暴露该问题。</p>
-     *
-     * @return Spring 视图名称 "forward:/index.html"
+     * Maintenance note: a new top-level frontend route, such as /tutorial or /dev, must be
+     * registered here as well. Otherwise a direct hit on that URL, whether by refresh, by
+     * bookmark, or by external link, returns a 404 JSON body. Vite history fallback hides the
+     * problem in development, and it surfaces only in the production jar.
      */
     @GetMapping({"/login", "/register", "/worlds", "/worlds/**", "/world", "/world/**", "/admin", "/admin/**",
-            "/settings", "/settings/**", "/account", "/onboarding", "/tutorial", "/dev", "/dev/**",
-            "/companion", "/companion/**"})
+            "/settings", "/settings/**", "/account", "/onboarding", "/tutorial", "/dev", "/dev/**"})
     public String forwardPortal() {
         return "forward:/index.html";
     }
 
     /**
-     * 调试前端（debug-frontend 独立应用，）：/debug、/debug/ 转发到 static/debug/index.html。
-     * <p>说明：调试前端用 hash 路由（#/overview 等），页面内跳转不经过后端；
-     * 仅需转发两个「无斜杠/带斜杠」入口路径；/debug/assets/... 等静态资源由
-     * Spring Boot 默认 ResourceHandler 直接命中（不进本控制器）。</p>
+     * Debug frontend entry (the standalone debug-frontend application): /debug and /debug/ are
+     * forwarded to static/debug/index.html.
      *
-     * @return Spring 视图名称 "forward:/debug/index.html"
+     * The debug frontend uses hash routing such as #/overview, so in-page navigation never
+     * reaches the backend and only the two entry paths, with and without the trailing slash,
+     * need forwarding. Resources such as /debug/assets/... are served directly by the default
+     * ResourceHandler and never enter this controller.
      */
     @GetMapping({"/debug", "/debug/"})
     public String forwardDebug() {
@@ -72,9 +84,7 @@ public class SpaForwardController {
     }
 
     /**
-     * 主页与其余未知前端路由回退：/ -> index.html。
-     *
-     * @return Spring 视图名称 "forward:/index.html"
+     * Home page and the remaining unknown frontend routes fall back to index.html.
      */
     @GetMapping({"/"})
     public String forwardHome() {

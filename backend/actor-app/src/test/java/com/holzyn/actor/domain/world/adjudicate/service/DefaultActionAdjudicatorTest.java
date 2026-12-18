@@ -18,11 +18,11 @@
 
 package com.holzyn.actor.domain.world.adjudicate.service;
 
-import com.holzyn.actor.shared.dto.CraftRecipeView;
-import com.holzyn.actor.shared.dto.RecipeInput;
-import com.holzyn.actor.shared.dto.EquipmentView;
-import com.holzyn.actor.shared.dto.CharacterProfileView;
-import com.holzyn.actor.shared.dto.ItemView;
+import com.holzyn.actor.shared.dto.item.CraftRecipeView;
+import com.holzyn.actor.shared.dto.item.RecipeInput;
+import com.holzyn.actor.shared.dto.item.EquipmentView;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
+import com.holzyn.actor.shared.dto.item.ItemView;
 import com.holzyn.actor.domain.npc.profile.entity.ActorCharacter;
 import com.holzyn.actor.domain.world.adjudicate.model.ActionVerdict;
 import com.holzyn.actor.domain.world.adjudicate.model.AdjudicationContext;
@@ -30,6 +30,7 @@ import com.holzyn.actor.domain.world.adjudicate.model.IntentKind;
 import com.holzyn.actor.domain.world.adjudicate.model.Verdict;
 import com.holzyn.actor.domain.world.effect.model.EffectOps;
 import com.holzyn.actor.domain.world.fact.entity.ActorWorldFact;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.JsonNode;
@@ -44,11 +45,18 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 10 条确定性规则（每条 ≥2 例）：明确否定才 FAIL，无记录 fail-open。
+ * The ten deterministic rules, each with at least two cases: only an explicit denial fails, and a missing record stays
+ * fail-open.
  */
 class DefaultActionAdjudicatorTest {
 
     private final DefaultActionAdjudicator adjudicator = new DefaultActionAdjudicator();
+
+    @BeforeEach
+    void fillPorts() {
+        // The instance is built by hand, so every port the adjudicator requires is stubbed before the case runs.
+        com.holzyn.actor.testsupport.PortStubs.fill(adjudicator);
+    }
 
     // ==================== TRAVEL ====================
 
@@ -457,7 +465,7 @@ class DefaultActionAdjudicatorTest {
         assertVerdict(adjudicator.adjudicate(null), Verdict.SUCCESS, "OK");
     }
 
-    // ==================== I4：ATTACK（耐久/装备） ====================
+    // ==================== I4: ATTACK (durability and equipment) ====================
 
     @Test
     @DisplayName("I4 R-ATTACK-01 目标不是角色 → FAIL NO_TARGET（不抡空刀）")
@@ -530,7 +538,7 @@ class DefaultActionAdjudicatorTest {
         assertEquals("柴刀", v.effects().get(0).body().path("weaponKey").asText());
     }
 
-    // ==================== I4：REPAIR ====================
+    // ==================== I4: REPAIR ====================
 
     @Test
     @DisplayName("I4 R-REPAIR-01 损耗域没开 → R-DEFAULT 放行（回 I3 基线）")
@@ -582,7 +590,7 @@ class DefaultActionAdjudicatorTest {
         assertEquals("柴刀", v.effects().get(0).body().path("itemKey").asText());
     }
 
-    // ==================== I4：EQUIP ====================
+    // ==================== I4: EQUIP ====================
 
     @Test
     @DisplayName("I4 R-EQUIP-01 损耗域没开 → R-DEFAULT 放行（回 I3 基线）")
@@ -655,9 +663,9 @@ class DefaultActionAdjudicatorTest {
         assertFalse(v.effects().get(0).body().path("equipped").asBoolean(), "应该是脱下");
     }
 
-    // ==================== 工具 ====================
+    // ==================== Helpers ====================
 
-    /** 造一组「一个品质层一件」的物品视图（name 同时作为 itemKey，便于按名字判武器）。 */
+    /** Builds one item view per quality tier, using the name as the item key so weapons can be recognised by name. */
     private static List<ItemView> items(String... names) {
         List<ItemView> list = new ArrayList<>();
         for (String name : names) {
@@ -666,7 +674,7 @@ class DefaultActionAdjudicatorTest {
         return list;
     }
 
-    /** 造决策 params：{"itemKey": "..."}。 */
+    /** Builds decision params of the form {"itemKey": "..."}. */
     private static JsonNode giveArgs(String itemKey) {
         ObjectNode node = new ObjectMapper().createObjectNode();
         node.put("itemKey", itemKey);
@@ -678,7 +686,7 @@ class DefaultActionAdjudicatorTest {
         assertEquals(reason, v.reasonCode(), "reasonCode");
     }
 
-    // ==================== M×I 对接：R-REST-01（说吃了什么就少什么） ====================
+    // ==================== M x I integration: R-REST-01, eating what you name removes it ====================
 
     @Test
     @DisplayName("R-REST-01：行动文本点名了随身的口粮 → 扣掉一件（inventory.consume）")
@@ -744,7 +752,7 @@ class DefaultActionAdjudicatorTest {
         assertTrue(verdict.effects().isEmpty());
     }
 
-    /** 造一个带 action 文本的决策 JSON。 */
+    /** Builds a decision JSON that carries an action text. */
     private static JsonNode action(String text) {
         ObjectNode node = new ObjectMapper().createObjectNode();
         node.put("action", text);
@@ -756,9 +764,11 @@ class DefaultActionAdjudicatorTest {
     }
 
     /**
-     * TRADE 的默认上下文：柜台已知且有一件 bread，卖方 loc:9，单价 10，身上 100 文。
+     * Default TRADE context: the counter is known and holds one loaf of bread, the seller is loc:9, the unit price is
+     * 10 and the buyer carries 100 coins.
      *
-     * <p>各用例只覆盖自己关心的字段（库存/单价/资金/赊账/声望），避免每个测试都写 8 行 builder。</p>
+     * Each case overrides only the fields it cares about, whether stock, unit price, funds, credit or reputation, so no
+     * test has to write an eight line builder.
      */
     private static AdjudicationContext.AdjudicationContextBuilder tradeCtx() {
         return ctx(IntentKind.TRADE).inventoryKnown(true)
@@ -767,7 +777,7 @@ class DefaultActionAdjudicatorTest {
                 .tradeItemKey("bread").tradeQty(1).unitPrice(10).funds(100);
     }
 
-    /** 造一件指定数量的柜台货（一个品质层）。 */
+    /** Builds a shelf item with the given quantity in a single quality tier. */
     private static List<ItemView> stock(String name, int qty) {
         return List.of(new ItemView(name, name, "material", qty, 100, null, null));
     }
@@ -779,19 +789,19 @@ class DefaultActionAdjudicatorTest {
         return f;
     }
 
-    /** 造一项配方材料。 */
+    /** Builds one recipe material. */
     private static RecipeInput input(String itemKey, int qty) {
         return new RecipeInput(itemKey, qty);
     }
 
-    /** 造一份配方视图（产出形态固定 item；建造类用例另行覆盖）。 */
+    /** Builds a recipe view whose output is always an item; construction cases override the output shape separately. */
     private static CraftRecipeView recipe(String recipeKey, String outputItemKey, String facilityType,
                                           int minutes, RecipeInput... inputs) {
         return new CraftRecipeView(recipeKey, outputItemKey, 1, "item", facilityType, minutes,
                 List.of(inputs));
     }
 
-    /** 造一个最小角色（只有 id，够拼 {@code npc:{id}}）。 */
+    /** Builds a minimal character that carries only an id, enough to assemble the npc reference. */
     private static ActorCharacter actor(Long id) {
         ActorCharacter c = new ActorCharacter();
         c.setId(id);
@@ -800,13 +810,9 @@ class DefaultActionAdjudicatorTest {
     }
 
     /**
-     * 造一件带状态层的物品（I4）：耐久是层键的一部分。
-     *
-     * @param name       展示名（同时作 itemKey）
-     * @param qty        件数
-     * @param quality    品质
-     * @param durability 耐久
-     * @param equipSlot  装备槽（null=不可装备）
+     * Builds an item that carries a state layer (I4), where durability is part of the layer key: the name is both the
+     * display name and the item key, quantity is the number of pieces, quality is the tier, durability is the wear
+     * level and equip slot names the slot, with null meaning the item cannot be equipped.
      */
     private static CharacterProfileView actor(long id) {
         return new CharacterProfileView(id, "角色" + id, null, null, null, null, null, null, null,
@@ -819,7 +825,7 @@ class DefaultActionAdjudicatorTest {
         return new ItemView(name, name, category, qty, quality, durability, equipSlot);
     }
 
-    /** 造一件「正在用」的装备（I4）。 */
+    /** Builds a piece of equipment that is currently worn (I4). */
     private static EquipmentView worn(String slot, String name, int qty, int quality, int durability) {
         return new EquipmentView(slot, name, name, "weapon", qty, quality, durability, 100L);
     }

@@ -11,12 +11,12 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * N3 判定类落地单测：运行时场景模板（DecisionTemplates）。
+ * Unit tests for the runtime question templates (DecisionTemplates).
  *
- * <p>测试纪律（V1.3 第六层）：纯静态构造断言——三题型契约合法（choice 2-255 / boolean
- * false·true / score 档位数）、instructions/criteria 非空、关键判据关键词在场（自包含）。</p>
- *
- * <p>所属模块：ai/decision/decision（N 轨道 N3）</p>
+ * Everything asserted here is static: the shape of each question type (choice 2-255 options,
+ * boolean false/true, score with its level count), non-empty instructions and criteria, and the
+ * keywords that keep each option self-contained. The keywords are English because the decision
+ * layer instructions are English; only the situation text handed in stays in the world language.
  */
 class DecisionTemplatesTest {
 
@@ -29,9 +29,9 @@ class DecisionTemplatesTest {
         assertEquals(2, q.criteria().size());
         assertTrue(q.criteria().containsKey("false"));
         assertTrue(q.criteria().containsKey("true"));
-        assertTrue(q.instructions().contains("愿意"));
-        assertTrue(q.criteria().get("false").contains("疲惫"));
-        assertTrue(q.criteria().get("true").contains("愿意"));
+        assertTrue(q.instructions().contains("willing"));
+        assertTrue(q.criteria().get("false").contains("tired"));
+        assertTrue(q.criteria().get("true").contains("has energy"));
         assertEquals(1, q.pathCount()); // boolean 计 1 路径
     }
 
@@ -46,7 +46,7 @@ class DecisionTemplatesTest {
         assertEquals(DecisionQuestion.TYPE_CHOICE, q.type());
         assertEquals(3, q.criteria().size());
         assertEquals(3, q.pathCount());
-        assertTrue(q.instructions().contains("最可能"));
+        assertTrue(q.instructions().contains("most likely"));
     }
 
     @Test
@@ -54,8 +54,8 @@ class DecisionTemplatesTest {
     void romanceAttractQuestion() {
         DecisionQuestion q = DecisionTemplates.romanceAttractQuestion();
         assertEquals(DecisionQuestion.TYPE_BOOLEAN, q.type());
-        assertTrue(q.criteria().get("true").contains("动心"));
-        assertTrue(q.criteria().get("false").contains("不动心"));
+        assertTrue(q.criteria().get("true").contains("frequent contact"));
+        assertTrue(q.criteria().get("false").contains("little contact"));
     }
 
     @Test
@@ -76,8 +76,8 @@ class DecisionTemplatesTest {
         assertEquals(DecisionQuestion.TYPE_SCORE, q.type());
         assertEquals(3, q.scoreCriteria().size());
         assertEquals(3, q.pathCount()); // score 按档位数计路径
-        assertTrue(q.scoreCriteria().get(0).contains("不想要"));
-        assertTrue(q.scoreCriteria().get(2).contains("想要"));
+        assertTrue(q.scoreCriteria().get(0).contains("does not want one"));
+        assertTrue(q.scoreCriteria().get(2).contains("wants one"));
     }
 
     @Test
@@ -96,8 +96,8 @@ class DecisionTemplatesTest {
     void maskBreachQuestion() {
         DecisionQuestion q = DecisionTemplates.maskBreachQuestion();
         assertEquals(DecisionQuestion.TYPE_BOOLEAN, q.type());
-        assertTrue(q.criteria().get("true").contains("破绽"));
-        assertTrue(q.criteria().get("false").contains("无事"));
+        assertTrue(q.criteria().get("true").contains("breach"));
+        assertTrue(q.criteria().get("false").contains("nothing happens"));
     }
 
     @Test
@@ -117,8 +117,8 @@ class DecisionTemplatesTest {
     void guardSemanticQuestion() {
         DecisionQuestion q = DecisionTemplates.guardSemanticQuestion();
         assertEquals(DecisionQuestion.TYPE_BOOLEAN, q.type());
-        assertTrue(q.criteria().get("true").contains("越界"));
-        assertTrue(q.criteria().get("false").contains("合规"));
+        assertTrue(q.criteria().get("true").contains("crosses the line"));
+        assertTrue(q.criteria().get("false").contains("on topic"));
     }
 
     @Test
@@ -130,8 +130,8 @@ class DecisionTemplatesTest {
         assertTrue(q.criteria().containsKey("false"));
         assertTrue(q.criteria().containsKey("true"));
         assertTrue(q.instructions().contains("白天且精力不低于30"));
-        assertTrue(q.criteria().get("true").contains("满足"));
-        assertTrue(q.criteria().get("false").contains("不满足"));
+        assertTrue(q.criteria().get("true").contains("met (the condition holds"));
+        assertTrue(q.criteria().get("false").contains("not met"));
         assertEquals(1, q.pathCount());
     }
 
@@ -146,10 +146,10 @@ class DecisionTemplatesTest {
         assertEquals(4, q.pathCount());
         assertTrue(q.criteria().containsKey("space0"));
         assertEquals("去河边挑水（倾向 80%）", q.criteria().get("space0"));
-        assertTrue(q.instructions().contains("真正可能"));
+        assertTrue(q.instructions().contains("could really do right now"));
     }
 
-    // ==================== N5 认知 LOD + 高频微决策（2026-09-26） ====================
+    // ==================== N5 认知 LOD + 高频微决策 ====================
 
     @Test
     @DisplayName("N5 注意力状态 score 题：4 档自包含（无/低/中/高）")
@@ -158,9 +158,9 @@ class DecisionTemplatesTest {
         assertEquals(DecisionQuestion.TYPE_SCORE, q.type());
         assertEquals(4, q.scoreCriteria().size());
         assertEquals(4, q.pathCount());
-        assertTrue(q.scoreCriteria().get(0).contains("无"));
-        assertTrue(q.scoreCriteria().get(3).contains("高"));
-        assertTrue(q.instructions().contains("注意力"));
+        assertTrue(q.scoreCriteria().get(0).contains("none (half asleep"));
+        assertTrue(q.scoreCriteria().get(3).contains("high (absorbed"));
+        assertTrue(q.instructions().contains("attention"));
     }
 
     @Test
@@ -170,8 +170,8 @@ class DecisionTemplatesTest {
         assertEquals(DecisionQuestion.TYPE_SCORE, q.type());
         assertEquals(4, q.scoreCriteria().size());
         assertTrue(q.instructions().contains("集市上张屠户与人起了争执"));
-        assertTrue(q.scoreCriteria().get(0).contains("无关"));
-        assertTrue(q.scoreCriteria().get(3).contains("高"));
+        assertTrue(q.scoreCriteria().get(0).contains("nothing to do with her"));
+        assertTrue(q.scoreCriteria().get(3).contains("high (her own"));
     }
 
     @Test
@@ -198,8 +198,8 @@ class DecisionTemplatesTest {
         assertTrue(q.criteria().containsKey("false"));
         assertTrue(q.criteria().containsKey("true"));
         assertTrue(q.instructions().contains("情绪从平静变为愤怒"));
-        assertTrue(q.criteria().get("true").contains("值得"));
-        assertTrue(q.criteria().get("false").contains("不值得"));
+        assertTrue(q.criteria().get("true").contains("worth it (a clear change"));
+        assertTrue(q.criteria().get("false").contains("not worth it"));
     }
 
     @Test
@@ -209,9 +209,9 @@ class DecisionTemplatesTest {
         assertEquals(DecisionQuestion.TYPE_SCORE, q.type());
         assertEquals(4, q.scoreCriteria().size());
         assertEquals(4, q.pathCount());
-        assertTrue(q.scoreCriteria().get(0).contains("没有支持"));
-        assertTrue(q.scoreCriteria().get(3).contains("强"));
-        assertTrue(q.instructions().contains("人格偏移"));
+        assertTrue(q.scoreCriteria().get(0).contains("no supporting evidence"));
+        assertTrue(q.scoreCriteria().get(3).contains("strong (much consistent"));
+        assertTrue(q.instructions().contains("persona is shifting"));
     }
 
     @Test
@@ -232,8 +232,8 @@ class DecisionTemplatesTest {
         DecisionQuestion q = DecisionTemplates.relationDeltaMagnitudeQuestion();
         assertEquals(DecisionQuestion.TYPE_SCORE, q.type());
         assertEquals(4, q.scoreCriteria().size());
-        assertTrue(q.scoreCriteria().get(0).contains("无"));
-        assertTrue(q.scoreCriteria().get(3).contains("大"));
+        assertTrue(q.scoreCriteria().get(0).contains("none (nothing of consequence"));
+        assertTrue(q.scoreCriteria().get(3).contains("large ("));
     }
 
     @Test
@@ -255,8 +255,8 @@ class DecisionTemplatesTest {
         assertEquals(2, q.criteria().size());
         assertTrue(q.criteria().containsKey("false"));
         assertTrue(q.criteria().containsKey("true"));
-        assertTrue(q.criteria().get("false").contains("无事"));
-        assertTrue(q.criteria().get("true").contains("意外"));
+        assertTrue(q.criteria().get("false").contains("nothing happens"));
+        assertTrue(q.criteria().get("true").contains("accident"));
         assertEquals(1, q.pathCount());
     }
 }

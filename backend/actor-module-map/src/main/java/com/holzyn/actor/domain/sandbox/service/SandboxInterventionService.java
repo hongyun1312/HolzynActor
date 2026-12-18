@@ -18,22 +18,22 @@
 
 package com.holzyn.actor.domain.sandbox.service;
 
-import com.holzyn.actor.shared.dto.ActionPlanBrief;
-import com.holzyn.actor.shared.dto.CharacterProfileView;
-import com.holzyn.actor.shared.dto.ClockView;
-import com.holzyn.actor.shared.dto.DialogueSessionBrief;
-import com.holzyn.actor.shared.dto.WeatherView;
+import com.holzyn.actor.shared.dto.agent.ActionPlanBrief;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
+import com.holzyn.actor.shared.dto.world.ClockView;
+import com.holzyn.actor.shared.dto.dialogue.DialogueSessionBrief;
+import com.holzyn.actor.shared.dto.world.WeatherView;
 import com.holzyn.actor.shared.error.BizException;
-import com.holzyn.actor.shared.port.AgentActionTriggerPort;
+import com.holzyn.actor.shared.port.agent.AgentActionTriggerPort;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
-import com.holzyn.actor.shared.port.DialoguePort;
+import com.holzyn.actor.shared.port.dialogue.DialoguePort;
 import com.holzyn.actor.shared.port.IdentityPort;
-import com.holzyn.actor.shared.port.ProjectPort;
-import com.holzyn.actor.shared.port.RoleplayChatPort;
-import com.holzyn.actor.shared.port.WorldAdvancePort;
-import com.holzyn.actor.shared.port.WorldEnvironmentPort;
-import com.holzyn.actor.shared.port.WorldEventPublishPort;
-import com.holzyn.actor.shared.port.WorldRuntimePort;
+import com.holzyn.actor.shared.port.project.ProjectPort;
+import com.holzyn.actor.shared.port.dialogue.RoleplayChatPort;
+import com.holzyn.actor.shared.port.world.WorldAdvancePort;
+import com.holzyn.actor.shared.port.world.WorldEnvironmentPort;
+import com.holzyn.actor.shared.port.world.WorldEventPublishPort;
+import com.holzyn.actor.shared.port.world.WorldRuntimePort;
 import com.holzyn.actor.shared.util.NpcRefs;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -59,7 +59,7 @@ import java.util.Map;
  * <p><b>为什么不把 {@code body} 换成 command record</b>：这些动作的参数来自 HTTP JSON，
  * 且各入口客户端（Web 沙盘 / Unity / 未来的桌面端）字段名必须一致。在这里定义 4 个 command
  * 只会把「HTTP body 的形状」从控制器搬到服务，没有减少任何一处耦合；真正的契约在
- * {@link com.holzyn.actor.shared.port.SandboxInterventionPort}（对外是 kind + JSON）。</p>
+ * {@link com.holzyn.actor.shared.port.map.SandboxInterventionPort}（对外是 kind + JSON）。</p>
  */
 @Slf4j
 @Service

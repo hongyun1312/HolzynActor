@@ -21,7 +21,7 @@ package com.holzyn.actor.domain.agent.plugin;
 import com.holzyn.actor.domain.agent.context.AiContextInjector;
 import com.holzyn.actor.shared.util.PromptSegments;
 import com.holzyn.actor.domain.agent.runtime.TomInference;
-import com.holzyn.actor.shared.port.AgentContextPort;
+import com.holzyn.actor.shared.port.agent.AgentContextPort;
 import org.springframework.beans.factory.ObjectProvider;
 
 /**

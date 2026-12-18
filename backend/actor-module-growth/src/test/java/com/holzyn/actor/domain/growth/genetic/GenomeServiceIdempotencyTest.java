@@ -3,7 +3,7 @@ package com.holzyn.actor.domain.growth.genetic;
 import com.holzyn.actor.domain.growth.config.GrowthProperties;
 import com.holzyn.actor.domain.growth.persona.PersonaJson;
 import com.holzyn.actor.domain.growth.persona.service.PersonaService;
-import com.holzyn.actor.shared.dto.NpcDiagnosticView;
+import com.holzyn.actor.shared.dto.character.NpcDiagnosticView;
 import com.holzyn.actor.shared.kernel.DeterministicRandom;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;

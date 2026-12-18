@@ -18,7 +18,7 @@ import static org.mockito.Mockito.when;
 /**
  * 角色统一引用（characterRef）解析工具单元测试（D1 F6，domain/character/service）。
  *
- * <p><b>O6 G1a 重写（2026-09-21）</b>：统一身份改为单前缀 {@code npc:{actor_profile.id}}，特殊/普通
+ * <p><b>O6 G1a 重写</b>：统一身份改为单前缀 {@code npc:{actor_profile.id}}，特殊/普通
  * 合并到同一张 {@code actor_profile}——本测试相应从「special:{id} / crowd:{id} 双前缀 + 双仓库」改为
  * 单前缀 + 单仓库口径。验证 {@link RelationRefs#resolve}（{@code npc:{id}}/名称 → 正式 ref 或幽灵）、
  * {@link RelationRefs#endpointMatches}（正式端点 id 精确优先 + ref 兜底 + 幽灵名称只匹配幽灵行，修 C-13）、

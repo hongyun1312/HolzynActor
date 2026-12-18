@@ -43,7 +43,7 @@ import static org.mockito.Mockito.when;
 /**
  * 事实派生读模型（V1.2 §4.6）。
  *
- * <p>提示词摘要格式是<b>契约</b>：同 gameSecond、同组事实必须逐字节一致（R8 缓存命中率前提），
+ * <p>提示词摘要格式是<b>契约</b>：同 gameSecond、同组事实必须逐字节一致（缓存命中率前提），
  * 因此这里用字符串全等断言，而不是 contains。</p>
  */
 class WorldFactQueryImplTest {
@@ -77,13 +77,13 @@ class WorldFactQueryImplTest {
         String digest = query.digestForPrompt(1L, "npc:3", 500L, 8);
 
         String expected = """
-                【我所知道的事】
-                - 我的铺子：营业（我自己的事）
-                - well:1：水位下降（我今天亲眼看见）
-                - 婚约：已定（听npc:9说的）
-                - 传闻：灵脉异动（听说，未必准）
-                - 还有 2 件事你记着
-                [世界状态版本 gs500/v7]""";
+                【What I know】
+                - 我的铺子: 营业 (my own business)
+                - well:1: 水位下降 (saw it myself today)
+                - 婚约: 已定 (heard it from npc:9)
+                - 传闻: 灵脉异动 (rumour, not necessarily true)
+                - and 2 more things you remember
+                [World state version gs500/v7]""";
         assertEquals(expected, digest, "提示词摘要必须逐字节稳定");
     }
 

@@ -31,38 +31,45 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * H2 TCP Server 配置（，应用运行中外部工具直连能力）。
- * <p>背景：本地 H2 文件库（{@code jdbc:h2:file:...}）被应用进程独占文件锁——应用运行中
- * DataGrip 等外部工具无法直连文件。本配置在<b>应用同 JVM 内</b>启动一个 H2 TCP Server，
- * 客户端经 {@code jdbc:h2:tcp://localhost:9092/holzyn-registry} 连接时，TCP Server 解析到
- * <b>与数据源完全相同的绝对路径</b>（{@link #resolvedDataDir()} 与 {@link DataDirResolver}
- * 同一解析口径），复用该 JVM 已打开的库实例——<b>不产生第二个文件锁、不双开文件</b>，
- * 共享同一份数据且无写坏风险；应用停止时 TCP Server 随 bean destroyMethod 自动关闭。</p>
- * <p>⚠️ V1.1.2-beta.1（世界数据分存档）起 TCP 只暴露**目录库**：库名由 {@code holzyn-actor}
- * 改为 {@code holzyn-registry}（目录库退化为 16 张索引/全局表），世界库位于
- * {@code worlds/<uid>/world.mv.db} 且**刻意不暴露**（设计 U5：暴露世界库会让外部工具在
- * 世界挂载时抢文件锁）。需要只读查看世界库时先关世界、停应用，再复制文件出来看。</p>
- * CASE_INSENSITIVE_IDENTIFIERS=TRUE}，用户 {@code sa}，密码空；仅本机 loopback（{@code -tcpAllowOthers}
- * 默认关闭，局域网/远程 DataGrip 需显式开启）。</p>
- * <p>开关：{@code holzyn.actor.h2.tcp-enabled}（默认 true）/ {@code tcp-port}（默认 9092）/
- * {@code tcp-allow-others}（默认 false）。</p>
+ * H2 TCP server configuration that lets external tools connect while the application is running.
+ *
+ * The local H2 file database (jdbc:h2:file:...) is held under an exclusive file lock by the
+ * application process, so tools such as DataGrip cannot open the file while the application runs.
+ * This configuration starts an H2 TCP server inside the same JVM as the application: a client
+ * connecting to jdbc:h2:tcp://localhost:9092/holzyn-registry is resolved by that server against
+ * exactly the same absolute path as the datasource, because resolvedDataDir() uses the same
+ * resolution as DataDirResolver, and the database instance already open in the JVM is reused. No
+ * second file lock is created, the file is never opened twice, and both sides share one copy of
+ * the data without risking corruption. The server closes automatically when the application
+ * stops, through the bean destroy method.
+ *
+ * Since V1.1.2-beta.1, when world data moved into per-save files, TCP exposes the catalog
+ * database only: the database name changed from holzyn-actor to holzyn-registry, and the catalog
+ * database has been reduced to the 16 index and global tables. World databases live in
+ * worlds/<uid>/world.mv.db and are deliberately not exposed, because design decision U5 requires
+ * external tools to stay away from the file lock while a world is mounted. To inspect a world
+ * database read-only, close the world, stop the application, and copy the file out.
+ *
+ * The JDBC URL sets MODE=MySQL, DATABASE_TO_LOWER=TRUE, and CASE_INSENSITIVE_IDENTIFIERS=TRUE, the
+ * account is sa with an empty password, and the server listens on loopback only, because
+ * -tcpAllowOthers is off by default and must be enabled explicitly for LAN or remote DataGrip
+ * access.
+ *
+ * The switches are holzyn.actor.h2.tcp-enabled (default true), holzyn.actor.h2.tcp-port (default
+ * 9092), and holzyn.actor.h2.tcp-allow-others (default false).
  */
 @Configuration
 public class H2TcpServerConfig {
 
-    /** H2 TCP 默认端口（与 18080 主端口错开；DataGrip 连接用） */
+    /** Default H2 TCP port, kept clear of the main 18080 port and used by DataGrip connections. */
     public static final int DEFAULT_TCP_PORT = 9092;
 
     /**
-     * H2 TCP Server bean（生命周期 start/stop 由 Spring 管理）。
+     * H2 TCP server bean, with start and stop managed by Spring.
      *
-     * @param tcpPort 监听端口（application.yml holzyn.actor.h2.tcp-port，默认 9092）
-     *
-     * @param allowOthers 是否允许非本机连接（默认 false=仅本机 loopback）
-     *
-     * @return H2 TCP Server 实例
-     *
-     * @throws SQLException 创建失败（端口被占用等）
+     * The port comes from holzyn.actor.h2.tcp-port (default 9092) and allowOthers from
+     * holzyn.actor.h2.tcp-allow-others (default false, meaning loopback only). A creation failure
+     * such as a port already in use propagates as a SQLException.
      */
     @Bean(initMethod = "start", destroyMethod = "stop")
     @ConditionalOnProperty(name = "holzyn.actor.h2.tcp-enabled", havingValue = "true", matchIfMissing = true)
@@ -72,24 +79,28 @@ public class H2TcpServerConfig {
         List<String> args = new ArrayList<>();
         args.add("-tcpPort");
         args.add(String.valueOf(tcpPort));
-        // 关键：-baseDir 与数据源解析到同一绝对数据目录，客户端 jdbc:h2:tcp://localhost:9092/holzyn-registry
-        // 被解析为 <数据目录>/holzyn-registry，与应用的 file: URL 命中同一库名 → 复用同 JVM 已打开的实例
+        // The -baseDir must resolve to the same absolute data directory as the datasource: a
+        // client URL such as jdbc:h2:tcp://localhost:9092/holzyn-registry then maps to
+        // <data dir>/holzyn-registry, the same database name as the application file URL, so the
+        // instance already open in this JVM is reused.
         args.add("-baseDir");
         args.add(resolvedDataDir());
         if (allowOthers) {
-            // 默认仅本机（loopback）；局域网/远程 DataGrip 才需要 true（注意：本库无鉴权，勿公网暴露）
+            // Loopback only by default; LAN or remote DataGrip access needs this flag. The
+            // database has no authentication, so it must never be exposed to the internet.
             args.add("-tcpAllowOthers");
         }
         return Server.createTcpServer(args.toArray(String[]::new));
     }
 
     /**
-     * 解析与数据源完全一致的绝对数据目录（可独立单测）。
-     * <p>口径与 {@link DataDirResolver} 一致：系统属性（DataDirResolver 已在 main 归一化写入）
-     * 优先 > 环境变量 > 缺省 {@code ./data}；统一 toAbsolutePath+normalize，保证 TCP baseDir
-     * 与数据源 file URL 指向同一绝对路径。</p>
+     * Resolves the absolute data directory with exactly the rules the datasource uses, and is
+     * testable on its own.
      *
-     * @return 绝对数据目录（如 {@code C:\Users\...\HolzynActor\data}）
+     * The precedence matches DataDirResolver: the system property, which DataDirResolver sets
+     * during main, then the environment variable, then the default ./data. The path is made
+     * absolute and normalized so that the TCP base directory and the datasource file URL point at
+     * the same location, for example C:\Users\...\HolzynActor\data.
      */
     static String resolvedDataDir() {
         String dir = System.getProperty(DataDirResolver.ENV_DATA_DIR);

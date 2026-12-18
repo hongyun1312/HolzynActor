@@ -39,9 +39,9 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 确定性随机的契约语义（R4b-B1；施工图 §4.6 / L4-9）。
+ * 确定性随机的契约语义（施工图 §4.6 / L4-9）。
  *
- * <p><b>为什么这组用例是 B2 全量替换的前提</b>：B2 要改 31 处随机源，改完之后「世界行为变了」
+ * <p><b>为什么这组用例是 全量替换的前提</b>： 要改 31 处随机源，改完之后「世界行为变了」
  * 是预期内的——真正必须守住的只有两条底线：① 同一组参数永远得到同一个值（可重放）；
  * ② 显式种子的调用点<b>逐位不变</b>（{@code randomOf(seed)} 就是 {@code new Random(seed)}）。
  * 这两条一旦不成立，「行为差异可解释」就成了空话：解释不了到底是随机源换了，还是派生算错了。</p>

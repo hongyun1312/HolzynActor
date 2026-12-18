@@ -23,7 +23,7 @@ import com.holzyn.actor.domain.npc.profile.entity.ActorCharacter;
 import com.holzyn.actor.domain.npc.state.config.NpcStateProperties;
 import com.holzyn.actor.domain.npc.state.entity.ActorNpcState;
 import com.holzyn.actor.domain.npc.state.service.NpcStateService;
-import com.holzyn.actor.shared.dto.SpaceCandidateView;
+import com.holzyn.actor.shared.dto.agent.SpaceCandidateView;
 import com.holzyn.actor.shared.kernel.SimClock;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -51,7 +51,7 @@ import java.util.Random;
  * <li><b>配比分层</b>：生理候选命中时，候选池通用「歇一歇/找人说说话」轻行动被抑制
  * （「继续当前」恒在）——饿了的人不会先放空（次对接文档 §6.1 轻/实质行动配比控制）。</li>
  * </ul>
- * <p><b>设计依据（2026-10-02 联网调研）</b>：马斯洛需求层次作为 LLM 智能体动机驱动
+ * <p><b>设计依据（联网调研）</b>：马斯洛需求层次作为 LLM 智能体动机驱动
  * （AgentSociety, arXiv 2502.08691）／驱力行为模型：需求衰减→驱力→适应性决策
  * （Drive-Based Behavior Modeling, SBGames）／Sims 动机系统（需求衰减 + 自主满足，
  * 动机层次「先处理低层需求」）／NEEDSIM（需求优先于日程调度——本服务危险区强制即此语义）。
@@ -75,10 +75,10 @@ public class PhysioNeedService {
      * 「改构造器会打断存量测试」的场景），但 R03 冻结库只减不增——新增一个 {@code @Autowired} 字段
      * 会凭空多一条违规。本类构造点只有 1 处（单测），所以按 §8.1.2 的判定顺序选「改构造器」。</p>
      */
-    private final com.holzyn.actor.shared.port.ProvisionQueryPort provisionQueryPort;
+    private final com.holzyn.actor.shared.port.project.ProvisionQueryPort provisionQueryPort;
 
     /**
-     * 确定性随机源（R4b-B2；施工图 §4.6 / P150）。
+ * 确定性随机源（施工图 §4.6 / P150）。
      *
      * <p>构造器注入：本类构造点只有 1 处（单测），与 {@link #provisionQueryPort} 同口径——
      * 加 {@code @Autowired} 字段会多一条 R03 违规，而冻结库只减不增。</p>
@@ -116,10 +116,10 @@ public class PhysioNeedService {
      * 不装配 → 文本与 I 线之前完全一致（「前往某处用餐」）。</p>
      */
     @Autowired(required = false)
-    private com.holzyn.actor.shared.port.InventoryPort inventoryPort;
+    private com.holzyn.actor.shared.port.item.InventoryPort inventoryPort;
 
     /**
-     * 本类唯一的随机源入口（R4b-B2）：按 {@code (聚合, 游戏秒, 用途)} 派生确定性随机流。
+ * 本类唯一的随机源入口：按 {@code (聚合, 游戏秒, 用途)} 派生确定性随机流。
      *
      * <p>游戏秒取不到时回落 0（纪元起点）而不是真实时间：让「时钟读不到」暴露成「每次都同一格」，
      * 而不是伪装成正常的多变。</p>
@@ -322,6 +322,22 @@ public class PhysioNeedService {
         }
         try {
             ActorNpcState st = stateOf(projectId, ch);
+            // 健康告急：与「快饿死」同级，且优先级更高（保命先于吃饭）。
+            // 旧实现只在程序化兜底里给了一句 treat 倾向，AI 决策链完全不看健康——
+            // 实跑里健康 0~28 的角色照样巡渠、跑外勤，「急需就医」在面板上只是一行文案。
+            Integer health = st == null ? null : st.getHealth();
+            double alert = stateProperties == null ? 25.0
+                    : stateProperties.getUrgency().getHealthAlert();
+            if (health != null && health < alert) {
+                List<String> locations = npcStateService == null ? List.of()
+                        : npcStateService.locationNames(projectId);
+                String treatTarget = NpcStateService.pickTarget(locations, "treat",
+                        randomStream("npc.physio.danger", projectId, ch.getId()));
+                String text = treatTarget == null ? "身子撑不住了，先躺下歇着"
+                        : "去" + treatTarget + "诊治";
+                return List.of(new SpaceCandidateView("physio_danger", text, text,
+                        treatTarget, null, 1.0, false));
+            }
             DangerNeed d = dangerNeedOf(st, physio());
             if (d == null) {
                 return List.of();
@@ -462,20 +478,21 @@ public class PhysioNeedService {
      * @return 行动文本；没有可吃/可喝的、或物品域未装配返回 null（走默认文本）
      */
     private String bagTextOf(Long projectId, ActorCharacter ch, String need) {
-        if (inventoryPort == null || projectId == null || ch == null || ch.getId() == null) {
+        if (!com.holzyn.actor.shared.util.ItemAvailability.inventoryPresent(inventoryPort)
+                || projectId == null || ch == null || ch.getId() == null) {
             return null;
         }
         if (!"饥饿".equals(need) && !"口渴".equals(need)) {
             return null;
         }
         try {
-            List<com.holzyn.actor.shared.dto.ItemView> items =
+            List<com.holzyn.actor.shared.dto.item.ItemView> items =
                     inventoryPort.list(projectId, NpcRefs.of(ch.getId()));
             if ("饥饿".equals(need)) {
-                com.holzyn.actor.shared.dto.ItemView food = provisionQueryPort.bestFoodOf(items);
+                com.holzyn.actor.shared.dto.item.ItemView food = provisionQueryPort.bestFoodOf(items);
                 return food == null ? null : "吃随身的" + food.name() + "充饥";
             }
-            com.holzyn.actor.shared.dto.ItemView drink = provisionQueryPort.bestDrinkOf(items);
+            com.holzyn.actor.shared.dto.item.ItemView drink = provisionQueryPort.bestDrinkOf(items);
             return drink == null ? null : "喝随身的" + drink.name() + "解渴";
         } catch (RuntimeException e) {
             log.debug("[生理需求] 读取背包失败（按无食物处理）: char={} : {}", ch.getId(), e.getMessage());

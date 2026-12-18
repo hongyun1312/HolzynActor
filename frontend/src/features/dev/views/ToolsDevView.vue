@@ -224,11 +224,11 @@ onBeforeUnmount(() => {
   height: 440px;
   overflow: auto;
   border: 1px solid var(--border-l1);
-  border-radius: var(--radius-md, 10px);
+  border-radius: var(--radius-md);
   background: var(--bg-layer-2, var(--bg-hover));
   padding: 8px 10px;
   font-family: var(--font-mono, ui-monospace, 'Cascadia Mono', Consolas, monospace);
-  font-size: 0.76rem;
+  font-size: var(--fs-body-sm);
   line-height: 1.6;
 }
 .dev-log-line { display: flex; gap: 8px; white-space: pre-wrap; word-break: break-word; }

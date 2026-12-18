@@ -18,13 +18,14 @@
 
 package com.holzyn.actor.domain.growth.stage;
 
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiChatResult;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
 import com.holzyn.actor.shared.port.AiGateway;
+import com.holzyn.actor.shared.util.PromptPhrases;
 import com.holzyn.actor.shared.util.NpcRefs;
-import com.holzyn.actor.shared.dto.WorldEventCommand;
-import com.holzyn.actor.shared.port.WorldEventPublishPort;
-import com.holzyn.actor.shared.port.MemoryPort;
+import com.holzyn.actor.shared.dto.world.WorldEventCommand;
+import com.holzyn.actor.shared.port.world.WorldEventPublishPort;
+import com.holzyn.actor.shared.port.memory.MemoryPort;
 import com.holzyn.actor.domain.growth.config.GrowthProperties;
 import com.holzyn.actor.domain.growth.milestone.GrowthMilestone;
 import com.holzyn.actor.domain.growth.milestone.GrowthMilestoneRepository;
@@ -34,17 +35,17 @@ import com.holzyn.actor.domain.growth.persona.PersonaProfile;
 import com.holzyn.actor.domain.growth.space.GrowthSpaceRepository;
 import com.holzyn.actor.domain.growth.space.GrowthSpaceService;
 import com.holzyn.actor.domain.growth.space.GrowthSpaceTrigger;
-import com.holzyn.actor.shared.dto.CharacterProfileView;
-import com.holzyn.actor.shared.dto.NpcDiagnosticView;
-import com.holzyn.actor.shared.dto.NpcStateDiagnosticView;
-import com.holzyn.actor.shared.port.CharacterCommandPort;
-import com.holzyn.actor.shared.port.CharacterEdgePort;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
+import com.holzyn.actor.shared.dto.character.NpcDiagnosticView;
+import com.holzyn.actor.shared.dto.character.NpcStateDiagnosticView;
+import com.holzyn.actor.shared.port.character.CharacterCommandPort;
+import com.holzyn.actor.shared.port.character.CharacterEdgePort;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
-import com.holzyn.actor.shared.port.NpcDiagnosticsPort;
-import com.holzyn.actor.shared.port.NpcStatePort;
+import com.holzyn.actor.shared.port.character.NpcDiagnosticsPort;
+import com.holzyn.actor.shared.port.character.NpcStatePort;
 import com.holzyn.actor.shared.util.PhysioProfile;
-import com.holzyn.actor.shared.dto.AiUsageRecord;
-import com.holzyn.actor.shared.dto.PromptVars;
+import com.holzyn.actor.shared.dto.ai.AiUsageRecord;
+import com.holzyn.actor.shared.dto.platform.PromptVars;
 import com.holzyn.actor.shared.port.IdentityPort;
 import com.holzyn.actor.shared.port.PromptCatalog;
 import com.holzyn.actor.shared.port.TraceContextPort;
@@ -126,8 +127,10 @@ public class DevelopmentalStageService {
     private final WorldEventPublishPort worldEventBus;
     private final MemoryPort agentMemoryService;
 
-    /** AI 调用埋点（原 AiCallContext；null=未装配直接执行）。 */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    /**
+ * AI 调用埋点（原 AiCallContext）。
+     */
+    @org.springframework.beans.factory.annotation.Autowired
     private TraceContextPort traceContextPort;
     /** 人格演化（阶段跨越 → 强制偏移评估：成年里程碑必然伴随人格沉淀；null=未装配[单测]跳过） */
     private final com.holzyn.actor.domain.growth.evolution.PersonalityShiftService personalityShiftService;
@@ -136,7 +139,7 @@ public class DevelopmentalStageService {
     /** 婴儿档案分阶段揭示 */
     private final com.holzyn.actor.domain.growth.infant.InfantRevealService infantRevealService;
     /** 沙盘 SSE（npc:stage_transition / npc:death 下行；UnityWsHub 旁路映射） */
-    private final com.holzyn.actor.shared.port.SandboxSsePort sandboxSseHub;
+    private final com.holzyn.actor.shared.port.map.SandboxSsePort sandboxSseHub;
 
     /**
      * 谱系服务（治理批次 0 · 卡5：死亡 → 婚姻终止[丧偶]——婚姻边 active=0 + 亡偶 MARRIAGE 关系行
@@ -146,14 +149,13 @@ public class DevelopmentalStageService {
     private com.holzyn.actor.domain.growth.lineage.LineageService lineageService;
 
     /**
-     * 统一 AI 上下文注入器（阶段叙事/死亡叙事属「涉及该角色」的叙事生成——AI 以世界叙事者
-     * 视角讲述该角色的成长/死亡，前置世界观简报 + 角色核心卡；null=未装配跳过注入，不影响原调用）
+     * 统一 AI 上下文注入器（阶段叙事/死亡叙事属「涉及该角色」的叙事生成——AI 以世界叙事者 视角讲述该角色的成长/死亡，前置世界观简报 + 角色核心卡）。
      */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.holzyn.actor.shared.port.AgentContextPort agentContext;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.holzyn.actor.shared.port.agent.AgentContextPort agentContext;
 
     /**
-     * 确定性随机源（R4b-B2；施工图 §4.6 / P150）：日级死亡掷点唯一的随机入口。
+ * 确定性随机源（施工图 §4.6 / P150）：日级死亡掷点唯一的随机入口。
      *
      * <p>改造前是 {@code private final Random random = new Random()}——一个<b>跨角色共享</b>的流：
      * 同一个 NPC 的死亡掷点结果取决于「今天先掷了谁」，而那是数据库返回顺序。现在按
@@ -623,7 +625,7 @@ public class DevelopmentalStageService {
         data.put("toStage", toStage);
         data.put("age", age);
         data.put("gameSecond", gameSecond);
-        sandboxSseHub.publish(projectId, com.holzyn.actor.shared.port.SandboxSsePort
+        sandboxSseHub.publish(projectId, com.holzyn.actor.shared.port.map.SandboxSsePort
                 .EVENT_NPC_STAGE_TRANSITION, json(data));
     }
 
@@ -676,17 +678,17 @@ public class DevelopmentalStageService {
         ph.put("stage_summary", toStage.summary());
         String prompt = promptTemplateService.render(uid, projectId, SCENE_STAGE_TRANSITION,
                 PromptVars.fromMap(ph));
-        // 上下文注入（2026-10-07）：阶段叙事涉及该角色——AI 以世界叙事者视角讲述
+        // 上下文注入：阶段叙事涉及该角色——AI 以世界叙事者视角讲述
         // 该角色的成长里程碑，前置世界观简报 + 角色核心卡（未装配/失败零阻断）
-        // 批5 世界与叙事（2026-10-10）：升级为 V2.0 段1A+1C+2D+2E（memoryChainContext：
+        // 批5 世界与叙事：升级为 V2.0 段1A+1C+2D+2E（memoryChainContext：
         // compose 世界观+角色卡 + decisionStatePrefix 当前世界动态+当前状态）——
         // 叙事者知道此刻时节天气与该角色当下状态，成长里程碑写得更真实
-        String injected = agentContext == null ? ""
-                : agentContext.memoryChainContext(projectId, NpcRefs.of(ch.characterId()), null);
+        String injected = agentContext.memoryChainContext(projectId, NpcRefs.of(ch.characterId()), null);
         String finalPrompt = injected.isBlank() ? prompt : injected + "\n\n" + prompt;
         String system = promptTemplateService.systemMessage(uid, projectId, SCENE_STAGE_TRANSITION, null);
         if (system.isBlank()) {
-            system = "你是这个世界的叙事者，用朴素真切的中文口吻讲述。";
+            system = "You are the narrator of this world. Tell it plainly and sincerely, "
+                    + "in the world's output language.";
         }
         AiChatRequest req = new AiChatRequest(null, List.of(
                 new AiChatRequest.ChatMessage("system", system),
@@ -694,9 +696,7 @@ public class DevelopmentalStageService {
                 promptTemplateService.temperatureOf(SCENE_STAGE_TRANSITION),
                 promptTemplateService.maxOutputTokensOf(SCENE_STAGE_TRANSITION),
                 true);
-        AiChatResult result = traceContextPort == null
-                ? aiChatGateway.chatCompletion(uid, projectId, null, req)
-                : traceContextPort.traceAiCall(SCENE_STAGE_TRANSITION, ch.characterId(), 1,
+        AiChatResult result = traceContextPort.traceAiCall(SCENE_STAGE_TRANSITION, ch.characterId(), 1,
                         () -> aiChatGateway.chatCompletion(uid, projectId, null, req));
         try {
             usageLogService.record(new AiUsageRecord(uid, projectId, ch.characterId(), result.providerId(),
@@ -769,7 +769,7 @@ public class DevelopmentalStageService {
     //
 
     /**
-     * 本类唯一的随机源入口（R4b-B2）：按 {@code (聚合, 游戏秒, 用途)} 派生确定性随机流。
+ * 本类唯一的随机源入口：按 {@code (聚合, 游戏秒, 用途)} 派生确定性随机流。
      *
      * <p>聚合引用口径 {@code project:<projectId>:npc:<characterId>}（契约 Javadoc 规则 4）；
      * 游戏秒取不到按 0（纪元起点）而不是真实时间——让「时钟读不到」暴露成「每次都同一格」。</p>
@@ -805,7 +805,7 @@ public class DevelopmentalStageService {
                 if (GrowthStage.DECEASED.name().equalsIgnoreCase(ch.stage())) {
                     continue;
                 }
-                // V1.2 M0（§7.2 / Q2）：玩家不做自然死亡掷点（玩家死亡表现为重伤+强制休息，后续里程碑落地）
+                // V1.2 （§7.2 / Q2）：玩家不做自然死亡掷点（玩家死亡表现为重伤+强制休息，后续里程碑落地）
                 if (isPlayer(ch)) {
                     continue;
                 }
@@ -833,7 +833,7 @@ public class DevelopmentalStageService {
         if (ch == null || ch.stage() == null) {
             return 0;
         }
-        // V1.2 M0（Q2）：玩家不参与自然死亡概率（即便被其他调用方直接查询也返回 0）
+        // V1.2 （Q2）：玩家不参与自然死亡概率（即便被其他调用方直接查询也返回 0）
         if (isPlayer(ch)) {
             return 0;
         }
@@ -928,9 +928,9 @@ public class DevelopmentalStageService {
         }
         // ⑤ 丧亲记忆：全部相关角色获得 importance=5 的记忆（对齐设计 §4.7 身后事）
         try {
-            List<com.holzyn.actor.shared.dto.CharacterRelationView> relations =
+            List<com.holzyn.actor.shared.dto.character.CharacterRelationView> relations =
                     characterQueryPort.relationsOfProject(projectId);
-            for (com.holzyn.actor.shared.dto.CharacterRelationView r : relations) {
+            for (com.holzyn.actor.shared.dto.character.CharacterRelationView r : relations) {
                 if (r == null) {
                     continue;
                 }
@@ -1008,7 +1008,7 @@ public class DevelopmentalStageService {
         data.put("npcName", ch.name());
         data.put("reason", reason == null ? "寿终正寝" : reason);
         data.put("gameSecond", gameSecond);
-        sandboxSseHub.publish(projectId, com.holzyn.actor.shared.port.SandboxSsePort
+        sandboxSseHub.publish(projectId, com.holzyn.actor.shared.port.map.SandboxSsePort
                 .EVENT_NPC_DEATH, json(data));
     }
 
@@ -1036,16 +1036,16 @@ public class DevelopmentalStageService {
         ph.put("age", ch.age() == null ? "?" : ch.age());
         String prompt = promptTemplateService.render(uid, projectId, SCENE_DEATH_CHRONICLE,
                 PromptVars.fromMap(ph));
-        // 上下文注入（2026-10-07）：死亡叙事涉及该角色——AI 以世界叙事者视角讲述
+        // 上下文注入：死亡叙事涉及该角色——AI 以世界叙事者视角讲述
         // 该角色的身后事，前置世界观简报 + 角色核心卡（未装配/失败零阻断）
-        // 批5 世界与叙事（2026-10-10）：升级为 V2.0 段1A+1C+2D+2E（memoryChainContext）——
+        // 批5 世界与叙事：升级为 V2.0 段1A+1C+2D+2E（memoryChainContext）——
         // 叙事者知道此刻时节天气与该角色离世前的状态，身后事写得沉静真实
-        String injected = agentContext == null ? ""
-                : agentContext.memoryChainContext(projectId, NpcRefs.of(ch.characterId()), null);
+        String injected = agentContext.memoryChainContext(projectId, NpcRefs.of(ch.characterId()), null);
         String finalPrompt = injected.isBlank() ? prompt : injected + "\n\n" + prompt;
         String system = promptTemplateService.systemMessage(uid, projectId, SCENE_DEATH_CHRONICLE, null);
         if (system.isBlank()) {
-            system = "你是这个世界的叙事者，用朴素真切的中文口吻讲述。";
+            system = "You are the narrator of this world. Tell it plainly and sincerely, "
+                    + "in the world's output language.";
         }
         AiChatRequest req = new AiChatRequest(null, List.of(
                 new AiChatRequest.ChatMessage("system", system),
@@ -1053,9 +1053,7 @@ public class DevelopmentalStageService {
                 promptTemplateService.temperatureOf(SCENE_DEATH_CHRONICLE),
                 promptTemplateService.maxOutputTokensOf(SCENE_DEATH_CHRONICLE),
                 true);
-        AiChatResult result = traceContextPort == null
-                ? aiChatGateway.chatCompletion(uid, projectId, null, req)
-                : traceContextPort.traceAiCall(SCENE_DEATH_CHRONICLE, ch.characterId(), 1,
+        AiChatResult result = traceContextPort.traceAiCall(SCENE_DEATH_CHRONICLE, ch.characterId(), 1,
                         () -> aiChatGateway.chatCompletion(uid, projectId, null, req));
         try {
             usageLogService.record(new AiUsageRecord(uid, projectId, ch.characterId(), result.providerId(),

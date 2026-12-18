@@ -18,7 +18,7 @@
 
 package com.holzyn.actor.shared.util;
 
-import com.holzyn.actor.shared.dto.WorldEventCommand;
+import com.holzyn.actor.shared.dto.world.WorldEventCommand;
 
 import java.util.List;
 

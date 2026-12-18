@@ -18,7 +18,7 @@
 
 package com.holzyn.actor.domain.usage.service;
 
-import com.holzyn.actor.shared.port.ProjectPort;
+import com.holzyn.actor.shared.port.project.ProjectPort;
 import com.holzyn.actor.domain.usage.repository.ActorUsageLogRepository;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
 import org.junit.jupiter.api.DisplayName;
@@ -38,7 +38,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
- * 分档存储（V1.1.2-beta.1 M4）后 {@link UsageService} 的"无世界挂载"形态：
+ * 分档存储（V1.1.2-beta.1）后 {@link UsageService} 的"无世界挂载"形态：
  * 只能读目录库 {@code actor_project} 摘要列，<b>绝不能</b>去查世界表 {@code actor_usage_log}。
  *
  * <p>为什么这条必须单独测：无世界时 {@code actor_usage_log} 在目录库里根本不存在，
@@ -62,10 +62,10 @@ class UsageServiceRegistryStatsTest {
         }
 
         ActorUsageLogRepository logs = mock(ActorUsageLogRepository.class);
-        com.holzyn.actor.shared.port.ProjectPort projectPort =
-                mock(com.holzyn.actor.shared.port.ProjectPort.class);
+        com.holzyn.actor.shared.port.project.ProjectPort projectPort =
+                mock(com.holzyn.actor.shared.port.project.ProjectPort.class);
         when(projectPort.worldSessionOpen()).thenReturn(false);
-        UsageService service = new UsageService(logs, projectPort, mock(CharacterQueryPort.class));
+        UsageService service = new UsageService(logs, projectPort, mock(CharacterQueryPort.class), null);
         ReflectionTestUtils.setField(service, "registryDataSource", registry);
 
         Map<String, Object> result = service.stats(7L, null, null, null, null, null);
@@ -93,11 +93,11 @@ class UsageServiceRegistryStatsTest {
             st.execute("insert into sys.project values (1, 7, '青禾村', false, 1000, 2000, 10)");
             st.execute("insert into sys.project values (33, 7, '浮生小镇', false, 500, 600, 5)");
         }
-        com.holzyn.actor.shared.port.ProjectPort projectPort =
-                mock(com.holzyn.actor.shared.port.ProjectPort.class);
+        com.holzyn.actor.shared.port.project.ProjectPort projectPort =
+                mock(com.holzyn.actor.shared.port.project.ProjectPort.class);
         when(projectPort.worldSessionOpen()).thenReturn(false);
         UsageService service = new UsageService(mock(ActorUsageLogRepository.class),
-                projectPort, mock(CharacterQueryPort.class));
+                projectPort, mock(CharacterQueryPort.class), null);
         ReflectionTestUtils.setField(service, "registryDataSource", registry);
 
         Map<String, Object> result = service.stats(7L, 33L, null, null, null, null);
@@ -114,15 +114,15 @@ class UsageServiceRegistryStatsTest {
     @Test
     @DisplayName("有世界会话（P17 worldSessionOpen=true）：按有世界处理，明细可查")
     void worldMountedFollowsProjectPort() {
-        com.holzyn.actor.shared.port.ProjectPort projectPort =
-                mock(com.holzyn.actor.shared.port.ProjectPort.class);
+        com.holzyn.actor.shared.port.project.ProjectPort projectPort =
+                mock(com.holzyn.actor.shared.port.project.ProjectPort.class);
         when(projectPort.worldSessionOpen()).thenReturn(true);
         UsageService service = new UsageService(mock(ActorUsageLogRepository.class),
-                projectPort, mock(CharacterQueryPort.class));
+                projectPort, mock(CharacterQueryPort.class), null);
         assertTrue(service.worldMounted());
     }
 
-    /** 建目录库最小 {@code sys.project}（含 M4 摘要列；R5 起在 sys schema、deleted 是 boolean） */
+    /** Minimal catalog {@code sys.project} with the summary columns; deleted is a boolean in this schema. */
     private static DriverManagerDataSource projectTable() throws Exception {
         DriverManagerDataSource ds = new DriverManagerDataSource(
                 "jdbc:h2:mem:usage_registry_" + System.nanoTime() + ";DB_CLOSE_DELAY=-1", "sa", "");

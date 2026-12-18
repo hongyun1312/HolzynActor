@@ -19,12 +19,12 @@
 package com.holzyn.actor.domain.sandbox.service;
 
 import com.holzyn.actor.shared.util.NpcRefs;
-import com.holzyn.actor.shared.dto.ActivitySnapshot;
-import com.holzyn.actor.shared.dto.CharacterProfileView;
-import com.holzyn.actor.shared.dto.NpcInnerStateView;
+import com.holzyn.actor.shared.dto.character.ActivitySnapshot;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
+import com.holzyn.actor.shared.dto.character.NpcInnerStateView;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
-import com.holzyn.actor.shared.port.NpcActivityPort;
-import com.holzyn.actor.shared.port.NpcStatePort;
+import com.holzyn.actor.shared.port.character.NpcActivityPort;
+import com.holzyn.actor.shared.port.character.NpcStatePort;
 import com.holzyn.actor.domain.sandbox.entity.ActorSandboxScene;
 import com.holzyn.actor.domain.sandbox.entity.ActorSandboxState;
 import com.holzyn.actor.domain.sandbox.repository.ActorSandboxSceneRepository;
@@ -74,6 +74,13 @@ public class WorldSandboxStateService {
     /** 坐标字段上限（对齐角色状态字段约束） */
     static final int FIELD_MAX = 255;
 
+    /** Thought sources that carry a deliberate inner voice instead of ambient motion. */
+    private static final java.util.Set<String> INNER_VOICE_SOURCES =
+            java.util.Set.of("ai", "decision", "reflection", "perception");
+
+    /** How long a deliberate inner voice keeps the bubble before ambient motion may replace it. */
+    static final long INNER_VOICE_HOLD_GAME_SECONDS = 600L;
+
     private final ActorSandboxStateRepository stateRepository;
     private final CharacterQueryPort characterQueryPort;
     private final ActorSandboxSceneRepository sceneRepository;
@@ -92,27 +99,20 @@ public class WorldSandboxStateService {
     private ScenePlacementService scenePlacementService;
 
     /**
-     * NPC 状态服务（null=未装配跳过）。
-     *
-     * <p><b>@Lazy 破 Bean 环</b>（实测）：{@code npcStateService → infoPerceptionService →
-     * infoDiffusionService → sandboxQueryPort → 本服务 → npcStateService} 是一圈**构造器注入 + 工厂方法**
-     * 组成的强环，Spring 6 的 {@code allow-circular-references=false} 直接判「currently in creation」，
-     * 应用起不来。本字段是这一圈里唯一一个「运行时才用」的读（沙盘坐标查询），改成懒代理即可断环；
-     * 若改成 ObjectProvider 会牵动 {@code SandboxQueryPortAdapter} 的每个方法，代价与收益不成比例。</p>
+     * NPC 状态服务（）。
      */
     @org.springframework.context.annotation.Lazy
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @org.springframework.beans.factory.annotation.Autowired
     private NpcStatePort npcStatePort;
 
     /**
-     * 作息运行态访问器（：state / last_action 已从 actor_profile 收敛到 actor_state，
-     * 沙盘动作取该访问器；字段注入避免改构造器破坏存量单测，null=动作文本回退状态兜底）
+     * 作息运行态访问器（：state / last_action 已从 actor_profile 收敛到 actor_state，沙盘动作取该访问器）。
      */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @org.springframework.beans.factory.annotation.Autowired
     private NpcActivityPort npcActivityPort;
 
     /**
-     * 连续移动状态机（位置移动与地图生成系统 · M2：在途判定守卫——角色有 walking 移动行时，
+ * 连续移动状态机（位置移动与地图生成系统 ·：在途判定守卫——角色有 walking 移动行时，
      * ensureState/syncCrowdStates 跳过按 location 派生坐标，避免覆盖 MovementService.tick
      * 的插值坐标；@Lazy 破潜在 Bean 环[经沙盘 Hub→世界时钟链路]，null=未装配跳过守卫，
      * 坐标派生保持既有行为）
@@ -126,12 +126,11 @@ public class WorldSandboxStateService {
     private tools.jackson.databind.ObjectMapper objectMapper;
 
     /**
-     * 到达通知端口（实时行为决策系统：onNpcMoved 挂钩刺激③「他角色靠近/到达」+ 主动性 NPC 到达回调；
-     * 字段注入避免改构造器破坏存量单测，@Lazy 破潜在 Bean 环（决策链路会读沙盘），null=未装配跳过）
+     * 到达通知端口（实时行为决策系统：onNpcMoved 挂钩刺激③「他角色靠近/到达」+ 主动性 NPC 到达回调；字段注入避免改构造器破坏存量单测，@Lazy 破潜在 Bean 环（决策链路会读沙盘））。
      */
     @org.springframework.context.annotation.Lazy
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.holzyn.actor.shared.port.NpcArrivalPort npcArrivalPort;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.holzyn.actor.shared.port.map.NpcArrivalPort npcArrivalPort;
 
     // ==================== 静态纯逻辑（可单测） ====================
 
@@ -181,6 +180,25 @@ public class WorldSandboxStateService {
         return locationName.trim();
     }
 
+    /**
+     * 状态行地点文案：有地点才说「位于某处」，没有地点就说没有落脚点。
+     *
+     * <p><b>为什么不能拿 {@link #normalizeKey} 的兜底值当文案</b>：那个兜底只为坐标派生稳定
+     * （同一空地点永远落在同一位置），它不是世界事实。直接拼进状态文本，玩家会在直播里看到
+     * 一个从未被创建过、地图上也没有的「驻地」——实测玩家角色的状态行就是「位于驻地」，
+     * 而它其实连住处都还没有。</p>
+     *
+     * @param locationName 地点名（可空）
+     *
+     * @return 状态文本
+     */
+    static String locationStatusOf(String locationName) {
+        if (locationName == null || locationName.isBlank()) {
+            return "还没落脚";
+        }
+        return "位于" + locationName.trim();
+    }
+
     /** 哈希 → [EDGE_MARGIN, size-EDGE_MARGIN] 区间内的确定性坐标（两轴不同盐值避免对称） */
     private static double mix(int seed, int salt, int size) {
         long v = ((long) seed * 31L + salt) ^ (salt >>> 7);
@@ -224,7 +242,7 @@ public class WorldSandboxStateService {
             if (st == null || !NpcActivityPort.MOVE_STATE_WALKING.equals(st.getMoveState())) {
                 continue;
             }
-            // 位置移动与地图生成系统 · M2：在途守卫——有 walking 移动行的角色 moveState 由
+            // 位置移动与地图生成系统 ·：在途守卫——有 walking 移动行的角色 moveState 由
             // MovementService 维护（到点才复位 idle），此处不收敛（避免打断插值中的行走显示）
             if (movementService != null && movementService.isInTransit(projectId, st.getNpcRef())) {
                 continue;
@@ -384,7 +402,7 @@ public class WorldSandboxStateService {
         st.setHeading(deriveHeading(locationName));
         st.setMoveState("walking");
         st.setActionText(truncate(actionText));
-        st.setStatusText(truncate("位于" + normalizeKey(locationName)));
+        st.setStatusText(truncate(locationStatusOf(locationName)));
         if (gameSecond != null) {
             st.setGameSecond(gameSecond);
         }
@@ -407,17 +425,13 @@ public class WorldSandboxStateService {
         // 通知同地点其他特殊 NPC 即时决策（移动者自身/人群不触发；异步执行不阻塞移动落库；
         // 未装配/异常仅告警不影响位置更新）
         try {
-            if (npcArrivalPort != null) {
-                npcArrivalPort.notifyApproach(projectId, npcRef, locationName, gameSecond);
-            }
+            npcArrivalPort.notifyApproach(projectId, npcRef, locationName, gameSecond);
         } catch (Exception e) {
             log.warn("[沙盘状态] 他角色靠近刺激挂钩失败（不影响落库）: ref={} : {}", npcRef, e.getMessage());
         }
-        // V1.2 M5：主动性 NPC 真实到达 → 玩家可见的「来找你」事件（与 authority 路径二选一，服务内去重）。
+        // V1.2：主动性 NPC 真实到达 → 玩家可见的「来找你」事件（与 authority 路径二选一，服务内去重）。
         try {
-            if (npcArrivalPort != null) {
-                npcArrivalPort.notifyArrived(projectId, npcRef, locationName, gameSecond);
-            }
+            npcArrivalPort.notifyArrived(projectId, npcRef, locationName, gameSecond);
         } catch (Exception e) {
             log.warn("[沙盘状态] 主动性到达回调失败（不影响落库）: ref={} : {}", npcRef, e.getMessage());
         }
@@ -458,7 +472,7 @@ public class WorldSandboxStateService {
         }
         // S2 去重：捕获更新前签名，内容无变化不广播（防 sync 反复调用刷屏）
         String before = stateSignature(st);
-        // 位置移动与地图生成系统 · M2：在途守卫——角色有 walking 移动行时，坐标权威在
+        // 位置移动与地图生成系统 ·：在途守卫——角色有 walking 移动行时，坐标权威在
         // MovementService.tick（插值推进），此处跳过按 location 名派生坐标（避免把插值坐标
         // 打回目标地点哈希派生值，破坏连续移动）。未装配 movementService（单测）→ 保持既有派生。
         boolean inTransit = movementService != null && movementService.isInTransit(projectId, npcRef);
@@ -475,8 +489,14 @@ public class WorldSandboxStateService {
         if (actionText != null && !actionText.isBlank()) {
             st.setActionText(truncate(actionText));
         }
-        if (st.getStatusText() == null || st.getStatusText().isBlank()) {
-            st.setStatusText(truncate("位于" + normalizeKey(location)));
+        // The status line must follow the latest known location: rows are created by join and
+        // thought hooks before a place is known, and the old "set when blank" guard froze that
+        // placeholder forever — every resident of a running world kept showing "还没落脚" while
+        // the profile page already said the same person was standing somewhere.
+        if (location != null && !location.isBlank()) {
+            st.setStatusText(truncate(locationStatusOf(location)));
+        } else if (st.getStatusText() == null || st.getStatusText().isBlank()) {
+            st.setStatusText(truncate(locationStatusOf(null)));
         }
         if (gameSecond != null) {
             st.setGameSecond(gameSecond);
@@ -509,7 +529,7 @@ public class WorldSandboxStateService {
      *
      * @param text 想法文本（空白忽略）
      *
-     * @param source 想法来源（derived/ai/reflection/perception）
+     * @param source 想法来源（derived/ai/reflection/perception/m4_*）
      *
      * @param gameSecond 游戏时刻（秒，可空）
      */
@@ -520,6 +540,12 @@ public class WorldSandboxStateService {
         }
         String normalized = truncate(text.trim());
         ActorSandboxState st = stateRepository.findByProjectIdAndNpcRef(projectId, npcRef).orElse(null);
+        // Ambient motion must not erase a thought the character just formed: without this guard
+        // every motive is replaced by a posture within the same minute and the roster reads empty.
+        if (st != null && isAmbientSource(source) && holdsInnerVoice(st, gameSecond)) {
+            log.debug("[沙盘状态] 想法受保护，忽略氛围写法：project={} ref={} src={}", projectId, npcRef, source);
+            return;
+        }
         if (st == null) {
             // 状态行不存在则惰性建行（跟随 sync 语义），仅记想法
             ensureState(projectId, sceneIdOf(projectId), refTypeOf(projectId, npcRef), npcRef, null, null, gameSecond);
@@ -546,6 +572,29 @@ public class WorldSandboxStateService {
         } catch (Exception e) {
             log.warn("[沙盘状态] thought 广播失败（不影响落库）: ref={} : {}", npcRef, e.getMessage());
         }
+    }
+
+    /**
+     * Ambient sources are the programmatic cue providers ({@code m4_micro}, {@code m4_crowd}).
+     * They decorate a moment; they never express an intent.
+     */
+    private static boolean isAmbientSource(String source) {
+        return source != null && source.startsWith("m4_");
+    }
+
+    /**
+     * True while the row holds a deliberate inner voice young enough to defend the bubble:
+     * the hold window is game time, so a paused world keeps the thought on screen.
+     */
+    private static boolean holdsInnerVoice(ActorSandboxState st, Long gameSecond) {
+        String held = st.getThoughtSource();
+        if (held == null || !INNER_VOICE_SOURCES.contains(held)) {
+            return false;
+        }
+        if (gameSecond == null || st.getGameSecond() == null) {
+            return false;
+        }
+        return gameSecond - st.getGameSecond() < INNER_VOICE_HOLD_GAME_SECONDS;
     }
 
     /**
@@ -668,7 +717,7 @@ public class WorldSandboxStateService {
      * 状态同步是<b>行为变化</b>，不能藏在「复用」里；这里与 {@link #mainScene} 同口径——只读、
      * 只碰 {@code actor_sandbox_scene}。</p>
      *
-     * <p><b> 债单清偿</b>：这段「查场景 + 解析 layout」此前写在
+ * <p><b> 债单清偿</b>：这段「查场景 + 解析 layout」此前写在
      * {@code SandboxController#scenes} 内，控制器直接持有 {@code ActorSandboxSceneRepository}
      * （ArchUnit R02 的构造器参数违规）。下沉到服务后控制器只做 HTTP 转换。</p>
      *
@@ -738,7 +787,7 @@ public class WorldSandboxStateService {
      * @return npcRef → 活动快照（端口缺失时为空索引，与历史 null 语义一致）
      */
     private Map<String, ActivitySnapshot> activityIndex(Long projectId) {
-        if (npcActivityPort == null || projectId == null) {
+        if (projectId == null) {
             return Map.of();
         }
         Map<String, ActivitySnapshot> index = new LinkedHashMap<>();
@@ -760,7 +809,7 @@ public class WorldSandboxStateService {
      * @return 内部状态行（null=不可用）
      */
     private NpcInnerStateView internalState(Long projectId, String npcRef) {
-        if (npcStatePort == null || projectId == null || npcRef == null) {
+        if (projectId == null || npcRef == null) {
             return null;
         }
         try {

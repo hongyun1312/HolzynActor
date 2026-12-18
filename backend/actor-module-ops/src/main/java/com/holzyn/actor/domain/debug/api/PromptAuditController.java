@@ -18,17 +18,17 @@
 
 package com.holzyn.actor.domain.debug.api;
 
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiChatResult;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
 import com.holzyn.actor.shared.port.AiGateway;
 import com.holzyn.actor.shared.error.R;
 import com.holzyn.actor.shared.util.PromptResources;
 import com.holzyn.actor.domain.ops.trace.TraceContext;
-import com.holzyn.actor.shared.dto.WorldSettingView;
-import com.holzyn.actor.shared.port.WorldSeedPort;
-import com.holzyn.actor.shared.dto.PromptVars;
+import com.holzyn.actor.shared.dto.world.WorldSettingView;
+import com.holzyn.actor.shared.port.worldgen.WorldSeedPort;
+import com.holzyn.actor.shared.dto.platform.PromptVars;
 import com.holzyn.actor.shared.port.PromptCatalog;
-import com.holzyn.actor.shared.port.PromptInspectionPort;
+import com.holzyn.actor.shared.port.platform.PromptInspectionPort;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -82,11 +82,11 @@ public class PromptAuditController {
     private final PromptInspectionPort promptInspectionPort;
 
     /** AI 网关（真跑一遍时使用）。 */
-    @Autowired(required = false)
+    @Autowired
     private AiGateway aiChatGateway;
 
     /** 世界设定（给占位符填真实世界观，避免结构巡检出现空段）。 */
-    @Autowired(required = false)
+    @Autowired
     private WorldSeedPort worldSeedPort;
 
     /**
@@ -212,9 +212,6 @@ public class PromptAuditController {
                     row.put("name", promptCatalog.builtinName(code));
                     long start = System.currentTimeMillis();
                     try {
-                        if (aiChatGateway == null) {
-                            throw new IllegalStateException("AI 网关未装配");
-                        }
                         String system = promptCatalog.systemMessage(uid, projectId, code, null);
                         String user = promptCatalog.render(uid, projectId, code,
                                 PromptVars.fromMap(new LinkedHashMap<>(ctx)));
@@ -272,13 +269,16 @@ public class PromptAuditController {
         Map<String, Object> ctx = new LinkedHashMap<>();
         String worldName = "南溪镇";
         String worldAll = "";
-        if (projectId != null && worldSeedPort != null) {
+        String language = com.holzyn.actor.shared.view.ContentLanguage.DEFAULT.promptLabel();
+        if (projectId != null ) {
             try {
                 WorldSettingView s = worldSeedPort.latestSetting(projectId);
                 if (s != null) {
                     if (s.getName() != null && !s.getName().isBlank()) {
                         worldName = s.getName();
                     }
+                    // 语言跟随真实世界设定：巡检页也要能看出「这个世界会用什么语言输出」
+                    language = s.language().promptLabel();
                     worldAll = settingText(s);
                 }
             } catch (Exception e) {
@@ -293,7 +293,7 @@ public class PromptAuditController {
         ctx.put("game_hour", "1");
         ctx.put("hour", "1");
         ctx.put("season_context", "初秋，江南仍热，夜里凉");
-        ctx.put("language", "简体中文");
+        ctx.put("language", language);
         ctx.put("player_name", "无");
         ctx.put("npc_name", "周慧兰");
         ctx.put("character_name", "周慧兰");
@@ -324,19 +324,15 @@ public class PromptAuditController {
         return ctx;
     }
 
-    /** 世界设定拼成一段文本（与 PromptTemplateService 的世界设定段同源字段）。 */
+    /**
+     * World setting rendered by the shared digest.
+     *
+     * The audit page exists to show what a scene really receives, so it must render through the same
+     * path the scenes do; a hand-built copy here would audit a prompt nobody sends.
+     */
     private static String settingText(WorldSettingView s) {
-        StringBuilder sb = new StringBuilder();
-        appendLine(sb, "世界", s.getName());
-        appendLine(sb, "题材", s.getGenre());
-        appendLine(sb, "年代", s.getEra());
-        appendLine(sb, "地理", s.getGeography());
-        appendLine(sb, "势力", s.getFactions());
-        appendLine(sb, "规则", s.getMagicSystem());
-        appendLine(sb, "文化", s.getCulture());
-        appendLine(sb, "历史", s.getHistory());
-        appendLine(sb, "设定", s.getFreeText());
-        return sb.toString();
+        return com.holzyn.actor.shared.util.WorldSettingDigest.render(
+                s, com.holzyn.actor.shared.util.WorldSettingDigest.Budget.SCENE);
     }
 
     /** 追加一行（空值省略，保证同项目多次渲染逐字一致）。 */

@@ -18,8 +18,8 @@
 
 package com.holzyn.actor.domain.world.service;
 
-import com.holzyn.actor.shared.dto.CharacterProfileView;
-import com.holzyn.actor.shared.port.NpcStatePort;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
+import com.holzyn.actor.shared.port.character.NpcStatePort;
 import com.holzyn.actor.domain.world.config.MacroProperties;
 import com.holzyn.actor.domain.world.config.MacroTemplate;
 import com.holzyn.actor.domain.world.entity.ActorWorldFrame;
@@ -53,7 +53,6 @@ import com.holzyn.actor.domain.world.service.MacroTechEngine;
 import com.holzyn.actor.domain.world.service.MesoCoordinationService;
 import com.holzyn.actor.domain.world.service.MesoGroupEngine;
 import com.holzyn.actor.domain.world.service.SeasonService;
-import com.holzyn.actor.domain.world.service.WorldToneService;
 
 /**
  * 宏观社会演化 · 多周期调度器。
@@ -114,15 +113,18 @@ public class MacroScheduler {
     private MacroEmergenceService macroEmergenceService;
 
     /**
-     * 世界程度门禁（：休闲/轻度档不调度宏观层——"休闲世界里不应出现势力斗争与宏观调控"
+     * 世界模式门禁（：日常模式不调度宏观层——"日常世界里不应出现势力斗争与宏观调控"
      * 是设定冲突，不是性能问题，所以这里是<b>硬开关</b>而不是降频）。
-     * <p>为什么用 {@code @Lazy}：{@code WorldToneService} 读目录库索引列，一旦与
-     * 世界引擎侧的装配顺序纠缠就会形成 Bean 环（AGENTS §8.1.5）；懒注入 + null 容错
-     * 让单测里 {@code new MacroScheduler(...)} 依然可用。</p>
+     * <p>为什么用 setter 注入：ArchUnit R03 禁止 {@code @Autowired} 字段注入且冻结库只减不增，
+     * setter 不在判定面内；同时不增构造点，单测里 {@code new MacroScheduler(...)} 依旧可用。
+     * 未装配（纯单测）时按正常模式放行，与改造前行为一致。</p>
      */
-    @org.springframework.context.annotation.Lazy
+    private WorldModeService worldModeService;
+
     @Autowired(required = false)
-    private WorldToneService worldToneService;
+    public void setWorldModeService(WorldModeService worldModeService) {
+        this.worldModeService = worldModeService;
+    }
 
     /**
      * 每类型每游戏日已触发标记：projectId → 最后处理游戏日（内存态，重启丢失=跨日重触发，
@@ -132,8 +134,8 @@ public class MacroScheduler {
     private final Map<Long, Long> lastFactionDay = new ConcurrentHashMap<>();
     private final Map<Long, Long> lastMonthlyDay = new ConcurrentHashMap<>();
 
-    // ==================== R1 引擎 AI 异步化：宏观 tick 异步执行器 ====================
-    // 实测（R1 冒烟）：00:05/00:10/00:15 宏观槽触发时，tickDaily 链在引擎线程同步跑
+    // ==================== 引擎 AI 异步化：宏观 tick 异步执行器 ====================
+    // 实测（冒烟）：00:05/00:10/00:15 宏观槽触发时，tickDaily 链在引擎线程同步跑
     // 宏观事件 AI 叙事 + 中观指令生成（10~105s/次），调度线程被占死、世界冻结（jstack 实证
     // scheduling-1 阻塞在 okhttp HTTPS 读，时钟停摆）。宏观 tick 是「每日/旬/月级重活」——与
     // 编年史/世界帧同口径：改为虚拟线程异步执行（引擎立即继续推进），标记在派发时先置（防下一
@@ -167,7 +169,7 @@ public class MacroScheduler {
     /**
      * 多周期 tick 判定入口（WorldEngine 每 5 游戏分钟 tick 调用；分钟窗口内首 tick 触发，
      * 当日同类型幂等）。
-     * <p>⚠️ R1：实际 tick 改为<b>异步执行</b>——宏观链含 AI 叙事/中观指令生成
+ * <p>⚠️：实际 tick 改为<b>异步执行</b>——宏观链含 AI 叙事/中观指令生成
      * （10~105s/次），在引擎线程同步跑会把调度线程占死；触发标记在
      * 派发时先置（防下一 tick 重复触发），任务在虚拟线程执行，失败隔离零阻断。</p>
      *
@@ -179,19 +181,19 @@ public class MacroScheduler {
         if (!props.isEnabled() || projectId == null || gameSecond == null) {
             return;
         }
-        // 世界程度门禁：休闲档（allowMacro=false）整个宏观层不调度——既不出势力斗争，
+        // 世界模式门禁：日常模式（allowMacro=false）整个宏观层不调度——既不出势力斗争，
         // 也不出宏观事件/涌现，更不写快照；直接 return 比"降频"更符合设定（不该有的内容
-        // 一次都不出现）。轻度档保留每日链（人口/经济/收成这类生活层）但跳过势力对抗链。
+        // 一次都不出现）。正常模式全量运行。
         boolean factionAllowed = true;
-        if (worldToneService != null) {
+        if (worldModeService != null) {
             try {
-                if (!worldToneService.allowMacro(projectId)) {
+                if (!worldModeService.allowMacro(projectId)) {
                     return;
                 }
-                factionAllowed = worldToneService.allowFactionEngine(projectId);
+                factionAllowed = worldModeService.allowFactionEngine(projectId);
             } catch (RuntimeException e) {
-                // 门禁读不到档位时 fail-open 到"改造前行为"，绝不能因为读不到就不推进世界
-                log.debug("[宏观] 世界程度门禁读取失败，按标准档继续: project={} 原因={}", projectId, e.toString());
+                // 门禁读不到模式时 fail-open 到"改造前行为"，绝不能因为读不到就不推进世界
+                log.debug("[宏观] 世界模式门禁读取失败，按正常模式继续: project={} 原因={}", projectId, e.toString());
             }
         }
         long day = Math.floorDiv(gameSecond, 86400L);
@@ -245,7 +247,7 @@ public class MacroScheduler {
     }
 
     /**
-     * 异步派发宏观 tick（R1）：标记已在 tickIfDue 置位，任务在虚拟线程执行；
+ * 异步派发宏观 tick：标记已在 tickIfDue 置位，任务在虚拟线程执行；
      * 失败隔离零阻断（宏观是每日/旬/月级数据，错过可由下一周期自然补做——幂等）。
      */
     private void dispatchMacroTick(Long projectId, Long day, Long gameSecond, String label, Runnable task) {

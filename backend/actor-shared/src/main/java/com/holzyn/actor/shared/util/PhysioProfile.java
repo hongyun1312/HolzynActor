@@ -18,7 +18,7 @@
 
 package com.holzyn.actor.shared.util;
 
-import com.holzyn.actor.shared.dto.PhysioDimsView;
+import com.holzyn.actor.shared.dto.character.PhysioDimsView;
 
 import java.util.LinkedHashMap;
 import java.util.Map;

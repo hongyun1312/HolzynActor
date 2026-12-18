@@ -12,123 +12,133 @@
   SPDX-License-Identifier: Apache-2.0
 -->
 <template>
-  <!-- 干预确认卡片（M4 + M5）：操作/影响/风险 + 确认执行 / 修改后执行 / 取消 -->
+  <!-- Intervention confirmation card: operation, impact, risk and actions -->
   <div class="assistant-confirm" :class="{ 'is-done': done }">
     <div class="assistant-confirm-head">
-      <span class="assistant-confirm-type">🛠 干预确认</span>
-      <span class="assistant-confirm-title">{{ plan.operationLabel || '世界干预' }}</span>
-      <span class="assistant-confirm-risk" :class="riskClass">{{ plan.riskLabel || '低' }}风险</span>
+      <span class="assistant-confirm-type">🛠 {{ t('assistant.confirm.type') }}</span>
+      <span class="assistant-confirm-title">{{ plan.operationLabel || t('assistant.confirm.worldIntervention') }}</span>
+      <span class="assistant-confirm-risk" :class="riskClass">{{ riskText }}{{ t('assistant.confirm.riskSuffix') }}</span>
     </div>
     <div class="assistant-confirm-body">
       <div class="assistant-confirm-row">
-        <span class="k">操作</span>
+        <span class="k">{{ t('assistant.confirm.operation') }}</span>
         <span class="v">{{ plan.detail || '—' }}</span>
       </div>
       <div class="assistant-confirm-row">
-        <span class="k">影响</span>
+        <span class="k">{{ t('assistant.confirm.impact') }}</span>
         <span class="v">{{ plan.impact || '—' }}</span>
       </div>
     </div>
 
-    <!-- M5：修改后执行——按操作类型的内联编辑表单（params 来自后端 confirm 载荷预填） -->
+    <!-- Inline edit form for revise-and-execute, prefilled from confirm params -->
     <div v-if="!done && editing" class="assistant-confirm-edit">
-      <div class="as-edit-title">修改操作内容后执行</div>
-      <!-- weather：天气条件下拉 -->
+      <div class="as-edit-title">{{ t('assistant.confirm.editTitle') }}</div>
+      <!-- Weather condition -->
       <div v-if="plan.operation === 'weather'" class="as-edit-row">
-        <span class="k">天气</span>
+        <span class="k">{{ t('assistant.confirm.weather') }}</span>
         <select v-model="editParams.condition" class="as-edit-input">
-          <option v-for="c in ['晴', '雨', '雪', '阴']" :key="c" :value="c">{{ c }}</option>
+          <option v-for="c in weatherOptions" :key="c.value" :value="c.value">{{ c.label }}</option>
         </select>
       </div>
-      <!-- talk：插话对象 + 内容 -->
+      <!-- Talk: target and content -->
       <div v-else-if="plan.operation === 'talk'" class="as-edit-col">
-        <div class="as-edit-row"><span class="k">对象</span><span class="v mono">{{ editParams.npcRef }}</span></div>
-        <textarea v-model="editParams.content" rows="2" class="as-edit-text" placeholder="插话内容（必填）"></textarea>
+        <div class="as-edit-row"><span class="k">{{ t('assistant.confirm.object') }}</span><span class="v mono">{{ editParams.npcRef }}</span></div>
+        <textarea v-model="editParams.content" rows="2" class="as-edit-text" :placeholder="t('assistant.confirm.talkPlaceholder')"></textarea>
       </div>
-      <!-- action：触发行动对象 + 理由 -->
+      <!-- Action: target and reason -->
       <div v-else-if="plan.operation === 'action'" class="as-edit-col">
-        <div class="as-edit-row"><span class="k">对象</span><span class="v mono">{{ editParams.npcRef }}</span></div>
-        <input v-model="editParams.reason" class="as-edit-input" placeholder="触发理由（可选）" />
+        <div class="as-edit-row"><span class="k">{{ t('assistant.confirm.object') }}</span><span class="v mono">{{ editParams.npcRef }}</span></div>
+        <input v-model="editParams.reason" class="as-edit-input" :placeholder="t('assistant.confirm.actionPlaceholder')" />
       </div>
-      <!-- event：注入事件标题 + 内容 -->
+      <!-- Event: title and content -->
       <div v-else-if="plan.operation === 'event'" class="as-edit-col">
-        <input v-model="editParams.title" class="as-edit-input" placeholder="事件标题（可选）" />
-        <textarea v-model="editParams.content" rows="2" class="as-edit-text" placeholder="事件内容（必填）"></textarea>
+        <input v-model="editParams.title" class="as-edit-input" :placeholder="t('assistant.confirm.eventTitlePlaceholder')" />
+        <textarea v-model="editParams.content" rows="2" class="as-edit-text" :placeholder="t('assistant.confirm.eventPlaceholder')"></textarea>
       </div>
-      <!-- clock：推进 / 倍速 / 暂停 / 常驻 -->
+      <!-- Clock: advance, speed, pause and persistence -->
       <div v-else-if="plan.operation === 'clock'" class="as-edit-col">
-        <label class="as-edit-check"><input type="checkbox" v-model="advanceSel" /> 手动推进世界一轮</label>
+        <label class="as-edit-check"><input type="checkbox" v-model="advanceSel" /> {{ t('assistant.confirm.clockAdvance') }}</label>
         <div class="as-edit-row">
-          <span class="k">倍速</span>
-          <input v-model.number="rateSel" type="number" min="0" step="1" class="as-edit-input" placeholder="保持原值" />
+          <span class="k">{{ t('assistant.confirm.clockRate') }}</span>
+          <input v-model.number="rateSel" type="number" min="0" step="1" class="as-edit-input" :placeholder="t('assistant.confirm.clockRatePlaceholder')" />
         </div>
         <div class="as-edit-row">
-          <span class="k">暂停</span>
+          <span class="k">{{ t('assistant.confirm.paused') }}</span>
           <select v-model="pausedSel" class="as-edit-input">
-            <option :value="null">保持原值</option>
-            <option :value="true">暂停推进</option>
-            <option :value="false">恢复推进</option>
+            <option :value="null">{{ t('assistant.confirm.keepValue') }}</option>
+            <option :value="true">{{ t('assistant.confirm.pause') }}</option>
+            <option :value="false">{{ t('assistant.confirm.resume') }}</option>
           </select>
         </div>
         <div class="as-edit-row">
-          <span class="k">常驻</span>
+          <span class="k">{{ t('assistant.confirm.persistent') }}</span>
           <select v-model="worldRunningSel" class="as-edit-input">
-            <option :value="null">保持原值</option>
-            <option :value="1">开启常驻运行</option>
-            <option :value="0">关闭常驻运行</option>
+            <option :value="null">{{ t('assistant.confirm.keepValue') }}</option>
+            <option :value="1">{{ t('assistant.confirm.persistentOn') }}</option>
+            <option :value="0">{{ t('assistant.confirm.persistentOff') }}</option>
           </select>
         </div>
       </div>
       <div class="as-edit-actions">
-        <button class="assistant-confirm-btn primary small" :disabled="busy || !reviseValid" @click="submitRevise">修改并执行</button>
-        <button class="assistant-confirm-btn small" :disabled="busy" @click="editing = false">收起</button>
+        <button class="assistant-confirm-btn primary small" :disabled="busy || !reviseValid" @click="submitRevise">{{ t('assistant.confirm.applyEdit') }}</button>
+        <button class="assistant-confirm-btn small" :disabled="busy" @click="editing = false">{{ t('assistant.confirm.collapse') }}</button>
       </div>
     </div>
 
     <div v-if="!done && !editing" class="assistant-confirm-actions">
-      <button class="assistant-confirm-btn primary" :disabled="busy" @click="emit('confirm', plan)">确认执行</button>
-      <button class="assistant-confirm-btn revise" :disabled="busy" @click="startRevise">修改后执行</button>
-      <button class="assistant-confirm-btn" :disabled="busy" @click="emit('cancel', plan)">取消</button>
+      <button class="assistant-confirm-btn primary" :disabled="busy" @click="emit('confirm', plan)">{{ t('assistant.confirm.confirmButton') }}</button>
+      <button class="assistant-confirm-btn revise" :disabled="busy" @click="startRevise">{{ t('assistant.confirm.revise') }}</button>
+      <button class="assistant-confirm-btn" :disabled="busy" @click="emit('cancel', plan)">{{ t('assistant.confirm.cancel') }}</button>
     </div>
-    <div v-else-if="done" class="assistant-confirm-done">{{ resultText || '已完成' }}</div>
+    <div v-else-if="done" class="assistant-confirm-done">{{ resultText || t('assistant.confirm.completed') }}</div>
   </div>
 </template>
 
 <script setup>
 /**
- * 干预确认卡片（M4 能力域 F + M5「修改后执行」）。
- * 展示待确认干预计划（操作/影响/风险），提供确认执行 / 修改后执行 / 取消；
- * 修改后执行展开按操作类型的内联编辑表单（参数由后端 confirm 载荷 params 预填），
- * 提交后上抛 revise 事件（{ plan, params }），API 调用由父组件负责。
- * 纯展示 + 事件上抛，零 API 依赖。
+ * Intervention confirmation card. Shows the plan and offers confirm, revise and cancel.
+ * The revise form is prefilled from the backend confirm params and emits changes; the
+ * parent performs API calls.
  */
 import { computed, reactive, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
+
+const { t } = useI18n()
 
 const props = defineProps({
-  /** 待确认计划载荷 {planId, sessionId, operation, operationLabel, detail, impact, risk, riskLabel, status, params} */
+  /** Pending plan payload with operation, labels, details, risk and params. */
   plan: { type: Object, default: null },
-  /** 执行/取消进行中（禁用按钮） */
+  /** Whether confirm or cancel is in progress. */
   busy: { type: Boolean, default: false },
-  /** 已处理（执行/取消完成） */
+  /** Whether the plan has been handled. */
   done: { type: Boolean, default: false },
-  /** 处理结果文本 */
+  /** Result text. */
   resultText: { type: String, default: '' }
 })
 const emit = defineEmits(['confirm', 'cancel', 'revise'])
 
 const riskClass = computed(() => (props.plan?.risk === 'high' ? 'high' : 'low'))
+const riskText = computed(() =>
+  props.plan?.risk === 'high' ? t('assistant.confirm.riskHigh') : t('assistant.confirm.riskLow')
+)
+const weatherOptions = computed(() => [
+  { value: '晴', label: t('assistant.confirm.weatherOptions.sunny') },
+  { value: '雨', label: t('assistant.confirm.weatherOptions.rain') },
+  { value: '雪', label: t('assistant.confirm.weatherOptions.snow') },
+  { value: '阴', label: t('assistant.confirm.weatherOptions.overcast') }
+])
 
-// ==================== M5：修改后执行 ====================
+// Revise and execute
 
 const editing = ref(false)
 const editParams = reactive({})
-// clock 专用选择器（null=保持原值；与 params 松耦合，提交时按需写入）
+// Clock selectors; null means keep the current value
 const advanceSel = ref(false)
 const rateSel = ref(null)
 const pausedSel = ref(null)
 const worldRunningSel = ref(null)
 
-/** 各操作类型参数缺省骨架（confirm 载荷 params 缺失时兜底）。 */
+/** Default params for each operation type. */
 function defaultParamsFor(op) {
   if (op === 'weather') return { condition: '晴' }
   if (op === 'talk' || op === 'action') return { npcRef: '' }
@@ -137,11 +147,11 @@ function defaultParamsFor(op) {
   return {}
 }
 
-/** 展开编辑表单：用计划当前参数预填（talk/action 的 npcRef 只读展示）。 */
+/** Open the edit form, prefilled from the plan params. */
 function startRevise() {
   const src = (props.plan && props.plan.params) || {}
   Object.assign(editParams, defaultParamsFor(props.plan?.operation), src)
-  // clock 选择器初始化
+  // Initialize clock selectors
   advanceSel.value = !!src.advance
   rateSel.value = src.rate != null ? Number(src.rate) : null
   pausedSel.value = src.paused != null ? !!src.paused : null
@@ -149,7 +159,7 @@ function startRevise() {
   editing.value = true
 }
 
-/** 必填项校验（talk/event 内容必填；weather 条件必选）。 */
+/** Required-field validation for the revise form. */
 const reviseValid = computed(() => {
   const op = props.plan?.operation
   if (op === 'talk' || op === 'event') return !!(editParams.content || '').trim()
@@ -157,7 +167,7 @@ const reviseValid = computed(() => {
   return true
 })
 
-/** 提交修改并执行：按操作类型收敛参数，上抛 revise 事件。 */
+/** Emit the revised params for the current operation type. */
 function submitRevise() {
   let out = {}
   const op = props.plan?.operation
@@ -184,7 +194,7 @@ function submitRevise() {
 <style scoped>
 .assistant-confirm {
   border: 1px solid var(--border-l2, #e5e9f2);
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   background: var(--bg-elev, #ffffff);
   overflow: hidden;
 }
@@ -197,14 +207,14 @@ function submitRevise() {
   border-bottom: 1px solid var(--border-l1, #eef1f6);
 }
 .assistant-confirm-type {
-  font-size: 12.5px;
+  font-size: var(--fs-body-sm);
   color: var(--color-warning, #f0a020);
   background: color-mix(in srgb, var(--color-warning, #f0a020) 14%, transparent);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   padding: 1px 8px;
 }
 .assistant-confirm-title {
-  font-size: 13px;
+  font-size: var(--fs-body-sm);
   font-weight: 600;
   color: var(--text-strong, #1f2a44);
   flex: 1;
@@ -214,9 +224,9 @@ function submitRevise() {
   white-space: nowrap;
 }
 .assistant-confirm-risk {
-  font-size: 12.5px;
+  font-size: var(--fs-body-sm);
   padding: 1px 8px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   white-space: nowrap;
 }
 .assistant-confirm-risk.high {
@@ -235,7 +245,7 @@ function submitRevise() {
   gap: 10px;
   padding: 4px 0;
   border-bottom: 1px dashed var(--border-l1, #eef1f6);
-  font-size: 12.5px;
+  font-size: var(--fs-body-sm);
 }
 .assistant-confirm-row:last-child { border-bottom: none; }
 .assistant-confirm-row .k {
@@ -247,45 +257,45 @@ function submitRevise() {
   word-break: break-all;
   line-height: 1.5;
 }
-/* ===== M5：修改后执行编辑表单 ===== */
+/* Revise-and-execute edit form */
 .assistant-confirm-edit {
   margin: 0 12px 10px;
   padding: 8px 10px;
   border: 1px dashed var(--border-l2, #e5e9f2);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   background: color-mix(in srgb, var(--color-primary, #4f6ef7) 4%, transparent);
   display: flex;
   flex-direction: column;
   gap: 7px;
 }
-.as-edit-title { font-size: 12px; font-weight: 600; color: var(--color-primary, #4f6ef7); }
-.as-edit-row { display: flex; align-items: center; gap: 8px; font-size: 12.5px; }
+.as-edit-title { font-size: var(--fs-meta); font-weight: 600; color: var(--color-primary, #4f6ef7); }
+.as-edit-row { display: flex; align-items: center; gap: 8px; font-size: var(--fs-body-sm); }
 .as-edit-row .k { flex: 0 0 42px; color: var(--text-dim, #8a94a8); }
 .as-edit-col { display: flex; flex-direction: column; gap: 7px; }
-.as-edit-check { font-size: 12.5px; color: var(--text-main, #3a4660); display: flex; align-items: center; gap: 6px; }
+.as-edit-check { font-size: var(--fs-body-sm); color: var(--text-main, #3a4660); display: flex; align-items: center; gap: 6px; }
 .as-edit-input {
   flex: 1;
   min-width: 0;
   padding: 5px 8px;
   border: 1px solid var(--border-l2, #e5e9f2);
-  border-radius: 6px;
+  border-radius: var(--radius-xs);
   background: var(--bg-input, #fff);
   color: var(--text-main, #3a4660);
-  font-size: 12.5px;
+  font-size: var(--fs-body-sm);
 }
 .as-edit-text {
   width: 100%;
   resize: none;
   padding: 5px 8px;
   border: 1px solid var(--border-l2, #e5e9f2);
-  border-radius: 6px;
+  border-radius: var(--radius-xs);
   background: var(--bg-input, #fff);
   color: var(--text-main, #3a4660);
-  font-size: 12.5px;
+  font-size: var(--fs-body-sm);
   line-height: 1.5;
 }
 .as-edit-input:focus, .as-edit-text:focus { outline: none; border-color: var(--color-primary, #4f6ef7); }
-/* V2.0 a11y：键盘聚焦必须可见（鼠标仍走边框变色） */
+/* Keyboard focus must stay visible. */
 .as-edit-input:focus-visible, .as-edit-text:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .as-edit-actions { display: flex; gap: 8px; margin-top: 2px; }
 .assistant-confirm-actions {
@@ -296,14 +306,14 @@ function submitRevise() {
 .assistant-confirm-btn {
   flex: 1;
   padding: 7px 0;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   border: 1px solid var(--border-l2, #e5e9f2);
   background: var(--bg-input, #fff);
   color: var(--text-main, #3a4660);
-  font-size: 13px;
+  font-size: var(--fs-body-sm);
   cursor: pointer;
 }
-.assistant-confirm-btn.small { padding: 5px 0; font-size: 12.5px; }
+.assistant-confirm-btn.small { padding: 5px 0; font-size: var(--fs-body-sm); }
 .assistant-confirm-btn.primary {
   background: var(--color-primary, #4f6ef7);
   border-color: var(--color-primary, #4f6ef7);
@@ -316,7 +326,7 @@ function submitRevise() {
 .assistant-confirm-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 .assistant-confirm-done {
   padding: 8px 12px 10px;
-  font-size: 12.5px;
+  font-size: var(--fs-body-sm);
   color: var(--color-success, #34c77b);
   line-height: 1.5;
 }

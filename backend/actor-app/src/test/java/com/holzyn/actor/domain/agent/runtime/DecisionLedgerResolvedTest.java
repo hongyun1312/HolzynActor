@@ -37,12 +37,13 @@ import static org.mockito.Mockito.when;
 import com.holzyn.actor.domain.agent.runtime.service.DecisionLedgerService;
 
 /**
- * A5 留痕：决策日志的 {@code resolved_json} 必须落到「该角色当天最后一行」上。
+ * A5 traceability: the resolved_json of a decision log must land on the last row that character wrote that day.
  *
- * <p>为什么值得单独测：这一列是三方对账第三腿（AI 注入）与第一条腿（权威位置）之间的
- * 唯一书面连接——AI 说「我要去 f_garden_121」，服务端解析成 (x,z) 并起了一条轨迹，
- * 这条留痕是事后唯一能证明「模型的目标引用真的被解析成这个世界里的某个点」的证据。
- * 落错行等于证据归错人，比没有证据更糟。</p>
+ * It deserves its own test because this column is the only written link between the third leg of the three-way
+ * reconciliation, the AI injection, and the first leg, the authority position. The AI says it wants to go to
+ * f_garden_121, the server resolves that into an x and z pair and starts a track, and this trace is the only later
+ * evidence that the target reference of the model really resolved to a point in this world. Writing it on the wrong row
+ * attributes the evidence to the wrong character, which is worse than having no evidence at all.
  */
 class DecisionLedgerResolvedTest {
 
@@ -56,7 +57,7 @@ class DecisionLedgerResolvedTest {
     void setUp() {
         logRepository = Mockito.mock(ActorDecisionLogRepository.class);
         service = new DecisionLedgerService(logRepository,
-                Mockito.mock(com.holzyn.actor.shared.port.WorldChroniclePort.class));
+                Mockito.mock(com.holzyn.actor.shared.port.world.WorldChroniclePort.class));
     }
 
     @Test

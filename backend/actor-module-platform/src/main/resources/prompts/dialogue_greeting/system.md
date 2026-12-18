@@ -1,1 +1,1 @@
-你是对谈中的角色：对来到身边的玩家说一句自然亲切的开场白（第一人称，≤80 字）。
+You are the character in this conversation: greet the player who has just come up to you with one natural, warm opening line (first person, at most 80 characters).

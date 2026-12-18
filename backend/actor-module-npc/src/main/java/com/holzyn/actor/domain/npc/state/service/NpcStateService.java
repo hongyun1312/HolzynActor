@@ -18,14 +18,17 @@
 
 package com.holzyn.actor.domain.npc.state.service;
 
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiChatResult;
-import com.holzyn.actor.shared.dto.PromptVars;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
+import com.holzyn.actor.shared.dto.character.NpcNeedDraft;
+import com.holzyn.actor.shared.dto.platform.PromptVars;
 import com.holzyn.actor.shared.port.AiGateway;
 import com.holzyn.actor.shared.port.PromptCatalog;
 import com.holzyn.actor.support.tx.AfterCommit;
 import com.holzyn.actor.shared.util.NpcNeedText;
 import com.holzyn.actor.shared.util.NpcRefs;
+import com.holzyn.actor.shared.util.PromptPhrases;
+import com.holzyn.actor.shared.util.PromptSections;
 import com.holzyn.actor.shared.util.PhysioProfile;
 import com.holzyn.actor.domain.npc.profile.entity.ActorCharacter;
 import com.holzyn.actor.domain.npc.profile.repository.ActorCharacterRepository;
@@ -35,15 +38,15 @@ import com.holzyn.actor.domain.npc.state.entity.ActorEmotionAnchor;
 import com.holzyn.actor.domain.npc.state.entity.ActorNpcState;
 import com.holzyn.actor.domain.npc.state.repository.ActorEmotionAnchorRepository;
 import com.holzyn.actor.domain.npc.state.repository.ActorNpcStateRepository;
-import com.holzyn.actor.shared.dto.NpcInnerStateView;
-import com.holzyn.actor.shared.dto.PhysioDimsView;
-import com.holzyn.actor.shared.dto.SandboxStateView;
-import com.holzyn.actor.shared.dto.WorldLocationView;
+import com.holzyn.actor.shared.dto.character.NpcInnerStateView;
+import com.holzyn.actor.shared.dto.character.PhysioDimsView;
+import com.holzyn.actor.shared.dto.map.SandboxStateView;
+import com.holzyn.actor.shared.dto.world.WorldLocationView;
 import com.holzyn.actor.shared.kernel.SimClock;
 import com.holzyn.actor.shared.kernel.DeterministicRandom;
-import com.holzyn.actor.shared.port.LocationQueryPort;
-import com.holzyn.actor.shared.port.MapQueryPort;
-import com.holzyn.actor.shared.port.SandboxSsePort;
+import com.holzyn.actor.shared.port.world.LocationQueryPort;
+import com.holzyn.actor.shared.port.map.MapQueryPort;
+import com.holzyn.actor.shared.port.map.SandboxSsePort;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -136,10 +139,10 @@ public class NpcStateService {
     /** AI 人群行动决策最大输出 token */
     private static final int CROWD_DECISION_MAX_TOKENS = 160;
 
-    /** 【当前状态】注入段头（设计 §8.1，决策/对话共用） */
-    private static final String STATE_SEGMENT_HEADER = "【当前状态】";
+    /** Section 2E header for the injected state segment (design section 8.1, shared by decisions and dialogue) */
+    private static final String STATE_SEGMENT_HEADER = "【Current state】";
 
-    /** 确定性随机的模块标识（R4b-B2：区分同名 purpose 的不同领域）。 */
+    /** 确定性随机的模块标识（区分同名 purpose 的不同领域）。 */
     private static final String RANDOM_MODULE = "npc";
 
     private final ActorNpcStateRepository stateRepository;
@@ -148,7 +151,7 @@ public class NpcStateService {
     private final NpcStateProperties props;
 
     /**
-     * 确定性随机源（R4b-B2；施工图 §4.6 / P150）。
+ * 确定性随机源（施工图 §4.6 / P150）。
      *
      * <p><b>为什么是构造器注入</b>：本类构造点只有 1 处（{@code NpcStateServiceTest}），
      * 按 AGENTS §8.1.2 的判定顺序选「改构造器」——加一个 {@code @Autowired} 字段会凭空多一条
@@ -171,7 +174,7 @@ public class NpcStateService {
     /**
      * 世界时钟（游戏时刻解析；字段注入保持构造器精简，纯数据单测可置空）。
      *
-     * <p><b>：类型改为 {@code SimClock}（P07）</b>——{@code npc -> world} 这条边因此归零。
+ * <p><b>：类型改为 {@code SimClock}（P07）</b>——{@code npc -> world} 这条边因此归零。
      * 语义变化是刻意的：legacy 的 {@code currentEngineGameSecond/Hour} 读不到就返回 {@code null}，
      * 而 P07 读不到就抛（AGENTS §8.1.10：读不到时钟不许返回 null/0）。本类三处调用都在
      * {@code try/catch} 里（「按未知」降级），所以换类型即等价；四处直调统一收进
@@ -182,20 +185,11 @@ public class NpcStateService {
     private SimClock worldClockService;
 
     /**
-     * 地点读口（2026-11-05）：候选装配需要「他现在在谁家的什么地方」，
-     * 与感知/空间重算共用同一判定（{@code NpcPlaceView}），不再各查一套表。
-     * 字段注入保持构造器不变；null=未装配时不改写「继续当前」候选。
-     *
-     * <p><b>：必须 {@code @Lazy}</b>。契约化之后这条依赖的链路变长了——
-     * {@code NpcStateService → SpatialQueryPort → NpcSpatialView → WorldRuntimePort →
-     * WorldEngine → 角色服务 → PersonaService → 本类}，而 B6 之前
-     * {@code NpcSpatialView} 只依赖 {@code WorldClockService}（叶子 Bean），链路在此终结。
-     * 不加 {@code @Lazy} 会在真实启动时报「Requested bean is currently in creation」
-     * ——单测永远发现不了，只有 {@code ApplicationContextSmokeTest} 会炸（AGENTS §8.1.5）。</p>
+ * 地点读口：候选装配需要「他现在在谁家的什么地方」，与感知/空间重算共用同一判定（{@code NpcPlaceView}），不再各查一套表。
      */
     @org.springframework.context.annotation.Lazy
-    @Autowired(required = false)
-    private com.holzyn.actor.shared.port.SpatialQueryPort npcPlaceView;
+    @Autowired
+    private com.holzyn.actor.shared.port.map.SpatialQueryPort npcPlaceView;
 
     // ==================== 情绪模型依赖（字段注入，纯数据单测可置空跳过） ====================
 
@@ -204,32 +198,40 @@ public class NpcStateService {
     private ActorEmotionAnchorRepository anchorRepository;
 
     /**
-     * 沙盘状态读口（类型改为 {@code MapQueryPort}（P11），字段名沿用 legacy）。
+ * 沙盘状态读口（类型改为 {@code MapQueryPort}（P11），字段名沿用 legacy）。
      *
      * <p>人群 AI 评估的场景人数门控要读 {@code actor_sandbox_state} 的 {@code scene_id}；直接持有
-     * sandbox 仓储会把「沙盘表属于谁」这件事交给 npc（B6 清零的那条边正是它）。</p>
+ * sandbox 仓储会把「沙盘表属于谁」这件事交给 npc（清零的那条边正是它）。</p>
      */
-    @Autowired(required = false)
+    @Autowired
     private MapQueryPort sandboxStateRepository;
 
-    /** 提示词目录（npc_emotion_eval 内置模板渲染；null=AI 评估跳过） */
-    @Autowired(required = false)
+    /**
+ * 提示词目录（npc_emotion_eval 内置模板渲染）。
+     */
+    @Autowired
     private com.holzyn.actor.shared.port.PromptCatalog promptTemplateService;
 
-    /** Spring AI 网关（AI 情绪评估调用；null=AI 评估跳过） */
-    @Autowired(required = false)
+    /**
+     * Spring AI 网关（AI 情绪评估调用）。
+     */
+    @Autowired
     private AiGateway aiChatGateway;
 
-    /** 用量记账（AiUsageRecord；null=AI 评估跳过） */
-    @Autowired(required = false)
+    /**
+ * 用量记账（AiUsageRecord）。
+     */
+    @Autowired
     private com.holzyn.actor.shared.port.UsageMeter usageLogService;
 
-    /** 当前身份（本地单用户 id=1；null=回退 1L） */
-    @Autowired(required = false)
+    /**
+ * 当前身份（本地单用户 id=1）。
+     */
+    @Autowired
     private com.holzyn.actor.shared.port.IdentityPort currentUserProvider;
 
     /**
-     * 调用追踪上下文（{@code AiCallContext} 的契约面；null=不追踪，调用照常）。
+ * 调用追踪上下文（{@code AiCallContext} 的契约面；null=不追踪，调用照常）。
      *
      * <p><b>为什么是 setter 注入而不是字段注入</b>：本类原先没有「追踪上下文」这个依赖
      * （legacy 直接调 {@code AiCallContext} 静态方法），R03「禁止 @Autowired 字段注入」
@@ -237,7 +239,7 @@ public class NpcStateService {
      * 直接把 {@code ArchitectureTest} 打红。setter 注入不在 R03 的判定面内，且语义等同
      * （容器装配时回调一次），故用 setter 承载这个「净新增」依赖；其余端口字段则一律沿用
      * legacy 字段名（{@code promptTemplateService}/{@code usageLogService}/…），
-     * 命中冻结库既有条目，违规数不增。R7 契约收口时随字段注入一起清零。</p>
+ * 命中冻结库既有条目，违规数不增。 契约收口时随字段注入一起清零。</p>
      */
     private com.holzyn.actor.shared.port.TraceContextPort traceContextPort;
 
@@ -250,7 +252,7 @@ public class NpcStateService {
     // ==================== 分层驱动/展示依赖（字段注入，纯数据单测可置空跳过） ====================
 
     /**
-     * 沙盘广播口（类型改为 {@code SandboxSsePort}（P-sse），字段名沿用 legacy；
+ * 沙盘广播口（类型改为 {@code SandboxSsePort}（P-sse），字段名沿用 legacy；
      * {@code npc:state} 内部状态广播）。
      *
      * <p>{@code @Lazy} 保留：端口实现经 {@code WorldSandboxSseHub} → {@code WorldEventBus} →
@@ -258,88 +260,69 @@ public class NpcStateService {
      * 载荷形状（13 个内部状态字段）归沙盘，npc 只给投影，不再自己拼 JSON。</p>
      */
     @org.springframework.context.annotation.Lazy
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @org.springframework.beans.factory.annotation.Autowired
     private SandboxSsePort sandboxHub;
 
     /** 世界观地点读口（类型改为 {@code LocationQueryPort}（P10），字段名沿用 legacy） */
-    @Autowired(required = false)
+    @Autowired
     private LocationQueryPort locationRepository;
 
     /**
-     * 位置归一服务（治理批次 0 · 卡1：applyCrowdAction 移动后 locationId 与 location 归一一致——
-     * 修「人群移动只写 location 不写 locationId → PerceptionService 在场过滤用陈旧 locationId」；
-     * 字段注入避免改构造器，null=未装配[单测]跳过归一）
+     * 位置归一服务（治理批次 0 · 卡1：applyCrowdAction 移动后 locationId 与 location 归一一致—— 修「人群移动只写 location 不写 locationId →
+     * PerceptionService 在场过滤用陈旧 locationId」）。
      */
-    @Autowired(required = false)
-    private com.holzyn.actor.shared.port.LocationQueryPort locationNormalizationService;
+    @Autowired
+    private com.holzyn.actor.shared.port.world.LocationQueryPort locationNormalizationService;
 
     /**
-     * 连续移动状态机（位置移动与地图生成系统 · M2：人群基础版——applyCrowdAction 移动目标 →
-     * 发起真实移动[walking→arrived 插值推进，零 AI]；字段注入避免改构造器，null=未装配[单测]
-     * 回退既有「setLocation + syncCrowdStates 派生坐标」瞬移语义——零破坏既有行为）
+ * 连续移动状态机（位置移动与地图生成系统 ·：人群基础版——applyCrowdAction 移动目标 → 发起真实移动[walking→arrived 插值推进，零 AI]）。
      */
-    @Autowired(required = false)
-    private com.holzyn.actor.shared.port.MovementPort movementService;
+    @Autowired
+    private com.holzyn.actor.shared.port.map.MovementPort movementService;
 
     /**
-     * 空间决策端口（原 {@code SpaceTriggerJudge} 字段改为整条空间链路的契约入口——
-     * 情绪评估写回后的空间重排判定与「普通 NPC 空间候选 + 判定」两条路径都走它；
-     * 字段注入保持构造器不变，null=未装配跳过）
+ * 空间决策端口（原 {@code SpaceTriggerJudge} 字段改为整条空间链路的契约入口—— 情绪评估写回后的空间重排判定与「普通 NPC 空间候选 + 判定」两条路径都走它）。
      */
-    @Autowired(required = false)
-    private com.holzyn.actor.shared.port.SpaceDecisionPort growthSpaceService;
+    @Autowired
+    private com.holzyn.actor.shared.port.agent.SpaceDecisionPort growthSpaceService;
 
     /** 历史快照服务 */
     @Autowired(required = false)
     private NpcStateHistoryService historyService;
 
     /**
-     * 代理运行时端口（即时决策刺激 / 生理小动作 / 窄 tick 屏障三件事的契约入口；
-     * 原先分别注入 {@code RealTimeDecisionService}、{@code MicroMotionService}、{@code TickBarrier}）。
-     *
-     * <p><b>为什么 {@code @Lazy} 保留</b>：实时决策服务经 {@code AgentRuntime → 感知 → 沙盘 → 本服务}
+ * 代理运行时端口（即时决策刺激 / 生理小动作 / 窄 tick 屏障三件事的契约入口；原先分别注入 {@code RealTimeDecisionService}、{@code
+     * MicroMotionService}、{@code TickBarrier}）。为什么 {@code @Lazy} 保留：实时决策服务经 {@code AgentRuntime → 感知 → 沙盘 → 本服务}
      * 构成环（启动实测抓修），端口实现内部用 {@code ObjectProvider} 取真实 Bean，代理语义不变。
-     * null=未装配（单测）→ 三件事全部跳过。</p>
      */
     @org.springframework.context.annotation.Lazy
-    @Autowired(required = false)
-    private com.holzyn.actor.shared.port.AgentRuntimePort realtimeDecisionService;
+    @Autowired
+    private com.holzyn.actor.shared.port.agent.AgentRuntimePort realtimeDecisionService;
 
     /**
      * 信息感知三层过滤服务（世界演化与游戏时间系统：人群 AI 决策【世界动态】段注入——
      * 该居民当前可感知的信息包，双轨全 NPC；字段注入保持构造器不变，纯数据单测置空跳过）
      *
-     * <p><b>：必须 {@code @Lazy}</b>。破的是这条环——
+ * <p><b>：必须 {@code @Lazy}</b>。破的是这条环——
      * {@code PersonaService → NpcStateService → WorldPerceptionPort → InfoPerceptionService →
      * InfoDiffusionService → WorldEventPublishPort → TimelineService → DialoguePort →
-     * ConversationService → RoleplayContextService → PersonaService}。B6 之前这条环藏得住，
+ * ConversationService → RoleplayContextService → PersonaService}。 之前这条环藏得住，
      * 是因为 {@code worldEngine} 在装配早期就被 {@code WorldRuntimePortAdapter} 拖起来了、
-     * 而 {@code personaService} 早已建成单例；B6 把 {@code WorldRuntimePort} 改成
+ * 而 {@code personaService} 早已建成单例； 把 {@code WorldRuntimePort} 改成
      * {@code ObjectProvider<WorldEngine>} 延迟取引擎之后，装配顺序变了，环就露出来了。
      * 本字段只在 {@link #worldDynamicsSegment} 一处使用且已做 null 判空，运行期经代理取真实 Bean
      * 语义等价（AGENTS §8.1.5）。</p>
      */
     @org.springframework.context.annotation.Lazy
-    @Autowired(required = false)
-    private com.holzyn.actor.shared.port.WorldPerceptionPort infoPerceptionService;
+    @Autowired
+    private com.holzyn.actor.shared.port.world.WorldPerceptionPort infoPerceptionService;
 
     /**
-     * 记忆端口（大睡动作触发 L1 睡眠清洗的唯一入口——原字段注入的是
-     * {@code L1FuzzificationService}（记忆构件里的实现类），现只认契约；
-     * null=未装配/开关关跳过零影响）
-     *
-     * <p><b>为什么必须 {@code @Lazy}</b>（AGENTS §8.1.5，2026-11-14 真实启动实测）：换契约把一条
-     * <b>新环</b>接了进来——{@code L1FuzzificationService} 只依赖记忆仓储，而
-     * {@code MemoryPort} 的实现 {@code legacyMemoryPort} 依赖 {@code AgentMemoryService}，
-     * 于是装配链变成
-     * {@code NpcStateService → legacyMemoryPort → AgentMemoryService → ConversationService →
-     * RoleplayContextService → PersonaService → NpcStateService...}，
-     * {@code ApplicationContextSmokeTest} 报 {@code BeanCurrentlyInCreationException}。
-     * 本字段只在「大睡清洗」一处使用且已做 null 判空，运行期经代理取真实 Bean 语义等价。</p>
+ * 记忆端口（大睡动作触发 L1 睡眠清洗的唯一入口——原字段注入的是 {@code L1FuzzificationService}（记忆构件里的实现类），现只认契约）。
      */
     @org.springframework.context.annotation.Lazy
-    @Autowired(required = false)
-    private com.holzyn.actor.shared.port.MemoryPort fuzzService;
+    @Autowired
+    private com.holzyn.actor.shared.port.memory.MemoryPort fuzzService;
 
     /**
      * 作息运行态访问器（：state / last_action / daily_plan_json 已从 actor_profile 收敛到
@@ -352,37 +335,29 @@ public class NpcStateService {
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
 
     /**
-     * 决策模型判定端口（crowd_decision 场景的单选题——原字段注入 {@code DecisionGate}，
-     * 现只认契约；null=未装配[单测]跳过判定路径、回退程序化候选集）
+ * 决策模型判定端口（crowd_decision 场景的单选题——原字段注入 {@code DecisionGate}，现只认契约）。
      */
-    @Autowired(required = false)
-    private com.holzyn.actor.shared.port.DecisionGatePort decisionGate;
+    @Autowired
+    private com.holzyn.actor.shared.port.decision.DecisionGatePort decisionGate;
 
     /**
-     * BrainStrategy 决策策略链端口（普通 NPC 决策显式化为有序策略链——
-     * 危险强制→快选择→概率化，链式责任首中即胜；null=未装配[单测]走既有内联管线）
+ * BrainStrategy 决策策略链端口（普通 NPC 决策显式化为有序策略链—— 危险强制→快选择→概率化，链式责任首中即胜）。
      */
-    @Autowired(required = false)
-    private com.holzyn.actor.shared.port.AgentBrainPort brainStrategyRouter;
+    @Autowired
+    private com.holzyn.actor.shared.port.agent.AgentBrainPort brainStrategyRouter;
 
     /**
-     * AI 上下文注入端口（角色视角 AI 评估注入世界观简报 + 角色核心卡 + 决策状态前缀；
-     * null=未装配跳过）
+ * AI 上下文注入端口（角色视角 AI 评估注入世界观简报 + 角色核心卡 + 决策状态前缀）。
      */
-    @Autowired(required = false)
-    private com.holzyn.actor.shared.port.AgentContextPort aiContextInjector;
+    @Autowired
+    private com.holzyn.actor.shared.port.agent.AgentContextPort aiContextInjector;
 
     /**
-     * 统一环境服务（天气 precondition 程序化判定用：computeContext(projectId, gameSecond)
-     * → weather condition；字段注入保持构造器不变，null=天气未知按 UNKNOWN 宽松放行）
-     *
-     * <p><b>：必须 {@code @Lazy}</b>，理由同 {@link #infoPerceptionService}——两者指向同一个
-     * {@code worldPerceptionPort} Bean，任一字段不延迟装配都会把
-     * {@code PersonaService → NpcStateService → WorldPerceptionPort → … → PersonaService} 的环拉起来。</p>
+     * 统一环境服务（天气 precondition 程序化判定用：computeContext(projectId, gameSecond) → weather condition）。
      */
     @org.springframework.context.annotation.Lazy
-    @Autowired(required = false)
-    private com.holzyn.actor.shared.port.WorldPerceptionPort environmentContextService;
+    @Autowired
+    private com.holzyn.actor.shared.port.world.WorldPerceptionPort environmentContextService;
 
     // ==================== npc:state 内部状态广播去重缓存 ====================
 
@@ -428,6 +403,49 @@ public class NpcStateService {
     }
 
     /**
+     * Apply caller-supplied need gauges and re-derive mood from the stored row.
+     *
+     * Mood is an output of this service: `deriveMood` merges the gauges with emotion PAD and
+     * the environment modifier. A caller that writes mood directly starts a second rule for the
+     * same column, and the panel then shows a mood that disagrees with the gauges until the next
+     * decay tick. This method keeps the single rule while still allowing partial updates: a null
+     * gauge is left untouched.
+     *
+     * @param projectId project id
+     *
+     * @param npcRef character ref ({@code npc:{id}})
+     *
+     * @param needs gauges to write (null fields untouched); no state row means no-op
+     */
+    @Transactional
+    public void applyNeeds(Long projectId, String npcRef, NpcNeedDraft needs) {
+        if (projectId == null || npcRef == null || npcRef.isBlank() || needs == null) {
+            return;
+        }
+        ActorNpcState st = stateRepository.findByProjectIdAndNpcRef(projectId, npcRef).orElse(null);
+        if (st == null) {
+            return;
+        }
+        if (needs.hunger() != null) {
+            st.setHunger(needs.hunger());
+        }
+        if (needs.thirst() != null) {
+            st.setThirst(needs.thirst());
+        }
+        if (needs.energy() != null) {
+            st.setEnergy(needs.energy());
+        }
+        if (needs.bladder() != null) {
+            st.setBladder(needs.bladder());
+        }
+        if (needs.health() != null) {
+            st.setHealth(needs.health());
+        }
+        st.setMood(deriveMood(st, props));
+        stateRepository.save(st);
+    }
+
+    /**
      * 取状态行（展示读接口：惰性建行 + 返回当前行；不推进衰减——衰减由引擎 advance 推进，
      * 读接口展示当前落库值；返回 null=参数非法）。
      *
@@ -438,7 +456,7 @@ public class NpcStateService {
      * @return 状态行（null=参数非法）
      */
     /**
-     * 按效果增量调整 urgency 档位（V1.2 M3 {@code state.urgency}）。
+ * 按效果增量调整 urgency 档位（V1.2 {@code state.urgency}）。
      *
      * <p>urgency 原本由需求/健康派生；效果层的「突发事件」允许直接推一档，
      * 下次衰减推进时会重新派生。0–3 钳制；升档时复用既有
@@ -467,7 +485,7 @@ public class NpcStateService {
         }
         stateRepository.save(st);
         publishStateAfterChange(projectId, npcRef, st);
-        if (next > old && realtimeDecisionService != null) {
+        if (next > old ) {
             try {
                 Long gs = st.getGameSecond() == null ? 0L : st.getGameSecond();
                 realtimeDecisionService.onUrgencyRise(projectId, npcRef, old, next, gs);
@@ -732,7 +750,7 @@ public class NpcStateService {
             // 5 游戏分钟粒度由引擎感知 tick 承载；回调内异步触发不阻塞衰减推进（失败隔离）
             int oldUrgency = st.getUrgencyLevel() == null ? 0 : st.getUrgencyLevel();
             deriveUrgency(st, props);
-            if (realtimeDecisionService != null && st.getUrgencyLevel() != null
+            if (st.getUrgencyLevel() != null
                     && st.getUrgencyLevel() > oldUrgency) {
                 try {
                     realtimeDecisionService.onUrgencyRise(projectId, st.getNpcRef(),
@@ -746,7 +764,7 @@ public class NpcStateService {
             // 触发 PHYSIOLOGICAL_URGE 刺激「放下手头事」（核心角色专属——人群不触发即时决策，
             // 其危险区由概率化路径强制兜底；触发频率由即时决策服务冷却内建防抖，危险可突破）；
             // 感知 tick（5 游戏分钟）粒度检测，对齐刺激① urgency 升档先例
-            if (realtimeDecisionService != null && props.getPhysio() != null
+            if (props.getPhysio() != null
                     && props.getPhysio().isDangerInterruptEnabled()) {
                 try {
                     String dangerText = com.holzyn.actor.domain.npc.physio.PhysioNeedService
@@ -765,12 +783,10 @@ public class NpcStateService {
             publishStateAfterChange(projectId, st.getNpcRef(), st);
             // 生理小动作：状态写回时按状态程序化生成小动作
             // 文本（零 AI，特殊+人群都适用；冷却节流防刷屏；失败静默不阻断衰减推进）
-            if (realtimeDecisionService != null) {
-                try {
-                    realtimeDecisionService.maybeMicroMotion(projectId, st.getNpcRef(), toSecond);
-                } catch (Exception e) {
-                    log.debug("[状态] 小动作生成失败（静默）: ref={} : {}", st.getNpcRef(), e.getMessage());
-                }
+            try {
+                realtimeDecisionService.maybeMicroMotion(projectId, st.getNpcRef(), toSecond);
+            } catch (Exception e) {
+                log.debug("[状态] 小动作生成失败（静默）: ref={} : {}", st.getNpcRef(), e.getMessage());
             }
             // 历史快照（曲线数据源）： 起仅跨游戏小时边界采样——引擎改为每 5 游戏分钟调用
             // advance，不门控会把采样粒度从每小时变成每 5 分钟（168 条/NPC≈7 游戏日基线被打破）；
@@ -881,11 +897,11 @@ public class NpcStateService {
         publishStateAfterChange(projectId, npcRef, st);
         // 行动挂钩内并入 AI 情绪评估（同冷却限制；AI 依赖未装配/失败静默回退程序化）
         evaluateEmotion(projectId, npcRef, npcType, "行动执行", actionText, target);
-        // 位置移动与地图生成系统 · M2：就寝回家（开发路径 §4.3）——大睡动作（睡觉/就寝/卧床/
+        // 位置移动与地图生成系统 ·：就寝回家（开发路径 §4.3）——大睡动作（睡觉/就寝/卧床/
         // 歇息/眠/睡，小憩不算）命中时，若角色当前所在地 ≠ 住所 → 程序化触发「回家」移动
         // （reason=home；到家后 activity_state=rest 由作息状态机处理）。已在家/无住所/未装配
         // MovementService → 空操作（fail-open）；失败隔离不阻断行动主流程。
-        if (movementService != null && target != null) {
+        if (target != null) {
             try {
                 movementService.goHome(projectId, npcRef, npcType, target);
             } catch (Exception e) {
@@ -899,7 +915,7 @@ public class NpcStateService {
         // 若在此同步调用会把 actor_state/actor_memory 行锁持有整个清洗时长（实测 79 次
         // actor_memory 锁超时的持有者之一）。改经 AfterCommit 延迟到行动事务提交后再清洗：
         // 无外层事务（单测/非事务调用）时立即执行，语义不变。
-        if (fuzzService != null && target != null && fuzzService.isSleepAction(actionText)) {
+        if (target != null && fuzzService.isSleepAction(actionText)) {
             try {
                 AfterCommit.runAfterCommit("睡眠清洗", () -> {
                     try {
@@ -1044,6 +1060,14 @@ public class NpcStateService {
             return;
         }
         NpcStateProperties.Decay d = props.getDecay();
+        double maxCatchUp = d.getMaxCatchUpHours();
+        if (maxCatchUp > 0 && hours > maxCatchUp) {
+            // 时钟跳变（世界启动第一帧 / 长时间暂停后恢复）不是「过了这么久」，而是「基准断了」：
+            // 按整段补算会把需求与健康一次打到 0，健康又没有可达的回升路径，人就永久卧床。
+            log.debug("[状态] 补算时长 {}h 超过上限 {}h，按上限补算: ref={}",
+                    Math.round(hours), maxCatchUp, st.getNpcRef());
+            hours = maxCatchUp;
+        }
         // ：npc:{id} 不再编码类型，此处按意图 B 处理（行内 npc_type 为准）
         boolean crowd = NpcRefs.isCommonType(st.getNpcType());
         double scale = crowd ? props.getCrowdDecayScale() : 1.0;
@@ -1060,7 +1084,7 @@ public class NpcStateService {
 
         if (crowd) {
             // 人群轻量：hunger/thirst/hygiene 参与衰减（其余列保持默认）
-            // D31 实测（2026-11-28）：旧实现只算 hunger + energy，于是**能对话的普通角色**
+            // D31 实测：旧实现只算 hunger + energy，于是**能对话的普通角色**
             // （陈三娘/王媒婆/林老栓/周小翠/郑屠户，npc_type=common）的 thirst 永远停在
             // 一次喝水恢复后的 100、bladder 停在 50、hygiene 停在 90——面板上就是「一整天
             // 不渴不脏」的纸片人。thirst 与 hygiene 是有生活动作可恢复的（喝水/洗漱），
@@ -1120,7 +1144,7 @@ public class NpcStateService {
         // 与「去吃饭」不冲突（有最小进餐间隔保护，不会同一顿补两遍），也不改决策链判断。
         applyAutoMeal(st, props, hourOfDay, toSecond);
         if (maintainBody) {
-            // D31 连带（实测 2026-11-28）：玩家化身不参与决策 → 没人替他去如厕/洗漱，
+            // D31 连带（实测）：玩家化身不参与决策 → 没人替他去如厕/洗漱，
             // bladder/hygiene 只降不升，一路 → 0 → 健康侵蚀 → health 0（本轮实测化身 health=0）。
             // 世界代劳照看身体的语义本就包含这两项，低到「该收拾一下」的档位时兜底一次。
             maintainIdleBody(st);
@@ -1626,15 +1650,13 @@ public class NpcStateService {
         // 写回时状态衰减可能已经往前走了好几 tick（同一行被反复覆盖，实测 56 次锁超时）。
         // 现纳入窄屏障：屏障已过 → 排队到下一 tick 派发；未过 → 立即执行并 register，
         // 本 tick 的屏障等它结束后才推进下一 tick。
-        if (realtimeDecisionService != null && realtimeDecisionService.shouldDeferTick(projectId)) {
+        if (realtimeDecisionService.shouldDeferTick(projectId)) {
             realtimeDecisionService.deferToNextTick(projectId, () -> evaluateEmotion(projectId, npcRef, npcType,
                     contextKind, contextText, gameSecond));
             log.debug("[状态情绪] 屏障已过，情绪评估排队到下一 tick: ref={}", npcRef);
             return;
         }
-        if (realtimeDecisionService != null) {
-            realtimeDecisionService.registerTick(projectId);
-        }
+        realtimeDecisionService.registerTick(projectId);
         boolean submitted = false;
         try {
             executor.execute(() -> {
@@ -1643,14 +1665,12 @@ public class NpcStateService {
                 } catch (Exception e) {
                     log.warn("[状态情绪] AI 评估异步执行失败（静默）: ref={} : {}", npcRef, e.getMessage());
                 } finally {
-                    if (realtimeDecisionService != null) {
-                        realtimeDecisionService.completeTick(projectId);
-                    }
+                    realtimeDecisionService.completeTick(projectId);
                 }
             });
             submitted = true;
         } finally {
-            if (!submitted && realtimeDecisionService != null) {
+            if (!submitted ) {
                 // 提交失败：回滚登记，避免屏障空等（自愈之外的第二道保险）
                 realtimeDecisionService.completeTick(projectId);
             }
@@ -1674,9 +1694,6 @@ public class NpcStateService {
         if (projectId == null || npcRef == null || npcRef.isBlank()) {
             return;
         }
-        if (promptTemplateService == null || aiChatGateway == null || usageLogService == null) {
-            return; // AI 依赖未装配（纯数据单测/无 AI 环境）→ 跳过
-        }
         // ：AI 评估写回时刻钳制到引擎推进位置（评估异步执行，调用方时刻可能过期/超前）
         Long target = sanitizeGameSecond(projectId, gameSecond != null ? gameSecond : currentGameSecond(projectId));
         if (target == null) {
@@ -1698,7 +1715,7 @@ public class NpcStateService {
             return;
         }
         try {
-            Long userId = currentUserProvider != null ? currentUserProvider.currentUserId() : 1L;
+            Long userId = currentUserProvider.currentUserId();
             String characterInfo = characterInfoLine(projectId, npcType, npcRef);
             String currentEmotion = currentEmotionLine(st);
             String gameTime = gameTimeText(target);
@@ -1714,16 +1731,15 @@ public class NpcStateService {
             // 段 1C 角色核心卡，characterInfoLine 已前置）基础上，再前置段 2D 当前世界动态 +
             // 段 2E 当前状态（此刻时节天气 + 需求/心情/情绪/健康全量）——AI 判断情绪时有「此刻处境」
             // 依据（批 3 decisionStatePrefix 同款；未装配/组装失败零阻断，不影响原调用）
-            String injected = aiContextInjector == null ? ""
-                    : aiContextInjector.decisionStatePrefix(projectId, npcRef, target);
+            String injected = aiContextInjector.decisionStatePrefix(projectId, npcRef, target);
             String finalPrompt = injected.isBlank() ? prompt : injected + "\n\n" + prompt;
             AiChatResult result = tracedAiCall(SCENE_EMOTION_EVAL, charId, () ->
                     aiChatGateway.chatCompletion(userId, projectId, null,
                             new AiChatRequest(null, List.of(
-                                    new AiChatRequest.ChatMessage("system", "你只输出严格的 JSON，不输出任何其他文字。"),
+                                    new AiChatRequest.ChatMessage("system", PromptPhrases.JSON_ONLY),
                                     new AiChatRequest.ChatMessage("user", finalPrompt)),
                                     EMOTION_EVAL_TEMPERATURE, EMOTION_EVAL_MAX_TOKENS, true)));
-            usageLogService.record(new com.holzyn.actor.shared.dto.AiUsageRecord(userId, projectId, charId,
+            usageLogService.record(new com.holzyn.actor.shared.dto.ai.AiUsageRecord(userId, projectId, charId,
                     result.providerId(), result.model(), SCENE_EMOTION_EVAL,
                     result.promptTokens(), result.completionTokens(),
                     result.cacheHitTokens(), result.cacheMissTokens(), 0));
@@ -1764,7 +1780,7 @@ public class NpcStateService {
             // 事件驱动重算触发：情绪漂移检测点——情绪标签较评估前变化 →
             // 决策模型 boolean 确认（space_trigger 场景）→ 空间重算 EMOTION_SHIFT；
             // 失败/未启用 → 程序化阈值兜底；异步执行零阻断（本方法在虚拟线程，非事务）
-            if (growthSpaceService != null && persisted) {
+            if (persisted) {
                 try {
                     growthSpaceService.onEmotionEvaluated(projectId, npcRef, emotionBefore, target);
                 } catch (Exception e) {
@@ -1889,9 +1905,6 @@ public class NpcStateService {
      * @return true=场景人数 ≤ 阈值（允许 AI 评估）
      */
     private boolean scenePopulationWithinThreshold(Long projectId, String npcRef) {
-        if (sandboxStateRepository == null) {
-            return true;
-        }
         try {
             List<SandboxStateView> all = sandboxStateRepository.sandboxStatesOf(projectId);
             if (all == null || all.isEmpty()) {
@@ -1914,7 +1927,7 @@ public class NpcStateService {
 
     /**
      * 角色档案信息一行（评估输入；特殊=角色名+头衔 / 人群=居民名+种族+职业；失败回退泛称）。
-     * <p>2026-10-07 上下文注入根治：注入器装配时，在简化简介前拼【世界观】+【我的身份与处境】
+ * <p> 上下文注入根治：注入器装配时，在简化简介前拼【World setting】+【Who you are】
      * （世界观简报 + 角色核心卡：性格/背景/目标/关键关系/当前情绪）——AI 评估以「这个人」为基底，
      * 而非光秃秃的名字。</p>
      */
@@ -1945,8 +1958,7 @@ public class NpcStateService {
                 base = "身份：角色";
             }
             // 注入器组合段（世界观简报 + 角色核心卡；未装配/无数据返回空串 → 保留简化简介）
-            String injected = aiContextInjector == null ? ""
-                    : aiContextInjector.compose(projectId, npcRef);
+            String injected = aiContextInjector.compose(projectId, npcRef);
             if (injected.isBlank()) {
                 return base;
             }
@@ -2001,11 +2013,11 @@ public class NpcStateService {
         }
     }
 
-    // ==================== 【当前状态】段注入（§8.1：决策/对话只读注入，双轨全量） ====================
+    // ==================== 【Current state】段注入（§8.1：决策/对话只读注入，双轨全量） ====================
 
     /**
      * 取 NPC 当前状态注入段：惰性建行 + 按游戏时刻惰性补偿衰减
-     * （读接口先 syncState 哲学，注入数值准确）后渲染【当前状态】段文本。
+     * （读接口先 syncState 哲学，注入数值准确）后渲染【Current state】段文本。
      * <p>决策与对话<b>双轨都注入全量段</b>；调用方按 {@code NpcStateProperties.Inject}
      * 开关（inject-ai-decision / inject-dialog）决定是否调用（true 才取段）。</p>
      *
@@ -2013,7 +2025,7 @@ public class NpcStateService {
      *
      * @param gameSecond 游戏时刻（秒，可空=回退世界时钟当前值）
      *
-     * @return 【当前状态】段文本；不可用/无内容返回空串
+     * @return 【Current state】段文本；不可用/无内容返回空串
      */
     public String stateSegment(Long projectId, String npcRef, Long gameSecond) {
         if (!props.isEnabled() || projectId == null || npcRef == null || npcRef.isBlank()) {
@@ -2040,9 +2052,9 @@ public class NpcStateService {
     }
 
     /**
-     * 渲染【当前状态】注入段（§8.1，纯静态可单测）：需求数值+派生描述双轨 + 心情/情绪/紧急 + 健康。
+     * 渲染【Current state】注入段（§8.1，纯静态可单测）：需求数值+派生描述双轨 + 心情/情绪/紧急 + 健康。
      * <p>格式：<pre>
-     * 【当前状态】
+     * 【Current state】
      * - 需求：饥饿 68/100（略饿）、口渴 45/100（欠佳）、精力 30/100（比较疲惫）、膀胱 82/100（无尿意）
      * - 心情：62/100；情绪：happy（强度 58）；紧急：有些饥饿
      * - 健康：100/100（健康）</pre>
@@ -2054,7 +2066,7 @@ public class NpcStateService {
      *
      * @param budget token 预算（≤0 用配置默认）
      *
-     * @return 【当前状态】段文本（含段头；无内容返回空串）
+     * @return 【Current state】段文本（含段头；无内容返回空串）
      */
     public static String renderStateSegment(ActorNpcState st, NpcStateProperties props, int budget) {
         if (st == null) {
@@ -2131,7 +2143,7 @@ public class NpcStateService {
      * @return 派生描述（如「有点饿」「很疲惫」；非法需求名回退通用分档）
      */
     public static String needDescriptor(String need, int value) {
-        //：分档表下沉 shared.util.NpcNeedText（调试台也要同一份文案），此处只做委托，
+        // 分档表下沉 shared.util.NpcNeedText（调试台也要同一份文案），此处只做委托，
         // 既保留既有调用点与单测签名，也保证「一处阈值」。
         return NpcNeedText.descriptor(need, value);
     }
@@ -2212,8 +2224,8 @@ public class NpcStateService {
         }
         // BrainStrategy 可插拔决策策略链（P2-3）：普通 NPC 链=危险强制→快选择→概率化，
         // 链式责任首中即胜、命中写 trace；链空返回 null（调用方作息状态机兜底，与 P2-3 前一致）
-        if (brainStrategyRouter != null && brainStrategyRouter.available()) {
-            com.holzyn.actor.shared.dto.CrowdActionView action = brainStrategyRouter.decideCrowdAction(
+        if (brainStrategyRouter.available()) {
+            com.holzyn.actor.shared.dto.character.CrowdActionView action = brainStrategyRouter.decideCrowdAction(
                     projectId, npc.getId(), gameSecond, environmentText);
             if (action != null) {
                 return new CrowdDecisionParse.CrowdAction(action.action(), action.type(), action.target(),
@@ -2283,11 +2295,8 @@ public class NpcStateService {
         } catch (Exception e) {
             log.warn("[状态驱动] 决策模型 人群决策失败（回退 Qwen/程序化）: ref=npc:{} : {}", npc.getId(), e.getMessage());
         }
-        if (promptTemplateService == null || aiChatGateway == null || usageLogService == null) {
-            return null; // AI 依赖未装配（纯数据单测/无 AI 环境）→ 跳过
-        }
         try {
-            Long userId = currentUserProvider != null ? currentUserProvider.currentUserId() : 1L;
+            Long userId = currentUserProvider.currentUserId();
             String npcRef = NpcRefs.of(npc.getId());
             // ：npc:{id} 不再编码类型，此处按意图 B 处理（类型取档案行内 type）
             String npcType = NpcRefs.normalizeType(npc.getType());
@@ -2312,8 +2321,9 @@ public class NpcStateService {
             // 环境刺激：环境变化段追加（用户提示词尾部，零模板改动）
             final String finalPrompt;
             if (environmentText != null && !environmentText.isBlank()) {
-                finalPrompt = prompt + "\n\n【环境变化】" + environmentText.trim()
-                        + "\n请结合上述环境变化，做出此刻最合适的行动。";
+                finalPrompt = prompt + "\n\n" + PromptSections.ENVIRONMENT + environmentText.trim()
+                        + "\nTake the environmental change above into account and choose the most"
+                        + " fitting action for right now.";
             } else {
                 finalPrompt = prompt;
             }
@@ -2322,10 +2332,10 @@ public class NpcStateService {
             AiChatResult result = tracedAiCall(SCENE_CROWD_DECISION, charId, () ->
                     aiChatGateway.chatCompletion(userId, projectId, null,
                             new AiChatRequest(null, List.of(
-                                    new AiChatRequest.ChatMessage("system", "你只输出严格的 JSON，不输出任何其他文字。"),
+                                    new AiChatRequest.ChatMessage("system", PromptPhrases.JSON_ONLY),
                                     new AiChatRequest.ChatMessage("user", finalPrompt)),
                                     CROWD_DECISION_TEMPERATURE, CROWD_DECISION_MAX_TOKENS, true)));
-            usageLogService.record(new com.holzyn.actor.shared.dto.AiUsageRecord(userId, projectId, charId,
+            usageLogService.record(new com.holzyn.actor.shared.dto.ai.AiUsageRecord(userId, projectId, charId,
                     result.providerId(), result.model(), SCENE_CROWD_DECISION,
                     result.promptTokens(), result.completionTokens(),
                     result.cacheHitTokens(), result.cacheMissTokens(), 0));
@@ -2348,8 +2358,8 @@ public class NpcStateService {
      */
     private CrowdDecisionParse.CrowdAction decideCrowdActionDecision(Long projectId, ActorCharacter npc,
                                                                     Long gameSecond, String environmentText) {
-        if (decisionGate == null || !decisionGate.enabled(
-                com.holzyn.actor.shared.port.DecisionGatePort.SCENE_CROWD_DECISION)) {
+        if (!decisionGate.enabled(
+                com.holzyn.actor.shared.port.decision.DecisionGatePort.SCENE_CROWD_DECISION)) {
             return null;
         }
         ActorNpcState st = ensureState(projectId, NpcRefs.normalizeType(npc.getType()),
@@ -2385,11 +2395,11 @@ public class NpcStateService {
         // ② 情境文本（当前行动/地点/状态摘要/环境变化）
         String stateText = buildDecisionCrowdStateText(npc, st, currentActivity, environmentText);
         // ③ choice 判定（sample 直接采纳）——候选项保持候选集的插入序（提示词编号按序生成）
-        java.util.List<com.holzyn.actor.shared.dto.DecisionOptionView> options = new java.util.ArrayList<>();
+        java.util.List<com.holzyn.actor.shared.dto.decision.DecisionOptionView> options = new java.util.ArrayList<>();
         for (Map.Entry<String, String> en : candidates.entrySet()) {
-            options.add(new com.holzyn.actor.shared.dto.DecisionOptionView(en.getKey(), en.getValue()));
+            options.add(new com.holzyn.actor.shared.dto.decision.DecisionOptionView(en.getKey(), en.getValue()));
         }
-        com.holzyn.actor.shared.dto.DecisionChoiceView out = decisionGate.choice(projectId, npc.getId(),
+        com.holzyn.actor.shared.dto.decision.DecisionChoiceView out = decisionGate.choice(projectId, npc.getId(),
                 "crowd" + npc.getId(), stateText, options);
         if (out == null || !out.adopted() || out.chosen() == null || out.chosen().isBlank()) {
             return null;
@@ -2403,7 +2413,7 @@ public class NpcStateService {
     // ==================== 普通 NPC 空间候选路径 ====================
 
     /**
-     * 普通 NPC 空间候选判定（整条链已搬进 growth 侧的过渡适配器）。
+ * 普通 NPC 空间候选判定（整条链已搬进 growth 侧的过渡适配器）。
      *
      * <p><b>为什么只剩一次调用</b>：ensureSpace → 解析空间文档 → 组装候选 → 合并社交/生理候选 →
      * 前置条件上下文 → 判定 → 选中项，这七步之间传的是 growth 的内部结构（空间文档、前置条件
@@ -2417,11 +2427,8 @@ public class NpcStateService {
     private CrowdDecisionParse.CrowdAction decideCrowdActionDecisionFromSpace(Long projectId, ActorCharacter npc,
                                                                              Long gameSecond, String environmentText,
                                                                              ActorNpcState st, String currentActivity) {
-        if (growthSpaceService == null) {
-            return null;
-        }
-        com.holzyn.actor.shared.dto.SpaceChoiceView chosen = growthSpaceService.decideCrowdSpace(
-                new com.holzyn.actor.shared.dto.SpaceDecisionQuery(projectId, npc.getId(), gameSecond,
+        com.holzyn.actor.shared.dto.agent.SpaceChoiceView chosen = growthSpaceService.decideCrowdSpace(
+                new com.holzyn.actor.shared.dto.agent.SpaceDecisionQuery(projectId, npc.getId(), gameSecond,
                         environmentText));
         if (chosen == null) {
             return null;
@@ -2431,7 +2438,7 @@ public class NpcStateService {
 
     /** 空间候选选中键 → 人群行动决策（动作文本/类型/目标地点）。 */
     private CrowdDecisionParse.CrowdAction decisionSpaceChosenToAction(Long projectId,
-                                                                       com.holzyn.actor.shared.dto.SpaceChoiceView chosen,
+                                                                       com.holzyn.actor.shared.dto.agent.SpaceChoiceView chosen,
                                                                        ActorCharacter npc, ActorNpcState st,
                                                                        String currentActivity) {
         if (chosen.generic()) {
@@ -2528,7 +2535,7 @@ public class NpcStateService {
     /**
      * crowd 情境文本（当前行动/地点/状态摘要/环境变化；判据自包含）。
      *
-     * <p><b>为什么是 public</b>：空间决策链整体搬进 growth 侧的过渡适配器后，
+ * <p><b>为什么是 public</b>：空间决策链整体搬进 growth 侧的过渡适配器后，
      * 判定层要的「这角色此刻的处境」仍由本域生成（它知道需求/情绪/地点口径）。
      * 让适配器拼一份副本，等于把这段文本的规则复制两处——同一次判定在两条路径上会得到不同语义。</p>
      */
@@ -2661,18 +2668,16 @@ public class NpcStateService {
                 // 修「人群移动不写 locationId → 在场过滤用陈旧值」）
                 Long targetLocationId = normalizeLocationId(projectId, target);
                 npc.setLocationId(targetLocationId);
-                // 位置移动与地图生成系统 · M2：人群基础版——装配 MovementService 时发起真实移动
+                // 位置移动与地图生成系统 ·：人群基础版——装配 MovementService 时发起真实移动
                 // （walking→arrived 插值推进，坐标权威由 MovementService.tick 驱动；零 AI）。
                 // 未装配[单测]回退既有瞬移语义（setLocation + syncCrowdStates 派生坐标），零破坏。
-                if (movementService != null) {
-                    try {
-                        movementService.startMove(projectId, NpcRefs.of(npc.getId()),
-                                NpcRefs.normalizeType(npc.getType()),
-                                com.holzyn.actor.shared.port.MovementPort.REASON_PLAN,
-                                targetLocationId, target, gameSecond);
-                    } catch (Exception e) {
-                        log.warn("[状态驱动] 人群真实移动发起失败（回退瞬移）: ref={} : {}", npc.getId(), e.getMessage());
-                    }
+                try {
+                    movementService.startMove(projectId, NpcRefs.of(npc.getId()),
+                            NpcRefs.normalizeType(npc.getType()),
+                            com.holzyn.actor.shared.port.map.MovementPort.REASON_PLAN,
+                            targetLocationId, target, gameSecond);
+                } catch (Exception e) {
+                    log.warn("[状态驱动] 人群真实移动发起失败（回退瞬移）: ref={} : {}", npc.getId(), e.getMessage());
                 }
             }
         }
@@ -2699,7 +2704,7 @@ public class NpcStateService {
         if (location == null || location.isBlank()) {
             return null;
         }
-        if (locationNormalizationService == null || projectId == null) {
+        if (projectId == null) {
             return location.trim();
         }
         try {
@@ -2720,7 +2725,7 @@ public class NpcStateService {
      * @return 地点表 ID 或 null
      */
     private Long normalizeLocationId(Long projectId, String location) {
-        if (locationNormalizationService == null || projectId == null || location == null || location.isBlank()) {
+        if (projectId == null || location == null || location.isBlank()) {
             return null;
         }
         try {
@@ -2732,12 +2737,12 @@ public class NpcStateService {
     }
 
     /**
-     * 人群视角【世界动态】段（只读注入）：委托 {@link com.holzyn.actor.shared.port.WorldPerceptionPort#worldDynamicsSegment}
+     * 人群视角【世界动态】段（只读注入）：委托 {@link com.holzyn.actor.shared.port.world.WorldPerceptionPort#worldDynamicsSegment}
      * 渲染该居民当前可感知的信息包（三层过滤 + 失真文本）；服务未装配/异常/无可注入内容返回空串
      * （静默降级，不阻断人群 AI 决策主流程）。
      */
     private String worldDynamicsOf(Long projectId, String npcRef, Long gameSecond) {
-        if (infoPerceptionService == null || projectId == null || npcRef == null) {
+        if (projectId == null || npcRef == null) {
             return "";
         }
         try {
@@ -2795,7 +2800,7 @@ public class NpcStateService {
      *
      * @param props 状态模块配置（drive 阈值）
      *
-     * @param rng 随机源（必填；R4b-B2 起不再自建，null 抛 {@link IllegalArgumentException}）
+ * @param rng 随机源（必填； 起不再自建，null 抛 {@link IllegalArgumentException}）
      *
      * @return 概率化动作（null=无需求满足动作）
      */
@@ -2811,7 +2816,7 @@ public class NpcStateService {
      * （×1.3 上限 0.95，Sims 对象评分：饿了→餐厅得分极高）；② urgency≥2 时强制处理最紧急需求
      * （打断 daily_plan）；③ 候选按 p 加权随机选一；④ 按需求映射动作文本/类型 + 目标地点
      * （地点表关键词匹配，无匹配地点则无 target）；⑤ 无任何需求低于阈值 → 返回 null（程序化兜底）。</p>
-     * <p><b>生理需求耦合（5 参重载，2026-10-02）</b>：⑥ 生理四需任一下降过<b>危险阈值</b> →
+ * <p><b>生理需求耦合（5 参重载）</b>：⑥ 生理四需任一下降过<b>危险阈值</b> →
      * 强制最紧急危险需求（0 概率化，优先于一切——快饿死的人不受三餐时间约束）；
      * ⑦ <b>三餐窗口</b>仅约束进食候选（窗口外低值饥饿不进入候选，非窗口时段真人不会正经吃饭）。</p>
      *
@@ -2821,7 +2826,7 @@ public class NpcStateService {
      *
      * @param props 状态模块配置（drive 阈值 + physio 阈值）
      *
-     * @param rng 随机源（必填；R4b-B2 起不再自建，null 抛 {@link IllegalArgumentException}）
+ * @param rng 随机源（必填； 起不再自建，null 抛 {@link IllegalArgumentException}）
      *
      * @param hourOfDay 当天小时（0-23；null=时间未知进食不受窗口门控）
      *
@@ -3003,7 +3008,7 @@ public class NpcStateService {
      *
      * @param actionType 行动类型
      *
-     * @param rng 随机源（必填；R4b-B2 起不再自建，null 抛 {@link IllegalArgumentException}）
+ * @param rng 随机源（必填； 起不再自建，null 抛 {@link IllegalArgumentException}）
      *
      * @return 匹配地点名（null=无）
      */
@@ -3025,11 +3030,11 @@ public class NpcStateService {
     }
 
     /**
-     * 随机源必填校验（R4b-B2）。
+ * 随机源必填校验。
      *
      * <p><b>为什么把「null 内部新建」改成「null 直接拒绝」</b>：静态方法拿不到 Bean，唯一能做到
      * 确定性随机的写法是「由调用方传入派生好的流」。保留 null 兜底等于给每个调用点留一条
-     * 不可重放的暗路——B2 的全部意义就是删掉它。拒绝的成本是调用方必须写一行
+ * 不可重放的暗路—— 的全部意义就是删掉它。拒绝的成本是调用方必须写一行
      * {@code deterministicRandom.randomOf(...)}，收益是「随机源只有一处产生」变成编译期可见的事实。</p>
      *
      * @param rng 调用方传入的随机流
@@ -3052,7 +3057,7 @@ public class NpcStateService {
     private static boolean locationMatches(String location, String actionType) {
         String key = location.toLowerCase();
         return switch (actionType) {
-            // M×I 对接（2026-11-08 整世界长跑实测）：原来只认「酒馆/饭馆/小吃」这类纯食肆名，
+            // M×I 对接（整世界长跑实测）：原来只认「酒馆/饭馆/小吃」这类纯食肆名，
             // 而真实世界的地点叫「集市」「客栈」「药铺」——饥饿角色一个都匹配不上，
             // pickTarget 返回 null，行动文本退化成「觅食充饥」（没有「买」字），
             // 裁决器于是永远走不到 TRADE。集市/客栈/铺/摊都是「柜台上有吃食」的地方。
@@ -3087,7 +3092,7 @@ public class NpcStateService {
      * @param st 状态行（最新）
      */
     public void publishStateAfterChange(Long projectId, String npcRef, ActorNpcState st) {
-        if (projectId == null || npcRef == null || st == null || sandboxHub == null) {
+        if (projectId == null || npcRef == null || st == null ) {
             return;
         }
         try {
@@ -3182,7 +3187,9 @@ public class NpcStateService {
         int bladder = val(st.getBladder(), 50);
         int h = val(st.getHealth(), 100);
         boolean low = hunger < threshold || thirst < threshold || energy < threshold || bladder < threshold;
-        boolean ok = hunger >= recover && thirst >= recover && energy >= recover && bladder >= recover;
+        // 膀胱不进「健康回升」条件：它的满值只有 50（toilet-bladder 55 就会去如厕），拿 70 去比永远不成立，
+        // 于是「四需都好 → 健康回升」这条路从未走通过（实测两天里 health 0~15 一次没涨）。
+        boolean ok = hunger >= recover && thirst >= recover && energy >= recover;
         // ：先取精确值（展示列 + 余额）再经余额结转（直接把展示值当精确值会导致余额每 tick 重置，
         // 侵蚀永不累积——本行 bug 由 health 小步进单测锁定）
         double total = currentPrecise(st, "health", h, 100);
@@ -3450,7 +3457,7 @@ public class NpcStateService {
     }
 
     /**
-     * 本类唯一的随机源入口（R4b-B2）：按 {@code (聚合, 游戏秒, 用途)} 派生确定性随机流。
+ * 本类唯一的随机源入口：按 {@code (聚合, 游戏秒, 用途)} 派生确定性随机流。
      *
      * <p><b>聚合引用口径</b>：{@code project:<projectId>:npc:<characterId>}。本契约不含
      * {@code projectId}，跨世界的同名角色只能靠这层前缀区分（契约 Javadoc 规则 4）；
@@ -3551,7 +3558,7 @@ public class NpcStateService {
      * 项目世界观地点名列表（公开：生理需求耦合服务经本方法复用同一地点匹配口径）。
      */
     public List<String> locationNames(Long projectId) {
-        if (locationRepository == null || projectId == null) {
+        if (projectId == null) {
             return List.of();
         }
         try {
@@ -3583,7 +3590,7 @@ public class NpcStateService {
     }
 
     /**
-     * 带追踪的 AI 调用（把 {@code AiCallContext.run} 换成契约入口）。
+ * 带追踪的 AI 调用（把 {@code AiCallContext.run} 换成契约入口）。
      *
      * <p>追踪端口缺席（纯数据单测/未装配 ops）时直接执行动作——与 legacy 里
      * {@code AiCallContext} 恒可用但内部「追踪未启用则不记录」的最终效果一致。</p>

@@ -22,16 +22,16 @@ import com.holzyn.actor.shared.error.BizException;
 import com.holzyn.actor.shared.port.IdentityPort;
 import com.holzyn.actor.domain.project.dto.ProjectDTO;
 import com.holzyn.actor.domain.project.dto.WorldSettingRequest;
-import com.holzyn.actor.shared.port.KnowledgeIngestPort;
+import com.holzyn.actor.shared.port.memory.KnowledgeIngestPort;
 import com.holzyn.actor.domain.project.entity.ActorProject;
-import com.holzyn.actor.shared.dto.WorldSettingCommand;
-import com.holzyn.actor.shared.dto.WorldSettingView;
+import com.holzyn.actor.shared.dto.world.WorldSettingCommand;
+import com.holzyn.actor.shared.dto.world.WorldSettingView;
 import com.holzyn.actor.shared.error.PageResult;
 import com.holzyn.actor.domain.project.vo.ProjectVO;
 import jakarta.annotation.PreDestroy;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
 import com.holzyn.actor.domain.project.repository.ActorProjectRepository;
-import com.holzyn.actor.shared.port.WorldSeedPort;
+import com.holzyn.actor.shared.port.worldgen.WorldSeedPort;
 import com.holzyn.actor.domain.worldstore.WorldIndexDao;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -69,8 +69,8 @@ public class ProjectService {
     private final KnowledgeIngestPort knowledgeIngestPort;
     /** 世界设定域门面（程度缓存失效 + 世界常识摘要生成； 收口到契约端口） */
     @org.springframework.context.annotation.Lazy
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.holzyn.actor.shared.port.WorldSettingPort worldSettingPort;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.holzyn.actor.shared.port.world.WorldSettingPort worldSettingPort;
 
     /**
      * 世界观保存后的「知识同步 + 世界常识生成」专用执行器（虚拟线程，随服务关闭）。
@@ -134,6 +134,10 @@ public class ProjectService {
     /**
      * 创建项目。
      *
+     * <p>世界模式在创建时定下：先落到目录库索引列（世界库此刻可能还没建表），
+     * 之后世界观落库一律沿用这个值——{@code WorldSeedPortAdapter.saveSetting} 是唯一闸门，
+     * 已存在的模式不会被后续保存覆盖。</p>
+     *
      * @param dto 项目入参
      *
      * @return 创建后的项目 VO
@@ -144,7 +148,17 @@ public class ProjectService {
         p.setUserId(identityPort.currentUserId());
         apply(dto, p);
         p.setStatus(0);
-        return ProjectVO.of(projectRepository.save(p), 0L);
+        ActorProject saved = projectRepository.save(p);
+        String mode = com.holzyn.actor.shared.view.WorldMode.ofCode(dto.worldMode()).code();
+        if (worldIndexDao != null) {
+            try {
+                worldIndexDao.updateClassification(saved.getId(), null, mode);
+            } catch (Exception e) {
+                // 索引快照写失败不影响建世界：世界观首次保存时会再同步一次
+                log.warn("[项目] 世界模式快照写入失败（保存世界观时会补）project={}：{}", saved.getId(), e.toString());
+            }
+        }
+        return ProjectVO.of(saved, 0L, mode);
     }
 
     /**
@@ -157,7 +171,7 @@ public class ProjectService {
     @Transactional(readOnly = true)
     public ProjectVO detail(Long id) {
         ActorProject p = requireOwned(id);
-        return ProjectVO.of(p, characterCount(p.getId()));
+        return ProjectVO.of(p, characterCount(p.getId()), worldModeOf(p.getId()));
     }
 
     /**
@@ -230,21 +244,21 @@ public class ProjectService {
     @Transactional
     public WorldSettingView saveWorldSetting(Long projectId, WorldSettingRequest dto, Long worldgenTaskId) {
         requireOwned(projectId);
+        requireModeUnchanged(projectId, dto.worldMode());
+        requireValidLanguage(dto.contentLanguage());
         // 写入语义（版本化覆盖、题材归一、程度缺省、状态置位）全部在 world 侧的单写入口里；
         // 项目模块只负责归属校验与「保存后动作」（分类快照 + 知识同步）。
         WorldSettingView saved = worldSeedPort.saveSetting(new WorldSettingCommand(
-                projectId, dto.name(), dto.genre(), dto.tone(), dto.era(), dto.geography(),
-                dto.factions(), dto.magicSystem(), dto.culture(), dto.history(), dto.freeText(),
-                worldgenTaskId));
-        // 分类/程度的展示快照写目录库（画廊卡片上的「仙侠 · 休闲」）；档位还影响宏观调度与提示词，
-        // 缓存必须立刻失效，否则改档后最多 2 秒内仍然按旧档位跑
+                projectId, dto.name(), dto.genre(), dto.worldMode(), dto.contentLanguage(), dto.era(),
+                dto.geography(), dto.factions(), dto.magicSystem(), dto.culture(), dto.history(),
+                dto.freeText(), worldgenTaskId));
+        // 分类/模式的展示快照写目录库（画廊卡片上的「仙侠 · 日常」）；模式还影响宏观调度与提示词，
+        // 缓存必须立刻失效，否则创建后 2 秒内仍按旧的默认值跑
         try {
             if (worldIndexDao != null) {
-                worldIndexDao.updateClassification(projectId, saved.genre(), saved.tone());
+                worldIndexDao.updateClassification(projectId, saved.genre(), saved.worldMode());
             }
-            if (worldSettingPort != null) {
-                worldSettingPort.invalidateWorldTone(projectId);
-            }
+            worldSettingPort.invalidateWorldMode(projectId);
         } catch (Exception e) {
             log.warn("[世界观] 同步分类快照失败（不影响保存本身）project={}：{}", projectId, e.toString());
         }
@@ -283,7 +297,140 @@ public class ProjectService {
         worldSeedPort.renameSetting(projectId, name);
         // 返回新值的 VO 但不改托管实体：改托管实体会在提交时把它 flush 回镜像表
         return new ProjectVO(p.getId(), p.getProjectUid(), p.getUserId(), name, p.getCode(), p.getCoverUrl(),
-                summary, p.getStatus(), characterCount(projectId), p.getCreatedAt(), p.getUpdatedAt());
+                summary, p.getStatus(), characterCount(projectId), p.getCreatedAt(), p.getUpdatedAt(),
+                worldModeOf(projectId));
+    }
+
+    /**
+     * Change only the world's output language, leaving every other section untouched.
+     *
+     * <p>The world setting row is the single authority for the content language, so the change has
+     * to go through {@code WorldSeedPort.saveSetting} like any other setting write (one write
+     * entry point per table). Reading the current row and writing it back with one field replaced
+     * keeps that contract without inventing a second update path.</p>
+     *
+     * <p>No AI call happens here and none is triggered: the language only affects calls made after
+     * the change, and existing content is never rewritten.</p>
+     *
+     * @param projectId    project id (must belong to the current user)
+     * @param languageCode {@code zh-CN} or {@code en-US}
+     *
+     * @return the saved setting (with the new language)
+     *
+     * @throws BizException 400 for an unknown language, 404 when the world has no setting yet
+     */
+    @Transactional
+    public WorldSettingView updateContentLanguage(Long projectId, String languageCode) {
+        requireOwned(projectId);
+        if (!com.holzyn.actor.shared.view.ContentLanguage.isValid(languageCode)) {
+            throw new BizException(400, "世界输出语言取值非法：" + languageCode + "（只接受 zh-CN / en-US）");
+        }
+        WorldSettingView current = worldSeedPort.latestSetting(projectId);
+        if (current == null) {
+            throw new BizException(404, "这个世界还没有世界观设定，无法设置输出语言");
+        }
+        return worldSeedPort.saveSetting(new WorldSettingCommand(
+                projectId, current.name(), current.genre(), current.worldMode(),
+                com.holzyn.actor.shared.view.ContentLanguage.ofCode(languageCode).code(),
+                current.era(), current.geography(), current.factions(), current.magicSystem(),
+                current.culture(), current.history(), current.freeText(), current.worldgenTaskId()));
+    }
+
+    /**
+     * Reject an unknown output language at the HTTP boundary instead of silently falling back.
+     *
+     * <p>A silently ignored language keeps generating content in the wrong language with no error
+     * anywhere, which is the failure mode this project has been burned by before.</p>
+     *
+     * @param languageCode requested language (null/blank = keep the stored value)
+     *
+     * @throws BizException 400 when the value is not a known language
+     */
+    private void requireValidLanguage(String languageCode) {
+        if (languageCode == null || languageCode.isBlank()) {
+            return;
+        }
+        if (!com.holzyn.actor.shared.view.ContentLanguage.isValid(languageCode)) {
+            throw new BizException(400, "世界输出语言取值非法：" + languageCode + "（只接受 zh-CN / en-US）");
+        }
+    }
+
+    /**
+     * 世界模式创建时定死：请求带来的模式与已定下的不一致 → 409。
+     *
+     * <p>为什么在项目模块就拒：{@code WorldSeedPortAdapter} 里那道「已有值优先」的闸门只保证
+     * 库里不被改，调用方仍会拿到 200 并以为改成功了；模式决定宏观层、初始化步骤和页面形态，
+     * 静默忽略是比报错更糟的反馈。</p>
+     *
+     * <p><b>库里的值为空 = 还没定下</b>：新建世界现在会在创建时写入模式（{@code POST /api/worlds}
+     * 带 {@code worldMode}），空值只剩两种来源——本功能上线前建的老世界，与旧导出包导入的世界。
+     * 这两种世界都从没表过态，第一次保存设定就是它的表态，不该被判成「改模式」；
+     * 一旦定下（含 {@code normal}），后续任何改动仍然 409。</p>
+     *
+     * @param projectId     项目 ID
+     *
+     * @param requestedMode 请求携带的模式（可空=不表态，不校验）
+     *
+     * @throws BizException 试图修改已定下的世界模式（409）
+     */
+    private void requireModeUnchanged(Long projectId, String requestedMode) {
+        if (requestedMode == null || requestedMode.isBlank()) {
+            return;
+        }
+        String stored = rawWorldModeOf(projectId);
+        if (stored == null || stored.isBlank()) {
+            return;
+        }
+        com.holzyn.actor.shared.view.WorldMode requested =
+                com.holzyn.actor.shared.view.WorldMode.ofCode(requestedMode);
+        com.holzyn.actor.shared.view.WorldMode current =
+                com.holzyn.actor.shared.view.WorldMode.ofCode(stored);
+        if (requested != current) {
+            throw new BizException(409, "世界模式在创建时已定下（当前：" + current.label()
+                    + "），不能改成「" + requested.label() + "」");
+        }
+    }
+
+    /**
+     * 目录库里的原始模式值（可能是空——老世界没表过态）。
+     *
+     * <p>为什么要单独一个方法：{@link #worldModeOf} 会把空值归一成 {@code normal}，
+     * 那是给前端展示用的「读不到按正常」；不可变闸门必须能区分「定成了正常」与「没定」，
+     * 否则老世界永远无法完成第一次表态。</p>
+     *
+     * @param projectId 项目 ID
+     *
+     * @return 原始编码（读不到返回 null）
+     */
+    private String rawWorldModeOf(Long projectId) {
+        try {
+            if (worldIndexDao != null) {
+                return worldIndexDao.readById(projectId).map(row -> row.worldMode()).orElse(null);
+            }
+        } catch (Exception e) {
+            log.debug("[项目] 世界模式原始值读取失败 project={}：{}", projectId, e.toString());
+        }
+        return null;
+    }
+
+    /**
+     * 项目当前的世界模式（读目录库快照；读不到按正常模式处理）。
+     *
+     * @param projectId 项目 ID
+     *
+     * @return 世界模式编码（daily/normal，非空）
+     */
+    private String worldModeOf(Long projectId) {
+        try {
+            if (worldIndexDao != null) {
+                return worldIndexDao.readById(projectId)
+                        .map(row -> com.holzyn.actor.shared.view.WorldMode.ofCode(row.worldMode()).code())
+                        .orElse(com.holzyn.actor.shared.view.WorldMode.NORMAL.code());
+            }
+        } catch (Exception e) {
+            log.debug("[项目] 世界模式读取失败（按正常模式）project={}：{}", projectId, e.toString());
+        }
+        return com.holzyn.actor.shared.view.WorldMode.NORMAL.code();
     }
 
     /**
@@ -320,7 +467,7 @@ public class ProjectService {
      * <p><b>为什么不在 afterCommit 里直接跑</b>：{@code afterCommit} 仍在请求线程上，
      * HTTP 响应要等回调返回才发出；实测 7KB 设定触发世界常识生成耗时 78.9 秒，
      * 而前端 axios 全局超时 10 秒 → 保存被判超时，向导里「写世界名/简介」「进第三步」被整段丢弃，
-     * 表现为「第二步点下一步没反应、也进不去项目页」（2026-11-02 用户实测）。</p>
+ * 表现为「第二步点下一步没反应、也进不去项目页」（用户实测）。</p>
      *
      * <p><b>为什么换线程还能顺带修掉 {@code No active transaction}</b>：{@code afterCommit} 执行时
      * 当前线程仍绑定着已提交完毕的 {@code EntityManager}，此时任何 Repository 写都会复用这个
@@ -375,12 +522,10 @@ public class ProjectService {
             log.warn("[世界设定同步] 提交后同步失败（可手动补建）: 项目={} : {}", projectId, e.getMessage());
         }
         // 世界常识摘要（V2.0 段 1A）：依最新世界观生成/更新 300-500 字精炼常识
-        if (worldSettingPort != null) {
-            try {
-                worldSettingPort.generateCommonKnowledge(userId, projectId);
-            } catch (Exception e) {
-                log.warn("[世界常识] 提交后生成失败（注入回退截断拼装）: 项目={} : {}", projectId, e.getMessage());
-            }
+        try {
+            worldSettingPort.generateCommonKnowledge(userId, projectId);
+        } catch (Exception e) {
+            log.warn("[世界常识] 提交后生成失败（注入回退截断拼装）: 项目={} : {}", projectId, e.getMessage());
         }
     }
 

@@ -47,7 +47,7 @@ import com.holzyn.actor.domain.memory.service.AgentMemoryService;
 import com.holzyn.actor.domain.memory.service.L1FuzzificationService;
 
 /**
- * 「记忆已写入」域事件的发布口径（R4a-A4，E04）。
+ * 「记忆已写入」域事件的发布口径（E04）。
  *
  * <p><b>守的是什么</b>：长期记忆（L2）写入后必须留下一条 {@code MemoryRecorded}；
  * 暂存层（L1 {@code short_term}）升格前<b>不发</b>——暂存行会在睡眠清洗/蒸馏里消失，

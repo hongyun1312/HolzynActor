@@ -21,12 +21,12 @@ package com.holzyn.actor.domain.mapgen.service;
 import com.holzyn.actor.domain.mapgen.algo.MapBriefValidator;
 import com.holzyn.actor.domain.mapgen.config.MapGenProperties;
 import com.holzyn.actor.domain.mapgen.model.WorldMapBrief;
-import com.holzyn.actor.shared.dto.PromptVars;
-import com.holzyn.actor.shared.dto.WorldLocationView;
-import com.holzyn.actor.shared.dto.WorldSettingView;
-import com.holzyn.actor.shared.port.LocationQueryPort;
+import com.holzyn.actor.shared.dto.platform.PromptVars;
+import com.holzyn.actor.shared.dto.world.WorldLocationView;
+import com.holzyn.actor.shared.dto.world.WorldSettingView;
+import com.holzyn.actor.shared.port.world.LocationQueryPort;
 import com.holzyn.actor.shared.port.PromptCatalog;
-import com.holzyn.actor.shared.port.WorldSeedPort;
+import com.holzyn.actor.shared.port.worldgen.WorldSeedPort;
 import com.holzyn.actor.domain.worldmap.entity.ActorNpcHome;
 import com.holzyn.actor.domain.worldmap.repository.ActorNpcHomeRepository;
 import lombok.RequiredArgsConstructor;
@@ -84,7 +84,7 @@ public class MapBriefService {
         List<ActorNpcHome> homes = homes(projectId);
         List<WorldLocationView> locations = locations(projectId);
         // 兜底契约也吃世界地点：机制兜底地图必须能生成「渡口/牌坊/小庙/县城」这些具名要素，
-        // 否则角色的 move_to 到地点名永远没有落点（P6-A1/B1 的共同根因）。
+        // 否则角色的 move_to 到地点名永远没有落点（P6-A1/ 的共同根因）。
         WorldMapBrief fallback = WorldMapBrief.fromLocations(Math.max(1, homes.size()), locations);
         if (!props.isAiEnabled()) {
             log.info("[mapgen] S0b 跳过 AI（mapgen.ai-enabled=false），契约按住所 + 世界地点推导：{} 户 / {} 个地点锚点",
@@ -305,24 +305,16 @@ public class MapBriefService {
         }
     }
 
-    /** 世界观正文（与 S0 同源，保证地图与世界观说的是同一件事）。 */
+    /**
+     * World setting text for the brief stage.
+     *
+     * Same digest and same budget tier as the profile stage: reading the world twice through two
+     * different lenses is how the brief and the profile ended up describing different ages.
+     */
     private String worldSettingText(Long projectId) {
-        WorldSettingView ws = worldSeedPort.latestSetting(projectId);
-        if (ws == null) {
-            return "";
-        }
-        StringBuilder sb = new StringBuilder();
-        sb.append("名称：").append(nvl(ws.name())).append('\n');
-        sb.append("题材：").append(nvl(ws.genre())).append('\n');
-        sb.append("时代：").append(nvl(ws.era())).append('\n');
-        String body = nvl(ws.history());
-        if (body.isBlank()) {
-            body = nvl(ws.freeText());
-        }
-        if (!body.isBlank()) {
-            sb.append("概要：").append(body.replace('\n', ' '));
-        }
-        return sb.toString().trim();
+        return com.holzyn.actor.shared.util.WorldSettingDigest.render(
+                worldSeedPort.latestSetting(projectId),
+                com.holzyn.actor.shared.util.WorldSettingDigest.Budget.FULL);
     }
 
     private String locationsText(List<WorldLocationView> locs) {

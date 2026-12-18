@@ -23,11 +23,11 @@ import com.holzyn.actor.domain.world.repository.ActorWorldFrameRepository;
 import com.holzyn.actor.domain.world.service.EnvironmentContextService;
 import com.holzyn.actor.domain.world.service.StoryAtmosphereService;
 import com.holzyn.actor.domain.world.service.WeatherSwitchService;
-import com.holzyn.actor.shared.dto.WeatherView;
-import com.holzyn.actor.shared.port.WorldEnvironmentPort;
+import com.holzyn.actor.shared.dto.world.WeatherView;
+import com.holzyn.actor.shared.port.world.WorldEnvironmentPort;
 
 /**
- * 世界环境端口的过渡实现（R7 随 world 构件收口）。
+ * 世界环境端口的过渡实现（随 world 构件收口）。
  *
  * <p><b>为什么「读旧值」在适配器里返回而不是让调用方先读</b>：见端口 Javadoc——读与写必须落在
  * 同一次调用里，否则「旧天气 → 新天气」的 diff 可能跨过另一个写者（天气切换任务）。

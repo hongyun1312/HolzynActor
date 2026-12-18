@@ -30,7 +30,7 @@ import java.util.List;
 @Data
 public class ScenePresetApplyVO {
 
-    /** 预设名（qinghe-village-v1 等） */
+    /** 预设名（如 village-v1） */
     private String presetName;
 
     /** 预设显示名 */

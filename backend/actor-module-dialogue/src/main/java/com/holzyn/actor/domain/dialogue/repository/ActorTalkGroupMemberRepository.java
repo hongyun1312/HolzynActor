@@ -26,7 +26,7 @@ import java.util.Optional;
 
 /**
  * 对谈群聊成员仓库（actor_talk_group_member）。
- * <p>唯一写入口：{@code DialogueGroupService}（M5，零 AI 短事务）。</p>
+ * <p>唯一写入口：{@code DialogueGroupService}（零 AI 短事务）。</p>
  */
 public interface ActorTalkGroupMemberRepository extends JpaRepository<ActorTalkGroupMember, Long> {
 

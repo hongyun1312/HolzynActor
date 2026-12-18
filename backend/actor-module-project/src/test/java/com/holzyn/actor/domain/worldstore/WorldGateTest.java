@@ -34,7 +34,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
- * 后台任务闸门（V1.1.2-beta.1 M2）。
+ * 后台任务闸门（V1.1.2-beta.1）。
  *
  * <p>闸门存在的理由不是"少跑几遍"而是"不许在错的地方跑"：世界未挂载时默认路由是目录库，
  * 维护任务若照跑，它扫到的 {@code findAll()} 是目录库的索引/配置表，写回的对象却是

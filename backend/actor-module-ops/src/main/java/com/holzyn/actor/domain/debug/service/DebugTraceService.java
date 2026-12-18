@@ -18,26 +18,22 @@
 
 package com.holzyn.actor.domain.debug.service;
 
-import com.holzyn.actor.shared.dto.NpcDiagnosticView;
-import com.holzyn.actor.shared.port.NpcDiagnosticsPort;
+import com.holzyn.actor.shared.dto.character.NpcDiagnosticView;
+import com.holzyn.actor.shared.port.character.NpcDiagnosticsPort;
 import com.holzyn.actor.domain.debug.entity.ActorAiCallLog;
 import com.holzyn.actor.domain.debug.repository.ActorAiCallLogRepository;
-import com.holzyn.actor.shared.port.ProjectPort;
+import com.holzyn.actor.shared.port.project.ProjectPort;
 import com.holzyn.actor.shared.util.AiUsageTexts;
-import jakarta.persistence.criteria.Predicate;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 
-import java.time.LocalDate;
-import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 
@@ -65,7 +61,7 @@ public class DebugTraceService {
     private static final int CHARACTER_ROW_CAP = 500;
 
     private final ActorAiCallLogRepository aiCallLogRepository;
-    private final com.holzyn.actor.shared.port.ProjectPort projectPort;
+    private final com.holzyn.actor.shared.port.project.ProjectPort projectPort;
     /** 诊断只读端口（链路列表的角色名解析不再直连 actor_profile） */
     private final NpcDiagnosticsPort npcDiagnosticsPort;
 
@@ -310,61 +306,7 @@ public class DebugTraceService {
     private Specification<ActorAiCallLog> buildSpec(Long projectId, Long characterId, String scene,
                                                     String status, String keyword, String startDate,
                                                     String endDate) {
-        return (root, query, cb) -> {
-            List<Predicate> ps = new ArrayList<>();
-            if (projectId != null) {
-                ps.add(cb.equal(root.get("projectId"), projectId));
-            }
-            if (characterId != null) {
-                ps.add(cb.equal(root.get("characterId"), characterId));
-            }
-            if (scene != null && !scene.isBlank()) {
-                ps.add(cb.equal(root.get("scene"), scene));
-            }
-            if (status != null && !status.isBlank()) {
-                ps.add(cb.equal(root.get("status"), status));
-            }
-            if (keyword != null && !keyword.isBlank()) {
-                String like = "%" + keyword.trim().toLowerCase(Locale.ROOT) + "%";
-                ps.add(cb.or(
-                        cb.like(cb.lower(root.get("systemPrompt")), like),
-                        cb.like(cb.lower(root.get("userPrompt")), like),
-                        cb.like(cb.lower(root.get("response")), like),
-                        cb.like(cb.lower(cb.coalesce(root.get("errorMessage"), "")), like)
-                ));
-            }
-            if (startDate != null && !startDate.isBlank()) {
-                LocalDateTime start = parseDateStart(startDate);
-                if (start != null) {
-                    ps.add(cb.greaterThanOrEqualTo(root.get("createdAt"), start));
-                }
-            }
-            if (endDate != null && !endDate.isBlank()) {
-                LocalDateTime end = parseDateEnd(endDate);
-                if (end != null) {
-                    ps.add(cb.lessThanOrEqualTo(root.get("createdAt"), end));
-                }
-            }
-            return cb.and(ps.toArray(new Predicate[0]));
-        };
-    }
-
-    /** 日期 → 当天起始（可空，解析失败返回 null） */
-    private LocalDateTime parseDateStart(String raw) {
-        try {
-            return LocalDate.parse(raw.trim()).atStartOfDay();
-        } catch (Exception e) {
-            return null;
-        }
-    }
-
-    /** 日期 → 当天结束（可空） */
-    private LocalDateTime parseDateEnd(String raw) {
-        try {
-            return LocalDate.parse(raw.trim()).atStartOfDay().plusDays(1).minusNanos(1);
-        } catch (Exception e) {
-            return null;
-        }
+        return AiCallLogSpecs.filter(projectId, characterId, scene, status, keyword, startDate, endDate);
     }
 
     // ==================== 名称/状态工具 ====================

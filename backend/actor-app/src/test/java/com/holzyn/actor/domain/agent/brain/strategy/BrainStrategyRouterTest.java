@@ -23,10 +23,13 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * BrainStrategyRouter 可插拔决策策略路由器单元测试（P2-3）。
- * <p>验证：链按 priority 降序组链、链式责任首中即胜（高优先级命中后低优先级不再尝试）、
- * applies 按角色类型/脑力档位过滤、链空返回 null、命中写决策链路 trace（stepType=brain_strategy）、
- * 产物携带命中策略/优先级/步骤记录、新策略注册即入链（O6 注入点）。</p>
+ * Unit tests for BrainStrategyRouter, the pluggable decision strategy router from P2-3.
+ *
+ * It verifies that the chain is assembled in descending priority order, that the chain of responsibility stops at the
+ * first hit, meaning lower priorities are no longer tried after a high-priority hit, that applies filters by character
+ * type and brain tier, that an empty chain returns null, that a hit writes a decision-chain trace with
+ * stepType=brain_strategy, that the product carries the matched strategy, its priority and the step record, and that a
+ * newly registered strategy joins the chain immediately, which is the semantics of the O6 injection point.
  */
 class BrainStrategyRouterTest {
 
@@ -49,7 +52,7 @@ class BrainStrategyRouterTest {
         AiCallContext.setSink(capturedSink[0]);
     }
 
-    /** 可编程测试策略（固定行为/命中开关）。 */
+    /** A programmable test strategy with a fixed behaviour and a hit switch. */
     private static class StubStrategy implements BrainStrategy {
         private final String name;
         private final int priority;
@@ -109,12 +112,12 @@ class BrainStrategyRouterTest {
         }
     }
 
-    private com.holzyn.actor.shared.dto.CharacterProfileView character() {
+    private com.holzyn.actor.shared.dto.character.CharacterProfileView character() {
         return com.holzyn.actor.testsupport.ViewFixtures.profile()
                 .id(3L).projectId(100L).name("林安").type("special").currentActivity("在茶馆喝茶").build();
     }
 
-    private com.holzyn.actor.shared.dto.CharacterProfileView character(String stage) {
+    private com.holzyn.actor.shared.dto.character.CharacterProfileView character(String stage) {
         return com.holzyn.actor.testsupport.ViewFixtures.profile()
                 .id(3L).projectId(100L).name("林安").type("special").currentActivity("在茶馆喝茶")
                 .stage(stage).build();
@@ -124,7 +127,7 @@ class BrainStrategyRouterTest {
         return new DecisionContext(100L, character(), 1L, kind, brainLevel, "情境", null, null, false);
     }
 
-    /** 链按 priority 降序尝试（高优先级先命中）。 */
+    /** The chain is tried in descending priority, so the highest priority hits first. */
     @Test
     void chainTriesByPriorityDescendingAndFirstHitWins() {
         AtomicInteger called = new AtomicInteger();
@@ -154,7 +157,7 @@ class BrainStrategyRouterTest {
         assertEquals("high✓命中", out.steps().get(out.steps().size() - 1));
     }
 
-    /** 未命中则依次尝试直到命中（链式责任）。 */
+    /** A miss moves on to the next strategy until one hits, which is the chain of responsibility. */
     @Test
     void chainFallsThroughUntilHit() {
         BrainStrategyRouter router = new BrainStrategyRouter(List.of(
@@ -171,7 +174,7 @@ class BrainStrategyRouterTest {
         assertTrue(out.steps().contains("b×未命中"));
     }
 
-    /** 全部未命中 → 链空返回 null（调用方兜底）。 */
+    /** When nothing hits, the empty chain returns null and the caller applies its own fallback. */
     @Test
     void chainEmptyReturnsNull() {
         BrainStrategyRouter router = new BrainStrategyRouter(List.of(
@@ -181,7 +184,7 @@ class BrainStrategyRouterTest {
         assertNull(router.decide(ctx(NpcKind.SPECIAL, "full")));
     }
 
-    /** applies 按角色类型过滤：COMMON 上下文不进入 SPECIAL 专属策略。 */
+    /** applies filters by character type: a COMMON context never enters a strategy exclusive to SPECIAL. */
     @Test
     void appliesFiltersByKind() {
         BrainStrategy specialOnly = new StubStrategy("special_only", 90, true, NpcKind.SPECIAL, false);
@@ -195,7 +198,7 @@ class BrainStrategyRouterTest {
         assertEquals("special_only", special.hitStrategy(), "SPECIAL 链只含 SPECIAL 策略");
     }
 
-    /** applies 按脑力档位过滤：programmatic 档跳过非 programmatic 策略。 */
+    /** applies filters by brain tier: the programmatic tier skips every strategy that is not programmatic. */
     @Test
     void appliesFiltersByBrainLevel() {
         BrainStrategy progOnly = new StubStrategy("prog", 50, true, NpcKind.SPECIAL, true);
@@ -210,7 +213,7 @@ class BrainStrategyRouterTest {
         assertEquals("deliberate", full.hitStrategy(), "full 档深思策略优先");
     }
 
-    /** 命中写决策链路 trace（stepType=brain_strategy）。 */
+    /** A hit writes the decision-chain trace with stepType=brain_strategy. */
     @Test
     void hitRecordsDecisionTraceStep() {
         captureTraces();
@@ -225,7 +228,7 @@ class BrainStrategyRouterTest {
         assertTrue(traces.get(0).getContent().contains("hit"), "trace 内容含命中策略名");
     }
 
-    /** 策略执行异常只跳过该策略（隔离），链继续命中后续策略。 */
+    /** An exception thrown by a strategy only skips that strategy, because failures are isolated, and the chain still hits a later one. */
     @Test
     void strategyExceptionIsolatedAndChainContinues() {
         BrainStrategyRouter router = new BrainStrategyRouter(List.of(
@@ -244,30 +247,39 @@ class BrainStrategyRouterTest {
         assertTrue(out.steps().contains("boom×异常"));
     }
 
-    /** 可插拔：新策略注册进策略集合即入链（O6 发育阶段门控注入点语义）。 */
+    /** Pluggability: a new strategy joins the chain as soon as it is registered in the strategy collection, which is the semantics of the O6 developmental gating injection point. */
     @Test
     void newlyRegisteredStrategyJoinsChain() {
         List<BrainStrategy> list = new ArrayList<>(List.of(
                 new StubStrategy("base", 40, true)));
         BrainStrategyRouter router = new BrainStrategyRouter(list);
 
-        // 模拟未来模块注册新策略（如 O6 发育阶段门控）：加入集合即参与组链
+        // Simulate a future module registering a new strategy, such as the O6 developmental stage gating: joining the
+        // collection means joining the chain.
         list.add(new StubStrategy("stage_gate", 70, true));
 
         DecisionOutcome out = router.decide(ctx(NpcKind.SPECIAL, "full"));
         assertEquals("stage_gate", out.hitStrategy(), "新策略按 priority 优先命中");
     }
 
-    /** O6 注入点实证：真实 DevelopmentalGatingStrategy 注册即入链（受限阶段命中、成年阶段跳过）。 */
+    /** Proof of the O6 injection point: the real DevelopmentalGatingStrategy joins the chain on registration, hitting in a restricted stage and skipped once grown up. */
     @Test
     void realStageGatingStrategyJoinsChain() {
-        DevelopmentalGatingStrategy gating = new DevelopmentalGatingStrategy();
-        // R4b-B2：随机源由容器注入（未注入时骨架按内容定序，本用例只断言链序与产出）
+        DevelopmentalGatingStrategy gating =
+                com.holzyn.actor.testsupport.PortStubs.fill(new DevelopmentalGatingStrategy());
+        // The case is about the stage gate, so the growth switch has to be on; a stub that reports it off
+        // would make the strategy decline before the chain order is ever exercised.
+        com.holzyn.actor.shared.port.growth.GrowthRuntimePort growthGate =
+                org.mockito.Mockito.mock(com.holzyn.actor.shared.port.growth.GrowthRuntimePort.class);
+        org.mockito.Mockito.when(growthGate.growthEnabled()).thenReturn(true);
+        org.springframework.test.util.ReflectionTestUtils.setField(gating, "growthProperties", growthGate);
+        // the random source is injected by the container; without injection the skeleton orders
+        // deterministically by content, and this case only asserts the chain order and the product.
         gating.setDeterministicRandom(com.holzyn.actor.testsupport.ViewFixtures.fixedRandomSource());
         BrainStrategyRouter router = new BrainStrategyRouter(List.of(
                 new StubStrategy("base", 40, true), gating));
 
-        // 受限阶段（CHILD）→ stage_gating（priority=90）先于 base 命中
+        // Restricted stage CHILD: stage_gating with priority=90 hits before base.
         var child = character("CHILD");
         DecisionOutcome restricted = router.decide(new DecisionContext(
                 100L, child, 1L, NpcKind.SPECIAL, "full", null, null, null, false));
@@ -276,7 +288,7 @@ class BrainStrategyRouterTest {
         assertEquals(90, restricted.priority());
         assertNotNull(restricted.decision().get("actionDetail"), "阶段行为文本产出");
 
-        // 成年阶段（YOUTH）→ gating 不适用（applies=false），链继续到 base
+        // Adult stage YOUTH: gating does not apply, applies=false, so the chain continues to base.
         var adult = character("YOUTH");
         DecisionOutcome adultOut = router.decide(new DecisionContext(
                 100L, adult, 1L, NpcKind.SPECIAL, "full", null, null, null, false));
@@ -285,9 +297,9 @@ class BrainStrategyRouterTest {
         assertFalse(adultOut.steps().contains("stage_gating×未命中"), "不适用策略不进链（applies 过滤）");
     }
 
-    // ==================== 旁路校验（自省-行为一致性校验·候选 A） ====================
+    // ==================== Sideline checks (introspection versus behaviour consistency, candidate A) ====================
 
-    /** 旁路校验器：链命中产出决策后自动调用（DecisionPostCheck 收集）。 */
+    /** The sideline checker, invoked automatically once the chain produces a decision and collected through DecisionPostCheck. */
     @Test
     void postChecksCalledAfterHit() {
         captureTraces();
@@ -315,7 +327,7 @@ class BrainStrategyRouterTest {
         assertEquals("策略动作-hit", checked.get(0), "校验器收到已产出决策");
     }
 
-    /** 旁路校验器异常隔离：校验器抛异常不影响决策返回。 */
+    /** Sideline checker failure isolation: an exception thrown by the checker does not affect the returned decision. */
     @Test
     void postCheckExceptionIsolated() {
         captureTraces();
@@ -340,13 +352,13 @@ class BrainStrategyRouterTest {
         assertEquals("hit", out.hitStrategy());
     }
 
-    /** 旁路校验器未装配（null）→ 决策照常，无校验调用。 */
+    /** When the sideline checker is not wired, meaning null, the decision proceeds as usual and no check runs. */
     @Test
     void postChecksUnwiredNoEffect() {
         captureTraces();
         BrainStrategyRouter router = new BrainStrategyRouter(List.of(
                 new StubStrategy("hit", 80, true)));
-        // postChecks 默认 List.of()（字段注入未装配时）→ 无校验
+        // postChecks defaults to List.of() when the field was not injected, so no check runs.
 
         DecisionOutcome out = router.decide(ctx(NpcKind.SPECIAL, "full"));
 

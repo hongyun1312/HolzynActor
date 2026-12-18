@@ -13,34 +13,37 @@
 -->
 <template>
   <div v-loading="loading" class="wg-pane">
-    <!-- 时间条：权威引擎位置 -->
-    <div class="wg-clock tech-card">
-      <div class="wg-clock-main">
-        <span class="wg-clock-label">引擎位置</span>
-        <span class="wg-clock-value">{{ clockText }}</span>
-      </div>
-      <div class="wg-clock-tags">
-        <el-tag size="small" effect="plain" type="info">第 {{ overview?.time?.gameDay ?? '—' }} 日</el-tag>
-        <el-tag size="small" effect="light" :type="overview?.time?.paused ? 'warning' : 'success'">
-          {{ overview?.time?.paused ? '时钟暂停' : '时钟推进' }}
-        </el-tag>
-        <el-tag size="small" effect="plain" :type="overview?.time?.worldRunning ? 'success' : 'info'">
-          {{ overview?.time?.worldRunning ? '世界运行中' : '世界静止' }}
-        </el-tag>
-      </div>
-    </div>
-
-    <!-- 六维存量 -->
-    <div class="wg-counts">
-      <div v-for="c in countCells" :key="c.key" class="wg-count tech-card">
-        <div class="wg-count-num">{{ c.value ?? '—' }}</div>
-        <div class="wg-count-label">{{ c.label }}</div>
-      </div>
-    </div>
-
-    <!-- 宏观物资摘要 -->
+    <!-- Clock, its three state tags and the stock counts answer one question: where is the
+         world right now. They share a surface so the page opens with three cards, not five. -->
     <div class="wg-card tech-card">
-      <div class="wg-card-title">宏观物资</div>
+      <div class="wg-head">
+        <div class="wg-clock-main">
+          <span class="wg-clock-label">{{ t('observe.overview.engineLocation') }}</span>
+          <span class="wg-clock-value">{{ clockText }}</span>
+        </div>
+        <div class="wg-clock-tags">
+          <el-tag size="small" effect="plain" type="info">{{
+            t('common.clock.dayNumber', { day: overview?.time?.gameDay ?? '—' })
+          }}</el-tag>
+          <el-tag size="small" effect="light" :type="overview?.time?.paused ? 'warning' : 'success'">
+            {{ overview?.time?.paused ? t('observe.overview.clockPaused') : t('observe.overview.clockRunning') }}
+          </el-tag>
+          <el-tag size="small" effect="plain" :type="overview?.time?.worldRunning ? 'success' : 'info'">
+            {{ overview?.time?.worldRunning ? t('observe.overview.worldRunning') : t('observe.overview.worldIdle') }}
+          </el-tag>
+        </div>
+      </div>
+      <div class="wg-counts">
+        <div v-for="c in countCells" :key="c.key" class="wg-count">
+          <span class="wg-count-num">{{ c.value ?? '—' }}</span>
+          <span class="wg-count-label">{{ c.label }}</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Macro summary -->
+    <div class="wg-card tech-card">
+      <div class="wg-card-title">{{ t('observe.overview.macroTitle') }}</div>
       <div class="wg-macro">
         <div v-for="m in macroCells" :key="m.label" class="wg-macro-cell">
           <div class="wg-macro-label">{{ m.label }}</div>
@@ -50,45 +53,44 @@
       <div v-if="overview?.macro?.summary" class="wg-summary">{{ overview.macro.summary }}</div>
       <div class="wg-macro-top">
         <span v-if="overview?.macro?.topFaction"
-          >最强势力 <b>{{ overview.macro.topFaction }}</b></span
+          >{{ t('observe.overview.topFaction') }} <b>{{ overview.macro.topFaction }}</b></span
         >
         <span v-if="overview?.macro?.topIssue"
-          >当前议题 <b>{{ overview.macro.topIssue }}</b></span
+          >{{ t('observe.overview.topIssue') }} <b>{{ overview.macro.topIssue }}</b></span
         >
         <span v-if="overview?.macro?.season"
-          >季节 <b>{{ seasonLabel(overview.macro.season) }}</b></span
+          >{{ t('observe.overview.season') }} <b>{{ seasonLabel(overview.macro.season) }}</b></span
         >
       </div>
     </div>
 
-    <!-- 最近事件 + 最近编年史（空态给最小高度：改前两张卡只有一行「暂无」，页面下方整片空到画布） -->
-    <div class="wg-two-col">
-      <div class="wg-card tech-card">
-        <div class="wg-card-title">
-          最近事件 <span class="wg-dim">（{{ recentEvents.length }}）</span>
-        </div>
+    <!-- Events and chronicles are both reverse-chronological logs, so they share one surface
+         split by a hairline. Each column keeps its own title, count and empty state. -->
+    <div class="wg-card tech-card wg-records">
+      <div class="wg-col">
+        <div class="wg-card-title">{{ t('observe.overview.recentEventsTitle', { count: recentEvents.length }) }}</div>
         <div v-if="!recentEvents.length" class="wg-empty">
-          <span class="wg-empty-title">暂无事件记录</span>
-          <span class="wg-empty-hint">世界推进后，剧情事件会汇总到这里</span>
+          <span class="wg-empty-title">{{ t('observe.overview.noEventsTitle') }}</span>
+          <span class="wg-empty-hint">{{ t('observe.overview.noEventsHint') }}</span>
         </div>
         <div v-for="e in recentEvents" :key="e.id" class="wg-row">
           <el-tag size="small" effect="plain" class="wg-kind">{{ kindLabel(e.kind) }}</el-tag>
-          <span class="wg-row-main">{{ cleanTitle(e.title) || '（无标题）' }}</span>
+          <span class="wg-row-main">{{ cleanTitle(e.title) || t('observe.common.untitled') }}</span>
           <span class="wg-row-sub"
             >{{ fmtHour(e.gameHour) }}<template v-if="e.locationName"> · {{ e.locationName }}</template></span
           >
         </div>
       </div>
-      <div class="wg-card tech-card">
-        <div class="wg-card-title">
-          最近编年史 <span class="wg-dim">（{{ overview?.recentChronicles?.length || 0 }}）</span>
-        </div>
+      <div class="wg-col">
+        <div class="wg-card-title">{{
+          t('observe.overview.recentChroniclesTitle', { count: overview?.recentChronicles?.length || 0 })
+        }}</div>
         <div v-if="!overview?.recentChronicles?.length" class="wg-empty">
-          <span class="wg-empty-title">暂无编年史条目</span>
-          <span class="wg-empty-hint">积累若干游戏日后，编年史会自动归档</span>
+          <span class="wg-empty-title">{{ t('observe.overview.noChroniclesTitle') }}</span>
+          <span class="wg-empty-hint">{{ t('observe.overview.noChroniclesHint') }}</span>
         </div>
         <div v-for="c in overview?.recentChronicles || []" :key="c.id" class="wg-row is-chronicle">
-          <span class="wg-day">第 {{ c.gameDay }} 日</span>
+          <span class="wg-day">{{ t('common.clock.dayNumber', { day: c.gameDay }) }}</span>
           <span class="wg-row-main">{{ c.title }}</span>
           <span class="wg-row-sub">{{ chronicleSub(c) }}</span>
         </div>
@@ -99,78 +101,69 @@
 
 <script setup>
 /**
- * 世界图谱 · 总览切面（时间条 / 六维存量 / 宏观摘要 / 最近事件与最近编年史）。
+ * World graph · overview pane: engine clock, stock counts, macro summary, events and chronicles.
  *
- * <p>R6-A4 纯提取：DOM 层级、元素顺序、class 名、v-if/v-for 条件与文案与拆分前逐字一致；
- * 数据由页面 composable 提供，本组件只渲染。</p>
- * <p>2026-11-27 布局与文案收口：① 时间条不再重复日历名（顶栏已有世界名）；
- * ② 季节枚举（`spring`）翻成中文；③ 两张底部空卡给最小高度并补一行说明，页面不再大片空到画布。</p>
+ * Pure renderer. The page composable owns loading and shaping; this component only formats
+ * three things the backend emits untranslated: the season enum, the chronicle source enum and
+ * the internal reference prefix in event titles.
  */
 import { computed } from 'vue'
+import { useI18n } from 'vue-i18n'
+
+const { t } = useI18n()
 
 const props = defineProps({
-  /** 总览加载态 */
+  /** Overview loading flag */
   loading: { type: Boolean, default: false },
-  /** 总览数据 */
+  /** Overview payload */
   overview: { type: Object, default: null },
-  /** 六维存量卡片 */
+  /** Stock count cells (five figures: locations, characters, events, relations, factions) */
   countCells: { type: Array, default: () => [] },
-  /** 宏观指标卡 */
+  /** Macro cells (six figures: population, grain price, grain stock, market, grievance, harvest) */
   macroCells: { type: Array, default: () => [] },
-  /** 事件类型中文名 */
+  /** Event kind label resolver */
   kindLabel: { type: Function, required: true },
-  /** 游戏小时格式化 */
+  /** Game hour formatter */
   fmtHour: { type: Function, required: true },
-  /** 时间节点兜底文案 */
+  /** Fallback time text builder */
   timeText: { type: Function, required: true }
 })
 
-/** 时间条文案：`gameTimeText` 形如「云岚纪·窄屏验收 1050年03月12日 08时39分」，
- *  世界名在顶栏已有，这里剥掉日历名前缀只留时钟本体（同一屏不再出现两遍世界名）。 */
+/** Strip the calendar prefix: the topbar already names the world, so showing it twice wastes a line */
 const clockText = computed(() => {
-  const t = props.overview?.time
-  const full = t?.gameTimeText || props.timeText(t) || '—'
-  const cal = t?.calendarName
+  const time = props.overview?.time
+  const full = time?.gameTimeText || props.timeText(time) || '—'
+  const cal = time?.calendarName
   return cal && full.startsWith(cal) ? full.slice(cal.length).trim() || full : full
 })
 
-/** 季节枚举 → 中文（后端在 `macro.season` / 编年史 `season` 上写的是英文枚举） */
+/** Season enum to localized label; unknown values stay raw. */
 function seasonLabel(s) {
   if (!s) return ''
-  return (
-    { spring: '春季', summer: '夏季', autumn: '秋季', fall: '秋季', winter: '冬季', monsoon: '雨季', dry: '旱季' }[
-      String(s).toLowerCase()
-    ] || s
-  )
+  const key = String(s).toLowerCase()
+  const known = ['spring', 'summer', 'autumn', 'fall', 'winter', 'monsoon', 'dry']
+  return known.includes(key) ? t(`observe.overview.seasons.${key}`) : s
 }
 
-/** 「最近事件」去掉关系数值流水：那是内部账本（谁对谁 +N），不是可读的剧情事件，
- *  实测一屏 20 条里 18 条是「关系变化: 甲 对 乙」，真事件被挤到看不见。 */
+/** Drop relation ledger rows: "A on B +3" is bookkeeping, not a readable plot event, and it
+ *  crowded out the real events (18 of 20 rows in one measured screen). */
 const recentEvents = computed(() => (props.overview?.recentEvents || []).filter((e) => e.kind !== 'relation'))
 
-/** 剥掉标题里的内部引用前缀（`npc:5: 途中交互（白芷）` → `途中交互（白芷）`） */
-function cleanTitle(t) {
-  return String(t || '').replace(/^(?:npc|char|character|crowd|common)[:：]\s*\d+\s*[：:]\s*/i, '')
+/** Strip the internal reference prefix from an event title. */
+function cleanTitle(text) {
+  return String(text || '').replace(/^(?:npc|char|character|crowd|common)[:：]\s*\d+\s*[：:]\s*/i, '')
 }
 
-/** 编年史来源枚举 → 中文；纯英文枚举无法翻译时不上屏（改前直接显示 `春季 · instant`） */
+/** Chronicle source enum to localized label; unknown English enums stay hidden. */
 function originLabel(s) {
   if (!s) return ''
-  const hit = {
-    daily: '每日归档',
-    instant: '即时',
-    hourly: '每小时',
-    weekly: '每周',
-    manual: '手动',
-    ai: 'AI',
-    evolution: '演化',
-    system: '系统'
-  }[String(s).toLowerCase()]
-  if (hit) return hit
+  const key = String(s).toLowerCase()
+  const known = ['daily', 'instant', 'hourly', 'weekly', 'manual', 'ai', 'evolution', 'system']
+  if (known.includes(key)) return t(`observe.overview.cadence.${key}`)
   return /^[\x20-\x7f]+$/.test(String(s)) ? '' : String(s)
 }
 
-/** 编年史行右侧副标签：季节 · 来源（任一为空则只显示另一个） */
+/** Chronicle row meta: season and source, either one may be missing */
 function chronicleSub(c) {
   return [seasonLabel(c?.season), originLabel(c?.source)].filter(Boolean).join(' · ')
 }
@@ -180,136 +173,150 @@ function chronicleSub(c) {
 .wg-pane {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--space-3, 12px);
   min-height: 0;
 }
 
-/* ===== 时间条 ===== */
-.wg-clock {
+/* ===== Overview card ===== */
+.wg-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
-  padding: 12px 16px;
+  gap: var(--space-3, 12px);
   flex-wrap: wrap;
 }
 .wg-clock-main {
   display: flex;
   align-items: baseline;
-  gap: 10px;
+  gap: var(--space-2, 8px);
 }
 .wg-clock-label {
-  font-size: 12px;
+  font-size: var(--fs-meta);
   color: var(--text-secondary);
 }
 .wg-clock-value {
-  font-size: 18px;
+  font-size: var(--fs-title);
   font-weight: 600;
   color: var(--text-primary);
   letter-spacing: 0.5px;
 }
 .wg-clock-tags {
   display: flex;
-  gap: 8px;
+  gap: var(--space-2, 8px);
   flex-wrap: wrap;
 }
 
-/* ===== 指标卡 ===== */
+/* Stock counts read as one strip: figure then label, no frame per cell. Five bordered tiles
+   inside the overview card were the densest thing on the page. */
 .wg-counts {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
-  gap: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1, 4px) var(--space-6, 24px);
+  padding-top: var(--space-2, 8px);
+  border-top: 1px solid var(--border-l1);
 }
 .wg-count {
-  padding: 14px 16px;
   display: flex;
-  flex-direction: column;
-  gap: 4px;
+  align-items: baseline;
+  gap: 6px;
 }
 .wg-count-num {
-  font-size: 22px;
+  font-size: var(--fs-subtitle);
   font-weight: 600;
   color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
 }
 .wg-count-label {
-  font-size: 12px;
+  font-size: var(--fs-meta);
   color: var(--text-secondary);
 }
 
-/* ===== 通用卡片 ===== */
+/* ===== Generic card ===== */
 .wg-card {
-  padding: 14px 16px;
+  padding: var(--space-4, 16px);
   display: flex;
   flex-direction: column;
   gap: 10px;
   min-width: 0;
 }
 .wg-card-title {
-  font-size: 14px;
+  font-size: var(--fs-body);
   font-weight: 600;
   color: var(--text-primary);
 }
-.wg-two-col {
+
+/* ===== Recent records: one surface, two columns ===== */
+.wg-records {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 12px;
+  gap: 0;
+  padding: 0;
+}
+.wg-col {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2, 8px);
   min-width: 0;
-}
-/* 底部两张列表卡至少占 240px：空态时不至于只剩一行字、下面整片露出画布 */
-.wg-two-col > .wg-card {
   min-height: 240px;
+  padding: var(--space-4, 16px);
 }
-/* V2.0 批次二：断点 1200 → 1024（全站三档）。取 1024 而非 1440 是为了保持
-   1440 档的两栏布局不变（该档有基线截图，改档位会造成无谓的视觉差异）。 */
+.wg-col + .wg-col {
+  border-left: 1px solid var(--border-l1);
+}
+/* Below the 1024 breakpoint the two columns stack, so the divider has to follow the axis */
 @media (max-width: 1024px) {
-  .wg-two-col {
+  .wg-records {
     grid-template-columns: 1fr;
+  }
+  .wg-col + .wg-col {
+    border-left: 0;
+    border-top: 1px solid var(--border-l1);
   }
 }
 
-/* ===== 宏观 ===== */
+/* ===== Macro ===== */
 .wg-macro {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
-  gap: 10px;
+  gap: var(--space-2, 8px);
 }
 .wg-macro-cell {
-  background: var(--bg-hover);
-  border-radius: 8px;
-  padding: 8px 10px;
+  background: var(--bg-layer-2);
+  border-radius: var(--radius-sm);
+  padding: var(--space-2, 8px) 10px;
 }
 .wg-macro-label {
-  font-size: 12px;
+  font-size: var(--fs-meta);
   color: var(--text-secondary);
 }
 .wg-macro-value {
-  font-size: 16px;
+  font-size: var(--fs-subtitle);
   font-weight: 600;
   color: var(--text-primary);
 }
 .wg-summary {
-  font-size: 13px;
+  font-size: var(--fs-body-sm);
   line-height: 1.7;
   color: var(--text-regular);
-  background: var(--bg-hover);
-  border-radius: 8px;
+  background: var(--bg-layer-2);
+  border-radius: var(--radius-sm);
   padding: 10px 12px;
 }
 .wg-macro-top {
   display: flex;
   gap: 18px;
   flex-wrap: wrap;
-  font-size: 13px;
+  font-size: var(--fs-body-sm);
   color: var(--text-regular);
 }
 
-/* ===== 列表行 ===== */
+/* ===== List rows ===== */
 .wg-row {
   display: flex;
   align-items: center;
   gap: 10px;
   padding: 6px 0;
-  border-bottom: 1px dashed var(--border-color);
+  border-bottom: 1px dashed var(--border-l1);
   min-width: 0;
 }
 .wg-row:last-child {
@@ -318,14 +325,14 @@ function chronicleSub(c) {
 .wg-row-main {
   flex: 1;
   min-width: 0;
-  font-size: 13px;
+  font-size: var(--fs-body-sm);
   color: var(--text-primary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .wg-row-sub {
-  font-size: 12px;
+  font-size: var(--fs-meta);
   color: var(--text-secondary);
   white-space: nowrap;
 }
@@ -333,13 +340,13 @@ function chronicleSub(c) {
   flex: none;
 }
 .wg-day {
-  font-size: 12px;
+  font-size: var(--fs-meta);
   color: var(--text-secondary);
   white-space: nowrap;
 }
 .wg-dim {
   color: var(--text-secondary);
-  font-size: 12px;
+  font-size: var(--fs-meta);
 }
 .wg-empty {
   flex: 1;
@@ -354,10 +361,10 @@ function chronicleSub(c) {
 }
 .wg-empty-title {
   color: var(--text-secondary);
-  font-size: 13px;
+  font-size: var(--fs-body-sm);
 }
 .wg-empty-hint {
   color: var(--text-tertiary);
-  font-size: 12px;
+  font-size: var(--fs-meta);
 }
 </style>

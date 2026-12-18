@@ -1,16 +1,16 @@
 package com.holzyn.actor.domain.world.service;
 
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiChatResult;
-import com.holzyn.actor.shared.dto.CharacterProfileView;
-import com.holzyn.actor.shared.dto.WorldEventCommand;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
+import com.holzyn.actor.shared.dto.world.WorldEventCommand;
 import com.holzyn.actor.shared.error.BizException;
 import com.holzyn.actor.shared.port.AiGateway;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
 import com.holzyn.actor.shared.port.PromptCatalog;
 import com.holzyn.actor.shared.port.TraceContextPort;
 import com.holzyn.actor.shared.port.UsageMeter;
-import com.holzyn.actor.shared.port.WorldEventPublishPort;
+import com.holzyn.actor.shared.port.world.WorldEventPublishPort;
 import com.holzyn.actor.domain.world.config.WorldFrameProperties;
 import com.holzyn.actor.domain.world.entity.ActorEvent;
 import com.holzyn.actor.domain.world.entity.ActorInfoDiffusion;
@@ -48,7 +48,7 @@ import static org.mockito.Mockito.when;
 import com.holzyn.actor.domain.world.service.WorldFrameService;
 
 /**
- * 每日世界帧服务单元测试（世界演化与游戏时间系统 M4，domain/world/service）。
+ * 每日世界帧服务单元测试（世界演化与游戏时间系统，domain/world/service）。
  * <p>职责：验证——① 每日生成 AI 主通道成功（帧+信息包+宏观事件发布，source=ai）；
  * ② 幂等/缓存 24h（当日帧已存在 → AI 零调用零写库）；③ AI 失败回退机制兜底帧
  * （1 条宏观事件 + 1 条衍生信息包，source=mechanism）；④ AI 帧含 NPC 名称 → 边界校验失败
@@ -157,6 +157,7 @@ class WorldFrameServiceTest {
             published.add(inv.getArgument(2));
             return null;
         }).when(worldEventPublishPort).publish(any(), anyLong(), any(WorldEventCommand.class));
+        com.holzyn.actor.testsupport.PortStubs.fill(service);
     }
 
     /** mock AI 帧生成返回。 */
@@ -181,11 +182,11 @@ class WorldFrameServiceTest {
         return f;
     }
 
-    private static com.holzyn.actor.shared.dto.WorldEventView event(Long projectId, String kind,
+    private static com.holzyn.actor.shared.dto.world.WorldEventView event(Long projectId, String kind,
                                                                    Integer importance) {
         //：WorldEventView 扩到 21 列（+characterId/sceneId/evolutionId/causeEventId/
         // correlationId/depth/createdAt），本测试未用到的列留 null
-        return new com.holzyn.actor.shared.dto.WorldEventView(1L, projectId, kind, "engine", null,
+        return new com.holzyn.actor.shared.dto.world.WorldEventView(1L, projectId, kind, "engine", null,
                 null, null, null, List.of(), null, null, importance, null, null,
                 null, null, null, null, null, null, null);
     }
@@ -221,14 +222,14 @@ class WorldFrameServiceTest {
         verify(aiChatGateway, Mockito.times(1)).chatCompletion(any(), any(), any(), any());
     }
 
-    /** 批6 收口：world_frame_daily 属「世界视角」——AI 帧请求前置 段2D【当前世界动态】。 */
+    /** 批6 收口：world_frame_daily 属「世界视角」——AI 帧请求前置 段2D【World now】。 */
     @Test
     void generateDaily_aiRequestPrependsWorldDynamics() {
         mockAiFrame(AI_FRAME_JSON);
-        com.holzyn.actor.shared.port.AgentContextPort injector =
-                Mockito.mock(com.holzyn.actor.shared.port.AgentContextPort.class);
+        com.holzyn.actor.shared.port.agent.AgentContextPort injector =
+                Mockito.mock(com.holzyn.actor.shared.port.agent.AgentContextPort.class);
         when(injector.worldContextPrefix(1L, null))
-                .thenReturn("【世界观】青禾村\n\n【当前世界动态】\n世界历 0420年05月15日 · 夏 · 天气晴");
+                .thenReturn("【World setting】青禾村\n\n【World now】\n世界历 0420年05月15日 · 夏 · 天气晴");
         ReflectionTestUtils.setField(service, "agentContextPort", injector);
 
         service.generateDailyFrameIfNeeded(1L, 1L, 86400L);
@@ -236,8 +237,8 @@ class WorldFrameServiceTest {
         ArgumentCaptor<AiChatRequest> cap = ArgumentCaptor.forClass(AiChatRequest.class);
         verify(aiChatGateway).chatCompletion(any(), any(), any(), cap.capture());
         String userMsg = cap.getValue().messages().get(1).content();
-        assertTrue(userMsg.startsWith("【世界观】"), "world_frame_daily 必须前置 段1A【世界观】: " + userMsg);
-        assertTrue(userMsg.contains("【当前世界动态】"), "应含段2D 当前世界动态: " + userMsg);
+        assertTrue(userMsg.startsWith("【World setting】"), "world_frame_daily 必须前置 段1A【World setting】: " + userMsg);
+        assertTrue(userMsg.contains("【World now】"), "应含段2D 当前世界动态: " + userMsg);
     }
 
     @Test
@@ -283,16 +284,16 @@ class WorldFrameServiceTest {
         assertEquals("mechanism", savedFrames.get(0).getSource());
     }
 
-    // ==================== M5.5 微层接线：AI 强度档位（世界帧 AI 主通道） ====================
+    // ====================.5 微层接线：AI 强度档位（世界帧 AI 主通道） ====================
 
     @Test
     void generateDaily_programmaticIntensityGoesMechanismFrame() {
         // AI 强度 programmatic 档：即使帧 AI 开关开着也零调用——AI 主通道整体关闭走机制帧
         props.setAiEnabled(true);
-        com.holzyn.actor.shared.port.WorldEngineConfigPort engineConfigPort =
-                Mockito.mock(com.holzyn.actor.shared.port.WorldEngineConfigPort.class);
+        com.holzyn.actor.shared.port.world.WorldEngineConfigPort engineConfigPort =
+                Mockito.mock(com.holzyn.actor.shared.port.world.WorldEngineConfigPort.class);
         when(engineConfigPort.intensityOf(1L)).thenReturn("programmatic");
-        com.holzyn.actor.shared.port.AiIntensityPort gate =
+        com.holzyn.actor.shared.port.ai.AiIntensityPort gate =
                 new com.holzyn.actor.domain.agent.plugin.AiIntensityPortAdapter(
                         new com.holzyn.actor.domain.agent.runtime.AiIntensityGate(engineConfigPort));
         ReflectionTestUtils.setField(service, "aiIntensityPort", gate);
@@ -309,10 +310,10 @@ class WorldFrameServiceTest {
         // max 档：AI 主通道正常走（帧独立预算每日≤1 次天然无限制）
         props.setAiEnabled(true);
         mockAiFrame(AI_FRAME_JSON);
-        com.holzyn.actor.shared.port.WorldEngineConfigPort engineConfigPort =
-                Mockito.mock(com.holzyn.actor.shared.port.WorldEngineConfigPort.class);
+        com.holzyn.actor.shared.port.world.WorldEngineConfigPort engineConfigPort =
+                Mockito.mock(com.holzyn.actor.shared.port.world.WorldEngineConfigPort.class);
         when(engineConfigPort.intensityOf(1L)).thenReturn("max");
-        com.holzyn.actor.shared.port.AiIntensityPort gate =
+        com.holzyn.actor.shared.port.ai.AiIntensityPort gate =
                 new com.holzyn.actor.domain.agent.plugin.AiIntensityPortAdapter(
                         new com.holzyn.actor.domain.agent.runtime.AiIntensityGate(engineConfigPort));
         ReflectionTestUtils.setField(service, "aiIntensityPort", gate);
@@ -400,7 +401,7 @@ class WorldFrameServiceTest {
 
     @Test
     void replacePackets_deletesOldDiffusionRowsOnEmergency() {
-        // M5（信息扩散）：紧急就地更新替换信息包时，旧包的扩散状态行应级联清理（孤儿行不再参与过滤/回放）
+        // （信息扩散）：紧急就地更新替换信息包时，旧包的扩散状态行应级联清理（孤儿行不再参与过滤/回放）
         ActorInfoPacket old = new ActorInfoPacket();
         old.setId(7L);
         when(packetRepository.findByFrameId(5L)).thenReturn(List.of(old));
@@ -461,7 +462,7 @@ class WorldFrameServiceTest {
         assertEquals(1, service.listFrames(1L, 1).size(), "limit 应生效");
     }
 
-    // ==================== 时间季节系统 M1（2026-09-15）：季节落库/机制季节天气/更替事件 ====================
+    // ==================== 时间季节系统：季节落库/机制季节天气/更替事件 ====================
 
     @Test
     void generateDaily_frameSavesSeasonByGameMonth() {
@@ -537,7 +538,7 @@ class WorldFrameServiceTest {
         assertEquals("spring", vo.getSeason(), "VO 应带季节字段");
     }
 
-    // ==================== M6 世界帧摘要（activeFrameSummary：演化编排注入事实源） ====================
+    // ==================== 世界帧摘要（activeFrameSummary：演化编排注入事实源） ====================
 
     @Test
     void activeFrameSummary_buildsCompactTextFromActiveFrame() {

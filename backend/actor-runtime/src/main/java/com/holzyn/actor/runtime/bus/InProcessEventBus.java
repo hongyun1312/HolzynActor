@@ -31,7 +31,7 @@ import java.util.Objects;
 import com.holzyn.actor.shared.event.DomainEvent;
 
 /**
- * 进程内域事件总线（R4a；施工图 §4.3）。
+ * 进程内域事件总线（施工图 §4.3）。
  *
  * <p><b>投递顺序</b>：按订阅方的 Spring {@code @Order}（缺省即声明顺序）依次同步调用。
  * 不并行——并行会让「同一事件的两个订阅方谁先写库」变成掷骰子，而账本与回放要求可复现。</p>
@@ -46,7 +46,7 @@ import com.holzyn.actor.shared.event.DomainEvent;
  * ——订阅方是一张很短的表，这点开销远小于「缓存了旧列表导致新订阅方收不到事件」的风险。</p>
  *
  * <p><b>不做什么</b>：不做异步、不做重试、不做事务后置、不落库。事务提交后投递（{@code @TransactionalEventListener}
- * 那种语义）属于 R7 的议题；R4a 的验收是「可回放」，同事务同步投递才可能让账本与业务同生共死。</p>
+ * 那种语义）属于 的议题； 的验收是「可回放」，同事务同步投递才可能让账本与业务同生共死。</p>
  */
 @Component
 public class InProcessEventBus implements DomainEventBus {
@@ -73,7 +73,7 @@ public class InProcessEventBus implements DomainEventBus {
         Objects.requireNonNull(event, "event 不得为空（发布 null 事件说明调用方逻辑有洞）");
         String type = event.type();
         counters.recordPublish(type);
-        // R4a-A3：账本旁路依赖「与业务同事务」。域事件若在无事务上下文发布，账本行会单独提交，
+        // 账本旁路依赖「与业务同事务」。域事件若在无事务上下文发布，账本行会单独提交，
         // 与业务非强一致（业务回滚了账还在）。不是错误——有些纯读场景本来就该发事件——但值得留痕，
         // 否则「账本多了一行」会被当成账本 bug 去查。容器事件（启动期）天然无事务，排除。
         if (event.projectId() != DomainEvent.CONTAINER_SCOPE

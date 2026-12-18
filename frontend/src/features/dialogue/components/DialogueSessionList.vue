@@ -16,14 +16,20 @@
   <aside class="dialogue-session-list" data-tour="dlg-sessions">
     <!-- 头部：新建对谈 -->
     <div class="dsl-header">
-      <span class="dsl-title">对话</span>
+      <span class="dsl-title">{{ t('dialogue.session.title') }}</span>
       <el-button size="small" type="primary" text @click="$emit('create')">
-        <el-icon><HIcon name="Plus" /></el-icon>&nbsp;新建
+        <el-icon><HIcon name="Plus" /></el-icon>&nbsp;{{ t('common.action.create') }}
       </el-button>
     </div>
 
     <!-- 搜索 -->
-    <el-input v-model="keyword" size="small" clearable placeholder="搜索标题 / 角色名 / 地点" class="dsl-search">
+    <el-input
+      v-model="keyword"
+      size="small"
+      clearable
+      :placeholder="t('dialogue.session.searchPlaceholder')"
+      class="dsl-search"
+    >
       <template #prefix
         ><el-icon><HIcon name="Search" /></el-icon
       ></template>
@@ -33,22 +39,34 @@
     <!-- V2.0（§5.6 空态规范）：侧栏**不放独立空态卡**——同屏只能有 1 个主体空态（中栏那张
          「与角色对谈」教学卡），侧栏无内容时只留一行提示；这里也不重复「+ 新建」CTA
          （标题栏已有），避免"同一屏三个新建入口"。 -->
-    <EmptyState v-if="props.sessions.length === 0" size="panel" title="还没有对话" />
-    <EmptyState v-else-if="filteredGroups.length === 0" size="panel" title="没有匹配的会话" />
+    <EmptyState v-if="props.sessions.length === 0" size="panel" :title="t('dialogue.session.emptyTitle')" />
+    <EmptyState
+      v-else-if="filteredGroups.length === 0"
+      size="panel"
+      :title="t('dialogue.session.noMatchTitle')"
+    />
     <div v-else class="dsl-groups">
       <div v-for="g in filteredGroups" :key="g.key" class="dsl-group">
         <div class="dsl-group-head">
           <el-avatar v-if="g.characterName" :size="18" class="dsl-group-avatar">{{
             g.characterName.charAt(0)
           }}</el-avatar>
-          <span class="dsl-group-name">{{ g.characterName || '群聊' }}</span>
-          <span class="dsl-group-count"
-            >{{ g.sessions.length }}<template v-if="g.sessions.length > 1"> 分支</template></span
-          >
+          <span class="dsl-group-name">{{ g.characterName || t('dialogue.common.group') }}</span>
+          <span class="dsl-group-count">{{
+            g.sessions.length > 1
+              ? t('dialogue.session.branchCount', { count: g.sessions.length })
+              : g.sessions.length
+          }}</span>
           <button
             type="button"
             class="dsl-branch-plus"
-            :title="g.type === 'group' ? '新建群聊' : '与' + (g.characterName || '该角色') + '新建分支会话'"
+            :title="
+              g.type === 'group'
+                ? t('dialogue.session.newGroup')
+                : t('dialogue.session.newBranchFor', {
+                    name: g.characterName || t('dialogue.common.character')
+                  })
+            "
             @click="$emit('create-branch', g)"
           >
             +
@@ -62,17 +80,33 @@
           @click="$emit('select', s)"
         >
           <div class="dsl-item-main">
-            <div class="dsl-item-title" :title="s.title || '未命名对谈'">{{ s.title || '未命名对谈' }}</div>
+            <div class="dsl-item-title" :title="s.title || t('dialogue.common.untitledChat')">{{
+              s.title || t('dialogue.common.untitledChat')
+            }}</div>
             <div class="dsl-item-sub">
-              <span v-if="s.messageCount != null">共 {{ s.messageCount }} 条</span>
+              <span v-if="s.messageCount != null">{{
+                t('dialogue.common.messageCount', { count: s.messageCount })
+              }}</span>
               <span v-if="s.updatedAt">· {{ fmtTime(s.updatedAt) }}</span>
             </div>
           </div>
           <div class="dsl-item-ops" @click.stop>
-            <el-button size="small" text type="primary" title="重命名" @click="$emit('rename', s)">
+            <el-button
+              size="small"
+              text
+              type="primary"
+              :title="t('common.action.rename')"
+              @click="$emit('rename', s)"
+            >
               <el-icon><HIcon name="Edit" /></el-icon>
             </el-button>
-            <el-button size="small" text type="danger" title="关闭会话" @click="$emit('close', s)">
+            <el-button
+              size="small"
+              text
+              type="danger"
+              :title="t('dialogue.session.close')"
+              @click="$emit('close', s)"
+            >
               <el-icon><HIcon name="Delete" /></el-icon>
             </el-button>
           </div>
@@ -88,9 +122,10 @@
  * <p>职责：会话的搜索 / 按角色分组展示（分支）/ 选择 / 重命名 / 关闭；只做展示与转发事件，
  * 数据与操作由 DialogueView 统一持有。</p>
  * <p>分组语义：single 会话按 characterName 分组（同一角色多个会话=分支，组头「+」新建分支）；
- * group（M5）归入「群聊」。搜索匹配标题/角色名/群聊地点名（M6 打磨）。</p>
+ * group归入「群聊」。搜索匹配标题/角色名/群聊地点名（打磨）。</p>
  */
 import { computed, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import EmptyState from '@/shared/components/EmptyState.vue'
 
 const props = defineProps({
@@ -100,6 +135,7 @@ const props = defineProps({
   currentId: { type: [Number, null], default: null }
 })
 defineEmits(['create', 'create-branch', 'select', 'rename', 'close'])
+const { t } = useI18n()
 
 const keyword = ref('')
 
@@ -116,7 +152,7 @@ function matches(s, kw) {
   if ((s.title || '').toLowerCase().includes(kw)) return true
   if ((s.characterName || '').toLowerCase().includes(kw)) return true
   if ((s.locationName || '').toLowerCase().includes(kw)) return true
-  if (s.type === 'group' && '群聊'.includes(kw)) return true
+  if (s.type === 'group' && t('dialogue.common.group').toLowerCase().includes(kw)) return true
   return false
 }
 
@@ -126,7 +162,7 @@ const filteredGroups = computed(() => {
   const filtered = kw ? props.sessions.filter((s) => matches(s, kw)) : props.sessions
   const map = new Map()
   for (const s of filtered) {
-    const key = s.characterName || '群聊'
+    const key = s.characterName || t('dialogue.common.group')
     if (!map.has(key)) map.set(key, [])
     map.get(key).push(s)
   }
@@ -162,7 +198,7 @@ const filteredGroups = computed(() => {
 }
 .dsl-title {
   font-weight: 700;
-  font-size: 0.9rem;
+  font-size: var(--fs-subtitle);
   color: var(--text-primary);
 }
 .dsl-search {
@@ -183,13 +219,13 @@ const filteredGroups = computed(() => {
   align-items: center;
   justify-content: center;
   color: var(--text-secondary);
-  font-size: 0.82rem;
+  font-size: var(--fs-body);
   text-align: center;
   padding: 12px;
 }
 .dsl-empty-sub {
   color: var(--text-tertiary);
-  font-size: 0.72rem;
+  font-size: var(--fs-meta);
   margin-top: 6px;
 }
 .dsl-group-head {
@@ -198,27 +234,27 @@ const filteredGroups = computed(() => {
   gap: 6px;
   padding: 2px 4px 4px;
   color: var(--text-secondary);
-  font-size: 0.76rem;
+  font-size: var(--fs-body-sm);
   font-weight: 600;
 }
 .dsl-group-avatar {
-  font-size: 0.6rem;
+  font-size: var(--fs-caption);
 }
 .dsl-group-count {
   margin-left: auto;
   color: var(--text-tertiary);
-  font-size: 0.7rem;
+  font-size: var(--fs-meta);
 }
 .dsl-branch-plus {
   border: 1px solid var(--border-l2);
   background: var(--bg-layer-1);
   cursor: pointer;
   color: var(--text-tertiary);
-  font-size: 0.8rem;
+  font-size: var(--fs-body);
   line-height: 1;
   width: 16px;
   height: 16px;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -233,10 +269,10 @@ const filteredGroups = computed(() => {
   align-items: center;
   gap: 6px;
   padding: 7px 8px;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   cursor: pointer;
   border: 1px solid transparent;
-  transition: all 0.15s;
+  transition: all var(--duration-hover) var(--ease-standard);
 }
 .dsl-item:hover {
   background: var(--bg-layer-2);
@@ -250,14 +286,14 @@ const filteredGroups = computed(() => {
   min-width: 0;
 }
 .dsl-item-title {
-  font-size: 0.82rem;
+  font-size: var(--fs-body);
   color: var(--text-primary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .dsl-item-sub {
-  font-size: 0.68rem;
+  font-size: var(--fs-meta);
   color: var(--text-tertiary);
   margin-top: 2px;
 }

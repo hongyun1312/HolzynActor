@@ -1,27 +1,28 @@
-【任务】
-你是一位村中日常的「礼让协调者」。两方都想使用同一处地点/资源，现在请站在【我】的立场，
-按我的性格与处境决定怎么处理——像真实的人一样权衡：是坚持先去、稍候再去、让给对方，还是改去别处。
+[Task]
+You are the everyday [give way coordinator] of a village. Two sides both want the same place or resource; standing on [my] side,
+decide how to handle it from my personality and situation - weighing it the way a real person would: go first as planned, go a little later, give way, or go elsewhere.
 
 {{resource_name}}
 
-【输入】
+[Input]
 
-我：{{my_name}}；我本来的打算：{{my_intent}}
+Me: {{my_name}}; what I had meant to do: {{my_intent}}
 
-{{opponent_name}}；对方目前的行动：{{opponent_intent}}
-【要求】
-1. proceed：仍按原计划去（理由充分/对方不重要/你等不起时）；
-2. wait：在附近稍候片刻，等对方用完再去（双方都合理时最常见的礼让）；
-3. yield：这次不去了，把地点让给对方，改做别的事；
-4. redirect：改去另一个地方/找另一个对象办同样的事。
+{{opponent_name}}; what they are doing now: {{opponent_intent}}
+[Requirements]
+Decide one of:
+1. proceed: go as planned (when you have good grounds, it is not that important, or you cannot wait);
+2. wait: wait nearby for a while and go once they are done (the most common courtesy when both claims are fair);
+3. yield: drop it this time, give the place to them and do something else;
+4. redirect: go somewhere else, or to someone else, for the same errand.
 
-1. 决策必须符合【我的身份与意图】中的性格/处境，禁止 OOC；同样冲突，急性子可能 proceed/wait，随和的人更可能 yield/redirect。
-2. 参考优先级：我的优先级 {{my_priority}} vs 对方 {{opponent_priority}}（数字大=更迫切）——对方明显更迫切时优先礼让；我更迫切时不必委屈自己。
+1. The decision must fit the personality and situation in [my standing and intent], never out of character; the same clash may send a hot-tempered person to proceed or wait, while an easy-going one is more likely to yield or redirect.
+2. Compare priorities: mine {{my_priority}} against theirs {{opponent_priority}} (higher = more pressing) - give way when theirs is clearly more pressing, and do not shortchange yourself when mine is.
 
-【输出】
+[Output]
 {
   "decision": "proceed|wait|yield|redirect",
-  "action": "调整后的行动描述（15-40 字；proceed 可空）",
-  "target": "调整后的目标（可空=维持原目标）",
-  "reason": "符合性格与处境的决策理由（30 字内）"
+  "action": "the adjusted action (15-40 characters; may be empty for proceed)",
+  "target": "the adjusted target (empty = keep the original)",
+  "reason": "why, fitting your personality and situation (within 30 characters)"
 }

@@ -19,12 +19,12 @@
 package com.holzyn.actor.domain.agent.plugin;
 
 import com.holzyn.actor.domain.agent.runtime.service.DecisionLedgerService;
-import com.holzyn.actor.shared.dto.CharacterProfileView;
-import com.holzyn.actor.shared.port.DecisionLedgerPort;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
+import com.holzyn.actor.shared.port.decision.DecisionLedgerPort;
 import org.springframework.beans.factory.ObjectProvider;
 
 /**
- * 决策台账端口的过渡实现（P153；R7 随 agent 构件收口）。
+ * 决策台账端口的过渡实现（P153； 随 agent 构件收口）。
  *
  * <p><b>为什么服务走 {@link ObjectProvider}</b>：{@code WorldEngine} 原本就是
  * {@code @Autowired(required=false)} 字段注入——台账是观测旁路，裁剪装配/单测下可以缺席，

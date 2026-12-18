@@ -29,7 +29,7 @@ import static org.mockito.Mockito.when;
 import com.holzyn.actor.domain.dialogue.service.PlayerProfileService;
 
 /**
- * 玩家档案服务单元测试（M3，零 AI）。
+ * 玩家档案服务单元测试（零 AI）。
  * <p>职责：验证——玩家档案惰性创建（默认名=账户昵称）/persona 六维合并更新（null 保持、
  * 空串清空）；关系设定读改写（条目合并、他角色保留、全空移除条目）；关系行惰性创建
  * （好感 0/信任 0/阶段「陌生」）/更新（钳制 0~100、AI 字段只读保留）；列表 VO 转换。</p>
@@ -51,6 +51,10 @@ class PlayerProfileServiceTest {
         ReflectionTestUtils.setField(service, "profileRepository", profileRepository);
         ReflectionTestUtils.setField(service, "relationRepository", relationRepository);
         ReflectionTestUtils.setField(service, "identityPort", identityPort);
+        // The service reads the project port without a null check; a plain stub reports an unmounted world,
+        // which keeps the profile-only path under test.
+        ReflectionTestUtils.setField(service, "projectPort",
+                mock(com.holzyn.actor.shared.port.project.ProjectPort.class));
         // save 返回入参（模拟 JPA 落库回填）
         when(profileRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
         when(relationRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
@@ -200,7 +204,7 @@ class PlayerProfileServiceTest {
         assertEquals(0, vo.getTrust());      // 钳制下限
         assertEquals("熟络", vo.getStage());
         assertEquals("新备注", vo.getNote());
-        assertEquals("AI 维护的近况", vo.getStateSummary()); // M6 字段只读保留
+        assertEquals("AI 维护的近况", vo.getStateSummary()); // 字段只读保留
         assertEquals(3, vo.getVersion());
         verify(relationRepository).save(existing);
     }
@@ -238,7 +242,7 @@ class PlayerProfileServiceTest {
         assertEquals("老友", vo.getRelationSettings().get("npc:1").get("past"));
     }
 
-    // ==================== M6 沉淀写回（applyConsolidatedRelation） ====================
+    // ==================== 沉淀写回（applyConsolidatedRelation） ====================
 
     private ActorPlayerRelation relation(int affinity, int trust, String stage, int version) {
         ActorPlayerRelation r = new ActorPlayerRelation();

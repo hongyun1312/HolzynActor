@@ -23,7 +23,7 @@ import java.util.List;
 import com.holzyn.actor.shared.contract.FrozenApi;
 
 /**
- * 插件描述符（R4a；{@link ActorModule} 的不可变快照，施工图 §5.5）。
+ * 插件描述符（{@link ActorModule} 的不可变快照，施工图 §5.5）。
  *
  * <p><b>为什么不直接传注解实例</b>：注解实例是 JDK 代理，既不能排序（没有 {@code equals} 之外的
  * 顺序语义）、也不能安全地跨线程缓存；而且它有 {@code Class} 引用——把「模块声明类」塞进描述符
@@ -75,7 +75,7 @@ public record PluginDescriptor(
      * 该描述符是否认领某个类所在包（最长前缀由容器在全部模块间比较，本方法只做单模块判定）。
      *
      * <p>包边界必须按 {@code .} 对齐：{@code com.a.map} 不能认领 {@code com.a.mapgen}——
-     * 少了这个判断，map 模块会把 mapgen 的 Bean 全算成自己的（R3 的包名就是这种「同前缀不同模块」）。</p>
+ * 少了这个判断，map 模块会把 mapgen 的 Bean 全算成自己的（的包名就是这种「同前缀不同模块」）。</p>
      *
      * @param packageName 类的包名（非空）
      * @return true 表示该包属于本模块

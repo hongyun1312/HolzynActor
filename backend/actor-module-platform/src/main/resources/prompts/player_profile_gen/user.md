@@ -1,10 +1,10 @@
-【任务】
-根据用户自我介绍，补全一份可用的玩家档案。
-【输入】
+[Task]
+Complete a usable player profile from the user's self-introduction.
+[Input]
 
-自我介绍：{{self_intro}}
-【要求】
-每个字段 1~2 句，具体到可感知的细节，不写泛泛的形容词；不得与自我介绍矛盾。
-【输出】
-只输出一个 JSON 对象，键固定为：
-{"identity":"身份","background":"背景经历","personality":"性格","voice":"说话风格","goals":"目标","ability":"能力"}
+Self-introduction: {{self_intro}}
+[Requirements]
+Each field is 1-2 sentences and concrete enough to picture; no vague adjectives; nothing may contradict the self-introduction.
+[Output]
+Output a single JSON object with exactly these keys:
+{"identity":"...","background":"...","personality":"...","voice":"...","goals":"...","ability":"..."}

@@ -88,7 +88,7 @@ public class ActorNpcFieldDict {
     /**
      * 插入前回调：填充创建/更新时间与默认排序。
      */
-    /** 乐观锁版本号（R5 标准列）：JPA {@code @Version} 维护，每次更新 +1。 */
+    /** 乐观锁版本号（标准列）：JPA {@code @Version} 维护，每次更新 +1。 */
     @Version
     @Column(name = "row_version", nullable = false)
     private long rowVersion;

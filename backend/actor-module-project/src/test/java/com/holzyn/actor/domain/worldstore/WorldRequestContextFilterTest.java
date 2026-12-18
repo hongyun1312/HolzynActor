@@ -34,7 +34,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 请求上下文判定（{@link WorldRequestContextFilter#isGlobalPath}）的路径口径测试。
  *
  * <p>为什么值得单独一个测试：这里的判定错了不会编译失败，运行期表现是"某个页面 500：
- * 表不存在"——M5 把世界内接口改名到 {@code /api/worlds/{id}/...} 之后，前缀级判定曾把所有
+ * 表不存在"—— 把世界内接口改名到 {@code /api/worlds/{id}/...} 之后，前缀级判定曾把所有
  * 世界内请求都判成"全局"，`GET /api/worlds/1/world-clock` 直接打在目录库上，500
  * {@code Table "actor_world_clock" not found}。这类错误只有真跑起来才会撞到，必须留网。</p> *
  * <p>规则一句话：<b>目录库自己能回答的（生命周期）算全局，世界库才有的（世界内接口）不算</b>。
@@ -55,44 +55,13 @@ class WorldRequestContextFilterTest {
                 "/api/worlds/1/open",
                 "/api/worlds/1/close",
                 "/api/worlds/1/manifest",
-                "/api/worlds/1/export",     // M6：导出读磁盘目录 + 目录库索引，不走世界库路由
-                "/api/worlds/import"
+                "/api/worlds/1/export",     // 导出读磁盘目录 + 目录库索引，不走世界库路由
+                "/api/worlds/import",
+                "/api/worlds/world-options" // 首启无世界时新建向导仍要取题材/模式（静态枚举）
         };
         for (String uri : globals) {
             assertTrue(WorldRequestContextFilter.isGlobalPath(request(uri)),
                     "应判为全局（目录库）：" + uri);
-        }
-    }
-
-    @Test
-    @DisplayName("陪伴接口 → 全局（陪伴角色的表住在目录库 cmp，世界库里没有）")
-    void companionPathsAreGlobal() {
-        String[] globals = {
-                "/api/companions",
-                "/api/companions/",
-                "/api/companions/1",
-                "/api/companions/1/messages",
-                "/api/companions/1/messages/9/read",
-                "/api/companions/1/status",
-                "/api/companions/1/schedule"
-        };
-        for (String uri : globals) {
-            assertTrue(WorldRequestContextFilter.isGlobalPath(request(uri)),
-                    "陪伴接口应判为全局（目录库）：" + uri);
-        }
-    }
-
-    @Test
-    @DisplayName("世界内的陪伴入场接口仍按世界库路由（/api/worlds/{id}/companions/**）")
-    void worldScopedCompanionPathsAreNotGlobal() {
-        String[] worldScoped = {
-                "/api/worlds/1/companions/present",
-                "/api/worlds/1/companions/2/enter",
-                "/api/worlds/1/companions/2/leave"
-        };
-        for (String uri : worldScoped) {
-            assertFalse(WorldRequestContextFilter.isGlobalPath(request(uri)),
-                    "世界内陪伴接口必须打到世界库：" + uri);
         }
     }
 
@@ -116,7 +85,7 @@ class WorldRequestContextFilterTest {
     @DisplayName("世界内接口 → 非全局（必须打到世界库，否则 500 表不存在）")
     void worldScopedPathsAreNotGlobal() {
         String[] worldScoped = {
-                "/api/worlds/1/world-clock",                       // M5 实测踩过：曾被判成全局 → 500
+                "/api/worlds/1/world-clock",                       // 实测踩过：曾被判成全局 → 500
                 "/api/worlds/1/characters",
                 "/api/worlds/1/characters/7/goals",
                 "/api/worlds/1/memories",
@@ -125,7 +94,7 @@ class WorldRequestContextFilterTest {
                 "/api/worlds/1/timeline",
                 "/api/worlds/1/world-setting",
                 "/api/worlds/1/ordinary-npcs",
-                "/api/worlds/parse/parse",                         // M6：文件解析建世界（确认创建后要写世界库）
+                "/api/worlds/parse/parse",                         // 文件解析建世界（确认创建后要写世界库）
                 "/api/worlds/parse/confirm",
                 "/api/worlds/1/1/open"                              // 多段数字不是生命周期形态
         };
@@ -145,18 +114,16 @@ class WorldRequestContextFilterTest {
     }
 
     @Test
-    @DisplayName("对外版本别名 /api/v1/** 与内部口径同判（陪伴全局、世界内非全局）")
+    @DisplayName("对外版本别名 /api/v1/** 与内部口径同判")
     void versionedAliasSharesTheSameVerdict() {
         String[] globals = {
-                "/api/v1/companions",
-                "/api/v1/companions/1",
-                "/api/v1/companions/1/messages",
                 "/api/v1/worlds",
                 "/api/v1/worlds/current",
                 "/api/v1/worlds/1/open",
                 "/api/v1/worlds/1/close",
                 "/api/v1/worlds/1/manifest",
                 "/api/v1/worlds/1/export",
+                "/api/v1/worlds/world-options",
                 "/api/v1/local-account/last-project"
         };
         for (String uri : globals) {
@@ -167,14 +134,12 @@ class WorldRequestContextFilterTest {
                 "/api/v1/worlds/1/world-clock",
                 "/api/v1/worlds/1/characters",
                 "/api/v1/worlds/1/memories",
-                "/api/v1/worlds/1/companions/2/enter",
-                "/api/v1x/companions"
+                "/api/v1x/characters"
         };
         for (String uri : worldScoped) {
             assertFalse(WorldRequestContextFilter.isGlobalPath(request(uri)),
                     "版本别名下仍应打到世界库：" + uri);
         }
-        assertEquals("/api/companions", WorldRequestContextFilter.internalPath("/api/v1/companions"));
         assertEquals("/api", WorldRequestContextFilter.internalPath("/api/v1"));
         assertEquals("/api/worlds/1", WorldRequestContextFilter.internalPath("/api/worlds/1"));
     }
@@ -187,7 +152,7 @@ class WorldRequestContextFilterTest {
     }
 
     @Test
-    @DisplayName("世界内路径判定：生命周期/陪伴/文件解析不算，其余 /api/worlds/** 都算")
+    @DisplayName("世界内路径判定：生命周期/文件解析不算，其余 /api/worlds/** 都算")
     void worldScopedPathRecognition() {
         assertTrue(WorldRequestContextFilter.isWorldScopedPath(request("/api/worlds/434/world-clock")));
         assertTrue(WorldRequestContextFilter.isWorldScopedPath(request("/api/worlds/434/timeline")));
@@ -196,10 +161,10 @@ class WorldRequestContextFilterTest {
                 "列表/新建是目录库接口");
         assertFalse(WorldRequestContextFilter.isWorldScopedPath(request("/api/worlds/434/open")),
                 "打开世界本身不能要求「已经挂载」");
-        assertFalse(WorldRequestContextFilter.isWorldScopedPath(request("/api/companions/1")),
-                "陪伴接口住在目录库，不需要世界");
         assertFalse(WorldRequestContextFilter.isWorldScopedPath(request("/api/worlds/parse/parse")),
                 "从零建世界时还没有任何世界被打开");
+        assertFalse(WorldRequestContextFilter.isWorldScopedPath(request("/api/v1/worlds/import/workflow")),
+                "文件解析 SSE 工作流自己挂载新世界，冷启动时也不该要求已挂载");
     }
 
     @Test

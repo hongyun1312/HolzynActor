@@ -49,8 +49,9 @@ import java.util.concurrent.atomic.AtomicLong;
  * 而是入队等**下一个 tick 的派发相**。代价 ≤ 1 tick＝5 游戏分钟（rate=48 时真实约 0.6 秒），
  * 换来严格因果顺序：NPC 的反应一定落在"他感知到的时刻"之后、"下一个时刻"之前。</li>
  * <li><b>超时放行</b>——等待上限 {@code max-wait-ms}（默认 30 秒）到点即放行并 WARN 计数，
- * 世界永不被慢依赖冻结（对齐"观测数据不得反噬业务"）。连续超时达阈值时**自愈**清零计数，
- * 避免某个漏掉 complete 的 bug 让每 tick 都白等 30 秒。</li>
+ * 世界永不被慢依赖冻结（对齐"观测数据不得反噬业务"）。连续「等满预算仍未排空」达阈值时
+ * <b>停止等待</b>（在途计数保留，等它们自然 complete 再恢复），避免某个漏掉 complete 的 bug
+ * 让每 tick 都白等 30 秒。</li>
  * <li><b>跨 tick 结转</b>——{@code beginTick} 不清零在途计数：上一次 tick 结束后仍在跑的写回
  * 会被计入本次屏障，因此"上一个 tick 的工作全部结束"才是新 tick 开始的前提。</li>
  * </ol>
@@ -103,6 +104,8 @@ public class TickBarrier {
         private final AtomicInteger consecutiveTimeouts = new AtomicInteger();
         /** 连续「因 AI 慢而超时」的次数（自适应退避用；只在真正等到排空时清零） */
         private final AtomicInteger slowStreak = new AtomicInteger();
+        /** 自愈后跳过后 tick 的等待（在途任务仍在跑；等计数自然归零再恢复） */
+        private volatile boolean drainBypass;
     }
 
     private final ConcurrentHashMap<Long, ProjectTick> ticks = new ConcurrentHashMap<>();
@@ -114,7 +117,7 @@ public class TickBarrier {
     private final AtomicLong totalDeferred = new AtomicLong();
     /** 自适应退避生效次数（T6：AI 慢时缩短每 tick 等待预算的次数） */
     private final AtomicLong totalAdaptiveShrinks = new AtomicLong();
-    /** 自愈时被清掉的在途计数累计（= 漏注销的任务数；>0 说明某条登记路径没有配对注销） */
+    /** 停止等待时仍未完成的在途任务累计（不等于漏注销：多数是 AI 慢，complete 稍后到达） */
     private final AtomicLong totalLeaked = new AtomicLong();
 
     private ProjectTick tickOf(Long projectId) {
@@ -186,7 +189,13 @@ public class TickBarrier {
         if (t == null) {
             return;
         }
-        t.pending.updateAndGet(v -> v > 0 ? v - 1 : 0);
+        int left = t.pending.updateAndGet(v -> v > 0 ? v - 1 : 0);
+        if (left == 0 && t.drainBypass) {
+            // 在途自然排空：恢复等待语义（此前自愈只是为了不白等，不代表任务丢了）
+            t.drainBypass = false;
+            t.consecutiveTimeouts.set(0);
+            t.slowStreak.set(0);
+        }
     }
 
     /**
@@ -254,6 +263,11 @@ public class TickBarrier {
         if (t == null || !enabled) {
             return new AwaitResult(0L, 0, false);
         }
+        if (t.drainBypass) {
+            // 已判定「在途任务跑得比预算久」：不再白等，计数保留，等 complete 自然归零
+            t.barrierPassed = true;
+            return new AwaitResult(0L, t.pending.get(), false);
+        }
         long start = System.currentTimeMillis();
         // 自适应退避（1.1.3-beta.1 · T6）：上一个 tick 因为「AI 慢」超时放行过，这一次就不再白等满预算。
         // 慢依赖的写回本来就被允许落在本 tick 之后（上面的日志原话），所以每 tick 硬等满 30 秒
@@ -283,20 +297,28 @@ public class TickBarrier {
         if (remaining > 0) {
             totalTimeouts.incrementAndGet();
             t.slowStreak.incrementAndGet();
-            int consecutive = t.consecutiveTimeouts.incrementAndGet();
-            if (selfHealAfterTimeouts > 0 && consecutive >= selfHealAfterTimeouts) {
-                t.pending.set(0);
-                t.consecutiveTimeouts.set(0);
-                totalLeaked.addAndGet(remaining);
-                log.warn("[Tick屏障] 连续 {} 次超时，自愈清零在途计数（疑似有任务漏 complete）: project={} 剩余={}"
-                        + " 累计漏注销={}", consecutive, projectId, remaining, totalLeaked.get());
-            } else {
+            boolean healed = false;
+            // 连续超时说明「等待已经没意义」：停止等待但保留计数——清零会让稍后到达的 complete
+            // 扣到别的任务头上（实测 191 个 tick 触发 31 次清零、抹掉 101 个在途任务）。
+            if (selfHealAfterTimeouts > 0) {
+                int consecutive = t.consecutiveTimeouts.incrementAndGet();
+                if (consecutive >= selfHealAfterTimeouts) {
+                    t.consecutiveTimeouts.set(0);
+                    t.drainBypass = true;
+                    totalLeaked.addAndGet(remaining);
+                    healed = true;
+                    log.warn("[Tick屏障] 连续 {} 次超时，停止等待（在途任务仍在运行，计数保留）:"
+                            + " project={} 在途={} 累计={}", consecutive, projectId, remaining, totalLeaked.get());
+                }
+            }
+            if (!healed) {
                 log.warn("[Tick屏障] 等待超时（{}ms），放行不冻结世界: project={} 仍有 {} 个在途任务"
                         + "（它们的写回会落到本 tick 之后）", waited, projectId, remaining);
             }
         } else {
             t.consecutiveTimeouts.set(0);
             t.slowStreak.set(0);
+            t.drainBypass = false;
             if (waited >= slowWaitLogMs) {
                 log.info("[Tick屏障] 本 tick 在途任务已排空: project={} 等待 {}ms", projectId, waited);
             }

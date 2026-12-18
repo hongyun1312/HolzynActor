@@ -18,7 +18,7 @@
 
 package com.holzyn.actor.domain.world.service;
 
-import com.holzyn.actor.shared.dto.CharacterProfileView;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
 import com.holzyn.actor.domain.world.config.MacroTemplate;
 import com.holzyn.actor.domain.world.entity.ActorMesoGroup;
@@ -144,7 +144,11 @@ public class MesoGroupEngine {
     // ==================== 源① 世界观文本通用解析 ====================
 
     /**
-     * 世界观设定文本（最新版本多字段拼接：名称/题材/时代/地理/势力/力量体系/文化/历史/自由文本）。
+     * World setting text used to derive the meso-level groups.
+     *
+     * Scene tier on purpose: faction and group extraction needs what the world is made of and who
+     * runs it, not the long free-form remainder. The text still comes from the shared digest, so the
+     * groups are named after the same world the map draws.
      */
     public String worldSettingText(Long projectId) {
         if (projectId == null || worldSettingRepository == null) {
@@ -153,32 +157,11 @@ public class MesoGroupEngine {
         try {
             ActorWorldSetting s = worldSettingRepository
                     .findTopByProjectIdOrderByVersionDesc(projectId).orElse(null);
-            if (s == null) {
-                return "";
-            }
-            StringBuilder sb = new StringBuilder();
-            append(sb, s.getName());
-            append(sb, s.getGenre());
-            append(sb, s.getEra());
-            append(sb, s.getGeography());
-            append(sb, s.getFactions());
-            append(sb, s.getMagicSystem());
-            append(sb, s.getCulture());
-            append(sb, s.getHistory());
-            append(sb, s.getFreeText());
-            return sb.toString();
+            return WorldSettingViews.of(s) == null ? "" : com.holzyn.actor.shared.util.WorldSettingDigest
+                    .render(WorldSettingViews.of(s),
+                            com.holzyn.actor.shared.util.WorldSettingDigest.Budget.SCENE);
         } catch (Exception e) {
             return "";
-        }
-    }
-
-    /** 拼接设定段（空段跳过）。 */
-    private static void append(StringBuilder sb, String part) {
-        if (part != null && !part.isBlank()) {
-            if (sb.length() > 0) {
-                sb.append(" ");
-            }
-            sb.append(part);
         }
     }
 

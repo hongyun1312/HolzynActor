@@ -10,7 +10,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /**
- * AfterCommit（事务提交后执行工具，2026-09-21 世界运行抓修）单元测试。
+ * AfterCommit（事务提交后执行工具， 世界运行抓修）单元测试。
  *
  * <p>抓修背景：记忆写入把 embedding HTTP 调用放在事务里（{@code writeShortTerm} / {@code applyNoiseAndStore}），
  * 且常被更大的业务事务嵌套，导致一个 HTTP 往返期间 {@code actor_state} 行锁一直被按住——实测世界运行

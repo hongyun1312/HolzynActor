@@ -52,18 +52,14 @@ const ACTIVITY_COLOR = {
   return: 0xa8b6cc
 }
 
-/**
- * 图例用的活动表（颜色与 {@link ACTIVITY_COLOR} 同源，前端只维护一份）。
- *
- * @type {{key:string,label:string,color:string}[]}
- */
+/** Activity legend entries paired with the colors above. */
 export const ACTIVITY_LEGEND = [
-  { key: 'work', label: '干活', color: '#e0a94f' },
-  { key: 'meal', label: '吃饭', color: '#d07a5a' },
-  { key: 'errand', label: '跑腿', color: '#7fb2e8' },
-  { key: 'chat', label: '闲聊', color: '#8fd0a8' },
-  { key: 'chores', label: '家务', color: '#9a8fc0' },
-  { key: 'sleep', label: '睡觉（屋里）', color: '#6a7896' }
+  { key: 'work', color: '#e0a94f' },
+  { key: 'meal', color: '#d07a5a' },
+  { key: 'errand', color: '#7fb2e8' },
+  { key: 'chat', color: '#8fd0a8' },
+  { key: 'chores', color: '#9a8fc0' },
+  { key: 'sleep', color: '#6a7896' }
 ]
 
 /**
@@ -86,7 +82,7 @@ export function drawCharacters(g, items, view) {
     if (!Number.isFinite(sx) || !Number.isFinite(sy)) continue
     if (sx < -pad || sy < -pad || sx > width + pad || sy > height + pad) continue
     const r = c.selected ? SEL_R : DOT_R
-    const color = c.special ? SPECIAL : (ACTIVITY_COLOR[c.activity] || CROWD)
+    const color = c.special ? SPECIAL : ACTIVITY_COLOR[c.activity] || CROWD
     // 在屋里的人画成「空心环」：他确实在那儿，但你在图上看到的是那栋房子，不是他站在门口
     const indoor = !!c.indoor && !c.selected
     if (indoor) {
@@ -162,44 +158,4 @@ export function drawPlayer(g, player, view) {
   g.moveTo(sx, sy + PLAYER_R + 0.6)
   g.lineTo(sx, sy + PLAYER_R + 3.5)
   g.stroke({ width: 1.4, color: PLAYER_COLOR, alpha: 0.95 * nightAlpha })
-}
-
-/** 陪伴影子的标记半径（比「你」略小：她是跟着你的那个人）。 */
-const COMPANION_R = 4.2
-
-/** 陪伴影子的标记色（暖粉：与 NPC 的活动色板、玩家的蓝都不重叠）。 */
-const COMPANION_COLOR = 0xff7ab8
-
-/**
- * 画跟着你的陪伴影子。
- *
- * <p>为什么画成「空心环 + 实心小点」而不是再一个蓝点：她与你在图上是<b>主从关系</b>，
- * 两个一样的记号会让人分不清谁是谁；环是小一号的体型，「跟在你旁边」这件事也就一眼看得出来。</p>
- *
- * <p>为什么落点要错开一点：她就站在你所在的地点中心，两个记号若完全同心，后画的那个会把
- * 先画的盖住——图上就永远只剩一个人。</p>
- *
- * @param {import('pixi.js').Graphics} g 目标（未缩放的屏幕空间容器）
- * @param {Array<{x:number, z:number, name?:string}>} companions 影子位置（空数组=没人在跟）
- * @param {{scale:number, tx:number, ty:number, width:number, height:number, night?:number}} view 相机
- */
-export function drawCompanions(g, companions, view) {
-  if (!Array.isArray(companions) || !companions.length) return
-  const { scale, tx, ty, width, height } = view
-  const nightAlpha = 1 - Math.max(0, Math.min(1, Number(view.night) || 0)) * 0.15
-  companions.forEach((c, i) => {
-    const x = Number(c?.x)
-    const z = Number(c?.z)
-    if (!Number.isFinite(x) || !Number.isFinite(z)) return
-    // 多个影子在同一地点时横向排开（同一地点的人本来就都站在这里）
-    const sx = x * scale + tx + (i * 11)
-    const sy = z * scale + ty - 9
-    if (sx < -20 || sy < -20 || sx > width + 20 || sy > height + 20) return
-    g.circle(sx, sy, COMPANION_R + 2.0)
-    g.fill({ color: 0xffffff, alpha: 0.85 * nightAlpha })
-    g.circle(sx, sy, COMPANION_R)
-    g.fill({ color: COMPANION_COLOR, alpha: 0.32 * nightAlpha })
-    g.circle(sx, sy, COMPANION_R)
-    g.stroke({ width: 1.3, color: COMPANION_COLOR, alpha: 0.95 * nightAlpha })
-  })
 }

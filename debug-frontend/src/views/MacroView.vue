@@ -98,7 +98,7 @@
         </el-table>
       </el-card>
 
-      <!-- ==================== 全链路 trace（M5.5） ==================== -->
+      <!-- ==================== 全链路 trace（.5） ==================== -->
       <el-card shadow="never" class="card">
         <template #header>
           <div class="card-title">
@@ -162,7 +162,7 @@
         </el-table>
       </el-card>
 
-      <!-- ==================== 中观组织（M6.5a：组织/指令/响应回放） ==================== -->
+      <!-- ==================== 中观组织（.5a：组织/指令/响应回放） ==================== -->
       <el-card shadow="never" class="card">
         <template #header>
           <div class="card-title">
@@ -236,7 +236,7 @@
         </el-table>
       </el-card>
 
-      <!-- ==================== 二阶涌现（M6.6：涌现事件 + 成员明细） ==================== -->
+      <!-- ==================== 二阶涌现（.6：涌现事件 + 成员明细） ==================== -->
       <el-card shadow="never" class="card">
         <template #header>
           <div class="card-title">
@@ -289,7 +289,7 @@
         </el-table>
       </el-card>
 
-      <!-- ==================== 行为多样性（M6.5b：状态涟漪注入回放） ==================== -->
+      <!-- ==================== 行为多样性（.5b：状态涟漪注入回放） ==================== -->
       <el-card shadow="never" class="card">
         <template #header>
           <div class="card-title">
@@ -350,7 +350,7 @@
       </el-card>
     </template>
 
-    <!-- 手动建组对话框（M6.5a 调试/定向冒烟，可回滚——解散） -->
+    <!-- 手动建组对话框（.5a 调试/定向冒烟，可回滚——解散） -->
     <el-dialog v-model="createGroupOpen" title="手动建组（中观组织）" width="420px">
       <el-form label-width="76px" @submit.prevent>
         <el-form-item label="名称">
@@ -382,10 +382,10 @@ import { get, post, put, del } from '../api'
 import EChart from '../components/EChart.vue'
 
 /**
- * 宏观社会面板（M3/M4/M5 调试页，2026-09-16）。
+ * 宏观社会面板（/ 调试页）。
  * 职责：宏观演化一屏总览——状态摘要（/macro/state）、指标曲线（/macro/snapshot 五段指标）、
  * 最近宏观事件（/macro/events）、NPC 入账流水（/macro/deltas）、
- * 控制（模板覆盖 / 初始化 / AI 强度，M3 双维度模板 + M5 独立四档维度）。
+ * 控制（模板覆盖 / 初始化 / AI 强度， 双维度模板 + 独立四档维度）。
  */
 
 const projects = ref([])
@@ -397,7 +397,7 @@ const events = ref([])
 const deltas = ref([])
 const traces = ref([])
 
-// M6.5a 中观组织 / M6.6 二阶涌现 / M6.5b 行为多样性
+//.5a 中观组织 /.6 二阶涌现 /.5b 行为多样性
 const groups = ref([])
 const emergences = ref([])
 const diversities = ref([])
@@ -500,7 +500,7 @@ async function loadTraces() {
 /** trace 展开行加载（懒加载空操作占位：数据已在列表行内，无需额外请求）。 */
 function onTraceExpand() { /* 数据已内联在行内 */ }
 
-// ==================== M6.5a 中观组织 ====================
+// ====================.5a 中观组织 ====================
 
 async function loadGroups() {
   if (!projectId.value) return
@@ -549,7 +549,7 @@ async function onGroupExpand(row, expandedRows) {
   } catch { row._directives = []; row._responses = [] } finally { groupLoadingId.value = null }
 }
 
-// ==================== M6.6 二阶涌现 ====================
+// ====================.6 二阶涌现 ====================
 
 async function loadEmergence() {
   if (!projectId.value) return
@@ -565,7 +565,7 @@ async function onEmergenceExpand(row, expandedRows) {
   catch { row._detail = null } finally { emergenceLoadingId.value = null }
 }
 
-// ==================== M6.5b 行为多样性 ====================
+// ====================.5b 行为多样性 ====================
 
 async function loadDiversity() {
   if (!projectId.value) return

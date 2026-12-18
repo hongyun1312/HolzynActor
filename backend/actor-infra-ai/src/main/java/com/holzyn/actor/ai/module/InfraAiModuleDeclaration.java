@@ -22,7 +22,7 @@ import org.springframework.stereotype.Component;
 import com.holzyn.actor.shared.spi.ActorModule;
 
 /**
- * AI 网关模块声明（R4a；15 个 {@code @ActorModule} 之一，对应构件 {@code actor-infra-ai}）。
+ * AI 网关模块声明（15 个 {@code @ActorModule} 之一，对应构件 {@code actor-infra-ai}）。
  *
  * <p><b>职责</b>：{@code AiGateway} 的实现（Spring AI / LangChain4j / 判定层自带 HTTP /
  * 场景路由）、模型目录探测、语义缓存、并发闸。它<b>不是</b>基础层而是插件——

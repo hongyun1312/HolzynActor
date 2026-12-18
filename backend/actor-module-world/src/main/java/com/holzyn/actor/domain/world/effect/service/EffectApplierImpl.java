@@ -18,24 +18,25 @@
 
 package com.holzyn.actor.domain.world.effect.service;
 
-import com.holzyn.actor.shared.dto.CraftJobResult;
-import com.holzyn.actor.shared.dto.CraftStartRequest;
-import com.holzyn.actor.shared.dto.DurabilityChange;
-import com.holzyn.actor.shared.dto.MemoryWrite;
-import com.holzyn.actor.shared.dto.TradeRequest;
-import com.holzyn.actor.shared.dto.TradeResult;
-import com.holzyn.actor.shared.port.ActionPlanPort;
-import com.holzyn.actor.shared.port.CharacterRelationPort;
-import com.holzyn.actor.shared.port.CraftPort;
-import com.holzyn.actor.shared.port.EquipmentPort;
-import com.holzyn.actor.shared.port.InventoryPort;
-import com.holzyn.actor.shared.port.ItemPolicyPort;
-import com.holzyn.actor.shared.port.ItemStockPort;
-import com.holzyn.actor.shared.port.MarketPort;
-import com.holzyn.actor.shared.port.MemoryPort;
-import com.holzyn.actor.shared.dto.CombatStrikeResult;
-import com.holzyn.actor.shared.port.CombatPort;
-import com.holzyn.actor.shared.port.NpcStatePort;
+import com.holzyn.actor.shared.dto.item.CraftJobResult;
+import com.holzyn.actor.shared.dto.item.CraftStartRequest;
+import com.holzyn.actor.shared.dto.item.DurabilityChange;
+import com.holzyn.actor.shared.dto.memory.MemoryWrite;
+import com.holzyn.actor.shared.dto.item.TradeRequest;
+import com.holzyn.actor.shared.dto.item.TradeResult;
+import com.holzyn.actor.shared.port.agent.ActionPlanPort;
+import com.holzyn.actor.shared.port.character.CharacterRelationPort;
+import com.holzyn.actor.shared.port.item.CraftPort;
+import com.holzyn.actor.shared.port.item.EquipmentPort;
+import com.holzyn.actor.shared.port.item.InventoryPort;
+import com.holzyn.actor.shared.port.item.ItemPolicyPort;
+import com.holzyn.actor.shared.port.item.ItemStockPort;
+import com.holzyn.actor.shared.port.item.MarketPort;
+import com.holzyn.actor.shared.port.memory.MemoryPort;
+import com.holzyn.actor.shared.util.ItemAvailability;
+import com.holzyn.actor.shared.dto.character.CombatStrikeResult;
+import com.holzyn.actor.shared.port.character.CombatPort;
+import com.holzyn.actor.shared.port.character.NpcStatePort;
 import com.holzyn.actor.domain.world.adjudicate.model.EffectOp;
 import com.holzyn.actor.domain.world.effect.model.EffectApplyException;
 import com.holzyn.actor.domain.world.effect.model.EffectContext;
@@ -66,7 +67,7 @@ import java.util.Optional;
 import com.holzyn.actor.domain.world.effect.service.EffectApplier;
 
 /**
- * 效果统一入口实现（V1.2 §4.6 / M3）。
+ * 效果统一入口实现（V1.2 §4.6）。
  *
  * <p><b>事务边界</b>：本类方法带 {@code @Transactional}，事务内只做规则/DB 写入，
  * <b>绝不调用 AI</b>；任一 op 抛错 → 整批回滚，异常携带失败下标供上层写
@@ -80,6 +81,11 @@ import com.holzyn.actor.domain.world.effect.service.EffectApplier;
 @Service
 @RequiredArgsConstructor
 public class EffectApplierImpl implements EffectApplier {
+
+    // Seven ops share one gate: when the item domain is absent they must report skipped, never applied.
+    private static final java.util.Set<String> ITEM_OPS = java.util.Set.of(
+            EffectOps.INVENTORY_TRANSFER, EffectOps.INVENTORY_CONSUME, EffectOps.MARKET_TRADE,
+            EffectOps.CRAFT_MAKE, EffectOps.ITEM_EQUIP, EffectOps.ITEM_REPAIR, EffectOps.COMBAT_STRIKE);
 
     /**
      * 角色状态端口（{@code state.urgency} 的唯一写入通道）。
@@ -106,31 +112,33 @@ public class EffectApplierImpl implements EffectApplier {
      *
      * <p>只对地点持有者生效（个人背包不写事实）；失败只告警，不回滚已完成的物品变更。</p>
      */
-    @Autowired(required = false)
+    @Autowired
     private ItemStockPort itemStockPort;
 
     /** I2：市场结算（成交 = 扣货 + 收钱 + 报价 + 流水，必须原子） */
-    @Autowired(required = false)
+    @Autowired
     private MarketPort marketPort;
 
     /** I3：制作（开工/作业；null 或未启用 → craft.make 记 SKIPPED_DISABLED，不抛异常） */
-    @Autowired(required = false)
+    @Autowired
     private CraftPort craftPort;
 
     /** I4：装备（item.equip；null 或未启用 → SKIPPED_DISABLED） */
-    @Autowired(required = false)
+    @Autowired
     private EquipmentPort equipmentPort;
 
     /** I4：物品/损耗域开关（item.repair 的开关与默认修复点数） */
-    @Autowired(required = false)
+    @Autowired
     private ItemPolicyPort itemPolicyPort;
 
-    /** 关系动态端口（{@code relation.delta} 的唯一写入口；起不再直连动态学服务） */
-    @Autowired(required = false)
+    /** 关系动态端口（{@code relation.delta} 的唯一写入口；不再直连动态学服务） */
+    @Autowired
     private CharacterRelationPort characterRelationPort;
 
-    /** 记忆写入端口（{@code memory.add}；实现可能缺席，缺席时按「记忆域未启用」跳过） */
-    @Autowired(required = false)
+    /**
+     * 记忆写入端口（{@code memory.add}；实现可能）。
+     */
+    @Autowired
     private MemoryPort memoryPort;
 
     @Autowired(required = false)
@@ -140,7 +148,7 @@ public class EffectApplierImpl implements EffectApplier {
     private WorldMemoryService worldMemoryService;
 
     /** 行动计划端口（{@code schedule.plan}）。 */
-    @Autowired(required = false)
+    @Autowired
     private ActionPlanPort actionPlanPort;
 
     /**
@@ -192,6 +200,13 @@ public class EffectApplierImpl implements EffectApplier {
         }
         String name = EffectOps.require(op.op());
         JsonNode body = bodyOf(op);
+        // One gate for the seven item ops, asked before dispatch: absence keeps the ledger honest
+        // (skipped, never applied) without each handler repeating the same three lines. Only presence is
+        // checked here - each op still asks its own switch (craft enabled, wear enabled) afterwards.
+        if (ITEM_OPS.contains(name) && !ItemAvailability.inventoryPresent(inventoryPort)) {
+            log.info("[效果] 物品域未装配，降级跳过: op={}", name);
+            return EffectResult.skipped(index, name, "InventoryPort 未装配");
+        }
         return switch (name) {
             case EffectOps.FACT_UPSERT -> factUpsert(index, name, body, ctx, idempotency(op, ctx, index));
             case EffectOps.FACT_EXPIRE -> factExpire(index, name, body, ctx, idempotency(op, ctx, index));
@@ -274,10 +289,6 @@ public class EffectApplierImpl implements EffectApplier {
     // ==================== inventory.* ====================
 
     private EffectResult inventoryTransfer(int index, String op, JsonNode body, EffectContext ctx, String idem) {
-        if (inventoryPort == null) {
-            log.info("[效果] 物品域未装配，降级跳过: op={} key={}", op, textOrNull(body, "itemKey"));
-            return EffectResult.skipped(index, op, "InventoryPort 未装配");
-        }
         String itemKey = text(body, "itemKey", true);
         int qty = intOr(body, "qty", 1);
         if (qty <= 0) {
@@ -290,9 +301,7 @@ public class EffectApplierImpl implements EffectApplier {
         }
         inventoryPort.transfer(ctx.projectId(), itemKey, qty, fromRef, toRef,
                 textOrNull(body, "reason"), ctx.eventId(), ctx.gameSecond(), idem);
-        if (itemStockPort != null) {
-            itemStockPort.syncPair(ctx.projectId(), fromRef, toRef, itemKey, ctx.gameSecond());
-        }
+        itemStockPort.syncPair(ctx.projectId(), fromRef, toRef, itemKey, ctx.gameSecond());
         return EffectResult.applied(index, op, null, null);
     }
 
@@ -304,10 +313,6 @@ public class EffectApplierImpl implements EffectApplier {
      * 总量」算多一份。</p>
      */
     private EffectResult inventoryConsume(int index, String op, JsonNode body, EffectContext ctx, String idem) {
-        if (inventoryPort == null) {
-            log.info("[效果] 物品域未装配，降级跳过: op={} key={}", op, textOrNull(body, "itemKey"));
-            return EffectResult.skipped(index, op, "InventoryPort 未装配");
-        }
         String itemKey = text(body, "itemKey", true);
         int qty = intOr(body, "qty", 1);
         if (qty <= 0) {
@@ -320,9 +325,7 @@ public class EffectApplierImpl implements EffectApplier {
         String reason = firstNonBlank(textOrNull(body, "reason"), "consume");
         inventoryPort.consume(ctx.projectId(), itemKey, qty, fromRef, reason,
                 ctx.eventId(), ctx.gameSecond(), idem);
-        if (itemStockPort != null) {
-            itemStockPort.syncHolder(ctx.projectId(), fromRef, itemKey, ctx.gameSecond());
-        }
+        itemStockPort.syncHolder(ctx.projectId(), fromRef, itemKey, ctx.gameSecond());
         return EffectResult.applied(index, op, null, null);
     }
 
@@ -335,11 +338,7 @@ public class EffectApplierImpl implements EffectApplier {
      * SKIPPED_DISABLED。两者都不抛异常，保证「关开关 = 行为回基线」。</p>
      */
     private EffectResult marketTrade(int index, String op, JsonNode body, EffectContext ctx, String idem) {
-        if (inventoryPort == null) {
-            log.info("[效果] 物品域未装配，降级跳过: op={} key={}", op, textOrNull(body, "itemKey"));
-            return EffectResult.skipped(index, op, "InventoryPort 未装配");
-        }
-        if (marketPort == null || !marketPort.enabled()) {
+        if (!marketPort.enabled()) {
             log.info("[效果] 市场未启用，降级跳过: op={} key={}", op, textOrNull(body, "itemKey"));
             return EffectResult.disabled(index, op, "市场未启用");
         }
@@ -373,7 +372,7 @@ public class EffectApplierImpl implements EffectApplier {
      * 「说了还钱但还不起」在可见文本里由规则层说明，这里不做部分还款。</p>
      */
     private EffectResult marketSettle(int index, String op, JsonNode body, EffectContext ctx) {
-        if (marketPort == null || !marketPort.enabled()) {
+        if (!marketPort.enabled()) {
             log.info("[效果] 市场未启用，降级跳过: op={}", op);
             return EffectResult.disabled(index, op, "市场未启用");
         }
@@ -396,11 +395,7 @@ public class EffectApplierImpl implements EffectApplier {
      * SKIPPED_DISABLED。两者都不抛异常，保证「关开关 = 行为回基线」。</p>
      */
     private EffectResult craftMake(int index, String op, JsonNode body, EffectContext ctx, String idem) {
-        if (inventoryPort == null) {
-            log.info("[效果] 物品域未装配，降级跳过: op={} recipe={}", op, textOrNull(body, "recipeKey"));
-            return EffectResult.skipped(index, op, "InventoryPort 未装配");
-        }
-        if (craftPort == null || !craftPort.enabled()) {
+        if (!craftPort.enabled()) {
             log.info("[效果] 制作未启用，降级跳过: op={} recipe={}", op, textOrNull(body, "recipeKey"));
             return EffectResult.disabled(index, op, "制作未启用");
         }
@@ -431,11 +426,7 @@ public class EffectApplierImpl implements EffectApplier {
      * <p>降级口径与前几个一致：物品域未装配 → SKIPPED；损耗域关闭 → SKIPPED_DISABLED。</p>
      */
     private EffectResult itemEquip(int index, String op, JsonNode body, EffectContext ctx) {
-        if (inventoryPort == null) {
-            log.info("[效果] 物品域未装配，降级跳过: op={} key={}", op, textOrNull(body, "itemKey"));
-            return EffectResult.skipped(index, op, "InventoryPort 未装配");
-        }
-        if (equipmentPort == null || !equipmentPort.enabled()) {
+        if (!equipmentPort.enabled()) {
             log.info("[效果] 损耗域未启用，降级跳过: op={} key={}", op, textOrNull(body, "itemKey"));
             return EffectResult.disabled(index, op, "损耗域未启用");
         }
@@ -462,11 +453,7 @@ public class EffectApplierImpl implements EffectApplier {
      * <p>东西不在身上时抛错而不是静默成功——「修了个不存在的东西」是假事件。</p>
      */
     private EffectResult itemRepair(int index, String op, JsonNode body, EffectContext ctx, String idem) {
-        if (inventoryPort == null) {
-            log.info("[效果] 物品域未装配，降级跳过: op={} key={}", op, textOrNull(body, "itemKey"));
-            return EffectResult.skipped(index, op, "InventoryPort 未装配");
-        }
-        if (itemPolicyPort == null || !itemPolicyPort.wearEnabled()) {
+        if (!itemPolicyPort.wearEnabled()) {
             log.info("[效果] 损耗域未启用，降级跳过: op={} key={}", op, textOrNull(body, "itemKey"));
             return EffectResult.disabled(index, op, "损耗域未启用");
         }
@@ -492,10 +479,6 @@ public class EffectApplierImpl implements EffectApplier {
      * 由裁决层写成 {@code FAIL} 的可见文本；这里只记日志，不制造「执行失败」。</p>
      */
     private EffectResult combatStrike(int index, String op, JsonNode body, EffectContext ctx, String idem) {
-        if (inventoryPort == null) {
-            log.info("[效果] 物品域未装配，降级跳过: op={} target={}", op, textOrNull(body, "target"));
-            return EffectResult.skipped(index, op, "InventoryPort 未装配");
-        }
         if (!combatPort.enabled()) {
             log.info("[效果] 损耗域未启用，降级跳过: op={} target={}", op, textOrNull(body, "target"));
             return EffectResult.disabled(index, op, "损耗域未启用");
@@ -515,9 +498,6 @@ public class EffectApplierImpl implements EffectApplier {
 
     // ==================== 既有领域服务 ====================
     private EffectResult relationDelta(int index, String op, JsonNode body, EffectContext ctx) {
-        if (characterRelationPort == null) {
-            throw new IllegalStateException("关系动态端口未装配");
-        }
         String fromRef = firstNonBlank(textOrNull(body, "from"), ctx.actorRef());
         String toRef = textOrNull(body, "to");
         if (fromRef == null || toRef == null) {
@@ -531,9 +511,6 @@ public class EffectApplierImpl implements EffectApplier {
     }
 
     private EffectResult memoryAdd(int index, String op, JsonNode body, EffectContext ctx) {
-        if (memoryPort == null) {
-            throw new IllegalStateException("记忆端口未装配");
-        }
         String ref = firstNonBlank(textOrNull(body, "ref"), ctx.actorRef());
         String content = text(body, "content", true);
         if (ref == null) {
@@ -587,9 +564,6 @@ public class EffectApplierImpl implements EffectApplier {
     }
 
     private EffectResult schedulePlan(int index, String op, JsonNode body, EffectContext ctx) {
-        if (actionPlanPort == null) {
-            throw new IllegalStateException("行动计划端口未装配");
-        }
         String ref = firstNonBlank(textOrNull(body, "ref"), ctx.actorRef());
         if (ref == null) {
             throw new IllegalArgumentException("schedule.plan 缺少 ref");

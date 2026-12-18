@@ -136,7 +136,7 @@ public interface ActorItemStackRepository extends JpaRepository<ActorItemStack, 
     /**
      * 某项目里「有东西的持有者」清单（去重、按 ref 排序）。
      *
-     * <p>M6 物品面板的左栏：先知道世界上有哪些持有者（人/货架）有物品，再按需拉明细。
+ * <p> 物品面板的左栏：先知道世界上有哪些持有者（人/货架）有物品，再按需拉明细。
      * 不这么做的代价是前端要为每个角色各发一次请求。</p>
      *
      * @param projectId 项目 ID

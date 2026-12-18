@@ -26,11 +26,11 @@ import com.holzyn.actor.domain.npc.profile.repository.ActorAgentProfileRepositor
 import com.holzyn.actor.domain.npc.profile.repository.ActorCharacterRepository;
 import com.holzyn.actor.domain.npc.state.entity.ActorNpcState;
 import com.holzyn.actor.domain.npc.state.repository.ActorNpcStateRepository;
-import com.holzyn.actor.shared.dto.AgentProfileDiagnosticView;
-import com.holzyn.actor.shared.dto.NpcDiagnosticView;
-import com.holzyn.actor.shared.dto.NpcGoalDiagnosticView;
-import com.holzyn.actor.shared.dto.NpcStateDiagnosticView;
-import com.holzyn.actor.shared.port.NpcDiagnosticsPort;
+import com.holzyn.actor.shared.dto.character.AgentProfileDiagnosticView;
+import com.holzyn.actor.shared.dto.character.NpcDiagnosticView;
+import com.holzyn.actor.shared.dto.character.NpcGoalDiagnosticView;
+import com.holzyn.actor.shared.dto.character.NpcStateDiagnosticView;
+import com.holzyn.actor.shared.port.character.NpcDiagnosticsPort;
 import com.holzyn.actor.shared.util.NpcRefs;
 import org.springframework.data.domain.PageRequest;
 
@@ -40,7 +40,7 @@ import java.util.List;
 /**
  * 诊断端口（P108）的过渡实现：把 npc 侧六个仓储的「按列读」翻译成契约投影（入边批次）。
  *
- * <p><b>为什么整类没有一个写方法</b>：调试台的只读约束是 R4 的验收项（L4）。这个适配器持有
+ * <p><b>为什么整类没有一个写方法</b>：调试台的只读约束是 的验收项（L4）。这个适配器持有
  * 六个仓储，只调 {@code find*}，一个 {@code save} 都没有——「观测页面不改变被观测的世界」
  * 因此不是纪律，而是这里根本没有那条路。</p>
  *
@@ -53,7 +53,7 @@ import java.util.List;
  * {@code find*}；按条件分派比拼一个动态 {@code Specification} 更不容易把「哪一档漏了 deleted
  * 过滤」写错。档位与 legacy 调用点逐一对齐（见各分支注释）。</p>
  *
- * <p><b>R7 迁移</b>：本类随 npc 主源码一起搬进 {@code actor-module-npc} 的 {@code plugin/}，
+ * <p><b> 迁移</b>：本类随 npc 主源码一起搬进 {@code actor-module-npc} 的 {@code plugin/}，
  * 届时把六个仓储换成构件内的同名仓储即可，契约与消费方零改动。</p>
  */
 public class NpcDiagnosticsPortAdapter implements NpcDiagnosticsPort {

@@ -23,7 +23,7 @@ import com.holzyn.actor.domain.growth.persona.PersonaDims;
 import com.holzyn.actor.domain.growth.persona.PersonaJson;
 import com.holzyn.actor.domain.growth.persona.PersonaProfile;
 import com.holzyn.actor.domain.growth.persona.service.PersonaService;
-import com.holzyn.actor.shared.dto.NpcDiagnosticView;
+import com.holzyn.actor.shared.dto.character.NpcDiagnosticView;
 import com.holzyn.actor.shared.util.NpcRefs;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -77,7 +77,7 @@ public class GenomeService {
     private final GrowthProperties growthProperties;
 
     /**
-     * 确定性随机源（R4b-B2；施工图 §4.6 / P150）。
+ * 确定性随机源（施工图 §4.6 / P150）。
      *
      * <p>本类只有一处随机（按 OCEAN 推断未知基因组），改造前是
      * {@code new Random(projectId * 31L + 角色 ID)}——种子算法保留，只是改由容器构造，
@@ -147,7 +147,7 @@ public class GenomeService {
             if (existing != null && existing.getGeneLociJson() != null && !existing.getGeneLociJson().isBlank()) {
                 return PersonaJson.mapper().readValue(existing.getGeneLociJson(), GenomeData.class);
             }
-            // R4b-B2：种子式与改造前一致（projectId * 31 + 角色 ID），行为零变化
+            // 种子式与改造前一致（projectId * 31 + 角色 ID），行为零变化
             Random random = deterministicRandom.randomOf(projectId * 31L + ch.characterId());
             GenomeData inferred = MendelianRecombinator.inferGenome(oceanOf(ch), random);
             // 无行或行内容为空时才写：沿用既有行（有 id）而不是再插一行，避免撞唯一索引

@@ -18,7 +18,7 @@
 
 package com.holzyn.actor;
 
-import com.holzyn.actor.shared.port.WorldActionDispatchPort;
+import com.holzyn.actor.shared.port.world.WorldActionDispatchPort;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -34,35 +34,38 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 调度所有权守卫（P5，路线图 B-05）：<b>容器只决定节拍，不调角色引擎的端口</b>。
+ * Scheduling ownership guard: the container decides the cadence and never calls the ports of the character
+ * engine.
  *
- * <p><b>为什么需要结构性断言</b>：这类越界不是一行写错，而是「谁都能调用」——容器拿到
- * `ActionExecutionPort` 也能跑通、拿到 `DecisionActivationPort` 也能判，所以任何一条单测都不会红。
- * 代价要很久以后才显形：容器与角色引擎的发布节奏绑在一起，收窄一次契约就可能让「暂停的世界
- * 里角色还在动」这种事故复活，而现场看起来完全正常。因此这里按四条结构性口径守：</p>
- * <ol>
- *   <li><b>容器零 CE 端口</b>：{@code actor-runtime} 主源码不 import 计划/执行/激活/角色读取四个
- *       角色引擎端口，也不 import 五个 CE 构件的包；</li>
- *   <li><b>只经世界入口</b>：{@code WorldTickScheduler} 源码出现 {@code WorldActionDispatchPort}、
- *       不再出现 {@code ActionExecutionPort} / {@code ActionPlanPort}；</li>
- *   <li><b>实现唯一且住在 world</b>：{@code WorldActionDispatchPort} 全仓只有 1 个实现类；</li>
- *   <li><b>扫描器自检</b>：positive/negative 两侧都能命中，防「路径写错 → 断言恒真」。</li>
- * </ol>
+ * A structural assertion is needed because this kind of overreach is not a single wrong line but a situation
+ * where anyone can call anything. A container holding the action execution port still works, and one holding
+ * the decision activation port still makes decisions, so no unit test goes red. The cost appears much later:
+ * the release cadence of the container becomes tied to that of the character engine, and narrowing a contract
+ * once can revive an incident where characters keep moving in a paused world while everything looks normal.
+ * Four structural checks guard the boundary.
+ * First, the container uses no character engine port: the main sources of the runtime artifact import none of
+ * the plan, execution, activation, and character read ports, and none of the five character engine artifact
+ * packages.
+ * Second, access goes only through the world entry point: the world tick scheduler source mentions the world
+ * action dispatch port and no longer mentions the action execution or action plan ports.
+ * Third, the implementation is unique and lives in the world: the world action dispatch port has exactly one
+ * implementation in the whole repository.
+ * Fourth, the scanner checks itself: both the positive and the negative side match, which prevents a wrong path
+ * from making the assertion vacuously true.
  *
- * <p>与 {@code ActionBoundaryTest} / {@code WorldViewEntryTest} 同口径：扫源码、只看
- * {@code src/main}。</p>
+ * The approach matches ActionBoundaryTest and WorldViewEntryTest: scan the sources and look only at src/main.
  */
 class SchedulerOwnershipTest {
 
-    /** 角色引擎所有、且曾被容器直接调用的四个端口（P5 前）。 */
+    /** The four ports owned by the character engine that the container used to call directly. */
     private static final List<String> CHARACTER_OWNED_PORTS = List.of(
-            "import com.holzyn.actor.shared.port.ActionPlanPort;",
-            "import com.holzyn.actor.shared.port.ActionPlanCommandPort;",
-            "import com.holzyn.actor.shared.port.ActionExecutionPort;",
-            "import com.holzyn.actor.shared.port.DecisionActivationPort;",
+            "import com.holzyn.actor.shared.port.agent.ActionPlanPort;",
+            "import com.holzyn.actor.shared.port.character.ActionPlanCommandPort;",
+            "import com.holzyn.actor.shared.port.agent.ActionExecutionPort;",
+            "import com.holzyn.actor.shared.port.decision.DecisionActivationPort;",
             "import com.holzyn.actor.shared.port.CharacterQueryPort;");
 
-    /** 五个角色引擎构件的包前缀（容器不得认识业务类）。 */
+    /** Package prefixes of the five character engine artifacts, which the container must not know. */
     private static final List<String> CHARACTER_MODULE_PACKAGES = List.of(
             "import com.holzyn.actor.domain.agent.",
             "import com.holzyn.actor.domain.npc.",
@@ -103,17 +106,18 @@ class SchedulerOwnershipTest {
         assertTrue(Files.isRegularFile(scheduler), "调度器源码必须可见：" + scheduler);
         String text = Files.readString(scheduler);
 
-        // 判据看 import（编译期依赖）而不是全文：类注释里会提到「迁移前它调过 ActionExecutionPort」，
-        // 那是历史说明，不该被当成越界；能产生依赖的只有 import。
-        assertTrue(text.contains("import com.holzyn.actor.shared.port.WorldActionDispatchPort;"),
+        // The criterion reads imports, which are the compile-time dependencies, rather than the whole text,
+        // because a class comment may mention that it called the action execution port before the migration,
+        // which is history and must not count as overreach. Only an import can create a dependency.
+        assertTrue(text.contains("import com.holzyn.actor.shared.port.world.WorldActionDispatchPort;"),
                 "调度器必须 import 世界侧派发入口（P5 / P167）");
-        assertFalse(text.contains("import com.holzyn.actor.shared.port.ActionExecutionPort;"),
+        assertFalse(text.contains("import com.holzyn.actor.shared.port.agent.ActionExecutionPort;"),
                 "调度器不得 import 角色引擎的行动执行端口（B-05）");
-        assertFalse(text.contains("import com.holzyn.actor.shared.port.ActionPlanPort;"),
+        assertFalse(text.contains("import com.holzyn.actor.shared.port.agent.ActionPlanPort;"),
                 "调度器不得 import 角色引擎的计划端口（B-05）");
-        assertFalse(text.contains("import com.holzyn.actor.shared.port.ActionAdjudicationPort;"),
+        assertFalse(text.contains("import com.holzyn.actor.shared.port.agent.ActionAdjudicationPort;"),
                 "裁决执行也已收进世界侧派发服务，调度器不再需要该端口");
-        assertFalse(text.contains("import com.holzyn.actor.shared.port.DecisionActivationPort;"),
+        assertFalse(text.contains("import com.holzyn.actor.shared.port.decision.DecisionActivationPort;"),
                 "调度器不得 import 角色引擎的激活端口（B-05）");
         assertFalse(text.contains("import com.holzyn.actor.shared.port.CharacterQueryPort;"),
                 "调度器不得 import 角色读取端口（B-05：角色→项目解析已迁走）");
@@ -142,11 +146,11 @@ class SchedulerOwnershipTest {
         List<Path> runtime = mainSourcesOf("actor-runtime");
         assertTrue(filesMentioning(runtime, "WorldActionDispatchPort").size() >= 1,
                 "容器里必须能扫到「经世界入口」这条线索（否则 scanner 已退化）");
-        assertTrue(filesMentioning(runtime, "import com.holzyn.actor.shared.port.ActionExecutionPort;").isEmpty(),
+        assertTrue(filesMentioning(runtime, "import com.holzyn.actor.shared.port.agent.ActionExecutionPort;").isEmpty(),
                 "容器里不得能扫到 CE 执行端口");
     }
 
-    // ==================== 辅助 ====================
+    // ==================== helpers ====================
 
     private static Path backendRoot() {
         return BackendPaths.backendRoot();

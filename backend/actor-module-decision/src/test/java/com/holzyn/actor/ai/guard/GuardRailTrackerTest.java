@@ -9,7 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 护栏运行时状态单元测试（O3 评估与工程 P2-4，2026-09-21）。
+ * 护栏运行时状态单元测试（O3 评估与工程 P2-4）。
  * <p>职责：验证——①统计计数各字段独立累计；②告警环形缓冲上限与顺序（新→旧）；
  * ③运行时覆盖表增删；④重复检测窗口滚动语义（满窗判定/跨键隔离/截断）。</p>
  */

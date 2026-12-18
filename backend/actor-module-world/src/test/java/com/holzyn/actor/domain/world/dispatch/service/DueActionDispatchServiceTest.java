@@ -19,13 +19,13 @@
 package com.holzyn.actor.domain.world.dispatch.service;
 
 import com.holzyn.actor.domain.world.adjudicate.service.ActionAdjudicationService;
-import com.holzyn.actor.shared.dto.ActionPlanView;
-import com.holzyn.actor.shared.dto.ClockView;
-import com.holzyn.actor.shared.port.ActionExecutionPort;
-import com.holzyn.actor.shared.port.ActionPlanPort;
+import com.holzyn.actor.shared.dto.agent.ActionPlanView;
+import com.holzyn.actor.shared.dto.world.ClockView;
+import com.holzyn.actor.shared.port.agent.ActionExecutionPort;
+import com.holzyn.actor.shared.port.agent.ActionPlanPort;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
-import com.holzyn.actor.shared.port.DecisionActivationPort;
-import com.holzyn.actor.shared.port.WorldRuntimePort;
+import com.holzyn.actor.shared.port.decision.DecisionActivationPort;
+import com.holzyn.actor.shared.port.world.WorldRuntimePort;
 import com.holzyn.actor.shared.view.ActionDispatchReport;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;

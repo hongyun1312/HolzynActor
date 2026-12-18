@@ -20,7 +20,7 @@ package com.holzyn.actor.domain.npc.player;
 
 import com.holzyn.actor.domain.npc.profile.entity.ActorCharacter;
 import com.holzyn.actor.domain.npc.profile.repository.ActorCharacterRepository;
-import com.holzyn.actor.shared.port.DialoguePort;
+import com.holzyn.actor.shared.port.dialogue.DialoguePort;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -44,7 +44,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * 玩家同构服务单元测试（V1.2 M0 §4.4.3 / A5）。
+ * 玩家同构服务单元测试（V1.2 §4.4.3 / A5）。
  *
  * <p>锁四条：① 开关关闭零行为；② 幂等（已有行直接返回，不插第二行）；
  * ③ 名字取玩家档案昵称、空则「旅行者」、超长截断 50；④ 并发唯一索引冲突回查。</p>
@@ -136,9 +136,23 @@ class PlayerCharacterServiceTest {
     }
 
     @Test
-    @DisplayName("昵称超长截断到 50 字（actor_profile.name varchar(50)）")
-    void truncatesLongName() {
+    @DisplayName("英文世界：默认名取英文，不再回退中文「旅行者」")
+    void defaultNameFollowsWorldLanguage() {
         when(characterRepository.findFirstByProjectIdAndControllerAndDeletedOrderByIdAsc(1L, "player", 0))
+                .thenReturn(Optional.empty());
+        when(playerProfileService.playerNameOf(9L)).thenReturn(null);
+
+        try (com.holzyn.actor.shared.i18n.RequestLanguage.Scope ignored =
+                     com.holzyn.actor.shared.i18n.RequestLanguage.scope(
+                             com.holzyn.actor.shared.view.ContentLanguage.EN_US)) {
+            ActorCharacter player = service.ensurePlayerCharacter(1L, 9L);
+            assertEquals("Traveller", player.getName());
+        }
+    }
+
+    @Test
+    @DisplayName("昵称超长截断到 50 字（actor_profile.name varchar(50)）")
+    void truncatesLongName() {        when(characterRepository.findFirstByProjectIdAndControllerAndDeletedOrderByIdAsc(1L, "player", 0))
                 .thenReturn(Optional.empty());
         when(playerProfileService.playerNameOf(9L)).thenReturn("名".repeat(60));
 

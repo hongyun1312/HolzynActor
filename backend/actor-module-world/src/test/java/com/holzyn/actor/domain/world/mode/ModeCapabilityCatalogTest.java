@@ -52,23 +52,16 @@ class ModeCapabilityCatalogTest {
     }
 
     @Test
-    @DisplayName("世界模式：推进、实时对话、关系、记忆、化身、入场直接可用；冻结类能力需切模式")
+    @DisplayName("世界模式：推进、实时对话、关系、记忆、化身直接可用；冻结类能力需切模式")
     void worldModeCapabilities() {
         List<String> available = ModeCapabilityCatalog.availableIn(OperatingMode.WORLD);
         assertTrue(available.contains(ModeCapabilities.WORLD_ADVANCE));
         assertTrue(available.contains(ModeCapabilities.WORLD_LIVE_DIALOGUE));
         assertTrue(available.contains(ModeCapabilities.PLAYER_AVATAR));
-        assertTrue(available.contains(ModeCapabilities.COMPANION_PRESENCE));
         // 冻结对谈与群聊在世界模式里是「切一下就能用」，不是「没有」
         assertFalse(available.contains(ModeCapabilities.DIALOGUE_FROZEN));
         assertEquals(ModeCapabilityState.SWITCH_REQUIRED,
                 ModeCapabilityCatalog.stateOf(OperatingMode.WORLD, ModeCapabilities.DIALOGUE_FROZEN));
-        // 陪伴生活要等角色入场，同属「先切模式」
-        assertEquals(ModeCapabilityState.SWITCH_REQUIRED,
-                ModeCapabilityCatalog.stateOf(OperatingMode.WORLD, ModeCapabilities.COMPANION_LIFE));
-        // 陪伴空间与任何世界无关
-        assertEquals(ModeCapabilityState.UNAVAILABLE,
-                ModeCapabilityCatalog.stateOf(OperatingMode.WORLD, ModeCapabilities.COMPANION_SPACE));
     }
 
     @Test
@@ -85,26 +78,6 @@ class ModeCapabilityCatalogTest {
                 ModeCapabilityCatalog.stateOf(OperatingMode.CHAT, ModeCapabilities.WORLD_ADVANCE));
         assertEquals(ModeCapabilityState.UNAVAILABLE,
                 ModeCapabilityCatalog.stateOf(OperatingMode.CHAT, ModeCapabilities.PLAYER_AVATAR));
-    }
-
-    @Test
-    @DisplayName("陪伴模式：生活与陪伴空间可用，世界与对谈能力「切一下就能用」（不是没有）")
-    void companionModeCapabilities() {
-        List<String> available = ModeCapabilityCatalog.availableIn(OperatingMode.COMPANION);
-        assertTrue(available.contains(ModeCapabilities.COMPANION_LIFE));
-        assertTrue(available.contains(ModeCapabilities.COMPANION_SPACE));
-        assertTrue(available.contains(ModeCapabilities.MEMORY_TIERED));
-        assertEquals(ModeCapabilityState.SWITCH_REQUIRED,
-                ModeCapabilityCatalog.stateOf(OperatingMode.COMPANION, ModeCapabilities.COMPANION_PRESENCE));
-        // 世界推进判成「需切换」而不是「不可用」：陪伴模式下点世界页面应当弹一次确认并切回去，
-        // 判成不可用会让所有世界入口变成弹回原地的死路（见矩阵里的注释）
-        assertEquals(ModeCapabilityState.SWITCH_REQUIRED,
-                ModeCapabilityCatalog.stateOf(OperatingMode.COMPANION, ModeCapabilities.WORLD_ADVANCE));
-        assertEquals(ModeCapabilityState.SWITCH_REQUIRED,
-                ModeCapabilityCatalog.stateOf(OperatingMode.COMPANION, ModeCapabilities.DIALOGUE_GROUP));
-        // 世界内实时对话要先进世界并站到场上，仍属「切模式」；但它不可能在本模式下直接可用
-        assertFalse(available.contains(ModeCapabilities.WORLD_ADVANCE));
-        assertFalse(available.contains(ModeCapabilities.DIALOGUE_FROZEN));
     }
 
     @Test

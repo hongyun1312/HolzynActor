@@ -26,7 +26,7 @@ import org.springframework.stereotype.Component;
 /**
  * 角色↔世界闭环配置（前缀 {@code holzyn.actor.world-loop}，设计文档 V1.2 §4.10）。
  *
- * <p><b>默认全关</b>：{@code enabled=false} 时 M0–M6 的新链路一律不挂载，行为与基线逐字节一致
+ * <p><b>默认全关</b>：{@code enabled=false} 时 – 的新链路一律不挂载，行为与基线逐字节一致
  * （R22/I8）。桌面端验证时用环境变量 {@code HOLOZYN_ACTOR_WORLD_LOOP_ENABLED=true} 单独打开。</p>
  *
  * <p>env 覆盖：yml 里已写显式占位符（{@code ${HOLOZYN_ACTOR_WORLD_LOOP_...:默认值}}），
@@ -43,19 +43,19 @@ public class WorldLoopProperties {
     /** 权威维度（双形态：桌面端 brain / 接引擎 engine） */
     private Authority authority = new Authority();
 
-    /** 对话回写（M1） */
+    /** 对话回写 */
     private Dialog dialog = new Dialog();
 
-    /** 事实层（M0 建能力，M3/M4 接线） */
+    /** 事实层（建能力，/ 接线） */
     private Fact fact = new Fact();
 
-    /** 行为裁决（M2） */
+    /** 行为裁决 */
     private Adjudicate adjudicate = new Adjudicate();
 
-    /** 因果链（M0 建列，M2/M3 写入） */
+    /** 因果链（建列，/ 写入） */
     private Causal causal = new Causal();
 
-    /** NPC 主动性（M5） */
+    /** NPC 主动性 */
     private Initiative initiative = new Initiative();
 
     /** 权威配置。 */
@@ -153,7 +153,7 @@ public class WorldLoopProperties {
     @Data
     public static class Initiative {
 
-        /** 主动性扫描开关（M5 默认关） */
+        /** 主动性扫描开关（默认关） */
         private boolean enabled = false;
 
         /** 最低紧迫度 */

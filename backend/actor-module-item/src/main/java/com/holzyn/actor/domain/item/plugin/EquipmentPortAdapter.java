@@ -19,8 +19,8 @@
 package com.holzyn.actor.domain.item.plugin;
 
 import com.holzyn.actor.domain.equip.service.EquipmentService;
-import com.holzyn.actor.shared.dto.EquipmentView;
-import com.holzyn.actor.shared.port.EquipmentPort;
+import com.holzyn.actor.shared.dto.item.EquipmentView;
+import com.holzyn.actor.shared.port.item.EquipmentPort;
 import org.springframework.beans.factory.ObjectProvider;
 
 import java.util.List;

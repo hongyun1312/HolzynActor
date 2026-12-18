@@ -609,23 +609,23 @@ watch(() => devContext.refreshTick, () => { reloadAll() })
 .db-hint {
   margin-top: var(--space-3, 12px);
   padding: 8px 14px;
-  border-radius: var(--radius-md, 10px);
+  border-radius: var(--radius-md);
   background: var(--bg-layer-1);
   border: 1px solid var(--border-l1);
-  font-size: var(--density-font-sm, 0.82rem);
+  font-size: var(--fs-body);
   color: var(--text-tertiary);
   line-height: 1.7;
 }
 .db-hint-time {
   float: right;
-  font-size: var(--density-font-xs, 0.76rem);
+  font-size: var(--fs-body-sm);
   color: var(--text-quaternary, var(--text-tertiary));
 }
 .db-opt { display: inline-flex; align-items: center; gap: 8px; width: 100%; }
 .db-opt-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.db-opt-size { font-size: 0.75rem; color: var(--text-tertiary); }
+.db-opt-size { font-size: var(--fs-body-sm); color: var(--text-tertiary); }
 .db-tree { display: inline-flex; align-items: center; gap: 6px; }
-.db-tree-icon { font-size: 13px; color: var(--text-tertiary); }
+.db-tree-icon { font-size: var(--fs-body-sm); color: var(--text-tertiary); }
 .dev-mt { margin-top: var(--space-3, 12px); }
 .dev-tab-pad { padding: 0 24px var(--density-card-pad, 16px); }
 </style>

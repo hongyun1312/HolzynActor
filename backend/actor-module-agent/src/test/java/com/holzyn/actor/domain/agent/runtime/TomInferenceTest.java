@@ -67,23 +67,23 @@ class TomInferenceTest {
         assertEquals(TomInference.TIER_NORMAL, TomInference.tierOf((String) null));
     }
 
-    /** 注入段文本：档位不同 → 约束文本不同；恒非空。 */
+    /** The injected segment differs per tier and is never empty. */
     @Test
     void segmentTextPerTier() {
         String over = TomInference.segmentOf(TomInference.TIER_OVER_INTERPRET, "沈砚秋");
         String literal = TomInference.segmentOf(TomInference.TIER_LITERAL, "沈砚秋");
         String normal = TomInference.segmentOf(TomInference.TIER_NORMAL, "沈砚秋");
-        assertTrue(over.contains("过度解读"));
-        assertTrue(literal.contains("直接理解"));
-        assertTrue(normal.contains("常规推断"));
+        assertTrue(over.contains("over-reads"));
+        assertTrue(literal.contains("literally"));
+        assertTrue(normal.contains("normal"));
         assertTrue(over.contains("沈砚秋"));
         assertFalse(over.isEmpty());
     }
 
-    /** 未知档位回退常规推断文本。 */
+    /** An unknown tier falls back to the normal-tier text. */
     @Test
     void segmentFallsBackForUnknownTier() {
         String text = TomInference.segmentOf("unknown_tier", null);
-        assertTrue(text.contains("常规推断"));
+        assertTrue(text.contains("normal"));
     }
 }

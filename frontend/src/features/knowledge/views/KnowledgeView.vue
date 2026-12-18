@@ -13,14 +13,14 @@
 -->
 <template>
   <div class="knowledge-view">
-    <!-- 页头：标题 + 一句说明；主动作收到右上角（规范 §2 页面内标题区 + §4 内容容器） -->
-    <PageHeader title="知识库" desc="知识文档与大事记">
+    <!-- Page header with title and description; primary actions sit on the right. -->
+    <PageHeader :title="t('knowledge.header.title')" :desc="t('knowledge.header.desc')">
       <template #actions>
         <el-button type="primary" @click="openCreate">
-          <el-icon><HIcon name="Plus" /></el-icon>&nbsp;新建文档
+          <el-icon><HIcon name="Plus" /></el-icon>&nbsp;{{ t('knowledge.header.newDoc') }}
         </el-button>
         <el-button @click="openUpload">
-          <el-icon><HIcon name="Upload" /></el-icon>&nbsp;上传 txt/md
+          <el-icon><HIcon name="Upload" /></el-icon>&nbsp;{{ t('knowledge.header.upload') }}
         </el-button>
       </template>
     </PageHeader>
@@ -30,78 +30,72 @@
       type="warning"
       :closable="false"
       show-icon
-      title="未配置 embedding 供应商：当前按文本关键词检索。在「设置 · API 配置」启用 embedding 后，可对文档「重新向量化」。"
+      :title="t('knowledge.header.embeddingAlert')"
     />
 
-    <!-- 三 Tab：知识文档 / 检索预览 / 项目大事记 -->
+    <!-- Three tabs: knowledge documents, retrieval preview and project milestones. -->
     <PageTabs v-model="activeTab" class="kb-panel" @tab-change="onTabChange">
-      <!-- ============ Tab 1 · 知识文档 ============ -->
-      <el-tab-pane label="知识文档" name="docs">
+      <!-- Documents tab -->
+      <el-tab-pane :label="t('knowledge.tabs.docs')" name="docs">
         <div class="kb-toolbar">
-          <!-- 文档数可达上百条（角色级 + 项目级 + 经历沉淀），筛 + 高亮是"我知道我要找哪份"的最短路径 -->
-          <el-input v-model="docKeyword" clearable class="doc-filter" placeholder="筛选文档（标题或内容，支持多词）">
+          <!-- Filter and highlight: the shortest path when a project has hundreds of documents. -->
+          <el-input v-model="docKeyword" clearable class="doc-filter" :placeholder="t('knowledge.docs.filterPlaceholder')">
             <template #prefix
               ><el-icon><HIcon name="Search" /></el-icon
             ></template>
           </el-input>
-          <span class="doc-count">{{ filteredDocs.length }} / {{ docs.length }} 篇</span>
+          <span class="doc-count">{{ t('knowledge.docs.count', { shown: filteredDocs.length, total: docs.length }) }}</span>
         </div>
         <div v-loading="loading" class="kb-table">
-          <el-table :data="filteredDocs" height="100%" empty-text="还没有知识文档，新建或上传 txt/md 开始建立知识库">
-            <el-table-column label="标题" min-width="180" show-overflow-tooltip>
+          <el-table :data="filteredDocs" height="100%" :empty-text="t('knowledge.docs.empty')">
+            <el-table-column :label="t('knowledge.docs.columns.title')" min-width="180" show-overflow-tooltip>
               <template #default="{ row }">
                 <SpotlightPill :text="row.title" :keyword="docKeyword" />
               </template>
             </el-table-column>
-            <!-- 摘要列：默认显示正文开头；输入筛选词后**以命中为中心**截取窗口，
-                 这样"为什么这份文档被筛出来"在列表里直接可见（不用点开详情翻全文）。
-                 单行截断靠 .doc-abstract 的 line-clamp，列宽不再被两行文本撑高。 -->
-            <el-table-column label="摘要" min-width="260">
+            <!-- Summary column: the window centres on the first hit so matches are visible inline. -->
+            <el-table-column :label="t('knowledge.docs.columns.summary')" min-width="260">
               <template #default="{ row }">
                 <SpotlightPill class="doc-abstract" :text="row.content" :keyword="docKeyword" :max-length="96" />
               </template>
             </el-table-column>
-            <el-table-column label="归属" width="112">
+            <el-table-column :label="t('knowledge.docs.columns.owner')" width="112">
               <template #default="{ row }">
                 <el-tag size="small" :type="row.characterId ? 'primary' : 'info'" effect="plain">
-                  {{ row.characterId ? row.characterName || '角色级' : '项目级' }}
+                  {{ ownerLabel(row) }}
                 </el-tag>
               </template>
             </el-table-column>
-            <el-table-column label="字数" width="76" align="right">
+            <el-table-column :label="t('knowledge.docs.columns.length')" width="76" align="right">
               <template #default="{ row }">{{ (row.content || '').length }}</template>
             </el-table-column>
-            <el-table-column label="向量化" width="132" show-overflow-tooltip>
+            <el-table-column :label="t('knowledge.docs.columns.vector')" width="132" show-overflow-tooltip>
               <template #default="{ row }">
-                <!-- 四态 storeState（VECTORIZED/NOT_CONFIGURED/FAILED/EMPTY，后端向量库判定） -->
-                <el-tag v-if="row.storeState === 'VECTORIZED'" size="small" type="success" effect="light">
-                  {{ row.chunkCount }} 块
+                <!-- Four store states reported by the backend vector store. -->
+                <el-tag
+                  size="small"
+                  :type="vectorTag(row)"
+                  :effect="row.storeState === 'VECTORIZED' ? 'light' : 'plain'"
+                >
+                  {{ vectorLabel(row) }}
                 </el-tag>
-                <el-tag v-else-if="row.storeState === 'NOT_CONFIGURED'" size="small" type="info" effect="plain">
-                  未配置
-                </el-tag>
-                <el-tag v-else-if="row.storeState === 'FAILED'" size="small" type="warning" effect="plain">
-                  向量化失败
-                </el-tag>
-                <el-tag v-else-if="row.storeState === 'EMPTY'" size="small" type="info" effect="plain"> 空文档 </el-tag>
-                <el-tag v-else size="small" type="info" effect="plain">未向量化</el-tag>
               </template>
             </el-table-column>
-            <el-table-column prop="updatedAt" label="更新时间" width="172">
+            <el-table-column prop="updatedAt" :label="t('knowledge.docs.columns.updated')" width="172">
               <template #default="{ row }"
                 ><span class="cell-time">{{ formatTime(row.updatedAt) }}</span></template
               >
             </el-table-column>
-            <!-- 操作：主操作「查看」常驻，低频动作收进「⋯」（同一行不再挤三个链接三行高） -->
-            <el-table-column label="操作" width="104" fixed="right">
+            <!-- View stays visible; low-frequency actions go into the overflow menu. -->
+            <el-table-column :label="t('knowledge.docs.columns.actions')" width="104" fixed="right">
               <template #default="{ row }">
-                <el-button link type="primary" @click="openView(row)">查看</el-button>
+                <el-button link type="primary" @click="openView(row)">{{ t('knowledge.docs.view') }}</el-button>
                 <el-dropdown trigger="click" class="row-more" @command="(c) => onDocCommand(c, row)">
-                  <el-button link class="row-more-btn" title="更多操作">⋯</el-button>
+                  <el-button link class="row-more-btn" :title="t('knowledge.docs.more')">⋯</el-button>
                   <template #dropdown>
                     <el-dropdown-menu>
-                      <el-dropdown-item command="reindex">重新向量化</el-dropdown-item>
-                      <el-dropdown-item command="delete" divided>删除</el-dropdown-item>
+                      <el-dropdown-item command="reindex">{{ t('knowledge.docs.reindex') }}</el-dropdown-item>
+                      <el-dropdown-item command="delete" divided>{{ t('knowledge.docs.delete') }}</el-dropdown-item>
                     </el-dropdown-menu>
                   </template>
                 </el-dropdown>
@@ -111,56 +105,58 @@
         </div>
       </el-tab-pane>
 
-      <!-- ============ Tab 2 · 检索预览 ============ -->
-      <el-tab-pane label="检索预览" name="search">
+      <!-- Retrieval preview tab -->
+      <el-tab-pane :label="t('knowledge.tabs.search')" name="search">
         <div class="search-panel">
           <div class="search-row">
             <el-input
               v-model="searchQuery"
-              placeholder="输入要检索的内容（将注入对话的知识片段）"
+              :placeholder="t('knowledge.search.placeholder')"
               @keyup.enter="doSearch"
             />
-            <el-select v-model="searchCharacterId" clearable placeholder="角色级过滤" style="width: 160px">
+            <el-select v-model="searchCharacterId" clearable :placeholder="t('knowledge.search.characterFilter')" style="width: 160px">
               <el-option v-for="ch in characters" :key="ch.id" :label="ch.name" :value="ch.id" />
             </el-select>
             <el-button type="primary" :loading="searching" @click="doSearch">
-              <el-icon><HIcon name="Search" /></el-icon>&nbsp;检索
+              <el-icon><HIcon name="Search" /></el-icon>&nbsp;{{ t('knowledge.search.submit') }}
             </el-button>
           </div>
           <div v-if="searchMode" class="search-mode-tag">
             <el-tag size="small" :type="searchMode === 'vector' ? 'success' : 'warning'">
-              {{ searchMode === 'vector' ? '向量检索' : '文本关键词降级' }}
+              {{ searchMode === 'vector' ? t('knowledge.search.modeVector') : t('knowledge.search.modeText') }}
             </el-tag>
           </div>
-          <div v-if="searched && searchHits.length === 0" class="search-empty">无命中结果</div>
+          <div v-if="searched && searchHits.length === 0" class="search-empty">{{ t('knowledge.search.empty') }}</div>
           <div class="hit-scroll">
             <div v-for="(h, i) in searchHits" :key="i" class="hit-card tech-card">
               <div class="hit-head">
-                <span class="hit-title">【{{ h.title }}】</span>
-                <el-tag size="small" type="info" effect="plain">相关度 {{ (h.score * 100).toFixed(1) }}</el-tag>
+                <span class="hit-title">{{ t('knowledge.search.hitTitle', { title: h.title }) }}</span>
+                <el-tag size="small" type="info" effect="plain">{{
+                  t('knowledge.search.relevance', { score: (h.score * 100).toFixed(1) })
+                }}</el-tag>
               </div>
-              <!-- 命中片段高亮：不亮的话用户得通读整段才知道"为什么这条相关" -->
+              <!-- Highlight hits so the reason a snippet matched is visible without reading it all. -->
               <SpotlightPill class="hit-text" :text="h.text" :keyword="searchQuery" :max-length="260" />
             </div>
           </div>
         </div>
       </el-tab-pane>
 
-      <!-- ============ Tab 3 · 项目大事记（项目级长期记忆集中展示） ============ -->
-      <el-tab-pane label="项目大事记" name="memory">
+      <!-- Project milestones: project-level long-term memory -->
+      <el-tab-pane :label="t('knowledge.tabs.memory')" name="memory">
         <div class="mem-list" v-loading="memLoading">
-          <div v-if="projectMemories.length === 0" class="mem-empty">暂无项目级记忆</div>
+          <div v-if="projectMemories.length === 0" class="mem-empty">{{ t('knowledge.memory.empty') }}</div>
           <div v-for="m in projectMemories" :key="m.id" class="mem-item">
             <div class="mem-head">
               <el-tag size="small" :type="m.subtype === 'summary' ? 'primary' : 'info'" effect="plain">
-                {{ m.subtype === 'summary' ? '摘要' : '事实' }}
+                {{ m.subtype === 'summary' ? t('knowledge.memory.summary') : t('knowledge.memory.fact') }}
               </el-tag>
               <el-tag
                 size="small"
                 :type="m.importance >= 4 ? 'danger' : m.importance >= 3 ? 'warning' : 'info'"
                 effect="light"
               >
-                重要度 {{ m.importance }}
+                {{ t('knowledge.memory.importance', { value: m.importance }) }}
               </el-tag>
               <span class="mem-time">{{ (m.createdAt || '').slice(0, 16).replace('T', ' ') }}</span>
               <el-button
@@ -169,7 +165,7 @@
                 text
                 type="danger"
                 @click="doDeleteProjectMemory(m)"
-                title="删除该记忆"
+                :title="t('knowledge.memory.deleteTitle')"
               >
                 <el-icon><HIcon name="Delete" /></el-icon>
               </el-button>
@@ -180,73 +176,68 @@
       </el-tab-pane>
     </PageTabs>
 
-    <!-- 新建/编辑文档对话框 -->
+    <!-- Create or edit document dialog -->
     <el-dialog
       v-model="docDialog"
-      :title="form.id ? '编辑文档' : '新建知识文档'"
+      :title="form.id ? t('knowledge.dialog.editTitle') : t('knowledge.dialog.createTitle')"
       width="640px"
       :close-on-click-modal="false"
     >
       <el-form ref="docFormRef" :model="form" :rules="docRules" label-width="90px">
-        <el-form-item label="标题" prop="title">
+        <el-form-item :label="t('knowledge.dialog.title')" prop="title">
           <el-input v-model="form.title" maxlength="100" />
         </el-form-item>
-        <el-form-item label="归属角色">
+        <el-form-item :label="t('knowledge.dialog.owner')">
           <el-select
             v-model="form.characterId"
             clearable
-            placeholder="不选 = 项目级（所有角色可检索）"
+            :placeholder="t('knowledge.dialog.ownerPlaceholder')"
             style="width: 100%"
           >
-            <el-option v-for="ch in characters" :key="ch.id" :label="`${ch.name}（角色级）`" :value="ch.id" />
+            <el-option v-for="ch in characters" :key="ch.id" :label="ownerOptionLabel(ch)" :value="ch.id" />
           </el-select>
         </el-form-item>
-        <el-form-item label="内容" prop="content">
+        <el-form-item :label="t('knowledge.dialog.content')" prop="content">
           <el-input
             v-model="form.content"
             type="textarea"
             :rows="10"
-            placeholder="粘贴知识内容（世界设定、事件记录、角色资料等），保存时自动分块向量化"
+            :placeholder="t('knowledge.dialog.contentPlaceholder')"
           />
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="docDialog = false">取消</el-button>
-        <el-button type="primary" :loading="saving" @click="saveDoc">保存</el-button>
+        <el-button @click="docDialog = false">{{ t('knowledge.dialog.cancel') }}</el-button>
+        <el-button type="primary" :loading="saving" @click="saveDoc">{{ t('knowledge.dialog.save') }}</el-button>
       </template>
     </el-dialog>
 
-    <!-- 查看文档对话框 -->
+    <!-- View document dialog -->
     <el-dialog v-model="viewDialog" :title="viewDoc?.title" width="720px">
       <div class="doc-meta">
         <el-tag size="small" :type="viewDoc?.characterId ? 'primary' : 'info'" effect="plain">
-          {{ viewDoc?.characterId ? viewDoc.characterName || '角色级' : '项目级' }}
+          {{ ownerLabel(viewDoc) }}
         </el-tag>
-        <!-- 四态 storeState 查看对话框展示 -->
-        <el-tag v-if="viewDoc?.storeState === 'VECTORIZED'" size="small" type="success" effect="light"
-          >{{ viewDoc.chunkCount }} 块</el-tag
+        <el-tag
+          v-if="viewDoc"
+          size="small"
+          :type="vectorTag(viewDoc)"
+          :effect="viewDoc.storeState === 'VECTORIZED' ? 'light' : 'plain'"
+          >{{ vectorLabel(viewDoc) }}</el-tag
         >
-        <el-tag v-else-if="viewDoc?.storeState === 'NOT_CONFIGURED'" size="small" type="info" effect="plain"
-          >未配置</el-tag
-        >
-        <el-tag v-else-if="viewDoc?.storeState === 'FAILED'" size="small" type="warning" effect="plain"
-          >向量化失败</el-tag
-        >
-        <el-tag v-else-if="viewDoc?.storeState === 'EMPTY'" size="small" type="info" effect="plain">空文档</el-tag>
-        <el-tag v-else size="small" type="info" effect="plain">未向量化</el-tag>
       </div>
       <pre class="doc-content"><SpotlightPill :text="viewDoc?.content || ''" :keyword="docKeyword" /></pre>
     </el-dialog>
 
-    <!-- 上传文件对话框 -->
-    <el-dialog v-model="uploadDialog" title="上传知识文档（txt / md）" width="520px">
+    <!-- Upload dialog -->
+    <el-dialog v-model="uploadDialog" :title="t('knowledge.upload.title')" width="520px">
       <el-form label-width="90px">
-        <el-form-item label="归属角色">
-          <el-select v-model="uploadCharacterId" clearable placeholder="不选 = 项目级" style="width: 100%">
-            <el-option v-for="ch in characters" :key="ch.id" :label="`${ch.name}（角色级）`" :value="ch.id" />
+        <el-form-item :label="t('knowledge.upload.owner')">
+          <el-select v-model="uploadCharacterId" clearable :placeholder="t('knowledge.upload.ownerPlaceholder')" style="width: 100%">
+            <el-option v-for="ch in characters" :key="ch.id" :label="ownerOptionLabel(ch)" :value="ch.id" />
           </el-select>
         </el-form-item>
-        <el-form-item label="选择文件">
+        <el-form-item :label="t('knowledge.upload.file')">
           <el-upload
             drag
             :auto-upload="false"
@@ -256,18 +247,20 @@
             :on-remove="() => (uploadFile = null)"
           >
             <el-icon class="el-icon--upload"><HIcon name="UploadFilled" /></el-icon>
-            <div class="el-upload__text">拖拽文件到此处，或 <em>点击选择</em></div>
+            <div class="el-upload__text">{{ t('knowledge.upload.dropText') }}<em>{{ t('knowledge.upload.dropAction') }}</em></div>
             <template #tip
               ><div class="el-upload__tip">
-                仅支持 txt / md / markdown 文本文件（≤5MB），文件名作为文档标题
+                {{ t('knowledge.upload.tip') }}
               </div></template
             >
           </el-upload>
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="uploadDialog = false">取消</el-button>
-        <el-button type="primary" :loading="uploading" :disabled="!uploadFile" @click="doUpload">上传并入库</el-button>
+        <el-button @click="uploadDialog = false">{{ t('knowledge.upload.cancel') }}</el-button>
+        <el-button type="primary" :loading="uploading" :disabled="!uploadFile" @click="doUpload">{{
+          t('knowledge.upload.submit')
+        }}</el-button>
       </template>
     </el-dialog>
   </div>
@@ -275,15 +268,15 @@
 
 <script setup>
 /**
- * 知识库页。
- * <p>职责：以三个 Tab 组织知识库全部能力——
- * ① 知识文档：文档列表（归属/字数/向量化状态/更新时间/操作）+ 新建/上传；
- * ② 检索预览：检索输入 + 角色级过滤 + RAG 命中片段（向量/文本降级标记）；
- * ③ 项目大事记：项目级长期记忆集中展示（与世界详情页项目级记忆同源）。</p>
- * <p>数据来源：/api/worlds/{id}/knowledge-docs、memories 系列接口。</p>
+ * Knowledge base page.
+ *
+ * Three tabs: documents (list, create, upload), retrieval preview (query, character filter,
+ * RAG hits) and project milestones (shared with the world detail page). Data comes from
+ * /api/worlds/{id}/knowledge-docs and the memories endpoints.
  */
 import { ref, reactive, computed, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   fetchKnowledgeDocs,
@@ -304,17 +297,18 @@ import SpotlightPill from '@/shared/components/SpotlightPill.vue'
 import { matchesKeywords } from '@/shared/components/spotlight'
 
 const route = useRoute()
+const { t } = useI18n()
 const projectId = Number(route.params.id)
 
-// ===== Tab 状态 =====
+// Tab state
 const activeTab = ref('docs')
 
-// ===== 列表 =====
+// Document list
 const docs = ref([])
 const loading = ref(false)
-/** 文档列表筛选关键词（标题或内容命中；与高亮同一口径，避免"筛出来了但一个都不亮"） */
+/** Filter keywords shared with the highlight logic so every match is highlighted. */
 const docKeyword = ref('')
-/** 筛选后的文档列表 */
+/** Documents after applying the filter. */
 const filteredDocs = computed(() => {
   const kw = docKeyword.value.trim()
   if (!kw) return docs.value
@@ -323,27 +317,27 @@ const filteredDocs = computed(() => {
 const characters = ref([])
 const vectorAvailable = ref(false)
 
-// ===== 新建/编辑 =====
+// Create and edit dialog
 const docDialog = ref(false)
 const saving = ref(false)
 const docFormRef = ref(null)
 const form = reactive({ id: null, title: '', content: '', characterId: null })
-const docRules = {
-  title: [{ required: true, message: '请输入标题', trigger: 'blur' }],
-  content: [{ required: true, message: '请输入内容', trigger: 'blur' }]
-}
+const docRules = computed(() => ({
+  title: [{ required: true, message: t('knowledge.validation.titleRequired'), trigger: 'blur' }],
+  content: [{ required: true, message: t('knowledge.validation.contentRequired'), trigger: 'blur' }]
+}))
 
-// ===== 查看 =====
+// View dialog
 const viewDialog = ref(false)
 const viewDoc = ref(null)
 
-// ===== 上传 =====
+// Upload dialog
 const uploadDialog = ref(false)
 const uploading = ref(false)
 const uploadFile = ref(null)
 const uploadCharacterId = ref(null)
 
-// ===== 检索 =====
+// Retrieval
 const searchQuery = ref('')
 const searchCharacterId = ref(null)
 const searching = ref(false)
@@ -351,7 +345,7 @@ const searched = ref(false)
 const searchHits = ref([])
 const searchMode = ref('')
 
-// ===== 项目大事记 =====
+// Project milestones
 const memLoading = ref(false)
 const projectMemories = ref([])
 
@@ -359,19 +353,19 @@ onMounted(async () => {
   await Promise.all([loadDocs(), loadCharacters(), loadVectorAvailable()])
 })
 
-/** 加载文档列表 */
+/** Load the document list. */
 async function loadDocs() {
   loading.value = true
   try {
     docs.value = await fetchKnowledgeDocs(projectId)
   } catch (e) {
-    ElMessage.error(e.message || '加载知识库失败')
+    ElMessage.error(e.message || t('knowledge.messages.loadDocsFailed'))
   } finally {
     loading.value = false
   }
 }
 
-/** 加载项目角色（归属选择/过滤用） */
+/** Load project characters for owner selection and filtering. */
 async function loadCharacters() {
   try {
     characters.value = await fetchCharacters(projectId)
@@ -380,7 +374,7 @@ async function loadCharacters() {
   }
 }
 
-/** 探测是否配置了可用的向量模型（新结构看 models 角色，旧结构回退 embeddingEnabled/embeddingModel） */
+/** Detect an available embedding model; falls back to the legacy flags for old payloads. */
 async function loadVectorAvailable() {
   try {
     const apis = await fetchModelApis(projectId)
@@ -395,14 +389,14 @@ async function loadVectorAvailable() {
   }
 }
 
-/** 进入大事记 Tab 并加载项目级记忆（角色为空） */
+/** Load project-level memories, which have no character id. */
 async function loadProjectMemories() {
   memLoading.value = true
   try {
     const page = await fetchMemories(projectId, { page: 1, size: 100 })
     projectMemories.value = (page.list || []).filter((m) => !m.characterId)
   } catch (e) {
-    ElMessage.error(e.message || '加载大事记失败')
+    ElMessage.error(e.message || t('knowledge.messages.loadMemoriesFailed'))
     projectMemories.value = []
   } finally {
     memLoading.value = false
@@ -410,134 +404,129 @@ async function loadProjectMemories() {
 }
 
 /**
- * Tab 切换回调：切到「项目大事记」Tab 时重新拉取项目级记忆。
- * <p>背景：项目级记忆由对话抽取/世界模拟异步生成，若仅在页面挂载时加载一次，
- * 后续新增的大记事不会自动出现。切 Tab 时重新拉取保证所见即最新。</p>
- *
- * @param name 切换到的 Tab 名称（docs/search/memory）
+ * Refresh project-level memories when entering their tab: they are generated asynchronously, so
+ * a single load on mount would miss newer entries.
  */
 function onTabChange(name) {
   if (name === 'memory') loadProjectMemories()
 }
 
-/** 删除项目级记忆（软删） */
+/** Soft-delete a project-level memory. */
 async function doDeleteProjectMemory(m) {
   try {
-    await ElMessageBox.confirm(`确认删除该条记忆？删除后不再注入所有角色对话。`, '删除确认', { type: 'warning' })
+    await ElMessageBox.confirm(t('knowledge.memory.deleteConfirm'), t('knowledge.memory.deleteBoxTitle'), {
+      type: 'warning'
+    })
     await deleteMemory(m.id)
-    ElMessage.success('已删除')
+    ElMessage.success(t('knowledge.memory.deleted'))
     projectMemories.value = projectMemories.value.filter((x) => x.id !== m.id)
   } catch (_) {
-    /* 用户取消 */
+    /* Cancelled by the user */
   }
 }
 
-/** 打开新建对话框 */
+/** Open the create dialog. */
 function openCreate() {
   Object.assign(form, { id: null, title: '', content: '', characterId: null })
   docDialog.value = true
 }
 
-/** 保存（新建/编辑） */
+/** Save a new or edited document. */
 async function saveDoc() {
   await docFormRef.value.validate()
   saving.value = true
   try {
     if (form.id) {
       await updateKnowledgeDoc(form.id, { title: form.title, content: form.content, characterId: form.characterId })
-      ElMessage.success('已更新（正文变化已重新向量化）')
+      ElMessage.success(t('knowledge.messages.updatedAndVectorized'))
     } else {
       await createKnowledgeDoc(projectId, { title: form.title, content: form.content, characterId: form.characterId })
-      ElMessage.success('已保存并向量化')
+      ElMessage.success(t('knowledge.messages.savedAndVectorized'))
     }
     docDialog.value = false
     await loadDocs()
     await loadVectorAvailable()
   } catch (e) {
-    ElMessage.error(e.message || '保存失败')
+    ElMessage.error(e.message || t('knowledge.messages.saveFailed'))
   } finally {
     saving.value = false
   }
 }
 
-/** 打开查看对话框 */
+/** Open the view dialog. */
 function openView(row) {
   viewDoc.value = row
   viewDialog.value = true
 }
 
-/**
- * 行内「⋯」菜单分发：把低频动作（重新向量化 / 删除）从行内常驻链接收进菜单，
- * 让「查看」成为唯一常驻动作——同一行三个链接会把行高撑到两行（实测）。
- *
- * @param {string} command reindex | delete
- * @param {object} row 文档行
- */
+/** Route the overflow menu to the low-frequency actions. */
 function onDocCommand(command, row) {
   if (command === 'reindex') doReindex(row)
   else if (command === 'delete') doDelete(row)
 }
 
-/** 重新向量化 */
+/** Re-vectorize a document. */
 async function doReindex(row) {
   try {
     await reindexKnowledgeDoc(row.id)
-    ElMessage.success('已重新向量化')
+    ElMessage.success(t('knowledge.messages.reindexed'))
     await loadDocs()
   } catch (e) {
-    ElMessage.error(e.message || '重新向量化失败')
+    ElMessage.error(e.message || t('knowledge.messages.reindexFailed'))
   }
 }
 
-/** 删除文档 */
+/** Delete a document. */
 async function doDelete(row) {
   try {
-    await ElMessageBox.confirm(`确认删除知识文档「${row.title}」？`, '删除确认', { type: 'warning' })
+    await ElMessageBox.confirm(t('knowledge.messages.deleteConfirm', { title: row.title }), t('knowledge.messages.deleteBoxTitle'), {
+      type: 'warning'
+    })
   } catch (_) {
     return
   }
   try {
     await deleteKnowledgeDoc(row.id)
-    ElMessage.success('已删除')
+    ElMessage.success(t('knowledge.messages.deleted'))
     await loadDocs()
   } catch (e) {
-    ElMessage.error(e.message || '删除失败')
+    ElMessage.error(e.message || t('knowledge.messages.deleteFailed'))
   }
 }
 
-/** 打开上传对话框 */
+/** Open the upload dialog. */
 function openUpload() {
   uploadFile.value = null
   uploadCharacterId.value = null
   uploadDialog.value = true
 }
 
-/** 选择文件回调 */
+/** File selection callback. */
 function onFileChange(file) {
   uploadFile.value = file.raw
 }
 
-/** 上传并入库 */
+/** Upload the file and store the document. */
 async function doUpload() {
   if (!uploadFile.value) return
   uploading.value = true
   try {
     const doc = await uploadKnowledgeDoc(projectId, uploadFile.value, uploadCharacterId.value || undefined)
-    ElMessage.success(`已上传「${doc.title}」并向量化`)
+    ElMessage.success(t('knowledge.messages.uploaded', { title: doc.title }))
     uploadDialog.value = false
     await loadDocs()
     await loadVectorAvailable()
   } catch (e) {
-    ElMessage.error(e.message || '上传失败')
+    ElMessage.error(e.message || t('knowledge.messages.uploadFailed'))
   } finally {
     uploading.value = false
   }
 }
 
-/** 执行检索 */
+/** Run the retrieval preview. */
 async function doSearch() {
   if (!searchQuery.value.trim()) {
-    ElMessage.warning('请输入检索内容')
+    ElMessage.warning(t('knowledge.messages.searchRequired'))
     return
   }
   searching.value = true
@@ -551,13 +540,36 @@ async function doSearch() {
     searched.value = true
     searchMode.value = vectorAvailable.value ? 'vector' : 'text'
   } catch (e) {
-    ElMessage.error(e.message || '检索失败')
+    ElMessage.error(e.message || t('knowledge.messages.searchFailed'))
   } finally {
     searching.value = false
   }
 }
 
-/** 时间格式化 */
+function ownerLabel(doc) {
+  if (!doc?.characterId) return t('knowledge.docs.ownerProject')
+  return doc.characterName || t('knowledge.docs.ownerCharacter')
+}
+
+function ownerOptionLabel(character) {
+  return t('knowledge.dialog.ownerOption', { name: character.name })
+}
+
+function vectorLabel(doc) {
+  if (doc?.storeState === 'VECTORIZED') return t('knowledge.docs.chunks', { count: doc.chunkCount })
+  if (doc?.storeState === 'NOT_CONFIGURED') return t('knowledge.docs.notConfigured')
+  if (doc?.storeState === 'FAILED') return t('knowledge.docs.vectorFailed')
+  if (doc?.storeState === 'EMPTY') return t('knowledge.docs.emptyDoc')
+  return t('knowledge.docs.notVectorized')
+}
+
+function vectorTag(doc) {
+  if (doc?.storeState === 'VECTORIZED') return 'success'
+  if (doc?.storeState === 'FAILED') return 'warning'
+  return 'info'
+}
+
+/** Date display helper. */
 function formatTime(t) {
   if (!t) return ''
   return String(t).replace('T', ' ').slice(0, 19)
@@ -565,8 +577,8 @@ function formatTime(t) {
 </script>
 
 <style scoped>
-/* 整页骨架：标题 → 提示 → 面板（吃掉剩余高度），页面本身不滚动（规范 §4 + 上一轮「容器铺到底边」的要求）。
-   内容器（表格 / 命中片段 / 大事记）各自在面板内滚动，翻到哪页都不改变外壳高度。 */
+/* Page skeleton: header, alert and a panel that fills the remaining height; the page itself does
+   not scroll, and tables, hits and milestones scroll inside their own containers. */
 .knowledge-view {
   display: flex;
   flex-direction: column;
@@ -586,7 +598,7 @@ function formatTime(t) {
   margin: 0;
 }
 
-/* 页内主导航面板：卡片化 + 整高；标签栏固定，内容区自己滚 */
+/* In-page navigation panel: a card that fills the height, fixed tab bar and scrolling content. */
 .kb-panel {
   flex: 1 1 auto;
   min-height: 0;
@@ -595,7 +607,7 @@ function formatTime(t) {
   padding: 8px 16px 12px;
   background: var(--surface-content, var(--bg-layer-1));
   border: 1px solid var(--border-l1);
-  border-radius: var(--radius-md, 12px);
+  border-radius: var(--radius-lg);
 }
 .kb-panel :deep(> .el-tabs__header) {
   margin-bottom: var(--space-2, 8px);
@@ -613,7 +625,7 @@ function formatTime(t) {
   gap: var(--space-2, 8px);
 }
 
-/* 文档 Tab：一行工具（筛选 + 计数），其余交给表格 */
+/* Documents tab: one toolbar row with the filter and count, then the table. */
 .kb-toolbar {
   display: flex;
   align-items: center;
@@ -624,7 +636,7 @@ function formatTime(t) {
   width: 320px;
 }
 .doc-count {
-  font-size: 0.78rem;
+  font-size: var(--fs-body-sm);
   color: var(--text-tertiary);
   font-variant-numeric: tabular-nums;
 }
@@ -638,13 +650,13 @@ function formatTime(t) {
   flex: 1 1 auto;
   min-height: 0;
 }
-/* 摘要单行截断：旧实现让它换行到两行，行高被撑到 ~95px，一屏只看得到 5 行 */
+/* One-line summary truncation keeps row heights compact. */
 .doc-abstract {
   display: block;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 0.78rem;
+  font-size: var(--fs-body-sm);
   color: var(--text-secondary);
   line-height: 1.5;
 }
@@ -657,13 +669,13 @@ function formatTime(t) {
   font-weight: 700;
   letter-spacing: 1px;
 }
-/* 时间戳单行：16 字符在窄列里会折成两行，把行高从 56 顶到 68（实测） */
+/* Keep timestamps on one line inside the narrow column. */
 .cell-time {
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
 
-/* 检索 Tab */
+/* Retrieval tab */
 .search-panel {
   display: flex;
   flex-direction: column;
@@ -695,7 +707,7 @@ function formatTime(t) {
 }
 .hit-card {
   padding: 12px 14px;
-  border-radius: var(--radius-sm, 8px);
+  border-radius: var(--radius-md);
   border: 1px solid var(--border-l1);
 }
 .hit-head {
@@ -707,15 +719,15 @@ function formatTime(t) {
 }
 .hit-title {
   font-weight: 600;
-  font-size: 0.9rem;
+  font-size: var(--fs-subtitle);
 }
 .hit-text {
-  font-size: 0.84rem;
+  font-size: var(--fs-body);
   color: var(--text-secondary);
   line-height: 1.6;
 }
 
-/* 文档查看对话框 */
+/* Document view dialog */
 .doc-meta {
   display: flex;
   gap: 8px;
@@ -725,16 +737,16 @@ function formatTime(t) {
   white-space: pre-wrap;
   word-break: break-word;
   font-family: inherit;
-  font-size: 0.9rem;
+  font-size: var(--fs-subtitle);
   line-height: 1.7;
   max-height: 60vh;
   overflow-y: auto;
   background: var(--bg-layer-2);
   padding: 14px;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
 }
 
-/* 大事记 Tab */
+/* Milestones tab */
 .mem-list {
   flex: 1 1 auto;
   min-height: 0;
@@ -751,7 +763,7 @@ function formatTime(t) {
 }
 .mem-item {
   border: 1px solid var(--border-l1);
-  border-radius: var(--radius-sm, 8px);
+  border-radius: var(--radius-sm);
   padding: 10px 12px;
   background: var(--bg-layer-2);
 }
@@ -761,20 +773,20 @@ function formatTime(t) {
   gap: 8px;
 }
 .mem-time {
-  font-size: 0.72rem;
+  font-size: var(--fs-meta);
   color: var(--text-tertiary);
   font-variant-numeric: tabular-nums;
 }
 .mem-del {
   margin-left: auto;
   opacity: 0;
-  transition: opacity 0.15s;
+  transition: opacity var(--duration-hover) var(--ease-standard);
 }
 .mem-item:hover .mem-del {
   opacity: 1;
 }
 .mem-content {
-  font-size: 0.86rem;
+  font-size: var(--fs-body);
   color: var(--text-primary);
   margin-top: 8px;
   line-height: 1.6;
@@ -782,7 +794,7 @@ function formatTime(t) {
   word-break: break-word;
 }
 
-/* 窄屏：表格改为页面内滚动（面板不再强行整高），工具条允许折行 */
+/* Narrow screens: the table scrolls with the page and toolbars wrap. */
 @media (max-width: 900px) {
   .knowledge-view {
     height: auto;

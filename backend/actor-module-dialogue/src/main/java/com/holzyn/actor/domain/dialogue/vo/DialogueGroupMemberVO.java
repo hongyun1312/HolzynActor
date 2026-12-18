@@ -21,7 +21,7 @@ package com.holzyn.actor.domain.dialogue.vo;
 import java.time.LocalDateTime;
 
 /**
- * 对谈群聊成员视图（M5）。
+ * 对谈群聊成员视图。
  *
  * @param id            成员行 ID
  * @param sessionId     群聊会话 ID

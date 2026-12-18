@@ -16,142 +16,181 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-// ==================== 世界时钟前端实时化共享工具 ====================
-// 职责：与后端「单一连续权威 + 引擎高频追平」时间模型对齐的前端本地插值与格式化纯函数，
-// 世界地图首页与总览仪表盘（DashboardView）共用。
-// 核心协议：
-// 流动时钟插值：gameSecond_now = anchorGameSecond + (now - refRealTime)/1000 × rate，暂停冻结不跳；
-// 引擎位置插值：engine_now = engineGameSecond + min((now - engineRefRealTime)/1000 × rate,
-// engineTickGameSeconds) —— 世界时钟显示「世界的实际时间」（引擎推进位置），AI 慢/引擎停顿不虚快；
-// 显示格式：完整世界历到分「XX历 YYYY年MM月DD日 HH时MM分」（与后端 formatWorldTimeMinute 同源）；
-// 历法名： 从 SSE clock 载荷的完整 gameTimeText（「XX历 YYYY年…」）解析前缀，避免后端加字段。
+/**
+ * World clock helpers shared by the map, the dashboard, the live view and the gallery.
+ *
+ * The backend keeps one continuous authoritative time and lets the engine catch up in steps. These
+ * helpers reproduce that model locally: the flowing clock interpolates from an anchor, the engine
+ * position interpolates but clamps to one perception tick, and both freeze while paused.
+ *
+ * Text is built from the message catalog and matches the backend formatWorldTimeMinute for the
+ * active language, so an interpolated value and a backend string read the same.
+ */
+import { t } from '@/i18n'
 
-/** 1 游戏日 = 24 小时（秒）；与后端 WorldClockService.SECONDS_PER_DAY 同源 */
+/** One game day in seconds, matching WorldClockService.SECONDS_PER_DAY. */
 const SECONDS_PER_DAY = 86400
-/** 1 游戏月 = 30 日 */
+/** One game month is 30 days. */
 const SECONDS_PER_MONTH = 30 * SECONDS_PER_DAY
-/** 1 游戏年 = 12 月 = 360 日 */
+/** One game year is 12 months, 360 days. */
 const SECONDS_PER_YEAR = 12 * SECONDS_PER_MONTH
 
-/** 缺省历法名（无解析结果/无文本时使用） */
-const DEFAULT_CALENDAR = '世界历'
-
 /**
- * 本地插值当前游戏秒：anchor + (now - refRealTime)/1000 × rate。
- * <p>暂停（paused=1）→ 冻结在锚点值不插值；无锚点/速率非法 → 返回锚点值（静态）。
- * 结果向下取整（对齐后端秒级位置语义，避免小数漂移）。</p>
+ * Interpolate the flowing game second: anchor plus elapsed real time times the rate.
  *
- * @param {number} anchorGameSecond 锚点游戏秒（SSE clock 的 gameSecond）
- *
- * @param {number} refRealTime 锚点对应真实毫秒（SSE clock 的 refRealTime）
- *
- * @param {number} rate 速率（每真实小时推进的游戏小时数，默认 24）
- *
- * @param {number|boolean} paused 暂停开关（1/0 或 true/false）
- *
- * @param {number} [now] 当前真实毫秒（缺省 Date.now()；测试可注入）
- *
- * @returns {number} 当前游戏秒（>=0）
+ * Paused freezes at the anchor, and a missing anchor or a non positive rate also falls back to it.
+ * The result is floored because the backend reasons in whole seconds.
  */
 export function gameSecondNow(anchorGameSecond, refRealTime, rate, paused, now) {
   const base = Math.max(0, Math.floor(Number(anchorGameSecond) || 0))
   if (Number(paused)) return base
   const r = Number(rate) || 0
-  // 锚点缺失（null/undefined/NaN）或速率为 0 时按静态兜底；
-  // ⚠️ Number(null)===0，须先判断原始值再转换；ref=0 是合法毫秒时间戳（1970 纪元）仍参与插值
+  // Number(null) is 0, so the raw value is checked before conversion; a zero anchor is a valid
+  // epoch timestamp and still interpolates.
   if (refRealTime == null || Number.isNaN(Number(refRealTime)) || Number(refRealTime) < 0 || r <= 0) return base
   const ref = Number(refRealTime)
-  const t = (now ?? Date.now()) - ref
-  if (t <= 0) return base
-  return base + Math.floor((t / 1000) * r)
+  const elapsedMs = (now ?? Date.now()) - ref
+  if (elapsedMs <= 0) return base
+  return base + Math.floor((elapsedMs / 1000) * r)
 }
 
 /**
- * 引擎实际位置插值当前游戏秒：
- * <p>语义（对齐 「世界时钟要显示世界的实际时间，而不是换算时间」）：
- * 引擎按感知 tick 离散推进（默认 5 游戏分钟=300 游戏秒，扫描 12.5 真实秒）——AI 生成慢/引擎停顿
- * 时流动时钟换算时间会虚快，引擎位置则如实反映世界已推进到的时刻。前端插值钳制在引擎位置 +1 个
- * 感知 tick 内（engineTickGameSeconds）：单个扫描周期内平滑推进，超出即冻结等待下一次引擎推进；
- * 暂停（paused=1）→ 冻结在引擎位置不插值。</p>
+ * Interpolate the engine position.
  *
- * @param {number} engineGameSecond 引擎实际推进位置（SSE clock 的 engineGameSecond）
- *
- * @param {number} engineRefRealTime 引擎位置插值锚点真实毫秒（SSE clock 的 engineRefRealTime）
- *
- * @param {number} rate 速率（每真实小时推进的游戏小时数，默认 24）
- *
- * @param {number|boolean} paused 暂停开关（1/0 或 true/false）
- *
- * @param {number} [engineTickGameSeconds] 插值钳制值（游戏秒，缺省 300=5 游戏分钟）
- *
- * @param {number} [now] 当前真实毫秒（缺省 Date.now()；测试可注入）
- *
- * @returns {number} 当前引擎位置游戏秒（>=0；字段缺失回退旧流动时钟插值语义由调用方处理）
+ * The engine advances in perception ticks, so interpolating the flowing clock would run ahead
+ * whenever AI is slow. Clamping to one tick keeps the display smooth inside a scan and frozen
+ * between scans, which is the moment the world has actually reached.
  */
 export function engineSecondNow(engineGameSecond, engineRefRealTime, rate, paused, engineTickGameSeconds, now) {
   const base = Math.max(0, Math.floor(Number(engineGameSecond) || 0))
   if (Number(paused)) return base
   const r = Number(rate) || 0
-  if (engineRefRealTime == null || Number.isNaN(Number(engineRefRealTime)) || Number(engineRefRealTime) < 0 || r <= 0) return base
+  if (engineRefRealTime == null || Number.isNaN(Number(engineRefRealTime)) || Number(engineRefRealTime) < 0 || r <= 0) {
+    return base
+  }
   const ref = Number(engineRefRealTime)
-  const t = (now ?? Date.now()) - ref
-  if (t <= 0) return base
+  const elapsedMs = (now ?? Date.now()) - ref
+  if (elapsedMs <= 0) return base
   const tick = Number(engineTickGameSeconds) > 0 ? Number(engineTickGameSeconds) : 300
-  const elapsed = Math.floor((t / 1000) * r)
+  const elapsed = Math.floor((elapsedMs / 1000) * r)
   return base + Math.min(elapsed, tick)
 }
 
 /**
- * 世界历完整时间文本（到分）：「XX历 YYYY年MM月DD日 HH时MM分」。
- * <p>历法：1 日 = 24 时，1 月 = 30 日，1 年 = 12 月 = 360 日；gameSecond=0 → 0001年01月01日 00时00分。
- * 与后端 WorldClockService.formatWorldTimeMinute 同源（双端拼装结果一致），供前端本地实时拼装。</p>
+ * Calendar fields of a game moment, already padded to their display width.
  *
- * @param {number} gameSecond 自纪元起的游戏总秒数（负数按 0）
- *
- * @param {string} [calendarName] 历法名（如「青禾村历」；缺省「世界历」）
- *
- * @returns {string} 世界历到分文本
+ * This is the single decomposition used by formatters, because the rendered date wording is
+ * language dependent and must not be parsed back out of display text.
  */
-export function formatWorldTimeMinute(gameSecond, calendarName) {
+export function worldTimeParts(gameSecond) {
   const gs = Math.max(0, Math.floor(Number(gameSecond) || 0))
-  const year = Math.floor(gs / SECONDS_PER_YEAR) + 1
-  const month = Math.floor(gs / SECONDS_PER_MONTH) % 12 + 1
-  const day = Math.floor(gs / SECONDS_PER_DAY) % 30 + 1
-  const hour = Math.floor(gs / 3600) % 24
-  const min = Math.floor(gs / 60) % 60
-  const cal = (calendarName && String(calendarName).trim()) || DEFAULT_CALENDAR
   const p = (n) => String(n).padStart(2, '0')
-  return `${cal} ${String(year).padStart(4, '0')}年${p(month)}月${p(day)}日 ${p(hour)}时${p(min)}分`
+  return {
+    year: String(Math.floor(gs / SECONDS_PER_YEAR) + 1).padStart(4, '0'),
+    month: p((Math.floor(gs / SECONDS_PER_MONTH) % 12) + 1),
+    day: p((Math.floor(gs / SECONDS_PER_DAY) % 30) + 1),
+    hour: p(Math.floor(gs / 3600) % 24),
+    minute: p(Math.floor(gs / 60) % 60),
+    second: p(gs % 60)
+  }
+}
+
+/** Day label for a calendar decomposition, without the calendar name. */
+export function formatWorldDateLabel(parts) {
+  return t('common.clock.date', { year: parts.year, month: parts.month, day: parts.day })
 }
 
 /**
- * 紧凑格式（兜底/无历法名时）：「第X日 HH:MM」。
+ * Full world calendar text down to the minute, for example the calendar name then the date.
  *
- * @param {number} gameSecond 自纪元起的游戏总秒数（负数按 0）
- *
- * @returns {string} 紧凑文本
+ * The calendar is 24 hours a day, 30 days a month and 12 months a year; second zero is year one,
+ * month one, day one at midnight.
  */
+export function formatWorldTimeMinute(gameSecond, calendarName) {
+  const parts = worldTimeParts(gameSecond)
+  const cal = (calendarName && String(calendarName).trim()) || t('common.clock.defaultCalendar')
+  return t('common.clock.full', {
+    calendar: cal,
+    year: parts.year,
+    month: parts.month,
+    day: parts.day,
+    hour: parts.hour,
+    minute: parts.minute
+  })
+}
+
+/** Compact form used when no calendar name is available: the day number plus the time of day. */
 export function formatCompactDayTime(gameSecond) {
   const gs = Math.max(0, Math.floor(Number(gameSecond) || 0))
   const day = Math.floor(gs / SECONDS_PER_DAY) + 1
   const hour = Math.floor(gs / 3600) % 24
   const min = Math.floor(gs / 60) % 60
   const p = (n) => String(n).padStart(2, '0')
-  return `第${day}日 ${p(hour)}:${p(min)}`
+  return t('common.clock.compact', { day, time: `${p(hour)}:${p(min)}` })
 }
 
 /**
- * 历法名解析：从 SSE clock 载荷的完整 gameTimeText（「XX历 YYYY年MM月DD日 …」）解析前缀。
- * <p>例：「青禾村历 0003年05月12日 14时00分」→「青禾村历」；无空格分隔时原样返回；
- * 空文本返回 null（由调用方回退紧凑格式）。</p>
+ * Day counter of a world as the player experiences it: created today means day 1, and two more
+ * game days make day 3.
  *
- * @param {string} gameTimeText 完整世界历文本（后端 gameTimeText 字段，可空）
+ * The backend sends elapsed game seconds, not the calendar position: explicit clock changes
+ * (initial anchoring, calibration in settings, test fast forward) shift the baseline by the same
+ * amount, so a world moved forward ten years still shows the same day number.
+ */
+export function formatElapsedDay(elapsedGameSecond) {
+  const s = Math.max(0, Math.floor(Number(elapsedGameSecond) || 0))
+  return t('common.clock.elapsedDay', { day: Math.floor(s / SECONDS_PER_DAY) + 1 })
+}
+
+/**
+ * Parse a server supplied calendar text in either supported language.
  *
- * @returns {string|null} 历法名（如「青禾村历」）；不可解析返回 null
+ * The payload mixes the calendar name with the date, and the wording differs per language. Both
+ * patterns are accepted so callers can work with fields instead of matching display text.
+ */
+export function parseWorldTimeText(text) {
+  const value = String(text || '').trim()
+  if (!value) return null
+  const chinese = /^(.*?)\s+(\d{4})年(\d{2})月(\d{2})日\s+(\d{2})时(\d{2})分(?:(\d{2})秒)?$/.exec(value)
+  if (chinese) {
+    return {
+      calendarName: chinese[1].trim(),
+      year: chinese[2],
+      month: chinese[3],
+      day: chinese[4],
+      hour: chinese[5],
+      minute: chinese[6],
+      second: chinese[7] || '00'
+    }
+  }
+  const english = /^(.*?), year (\d{4}), month (\d{2}), day (\d{2}), (\d{2}):(\d{2})(?::(\d{2}))?$/.exec(value)
+  if (english) {
+    return {
+      calendarName: english[1].trim(),
+      year: english[2],
+      month: english[3],
+      day: english[4],
+      hour: english[5],
+      minute: english[6],
+      second: english[7] || '00'
+    }
+  }
+  return null
+}
+
+/**
+ * Calendar name parsed from a full game time text.
+ *
+ * The payload is a single text such as the calendar name followed by the date, so the name is
+ * everything before the first space. Null means the text carries no name and the caller should
+ * use the compact form.
  */
 export function calendarNameOf(gameTimeText) {
   if (!gameTimeText) return null
-  const idx = String(gameTimeText).indexOf(' ')
-  const prefix = (idx > 0 ? String(gameTimeText).slice(0, idx) : String(gameTimeText)).trim()
+  const text = String(gameTimeText).trim()
+  const parsed = parseWorldTimeText(text)
+  if (parsed?.calendarName) return parsed.calendarName
+  const idx = text.indexOf(' ')
+  const prefix = (idx > 0 ? text.slice(0, idx) : text).trim()
   return prefix || null
 }

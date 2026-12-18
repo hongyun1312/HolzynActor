@@ -22,15 +22,15 @@ import com.holzyn.actor.shared.error.BizException;
 import com.holzyn.actor.shared.util.NpcRefs;
 import com.holzyn.actor.domain.assistant.entity.ActorAssistantIntervention;
 import com.holzyn.actor.domain.assistant.repository.ActorAssistantInterventionRepository;
-import com.holzyn.actor.shared.port.AgentActionTriggerPort;
+import com.holzyn.actor.shared.port.agent.AgentActionTriggerPort;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
-import com.holzyn.actor.shared.port.ProjectPort;
-import com.holzyn.actor.shared.dto.ActionPlanBrief;
-import com.holzyn.actor.shared.dto.CharacterProfileView;
-import com.holzyn.actor.shared.port.RoleplayChatPort;
-import com.holzyn.actor.shared.port.WorldAdvancePort;
-import com.holzyn.actor.shared.port.WorldClockReadPort;
-import com.holzyn.actor.shared.port.WorldRuntimePort;
+import com.holzyn.actor.shared.port.project.ProjectPort;
+import com.holzyn.actor.shared.dto.agent.ActionPlanBrief;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
+import com.holzyn.actor.shared.port.dialogue.RoleplayChatPort;
+import com.holzyn.actor.shared.port.world.WorldAdvancePort;
+import com.holzyn.actor.shared.port.world.WorldClockReadPort;
+import com.holzyn.actor.shared.port.world.WorldRuntimePort;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -46,7 +46,7 @@ import java.util.Optional;
 import com.holzyn.actor.domain.assistant.service.AssistantSessionService;
 
 /**
- * 助手世界干预服务（能力域 F，M4）——「解析计划 → 确认拦截 → 复用沙盘既有服务执行」。
+ * 助手世界干预服务（能力域 F）——「解析计划 → 确认拦截 → 复用沙盘既有服务执行」。
  * <p>职责：<ul>
  * <li>{@link #plan}：把模型声明的干预操作（talk 插话 / action 触发行动 / event 注入事件 /
  * clock 控制时间 / weather 切换天气）校验归一为执行计划，按会话确认粒度
@@ -77,12 +77,12 @@ public class AssistantInterventionService {
     private final AssistantSessionService sessionService;
 
     /** 项目校验。 */
-    private final com.holzyn.actor.shared.port.ProjectPort projectPort;
+    private final com.holzyn.actor.shared.port.project.ProjectPort projectPort;
 
     /**
      * 角色读口（存在性/类型/名称）。
      *
-     * <p><b> 入边批次</b>：本类原注入 {@code ActorCharacterRepository} 与 {@code NpcTypeResolver}
+ * <p><b> 入边批次</b>：本类原注入 {@code ActorCharacterRepository} 与 {@code NpcTypeResolver}
      * 两个 npc 内部类型，只用来回答三件事——「这人存在吗」「他是特殊型吗」「他叫什么」。
      * 三者都是 {@link CharacterQueryPort} 已有的问法，换成端口后 platform 域不再持有 npc 的
      * entity / repository / 内部服务。字段名沿用 legacy 的两个名字以减少 diff 噪声。</p>
@@ -94,7 +94,7 @@ public class AssistantInterventionService {
 
     /** 插话：会话 find-or-create + 消息发送。 */
     /** 对谈契约（P54，单聊「找或建」不再直连会话服务与两张仓储） */
-    private final com.holzyn.actor.shared.port.DialoguePort dialoguePort;
+    private final com.holzyn.actor.shared.port.dialogue.DialoguePort dialoguePort;
 
     /** 插话契约（P73：角色扮演发言；返回值是「写入的消息 + 生成状态」的 JSON 文本）。 */
     private final RoleplayChatPort roleplayChatPort;
@@ -103,7 +103,7 @@ public class AssistantInterventionService {
     private final AgentActionTriggerPort agentActionTriggerPort;
 
     /** 注入事件（世界时间线写入口）。 */
-    private final com.holzyn.actor.shared.port.WorldTimelinePort worldTimelinePort;
+    private final com.holzyn.actor.shared.port.world.WorldTimelinePort worldTimelinePort;
 
     /** 时间控制。 */
     private final WorldRuntimePort worldRuntimePort;
@@ -112,7 +112,7 @@ public class AssistantInterventionService {
     private final WorldAdvancePort worldAdvancePort;
 
     /** 天气切换（世界环境端口）。 */
-    private final com.holzyn.actor.shared.port.WorldEnvironmentPort worldEnvironmentPort;
+    private final com.holzyn.actor.shared.port.world.WorldEnvironmentPort worldEnvironmentPort;
 
     /** 风险等级。 */
     public static final String RISK_LOW = "low";
@@ -243,7 +243,7 @@ public class AssistantInterventionService {
     }
 
     /**
-     * 修改后执行（M5，设计 §6.2「执行按钮：确认执行 / 取消 / 修改后执行」）。
+ * 修改后执行（设计 §6.2「执行按钮：确认执行 / 取消 / 修改后执行」）。
      * <p>用户修改待确认计划的参数（同一操作类型），重新校验归一后直接执行——修改即确认：
      * <ul>
      * <li>参数非法 → 返回 failed（计划<b>保持 pending</b>，用户可继续修改重试）；</li>
@@ -374,7 +374,7 @@ public class AssistantInterventionService {
             case "talk" -> {
                 String npcRef = str(params, "npcRef");
                 String content = str(params, "content");
-                com.holzyn.actor.shared.dto.DialogueSessionBrief conv = ensureSingleConversation(projectId, npcRef);
+                com.holzyn.actor.shared.dto.dialogue.DialogueSessionBrief conv = ensureSingleConversation(projectId, npcRef);
                 Map<String, Object> sent = parseParams(roleplayChatPort.sendMessage(conv.sessionId(),
                         content.trim(), NpcRefs.idOf(npcRef)));
                 Map<String, Object> out = new LinkedHashMap<>();
@@ -608,10 +608,10 @@ public class AssistantInterventionService {
     /**
      * 查找或创建该 NPC 的单聊会话（插话复用；与沙盘同一口径）。
      *
-     * <p>：判定「已有单聊」的四条规则（成员行、模式、状态、最近更新时间）本来就在对话域，
+ * <p>：判定「已有单聊」的四条规则（成员行、模式、状态、最近更新时间）本来就在对话域，
      * P54 的 {@code ensureSingleConversation} 是它们的唯一实现；这里只负责把成员类型查出来。</p>
      */
-    private com.holzyn.actor.shared.dto.DialogueSessionBrief ensureSingleConversation(Long projectId,
+    private com.holzyn.actor.shared.dto.dialogue.DialogueSessionBrief ensureSingleConversation(Long projectId,
                                                                                       String npcRef) {
         return dialoguePort.ensureSingleConversation(projectId, npcRef,
                 npcTypeResolver.typeOf(projectId, npcRef));
@@ -716,7 +716,7 @@ public class AssistantInterventionService {
         }
     }
 
-    /** JSON 字符串 → Map（失败回退空 Map；供 ChatService confirm 载荷复用，M5）。 */
+    /** JSON 字符串 → Map（失败回退空 Map；供 ChatService confirm 载荷复用）。 */
     @SuppressWarnings("unchecked")
     public static Map<String, Object> parseParams(String json) {
         if (json == null || json.isBlank()) {

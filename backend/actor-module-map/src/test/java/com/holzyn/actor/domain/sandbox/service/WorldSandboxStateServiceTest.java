@@ -4,10 +4,10 @@ import com.holzyn.actor.domain.sandbox.entity.ActorSandboxScene;
 import com.holzyn.actor.domain.sandbox.entity.ActorSandboxState;
 import com.holzyn.actor.domain.sandbox.repository.ActorSandboxSceneRepository;
 import com.holzyn.actor.domain.sandbox.repository.ActorSandboxStateRepository;
-import com.holzyn.actor.shared.dto.ActivitySnapshot;
-import com.holzyn.actor.shared.dto.CharacterProfileView;
+import com.holzyn.actor.shared.dto.character.ActivitySnapshot;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
-import com.holzyn.actor.shared.port.NpcActivityPort;
+import com.holzyn.actor.shared.port.character.NpcActivityPort;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
@@ -51,7 +51,7 @@ class WorldSandboxStateServiceTest {
     void setUp() {
         stateRepository = Mockito.mock(ActorSandboxStateRepository.class);
         //：档案与作息都改成端口（本模块不再看得到 npc 的实体/仓储）；
-        // 特殊型与普通型原本两个仓储，B6 合并为 P76 一个 CharacterQueryPort。
+        // 特殊型与普通型原本两个仓储， 合并为 P76 一个 CharacterQueryPort。
         characterQueryPort = Mockito.mock(CharacterQueryPort.class);
         npcActivityPort = Mockito.mock(NpcActivityPort.class);
         sceneRepository = Mockito.mock(ActorSandboxSceneRepository.class);
@@ -243,12 +243,12 @@ class WorldSandboxStateServiceTest {
         assertEquals(0, stateStore.size(), "空 NPC 引用应忽略");
     }
 
-    // ==================== 实时行为决策系统 M1：刺激③他角色靠近挂钩（onNpcMoved） ====================
+    // ==================== 实时行为决策系统：刺激③他角色靠近挂钩（onNpcMoved） ====================
 
     @Test
     void onNpcMoved_hooksRealtimeDecisionApproach() throws Exception {
-        com.holzyn.actor.shared.port.NpcArrivalPort arrivalPort =
-                Mockito.mock(com.holzyn.actor.shared.port.NpcArrivalPort.class);
+        com.holzyn.actor.shared.port.map.NpcArrivalPort arrivalPort =
+                Mockito.mock(com.holzyn.actor.shared.port.map.NpcArrivalPort.class);
         java.lang.reflect.Field f = WorldSandboxStateService.class.getDeclaredField("npcArrivalPort");
         f.setAccessible(true);
         f.set(service, arrivalPort);
@@ -321,6 +321,30 @@ class WorldSandboxStateServiceTest {
         verify(hub, never()).publishNpcThought(anyLong(), any(), any(), any(), any());
     }
 
+    @Test
+    void publishThought_ambientMotionKeepsFreshInnerVoice() throws Exception {
+        injectHub();
+        service.publishThought(1L, "npc:10", "我打算去豆腐坊买块豆腐当晚饭。", "ai", 1000L);
+
+        service.publishThought(1L, "npc:10", "理了理衣襟", "m4_micro", 1300L);
+
+        assertEquals("我打算去豆腐坊买块豆腐当晚饭。", stateStore.get(0).getThoughtText(),
+                "氛围写法不得覆盖同一时段的心声");
+        assertEquals("ai", stateStore.get(0).getThoughtSource());
+    }
+
+    @Test
+    void publishThought_ambientMotionReplacesExpiredInnerVoice() throws Exception {
+        injectHub();
+        service.publishThought(1L, "npc:10", "我打算去豆腐坊买块豆腐当晚饭。", "ai", 1000L);
+
+        service.publishThought(1L, "npc:10", "理了理衣襟", "m4_micro",
+                1000L + WorldSandboxStateService.INNER_VOICE_HOLD_GAME_SECONDS + 1);
+
+        assertEquals("理了理衣襟", stateStore.get(0).getThoughtText(), "保护期过后氛围写法可接管气泡");
+        assertEquals("m4_micro", stateStore.get(0).getThoughtSource());
+    }
+
     // ==================== S2：join / leave 广播 + 状态行生命周期 ====================
 
     @Test
@@ -343,6 +367,26 @@ class WorldSandboxStateServiceTest {
 
         assertEquals(0, stateStore.size(), "leave 应移除状态行（避免幽灵行）");
         verify(hub).publishNpcLeave(eq(1L), eq("npc:6"), eq("crowd"), eq("阿福"));
+    }
+
+    /**
+     * Status text follows the location once it is known.
+     *
+     * <p>A row is created by the join/thought hooks before the character has a place, and the
+     * old "only when blank" guard then froze that placeholder forever: a whole running world
+     * showed "还没落脚" for every resident while the profile page already placed them. A later
+     * sync without a location must not push the known place back to the placeholder either.</p>
+     */
+    @Test
+    void ensureState_refreshesStatusTextWhenLocationBecomesKnown() {
+        service.publishJoin(1L, "npc:7", "special", "陈老栓");
+        assertEquals("还没落脚", stateStore.get(0).getStatusText(), "无地点时先给占位文案");
+
+        service.ensureState(1L, null, "special", "npc:7", "河岸码头", "看水色", 100L);
+        assertEquals("位于河岸码头", stateStore.get(0).getStatusText(), "地点已知后状态行必须跟进");
+
+        service.ensureState(1L, null, "special", "npc:7", null, "看水色", 200L);
+        assertEquals("位于河岸码头", stateStore.get(0).getStatusText(), "空地点不得覆盖已知地点");
     }
 
     // ==================== S2：overview 聚合 ====================
@@ -445,7 +489,7 @@ class WorldSandboxStateServiceTest {
     /**
      * 特殊型档案视图夹具（P76 契约）。
      *
-     * <p>B6 之前造的是 {@code ActorCharacter} 实体；断言口径不变：服务只读
+ * <p> 之前造的是 {@code ActorCharacter} 实体；断言口径不变：服务只读
      * {@code characterId / projectId / name / type / location / currentActivity}。</p>
      */
     private CharacterProfileView charView(long id, long projectId, String name, String location, String activity) {

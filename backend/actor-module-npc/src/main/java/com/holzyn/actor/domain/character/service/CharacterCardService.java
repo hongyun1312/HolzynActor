@@ -18,11 +18,11 @@
 
 package com.holzyn.actor.domain.character.service;
 
-import com.holzyn.actor.shared.dto.PersonaBootstrapView;
-import com.holzyn.actor.shared.dto.PersonaRevisionView;
-import com.holzyn.actor.shared.dto.PersonaValidationView;
+import com.holzyn.actor.shared.dto.growth.PersonaBootstrapView;
+import com.holzyn.actor.shared.dto.growth.PersonaRevisionView;
+import com.holzyn.actor.shared.dto.growth.PersonaValidationView;
 import com.holzyn.actor.shared.error.BizException;
-import com.holzyn.actor.shared.port.PersonaPort;
+import com.holzyn.actor.shared.port.growth.PersonaPort;
 import com.holzyn.actor.domain.character.vo.CharacterCardVO;
 import com.holzyn.actor.domain.npc.profile.entity.ActorCharacter;
 import com.holzyn.actor.domain.npc.profile.repository.ActorCharacterRepository;

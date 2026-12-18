@@ -24,7 +24,7 @@ import java.util.Objects;
 import java.util.Random;
 
 /**
- * 确定性随机源的测试桩（R4b-B2）。
+ * 确定性随机源的测试桩。
  *
  * <p><b>为什么直接 {@code new Random(seed)}</b>：机制布局的坐标断言是「同 seed 同坐标」，
  * 而改造前 {@code WorldMapMechanismGenerator} 方法体里就是 {@code new Random(seed)}。

@@ -1,1 +1,1 @@
-你只输出严格的 JSON 对象，不输出任何其他文字。
+Output the JSON object only. DO NOT OUTPUT ANYTHING OTHER THAN VALID JSON.

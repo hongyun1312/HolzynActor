@@ -1,26 +1,31 @@
 # ============================================================
-# 远程数据库（预留）Profile：application-remote.yml
-# 用途：作为「本地数据库（主）/ 远程数据库（预留）」的第二数据源形态。
-#   - 本地开发/使用：默认 application.yml（H2 本地库，无需本文件）。
-#   - 需要连远程 MySQL（如远程托管 / 未来遥测接收服务联调）时：
+# Remote database profile, reserved: application-remote.yml.
+# Provides the second datasource form, remote in place of the primary local one.
+#   - Local development and use rely on application.yml, which uses a local H2 database and needs no
+#     file of its own.
+#   - To connect to remote MySQL, for example for managed hosting or integration with a future
+#     telemetry receiving service, run
 #     java -jar holzyn-actor.jar --spring.profiles.active=remote
-#   - 连接信息通过环境变量注入，勿硬编码生产凭据。
-# 说明：远程 MySQL 表结构（docs/sql/V1.0__holzyn_actor_mysql_all_tables.sql）与本地 H2 脚本
-#   （docs/sql/H2__holzyn_actor_all_tables.sql）保持同一套业务表；远程用于数据托管与
-#   「用户注册世界时上报设备信息/世界观」等二次开发接收场景（预留，见远程接收通道设计文档）。
+#   - Connection details come from environment variables; never hard-code production credentials.
+# The remote MySQL schema is not shipped with this repository: the 17 V1 baselines are written for H2 and
+# are the only schema authority (db/migration/{world,registry}/<schema>/V1__<schema>_baseline.sql). The
+# remote database is meant for data hosting and for secondary reception scenarios such as reporting device
+# information and the worldview when a user registers a world; see the remote reception channel design
+# document. A MySQL deployment has to prepare its schema out of band.
+# The placeholder below points at loopback on purpose: a shipped default must never name a real host
+# or a real account, and TLS negotiation is left at the driver default instead of being switched off.
 # ============================================================
 spring:
   datasource:
-    url: ${HOLOZYN_REMOTE_DB_URL:jdbc:mysql://localhost:3306/holzyn?createDatabaseIfNotExist=true&useSSL=false&serverTimezone=Asia/Shanghai&characterEncoding=utf-8&allowPublicKeyRetrieval=true}
-    username: ${HOLOZYN_REMOTE_DB_USER:root}
+    url: ${HOLOZYN_REMOTE_DB_URL:jdbc:mysql://127.0.0.1:3306/holzyn?createDatabaseIfNotExist=true&serverTimezone=Asia/Shanghai&characterEncoding=utf-8}
+    username: ${HOLOZYN_REMOTE_DB_USER:holzyn}
     password: ${HOLOZYN_REMOTE_DB_PASSWORD:}
     driver-class-name: com.mysql.cj.jdbc.Driver
   jpa:
     properties:
       hibernate:
         dialect: org.hibernate.dialect.MySQLDialect
-  # U3（2026-10-15）：remote=MySQL 为预留远程托管 profile，schema 由
-  # docs/sql/V1.0__holzyn_actor_mysql_all_tables.sql 脚本维护；V1__baseline.sql 是
-  # H2 方言，不能打到 MySQL 上 → 此处显式关闭 Flyway，并保持原 ddl-auto=update 行为
+  # Remote is the reserved MySQL hosting profile. The H2 baselines cannot be applied to MySQL, so Flyway is
+  # switched off explicitly here; the schema has to exist before this profile is used.
   flyway:
     enabled: false

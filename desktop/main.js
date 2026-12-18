@@ -12,10 +12,11 @@
  *     每次打开都按 1280×720 开、屏幕装不下时等比缩小，拖拽缩放时保持 16:9；
  *     开发者控制台独立窗口走**同一套几何规则**（同基准、同比例、同最小档）；
  *  3. 关闭窗口 → 停掉后端子进程 → 退出应用（单实例锁防重复启动）。
- *  4. 自动更新（U1+U2，设计文档《HolzynActor_桌面端更新机制_设计方案_V1.0》）：
- *     - electron-updater（GitHub Releases provider）启动后台检查 + 设置页手动检查；
- *     - 确认安装顺序：优雅停后端（H2 干净落盘）→ 备份 data+uploads → quitAndInstall；
- *     - 新版本启动失败：自动恢复更新前备份数据 + 引导手动重装。
+ *  4. Updates:
+ *     - The own-site source decides availability and notes; electron-updater keeps downloading
+ *       and installing from its existing release manifest.
+ *     - Install order: stop backend, back up data and uploads, then quitAndInstall.
+ *     - A failed post-update start restores the pre-update backup and offers a manual reinstall.
  *
  * 目录布局（打包后）：
  *   <app>/resources/backend/holzyn-actor.jar   后端 fat jar
@@ -29,6 +30,7 @@ const net = require('net');
 const path = require('path');
 const fs = require('fs');
 const windowGeometry = require('./window-geometry');
+const i18n = require('./i18n');
 
 const APP_NAME = 'HolzynActor';
 const APP_ID = 'com.holzyn.actor'; // 与 desktop/package.json build.appId 一致（AUMID/托盘/通知）
@@ -58,19 +60,28 @@ const SPLASH_CLOSE_DELAY_MS = 340; // 闪屏淡出后再销毁
 // 300ms 后才浮出「正在关闭」），修掉 JVM 不退出后正常路径约 0.4s，只有异常路径才看得到遮罩。
 const CLOSE_OVERLAY_DELAY_MS = 300;
 
-/** 后端启动阶段：按后端控制台日志特征串命中 → 驱动闪屏「真实进度」；时间兜底保证平滑前进 */
-const BOOT_STAGES = [
-  { key: 'db',     re: /\[数据库\]/,   label: '正在校验世界数据库…', span: [18, 32] },
-  { key: 'demo',   re: /\[示例世界\]/, label: '正在注入示例世界…',   span: [34, 46] },
-  { key: 'ai',     re: /\[SpringAI\]/, label: '正在装载 AI 意识层…', span: [48, 62] },
-  { key: 'clock',  re: /\[世界时钟\]|Tomcat started|Started .*Application/, label: '正在唤醒世界时钟…', span: [64, 76] },
-  { key: 'engine', re: /\[世界引擎\]/, label: '正在预热角色决策…',   span: [78, 88] },
-];
-const GITHUB_OWNER = 'hongyun1312';
-const GITHUB_REPO = 'HolzynActor';
-const RELEASE_PAGE_URL = `https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}/releases`;
-const RELEASE_API_URL = `https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/releases/latest`;
+/** Splash phase values are translation keys, resolved when a state is sent. */
+const SPLASH_PHASE = {
+  prepare: 'splash.phase.prepare',
+  boot: 'splash.phase.boot',
+  data: 'splash.phase.data',
+  ui: 'splash.phase.ui',
+  done: 'splash.phase.done',
+};
 
+/**
+ * 后端启动阶段：按后端控制台日志特征串命中 → 推进闪屏进度，并补一条启动日志。
+ *
+ * <p>`log` 是给用户看的一行事实（「校验世界数据库」），不是后端原始日志行——
+ * 后端控制台里混着路由、线程池、SQL 之类与用户无关的内容，原样滚屏只会变成噪音。</p>
+ */
+const BOOT_STAGES = [
+  { key: 'db',     re: /\[数据库\]/,   phase: 'data', logKey: 'splash.log.db', span: [18, 32] },
+  { key: 'demo',   re: /\[示例世界\]/, phase: 'data', logKey: 'splash.log.demo', span: [34, 46] },
+  { key: 'ai',     re: /\[SpringAI\]/, phase: 'data', logKey: 'splash.log.ai', span: [48, 62] },
+  { key: 'clock',  re: /\[世界时钟\]|Tomcat started|Started .*Application/, phase: 'data', logKey: 'splash.log.clock', span: [64, 76] },
+  { key: 'engine', re: /\[世界引擎\]/, phase: 'data', logKey: 'splash.log.engine', span: [78, 88] },
+];
 // ---- 调试支持：设置 HOLZYN_DESKTOP_DEBUG_PORT=9333 时开启 CDP（自动化验证/远程调试用，正常使用不设置）----
 if (process.env.HOLZYN_DESKTOP_DEBUG_PORT) {
   app.commandLine.appendSwitch('remote-debugging-port', process.env.HOLZYN_DESKTOP_DEBUG_PORT);
@@ -103,6 +114,11 @@ function main() {
   let splash = null;          // 启动闪屏窗口（点击快捷方式后立即弹出，覆盖后端启动空窗期）
   let startupRunning = false; // 防止并发触发后端启动（初始启动 / 闪屏「重试」）
   let splashPreviewTimer = null; // 预览模式的进度循环定时器
+  let splashT0 = 0;           // 闪屏首帧时刻：启动日志的「距首帧毫秒」与「已用」都以它为基准
+  let splashLastLogAt = 0;    // 上一条启动日志的时刻（算单步耗时）
+  let splashReady = false;    // 闪屏页面是否已加载完（未加载完的日志先排队，加载后一次补发）
+  let splashLogQueue = [];    // 待补发的启动日志
+  let splashLastState = null; // 最后一条启动状态（页面晚加载时补一次，避免停在初始文案）
   let closeOverlayTimer = null;  // 「正在关闭」遮罩的延迟定时器（超时才显示，避免闪一下）
   let closeOverlayShown = false; // 遮罩是否已推送渲染进程（防重复注入）
 
@@ -119,6 +135,8 @@ function main() {
   const logDir = path.join(dataRoot, 'logs');
   fs.mkdirSync(logDir, { recursive: true });
   const consoleLog = fs.createWriteStream(path.join(logDir, 'holzyn-actor-console.log'), { flags: 'a' });
+  let uiLocale = i18n.DEFAULT_LOCALE;
+  const tr = (key, params) => i18n.translate(uiLocale, key, params);
 
   function log(line) {
     const t = new Date().toISOString();
@@ -148,6 +166,7 @@ function main() {
       await session.defaultSession.clearCache();
       await session.defaultSession.clearStorageData({ storages: ['serviceworkers', 'cachestorage'] });
       log(`[缓存] 版本 ${last || '（无）'} → ${current}，已清空渲染进程 HTTP 缓存`);
+      splashLog(tr('splash.log.cacheUpdated'));
     } catch (e) {
       log(`[缓存] 清理失败（不影响启动）：${(e && e.message) || e}`);
     }
@@ -167,13 +186,95 @@ function main() {
     info: null,                // UpdateInfo（version / releaseNotes / releaseName / files…）
     progress: null,            // { percent, transferred, total, bytesPerSecond }
     error: null,
+    errorKey: null,
+    errorParams: null,
     autoCheck: true,
     channel: 'latest',         // latest(stable) | beta
   };
+  let websitePromotedRelease = null;
+  let siteReleasePageUrl = '';
+  let siteReleaseInstallerUrl = '';
+
+  function setUpdaterError(key, params = null) {
+    updaterState.errorKey = key;
+    updaterState.errorParams = params;
+    updaterState.error = null;
+  }
+
+  function clearUpdaterError() {
+    updaterState.errorKey = null;
+    updaterState.errorParams = null;
+    updaterState.error = null;
+  }
+
+  function updaterStateSnapshot() {
+    const error = updaterState.errorKey
+      ? tr(updaterState.errorKey, updaterState.errorParams)
+      : updaterState.error;
+    return { ...updaterState, error };
+  }
 
   function pushUpdaterState() {
     if (win && !win.isDestroyed()) {
-      win.webContents.send('holzyn:updater:state', { ...updaterState });
+      win.webContents.send('holzyn:updater:state', updaterStateSnapshot());
+    }
+  }
+
+  function safeHttpUrl(value) {
+    if (typeof value !== 'string' || !value.trim()) return '';
+    try {
+      const parsed = new URL(value.trim());
+      return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed.toString() : '';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  function rememberReleaseLinks(source) {
+    if (!source || typeof source !== 'object') return;
+    const page = safeHttpUrl(source.releasePageUrl);
+    const installer = safeHttpUrl(source.installerUrl);
+    if (page) siteReleasePageUrl = page;
+    if (installer) siteReleaseInstallerUrl = installer;
+  }
+
+  function siteReleaseInfo(release) {
+    rememberReleaseLinks(release);
+    return {
+      version: release.version,
+      releaseName: release.name || release.tagName || `v${release.version}`,
+      releaseNotes: release.body || '',
+      releasePageUrl: siteReleasePageUrl,
+      installerUrl: siteReleaseInstallerUrl,
+    };
+  }
+
+  async function fetchBackendJson(pathname) {
+    if (!backendPort) throw new Error('Backend is not ready');
+    const res = await fetch(`http://127.0.0.1:${backendPort}${pathname}`, {
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(15000),
+    });
+    let body = null;
+    try { body = await res.json(); } catch (_) { /* handled below */ }
+    if (!res.ok || !body || body.code !== 200 || !body.data) {
+      throw new Error((body && body.message) || `HTTP ${res.status}`);
+    }
+    rememberReleaseLinks(body.data.release || body.data);
+    return body.data;
+  }
+
+  async function resolveSiteReleaseUrl() {
+    const info = updaterState.info || {};
+    const direct = safeHttpUrl(info.releasePageUrl) || safeHttpUrl(info.installerUrl);
+    if (direct) return direct;
+    if (siteReleasePageUrl) return siteReleasePageUrl;
+    if (siteReleaseInstallerUrl) return siteReleaseInstallerUrl;
+    try {
+      await fetchBackendJson('/api/system/version');
+      return siteReleasePageUrl || siteReleaseInstallerUrl;
+    } catch (_) {
+      return '';
     }
   }
 
@@ -202,9 +303,12 @@ function main() {
   let preferredPort = null;
 
   function loadDesktopSettings() {
+    uiLocale = i18n.resolveLocale(null, app.getLocale());
     try {
       const s = JSON.parse(fs.readFileSync(desktopSettingsFile(), 'utf8'));
       if (typeof s.closeToTray === 'boolean') closeToTray = s.closeToTray;
+      const storedLocale = i18n.normalizeLocale(s.locale);
+      if (storedLocale) uiLocale = storedLocale;
       const p = Number(s.preferredPort);
       if (Number.isInteger(p) && p > 0 && p < 65536) preferredPort = p;
     } catch (_) { /* 首次运行/损坏：使用默认值 */ }
@@ -213,7 +317,7 @@ function main() {
   function saveDesktopSettings() {
     try {
       fs.mkdirSync(dataRoot, { recursive: true });
-      fs.writeFileSync(desktopSettingsFile(), JSON.stringify({ closeToTray, preferredPort }, null, 2));
+      fs.writeFileSync(desktopSettingsFile(), JSON.stringify({ closeToTray, preferredPort, locale: uiLocale }, null, 2));
     } catch (_) { /* 忽略写入失败 */ }
   }
 
@@ -232,35 +336,56 @@ function main() {
     };
     autoUpdater.on('checking-for-update', () => {
       updaterState.status = 'checking';
-      updaterState.error = null;
+      clearUpdaterError();
       pushUpdaterState();
     });
     autoUpdater.on('update-available', (info) => {
+      const promoted = websitePromotedRelease;
+      websitePromotedRelease = null;
       updaterState.status = 'available';
-      updaterState.info = info;
-      updaterState.error = null;
+      updaterState.info = promoted
+        ? {
+            ...info,
+            releaseName: promoted.releaseName || info.releaseName,
+            releaseNotes: promoted.releaseNotes || info.releaseNotes,
+            releasePageUrl: promoted.releasePageUrl,
+            installerUrl: promoted.installerUrl,
+          }
+        : info;
+      clearUpdaterError();
       pushUpdaterState();
     });
     autoUpdater.on('update-not-available', (info) => {
+      if (websitePromotedRelease) {
+        updaterState.status = 'error';
+        clearUpdaterError();
+        updaterState.error = tr('updater.installerNotReady');
+        updaterState.info = websitePromotedRelease;
+        websitePromotedRelease = null;
+        pushUpdaterState();
+        return;
+      }
       updaterState.status = 'not-available';
       updaterState.info = info;
-      updaterState.error = null;
+      clearUpdaterError();
       pushUpdaterState();
     });
     autoUpdater.on('download-progress', (p) => {
       updaterState.status = 'downloading';
       updaterState.progress = p;
-      updaterState.error = null;
+      clearUpdaterError();
       pushUpdaterState();
     });
     autoUpdater.on('update-downloaded', (info) => {
       updaterState.status = 'downloaded';
-      updaterState.info = info;
-      updaterState.error = null;
+      updaterState.info = { ...(updaterState.info || {}), ...info };
+      clearUpdaterError();
       pushUpdaterState();
     });
     autoUpdater.on('error', (err) => {
+      websitePromotedRelease = null;
       updaterState.status = 'error';
+      clearUpdaterError();
       updaterState.error = String((err && err.message) || err);
       log(`[updater] error: ${updaterState.error}`);
       pushUpdaterState();
@@ -270,14 +395,14 @@ function main() {
   /** 开发冒烟模式：模拟「发现新版本 → 下载 → 就绪」，用于不发布真实版本的 UI/备份/顺序联调 */
   function mockCheckForUpdate() {
     updaterState.status = 'checking';
-    updaterState.error = null;
+    clearUpdaterError();
     pushUpdaterState();
     setTimeout(() => {
       updaterState.status = 'available';
       updaterState.info = {
         version: '1.2.0-beta.1',
         releaseName: 'v1.2.0-beta.1',
-        releaseNotes: '【本次世界更真实】角色决策更贴近真实动机；对谈记忆更连贯；群聊更自然；世界演化更细腻。',
+        releaseNotes: tr('updater.mockNotes'),
       };
       pushUpdaterState();
       let pct = 0;
@@ -300,60 +425,77 @@ function main() {
     }, 700);
   }
 
-  /**
-   * 便携版引导检查（U4，设计文档 §12）：electron-updater 不支持 portable（无 latest.yml），
-   * 改经 GitHub Releases API 拉取最新 Release；比当前版本新 → available（引导打开下载页/复制链接），
-   * 否则 not-available。便携版不做自动下载/安装。
-   */
-  async function portableCheckForUpdate() {
+  // The own-site result decides availability; electron-updater still resolves the install manifest.
+  async function checkForUpdate() {
+    if (mockMode) { mockCheckForUpdate(); return; }
+    websitePromotedRelease = null;
     updaterState.status = 'checking';
-    updaterState.error = null;
+    updaterState.progress = null;
+    clearUpdaterError();
     pushUpdaterState();
     try {
-      const res = await fetch(RELEASE_API_URL, {
-        headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'HolzynActor' },
-        signal: AbortSignal.timeout(10000),
-      });
-      if (!res.ok) throw new Error(`GitHub API ${res.status}`);
-      const j = await res.json();
-      const remote = j.tag_name || '';
-      const current = app.getVersion();
-      // 便携版仅关心「正式版 vs 当前」：tag v1.2.0 → 版本 1.2.0
-      const remoteV = remote.replace(/^v/i, '');
-      if (remoteV && remoteV !== current && !isVersionLower(remoteV, current)) {
-        updaterState.status = 'available';
-        updaterState.info = {
-          version: remoteV,
-          releaseName: j.name || remote,
-          releaseNotes: (j.body || '').slice(0, 2000),
-          portable: true, // 标记：需引导下载而非自动安装
-        };
-      } else {
-        updaterState.status = 'not-available';
+      const channel = updaterState.channel === 'beta' ? 'beta' : 'latest';
+      const data = await fetchBackendJson(`/api/system/update?channel=${channel}`);
+      if (data.status === 'unconfigured' || data.configured === false) {
+        updaterState.status = 'unconfigured';
         updaterState.info = null;
+        clearUpdaterError();
+        pushUpdaterState();
+        return;
       }
+      if (data.status === 'not-available') {
+        updaterState.status = 'not-available';
+        updaterState.info = data.release ? siteReleaseInfo(data.release) : null;
+        clearUpdaterError();
+        pushUpdaterState();
+        return;
+      }
+      if (data.status !== 'available' || !data.release) {
+        throw new Error('更新源返回了无法识别的状态');
+      }
+      const info = siteReleaseInfo(data.release);
+      if (isPortable) {
+        updaterState.status = 'available';
+        updaterState.info = info;
+        clearUpdaterError();
+        pushUpdaterState();
+        return;
+      }
+      if (!autoUpdater) {
+        updaterState.status = 'error';
+        updaterState.info = info;
+        setUpdaterError('updater.moduleUnavailable');
+        pushUpdaterState();
+        return;
+      }
+      if (!app.isPackaged && !fs.existsSync(path.join(__dirname, 'dev-app-update.yml'))) {
+        updaterState.status = 'error';
+        updaterState.info = info;
+        setUpdaterError('updater.devNotConfigured');
+        pushUpdaterState();
+        return;
+      }
+      websitePromotedRelease = info;
+      updaterState.status = 'available';
+      updaterState.info = info;
+      clearUpdaterError();
       pushUpdaterState();
-    } catch (e) {
+      autoUpdater.checkForUpdates().catch((err) => {
+        websitePromotedRelease = null;
+        updaterState.status = 'error';
+        clearUpdaterError();
+        updaterState.error = String((err && err.message) || err);
+        log(`[updater] error: ${updaterState.error}`);
+        pushUpdaterState();
+      });
+    } catch (err) {
+      websitePromotedRelease = null;
       updaterState.status = 'error';
-      updaterState.error = `便携版更新检查失败：${(e && e.message) || e}`;
-      pushUpdaterState();
-    }
-  }
-
-  function checkForUpdate() {
-    if (mockMode) { mockCheckForUpdate(); return; }
-    if (isPortable) { portableCheckForUpdate(); return; }
-    if (!autoUpdater || !app.isPackaged && !fs.existsSync(path.join(__dirname, 'dev-app-update.yml'))) {
-      updaterState.status = 'error';
-      updaterState.error = isDev ? '开发模式未配置 dev-app-update.yml，无法检查更新' : '更新模块不可用';
-      pushUpdaterState();
-      return;
-    }
-    autoUpdater.checkForUpdates().catch((err) => {
-      updaterState.status = 'error';
+      clearUpdaterError();
       updaterState.error = String((err && err.message) || err);
+      log(`[updater] error: ${updaterState.error}`);
       pushUpdaterState();
-    });
+    }
   }
 
   // ==================== 更新前备份 / 回滚标记（U2 数据安全） ====================
@@ -480,6 +622,7 @@ function main() {
   /** 启动失败时的回滚处理：恢复备份 + 自动重装旧版（U3）→ 失败再引导手动重装 */
   async function handlePostUpdateStartupFailure(pending) {
     const restored = restoreBackup(pending.backupDir);
+    const releaseUrl = (await resolveSiteReleaseUrl()) || tr('updater.releasePageUnavailable');
     pending.attempts = (pending.attempts || 0) + 1;
     fs.writeFileSync(path.join(updaterDir(), 'pending-install.json'), JSON.stringify(pending, null, 2));
     log(`[updater] 新版本启动失败，数据恢复=${restored}，attempts=${pending.attempts}`);
@@ -493,23 +636,36 @@ function main() {
     if (pending.attempts >= 2) clearPendingInstall(); // 多次失败不再自动恢复，交给玩家
     dialog.showMessageBox({
       type: 'warning',
-      title: `${APP_NAME} · 新版本启动失败`,
-      message: `新版本 ${pending.newVersion || ''} 未能正常启动，您的世界数据已${restored ? '自动恢复到更新前状态' : '尝试恢复（可能未完全成功，请勿删除备份目录）'}。`,
-      detail: `请手动重装上一版本以继续使用：\n${RELEASE_PAGE_URL}\n\n数据备份位置：${pending.backupDir || path.join(dataRoot, 'backups')}`,
-      buttons: ['打开下载页', '打开数据目录', '知道了'],
+      title: tr('updater.postInstallTitle'),
+      message: tr(
+        restored ? 'updater.postInstallMessageRestored' : 'updater.postInstallMessageAttempted',
+        { version: pending.newVersion || '' }
+      ),
+      detail: tr('updater.postInstallDetail', {
+        url: releaseUrl,
+        backup: pending.backupDir || path.join(dataRoot, 'backups'),
+      }),
+      buttons: [tr('updater.openDownload'), tr('updater.openData'), tr('updater.acknowledge')],
       defaultId: 0,
       cancelId: 2,
     }).then(({ response }) => {
-      if (response === 0) shell.openExternal(RELEASE_PAGE_URL);
+      if (response === 0) {
+        resolveSiteReleaseUrl().then((url) => { if (url) shell.openExternal(url); });
+      }
       else if (response === 1) shell.openPath(dataRoot);
     });
   }
 
   // ==================== 启动闪屏（IDEA 式等待弹窗） ====================
 
-  /** 立即弹出启动闪屏：无边框、屏幕居中、不占任务栏（普通层级，可被其他窗口遮挡）；深色 IDEA 风格 + 品牌渐变 */
+  /** 立即弹出启动闪屏：无边框、屏幕居中、不占任务栏（普通层级，可被其他窗口遮挡）；浅色纯色画布 + 10px 方格 */
   function createSplash() {
     if (splash && !splash.isDestroyed()) return;
+    splashT0 = Date.now();
+    splashLastLogAt = 0;
+    splashReady = false;
+    splashLogQueue = [];
+    splashLastState = null;
     splash = new BrowserWindow({
       width: SPLASH_WIDTH,
       height: SPLASH_HEIGHT,
@@ -522,8 +678,9 @@ function main() {
       center: true,
       show: false,
       skipTaskbar: true,
-      backgroundColor: '#0B1220',
-      title: `${APP_NAME} · 正在启动`,
+      // 与页面画布同色：首帧绘制前也不会闪一下深色
+      backgroundColor: '#E8EBF1',
+      title: tr('window.splashTitle'),
       webPreferences: {
         preload: path.join(__dirname, SPLASH_PRELOAD),
         contextIsolation: true,
@@ -533,38 +690,128 @@ function main() {
     });
     splash.setMenuBarVisibility(false);
     splash.setContentSize(SPLASH_WIDTH, SPLASH_HEIGHT); // 强制内容区精确等于 IDEA splash.png 尺寸（640×400）
-    splash.loadFile(path.join(__dirname, SPLASH_HTML));
+    splash.loadFile(path.join(__dirname, SPLASH_HTML), { query: { lang: uiLocale } });
+    // 页面加载完才能收到 IPC：之前产生的日志与状态在这里一次补发，否则前 1 秒的进度是空的
+    splash.webContents.once('did-finish-load', () => {
+      if (!splash || splash.isDestroyed()) return;
+      splashReady = true;
+      for (const entry of splashLogQueue.splice(0)) {
+        splash.webContents.send('holzyn:splash:log', entry);
+      }
+      if (splashLastState) splash.webContents.send('holzyn:splash:state', splashLastState);
+    });
     splash.once('ready-to-show', () => {
       splash.show();
       splash.focus();
     });
     splash.on('closed', () => {
       splash = null;
-      if (splashPreviewTimer) { clearInterval(splashPreviewTimer); splashPreviewTimer = null; }
+      splashReady = false;
+      splashLogQueue = [];
+      splashLastState = null;
+      if (splashPreviewTimer) {
+        clearTimeout(splashPreviewTimer);
+        clearInterval(splashPreviewTimer);
+        splashPreviewTimer = null;
+      }
       if (splashPreview) app.quit(); // 预览模式：关掉闪屏即退出应用
     });
   }
 
-  /** 闪屏预览模式：模拟启动进度循环播放（不启动后端、不自动关闭，供设计评审） */
-  function runSplashPreview() {
-    let idx = 0;
-    let pct = 5;
-    splashPreviewTimer = setInterval(() => {
-      const stage = BOOT_STAGES[Math.min(idx, BOOT_STAGES.length - 1)];
-      pct = Math.min(94, pct + 1 + Math.random() * 5);
-      sendSplashState({ state: 'loading', progress: Math.round(pct), label: stage.label });
-      if (pct >= 94) {
-        idx = (idx + 1) % BOOT_STAGES.length;
-        pct = BOOT_STAGES[idx].span[0] - 2;
-      }
-    }, 380);
+  /**
+   * 推一条启动日志给闪屏。
+   *
+   * <p><b>只写真实发生的事</b>：每个调用点都落在启动链路的实际位置（拿到端口后、进程拉起后、
+   * 健康检查通过后…），不编造步骤——日志唯一的价值是「卡在哪一步」，编出来的日志在真卡住时
+   * 只会误导。文案只用人能读的话（不带端口号与轮询次数），单步耗时由相邻两条日志的间隔算出。</p>
+   *
+   * <p>页面还没加载完时先入队，`did-finish-load` 后一次补发：否则刚弹出闪屏的那一秒是空的。</p>
+   *
+   * @param {string} text 日志正文（一行一件事）
+   */
+  function splashLog(text) {
+    if (!text) return;
+    if (!splashT0) splashT0 = Date.now();
+    const at = Date.now() - splashT0;
+    const entry = { text, at, dur: splashLastLogAt ? at - splashLastLogAt : at };
+    splashLastLogAt = at;
+    log(`[splash] +${at}ms (${entry.dur}ms) ${text}`);
+    if (splashReady && splash && !splash.isDestroyed()) {
+      splash.webContents.send('holzyn:splash:log', entry);
+    } else {
+      splashLogQueue.push(entry);
+    }
   }
 
-  /** 推启动状态给闪屏页面（loading 进度 / done 完成 / error 错误） */
+  /**
+   * 预览模式的剧本：按真实启动顺序演一遍（阶段 + 进度 + 日志）。
+   *
+   * <p>仅用于设计评审（`HOLZYN_SPLASH_PREVIEW=1`）：不启动后端、不关闭窗口、到 100% 后重置重播。
+   * 文案与真实链路一致，评审时看到的版面与真机启动时相同。</p>
+   */
+  const SPLASH_PREVIEW_SCRIPT = [
+    { phase: 'prepare', logKey: 'splash.log.windowReady', pct: 6, gap: 520 },
+    { phase: 'prepare', logKey: 'splash.log.envPassed', pct: 13, gap: 400 },
+    { phase: 'boot', logKey: 'splash.log.portReady', pct: 19, gap: 320 },
+    { phase: 'boot', logKey: 'splash.log.backendStarted', pct: 27, gap: 820 },
+    { phase: 'data', logKey: 'splash.log.db', pct: 41, gap: 1100 },
+    { phase: 'data', logKey: 'splash.log.ai', pct: 57, gap: 1300 },
+    { phase: 'data', logKey: 'splash.log.clock', pct: 72, gap: 1000 },
+    { phase: 'data', logKey: 'splash.log.engine', pct: 84, gap: 900 },
+    { phase: 'data', logKey: 'splash.log.backendReady', pct: 92, gap: 700 },
+    { phase: 'ui', logKey: 'splash.log.loadingUi', pct: 97, gap: 620 },
+    { phase: 'ui', logKey: 'splash.log.uiReady', pct: 100, gap: 2400 },
+  ];
+
+  /** 闪屏预览模式：循环播放剧本，供设计评审与截图 */
+  function runSplashPreview() {
+    let idx = 0;
+    const step = () => {
+      if (!splash || splash.isDestroyed()) return;
+      if (idx >= SPLASH_PREVIEW_SCRIPT.length) {
+        idx = 0;
+        sendSplashState({ state: 'loading', progress: 0, label: tr(SPLASH_PHASE.prepare), reset: true, elapsed: 0 });
+        splashPreviewTimer = setTimeout(step, 900);
+        return;
+      }
+      const item = SPLASH_PREVIEW_SCRIPT[idx++];
+      splashLog(tr(item.logKey));
+      sendSplashState({
+        state: 'loading',
+        progress: item.pct,
+        label: tr(SPLASH_PHASE[item.phase]),
+        elapsed: Date.now() - splashT0,
+      });
+      splashPreviewTimer = setTimeout(step, item.gap);
+    };
+    splashPreviewTimer = setTimeout(step, 420);
+  }
+
+  /** 推启动状态给闪屏页面（loading 阶段/进度 / done 完成 / error 错误） */
   function sendSplashState(state) {
+    if (!state) return;
+    splashLastState = state;
     if (splash && !splash.isDestroyed()) {
       splash.webContents.send('holzyn:splash:state', state);
     }
+  }
+
+  /**
+   * 把一次阶段推进包成闪屏状态。
+   *
+   * <p>「已用时间」统一在这里算，进度推送与日志推送才不会各说一套：日志那一侧由
+   * `splashLog` 按同一起点累加，两条通道看到的秒数一致。</p>
+   *
+   * @param {{progress:number,label:string}} s 阶段推进
+   * @returns {{state:string,progress:number,label:string,elapsed:number}} 闪屏状态
+   */
+  function stageState(s) {
+    return {
+      state: 'loading',
+      progress: s.progress,
+      label: s.label,
+      elapsed: splashT0 ? Date.now() - splashT0 : 0,
+    };
   }
 
   /** 销毁闪屏（主窗口就绪淡出后调用） */
@@ -601,7 +848,7 @@ function main() {
     closeOverlayShown = true;
     if (win && !win.isDestroyed() && !win.webContents.isDestroyed() && win.isVisible()) {
       try {
-        win.webContents.send('holzyn:app:closing', { label, hint: '正在安全保存世界数据，请稍候' });
+        win.webContents.send('holzyn:app:closing', { label, hint: tr('closing.hint') });
         log(`[quit] 显示关闭过渡层：${label}`);
         return;
       } catch (_) { /* 渲染进程不可用：退回闪屏/静默退出 */ }
@@ -624,18 +871,28 @@ function main() {
 
   /** 后端就绪 + 主窗口可见后：闪屏进度拉满并淡出关闭 */
   function finishSplash() {
-    sendSplashState({ state: 'done', progress: 100, label: '欢迎来到世界', closing: true });
+    splashLog(tr('splash.log.uiReady'));
+    sendSplashState({
+      state: 'done',
+      progress: 100,
+      label: tr(SPLASH_PHASE.done),
+      elapsed: splashT0 ? Date.now() - splashT0 : 0,
+      closing: true,
+    });
     setTimeout(() => closeSplash(), SPLASH_CLOSE_DELAY_MS);
   }
 
-  /** 闪屏「重试」：清掉残留进程后重新拉起后端，进度从 0 重新推进 */
+  /** 闪屏「重试」：清掉残留进程后重新拉起后端，进度与日志从 0 重新开始 */
   async function retryStartup() {
     if (startupRunning) return;
     startupRunning = true;
-    sendSplashState({ state: 'loading', progress: 0, label: '正在重新启动世界引擎…' });
+    splashT0 = Date.now();
+    splashLastLogAt = 0;
+    sendSplashState({ state: 'loading', progress: 0, label: tr(SPLASH_PHASE.prepare), reset: true, elapsed: 0 });
+    splashLog(tr('splash.log.backendRestarting'));
     if (backend) killBackendTree(); // 兜底：上次启动残留的进程先清掉
     backendStarted = false;
-    const onStage = (s) => sendSplashState({ state: 'loading', progress: s.progress, label: s.label });
+    const onStage = (s) => sendSplashState(stageState(s));
     const result = await startBackend({ onStage, onError: (e) => sendSplashState({ state: 'error', ...e }) });
     startupRunning = false;
     if (result.ok) {
@@ -650,7 +907,7 @@ function main() {
   /**
    * 开发模式下解析后端 fat jar：取 backend/actor-app/target 里最新的 holzyn-actor-*.jar。
    *
-   * <p>重构 R1：唯一打包点从 backend/target 迁到 backend/actor-app/target（设计文档 §4.7）。</p>
+ * <p>重构：唯一打包点从 backend/target 迁到 backend/actor-app/target（设计文档 §4.7）。</p>
    *
    * @returns {string} jar 绝对路径（找不到时回退到旧版固定名，交给后面「未找到后端 jar」的提示兜底）
    */
@@ -709,7 +966,7 @@ function main() {
    * 取后端端口：优先复用上次端口（保证窗口 origin 稳定 → localStorage 连续），
    * 被占用时才回退系统随机端口。
    *
-   * <p>2026-10-23 修复：旧实现每次启动都用 `listen(0)` 随机端口，导致窗口 origin 每次都变；
+ * <p> 修复：旧实现每次启动都用 `listen(0)` 随机端口，导致窗口 origin 每次都变；
    * Chromium 的 localStorage 按 origin（scheme+host+port）隔离，于是「已跳过/看完的新手引导」
    * 「主题与布局偏好」「教程进度」在每次重启后全部归零，表现为引导反复出现。</p>
    */
@@ -757,7 +1014,7 @@ function main() {
   /**
    * 优雅停后端：先请求 /api/system/shutdown（H2 干净落盘），超时再强杀进程树。
    * <p>关键：无论优雅退出还是强杀，都<b>等待进程真正退出</b>后才返回——
-   * 否则 H2 文件锁未释放，紧随其后的更新前备份会 EBUSY（本机冒烟 2026-10-15 实测踩坑：
+ * 否则 H2 文件锁未释放，紧随其后的更新前备份会 EBUSY（本机冒烟 实测踩坑：
    * 页面 SSE 长连接让 Tomcat graceful shutdown 挂起 >8s → 强杀后立刻复制 → 锁冲突）。</p>
    */
   async function stopBackendGracefully() {
@@ -783,19 +1040,18 @@ function main() {
     }
   }
 
-  /** 启动进度追踪：后端控制台日志命中阶段标记 → 推进「真实进度」；无标记时按时间兜底平滑前进 */
+  /** 启动进度追踪：后端控制台日志命中阶段标记 → 推进「真实进度」并补一条启动日志；无标记时按时间兜底平滑前进 */
   function createBootStageTracker(onStage) {
     const matched = new Set();
     const matchedAt = new Map();
     const bootStart = Date.now();
     let lastPct = 5;
 
-    const labelByTime = (pct) => {
-      if (pct >= 76) return BOOT_STAGES[3].label; // clock
-      if (pct >= 62) return BOOT_STAGES[2].label; // ai
-      if (pct >= 46) return BOOT_STAGES[1].label; // demo
-      if (pct >= 32) return BOOT_STAGES[0].label; // db
-      return '正在启动世界引擎…';
+    /** 没命中任何阶段标记时，按已爬到的百分比给出所属阶段 */
+    const phaseByTime = (pct) => {
+      if (pct >= 84) return SPLASH_PHASE.ui;
+      if (pct >= 18) return SPLASH_PHASE.data;
+      return SPLASH_PHASE.boot;
     };
 
     const current = () => {
@@ -811,12 +1067,13 @@ function main() {
         pct = Math.max(pct, ramp);
       }
       pct = Math.max(0, Math.min(88, Math.round(pct)));
-      return { pct, label: highest ? highest.label : labelByTime(pct) };
+      const phase = highest ? SPLASH_PHASE[highest.phase] : phaseByTime(pct);
+      return { pct, phase };
     };
 
     const emit = () => {
-      const { pct, label } = current();
-      onStage({ progress: pct, label });
+      const { pct, phase } = current();
+      onStage({ progress: pct, label: tr(phase), elapsed: splashT0 ? Date.now() - splashT0 : 0 });
     };
 
     return {
@@ -828,6 +1085,8 @@ function main() {
             matchedAt.set(s.key, Date.now());
             lastPct = Math.max(lastPct, s.span[0]);
             changed = true;
+            // 命中即记一条：日志说的就是「后端刚刚走到了哪一步」
+            splashLog(tr(s.logKey));
           }
         }
         if (changed) emit();
@@ -837,21 +1096,26 @@ function main() {
   }
 
   async function startBackend({ onStage = null, onError = null } = {}) {
+    splashLog(tr('splash.log.checkEnv'));
     const { jar, java } = resolveBackend();
     if (!fs.existsSync(jar)) {
       const err = {
-        title: '未找到后端程序',
-        detail: `未找到后端程序：\n${jar}\n\n请先构建后端（仓库根 build.bat 或 desktop 目录 npm run build:backend）。`,
+        title: tr('error.backendNotFoundTitle'),
+        detail: tr('error.backendNotFoundDetail', { path: jar }),
       };
       if (onError) { onError(err); } else { dialog.showErrorBox(APP_NAME, err.detail); app.quit(); }
       return { ok: false };
     }
     if (!fs.existsSync(java)) {
-      const err = { title: '未找到 Java 运行时', detail: `未找到 Java 运行时：\n${java}` };
+      const err = {
+        title: tr('error.javaNotFoundTitle'),
+        detail: tr('error.javaNotFoundDetail', { path: java }),
+      };
       if (onError) { onError(err); } else { dialog.showErrorBox(APP_NAME, err.detail); app.quit(); }
       return { ok: false };
     }
 
+    splashLog(tr('splash.log.envPassed'));
     const port = await getFreePort();
     backendPort = port;
     // 记住本次端口：下次启动继续复用，保证窗口 origin（进而 localStorage）稳定
@@ -859,6 +1123,7 @@ function main() {
       preferredPort = port;
       saveDesktopSettings();
     }
+    splashLog(tr('splash.log.portReady'));
     const env = {
       ...process.env,
       HOLOZYN_ACTOR_DATA_DIR: path.join(dataRoot, 'data'),
@@ -878,12 +1143,13 @@ function main() {
       if (failed) return;
       failed = true;
       if (nudge) clearInterval(nudge);
-      if (onError) { onError({ title: err.title || '启动失败', detail: err.detail || String((err && err.message) || err) }); }
-      else if (splash && !splash.isDestroyed()) { sendSplashState({ state: 'error', title: err.title || '启动失败', detail: err.detail || String((err && err.message) || err) }); }
+      if (onError) { onError({ title: err.title || tr('error.startFailed'), detail: err.detail || String((err && err.message) || err) }); }
+      else if (splash && !splash.isDestroyed()) { sendSplashState({ state: 'error', title: err.title || tr('error.startFailed'), detail: err.detail || String((err && err.message) || err) }); }
       else { dialog.showErrorBox(APP_NAME, err.detail || String((err && err.message) || err)); app.quit(); }
     };
 
     backend = spawn(java, ['-jar', jar], { env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    splashLog(tr('splash.log.backendStarted'));
     const feedConsole = (d) => {
       const text = d.toString();
       log(`[out] ${text}`);
@@ -893,7 +1159,10 @@ function main() {
     backend.stderr.on('data', feedConsole);
     backend.on('error', (err) => {
       log(`[spawn-error] ${err}`);
-      if (!quitting) fail({ title: '无法启动后端进程', detail: `无法启动后端进程：${err.message}` });
+      if (!quitting) fail({
+        title: tr('error.backendSpawnTitle'),
+        detail: tr('error.backendSpawnDetail', { message: err.message }),
+      });
     });
     backend.on('exit', (code) => {
       log(`[exit] backend exited code=${code}`);
@@ -903,13 +1172,22 @@ function main() {
         if (!quitting && !intentionalBackendStop) {
           dialog.showErrorBox(
             APP_NAME,
-            `后端服务意外退出（code=${code}）。\n\n日志：${path.join(logDir, 'holzyn-actor-console.log')}`
+            tr('error.backendCrashedDetail', {
+              code,
+              log: path.join(logDir, 'holzyn-actor-console.log'),
+            })
           );
           app.quit();
         }
       } else if (!quitting && !intentionalBackendStop) {
         // 就绪前退出：闪屏内展示错误（可重试/退出）
-        fail({ title: '后端进程提前退出', detail: `后端服务在就绪前退出（code=${code}）。\n\n日志：${path.join(logDir, 'holzyn-actor-console.log')}` });
+        fail({
+          title: tr('error.backendExitEarlyTitle'),
+          detail: tr('error.backendExitEarlyDetail', {
+            code,
+            log: path.join(logDir, 'holzyn-actor-console.log'),
+          }),
+        });
       }
     });
 
@@ -925,7 +1203,13 @@ function main() {
           app.quit();
           return { ok: false };
         }
-        fail({ title: '后端启动超时', detail: `后端启动超时（${BOOT_TIMEOUT_MS / 1000} 秒未就绪）。\n\n日志：${path.join(logDir, 'holzyn-actor-console.log')}` });
+        fail({
+          title: tr('error.backendTimeoutTitle'),
+          detail: tr('error.backendTimeoutDetail', {
+            seconds: BOOT_TIMEOUT_MS / 1000,
+            log: path.join(logDir, 'holzyn-actor-console.log'),
+          }),
+        });
       }
       return { ok: false };
     }
@@ -937,7 +1221,10 @@ function main() {
     }
     recordLastGood();
     log(`[ready] backend ready at 127.0.0.1:${port}`);
-    if (onStage) onStage({ progress: 94, label: '世界已就绪，正在进入…' });
+    splashLog(tr('splash.log.backendReady'));
+    if (onStage) {
+      onStage({ progress: 94, label: tr(SPLASH_PHASE.ui), elapsed: splashT0 ? Date.now() - splashT0 : 0 });
+    }
     return { ok: true, port };
   }
 
@@ -1000,6 +1287,7 @@ function main() {
   }
 
   function createWindow(url) {
+    splashLog(tr('splash.log.loadingUi'));
     // 每次打开都按 16:9 基准 1280×720 开（屏幕装不下时等比缩小，最小 960×540）
     const size = windowGeometry.fitToWorkArea(screen.getPrimaryDisplay().workAreaSize);
     log(`[window] 打开主窗口 ${size.width}x${size.height}（基准 ${WINDOW_BASE_WIDTH}x${WINDOW_BASE_HEIGHT}，比例 ${WINDOW_ASPECT_RATIO.toFixed(3)} = 16:9，无边框）`);
@@ -1015,7 +1303,7 @@ function main() {
       titleBarStyle: 'hidden',
       autoHideMenuBar: true,
       backgroundColor: '#0B1220',
-      title: `${APP_NAME} · 全境众生 · 浮生`,
+      title: tr('window.mainTitle'),
       icon: path.join(__dirname, 'build', 'icon.png'),
       webPreferences: {
         preload: path.join(__dirname, 'preload.js'),
@@ -1086,7 +1374,7 @@ function main() {
    * @returns {object|null} 窗口是否可用（{ ok: true } / { ok:false, reason }）
    */
   function createDevWindow(route = '/dev/overview') {
-    if (!backendPort) return { ok: false, reason: '后端尚未就绪' };
+    if (!backendPort) return { ok: false, reason: tr('dev.backendNotReady') };
     const url = `http://127.0.0.1:${backendPort}${route.startsWith('/') ? route : '/' + route}`;
     if (devWin && !devWin.isDestroyed()) {
       if (!devWin.isVisible()) devWin.show();
@@ -1109,7 +1397,7 @@ function main() {
       titleBarStyle: 'hidden',
       autoHideMenuBar: true,
       backgroundColor: '#0B1220',
-      title: `${APP_NAME} · 开发者控制台`,
+      title: tr('window.devTitle'),
       icon: path.join(__dirname, 'build', 'icon.png'),
       webPreferences: {
         preload: path.join(__dirname, 'preload.js'),
@@ -1167,8 +1455,8 @@ function main() {
    * @returns {Promise<{ok:boolean, port?:number, reason?:string}>} 结果
    */
   async function restartBackendForDev() {
-    if (startupRunning) return { ok: false, reason: '后端正在启动中，请稍后再试' };
-    if (!backend) return { ok: false, reason: '后端进程不存在（可能已在退出流程中）' };
+    if (startupRunning) return { ok: false, reason: tr('dev.backendStarting') };
+    if (!backend) return { ok: false, reason: tr('dev.backendMissing') };
     log('[dev] 收到「保存并重启后端」请求');
     intentionalBackendStop = true;
     try {
@@ -1178,7 +1466,7 @@ function main() {
       if (!result.ok) {
         intentionalBackendStop = false;
         log('[dev] 重启后端失败');
-        return { ok: false, reason: '后端启动失败，请查看日志' };
+        return { ok: false, reason: tr('dev.restartFailed') };
       }
       intentionalBackendStop = false;
       log(`[dev] 后端已重启，端口 ${result.port}`);
@@ -1190,12 +1478,13 @@ function main() {
     } catch (e) {
       intentionalBackendStop = false;
       log(`[dev] 重启后端异常：${e && e.message}`);
-      return { ok: false, reason: (e && e.message) || '重启失败' };
+      return { ok: false, reason: (e && e.message) || tr('dev.restartException') };
     }
   }
 
   // ==================== 系统托盘（后台运行） ====================
   let tray = null;
+  let trayMenu = null;
   let trayBalloonShown = false; // 首次隐藏到托盘时气泡提示一次
 
   function trayIconPath() {
@@ -1222,8 +1511,8 @@ function main() {
       try {
         tray.displayBalloon({
           iconType: 'info',
-          title: `${APP_NAME} · 后台运行`,
-          content: '窗口已最小化到系统托盘，世界仍在后台运行。点击托盘图标可回到主界面。',
+          title: tr('tray.balloonTitle'),
+          content: tr('tray.balloonContent'),
         });
       } catch (_) { /* 个别环境不支持气泡提示，忽略 */ }
     }
@@ -1238,7 +1527,7 @@ function main() {
     quitting = true;
     intentionalBackendStop = true;
     closeDevWindow(); // 退出时一并关掉开发者窗口，避免退出过程中它还在轮询即将消失的后端
-    scheduleClosingOverlay('正在关闭世界…'); // 关得快就不显示，慢才浮出（不制造闪烁）
+    scheduleClosingOverlay(tr('closing.quitWorld')); // 关得快就不显示，慢才浮出（不制造闪烁）
     stopBackendGracefully().finally(() => {
       // 已关完：撤掉延迟定时器；已显示的遮罩不撤，直接随窗口一起消失（避免闪回主界面）
       if (closeOverlayTimer) { clearTimeout(closeOverlayTimer); closeOverlayTimer = null; }
@@ -1247,21 +1536,38 @@ function main() {
     });
   }
 
+  function refreshTray() {
+    if (!tray) return;
+    tray.setToolTip(tr('tray.tooltip'));
+    trayMenu = Menu.buildFromTemplate([
+      { label: tr('tray.open'), click: () => showMainWindow() },
+      { type: 'separator' },
+      { label: tr('tray.quit'), click: () => quitApp() },
+    ]);
+  }
+
   function createTray() {
     if (tray) return;
     let icon = nativeImage.createFromPath(trayIconPath());
     if (icon.isEmpty()) icon = nativeImage.createFromPath(path.join(__dirname, 'build', 'icon.png'));
     tray = new Tray(icon);
-    tray.setToolTip(`${APP_NAME} · 世界正在后台运行`);
-    const menu = Menu.buildFromTemplate([
-      { label: '打开主界面', click: () => showMainWindow() },
-      { type: 'separator' },
-      { label: `退出 ${APP_NAME}`, click: () => quitApp() },
-    ]);
+    refreshTray();
     // Windows：左键单击恢复窗口，右键弹出菜单（避免 setContextMenu 吞掉左键事件）
     tray.on('click', () => showMainWindow());
     tray.on('double-click', () => showMainWindow());
-    tray.on('right-click', () => tray.popUpContextMenu(menu));
+    tray.on('right-click', () => tray.popUpContextMenu(trayMenu));
+  }
+
+  function applyUiLocale(raw) {
+    const next = i18n.normalizeLocale(raw);
+    if (!next || next === uiLocale) return uiLocale;
+    uiLocale = next;
+    saveDesktopSettings();
+    if (win && !win.isDestroyed()) win.setTitle(tr('window.mainTitle'));
+    if (devWin && !devWin.isDestroyed()) devWin.setTitle(tr('window.devTitle'));
+    refreshTray();
+    pushUpdaterState();
+    return uiLocale;
   }
 
   // ==================== 更新确认安装（玩家确认后） ====================
@@ -1274,24 +1580,26 @@ function main() {
   async function confirmInstallAndRestart() {
     // 便携版：不自动安装，引导玩家下载（设计文档 §12）
     if (isPortable) {
-      shell.openExternal(RELEASE_PAGE_URL);
-      clipboard.writeText(RELEASE_PAGE_URL);
-      return { ok: true, portable: true, url: RELEASE_PAGE_URL };
+      const url = await resolveSiteReleaseUrl();
+      if (!url) return { ok: false, reason: tr('updater.releasePageUnavailable') };
+      shell.openExternal(url);
+      clipboard.writeText(url);
+      return { ok: true, portable: true, url };
     }
     if (updaterState.status !== 'downloaded') {
-      return { ok: false, reason: '更新尚未下载完成，无法安装' };
+      return { ok: false, reason: tr('updater.notDownloaded') };
     }
     const newVersion = (updaterState.info && updaterState.info.version) || '';
 
     updaterState.status = 'installing';
-    updaterState.error = null;
+    clearUpdaterError();
     pushUpdaterState();
     log(`[updater] 玩家确认安装 v${newVersion}，开始「停后端→备份→安装」`);
 
     // 1) 优雅停后端（H2 干净落盘）；主动停止不按「意外退出」弹错。
     //    这一步 + 后面的备份都可能要几秒，延迟遮罩负责「别让玩家以为卡死」。
     intentionalBackendStop = true;
-    scheduleClosingOverlay('正在准备更新…');
+    scheduleClosingOverlay(tr('closing.prepareUpdate'));
     await stopBackendGracefully();
     intentionalBackendStop = false;
 
@@ -1303,9 +1611,9 @@ function main() {
       log(`[updater] 备份失败，中止更新: ${e}`);
       hideClosingOverlay(); // 不更新了：撤掉「正在准备更新」遮罩，把界面还给玩家
       updaterState.status = 'error';
-      updaterState.error = `更新前备份失败，已中止更新（${e.message}）。请检查磁盘空间后重试。`;
+      setUpdaterError('updater.backupFailed', { message: e.message });
       pushUpdaterState();
-      return { ok: false, reason: updaterState.error };
+      return { ok: false, reason: tr('updater.backupFailed', { message: e.message }) };
     }
 
     if (isDev || mockMode) {
@@ -1333,9 +1641,9 @@ function main() {
     } catch (e) {
       log(`[updater] quitAndInstall 失败: ${e}`);
       updaterState.status = 'error';
-      updaterState.error = `启动安装失败：${e.message}。可稍后重启应用时自动完成安装。`;
+      setUpdaterError('updater.installStartFailed', { message: e.message });
       pushUpdaterState();
-      return { ok: false, reason: updaterState.error };
+      return { ok: false, reason: tr('updater.installStartFailed', { message: e.message }) };
     }
     return { ok: true };
   }
@@ -1349,19 +1657,16 @@ function main() {
     if (fs.existsSync(markFile)) return;
     dialog.showMessageBox(win || undefined, {
       type: 'info',
-      title: `${APP_NAME} · 安全说明`,
-      message: '欢迎使用开源世界模拟器 HolzynActor',
-      detail:
-        '本软件为开源项目（Apache-2.0），未购买商业代码签名证书，因此 Windows 可能提示「Windows 已保护你的电脑」' +
-        '——这是无签名开源软件的正常现象，不是病毒。\n\n' +
-        '首次安装 / 更新安装时请选择：更多信息 → 仍要运行。\n' +
-        '您可在 GitHub Releases 页面核对每个安装包的 sha512 校验和，确保下载完整、未被篡改。\n\n' +
-        '您的世界数据保存在 %LOCALAPPDATA%\\HolzynActor，安装/更新/卸载均不影响数据。',
-      buttons: ['我已了解，进入世界', '打开校验说明页'],
+      title: tr('security.title'),
+      message: tr('security.message'),
+      detail: tr('security.detail'),
+      buttons: [tr('security.ack'), tr('security.verify')],
       defaultId: 0,
       cancelId: 0,
     }).then(({ response }) => {
-      if (response === 1) shell.openExternal(`${RELEASE_PAGE_URL}/latest`);
+      if (response === 1) {
+        resolveSiteReleaseUrl().then((url) => { if (url) shell.openExternal(url); });
+      }
       fs.mkdirSync(updaterDir(), { recursive: true });
       fs.writeFileSync(markFile, JSON.stringify({ shownAt: new Date().toISOString(), version: app.getVersion() }));
     });
@@ -1370,6 +1675,9 @@ function main() {
   // ==================== IPC（preload 桥） ====================
 
   function registerIpc() {
+    ipcMain.handle('holzyn:i18n:get-locale', () => uiLocale);
+    ipcMain.handle('holzyn:i18n:set-locale', (_e, code) => applyUiLocale(code));
+
     // ===== 无边框窗口的自绘标题栏（WindowControls.vue → preload → 这里）=====
     // 窗口是 frame:false，系统按钮不存在；三个动作都必须回主进程执行真实窗口操作。
     // 目标窗口 = 事件来源所在窗口（而不是写死主窗口 win）：
@@ -1409,20 +1717,24 @@ function main() {
     ipcMain.handle('holzyn:dev:restart-backend', () => restartBackendForDev());
     ipcMain.handle('holzyn:dev:close', () => { closeDevWindow(); return { ok: true }; });
 
-    ipcMain.handle('holzyn:updater:get-state', () => ({ ...updaterState }));
-    ipcMain.handle('holzyn:updater:check', () => { checkForUpdate(); return { ...updaterState }; });
+    ipcMain.handle('holzyn:updater:get-state', () => updaterStateSnapshot());
+    ipcMain.handle('holzyn:updater:check', () => { checkForUpdate(); return updaterStateSnapshot(); });
     ipcMain.handle('holzyn:updater:confirm-install', () => confirmInstallAndRestart());
-    ipcMain.handle('holzyn:updater:open-release-page', () => shell.openExternal(RELEASE_PAGE_URL));
+    ipcMain.handle('holzyn:updater:open-release-page', async () => {
+      const url = await resolveSiteReleaseUrl();
+      if (url) await shell.openExternal(url);
+      return url || null;
+    });
     ipcMain.handle('holzyn:updater:open-data-dir', () => shell.openPath(dataRoot));
     ipcMain.handle('holzyn:updater:set-auto-check', (_e, value) => {
       updaterState.autoCheck = value !== false;
       saveUpdaterSettings();
-      return { ...updaterState };
+      return updaterStateSnapshot();
     });
     ipcMain.handle('holzyn:updater:set-channel', (_e, value) => {
       // U3 双通道切换：latest(stable) | beta
       if (value !== 'latest' && value !== 'beta') {
-        return { ...updaterState, error: '无效的更新通道' };
+        return { ...updaterStateSnapshot(), error: tr('updater.invalidChannel') };
       }
       updaterState.channel = value;
       saveUpdaterSettings();
@@ -1432,18 +1744,23 @@ function main() {
       }
       // 切换后立即触发一次检查，让玩家立刻看到目标通道的最新版本
       checkForUpdate();
-      return { ...updaterState };
+      return updaterStateSnapshot();
     });
     ipcMain.handle('holzyn:updater:release-notes', async () => {
-      // 拉取 GitHub Release 正文（展示「本次世界更真实」清单摘要）；失败返回 null
+      // Read release notes from the configured own-site source through the local backend.
       try {
-        const res = await fetch(RELEASE_API_URL, {
-          headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'HolzynActor' },
-          signal: AbortSignal.timeout(10000),
-        });
-        if (!res.ok) return null;
-        const j = await res.json();
-        return { tagName: j.tag_name, name: j.name, body: j.body || '', publishedAt: j.published_at };
+        const channel = updaterState.channel === 'beta' ? 'beta' : 'latest';
+        const data = await fetchBackendJson(`/api/system/update/notes?channel=${channel}`);
+        if (data.status === 'unconfigured' || !data.release) return null;
+        const release = data.release;
+        return {
+          tagName: release.tagName,
+          name: release.name,
+          body: release.body || '',
+          publishedAt: release.publishedAt,
+          releasePageUrl: safeHttpUrl(release.releasePageUrl) || siteReleasePageUrl,
+          installerUrl: safeHttpUrl(release.installerUrl) || siteReleaseInstallerUrl,
+        };
       } catch (_) { return null; }
     });
     ipcMain.handle('holzyn:app-version', () => app.getVersion());
@@ -1469,7 +1786,7 @@ function main() {
       setTimeout(mockCheckForUpdate, 4000); // 冒烟：窗口稳定后模拟发现新版
       return;
     }
-    if (isDev) return; // 开发模式不自动检查（避免未经允许请求 GitHub）；手动检查经 dev-app-update.yml 联调
+    if (isDev) return; // Development builds only check when the user asks.
     setTimeout(() => { checkForUpdate(); }, 6000); // 等窗口渲染稳定后再后台检查，不打扰首屏
   }
 
@@ -1480,12 +1797,13 @@ function main() {
     configureUpdater();
     registerIpc();
     createSplash(); // 点击快捷方式后立即弹出启动闪屏（覆盖后端启动空窗期，给出即时反馈）
+    splashLog(tr('splash.log.windowReady'));
     if (splashPreview) {
       runSplashPreview(); // 预览模式：闪屏一直保留在屏幕上（进度循环动画），不启动后端
       return;
     }
     startupRunning = true;
-    const onStage = (s) => sendSplashState({ state: 'loading', progress: s.progress, label: s.label });
+    const onStage = (s) => sendSplashState(stageState(s));
     const onError = (e) => sendSplashState({ state: 'error', ...e });
     const result = await startBackend({ onStage, onError });
     startupRunning = false;

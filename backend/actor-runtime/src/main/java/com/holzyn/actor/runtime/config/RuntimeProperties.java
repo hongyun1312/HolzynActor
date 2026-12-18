@@ -22,7 +22,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.stereotype.Component;
 
 /**
- * 容器配置（R4a；施工图 §6.7 配置键总表）。
+ * 容器配置（施工图 §6.7 配置键总表）。
  *
  * <p><b>为什么键名是 {@code holzyn.actor.runtime.*} 而不是复用 {@code holzyn.actor.scheduler.*}</b>：
  * 既有调度键一个字都不能改（设计文档 §2.1「配置键即契约」，桌面端与运维脚本都按它写），

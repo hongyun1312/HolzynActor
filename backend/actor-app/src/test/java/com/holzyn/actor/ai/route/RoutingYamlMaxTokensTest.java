@@ -16,31 +16,22 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/**
- * 场景路由表「可加载性 + 占位符可覆盖性 + 分档正确性」校验。
- * <p>背景（2026-09-27 第 3 轮长跑后复核）：把 {@code max-tokens} 由一律 8192/16384 收敛为
- * 按档位/场景分档，并把 7 个档位值改成可环境变量覆盖的占位符
- * （{@code ${HOLOZYN_ACTOR_AI_ROUTING_*_MAX_TOKENS:默认值}}）。</p>
- * <p>为什么必须有这个测试：本仓库 <b>没有任何 {@code @SpringBootTest}</b>（252 个测试类都不加载
- * application.yml），yml 语法错误、键名拼错、占位符写坏都不会被既有套件发现，只会在真实启动时炸。
- * 本测试用 {@link YamlPropertySourceLoader} + {@link StandardEnvironment} 直接加载 application.yml
- * （2026-09-29 拆分后：routing 属系统底层段，在 application.yml 主文件，另合并加载
- * application-actor.yml 模拟真实启动合并环境），不启 Spring 上下文、不连 H2、不调 AI，
- * 因此可安全纳入常规 {@code mvn test}。</p>
- * <p>锁定的不变量：</p>
- * <ol>
- *   <li>yml 可被 Spring 的 YAML 加载器解析（flow 风格 {@code "${...}"} 引号写法有效）；</li>
- *   <li>7 个档位 max-tokens 解析为约定值，且能被同名 System Property（=环境变量语义）覆盖；</li>
- *   <li>全部 max-tokens 落在 (0, 8192]，即不再有 12288/16384，也没有 0/负值；</li>
- *   <li><b>温度一律未被改动</b>（本轮授权范围只有输出上限 + 缓存，温度属于行为语义）。</li>
- * </ol>
- * <p>所属模块：test/ai/route（AI 接入层-场景路由配置校验）</p>
- */
+// Guards the scene routing table: the YAML has to load, the env-overridable placeholders have to
+// keep working, and every tier/scene budget has to resolve to its agreed value.
+//
+// Nothing else in the repository loads application.yml, so a misspelled key or a broken placeholder
+// would only surface at real startup. This test feeds the file through Spring's own YAML loader into
+// a StandardEnvironment (application.yml plus application-actor.yml, mimicking the merged runtime
+// view), with no context, no H2 and no AI call, so it belongs in the regular suite.
+//
+// Locked invariants: the seven tier budgets resolve and stay overridable via same-named system
+// properties; every budget falls in (0, 8192]; temperatures are untouched, because only output
+// ceilings were in scope.
 class RoutingYamlMaxTokensTest {
 
     private static final String P = "holzyn.actor.ai.routing.";
 
-    /** 合并加载 application.yml + application-actor.yml 到 StandardEnvironment（占位符可解析）。 */
+    // Both files merged, so placeholders resolve the way they do at runtime.
     private static StandardEnvironment env() throws IOException {
         List<PropertySource<?>> sources = new YamlPropertySourceLoader()
                 .load("application", new ClassPathResource("application.yml"));
@@ -90,8 +81,16 @@ class RoutingYamlMaxTokensTest {
         assertEquals(2048, intAt(env, P + "scenes.growth_wedding_narrative.max-tokens"));
         assertEquals(2048, intAt(env, P + "scenes.space_trigger.max-tokens"));
         assertEquals(2048, intAt(env, P + "scenes.agent_decision.max-tokens"));
-        // 对谈五场景（第 61 轮冒烟抓修）：显式固化输出上限，阻断 default-tier 4096 覆盖
-        // （此前 dialogue_reply 落 default-tier → 回复过长 → 上下文膨胀 → 撞上游 ~60s 流式时限）
+        // Map pipeline stages: unregistered scenes inherited the 4096 default tier, which overrode
+        // the callers' ceilings, so the asset library was truncated and fell back to a pre-industrial
+        // kit. These four entries are the effective budget and must stay registered here.
+        assertEquals(4096, intAt(env, P + "scenes.world_map_profile.max-tokens"));
+        assertEquals(4096, intAt(env, P + "scenes.world_map_brief.max-tokens"));
+        assertEquals(8192, intAt(env, P + "scenes.world_map_assets.max-tokens"));
+        assertEquals(6144, intAt(env, P + "scenes.world_map_roads.max-tokens"));
+        assertEquals(6144, intAt(env, P + "scenes.persona_dim_generate.max-tokens"));
+        // Dialogue scenes were pinned explicitly for the same reason: they had fallen into
+        // default-tier's 4096, and the oversized replies pushed context past the upstream stream limit.
         assertEquals(260, intAt(env, P + "scenes.dialogue_reply.max-tokens"));
         assertEquals(160, intAt(env, P + "scenes.dialogue_greeting.max-tokens"));
         assertEquals(300, intAt(env, P + "scenes.dialogue_group_reply.max-tokens"));
@@ -108,7 +107,7 @@ class RoutingYamlMaxTokensTest {
             int v = intAt(env, P + key + ".max-tokens");
             assertTrue(v > 0 && v <= 8192, key + " max-tokens 越界：" + v);
         }
-        // 温度：本轮未被授权调整，逐项锁定（含 11 个第 3 轮补登场景的 0.5）
+        // Temperatures are locked per entry because only output ceilings may move.
         assertEquals(0.5, dblAt(env, P + "default-tier.temperature"), 1e-9);
         assertEquals(0.3, dblAt(env, P + "tiers.decision.temperature"), 1e-9);
         assertEquals(0.8, dblAt(env, P + "tiers.dialog.temperature"), 1e-9);
@@ -135,13 +134,13 @@ class RoutingYamlMaxTokensTest {
             StandardEnvironment env = env();
             assertEquals(8192, intAt(env, P + "tiers.dialog.max-tokens"), "环境变量未覆盖 dialog 档位");
             assertEquals(8192, intAt(env, P + "tiers.decision.max-tokens"), "环境变量未覆盖 decision 档位");
-            // 未设置环境变量的档位仍用 yml 默认值
+            // Tiers without the override still read the YAML default.
             assertEquals(3072, intAt(env, P + "tiers.memory.max-tokens"));
         } finally {
             System.clearProperty("HOLOZYN_ACTOR_AI_ROUTING_DIALOG_MAX_TOKENS");
             System.clearProperty("HOLOZYN_ACTOR_AI_ROUTING_DECISION_MAX_TOKENS");
         }
-        // 清理后回到默认值（避免污染同 JVM 的其它测试）
+        // Clearing the override must restore the default for the rest of the JVM.
         assertEquals(2048, intAt(env(), P + "tiers.dialog.max-tokens"));
     }
 
@@ -158,10 +157,10 @@ class RoutingYamlMaxTokensTest {
         assertEquals(8192, props.getTiers().get("tool").getMaxTokens());
         assertEquals(4096, props.getScenes().get("growth_space_generate").getMaxTokens());
         assertEquals(8192, props.getScenes().get("persona_bootstrap_fill_a").getMaxTokens());
-        // 分类映射未被本轮改动（顺带校验绑定确实读到了 category-map）
+        // Category mapping untouched here; asserted so the binding really read category-map.
         assertEquals("world", props.getCategoryMap().get("world_frame_daily"));
         assertEquals("decision", props.getCategoryMap().get("plan_day"));
-        // M4 适配（2026-09-29_05）：worldgen 场景纳入 tool 类别（8192 档位）——执行器默认值已对齐
+        // worldgen rides the tool tier; the executor default already matches its 8192.
         assertEquals("tool", props.getCategoryMap().get("worldgen"));
         assertEquals("tool", props.getCategoryMap().get("world_time_infer"));
     }

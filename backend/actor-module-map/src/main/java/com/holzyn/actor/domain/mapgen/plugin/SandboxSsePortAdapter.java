@@ -19,15 +19,15 @@
 package com.holzyn.actor.domain.mapgen.plugin;
 
 import com.holzyn.actor.domain.sandbox.service.WorldSandboxSseHub;
-import com.holzyn.actor.shared.dto.NpcInnerStateView;
-import com.holzyn.actor.shared.port.SandboxSsePort;
+import com.holzyn.actor.shared.dto.character.NpcInnerStateView;
+import com.holzyn.actor.shared.port.map.SandboxSsePort;
 import tools.jackson.databind.ObjectMapper;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * 沙盘广播端口的过渡实现（R7 随 sandbox 收口）。
+ * 沙盘广播端口的过渡实现（随 sandbox 收口）。
  *
  * <p><b>为什么在适配器里做 JSON ↔ Map 的来回</b>：契约的载荷是字符串（禁 Map），而沙盘的总线
  * 是 {@code Map}。这一层转换只能待在适配器——它是「两种形状的交界」，不是业务判断。

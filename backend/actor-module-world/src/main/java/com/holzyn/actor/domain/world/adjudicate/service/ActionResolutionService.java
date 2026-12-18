@@ -27,19 +27,19 @@ import com.holzyn.actor.domain.world.effect.model.EffectReport;
 import com.holzyn.actor.domain.world.effect.model.EffectResult;
 import com.holzyn.actor.domain.world.effect.service.EffectApplier;
 import com.holzyn.actor.domain.world.service.WorldClockService;
-import com.holzyn.actor.shared.dto.ActionPlanView;
-import com.holzyn.actor.shared.dto.ActionResolved;
-import com.holzyn.actor.shared.dto.CharacterProfileView;
-import com.holzyn.actor.shared.dto.ProjectView;
-import com.holzyn.actor.shared.dto.WorldEventCommand;
-import com.holzyn.actor.shared.dto.WorldEventView;
-import com.holzyn.actor.shared.port.ActionExecutionPort;
-import com.holzyn.actor.shared.port.ActionPlanCommandPort;
-import com.holzyn.actor.shared.port.ActionPlanPort;
-import com.holzyn.actor.shared.port.ActionResolutionPort;
+import com.holzyn.actor.shared.dto.agent.ActionPlanView;
+import com.holzyn.actor.shared.dto.agent.ActionResolved;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
+import com.holzyn.actor.shared.dto.project.ProjectView;
+import com.holzyn.actor.shared.dto.world.WorldEventCommand;
+import com.holzyn.actor.shared.dto.world.WorldEventView;
+import com.holzyn.actor.shared.port.agent.ActionExecutionPort;
+import com.holzyn.actor.shared.port.character.ActionPlanCommandPort;
+import com.holzyn.actor.shared.port.agent.ActionPlanPort;
+import com.holzyn.actor.shared.port.agent.ActionResolutionPort;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
-import com.holzyn.actor.shared.port.ProjectPort;
-import com.holzyn.actor.shared.port.WorldEventPublishPort;
+import com.holzyn.actor.shared.port.project.ProjectPort;
+import com.holzyn.actor.shared.port.world.WorldEventPublishPort;
 import com.holzyn.actor.shared.util.NpcRefs;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
@@ -381,6 +381,11 @@ public class ActionResolutionService {
      *
      * <p>标题/正文与迁移前逐字一致（时间线与编年史按同一套文案读过），只是发布者变了：
      * 裁决失败是<b>世界对行为的判定</b>，不是角色自己的陈述。</p>
+     *
+     * <p><b>正文里不带原因码</b>：{@code TARGET_NOT_FOUND} 这类标识是给排障与规则回归看的，
+     * 落进 {@code payload_json.reasonCode} 即可；写进正文会让玩家在编年史里读到一串
+     * 系统错误码（实测同一句「他问了一圈，才发现镇上并没有这个去处。原因：TARGET_NOT_FOUND」
+     * 在 8 游戏小时里出现 12 次），这是最直接的出戏来源。</p>
      */
     private Long publishFailureEvent(ActionPlanView plan, ActionIntent intent, ActionVerdict verdict,
                                      CharacterProfileView actor, long gameSecond) {
@@ -398,7 +403,7 @@ public class ActionResolutionService {
             payload.put("adjudicatedBy", verdict.adjudicatedBy());
             payload.put("intentKind", intent == null ? "OTHER" : intent.intentName());
             WorldEventCommand command = new WorldEventCommand("action", "adjudication",
-                    VISIBILITY_LOCATION, title, content + "\n原因：" + verdict.reasonCode(), 2,
+                    VISIBILITY_LOCATION, title, content, 2,
                     gameSecond / 3600L, "plan:" + plan.planId() + ":verdict",
                     plan.characterId(), plan.characterId() == null ? null : List.of(refOf(plan.characterId())),
                     null, null, actor.locationId(), truncate(actor.location(), 100),

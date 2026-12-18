@@ -21,12 +21,12 @@ package com.holzyn.actor.domain.item.plugin;
 import com.holzyn.actor.domain.craft.entity.ActorCraftJob;
 import com.holzyn.actor.domain.craft.facility.CraftFacilities;
 import com.holzyn.actor.domain.craft.service.CraftService;
-import com.holzyn.actor.shared.dto.CraftFacilityView;
-import com.holzyn.actor.shared.dto.CraftJobResult;
-import com.holzyn.actor.shared.dto.CraftRecipeView;
-import com.holzyn.actor.shared.dto.CraftStartRequest;
-import com.holzyn.actor.shared.dto.WorldFactView;
-import com.holzyn.actor.shared.port.CraftPort;
+import com.holzyn.actor.shared.dto.item.CraftFacilityView;
+import com.holzyn.actor.shared.dto.item.CraftJobResult;
+import com.holzyn.actor.shared.dto.item.CraftRecipeView;
+import com.holzyn.actor.shared.dto.item.CraftStartRequest;
+import com.holzyn.actor.shared.dto.world.WorldFactView;
+import com.holzyn.actor.shared.port.item.CraftPort;
 import org.springframework.beans.factory.ObjectProvider;
 
 import java.util.List;

@@ -18,9 +18,9 @@
 
 package com.holzyn.actor.domain.debug.service;
 
-import com.holzyn.actor.shared.dto.ProviderConfigView;
-import com.holzyn.actor.shared.dto.PromptTemplateView;
-import com.holzyn.actor.shared.port.ConfigInspectPort;
+import com.holzyn.actor.shared.dto.platform.ProviderConfigView;
+import com.holzyn.actor.shared.dto.platform.PromptTemplateView;
+import com.holzyn.actor.shared.port.platform.ConfigInspectPort;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;

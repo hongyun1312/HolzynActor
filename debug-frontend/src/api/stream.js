@@ -1,5 +1,5 @@
 /**
- * SSE 客户端（fetch + ReadableStream，2026-08-20）。
+ * SSE 客户端（fetch + ReadableStream）。
  * 支持：自动重连（指数退避）、暂停/恢复（AbortController）、事件回调。
  * 与主前端 SSE 消费模式对齐；服务端为 SseEmitter（event: xxx\ndata: {...}\n\n）。
  */
@@ -96,7 +96,7 @@ export function openEventStream(url, handlers = {}) {
 }
 
 /**
- * POST + ReadableStream 型 SSE 客户端（M5 调试页内嵌助手面板）。
+ * POST + ReadableStream 型 SSE 客户端（调试页内嵌助手面板）。
  * 以 POST JSON 体发起一次生成型流（一次请求 → 一次结果，<b>不自动重连</b>防重复生成）；
  * 统一解析 event:/data: 帧，经 onEvent(name, data) 分发；error 事件 → onError 并终止；
  * 流自然结束 → onDone(terminalPayload)；支持 AbortController 取消。

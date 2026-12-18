@@ -1,10 +1,10 @@
-【任务】
-为 {{world_name}} 中的一场婚礼写一页编年史。
-【输入】
+[Task]
+Write one page of chronicle for a wedding in {{world_name}}.
+[Input]
 
-新郎：{{husband}}
-新娘：{{wife}}
-【要求】
-时辰、天气、宴席、亲友道贺要有具体细节；婚俗、随礼、席面贴合本世界；基调喜气但不铺张，可以写新人的局促与欢喜。
-【输出】
-100–200 字正文，无标题，纯文本。
+Groom: {{husband}}
+Bride: {{wife}}
+[Requirements]
+The hour, the weather, the feast and the congratulations must carry concrete detail; the wedding customs, the gifts and the table must fit this world; keep it festive without ostentation - you may show the couple's awkwardness as well as their joy.
+[Output]
+100-200 characters of body text, no title, plain text.

@@ -19,7 +19,7 @@
 package com.holzyn.actor.domain.assistant.service;
 
 import com.holzyn.actor.domain.assistant.config.AssistantProperties;
-import com.holzyn.actor.shared.port.DocsRagPort;
+import com.holzyn.actor.shared.port.platform.DocsRagPort;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -41,7 +41,7 @@ import java.util.stream.Stream;
  * <p>职责：扫描 {@code holzyn.actor.assistant.docs-index-dir}（默认 ../docs）下 Markdown，
  * 按章节切块并维护进程内注册表（关键词降级数据源），向量化经 P130 {@link DocsRagPort}
  * 写入 <b>保留伪项目键 {@link AssistantDocsRagService#DOCS_PROJECT_ID}</b>。</p>
- * <p><b>异步向量化（冒烟抓修 2026-10-12）</b>：docs 全量向量化是大工程（实测 105 文档 / 5130 切片，
+ * <p><b>异步向量化（冒烟抓修）</b>：docs 全量向量化是大工程（实测 105 文档 / 5130 切片，
  * 远端 embedding 需数分钟）——<b>绝不能同步阻塞对话请求</b>（首次触发的聊天会被卡死直至超时）。
  * 因此：切片注册表<b>同步</b>毫秒级就绪（关键词降级即时可用），embedding+落库在<b>虚拟线程后台</b>执行；
  * 检索优先向量、未就绪降级关键词（见 {@link AssistantDocsRagService#search}）。后台构建互斥

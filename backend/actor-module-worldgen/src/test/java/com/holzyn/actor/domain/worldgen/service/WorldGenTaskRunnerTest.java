@@ -34,7 +34,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * WorldGenTaskRunner（M1 引擎骨架：顺序执行节点链）单元测试。
+ * WorldGenTaskRunner（引擎骨架：顺序执行节点链）单元测试。
  * <p>职责：验证——全链成功（每节点一次尝试/序号递增/任务 succeeded/result 广播）、
  * 中间节点失败即停链（后续节点零尝试/任务 failed/error 广播）、失败节点原地续跑
  * （重放上游产物 + 从该节点继续到成功）、自动重试（auto_retry_count 内失败重跑）、
@@ -300,8 +300,28 @@ class WorldGenTaskRunnerTest {
     }
 
     @Test
+    void genrePlaceholderIsRenderedInTheTaskLanguage() {
+        WorkflowDefinition def = new WorldGenDefinitionParser().parse("p", "占位", 1,
+                NODES_JSON, EDGES_JSON, VARIABLES_JSON);
+        WorkflowNode node = def.node("agent_b");
+        node.setFirstMessage("题材：{{genre}}");
+        Map<String, String> inputs = Map.of("genre", "奇幻");
+
+        try (var scope = com.holzyn.actor.shared.i18n.RequestLanguage.scope(
+                com.holzyn.actor.shared.view.ContentLanguage.EN_US)) {
+            assertEquals("题材：Fantasy", runner.fillPlaceholders(node, def, inputs, Map.of(), 5L),
+                    "英文任务不得把中文题材标签送进提示词");
+        }
+        try (var scope = com.holzyn.actor.shared.i18n.RequestLanguage.scope(
+                com.holzyn.actor.shared.view.ContentLanguage.ZH_CN)) {
+            assertEquals("题材：奇幻", runner.fillPlaceholders(node, def, inputs, Map.of(), 5L),
+                    "中文任务逐字不变");
+        }
+    }
+
+    @Test
     void leftoverPlaceholdersReplacedWithEmptyString() {
-        // M1 遗留收尾：被跳过上游节点的输出变量/未知键残留 {{xxx}} → 替换为空串
+        // 遗留收尾：被跳过上游节点的输出变量/未知键残留 {{xxx}} → 替换为空串
         WorkflowDefinition def = new WorldGenDefinitionParser().parse("p", "占位", 1,
                 NODES_JSON, EDGES_JSON, VARIABLES_JSON);
         WorkflowNode node = def.node("agent_b");

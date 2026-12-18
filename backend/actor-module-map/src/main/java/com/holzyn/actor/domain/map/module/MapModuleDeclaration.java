@@ -22,7 +22,7 @@ import org.springframework.stereotype.Component;
 import com.holzyn.actor.shared.spi.ActorModule;
 
 /**
- * 地图模块声明（R4a；15 个 {@code @ActorModule} 之一）。
+ * 地图模块声明（15 个 {@code @ActorModule} 之一）。
  *
  * <p><b>为什么它要认领四个包而不是一个</b>：地图域在是按「子域」搬进构件的——
  * {@code mapgen}（生成）、{@code worldmap}（世界地图数据）、{@code mapnav}（寻路/移动）、
@@ -30,7 +30,7 @@ import com.holzyn.actor.shared.spi.ActorModule;
  * 所以只能逐个列出。{@code domain.map} 是 A1 新增的声明包，用来放这个类。</p>
  *
  * <p><b>为什么认领 {@code transition.sandbox} 与 {@code transition.map}</b>：沙盘 SSE 与地图查询
- * 的适配器都读地图域实体；它们是「地图对外说话的嘴」，认领后 R7 的搬迁清单才不会漏。</p>
+ * 的适配器都读地图域实体；它们是「地图对外说话的嘴」，认领后 的搬迁清单才不会漏。</p>
  */
 @Component
 @ActorModule(

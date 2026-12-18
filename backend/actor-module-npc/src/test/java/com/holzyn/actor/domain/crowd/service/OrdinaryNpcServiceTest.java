@@ -5,6 +5,7 @@ import com.holzyn.actor.domain.npc.profile.entity.ActorCharacter;
 import com.holzyn.actor.domain.crowd.vo.FieldDictPreviewVO;
 import com.holzyn.actor.domain.crowd.vo.FieldDictVO;
 import com.holzyn.actor.domain.crowd.vo.OrdinaryNpcDraftVO;
+import com.holzyn.actor.shared.dto.worldgen.RelationSlotView;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
@@ -14,13 +15,17 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.holzyn.actor.domain.crowd.service.OrdinaryNpcService;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 /**
- * OrdinaryNpcService 纯逻辑单元测试（2026-08-19 分类体系重构后）。
+ * OrdinaryNpcService 纯逻辑单元测试（分类体系重构后）。
  * <p>职责：验证多字段筛选匹配（match）/排序（sorter）、标准字段数据拟定解析
  * （parseFieldDict 字段树 + 主次分类字段 + 去重）与清洗（cleanFieldDict）、
  * 字段取值与分组概况（fieldValue/fieldGroupOverview）、AI 居民草稿解析（parseDrafts，含次级种族）、
@@ -99,6 +104,112 @@ class OrdinaryNpcServiceTest {
         assertTrue(OrdinaryNpcService.parseDrafts("[{\"occupation\":\"铁匠\"}]").isEmpty());
     }
 
+    /**
+     * 居民草稿解析：输出被上限截断时，截断点之前已完整的居民必须救回。
+     *
+     * <p>真实事故：5 人一批撞上 16384 输出上限，整段 JSON 不可解析，旧实现返回 0 条，
+     * 必需初始化步骤直接判失败。完整元素是可用的，不能因为尾巴断了就整批丢掉。</p>
+     */
+    @Test
+    void parseDraftsSalvagesCompleteResidentsFromTruncatedArray() {
+        String content = "[{\"name\":\"阿福\",\"occupation\":\"渔夫\"},"
+                + "{\"name\":\"翠娘\",\"occupation\":\"店主\",\"dims\":{\"identity\":{\"social_class\":\"商户\"}}},"
+                + "{\"name\":\"半截\",\"occupation\":\"冷库值";
+        List<OrdinaryNpcDraftVO> drafts = OrdinaryNpcService.parseDrafts(content);
+        assertEquals(2, drafts.size());
+        assertEquals("阿福", drafts.get(0).name());
+        assertEquals("翠娘", drafts.get(1).name());
+    }
+
+    /**
+     * 居民草稿解析：花括号出现在字符串里不得切断元素（按字符串字面量跳过）。
+     */
+    @Test
+    void parseDraftsSalvageIgnoresBracesInsideStrings() {
+        String content = "[{\"name\":\"老周\",\"detail\":\"他说：“{这个} 不算数”\",\"occupation\":\"修船\"},"
+                + "{\"name\":\"未完\",\"detail\":\"被";
+        List<OrdinaryNpcDraftVO> drafts = OrdinaryNpcService.parseDrafts(content);
+        assertEquals(1, drafts.size());
+        assertEquals("老周", drafts.get(0).name());
+        assertTrue(drafts.get(0).detail().contains("{这个}"));
+    }
+
+    /**
+     * 居民草稿解析：整行记录漏写收尾括号时按行补齐，多条不得并成一段后整批丢光。
+     *
+ * <p>真实事故：5 人一批的回复每行都写全了 11 维与 {@code _sources}，却都漏掉
+     * 最后的 {@code }}；旧实现把 5 行并进同一个缓冲区后判为语法错误，整批 0 条。</p>
+     */
+    @Test
+    void parseDraftsRepairsRecordsMissingTailBrace() {
+        String content = "{\"name\":\"陈阿桂\",\"age\":67,\"occupation\":\"船匠\","
+                + "\"dims\":{\"identity\":{\"social_class\":\"镇上手艺人\"},"
+                + "\"_sources\":{\"identity\":{\"kind\":\"MIXED\",\"module\":\"actor_profile\"}}}\n"
+                + "{\"name\":\"陈阿宝\",\"age\":33,\"occupation\":\"渔民\","
+                + "\"dims\":{\"identity\":{\"social_class\":\"船上人家\"},"
+                + "\"_sources\":{\"identity\":{\"kind\":\"PERSONA\",\"module\":\"\"}}}";
+        List<OrdinaryNpcDraftVO> drafts = OrdinaryNpcService.parseDrafts(content);
+        assertEquals(2, drafts.size());
+        assertEquals("陈阿桂", drafts.get(0).name());
+        assertEquals(67, drafts.get(0).age());
+        assertEquals("陈阿宝", drafts.get(1).name());
+        assertEquals(33, drafts.get(1).age());
+    }
+
+    /**
+     * 居民草稿解析：模型把 {@code _sources} 写进 {@code dims} 时归位到元素顶层，来源声明不得丢。
+     */
+    @Test
+    void parseGeneratedResidentsHoistsSourcesWrittenInsideDims() {
+        String content = "{\"name\":\"柳芸\",\"age\":25,"
+                + "\"dims\":{\"identity\":{\"social_class\":\"外来散户\"},"
+                + "\"_sources\":{\"identity\":{\"kind\":\"MIXED\",\"module\":\"actor_profile\"}}}}";
+        List<OrdinaryNpcService.GeneratedResident> residents =
+                OrdinaryNpcService.parseGeneratedResidents(content);
+        assertEquals(1, residents.size());
+        JsonNode persona = JsonMapper.builder().build().readTree(residents.get(0).personaJson());
+        assertTrue(persona.has("_sources"), "来源声明必须回到元素顶层");
+        assertFalse(persona.path("dims").has("_sources"), "dims 里不得残留 _sources");
+        assertEquals("actor_profile", persona.path("_sources").path("identity").path("module").asText());
+        assertEquals("外来散户", persona.path("dims").path("identity").path("social_class").asText());
+    }
+
+    /**
+     * 居民草稿解析：属性名漏写首个引号（{@code ,self_efficacy":}）时补引号，不得整条作废。
+     */
+    @Test
+    void parseDraftsRepairsPropertyMissingOpeningQuote() {
+        String content = "{\"name\":\"陆秀英\",\"age\":33,"
+                + "\"dims\":{\"ability\":{\"talents\":[\"手感辨丝\"],self_efficacy\":{\"养蚕缫丝\":4},"
+                + "\"literacy\":\"能看简单契据\"}}}";
+        List<OrdinaryNpcService.GeneratedResident> residents =
+                OrdinaryNpcService.parseGeneratedResidents(content);
+        assertEquals(1, residents.size());
+        assertEquals("陆秀英", residents.get(0).draft().name());
+        assertTrue(residents.get(0).personaJson().contains("\"self_efficacy\""), "键名必须复原");
+    }
+
+    /**
+     * 居民草稿解析：属性名前多写一个数组左括号（{@code ,["dialect":}）时删掉该括号。
+     */
+    @Test
+    void parseDraftsRepairsStrayArrayBracketBeforeKey() {
+        String content = "{\"name\":\"陈阿松\",\"age\":24,"
+                + "\"dims\":{\"voice\":{\"catchphrases\":[\"差一截呢\"],[\"dialect\":\"青溪镇土白\"}}}";
+        List<OrdinaryNpcDraftVO> drafts = OrdinaryNpcService.parseDrafts(content);
+        assertEquals(1, drafts.size());
+        assertEquals("陈阿松", drafts.get(0).name());
+    }
+
+    /**
+     * 居民解析：真正被截断的记录不得靠补括号伪造成完整档案（只补齐漏写收尾的这一类）。
+     */
+    @Test
+    void parseDraftsDoesNotFabricateResidentFromRecordCutBeforeTail() {
+        String content = "{\"name\":\"阿福\",\"dims\":{\"identity\":{\"social_class\":\"农户\"}},";
+        assertTrue(OrdinaryNpcService.parseDrafts(content).isEmpty());
+    }
+
     // ==================== 字段字典拟定解析（parseFieldDict） ====================
 
     /**
@@ -165,6 +276,54 @@ class OrdinaryNpcServiceTest {
         assertTrue(empty.fields().get(OrdinaryNpcService.FIELD_RACE).isEmpty());
         FieldDictPreviewVO junk = OrdinaryNpcService.parseFieldDict("不是 JSON");
         assertTrue(junk.fields().get(OrdinaryNpcService.FIELD_OCCUPATION).isEmpty());
+    }
+
+    // ==================== 字段字典兜底（buildFallbackFieldDict） ====================
+
+    /**
+     * 兜底字段字典：种族/归属/职业都取自角色名册，多值职业按标点拆开，「无固定归属」不进入候选。
+     */
+    @Test
+    void buildFallbackFieldDictUsesCharacterRoster() {
+        ActorCharacter elder = new ActorCharacter();
+        elder.setName("沈伯年");
+        elder.setTitle("族长");
+        elder.setRace("人类");
+        elder.setAffiliation("沈氏宗族，长老会");
+        elder.setOccupation("族长，渠簿保管人");
+        ActorCharacter midwife = new ActorCharacter();
+        midwife.setName("周桂芝");
+        midwife.setTitle("接生婆");
+        midwife.setRace("人类");
+        midwife.setAffiliation("无固定归属");
+        midwife.setOccupation("接生婆");
+
+        FieldDictPreviewVO preview = OrdinaryNpcService.buildFallbackFieldDict(List.of(elder, midwife));
+
+        assertEquals(OrdinaryNpcService.FIELD_AFFILIATION, preview.primaryField());
+        assertEquals(OrdinaryNpcService.FIELD_OCCUPATION, preview.secondaryField());
+        assertEquals(1, preview.fields().get(OrdinaryNpcService.FIELD_RACE).size());
+        List<String> affiliations = preview.fields().get(OrdinaryNpcService.FIELD_AFFILIATION)
+                .stream().map(FieldDictVO::level1).toList();
+        assertTrue(affiliations.contains("沈氏宗族"));
+        assertTrue(affiliations.contains("长老会"));
+        assertFalse(affiliations.contains("无固定归属"));
+        List<String> occupations = preview.fields().get(OrdinaryNpcService.FIELD_OCCUPATION)
+                .stream().map(FieldDictVO::level1).toList();
+        assertTrue(occupations.contains("渠簿保管人"));
+        assertTrue(occupations.contains("接生婆"));
+    }
+
+    /**
+     * 兜底字段字典：没有角色时也要给出可用的最低值，不能返回空字典把居民生成卡死。
+     */
+    @Test
+    void buildFallbackFieldDictNeverReturnsEmptyFields() {
+        FieldDictPreviewVO preview = OrdinaryNpcService.buildFallbackFieldDict(List.of());
+        assertEquals(3, OrdinaryNpcService.dictSize(preview));
+        assertEquals(1, preview.fields().get(OrdinaryNpcService.FIELD_RACE).size());
+        assertEquals(1, preview.fields().get(OrdinaryNpcService.FIELD_AFFILIATION).size());
+        assertEquals(1, preview.fields().get(OrdinaryNpcService.FIELD_OCCUPATION).size());
     }
 
     // ==================== 字段字典清洗（cleanFieldDict） ====================
@@ -398,6 +557,119 @@ class OrdinaryNpcServiceTest {
         assertEquals("妖精", plan.primaryGroups().get(0).group());
         assertTrue(plan.affiliations().isEmpty());
         assertThrows(BizException.class, () -> OrdinaryNpcService.parseProjectSchedule("不是 JSON"));
+    }
+
+    // ==================== 年龄计划（按分档生成 + 越界校正） ====================
+
+    /**
+     * 整批计划覆盖全部名额；单人补齐沿用同一批计划里该位置的年龄，而不是另起一个成年槽位。
+     */
+    @Test
+    void residentAgePlanCoversBatchAndKeepsSingleSlotInPlace() {
+        com.holzyn.actor.shared.util.AgeDemography.Plan batch =
+                OrdinaryNpcService.residentAgePlan(11L, 5, 1, -1);
+        assertEquals(5, batch.size(), batch.summary());
+        for (int i = 0; i < 5; i++) {
+            com.holzyn.actor.shared.util.AgeDemography.Plan one =
+                    OrdinaryNpcService.residentAgePlan(11L, 5, 1, i);
+            assertEquals(1, one.size());
+            assertEquals(batch.slots().get(i).age(), one.slots().get(0).age(),
+                    "单人补齐必须落回原批计划的第 " + i + " 位");
+            assertEquals(batch.slots().get(i).cohort(), one.slots().get(0).cohort());
+        }
+        // 越界槽位按批内取模：补齐第 7 位等于第 2 位（5 人一批）
+        assertEquals(batch.slots().get(2).age(),
+                OrdinaryNpcService.residentAgePlan(11L, 5, 1, 7).slots().get(0).age());
+    }
+
+    /**
+     * 全员写成中年时只把越界的那几位拉回带内，带内年龄与档案原文一律不动。
+     */
+    @Test
+    void alignAgesToPlanRewritesOnlyOutOfBandResidents() {
+        com.holzyn.actor.shared.util.AgeDemography.Plan plan =
+                OrdinaryNpcService.residentAgePlan(11L, 5, 1, -1);
+        List<OrdinaryNpcService.GeneratedResident> residents = new ArrayList<>();
+        for (int i = 0; i < plan.size(); i++) {
+            residents.add(resident("居民" + i, 45));
+        }
+        List<OrdinaryNpcService.GeneratedResident> aligned =
+                OrdinaryNpcService.alignAgesToPlan(residents, plan, 1);
+        assertEquals(plan.size(), aligned.size());
+        for (int i = 0; i < aligned.size(); i++) {
+            int age = aligned.get(i).draft().age();
+            assertTrue(plan.band(i).contains(age), "第 " + i + " 位仍在带外：" + age);
+            assertNotNull(aligned.get(i).personaJson(), "档案原文必须保留");
+        }
+        // 已经合规的批次原样返回（同一个列表实例）
+        List<OrdinaryNpcService.GeneratedResident> compliant = new ArrayList<>();
+        for (int i = 0; i < plan.size(); i++) {
+            compliant.add(resident("合规" + i, plan.slots().get(i).age()));
+        }
+        assertSame(compliant, OrdinaryNpcService.alignAgesToPlan(compliant, plan, 1));
+    }
+
+    private static OrdinaryNpcService.GeneratedResident resident(String name, int age) {
+        return new OrdinaryNpcService.GeneratedResident(new OrdinaryNpcDraftVO(name, "男", "人族", "汉族", age,
+                "临江渔村", "临江码头", "渔夫", "世代打渔的青年"), "{\"schema_version\":2,\"dims\":{}}");
+    }
+
+    // ==================== 补位年龄带（alignAgesToSlots / clampToSlot） ====================
+
+    /**
+     * 补位批次按槽位年龄带校正：越上界压回上界、越下界抬到下界，档案原文必须保留。
+     */
+    @Test
+    void alignAgesToSlotsClampsEveryPersonIntoTheirBand() {
+        List<RelationSlotView> slots = List.of(
+                new RelationSlotView(1L, "芦知潮", 43, "female", "PARENT", "母亲", "female",
+                        46, 59, null, null, null, null, false),
+                new RelationSlotView(2L, "芦知潮", 43, "female", "CHILD", "儿子", "male",
+                        18, 29, null, null, null, null, false));
+        List<OrdinaryNpcService.GeneratedResident> residents =
+                new ArrayList<>(List.of(resident("周氏", 30), resident("阿沅", 45)));
+
+        List<OrdinaryNpcService.GeneratedResident> aligned =
+                OrdinaryNpcService.alignAgesToSlots(residents, slots, 1);
+
+        assertEquals(46, aligned.get(0).draft().age(), "低于下界的母亲抬到 46");
+        assertEquals(29, aligned.get(1).draft().age(), "高于上界的儿子压到 29");
+        assertNotNull(aligned.get(0).personaJson(), "档案原文必须保留");
+    }
+
+    /**
+     * 已合规的补位批次原样返回，空槽位/空列表不抛异常。
+     */
+    @Test
+    void alignAgesToSlotsKeepsCompliantAgesAndToleratesEmptyInput() {
+        List<RelationSlotView> slots = List.of(new RelationSlotView(1L, "芦知潮", 43, "female", "PARENT",
+                "母亲", "female", 46, 59, null, null, null, null, false));
+        List<OrdinaryNpcService.GeneratedResident> compliant =
+                new ArrayList<>(List.of(resident("周氏", 52)));
+
+        assertSame(compliant, OrdinaryNpcService.alignAgesToSlots(compliant, slots, 1));
+        assertSame(compliant, OrdinaryNpcService.alignAgesToSlots(compliant, List.of(), 1));
+        assertSame(compliant, OrdinaryNpcService.alignAgesToSlots(compliant, null, 1));
+    }
+
+    /**
+     * 缺年龄取带下界，缺带按 18–70 兜底，带倒挂时不改原值。
+     */
+    @Test
+    void clampToSlotHandlesMissingBounds() {
+        RelationSlotView banded = new RelationSlotView(1L, "锚点", 40, null, "PARENT", "母亲", null,
+                46, 59, null, null, null, null, false);
+        RelationSlotView open = new RelationSlotView(2L, "锚点", 40, null, "FRIEND", "旧识", null,
+                null, null, null, null, null, null, false);
+        RelationSlotView broken = new RelationSlotView(3L, "锚点", 40, null, "FRIEND", "旧识", null,
+                50, 40, null, null, null, null, false);
+
+        assertEquals(46, OrdinaryNpcService.clampToSlot(null, banded));
+        assertEquals(59, OrdinaryNpcService.clampToSlot(70, banded));
+        assertEquals(18, OrdinaryNpcService.clampToSlot(10, open), "无带时按 18 兜底");
+        assertEquals(70, OrdinaryNpcService.clampToSlot(90, open), "无带时按 70 兜底");
+        assertEquals(45, OrdinaryNpcService.clampToSlot(45, broken), "倒挂的带不改原值");
+        assertNull(OrdinaryNpcService.clampToSlot(null, null));
     }
 
     /** 构造 NpcQuery（字段名-值键值对，自动映射记录字段） */

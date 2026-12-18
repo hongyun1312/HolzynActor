@@ -18,11 +18,12 @@
 
 package com.holzyn.actor.domain.crowd.service;
 
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiChatResult;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
 import com.holzyn.actor.shared.port.AiGateway;
 import com.holzyn.actor.shared.error.BizException;
 import com.holzyn.actor.shared.util.JsonUtil;
+import com.holzyn.actor.shared.util.AgeDemography;
 import com.holzyn.actor.shared.util.NpcRefs;
 import com.holzyn.actor.shared.error.PageResult;
 import com.holzyn.actor.domain.npc.profile.repository.ActorCharacterRepository;
@@ -40,22 +41,29 @@ import com.holzyn.actor.domain.crowd.vo.OrdinaryNpcDraftVO;
 import com.holzyn.actor.domain.crowd.vo.OrdinaryNpcVO;
 import com.holzyn.actor.shared.port.PromptCatalog;
 import com.holzyn.actor.shared.port.UsageMeter;
-import com.holzyn.actor.shared.dto.WorldLocationView;
-import com.holzyn.actor.shared.dto.WorldSettingView;
+import com.holzyn.actor.shared.dto.world.WorldLocationView;
+import com.holzyn.actor.shared.dto.world.WorldSettingView;
 import com.holzyn.actor.shared.kernel.SimClock;
-import com.holzyn.actor.shared.port.LocationQueryPort;
-import com.holzyn.actor.shared.port.WorldMacroLedgerPort;
-import com.holzyn.actor.shared.port.WorldSeedPort;
+import com.holzyn.actor.shared.port.world.LocationQueryPort;
+import com.holzyn.actor.shared.port.world.WorldMacroLedgerPort;
+import com.holzyn.actor.shared.port.worldgen.RelationWebPort;
+import com.holzyn.actor.shared.port.worldgen.WorldSeedPort;
+import com.holzyn.actor.shared.dto.worldgen.RelationSlotView;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.core.json.JsonReadFeature;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 import java.time.LocalDateTime;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.Deque;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -64,6 +72,7 @@ import java.util.Map;
 import java.util.Random;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
@@ -176,6 +185,14 @@ public class OrdinaryNpcService {
     /** 解析失败时原始 AI 输出的日志截断长度（超出丢弃，避免日志爆行） */
     private static final int RAW_LOG_LIMIT = 500;
 
+    /**
+     * Excerpt length for a batch reply that could not be parsed.
+     *
+     * <p>Longer than {@link #RAW_LOG_LIMIT} because this excerpt has to answer one question: where did
+     * the reply stop being JSON? A 500-character head cannot reach the break in a 9,000-token batch.</p>
+     */
+    private static final int PARSE_LOG_LIMIT = 900;
+
     /** 居民 11 维档案的落库来源标记（{@link PersonaService#savePersona} 的 source 入参） */
     private static final String SOURCE_GENERATED = "generated";
 
@@ -206,7 +223,7 @@ public class OrdinaryNpcService {
     private final ActorCharacterRepository npcRepository;
     private final ActorNpcFieldDictRepository fieldDictRepository;
     private final ActorCrowdRuntimeRepository runtimeRepository;
-    private final com.holzyn.actor.shared.port.ProjectPort projectPort;
+    private final com.holzyn.actor.shared.port.project.ProjectPort projectPort;
     private final WorldSeedPort worldSettingRepository;
     private final LocationQueryPort worldLocationRepository;
     private final com.holzyn.actor.shared.port.IdentityPort identityPort;
@@ -214,18 +231,30 @@ public class OrdinaryNpcService {
     private final com.holzyn.actor.shared.port.UsageMeter usageMeter;
     private final com.holzyn.actor.shared.port.PromptCatalog promptCatalog;
     private final SimClock worldClockService;
-    private final com.holzyn.actor.shared.port.WorldEventPublishPort worldEventPublishPort;
-    private final com.holzyn.actor.shared.port.WorldEventQueryPort worldEventQueryPort;
+    private final com.holzyn.actor.shared.port.world.WorldEventPublishPort worldEventPublishPort;
+    private final com.holzyn.actor.shared.port.world.WorldEventQueryPort worldEventQueryPort;
     private final ObjectMapper objectMapper;
     /** BrainProfile：普通 NPC 生成入库自动建脑力配置行（ensureProfile 失败仅告警，不阻断业务） */
-    private final com.holzyn.actor.shared.port.AgentBrainPort agentBrainPort;
+    private final com.holzyn.actor.shared.port.agent.AgentBrainPort agentBrainPort;
     /** 运行态访问器：作息状态机 state/lastAction/dailyPlanJson 唯一读写入口（actor_state） */
     private final NpcActivityStateService npcActivityStateService;
     /** 人格档案端口：批量决策 Prompt 读 11 维分片 / 建档 / 空档案判定（无档案返回空串 → 回退扁平字段兜底） */
-    private final com.holzyn.actor.shared.port.PersonaPort personaPort;
+    private final com.holzyn.actor.shared.port.growth.PersonaPort personaPort;
 
     /**
-     * 确定性随机源（R4b-B2；施工图 §4.6 / P150）。
+     * Relation web of this world, read for the open slots a resident batch fills.
+     *
+     * It is a port rather than the worldgen service because the web is authored by world
+     * generation and this module only consumes the demand; the fill step must keep working when the
+     * web is missing, which is why every call here degrades to "no slots" instead of failing.
+     */
+    private final RelationWebPort relationWebPort;
+
+    /** Settles the filled slots once the resident rows exist; failures cost edges, never the batch. */
+    private final RelationFillSettlement relationFillSettlement;
+
+    /**
+ * 确定性随机源（施工图 §4.6 / P150）。
      *
      * <p><b>它取代的是「一个 Stream 贯穿整个循环」</b>：改造前 {@code scheduleProgrammaticByGameHour}
      * 在循环外建一个 {@code new Random()}，循环内每个居民都从同一条流里取——于是「谁先被调度」决定了
@@ -245,8 +274,8 @@ public class OrdinaryNpcService {
      * <p><b>字段名沿用 legacy 的 {@code engineRepository}</b>：R03 冻结库按
      * {@code 类名.字段名} 记违规、只减不增，改名即算新增违规（AGENTS §8.1.2 补充）。</p>
      */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.holzyn.actor.shared.port.AgentRuntimePort engineRepository;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.holzyn.actor.shared.port.agent.AgentRuntimePort engineRepository;
 
     /**
      * 调用追踪上下文（{@code AiCallContext} 的契约面；null=不追踪，调用照常）。
@@ -254,7 +283,7 @@ public class OrdinaryNpcService {
      * <p><b>为什么是 setter 注入</b>：本类原先没有「追踪上下文」依赖（legacy 直接调
      * {@code AiCallContext} 静态方法），字段注入会新增一条 R03 违规、把
      * {@code ArchitectureTest} 打红；setter 不在 R03 判定面内、语义等同。字段名沿用
-     * legacy 的 {@code traceContextPort} 只为可读性。R7 契约收口时统一清零。</p>
+ * legacy 的 {@code traceContextPort} 只为可读性。 契约收口时统一清零。</p>
      */
     private com.holzyn.actor.shared.port.TraceContextPort traceContextPort;
 
@@ -265,22 +294,66 @@ public class OrdinaryNpcService {
     }
 
     /** 世界沙盘 S1：人群逐时调度后同步沙盘状态（字段注入保持构造器不变；居民状态/动作 → actor_sandbox_state） */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.holzyn.actor.shared.port.SandboxStatePort worldSandboxStateService;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.holzyn.actor.shared.port.map.SandboxStatePort worldSandboxStateService;
 
     /** 状态；字段注入保持构造器不变） */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.holzyn.actor.domain.npc.state.service.NpcStateService npcStateService;
 
     /**
-     * 宏观社会演化系统：人群行动微观入账挂钩（驱动/程序化双路径 → 宏观指标
-     * 折算流水；字段注入保持构造器不变，null=未装配跳过）
+     * 宏观社会演化系统：人群行动微观入账挂钩（驱动/程序化双路径 → 宏观指标 折算流水）。
      */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @org.springframework.beans.factory.annotation.Autowired
     private WorldMacroLedgerPort macroLedgerService;
 
-    /** 静态 ObjectMapper（纯逻辑静态解析复用，避免重复创建） */
+    /** Shared mapper for static parsing helpers; avoiding a new instance per call. */
     private static final ObjectMapper MAPPER = new ObjectMapper();
+
+    /**
+     * Reader for model replies that are almost JSON.
+     *
+     * <p>Batches are generated with {@code jsonMode=false} because the reply is a top-level array, and
+     * long Chinese text values then arrive with literal newlines inside the string — which strict JSON
+     * rejects. One such character used to drop the whole batch to zero residents even though every
+     * object was complete, so the recovery path reads with these four allowances; the unquoted-name one
+     * covers a property whose opening quote the model dropped.</p>
+     */
+    private static final ObjectMapper LENIENT = JsonMapper.builder()
+            .enable(JsonReadFeature.ALLOW_UNESCAPED_CONTROL_CHARS)
+            .enable(JsonReadFeature.ALLOW_BACKSLASH_ESCAPING_ANY_CHARACTER)
+            .enable(JsonReadFeature.ALLOW_TRAILING_COMMA)
+            .enable(JsonReadFeature.ALLOW_UNQUOTED_PROPERTY_NAMES)
+            .build();
+
+    /**
+     * A property name that lost its opening quote, as in {@code ,self_efficacy":{...}}.
+     *
+     * The tolerant reader accepts the name unprotected but keeps the trailing quote, so the key would
+     * never bind to the record field it names and that whole dimension would be dropped. Quoting it
+     * restores the key instead of silently losing the value.
+     */
+    private static final Pattern MISSING_KEY_QUOTE =
+            Pattern.compile("([,{]\\s*)([A-Za-z_][A-Za-z0-9_]*)\"(\\s*:)");
+
+    /**
+     * An array bracket written where a property name belongs, as in {@code ,["dialect":}.
+     *
+     * No valid document opens an array and then writes a key and a colon, so the bracket is an
+     * insertion; dropping it keeps the property and its value. Left alone, the brace tracking behind
+     * it shifts by one frame and a complete resident is discarded.
+     */
+    private static final Pattern STRAY_ARRAY_OPEN =
+            Pattern.compile("\\[\\s*(\"[^\"\\n]{1,64}\"\\s*:)");
+
+    /**
+     * Braces appended to a line that lost its tail.
+     *
+     * A record that finished writing every dimension and then omitted its closing braces is repaired;
+     * a line with more than this many frames still open is not a record with a lost tail, and closing
+     * it would pass a partial archive off as a whole one.
+     */
+    private static final int MAX_REPAIRED_CLOSERS = 2;
 
     /**
      * crowd 批量 AI（npc_crowd_decision 归属级）运行时停用判定——all-npc-hourly=true 时
@@ -296,8 +369,8 @@ public class OrdinaryNpcService {
      *
      * <p><b>字段名沿用 legacy 的 {@code growthProperties}</b>（R03 冻结库按字段名记违规，见上）。</p>
      */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.holzyn.actor.shared.port.GrowthRuntimePort growthProperties;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.holzyn.actor.shared.port.growth.GrowthRuntimePort growthProperties;
 
     /**
      * 成长域「全员逐时」开关（配置以端口形式读取，npc 不再 import {@code GrowthProperties}）。
@@ -305,7 +378,7 @@ public class OrdinaryNpcService {
      * @return true=普通 NPC 已由世界引擎逐人决策
      */
     private boolean crowdBatchAiByGrowth() {
-        return growthProperties != null && growthProperties.allNpcHourly();
+        return growthProperties.allNpcHourly();
     }
 
     /** 事件感知阈值：事件重要度 ≥ 该值视为可打断普通 NPC 当日计划的「重大事件」（默认 3） */
@@ -341,6 +414,28 @@ public class OrdinaryNpcService {
      * 服务重启或用户在预览里改名会取不到——届时跳过档案、结构列照常入库（零阻断，可稍后补建）。</p>
      */
     private final Map<String, String> pendingPersonaJson = new LinkedHashMap<>();
+
+    /**
+     * 语言指纹维键（{@code PersonaSchema.Dims.VOICE} 的字面值）。
+     * <p>npc 模块只依赖 {@code actor-shared} 契约、不引 growth 的档案模型，所以这里按维键字符串传；
+     * 键名变更是档案契约级变更，会先在上游 {@code PersonaSchema} 落定，本常量随之同步。</p>
+     */
+    private static final List<String> VOICE_DIM = List.of("voice");
+
+    /**
+     * 语言指纹兜底线程（每任务一条虚拟线程）。
+     * <p><b>为什么必须出事务</b>：人工新增居民走 {@link #create()}，它带 {@code @Transactional}；
+     * 而补建语言指纹要调 AI（数十秒级）——架构不变量禁止在事务里调用 AI。做法是提交后再补，
+     * 与档案服务「人物知识卡提交后同步」同一套路：新增照常秒回，指纹随后就位。</p>
+     */
+    private final java.util.concurrent.ExecutorService voiceBackfillExecutor =
+            java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor();
+
+    /** 停机时收掉补建线程，避免虚拟线程泄漏 */
+    @jakarta.annotation.PreDestroy
+    void shutdownVoiceBackfillExecutor() {
+        voiceBackfillExecutor.shutdown();
+    }
 
     // ==================== 查询条件（多字段筛选 + 排序） ====================
 
@@ -522,6 +617,8 @@ public class OrdinaryNpcService {
         ensureProfileQuietly(saved.getId());
         // 世界沙盘 S2：新增居民 → npc:join 广播 + 惰性建状态行（失败隔离不阻断新增）
         publishJoinQuietly(projectId, saved);
+        // 人工新增没有生成期档案：至少把语言指纹建起来（提交后异步、1 次 AI 调用、失败不阻断）
+        ensureVoiceAfterCommit(saved.getProjectId(), saved.getId(), saved.getName(), "手动新增");
         return toVO(saved, Map.of());
     }
 
@@ -612,6 +709,7 @@ public class OrdinaryNpcService {
         npcRepository.findByProjectIdAndDeletedOrderByIdAsc(projectId, 0)
                 .forEach(n -> used.add(n.getName()));
         int saved = 0;
+        List<RelationFillSettlement.Saved> filled = new ArrayList<>();
         for (OrdinaryNpcDTO dto : items) {
             if (dto == null || dto.name() == null || dto.name().isBlank()) continue;
             String nm = dto.name().trim();
@@ -631,9 +729,23 @@ public class OrdinaryNpcService {
             // 世界沙盘 S2：批量入库同样广播 npc:join + 惰性建状态行（失败隔离不阻断入库）
             publishJoinQuietly(projectId, persisted);
             saved++;
+            filled.add(new RelationFillSettlement.Saved(nm, persisted.getId()));
         }
         log.info("[普通NPC] 项目 {} 批量入库 {} 条（提交 {} 条）", projectId, saved, items.size());
+        settleRelationFills(projectId, filled);
         return saved;
+    }
+
+    /** Closes the slots this batch filled; a failure here costs edges, never the inserted residents. */
+    private void settleRelationFills(Long projectId, List<RelationFillSettlement.Saved> filled) {
+        if (filled.isEmpty()) {
+            return;
+        }
+        try {
+            relationFillSettlement.settle(projectId, filled);
+        } catch (RuntimeException e) {
+            log.warn("[居民补位] 结算异常（居民已入库，不阻断）：project={}，原因={}", projectId, e.getMessage());
+        }
     }
 
     /**
@@ -663,9 +775,7 @@ public class OrdinaryNpcService {
      */
     private void publishJoinQuietly(Long projectId, ActorCharacter npc) {
         try {
-            if (worldSandboxStateService != null) {
-                worldSandboxStateService.publishJoin(projectId, NpcRefs.of(npc.getId()), CONTRACT_TYPE_COMMON, npc.getName());
-            }
+            worldSandboxStateService.publishJoin(projectId, NpcRefs.of(npc.getId()), CONTRACT_TYPE_COMMON, npc.getName());
         } catch (Exception e) {
             log.warn("[沙盘状态] 居民 join 广播失败（隔离继续）: npc={} : {}", npc.getId(), e.getMessage());
         }
@@ -680,20 +790,18 @@ public class OrdinaryNpcService {
      */
     private void publishLeaveQuietly(Long projectId, ActorCharacter npc) {
         try {
-            if (worldSandboxStateService != null) {
-                worldSandboxStateService.publishLeave(projectId, NpcRefs.of(npc.getId()), CONTRACT_TYPE_COMMON, npc.getName());
-            }
+            worldSandboxStateService.publishLeave(projectId, NpcRefs.of(npc.getId()), CONTRACT_TYPE_COMMON, npc.getName());
         } catch (Exception e) {
             log.warn("[沙盘状态] 居民 leave 广播失败（隔离继续）: npc={} : {}", npc.getId(), e.getMessage());
         }
     }
 
     /**
-     * 统计（总数/主次分类字段分布/归属分布），供页面头部统计展示。
-     * 主/次分类字段来自项目调度运行时（AI 选出）。
-     * <p>只统计主表 {@code type='common'} 的行。</p>
+     * Head count of the residents plus the distribution over the primary field, the secondary field, the
+     * affiliation and the age bands, for the page header.
      *
-     * @param projectId 项目 ID
+     * Only rows of {@code type='common'} are counted. The primary and secondary fields are the ones the
+     * scheduling runtime picked for this project, so an unconfigured field comes back empty.
      */
     @Transactional(readOnly = true)
     public Map<String, Object> stats(Long projectId) {
@@ -709,10 +817,36 @@ public class OrdinaryNpcService {
         r.put("byPrimary", fieldDistribution(all, primary));
         r.put("bySecondary", fieldDistribution(all, secondary));
         r.put("byAffiliation", fieldDistribution(all, FIELD_AFFILIATION));
+        r.put("byAge", ageDistribution(all));
         return r;
     }
 
-    /** 按字段统计分布（值→人数；未配置字段返回空；未填该字段的居民不参与分布） */
+    /**
+     * Age distribution of the residents, keyed by band label.
+     *
+     * It sits next to the field distributions because the generation plan is only worth anything if it can
+     * be checked afterwards: a page that shows occupations but not ages cannot tell whether the town came
+     * out young or ageing. Residents without an age are skipped.
+     */
+    private static Map<String, Long> ageDistribution(List<ActorCharacter> npcs) {
+        Map<String, Long> by = new LinkedHashMap<>();
+        for (AgeDemography.Cohort cohort : AgeDemography.Cohort.values()) {
+            AgeDemography.Span span = AgeDemography.Mode.RESIDENT.span(cohort);
+            long n = 0;
+            for (ActorCharacter npc : npcs) {
+                Integer age = npc.getAge();
+                if (age != null && span.contains(age)) {
+                    n++;
+                }
+            }
+            if (n > 0) {
+                by.put(span.label(), n);
+            }
+        }
+        return by;
+    }
+
+    /** Value to head count over one field; an unconfigured field returns empty, residents without a value are skipped. */
     private static Map<String, Long> fieldDistribution(List<ActorCharacter> npcs, String field) {
         Map<String, Long> by = new LinkedHashMap<>();
         if (field == null || !CLASSIFY_FIELDS.contains(field)) return by;
@@ -753,6 +887,20 @@ public class OrdinaryNpcService {
      *
      * @return 拟定预览（fields + classification）
      */
+    /**
+     * Completion demand appended to the user prompt when the previous answer came back empty.
+     *
+     * <p>Repeating the same prompt usually yields another empty array, so the retry has to say
+     * outright that the last round was empty, that this round may not be, and how low the bar is.
+     * Only then does the model leave the cautious "the setting does not say it, so I will not invent
+     * it" stance.</p>
+     */
+    private static final String EMPTY_DICT_RETRY_HINT = "\n\n【Completion requirements】\n"
+            + "The previous round returned nothing. This round none of the three field groups may be"
+            + " empty: give at least one level-1 race under race, at least four affiliations and at"
+            + " least five occupations. Where the setting does not spell them out, infer them from the"
+            + " era, the region and the existing roster, and note the basis in source.";
+
     public FieldDictPreviewVO generateFieldDict(Long projectId) {
         requireProject(projectId);
         Long userId = identityPort.currentUserId();
@@ -767,36 +915,139 @@ public class OrdinaryNpcService {
         Exception lastError = null;
         for (int attempt = 1; attempt <= MAX_RETRY; attempt++) {
             try {
+                // 首次用标准提示词；输出为空时追加补全要求，避免同一段提示词反复得到空字典
+                String attemptPrompt = attempt == 1 ? prompt : prompt + EMPTY_DICT_RETRY_HINT;
                 AiChatRequest req = new AiChatRequest(null, List.of(
                         new AiChatRequest.ChatMessage("system", systemPrompt(userId, projectId,
                                 PromptCatalog.CODE_CROWD_CATEGORY,
                                 ph("world_name", worldName(projectId), "world_setting", world))),
-                        new AiChatRequest.ChatMessage("user", prompt)), 0.3, DICT_MAX_TOKENS, true);
+                        new AiChatRequest.ChatMessage("user", attemptPrompt)), 0.3, DICT_MAX_TOKENS, true);
                 AiChatResult result = tracedAiCall("crowd_category_gen", null, () ->
                         aiChatGateway.chatCompletion(userId, projectId, null, req));
                 FieldDictPreviewVO preview = parseFieldDict(result.content());
                 int tokenIn = result.promptTokens() == null ? 0 : result.promptTokens();
                 int tokenOut = result.completionTokens() == null ? 0 : result.completionTokens();
                 log.info("[字段字典] AI 输出：{}", result.content());
-                log.info("[字段字典] 任务结束：项目={} 耗时={}ms tokens={}/{} 主字段={} 次字段={} race={} affiliation={} occupation={}",
-                        projectId, System.currentTimeMillis() - start, tokenIn, tokenOut,
-                        preview.primaryField(), preview.secondaryField(),
-                        preview.fields().getOrDefault(FIELD_RACE, List.of()).size(),
-                        preview.fields().getOrDefault(FIELD_AFFILIATION, List.of()).size(),
-                        preview.fields().getOrDefault(FIELD_OCCUPATION, List.of()).size());
+                // 空输出同样是一次真实调用，用量照记，便于成本账本对齐
                 recordUsage(userId, projectId, null, result.providerId(), result.model(), "crowd_category_gen",
                         result.promptTokens(), result.completionTokens(),
                         result.cacheHitTokens(), result.cacheMissTokens(),
                         (int) (System.currentTimeMillis() - start));
-                return preview;
+                int total = dictSize(preview);
+                if (total > 0) {
+                    log.info("[字段字典] 任务结束：项目={} 耗时={}ms tokens={}/{} 主字段={} 次字段={} race={} affiliation={} occupation={}",
+                            projectId, System.currentTimeMillis() - start, tokenIn, tokenOut,
+                            preview.primaryField(), preview.secondaryField(),
+                            preview.fields().getOrDefault(FIELD_RACE, List.of()).size(),
+                            preview.fields().getOrDefault(FIELD_AFFILIATION, List.of()).size(),
+                            preview.fields().getOrDefault(FIELD_OCCUPATION, List.of()).size());
+                    return preview;
+                }
+                lastError = new BizException(400, "AI 输出空字段字典（0 条）");
+                log.warn("[字段字典] 项目 {} 第 {} 次输出为空（0 条），{}", projectId, attempt,
+                        attempt < MAX_RETRY ? "追加补全要求后重试" : "改用角色名册兜底");
             } catch (Exception e) {
                 lastError = e;
                 log.warn("[字段字典] 项目 {} 第 {} 次失败: {}", projectId, attempt, e.getMessage());
             }
         }
-        log.warn("[字段字典] 任务失败：项目={} 耗时={}ms：{}", projectId, System.currentTimeMillis() - start,
+        // 初始化链路不能因为一次「模型偷懒」整步失败：用既有角色名册拼一套可用值，
+        // 保证普通居民仍能生成，而不是把世界卡在「没有普通 NPC」的半成品状态。
+        FieldDictPreviewVO fallback = buildFallbackFieldDict(
+                npcRepository.findByProjectIdAndDeletedOrderByIdAsc(projectId, 0));
+        log.warn("[字段字典] AI 拟定未产出有效值，改用角色名册兜底：项目={} 耗时={}ms 条数={} 原因={}",
+                projectId, System.currentTimeMillis() - start, dictSize(fallback),
                 lastError == null ? "未知错误" : lastError.getMessage());
-        throw new BizException(400, "字段字典拟定失败：" + friendlyError(lastError) + "，请稍后重试");
+        return fallback;
+    }
+
+    /** 字段字典条目总数（race + affiliation + occupation）。 */
+    static int dictSize(FieldDictPreviewVO preview) {
+        if (preview == null || preview.fields() == null) {
+            return 0;
+        }
+        return preview.fields().values().stream().mapToInt(list -> list == null ? 0 : list.size()).sum();
+    }
+
+    /**
+     * 角色名册兜底：AI 未产出字段字典时，用既有角色的种族/归属/职业拼出一套可用值。
+     *
+     * <p>取值全部来自库内已有角色档案，不凭空编造；职业里「磨豆腐，卖豆腐」这类合并写法按
+     * 中英文逗号、顿号、斜杠拆开。三个字段都兜底到最低可用值，保证普通居民生成不会被空字典卡死。</p>
+     *
+     * @param characters 项目内角色（含核心角色；可为空列表）
+     *
+     * @return 兜底后的字段字典预览（主字段=归属，次字段=职业）
+     */
+    static FieldDictPreviewVO buildFallbackFieldDict(List<ActorCharacter> characters) {
+        Map<String, List<FieldDictVO>> fields = new LinkedHashMap<>();
+        fields.put(FIELD_RACE, new ArrayList<>());
+        fields.put(FIELD_AFFILIATION, new ArrayList<>());
+        fields.put(FIELD_OCCUPATION, new ArrayList<>());
+        Set<String> raceSeen = new LinkedHashSet<>();
+        Set<String> affiliationSeen = new LinkedHashSet<>();
+        Set<String> occupationSeen = new LinkedHashSet<>();
+        for (ActorCharacter character : characters == null ? List.<ActorCharacter>of() : characters) {
+            if (character == null) {
+                continue;
+            }
+            String name = character.getName() == null ? "" : character.getName();
+            String title = character.getTitle() == null ? "" : character.getTitle().trim();
+            String source = "角色名册：" + name + (title.isEmpty() ? "" : "（" + title + "）");
+            String race = trimToNull(character.getRace());
+            if (race != null && raceSeen.add(race) && raceSeen.size() <= DICT_L1_MAX) {
+                fields.get(FIELD_RACE).add(new FieldDictVO(FIELD_RACE, truncate(race, RACE_MAX),
+                        truncate("本地居民", SUB_RACE_MAX), truncate(source, SOURCE_MAX)));
+            }
+            for (String affiliation : splitValues(character.getAffiliation())) {
+                if (affiliationSeen.add(affiliation) && affiliationSeen.size() <= DICT_L1_MAX) {
+                    fields.get(FIELD_AFFILIATION).add(new FieldDictVO(FIELD_AFFILIATION,
+                            truncate(affiliation, AFFILIATION_MAX), null, truncate(source, SOURCE_MAX)));
+                }
+            }
+            for (String occupation : splitValues(character.getOccupation())) {
+                if (occupationSeen.add(occupation) && occupationSeen.size() <= DICT_L1_MAX) {
+                    fields.get(FIELD_OCCUPATION).add(new FieldDictVO(FIELD_OCCUPATION,
+                            truncate(occupation, OCCUPATION_MAX), null, truncate(source, SOURCE_MAX)));
+                }
+            }
+        }
+        if (fields.get(FIELD_RACE).isEmpty()) {
+            fields.get(FIELD_RACE).add(new FieldDictVO(FIELD_RACE, "人类", "本地居民", "兜底：按人类聚落推断"));
+        }
+        if (fields.get(FIELD_AFFILIATION).isEmpty()) {
+            fields.get(FIELD_AFFILIATION).add(new FieldDictVO(FIELD_AFFILIATION, "本镇街坊", null,
+                    "兜底：按镇内街坊关系推断"));
+        }
+        if (fields.get(FIELD_OCCUPATION).isEmpty()) {
+            fields.get(FIELD_OCCUPATION).add(new FieldDictVO(FIELD_OCCUPATION, "农户", null,
+                    "兜底：按农业聚落常见营生推断"));
+        }
+        return new FieldDictPreviewVO(FIELD_AFFILIATION, FIELD_OCCUPATION, fields);
+    }
+
+    /** 多值字段拆分（角色档案里「磨豆腐，卖豆腐」这类合并写法）。 */
+    private static List<String> splitValues(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return List.of();
+        }
+        List<String> out = new ArrayList<>();
+        for (String part : raw.split("[，,、/]")) {
+            String value = part.trim();
+            if (!value.isEmpty() && !"无固定归属".equals(value) && !"无".equals(value)) {
+                out.add(value);
+            }
+        }
+        return out;
+    }
+
+    /** 去空白；空白串返回 null。 */
+    private static String trimToNull(String value) {
+        if (value == null) {
+            return null;
+        }
+        String trimmed = value.trim();
+        return trimmed.isEmpty() ? null : trimmed;
     }
 
     /**
@@ -992,30 +1243,23 @@ public class OrdinaryNpcService {
         return out;
     }
 
-    // ==================== AI 批量生成（SSE） ====================
+    // ==================== AI batch generation (SSE) ====================
 
     /**
-     * AI 分批生成普通型 NPC（预览，不落库）。
-     * <p>流程：校验字段字典存在 + 世界观存在 → 按每批 {@link #effectiveBatchSize()} 人（默认
-     * {@link #GEN_PERSONA_BATCH_DEFAULT}）循环调用 AI（依据世界观 + 字段字典 + 地点清单 + 已存在名单），
-     * 解析（结构列草稿 + 每位居民的 11 维档案原文）并过滤重名 → 档案原文暂存
-     * （见 {@link #pendingPersonaJson}）→ 逐条回调（SSE 逐条推送 + 后端逐条日志）→ 全部完成后回调 done。
-     * 单批失败自动重试 {@link #MAX_RETRY} 次后跳过继续。</p>
-     * <p>生成字段（种族/次级种族/归属/职业/所在地）必须从字段字典/地点清单中选取，避免 OOC；
-     * 不含关系（关系在 NPC 生成后单独生成）。<b>本方法只产出预览</b>：profileId（{@code actor_profile} 行）
-     * 要等确认后 {@link #batchSave} 才创建，11 维档案因此暂存到那时落库（零额外 AI 调用）。</p>
+     * Generates ordinary residents in batches and streams each one out as a preview; nothing is stored
+     * here.
      *
-     * @param projectId 项目 ID
-     *
-     * @param count 目标生成数量（1~500）
-     *
-     * @param progress 进度回调（可为 null）
+     * Structure fields must be picked from the field dictionary and the location list, otherwise the
+     * reply reads as out of world; relations are built after the residents exist. Only drafts are
+     * produced: the {@code actor_profile} row appears on confirm through {@link #batchSave}, so the
+     * eleven-dimension archives are stashed until then and cost no extra AI call. A batch that keeps
+     * failing is retried {@link #MAX_RETRY} times and then rescued person by person.
      */
     public void generateStream(Long projectId, int count, GenerateProgress progress) {
         requireProject(projectId);
         Long userId = identityPort.currentUserId();
         int target = Math.max(1, Math.min(MAX_NPC, count));
-        // 收口：带档案生成的有效批大小（默认 5；由单人 11 维档案的 token 预算决定，见 effectiveBatchSize）
+        // Batch size that still fits an eleven-dimension archive per resident (see effectiveBatchSize).
         int batchSize = effectiveBatchSize();
         Map<String, List<ActorNpcFieldDict>> dict = fieldDictEntities(projectId);
         if (dict.get(FIELD_RACE).isEmpty() || dict.get(FIELD_AFFILIATION).isEmpty()) {
@@ -1027,7 +1271,7 @@ public class OrdinaryNpcService {
         if (world.isBlank()) {
             throw new BizException(400, "当前项目暂无世界观设定，请先完善世界观再生成居民");
         }
-        // 已存在姓名
+        // Names already in use
         Set<String> usedNames = new LinkedHashSet<>();
         npcRepository.findByProjectIdAndDeletedOrderByIdAsc(projectId, 0).forEach(c -> {
             if (c.getName() != null && !c.getName().isBlank()) {
@@ -1036,72 +1280,34 @@ public class OrdinaryNpcService {
         });
 
         log.info("[居民生成] 任务开始：项目={} 目标={} 每批={}", projectId, target, batchSize);
+        RelationFillPlan.Plan fillPlan = relationFillPlan(projectId, target);
+        log.info("[居民生成] 补位计划：{}", fillPlan.summary());
         long start = System.currentTimeMillis();
         if (progress != null) progress.onStart(target, batchSize);
         int generated = 0;
         int batchNo = 0;
         int failedBatches = 0;
+        int seat = 0;
+        List<Integer> plannedAges = new ArrayList<>();
         for (int remaining = target; remaining > 0; ) {
             batchNo++;
             int need = Math.min(batchSize, remaining);
+            // A batch never straddles the slot/circle boundary: one circle has to be written by one
+            // reply, otherwise half of a group of old acquaintances arrives without the other half.
+            List<RelationFillPlan.Unit> seats = fillPlan.slice(seat, need);
+            if (!seats.isEmpty()) {
+                need = seats.size();
+            }
             remaining -= need;
+            int offset = seat;
+            seat += seats.size();
             boolean batchOk = false;
             Exception lastError = null;
+            List<GeneratedResident> valid = new ArrayList<>();
             for (int attempt = 1; attempt <= MAX_RETRY; attempt++) {
                 try {
-                    String existingText = usedNames.isEmpty() ? "（暂无）" : String.join("、", usedNames);
-                    Map<String, Object> placeholders = ph(
-                            "world_name", worldName(projectId),
-                            "world_setting", world,
-                            "field_dict", dictText,
-                            "locations", locations,
-                            "existing_names", existingText,
-                            "count", String.valueOf(need));
-                    String prompt = renderPrompt(userId, projectId,
-                            PromptCatalog.CODE_CROWD_NPC_GEN, placeholders);
-                    AiChatRequest req = new AiChatRequest(null, List.of(
-                            new AiChatRequest.ChatMessage("system", systemPrompt(userId, projectId,
-                                    PromptCatalog.CODE_CROWD_NPC_GEN, placeholders)),
-                            new AiChatRequest.ChatMessage("user", prompt)), 0.5, NPC_MAX_TOKENS, false);
-                    // jsonMode=false：本场景顶层即 JSON 数组。deepseek-v4-flash 在 response_format=json_object
-                    // 约束下会把「一批居民」折叠成单个对象（实测只回 1 位），关掉约束后稳定返回整批数组。
-                    AiChatResult result = tracedAiCall("ordinary_npc_gen", null, () ->
-                            aiChatGateway.chatCompletion(userId, projectId, null, req));
-                    // 收口：数组元素 = 结构列草稿 + 该居民的 11 维档案原文（同批产出，零额外 AI 调用）
-                    List<GeneratedResident> parsed = parseGeneratedResidents(result.content());
-                    // 过滤重名（已存在 + 本次已生成），去重后逐条回调
-                    List<GeneratedResident> valid = new ArrayList<>();
-                    for (GeneratedResident r : parsed) {
-                        String nm = r.draft().name() == null ? "" : r.draft().name().trim();
-                        if (nm.isEmpty() || !usedNames.add(nm)) continue;
-                        valid.add(r);
-                    }
-                    int withPersona = 0;
-                    for (GeneratedResident r : valid) {
-                        OrdinaryNpcDraftVO d = r.draft();
-                        generated++;
-                        // 档案原文暂存：profileId 要等"确认落库"时才存在（见 pendingPersonaJson 注释）
-                        if (r.personaJson() == null || r.personaJson().isBlank()) {
-                            log.warn("[居民生成] 居民 {} 的 AI 输出未含 11 维档案 dims"
-                                    + "（结构列照常入库、档案本次跳过）：项目={}", d.name(), projectId);
-                        } else {
-                            stashPersona(projectId, d.name(), r.personaJson());
-                            withPersona++;
-                        }
-                        log.info("[居民生成] 已生成居民 #{}：{}（{} / {} / {}）", generated,
-                                d.name(), d.race(), d.subRace(), d.affiliation());
-                        if (progress != null) progress.onNpc(d, generated);
-                    }
-                    int tokenIn = result.promptTokens() == null ? 0 : result.promptTokens();
-                    int tokenOut = result.completionTokens() == null ? 0 : result.completionTokens();
-                    log.info("[居民生成] 第 {} 批输出：{}", batchNo, result.content());
-                    log.info("[居民生成] 第 {} 批完成：识别 {} 条 有效 {} 条（含档案 {} 条）已生成 {}/{} 耗时={}ms tokens={}/{}",
-                            batchNo, parsed.size(), valid.size(), withPersona, generated, target,
-                            System.currentTimeMillis() - start, tokenIn, tokenOut);
-                    recordUsage(userId, projectId, null, result.providerId(), result.model(), "ordinary_npc_gen",
-                            result.promptTokens(), result.completionTokens(),
-                            result.cacheHitTokens(), result.cacheMissTokens(),
-                            (int) (System.currentTimeMillis() - start));
+                    valid = generateBatch(userId, projectId, need, dictText, locations, world, usedNames,
+                            batchNo, need, -1, fillPlan, offset);
                     batchOk = true;
                     break;
                 } catch (Exception e) {
@@ -1110,14 +1316,351 @@ public class OrdinaryNpcService {
                 }
             }
             if (!batchOk) {
-                failedBatches++;
-                log.warn("[居民生成] 第 {} 批失败（已重试 {} 次），跳过继续：{}", batchNo, MAX_RETRY,
-                        lastError == null ? "未知错误" : lastError.getMessage());
+                // A whole batch failed (measured: roughly 23k characters of request against a 16384
+                // output ceiling ends in a read timeout). The old behaviour skipped the batch silently,
+                // so five requested residents produced four and nobody could tell who was missing.
+                // Retrying one person per call rescues whoever can still be generated, and each person
+                // that cannot be rescued is logged with the reason.
+                log.warn("[居民生成] 第 {} 批失败（已重试 {} 次），改为逐个重试 {} 位：{}", batchNo, MAX_RETRY,
+                        need, lastError == null ? "未知错误" : lastError.getMessage());
+                int rescued = 0;
+                for (int i = 0; i < need; i++) {
+                    try {
+                        List<GeneratedResident> one = generateBatch(userId, projectId, 1, dictText, locations,
+                                world, usedNames, batchNo, need, i, fillPlan, offset + i);
+                        valid.addAll(one);
+                        rescued += one.size();
+                    } catch (Exception e) {
+                        log.warn("[居民生成] 第 {} 批单人重试仍失败（第 {}/{} 位）：{}", batchNo, i + 1, need,
+                                e.getMessage());
+                    }
+                }
+                if (rescued == 0) {
+                    failedBatches++;
+                }
+                log.info("[居民生成] 第 {} 批逐个重试结果：{} / {}", batchNo, rescued, need);
+            } else if (valid.size() < need) {
+                // Partial batch: the reply hit the output ceiling, so the completed residents are kept
+                // and only the shortfall is asked for, one person per call. Skipping the gap silently
+                // is what left the world a few residents short of the requested count.
+                int shortfall = need - valid.size();
+                log.warn("[居民生成] 第 {} 批只得到 {}/{} 位，逐个补齐 {} 位", batchNo, valid.size(), need, shortfall);
+                int rescued = 0;
+                for (int i = 0; i < shortfall; i++) {
+                    try {
+                        List<GeneratedResident> one = generateBatch(userId, projectId, 1, dictText, locations,
+                                world, usedNames, batchNo, need, valid.size() + i, fillPlan,
+                                offset + valid.size() + i);
+                        valid.addAll(one);
+                        rescued += one.size();
+                    } catch (Exception e) {
+                        log.warn("[居民生成] 第 {} 批补齐第 {}/{} 位失败：{}", batchNo, i + 1, shortfall,
+                                e.getMessage());
+                    }
+                }
+                if (rescued < shortfall) {
+                    failedBatches++;
+                }
+            }
+            for (GeneratedResident r : valid) {
+                OrdinaryNpcDraftVO d = r.draft();
+                generated++;
+                plannedAges.add(d.age());
+                // The archive is stashed as raw text: profileId only exists once the user confirms (see pendingPersonaJson)
+                if (r.personaJson() == null || r.personaJson().isBlank()) {
+                    log.warn("[居民生成] 居民 {} 的 AI 输出未含 11 维档案 dims"
+                            + "（结构列照常入库、档案本次跳过）：项目={}", d.name(), projectId);
+                } else {
+                    stashPersona(projectId, d.name(), r.personaJson());
+                }
+                log.info("[居民生成] 已生成居民 #{}：{}（{} / {} / {}）", generated,
+                        d.name(), d.race(), d.subRace(), d.affiliation());
+                if (progress != null) progress.onNpc(d, generated);
             }
         }
-        log.info("[居民生成] 任务结束：项目={} 目标={} 实际生成={} 失败批次={} 耗时={}ms",
-                projectId, target, generated, failedBatches, System.currentTimeMillis() - start);
+        log.info("[居民生成] 任务结束：项目={} 目标={} 实际生成={} 失败批次={} 耗时={}ms", projectId, target,
+                generated, failedBatches, System.currentTimeMillis() - start);
+        log.info("[居民生成] 年龄分布：{}", com.holzyn.actor.shared.util.AgeDemography.distribution(
+                "residents", plannedAges, com.holzyn.actor.shared.util.AgeDemography.Mode.RESIDENT));
         if (progress != null) progress.onDone(target, generated, failedBatches);
+    }
+
+    /**
+     * Runs one AI call: builds the prompt, parses the reply, drops duplicate names and returns the usable
+     * residents.
+     *
+     * It is a method of its own because a failed batch is retried one person at a time and the two paths
+     * differ only in {@code need}; two copies would drift apart, and the retry copy is the one that
+     * forgets to meter usage and to filter duplicate names.
+     *
+     * planTotal and slotIndex carry the age plan: a whole batch keeps its own plan, while a person-by-person
+     * rescue reuses the slot it stands for, otherwise every rescued resident comes back as a mature adult.
+     * The reply may hold fewer residents than asked for; an empty list means the model produced nothing
+     * usable.
+     *
+     * The seats of the fill plan are what the batch is for: a slot seat asks for one missing person,
+     * a circle seat for one member of a group that already knows each other. In slot mode the ages
+     * come from the slots, so the cohort plan is not used at all; both plans would otherwise write
+     * two different ages for the same line.
+     */
+    private List<GeneratedResident> generateBatch(Long userId, Long projectId, int need, String dictText,
+                                                  String locations, String world, Set<String> usedNames,
+                                                  int batchNo, int planTotal, int slotIndex,
+                                                  RelationFillPlan.Plan fillPlan, int seat) throws Exception {
+        long start = System.currentTimeMillis();
+        List<RelationFillPlan.Unit> seats = fillPlan == null ? List.of() : fillPlan.slice(seat, need);
+        List<RelationSlotView> slots = fillPlan == null ? List.of() : fillPlan.slotsOf(seats);
+        AgeDemography.Plan agePlan = slots.isEmpty()
+                ? residentAgePlan(projectId, planTotal, batchNo, slotIndex) : null;
+        String existingText = usedNames.isEmpty() ? "（暂无）" : String.join("、", usedNames);
+        Map<String, Object> placeholders = ph(
+                "world_name", worldName(projectId),
+                "world_setting", world,
+                "field_dict", dictText,
+                "locations", locations,
+                "existing_names", existingText,
+                "count", String.valueOf(need));
+        String prompt = renderPrompt(userId, projectId, PromptCatalog.CODE_CROWD_NPC_GEN, placeholders);
+        String life = com.holzyn.actor.shared.util.LifeCondition.batchBlock(need);
+        if (!life.isBlank()) {
+            prompt = prompt + "\n\n" + life;
+        }
+        String cohort = AgeDemography.promptBlockForResidents(agePlan);
+        if (!cohort.isBlank()) {
+            prompt = prompt + "\n\n" + cohort;
+        }
+        String fillBlock = AgeDemography.promptBlockForFill(slots);
+        if (!fillBlock.isBlank()) {
+            prompt = prompt + "\n\n" + fillBlock;
+        }
+        String circleBlock = fillPlan == null ? "" : RelationFillPlan.promptBlockForCircles(fillPlan.circlesOf(seats));
+        if (!circleBlock.isBlank()) {
+            prompt = prompt + "\n\n" + circleBlock;
+        }
+        AiChatRequest req = new AiChatRequest(null, List.of(
+                new AiChatRequest.ChatMessage("system", systemPrompt(userId, projectId,
+                        PromptCatalog.CODE_CROWD_NPC_GEN, placeholders)),
+                new AiChatRequest.ChatMessage("user", prompt)), 0.5, NPC_MAX_TOKENS, false);
+        // jsonMode=false: this scene answers with a top-level JSON array. Under response_format=json_object
+        // the model folded a batch of residents into a single object (one resident per call), and it only
+        // returns the whole array once that constraint is dropped.
+        AiChatResult result = tracedAiCall("ordinary_npc_gen", null, () ->
+                aiChatGateway.chatCompletion(userId, projectId, null, req));
+        List<GeneratedResident> parsed = parseGeneratedResidents(result.content());
+        if (parsed.isEmpty()) {
+            log.warn("[居民生成] 第 {} 批解析不到居民（输出 {} tokens，上限 {}，疑似被输出上限截断）", batchNo,
+                    result.completionTokens() == null ? 0 : result.completionTokens(), NPC_MAX_TOKENS);
+        }
+        parsed = alignAgesToPlan(parsed, agePlan, batchNo);
+        parsed = alignAgesToSlots(parsed, slots, batchNo);
+        rememberFills(projectId, parsed, fillPlan, seats);
+        List<GeneratedResident> valid = new ArrayList<>();
+        for (GeneratedResident r : parsed) {
+            String nm = r.draft().name() == null ? "" : r.draft().name().trim();
+            if (nm.isEmpty() || !usedNames.add(nm)) {
+                continue;
+            }
+            valid.add(r);
+        }
+        log.info("[居民生成] 第 {} 批（要 {} 位）完成：识别 {} 条 有效 {} 条 耗时={}ms tokens={}/{}",
+                batchNo, need, parsed.size(), valid.size(), System.currentTimeMillis() - start,
+                result.promptTokens() == null ? 0 : result.promptTokens(),
+                result.completionTokens() == null ? 0 : result.completionTokens());
+        recordUsage(userId, projectId, null, result.providerId(), result.model(), "ordinary_npc_gen",
+                result.promptTokens(), result.completionTokens(),
+                result.cacheHitTokens(), result.cacheMissTokens(),
+                (int) (System.currentTimeMillis() - start));
+        return valid;
+    }
+
+    /**
+     * Age plan of one generation call.
+     *
+     * A whole batch is planned at once, so the reply covers the planned age mix instead of five adults of
+     * the same age. A single-person retry reuses the slot it stands for: planning that person on its own
+     * would always answer with a mature slot, and a batch rescued person by person would come back all
+     * middle aged.
+     */
+    static AgeDemography.Plan residentAgePlan(Long projectId, int planTotal, int batchNo, int slotIndex) {
+        if (projectId == null || planTotal <= 0) {
+            return new AgeDemography.Plan(AgeDemography.Mode.RESIDENT, List.of());
+        }
+        AgeDemography.Plan batch = AgeDemography.planResidents(projectId, planTotal, batchNo);
+        if (slotIndex < 0 || batch.size() == 0) {
+            return batch;
+        }
+        AgeDemography.Slot slot = batch.slots().get(Math.floorMod(slotIndex, batch.size()));
+        return new AgeDemography.Plan(AgeDemography.Mode.RESIDENT, List.of(new AgeDemography.Slot(
+                0, slot.age(), slot.male(), slot.cohort())));
+    }
+
+    /**
+     * Rewrites the ages a reply put outside the planned bands.
+     *
+     * <p>The structure columns and the 11-dimension archive come from the same reply, so a rewritten age
+     * can disagree with the appearance or the key events written around it. That trade is accepted on
+     * purpose: the band is what makes the world look alive, and it only moves the entries the model
+     * ignored.</p>
+     *
+     * @param residents parsed residents in reply order
+     *
+     * @param plan age plan of this call (may be empty)
+     *
+     * @param batchNo batch number (logging)
+     *
+     * @return residents whose ages follow the plan
+     */
+    static List<GeneratedResident> alignAgesToPlan(List<GeneratedResident> residents,
+                                                           AgeDemography.Plan plan, int batchNo) {
+        if (residents == null || residents.isEmpty() || plan == null || plan.size() == 0) {
+            return residents;
+        }
+        List<Integer> ages = new ArrayList<>(residents.size());
+        for (GeneratedResident r : residents) {
+            ages.add(r.draft().age());
+        }
+        AgeDemography.Correction correction = AgeDemography.align(ages, plan);
+        if (!correction.touched()) {
+            return residents;
+        }
+        List<GeneratedResident> out = new ArrayList<>(residents.size());
+        for (int i = 0; i < residents.size(); i++) {
+            GeneratedResident r = residents.get(i);
+            Integer age = correction.ages().get(i);
+            if (java.util.Objects.equals(age, r.draft().age())) {
+                out.add(r);
+                continue;
+            }
+            OrdinaryNpcDraftVO d = r.draft();
+            out.add(new GeneratedResident(new OrdinaryNpcDraftVO(d.name(), d.gender(), d.race(), d.subRace(),
+                    age, d.affiliation(), d.location(), d.occupation(), d.detail()), r.personaJson()));
+        }
+        log.info("[居民生成] 第 {} 批年龄校正 {} 位 | {}", batchNo, correction.changed(),
+                AgeDemography.distribution("batch", correction.ages(), AgeDemography.Mode.RESIDENT));
+        return out;
+    }
+
+    /**
+     * Clamps the ages of a fill batch into the band each slot declared.
+     *
+     * The band is the promise the relation web made: a mother younger than her child is exactly the
+     * failure the slot exists to prevent. A reply that ignores the band is corrected rather than
+     * dropped, because the person is still usable once the age fits, and the band was derived from
+     * the anchor's age rather than from a distribution.
+     */
+    static List<GeneratedResident> alignAgesToSlots(List<GeneratedResident> residents,
+                                                    List<RelationSlotView> slots, int batchNo) {
+        if (residents == null || residents.isEmpty() || slots == null || slots.isEmpty()) {
+            return residents;
+        }
+        int changed = 0;
+        List<Integer> ages = new ArrayList<>(residents.size());
+        for (int i = 0; i < residents.size(); i++) {
+            Integer age = i < slots.size()
+                    ? clampToSlot(residents.get(i).draft().age(), slots.get(i))
+                    : residents.get(i).draft().age();
+            if (!java.util.Objects.equals(age, residents.get(i).draft().age())) {
+                changed++;
+            }
+            ages.add(age);
+        }
+        if (changed == 0) {
+            return residents;
+        }
+        List<GeneratedResident> out = new ArrayList<>(residents.size());
+        for (int i = 0; i < residents.size(); i++) {
+            GeneratedResident resident = residents.get(i);
+            Integer age = ages.get(i);
+            if (java.util.Objects.equals(age, resident.draft().age())) {
+                out.add(resident);
+                continue;
+            }
+            OrdinaryNpcDraftVO d = resident.draft();
+            out.add(new GeneratedResident(new OrdinaryNpcDraftVO(d.name(), d.gender(), d.race(), d.subRace(),
+                    age, d.affiliation(), d.location(), d.occupation(), d.detail()), resident.personaJson()));
+        }
+        log.info("[居民生成] 第 {} 批按槽位年龄带校正 {} 位", batchNo, changed);
+        return out;
+    }
+
+    /** Age forced into the slot band; a missing age takes the band floor, a missing band takes 18-70. */
+    static Integer clampToSlot(Integer age, RelationSlotView slot) {
+        if (slot == null) {
+            return age;
+        }
+        int min = slot.ageMin() == null ? AgeDemography.MIN_AGE : slot.ageMin();
+        int max = slot.ageMax() == null ? AgeDemography.MAX_AGE : slot.ageMax();
+        if (min > max) {
+            return age;
+        }
+        int value = age == null ? min : age;
+        return Math.max(min, Math.min(max, value));
+    }
+
+    /**
+     * Remembers which seat each generated name was written for.
+     *
+     * The reply is positional, so the mapping is taken by index before duplicate names are filtered:
+     * filtering first would shift every later person onto the wrong seat, and the wrong seat means
+     * the wrong anchor.
+     */
+    private void rememberFills(Long projectId, List<GeneratedResident> residents,
+                               RelationFillPlan.Plan fillPlan, List<RelationFillPlan.Unit> seats) {
+        if (fillPlan == null || seats.isEmpty() || residents.isEmpty()) {
+            return;
+        }
+        int paired = Math.min(residents.size(), seats.size());
+        for (int i = 0; i < paired; i++) {
+            RelationFillPlan.Unit unit = seats.get(i);
+            relationFillSettlement.remember(projectId, residents.get(i).draft().name(), unit.slot(),
+                    unit.circle(), unit.circle() >= 0 ? fillPlan.circles().get(unit.circle()) : null);
+        }
+        if (residents.size() != seats.size()) {
+            log.warn("[居民生成] 补位批次人数与计划不一致：计划 {} 位，回复 {} 位（多出的人按自由居民处理）",
+                    seats.size(), residents.size());
+        }
+    }
+
+    /** The split of one request: which seats fill slots, which ones start a new circle. */
+    private RelationFillPlan.Plan relationFillPlan(Long projectId, int target) {
+        return RelationFillPlan.plan(target, commonNpcs(projectId).isEmpty(),
+                pendingSlots(projectId, target), castCandidates(projectId), placeNames(projectId));
+    }
+
+    /** Slots the relation web still waits for; an unreadable web leaves this batch free-form. */
+    private List<RelationSlotView> pendingSlots(Long projectId, int limit) {
+        try {
+            List<RelationSlotView> slots = relationWebPort.pendingSlots(projectId, limit);
+            return slots == null ? List.of() : slots;
+        } catch (RuntimeException e) {
+            log.warn("[居民生成] 读取待补槽位失败（本批按自由居民生成）：project={}，原因={}",
+                    projectId, e.getMessage());
+            return List.of();
+        }
+    }
+
+    /** Core cast of the project, used as the outward link of a new circle. */
+    private List<RelationFillPlan.CastCandidate> castCandidates(Long projectId) {
+        List<RelationFillPlan.CastCandidate> out = new ArrayList<>();
+        for (ActorCharacter character : npcRepository.findByProjectIdAndDeletedOrderByIdAsc(projectId, 0)) {
+            if (character.getName() == null || character.getName().isBlank()
+                    || NpcRefs.isCommonType(character.getType())) {
+                continue;
+            }
+            out.add(new RelationFillPlan.CastCandidate(character.getName(), character.getLocation()));
+        }
+        return out;
+    }
+
+    /** Place names of the world, cycled through by the new circles. */
+    private List<String> placeNames(Long projectId) {
+        List<String> out = new ArrayList<>();
+        for (WorldLocationView location : worldLocationRepository.locationsOf(projectId)) {
+            if (location.name() != null && !location.name().isBlank()) {
+                out.add(location.name());
+            }
+        }
+        return out;
     }
 
     /**
@@ -1181,7 +1724,7 @@ public class OrdinaryNpcService {
 
     /**
      * 程序化状态机调度（世界模拟用，按游戏小时驱动，替代真实小时）。
-     * <p>B3（世界推进引擎）：保留双参数版供手动调试入口调用（事件 game_hour 回退世界时钟当前值）；
+ * <p>（世界推进引擎）：保留双参数版供手动调试入口调用（事件 game_hour 回退世界时钟当前值）；
      * 引擎逐时推进请用三参数版。
      * <p>时间口径统一：手动入口的时间基准也改取<b>引擎推进位置</b>
      * （currentEngineGameHour=lastGameHour）而非流动时钟（currentGameHour=速率×真实流逝的显示钟）——
@@ -1202,7 +1745,7 @@ public class OrdinaryNpcService {
     }
 
     /**
-     * 程序化状态机调度（世界推进引擎用，按<b>引擎传入的游戏时刻</b>驱动，B3）。
+ * 程序化状态机调度（世界推进引擎用，按<b>引擎传入的游戏时刻</b>驱动）。
      * <p>与双参数版差异：居民活动聚合事件的 game_hour/source_key 使用引擎推进到的游戏时刻
      * （显式 gameHour），而非世界时钟当前值——逐时回补推进时事件时刻与推进位置一致
      * （修 -2 真实钟分叉；source_key={@code npc:{projectId}:{gameHour}} 幂等防重复发布，
@@ -1257,7 +1800,7 @@ public class OrdinaryNpcService {
                 // 普通 NPC 由世界引擎逐人决策，本批次只走程序化状态机兜底（dormant 语义）
                 if (!crowdBatchAiDisabled() && npcStateService.isCrowdAiEligible(projectId, npcRef)) {
                     // AI 建议式：预算不足 → 程序化兜底（预算即成本控制，不冻结）
-                    if (engineRepository == null || engineRepository.tryConsumeAiBudget(projectId)) {
+                    if (engineRepository.tryConsumeAiBudget(projectId)) {
                         drive = npcStateService.decideCrowdAction(projectId, n, driveGameSecond);
                     }
                 } else if (npcStateService.isProbabilisticDriveEnabled()) {
@@ -1270,13 +1813,11 @@ public class OrdinaryNpcService {
                     npcStateService.applyCrowdAction(projectId, n, drive, driveGameSecond);
                     // 宏观社会演化系统：人群行动微观入账（规则映射；旁路增强
                     // 失败仅告警不阻断调度主流程）
-                    if (macroLedgerService != null) {
-                        try {
-                            macroLedgerService.recordCrowdAction(projectId, npcRef,
-                                    n.getName(), drive.action(), drive.actionType(), driveGameSecond);
-                        } catch (Exception e) {
-                            log.warn("[人群] 宏观入账挂钩失败（隔离继续）: npc={} : {}", n.getId(), e.getMessage());
-                        }
+                    try {
+                        macroLedgerService.recordCrowdAction(projectId, npcRef,
+                                n.getName(), drive.action(), drive.actionType(), driveGameSecond);
+                    } catch (Exception e) {
+                        log.warn("[人群] 宏观入账挂钩失败（隔离继续）: npc={} : {}", n.getId(), e.getMessage());
                     }
                     actionRecoveredIds.add(n.getId());
                     // 状态计数不在此处合并：驱动分支的状态由状态模块写入 actor_state，收尾统一批量读口径
@@ -1290,12 +1831,10 @@ public class OrdinaryNpcService {
             writes.put(npcRef, new NpcActivityStateService.ActivityUpdate(state, action));
             // 宏观社会演化系统：程序化作息路径同样入账（按行动文本关键词映射；
             // 旁路增强失败仅告警）
-            if (macroLedgerService != null) {
-                try {
-                    macroLedgerService.recordCrowdAction(projectId, npcRef, n.getName(), action, null, driveGameSecond);
-                } catch (Exception e) {
-                    log.warn("[人群] 宏观入账挂钩失败（隔离继续）: npc={} : {}", n.getId(), e.getMessage());
-                }
+            try {
+                macroLedgerService.recordCrowdAction(projectId, npcRef, n.getName(), action, null, driveGameSecond);
+            } catch (Exception e) {
+                log.warn("[人群] 宏观入账挂钩失败（隔离继续）: npc={} : {}", n.getId(), e.getMessage());
             }
         }
         // ：程序化路径运行态批量写回（1 次载入 + 1 次 saveAll；驱动分支由状态模块各自落库）
@@ -1308,12 +1847,10 @@ public class OrdinaryNpcService {
                     1L, Long::sum);
         }
         // 世界沙盘 S1：人群调度后同步沙盘状态（惰性建行 + 动作/游戏时刻刷新；失败隔离不阻断调度）
-        if (worldSandboxStateService != null) {
-            try {
-                worldSandboxStateService.syncCrowdStates(projectId, gameHour == null ? null : gameHour * 3600L);
-            } catch (Exception e) {
-                log.warn("[人群调度] 沙盘状态同步失败（隔离继续）: project={} : {}", projectId, e.getMessage());
-            }
+        try {
+            worldSandboxStateService.syncCrowdStates(projectId, gameHour == null ? null : gameHour * 3600L);
+        } catch (Exception e) {
+            log.warn("[人群调度] 沙盘状态同步失败（隔离继续）: project={} : {}", projectId, e.getMessage());
         }
         // 状态；失败隔离不阻断调度）
         if (npcStateService != null) {
@@ -1330,19 +1867,19 @@ public class OrdinaryNpcService {
         runtimeRepository.save(rt);
         log.info("[人群调度] 程序化推进：项目={} 居民={} 时段={}点 状态={} 事件打断={}",
                 projectId, npcs.size(), hour, stateCounts, disruptEventId != null);
-        // B1（世界事件总线）：居民活动聚合事件（kind=居民活动类型，每小时 1 条/项目，不逐人）——
+        // （世界事件总线）：居民活动聚合事件（kind=居民活动类型，每小时 1 条/项目，不逐人）——
         // 修断链3（L-03）：普通 NPC 产出进事件流，他角色可查询/感知；source_key={npc:{projectId}}:{gameHour}
-        // 幂等防重复发布；事件发布开关关闭时 publish 返回 null（回到 B1 前：仅 latestSummary 字符串）。
+        // 幂等防重复发布；事件发布开关关闭时 publish 返回 null（回到 前：仅 latestSummary 字符串）。
         publishCrowdEvent(projectId, hour, stateCounts, summary, gameHour);
         return Map.of("mode", "programmatic", "hour", hour, "states", stateCounts, "summary", summary);
     }
 
     /**
-     * 发布居民活动聚合事件（B1）。
+ * 发布居民活动聚合事件。
      * <p>kind/source={@link #CONTRACT_TYPE_COMMON}（对外事件契约值，见该常量注释）、visibility=global
      * 、payload=居民状态计数 JSON、game_hour=世界时钟当前游戏时刻（统一时间口径）、
      * source_key={code npc:{projectId}:{gameHour}}（每小时 1 条幂等，双推进线并发不重复发布）。</p>
-     * <p>B3：新增显式 gameHour 重载——引擎逐时推进时传入引擎推进到的游戏时刻，
+ * <p>：新增显式 gameHour 重载——引擎逐时推进时传入引擎推进到的游戏时刻，
      * 事件时刻与推进位置一致；双参数版回退世界时钟当前值（手动调试入口用）。</p>
      * <p>发布失败仅告警不阻断状态机推进（事件流是旁路增强）。</p>
      *
@@ -1359,9 +1896,9 @@ public class OrdinaryNpcService {
     private void publishCrowdEvent(Long projectId, int hour, Map<String, Long> stateCounts, String summary, Long gameHour) {
         try {
             Long gh = gameHour != null ? gameHour : engineGameHour(projectId);
-            com.holzyn.actor.shared.dto.ProjectView project = projectPort.projectOf(projectId);
+            com.holzyn.actor.shared.dto.project.ProjectView project = projectPort.projectOf(projectId);
             Long ownerId = project == null ? identityPort.currentUserId() : project.userId();
-            worldEventPublishPort.publish(ownerId, projectId, new com.holzyn.actor.shared.dto.WorldEventCommand(
+            worldEventPublishPort.publish(ownerId, projectId, new com.holzyn.actor.shared.dto.world.WorldEventCommand(
                     CONTRACT_TYPE_COMMON,
                     CONTRACT_TYPE_COMMON,
                     "global",
@@ -1429,7 +1966,7 @@ public class OrdinaryNpcService {
             gh = 0L;
         }
         long gameDay = Math.floorDiv(gh, 24);
-        boolean ultimate = engineRepository != null && engineRepository.isUltimateRunMode(projectId);
+        boolean ultimate = engineRepository.isUltimateRunMode(projectId);
         Map<String, String> writes = new LinkedHashMap<>();
         for (ActorCharacter n : npcs) {
             String npcRef = NpcRefs.of(n.getId());
@@ -1439,7 +1976,7 @@ public class OrdinaryNpcService {
             }
             String plan;
             int seed = crowdSeed(n);
-            if (ultimate && engineRepository != null && engineRepository.tryConsumeAiBudget(projectId)) {
+            if (ultimate && engineRepository.tryConsumeAiBudget(projectId)) {
                 plan = generateCrowdPlanAi(projectId, n, gameDay);
                 if (plan == null) {
                     plan = mechanismDailyPlan(gameDay, seed, planStream(seed, gameDay));
@@ -1457,7 +1994,7 @@ public class OrdinaryNpcService {
     }
 
     /**
-     * 本类唯一的随机源入口（R4b-B2）：按 {@code (聚合, 游戏秒, 用途)} 派生确定性随机流。
+ * 本类唯一的随机源入口：按 {@code (聚合, 游戏秒, 用途)} 派生确定性随机流。
      *
      * <p><b>聚合引用口径</b>：{@code project:<projectId>:npc:<characterId>}（契约 Javadoc 规则 4：
      * 需要世界作用域时固定拼这一种写法）。用途至少三种：{@code crowd.drive}（分层驱动抽样）、
@@ -1480,7 +2017,7 @@ public class OrdinaryNpcService {
     }
 
     /**
-     * 机制化当日计划的随机流（R4b-B2）：种子式与改造前一致（{@code seed * 31 + gameDay}）。
+ * 机制化当日计划的随机流：种子式与改造前一致（{@code seed * 31 + gameDay}）。
      *
      * <p>这一处刻意<b>不</b>改成四参派生：`mechanismDailyPlan` 的确定性由「个体 id + 游戏日」
      * 显式表达，换派生口径会让全部存量计划文本变化，而它本来就与时钟无关。守卫要的是
@@ -1500,7 +2037,7 @@ public class OrdinaryNpcService {
      * 普通 NPC 机制化当日计划（，零 AI 成本，静态可测）：确定性生成 5~8 个时段条目
      * （对齐既有作息规则），个体差异由 seed（npc.id + 游戏日）微调——同一小时不再反复重算相同状态。
      *
-     * <p><b>R4b-B2：随机流改为入参</b>。原来方法体里 {@code new Random(seed * 31L + gameDay)} 自带种子，
+ * <p><b>：随机流改为入参</b>。原来方法体里 {@code new Random(seed * 31L + gameDay)} 自带种子，
      * 唯一的问题是「构造随机源」这个动作直接出现在业务代码里，随机源守卫无法区分
      * 「有意的确定性种子」和「忘了给种子」。现在调用方传
      * {@code deterministicRandom.randomOf(seed * 31L + gameDay)}——<b>种子算法一字未改</b>，
@@ -1638,7 +2175,7 @@ public class OrdinaryNpcService {
         }
         try {
             return worldEventQueryPort.query(projectId,
-                            new com.holzyn.actor.shared.dto.WorldEventQuery(null, null, null, null, gameHour, gameHour, 10))
+                            new com.holzyn.actor.shared.dto.world.WorldEventQuery(null, null, null, null, gameHour, gameHour, 10))
                     .stream()
                     .filter(e -> e.importance() != null && e.importance() >= crowdEventImportanceThreshold)
                     .map(e -> e.id())
@@ -1651,7 +2188,7 @@ public class OrdinaryNpcService {
 
     /** 项目运行模式（无引擎行回退 standard； 走运行时端口） */
     private String runModeOf(Long projectId) {
-        return engineRepository == null ? "standard" : engineRepository.runModeOf(projectId);
+        return engineRepository.runModeOf(projectId);
     }
 
     /** 普通 NPC 稳定种子（npc.id） */
@@ -2264,7 +2801,7 @@ public class OrdinaryNpcService {
      * - 姓名（种族：人族 / 汉族，职业：渔夫，归属：临江渔村，当前状态：stop）
      * 档案分片：S1 身份锚定…（PersonaService.renderShardsForScene(id, "npc_crowd_decision")）
      * </pre>
-     * <p><b>2026-10-10 决策</b>：不设单条字数硬边界——档案分片全量注入（不再按条截断），
+ * <p><b> 决策</b>：不设单条字数硬边界——档案分片全量注入（不再按条截断），
      * 确保 AI 拿到的每个居民身份信息完整（此前按 {@code MEMBER_ENTRY_MAX} 截断常切在分片中间）。</p>
      * <p><b>无档案兜底（数据缺失兜底，非兼容层）</b>：分片渲染返回空串（该 NPC 尚未建档/档案为空）时，
      * 回退到原有扁平字段画像，详情全量注入，保证 AI 至少拿到姓名/种族/职业/归属/状态/详情六项。</p>
@@ -2286,7 +2823,7 @@ public class OrdinaryNpcService {
                     .append("，当前状态：").append(stateOf(n, stateByRef))
                     .append("）");
             // 档案分片（11 维按 npc_crowd_decision 场景组合）；无档案返回空串 → 扁平字段兜底
-            // 2026-10-10 决策：不设单条字数硬边界，档案分片全量注入（不再按 MEMBER_ENTRY_MAX 截断）
+            // 决策：不设单条字数硬边界，档案分片全量注入（不再按 MEMBER_ENTRY_MAX 截断）
             String shards = personaShardsQuietly(n.getId());
             String detailLine;
             if (shards.isBlank()) {
@@ -2320,7 +2857,7 @@ public class OrdinaryNpcService {
         }
     }
 
-    /** 扁平字段画像（无档案兜底）：种族/次级种族/职业/归属/详情（2026-10-10 决策：不设字数硬边界，详情全量） */
+    /** 扁平字段画像（无档案兜底）：种族/次级种族/职业/归属/详情（决策：不设字数硬边界，详情全量） */
     private static String flatProfile(ActorCharacter n) {
         StringBuilder sb = new StringBuilder();
         sb.append("种族 ").append(nvl(n.getRace())).append("/").append(nvl(n.getSubRace()))
@@ -2347,31 +2884,35 @@ public class OrdinaryNpcService {
         return out;
     }
 
-    /** 字段字典文本（生成居民 AI 输入）：种族含二级，归属/职业一级 */
+    /** Field dictionary as prompt text: races with their sub-races, affiliations and occupations. */
     private static String renderFieldDict(Map<String, List<ActorNpcFieldDict>> dict) {
         StringBuilder sb = new StringBuilder();
-        sb.append("【种族（含次级种族）】\n");
+        sb.append("【Races (with sub-races)】\n");
         Map<String, List<String>> byRace = new LinkedHashMap<>();
         for (ActorNpcFieldDict d : dict.getOrDefault(FIELD_RACE, List.of())) {
             byRace.computeIfAbsent(nvl(d.getLevel1()), k -> new ArrayList<>()).add(nvl(d.getLevel2()));
         }
-        byRace.forEach((l1, l2s) -> sb.append("- ").append(l1).append("：")
-                .append(l2s.isEmpty() ? "（无次级）" : String.join("、", l2s)).append("\n"));
-        sb.append("【归属】\n");
-        dict.getOrDefault(FIELD_AFFILIATION, List.of()).forEach(d -> sb.append("- ").append(nvl(d.getLevel1())).append("\n"));
-        sb.append("【职业】\n");
-        dict.getOrDefault(FIELD_OCCUPATION, List.of()).forEach(d -> sb.append("- ").append(nvl(d.getLevel1())).append("\n"));
+        byRace.forEach((l1, l2s) -> sb.append("- ").append(l1).append(": ")
+                .append(l2s.isEmpty() ? "(no sub-race)" : String.join(", ", l2s)).append("\n"));
+        sb.append("【Affiliations】\n");
+        dict.getOrDefault(FIELD_AFFILIATION, List.of())
+                .forEach(d -> sb.append("- ").append(nvl(d.getLevel1())).append("\n"));
+        sb.append("【Occupations】\n");
+        dict.getOrDefault(FIELD_OCCUPATION, List.of())
+                .forEach(d -> sb.append("- ").append(nvl(d.getLevel1())).append("\n"));
         return sb.toString();
     }
 
-    /** 世界观地点清单文本（生成居民 AI 输入：当前所在地优先选取，可合理补充） */
+    /** World location list for resident generation; the current location is preferred but may be extended. */
     private String renderLocations(Long projectId) {
         List<WorldLocationView> locs = worldLocationRepository.locationsOf(projectId);
-        if (locs.isEmpty()) return "（暂无地点清单，可依据世界观合理设定所在地）";
+        if (locs.isEmpty()) {
+            return "(no location list yet: pick a location that fits the world setting)";
+        }
         StringBuilder sb = new StringBuilder();
         for (WorldLocationView l : locs) {
             sb.append("- ").append(nvl(l.name()))
-                    .append(l.type() == null || l.type().isBlank() ? "" : "（" + l.type() + "）")
+                    .append(l.type() == null || l.type().isBlank() ? "" : " (" + l.type() + ")")
                     .append("\n");
         }
         return sb.toString();
@@ -2441,11 +2982,17 @@ public class OrdinaryNpcService {
     }
 
     /**
-     * 定位 AI 输出中的居民元素数组（顶层数组 / 顶层对象含 residents 数组 / 代码块 / 首尾说明文字）。
+     * Locates the resident elements in a model reply: a top-level array, an object with a
+     * {@code residents} array, one bare resident object, a fenced block, or JSON wrapped in prose.
      *
-     * @param content AI 输出文本
+     * A reply cut off at the output ceiling cannot be parsed as a whole, so the objects that were
+     * completed before the cut are salvaged one by one. Without that, one truncated batch yields zero
+     * residents and the required initialisation step fails even though four of five people arrived
+     * complete; that is what happened with a verbose local model at the 16384-token ceiling.
      *
-     * @return 元素节点列表；无法定位返回空列表
+     * @param content model reply text
+     *
+     * @return element nodes, empty when none can be located
      */
     private static List<JsonNode> draftElements(String content) {
         if (content == null || content.isBlank()) {
@@ -2458,21 +3005,308 @@ public class OrdinaryNpcService {
                 node = wider;
             }
         }
-        if (node == null) {
-            return List.of();
+        List<JsonNode> out = residentsOf(node);
+        if (!out.isEmpty()) {
+            return out;
         }
-        JsonNode arr = node.isArray() ? node : node.path("residents");
-        if (arr == null || !arr.isArray()) {
-            return List.of();
+        // Strict JSON refused the reply, so the shapes a model actually produces are retried before
+        // giving up: literal newlines inside long text values, a trailing comma, a wrapped array.
+        StringBuilder parseError = new StringBuilder();
+        JsonNode relaxed = parseLenient(JsonUtil.extractJson(content), parseError);
+        if (relaxed == null) {
+            relaxed = parseLenient(extractArrayOrObject(content), parseError);
         }
-        List<JsonNode> out = new ArrayList<>();
-        for (JsonNode it : arr) {
+        out = residentsOf(relaxed);
+        if (!out.isEmpty()) {
+            log.info("[居民生成] 回复不是严格 JSON，已按宽松口径解析出 {} 条", out.size());
+            return out;
+        }
+        // Third pass: stop parsing the document and frame the objects instead. The reply is meant to
+        // be one object per line, and the same framing also reads an array reply, where a broken
+        // member used to invalidate every other member.
+        out = framedObjects(content);
+        if (!out.isEmpty()) {
+            return out;
+        }
+        // Last resort: keep the objects that closed before the reply degraded, dropping the rest.
+        for (String json : JsonUtil.completeObjects(content)) {
+            JsonNode it = parseQuiet(json);
+            if (it == null) {
+                it = parseLenient(json, parseError);
+            }
             if (it != null && it.isObject()) {
                 out.add(it);
             }
         }
+        // A reply that is one resident object is that one resident: the top-up path asks for a single
+        // person, and a stray quote inside that object would stop the framing pass from closing it.
+        if (out.isEmpty()) {
+            JsonNode single = parseQuiet(JsonUtil.extractJson(content));
+            if (single == null) {
+                single = parseLenient(JsonUtil.extractJson(content), parseError);
+            }
+            if (single != null && single.isObject() && !text(single, "name").isBlank()) {
+                log.info("[居民生成] 回复是单条居民对象，已按 1 条解析");
+                out.add(single);
+            }
+        }
+        if (out.isEmpty()) {
+            if (node != null) {
+                // Valid JSON, wrong shape: an object without a residents array and no usable element.
+                log.warn("[居民生成] 回复是合法 JSON 但取不到居民：顶层类型={} 首={}",
+                        node.getNodeType(), truncate(content, PARSE_LOG_LIMIT));
+            } else {
+                // Head and tail together separate a syntax error from a reply cut off mid-way.
+                log.warn("[居民生成] 回复无法解析为居民（严格与宽松均失败）：错误={} 首={} 尾={}",
+                        parseError, truncate(content, PARSE_LOG_LIMIT), tail(content, PARSE_LOG_LIMIT));
+            }
+        }
         return out;
     }
+
+    /**
+     * Collects the resident objects by framing them one at a time, ignoring the wrapper.
+     *
+     * A reply is read as a single JSON document, so one bad brace in the third resident makes the
+     * whole batch unparsable and the step yields nobody. Framing every top-level object on its own
+     * keeps the damage local, which is also what the template asks for (one resident per line).
+     *
+     * Two repairs stay local to one object. An object closed with {@code ]} instead of {@code }} is
+     * still that object's close, so the glyph is rewritten while the rest of the text is untouched.
+     * A brace where a key belongs ({@code {}} or {@code ,} followed by another brace) cannot be
+     * valid, so it is taken as the start of the next resident and the object in flight is dropped
+     * rather than swallowing its neighbours.
+     *
+     * A third repair ends a record that lost only its tail braces at the end of its line, once the
+     * next object is shown to follow. Five residents written one per line and each missing its final
+     * {@code }} used to merge into a single buffer that parsed as nothing, so the batch yielded zero
+     * residents although every dimension of every resident was on screen.
+     *
+     * @param content model reply
+     *
+     * @return the objects that parsed on their own, in reply order
+     */
+    private static List<JsonNode> framedObjects(String content) {
+        List<JsonNode> out = new ArrayList<>();
+        if (content == null || content.isBlank()) {
+            return out;
+        }
+        Deque<Character> closers = new ArrayDeque<>();
+        StringBuilder buf = new StringBuilder();
+        boolean inString = false;
+        boolean escaped = false;
+        char prev = 0;
+        int dropped = 0;
+        int repaired = 0;
+        for (int i = 0; i < content.length(); i++) {
+            char c = content.charAt(i);
+            if (closers.isEmpty()) {
+                // Outside an object: the array brackets and the commas between residents are noise.
+                if (c == '{') {
+                    closers.push('}');
+                    buf.setLength(0);
+                    buf.append(c);
+                    prev = c;
+                }
+                continue;
+            }
+            if (inString) {
+                buf.append(c);
+                if (escaped) {
+                    escaped = false;
+                } else if (c == '\\') {
+                    escaped = true;
+                } else if (c == '"') {
+                    inString = false;
+                }
+                continue;
+            }
+            if (c == '\n') {
+                JsonNode closed = closeLostTail(buf, closers, nextNonSpace(content, i + 1));
+                if (closed != null) {
+                    out.add(closed);
+                    repaired++;
+                    buf.setLength(0);
+                    closers.clear();
+                    prev = 0;
+                    continue;
+                }
+            }
+            if (c == '"') {
+                inString = true;
+                buf.append(c);
+            } else if (c == '{') {
+                if (closers.peek() == '}' && (prev == '{' || prev == ',')) {
+                    dropped++;
+                    buf.setLength(0);
+                    closers.clear();
+                }
+                closers.push('}');
+                buf.append(c);
+            } else if (c == '[') {
+                closers.push(']');
+                buf.append(c);
+            } else if (c == '}' || c == ']') {
+                buf.append(closers.pop());
+                if (closers.isEmpty()) {
+                    JsonNode it = parseQuiet(buf.toString());
+                    if (it == null) {
+                        it = parseLenient(buf.toString(), new StringBuilder());
+                    }
+                    if (it != null && it.isObject()) {
+                        out.add(it);
+                    } else {
+                        dropped++;
+                    }
+                    buf.setLength(0);
+                }
+            } else {
+                buf.append(c);
+            }
+            if (!Character.isWhitespace(c)) {
+                prev = c;
+            }
+        }
+        if (!closers.isEmpty()) {
+            JsonNode closed = closeLostTail(buf, closers, (char) 0);
+            if (closed != null) {
+                out.add(closed);
+                repaired++;
+                buf.setLength(0);
+                closers.clear();
+            }
+        }
+        if (dropped > 0 || repaired > 0) {
+            log.info("[居民生成] 逐对象框架解析：补齐 {} 条缺失收尾，丢弃 {} 个坏对象，恢复 {} 个",
+                    repaired, dropped, out.size());
+        }
+        return out;
+    }
+
+    /**
+     * Closes a line that carries a complete record except its tail braces.
+     *
+     * Only the end of the container is appended, no value is rewritten: a record whose {@code _sources}
+     * block is already written has every dimension behind it, so the frames still open are the tail of
+     * the record itself. A line that is not followed by another object, or that left more than
+     * {@link #MAX_REPAIRED_CLOSERS} frames open, is left alone — a reply cut off mid-record would
+     * otherwise be stored as a whole archive with half its dimensions.
+     *
+     * @param buf the object in flight, without its tail braces
+     *
+     * @param closers frames still open, innermost first
+     *
+     * @param next next non-whitespace character after the line, or {@code 0} at the end of the reply
+     *
+     * @return the closed object, or null when the line is not repaired
+     */
+    private static JsonNode closeLostTail(StringBuilder buf, Deque<Character> closers, char next) {
+        if (closers.isEmpty() || closers.size() > MAX_REPAIRED_CLOSERS) {
+            return null;
+        }
+        if (next != 0 && next != '{') {
+            return null;
+        }
+        String text = buf.toString().strip();
+        while (text.endsWith(",")) {
+            text = text.substring(0, text.length() - 1).stripTrailing();
+        }
+        if (!text.endsWith("}") || !text.contains("\"_sources\"")) {
+            return null;
+        }
+        StringBuilder tail = new StringBuilder(text);
+        for (char closer : closers) {
+            tail.append(closer);
+        }
+        JsonNode node = parseQuiet(tail.toString());
+        if (node == null) {
+            node = parseLenient(tail.toString(), new StringBuilder());
+        }
+        return node != null && node.isObject() ? node : null;
+    }
+
+    /**
+     * Returns the next non-whitespace character, or {@code 0} when the text ends.
+     *
+     * @param content full text
+     *
+     * @param from index to start reading at
+     *
+     * @return the character, or 0 at the end
+     */
+    private static char nextNonSpace(String content, int from) {
+        for (int i = from; i < content.length(); i++) {
+            char c = content.charAt(i);
+            if (!Character.isWhitespace(c)) {
+                return c;
+            }
+        }
+        return 0;
+    }
+
+    /**
+     * Collects the resident objects of a parsed reply.
+     *
+     * @param node parsed reply, may be null
+     *
+     * @return the resident objects in reply order
+     */
+    private static List<JsonNode> residentsOf(JsonNode node) {
+        List<JsonNode> out = new ArrayList<>();
+        if (node == null) {
+            return out;
+        }
+        JsonNode arr = node.isArray() ? node : node.path("residents");
+        if (arr != null && arr.isArray()) {
+            for (JsonNode it : arr) {
+                if (it != null && it.isObject()) {
+                    out.add(it);
+                }
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Parses with the tolerant reader, recording why it failed.
+     *
+     * Two text-level repairs run first, both for mistakes that cannot be read as JSON at all: a
+     * property whose opening quote is missing keeps the trailing quote as part of the key, and an
+     * array bracket written before a key shifts every frame behind it.
+     *
+     * @param content JSON text
+     *
+     * @param error collects the parser message (line and column of the first bad token)
+     *
+     * @return parsed node, or null
+     */
+    private static JsonNode parseLenient(String content, StringBuilder error) {
+        if (content == null || content.isBlank()) {
+            return null;
+        }
+        String repaired = MISSING_KEY_QUOTE.matcher(content).replaceAll("$1\"$2\"$3");
+        repaired = STRAY_ARRAY_OPEN.matcher(repaired).replaceAll("$1");
+        try {
+            return LENIENT.readTree(repaired);
+        } catch (Exception e) {
+            error.setLength(0);
+            error.append(e.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * Parses with the tolerant reader (null when even that fails).
+     *
+     * @param content JSON text
+     *
+     * @return parsed node, or null
+     */
+    private static JsonNode parseLenient(String content) {
+        return parseLenient(content, new StringBuilder());
+    }
+
+
 
     /**
      * 单个元素 → 结构列草稿（名称为空即无效；其余字段截断兜底）。
@@ -2499,22 +3333,58 @@ public class OrdinaryNpcService {
     }
 
     /**
-     * 取元素内的 11 维档案原文（元素顶层的 {@code dims} 为非空对象才算数）。
+     * Reads the 11-dimension archive carried by one resident element.
      *
-     * @param it 元素节点
+     * <p>The element holds the nine structure keys and the contract block ({@code schema_version} /
+     * {@code dims} / {@code _sources}) at top level, so the element text is handed over as-is and
+     * parsed when it is stored.</p>
      *
-     * @return 档案 JSON 原文；无 dims / 序列化失败返回 null
+     * <p>{@code dims} counts as present whether it is an object or an array: a model that answers with
+     * a one-element array is still describing the same archive, and the tolerant reader folds it.
+     * Rejecting the array shape here meant the archive was never even stashed.</p>
+     *
+     * @param it element node
+     *
+     * @return archive JSON text; null when the element carries no {@code dims} at all
      */
     private static String personaJsonOfElement(JsonNode it) {
         JsonNode dims = it.path("dims");
-        if (dims.isMissingNode() || dims.isNull() || !dims.isObject() || dims.size() == 0) {
+        boolean present = !dims.isMissingNode() && !dims.isNull() && dims.size() > 0
+                && (dims.isObject() || dims.isArray());
+        if (!present) {
             return null;
         }
         try {
-            return MAPPER.writeValueAsString(it);
+            return MAPPER.writeValueAsString(hoistNestedSources(it, dims));
         } catch (Exception e) {
             return null;
         }
+    }
+
+    /**
+     * Moves a {@code _sources} block that the model wrote inside {@code dims} back to the element root.
+     *
+     * The contract puts {@code _sources} beside {@code dims}. Nesting it inside that object still
+     * parses, but the archive reader looks for the declaration at the root, so every dimension would
+     * fall back to the default provenance and the declaration the model did write would be wasted.
+     * Only the container shape changes; no value is rewritten.
+     *
+     * @param element resident element
+     *
+     * @param dims the element's {@code dims} node
+     *
+     * @return the element itself, or a copy with the declaration moved up
+     */
+    private static JsonNode hoistNestedSources(JsonNode element, JsonNode dims) {
+        JsonNode sources = dims.path("_sources");
+        if (!element.isObject() || !dims.isObject() || element.has("_sources")
+                || !sources.isObject() || sources.isEmpty()) {
+            return element;
+        }
+        ObjectNode copy = ((ObjectNode) element).deepCopy();
+        ((ObjectNode) copy.path("dims")).remove("_sources");
+        copy.set("_sources", sources);
+        return copy;
     }
 
     /**
@@ -2736,12 +3606,14 @@ public class OrdinaryNpcService {
                         + "holzyn.actor.crowd.npc-persona-fallback-bootstrap，成本=2 次 AI 调用/人）：npc={} 名称={}",
                         npc.getId(), npc.getName());
             }
+            ensureVoiceQuietly(personaPort, projectId, npc.getId(), npc.getName(), "生成入库-无暂存档案");
             return;
         }
         if (!personaPort.hasAnyDimContent(personaJson)) {
             log.warn("[居民入库] AI 输出的档案无法成为有效 11 维档案（已跳过、不落库、不阻断）："
                             + "npc={} 名称={} 原因=解析结果 11 维全无内容或 JSON 不可解析 原文={}",
                     npc.getId(), npc.getName(), truncate(personaJson, RAW_LOG_LIMIT));
+            ensureVoiceQuietly(personaPort, projectId, npc.getId(), npc.getName(), "生成入库-档案不可用");
             return;
         }
         try {
@@ -2750,12 +3622,91 @@ public class OrdinaryNpcService {
             if (version <= 0) {
                 log.warn("[居民入库] 档案未落库（savePersona 返回 {}，已跳过、不阻断）：npc={} 名称={}",
                         version, npc.getId(), npc.getName());
+                ensureVoiceQuietly(personaPort, projectId, npc.getId(), npc.getName(), "生成入库-档案未落库");
                 return;
             }
             log.info("[居民入库] 11 维档案已落库：npc={} 名称={} 版本={}", npc.getId(), npc.getName(), version);
         } catch (Exception e) {
             log.warn("[居民入库] 档案落库异常（已跳过、不阻断入库）：npc={} 名称={} 原因={}",
                     npc.getId(), npc.getName(), e.getMessage());
+        }
+        // 生成侧可能给了完整档案却把 voice 写空（模型漏字段时解析层不会报错）：
+        // 已覆盖则零 AI 调用，缺了才补这一次——居民说话不能没有自己的腔调。
+        ensureVoiceQuietly(personaPort, projectId, npc.getId(), npc.getName(), "生成入库");
+    }
+
+    /**
+     * 提交后补建语言指纹（人工新增路径用；无活动事务时立即执行）。
+     *
+     * @param projectId 项目 ID
+     *
+     * @param profileId 居民主键
+     *
+     * @param name 居民姓名（仅日志）
+     *
+     * @param reason 触发场景（仅日志）
+     */
+    private void ensureVoiceAfterCommit(Long projectId, Long profileId, String name, String reason) {
+        if (personaPort == null || profileId == null) {
+            return;
+        }
+        try {
+            if (org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()) {
+                org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                        new org.springframework.transaction.support.TransactionSynchronization() {
+                            @Override
+                            public void afterCommit() {
+                                voiceBackfillExecutor.submit(() -> ensureVoiceQuietly(
+                                        personaPort, projectId, profileId, name, reason));
+                            }
+                        });
+                return;
+            }
+        } catch (Exception e) {
+            log.warn("[居民建档] 语言指纹提交后补建注册失败（改为立即补）：npc={} 原因={}",
+                    profileId, e.getMessage());
+        }
+        ensureVoiceQuietly(personaPort, projectId, profileId, name, reason);
+    }
+
+    /**
+     * 语言指纹兜底（静态便于单测）：档案里 voice 维为空就补建（1 次 AI 调用；已覆盖则零调用）。
+     *
+     * <p><b>为什么要单独兜这一维</b>：居民的 11 维档案来自三处——AI 批量生成、人工新增、世界初始化补档，
+     * 前两处都可能产出「10 维齐全但没有 voice」的档案，而这种档案在对话里表现为「这个人没有腔调」，
+     * 恰恰是活人感最容易被察觉的一处。补全按维进行，既不重跑整份档案，也不覆盖已有内容
+     * （{@code completeDims} 只填缺）。</p>
+     *
+     * <p><b>零阻断</b>：任何异常只 {@code log.warn}，不影响已落库的居民行。</p>
+     *
+     * @param personaPort 档案端口（可空=未装配，直接跳过）
+     *
+     * @param projectId 项目 ID（可空，按 0 传）
+     *
+     * @param profileId 居民主键
+     *
+     * @param name 居民姓名（仅日志）
+     *
+     * @param reason 触发场景（仅日志）
+     */
+    static void ensureVoiceQuietly(com.holzyn.actor.shared.port.growth.PersonaPort personaPort, Long projectId,
+                                   Long profileId, String name, String reason) {
+        if (personaPort == null || profileId == null) {
+            return;
+        }
+        try {
+            com.holzyn.actor.shared.dto.growth.PersonaBootstrapView result = personaPort.completeDims(
+                    projectId == null ? 0L : projectId, profileId, VOICE_DIM);
+            if (result == null || !result.generated()) {
+                log.warn("[居民建档] 语言指纹未补建（不阻断后续）：npc={} 名称={} 场景={}",
+                        profileId, name, reason);
+                return;
+            }
+            log.info("[居民建档] 语言指纹已就绪：npc={} 名称={} 版本={} 场景={}",
+                    profileId, name, result.version(), reason);
+        } catch (Exception e) {
+            log.warn("[居民建档] 语言指纹补建异常（已跳过、不阻断）：npc={} 名称={} 原因={}",
+                    profileId, name, e.getMessage());
         }
     }
 
@@ -2769,7 +3720,7 @@ public class OrdinaryNpcService {
      */
     private void bootstrapPersonaQuietly(Long projectId, ActorCharacter npc) {
         try {
-            com.holzyn.actor.shared.dto.PersonaBootstrapView result = personaPort.bootstrap(
+            com.holzyn.actor.shared.dto.growth.PersonaBootstrapView result = personaPort.bootstrap(
                     projectId, npc.getId(), npc.getDetail(), false);
             if (result == null || !result.generated()) {
                 log.warn("[居民入库] 兜底两段式建档未产出有效档案（已跳过、不阻断）：npc={} 名称={}",
@@ -2786,8 +3737,10 @@ public class OrdinaryNpcService {
 
     // ==================== 内部工具 ====================
 
-    /** 位置归一（字段注入保持构造器不变；null=归一关闭，不落 location_id） */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    /**
+     * 位置归一（）。
+     */
+    @org.springframework.beans.factory.annotation.Autowired
     private LocationQueryPort locationNormalizationService;
 
     /** 校验 DTO：名称必填 + 非空 */
@@ -2800,7 +3753,7 @@ public class OrdinaryNpcService {
     /** DTO → 实体字段（截断兜底） */
     private void apply(ActorCharacter e, OrdinaryNpcDTO dto) {
         e.setName(truncate(dto.name(), NAME_MAX));
-        e.setGender(truncate(dto.gender(), GENDER_MAX));
+        e.setGender(truncate(com.holzyn.actor.shared.util.GenderTexts.normalize(dto.gender()), GENDER_MAX));
         e.setRace(truncate(dto.race(), RACE_MAX));
         e.setSubRace(truncate(dto.subRace(), SUB_RACE_MAX));
         e.setAge(com.holzyn.actor.shared.util.CharacterAges.normalize(dto.age()));
@@ -2822,7 +3775,7 @@ public class OrdinaryNpcService {
      * @return 地点表 ID 或 null
      */
     private Long normalizeLocationId(Long projectId, String location) {
-        if (locationNormalizationService == null || projectId == null || location == null || location.isBlank()) {
+        if (projectId == null || location == null || location.isBlank()) {
             return null;
         }
         try {
@@ -2868,18 +3821,17 @@ public class OrdinaryNpcService {
         return setting == null ? "" : renderWorld(setting);
     }
 
+    /**
+     * World setting text for crowd generation, through the shared digest.
+     *
+     * A crowd member invented in the wrong age is the cheapest way to break a world: they show up
+     * with the wrong clothes, the wrong money and the wrong daily work. The digest guarantees the
+     * declared era and technology reach this prompt.
+     */
     private String renderWorld(WorldSettingView w) {
-        StringBuilder t = new StringBuilder();
-        appendIf(t, "名称", w.name());
-        appendIf(t, "题材", w.genre());
-        appendIf(t, "时代", w.era());
-        appendIf(t, "地理", w.geography());
-        appendIf(t, "势力", w.factions());
-        appendIf(t, "力量体系", w.magicSystem());
-        appendIf(t, "文化", w.culture());
-        appendIf(t, "历史", w.history());
-        appendIf(t, "补充设定", w.freeText());
-        return t.length() == 0 ? "" : t.toString();
+        String body = com.holzyn.actor.shared.util.WorldSettingDigest.render(
+                w, com.holzyn.actor.shared.util.WorldSettingDigest.Budget.SCENE);
+        return body;
     }
 
     /** 世界观名称（模板占位） */
@@ -2888,10 +3840,6 @@ public class OrdinaryNpcService {
         return setting == null || setting.name() == null || setting.name().isBlank() ? "未知世界" : setting.name();
     }
 
-    private void appendIf(StringBuilder sb, String label, String value) {
-        if (value == null || value.isBlank()) return;
-        sb.append(label).append("：").append(value).append("\n");
-    }
 
     /** 项目运行时行（不存在则创建） */
     private ActorCrowdRuntime runtime(Long projectId) {
@@ -2908,7 +3856,7 @@ public class OrdinaryNpcService {
         if (usageMeter == null) {
             return;
         }
-        usageMeter.record(new com.holzyn.actor.shared.dto.AiUsageRecord(userId, projectId, characterId,
+        usageMeter.record(new com.holzyn.actor.shared.dto.ai.AiUsageRecord(userId, projectId, characterId,
                 providerId, model, scene, tokenIn, tokenOut, cacheHit, cacheMiss, durationMs));
     }
 
@@ -2942,7 +3890,7 @@ public class OrdinaryNpcService {
      * @return 渲染文本
      */
     private String renderPrompt(Long userId, Long projectId, String code, java.util.Map<String, ?> vars) {
-        return promptCatalog.render(userId, projectId, code, com.holzyn.actor.shared.dto.PromptVars.fromMap(vars));
+        return promptCatalog.render(userId, projectId, code, com.holzyn.actor.shared.dto.platform.PromptVars.fromMap(vars));
     }
 
     /**
@@ -2960,7 +3908,7 @@ public class OrdinaryNpcService {
      */
     private String systemPrompt(Long userId, Long projectId, String code, java.util.Map<String, ?> vars) {
         return promptCatalog.systemMessage(userId, projectId, code,
-                com.holzyn.actor.shared.dto.PromptVars.fromMap(vars));
+                com.holzyn.actor.shared.dto.platform.PromptVars.fromMap(vars));
     }
 
     /** 校验项目归属当前用户（越权抛 404） */
@@ -2994,6 +3942,25 @@ public class OrdinaryNpcService {
         String t = s.trim();
         if (t.isEmpty()) return null;
         return t.length() > max ? t.substring(0, max) : t;
+    }
+
+    /**
+     * Keeps the end of a value instead of its start.
+     *
+     * <p>A reply cut off at the output ceiling looks perfectly healthy at the front; only the tail
+     * shows the cut. Whitespace runs are flattened so a multi-line reply stays on one log line.</p>
+     *
+     * @param s text, may be null
+     *
+     * @param max number of characters to keep
+     *
+     * @return the flattened tail, or null when there is nothing to show
+     */
+    private static String tail(String s, int max) {
+        if (s == null) return null;
+        String t = s.replace('\n', ' ').replace('\r', ' ').trim();
+        if (t.isEmpty()) return null;
+        return t.length() > max ? t.substring(t.length() - max) : t;
     }
 
     /** 字符串包含（null 安全） */

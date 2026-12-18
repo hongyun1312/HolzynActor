@@ -16,7 +16,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-// 本地个人账户 API（替代原登录/鉴权接口；本地单用户模式；R6-A3：换成生成客户端）
+// 本地个人账户 API（替代原登录/鉴权接口；本地单用户模式；：换成生成客户端）
 import { configuration, unwrap } from './client'
 import { LocalAccountApi } from './generated/api/local-account-api'
 

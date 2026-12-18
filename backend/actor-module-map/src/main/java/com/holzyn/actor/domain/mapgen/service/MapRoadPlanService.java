@@ -31,7 +31,7 @@ import com.holzyn.actor.domain.mapgen.config.MapGenProperties;
 import com.holzyn.actor.domain.mapgen.model.MapAssetCatalog;
 import com.holzyn.actor.domain.mapgen.model.MapProfile;
 import com.holzyn.actor.domain.mapgen.model.RoadTopology;
-import com.holzyn.actor.shared.dto.PromptVars;
+import com.holzyn.actor.shared.dto.platform.PromptVars;
 import com.holzyn.actor.shared.port.PromptCatalog;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;

@@ -158,4 +158,28 @@ class LocationNormalizationServiceTest {
         assertNull(service.canonical(1L, null));
         assertNull(service.canonical(1L, "  "));
     }
+
+    /**
+     * 同类匹配（第③档）：表里没有、但明显是同一类场所的名字落到最像的那一处。
+     *
+     * <p>实测来源：剧情舞台是「河滩」，地点表里只有「河埠头」——旧口径判「镇上并没有这个地方」，
+     * 行动标（未成），日常 39 条 / 正常 20 条。这里守两件事：同类能落到河埠头，
+     * 而动作片段（含动词/助词）绝不参与同类匹配。</p>
+     */
+    @Test
+    void matchesSameKindPlaceInsteadOfFailing() {
+        when(locationRepository.findByProjectIdOrderBySortOrderAscIdAsc(1L))
+                .thenReturn(List.of(loc(1L, "河埠头"), loc(2L, "集市"), loc(3L, "土地庙")));
+
+        assertEquals("河埠头", service.canonical(1L, "河滩").name(), "河滩 → 河埠头（同类水边）");
+        assertEquals("河埠头", service.canonical(1L, "河湾").name());
+        assertEquals("土地庙", service.canonical(1L, "山神庙").name(), "庙 → 土地庙（同类信仰场所）");
+
+        // 动作片段不参与同类匹配（猜错会把角色的位置写成一句动作）
+        assertNull(service.canonical(1L, "在河边洗菜"));
+        assertNull(service.canonical(1L, "去庙里上香"));
+        assertFalse(LocationNormalizationService.looksLikePlaceName("卖吃食的摊"));
+        assertFalse(LocationNormalizationService.looksLikePlaceName("去集市买盐"));
+        assertTrue(LocationNormalizationService.looksLikePlaceName("河滩"));
+    }
 }

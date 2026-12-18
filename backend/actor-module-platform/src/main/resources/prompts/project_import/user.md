@@ -1,25 +1,25 @@
-【任务】
-你是一位世界设定专家。请阅读以下上传文件内容，提取【项目信息】与【世界观设定】的基础信息，并给五个详细字段各写一份【简要初稿】（100-200 字），严格输出一个 JSON 对象。
+[Task]
+You are a world-setting expert. Read the uploaded file content below, extract the basic [project information] and [world setting], and write a [brief first draft] (100-200 characters) for each of the five detailed fields. Output a strict JSON object.
 
-【输入】
+[Input]
 
 {{files_content}}
-【要求】
-1. 严格基于文件内容提取；内容不足时合理推断，不得与原文矛盾。
-2. 五个详细字段只写简要初稿（100-200 字），后续会单独深化到 1000 字以上。
+[Requirements]
+1. Extract strictly from the file; where the content is thin, infer sensibly and never contradict it.
+2. The five detailed fields get a brief first draft only (100-200 characters); each is deepened separately later to 1000 characters or more.
 
-【输出】
+[Output]
 {
-  "project": { "name": "项目名称（从内容或文件名推断）", "summary": "项目概要（100 字内）" },
+  "project": { "name": "project name (worked out from the content or the file name)", "summary": "project summary (within 100 characters)" },
   "worldSetting": {
-    "name": "世界观名称",
-    "genre": "题材",
-    "era": "时代背景",
-    "geography": "地理/地图设定（简要初稿 100-200 字）",
-    "factions": "势力/阵营（简要初稿 100-200 字）",
-    "magicSystem": "规则体系（简要初稿 100-200 字）",
-    "culture": "文化/风俗（简要初稿 100-200 字）",
-    "history": "历史背景（简要初稿 100-200 字）",
-    "freeText": "完整世界观自由文本（汇总上述初稿，500 字内）"
+    "name": "name of the world",
+    "genre": "genre",
+    "era": "era",
+    "geography": "geography and map (brief draft, 100-200 characters)",
+    "factions": "powers and factions (brief draft, 100-200 characters)",
+    "magicSystem": "system of rules (brief draft, 100-200 characters)",
+    "culture": "culture and customs (brief draft, 100-200 characters)",
+    "history": "historical background (brief draft, 100-200 characters)",
+    "freeText": "the setting at length as free text (the drafts above rolled into one, within 500 characters)"
   }
 }

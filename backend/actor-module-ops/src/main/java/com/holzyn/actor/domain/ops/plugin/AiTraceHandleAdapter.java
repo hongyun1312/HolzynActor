@@ -19,8 +19,8 @@
 package com.holzyn.actor.domain.ops.plugin;
 
 import com.holzyn.actor.domain.debug.service.AiCallTrace;
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.port.AiTraceHandle;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.port.ai.AiTraceHandle;
 
 /**
  * {@link AiTraceHandle} 的过渡实现：把接口调用逐个转发到 legacy {@code AiCallTrace}。
@@ -28,8 +28,8 @@ import com.holzyn.actor.shared.port.AiTraceHandle;
  * <p>全部方法都是「一个字段的读写」，没有计算、没有兜底——一旦这里出现 if，
  * 落库内容就会在两处口径分叉（网关以为记了、库里看到的是另一个值）。</p>
  *
- * <p>为什么是 public：infra-ai 的单测住在 legacy 里（B1 期间测试根仍绑 backend/src/test），
- * 它们需要把 mock 出来的 {@code AiCallTrace} 包成句柄塞进端口。R7 删除本包时这层一并消失。</p>
+ * <p>为什么是 public：infra-ai 的单测住在 legacy 里（期间测试根仍绑 backend/src/test），
+ * 它们需要把 mock 出来的 {@code AiCallTrace} 包成句柄塞进端口。 删除本包时这层一并消失。</p>
  */
 public class AiTraceHandleAdapter implements AiTraceHandle {
 
@@ -212,5 +212,10 @@ public class AiTraceHandleAdapter implements AiTraceHandle {
     @Override
     public void setModel(String model) {
         trace.setModel(model);
+    }
+
+    @Override
+    public void setAttempt(int attempt) {
+        trace.setAttempt(attempt);
     }
 }

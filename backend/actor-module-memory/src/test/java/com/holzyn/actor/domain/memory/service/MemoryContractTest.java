@@ -54,7 +54,7 @@ class MemoryContractTest {
         ActorMemory m = new ActorMemory();
         m.setId(1L);
         m.setProjectId(2L);
-        // M1 起会话摘要 = type=semantic + context_json {"subtype":"summary"}（与事实同 type、子类型区分）
+        // 起会话摘要 = type=semantic + context_json {"subtype":"summary"}（与事实同 type、子类型区分）
         m.setType("semantic");
         m.setContextJson(ActorMemoryTypes.CONTEXT_SUMMARY_JSON);
         m.setContent("世界树枯萎引发各国动荡");

@@ -32,48 +32,39 @@ import com.holzyn.actor.domain.dialogue.repository.ActorConversationMemberReposi
 import com.holzyn.actor.domain.dialogue.repository.ActorConversationRepository;
 import com.holzyn.actor.domain.dialogue.repository.ActorMessageRepository;
 import com.holzyn.actor.domain.npc.profile.repository.ActorCharacterRepository;
-import com.holzyn.actor.shared.port.ConversationLivePort;
-import com.holzyn.actor.shared.port.ConversationPort;
-import com.holzyn.actor.shared.port.DialoguePort;
-import com.holzyn.actor.shared.port.PromptContextPort;
+import com.holzyn.actor.shared.port.dialogue.ConversationLivePort;
+import com.holzyn.actor.shared.port.dialogue.ConversationPort;
+import com.holzyn.actor.shared.port.dialogue.DialoguePort;
+import com.holzyn.actor.shared.port.platform.PromptContextPort;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 /**
- * dialogue 侧端口（P54）的过渡装配。
+ * Transitional assembly of the dialogue side ports (P54).
  *
- * <p><b>为什么单独一个配置类</b>：{@link DialoguePort} 由对话构件最终提供，装配在这里而不是塞进
- * {@code WorldPortConfiguration}——端口归属决定装配位置，否则「world 配置里为什么装着对话的服务」
- * 这类问题在 R7 迁移时会原样带到插件侧。</p>
+ * A separate configuration class exists because DialoguePort is ultimately provided by the dialogue artifact, so it is
+ * assembled here rather than added to WorldPortConfiguration. The owning module decides the assembly location,
+ * otherwise questions such as why the world configuration holds a dialogue service would travel unchanged into the
+ * plugin side.
  *
- * <p><b>为什么三个服务走 {@link ObjectProvider}</b>：对话抽取只是「增强」链路，纯对谈上下文（只装
- * {@code DialogueMessageService}）与纯时间线上下文（只装旧对话仓储）都要能起来；用位置参数声明
- * 必需依赖会让这些上下文启动失败。缺席时读方法返回空、写方法 no-op——与 legacy 调用方原来的
- * {@code if (x != null)} 口径一致。</p>
+ * The three services are resolved through ObjectProviders because dialogue extraction is only an enhancement path: a
+ * pure conversation context that assembles only DialogueMessageService and a pure timeline context that assembles only
+ * the legacy dialogue repositories must both start, and declaring those dependencies as required positional parameters
+ * would break them. When a dependency is absent the read methods return nothing and the write methods are no-ops,
+ * matching the if (x != null) checks the legacy callers used to perform.
  */
 @Configuration
 public class DialoguePortConfiguration {
 
     /**
-     * 对话域端口。
+     * Dialogue domain port.
      *
-     * @param dialogueMessageServiceProvider 新对谈消息服务（可能不存在）
-     *
-     * @param messageRepositoryProvider 旧对话消息仓储（可能不存在）
-     *
-     * @param conversationRepositoryProvider 旧对话会话仓储（可能不存在）
-     *
-     * @param playerProfileServiceProvider 玩家档案服务（可能不存在）
-     *
-     * @param characterQueryPortProvider 角色查询契约（可能不存在）
-     *
-     * @param memberRepositoryProvider 会话成员仓储（可能不存在： 单聊「找或建」）
-     *
-     * @param conversationServiceProvider 会话服务（可能不存在）
-     *
-     * @return 端口实现
+     * The providers supply the new dialogue message service, the legacy message repository, the legacy conversation
+     * repository, the player profile service, the character query contract, the conversation member repository used by
+ * the single-chat find-or-create of, the conversation service, the talk group member repository, and the
+     * dialogue session service. Each of them may be absent.
      */
     @Bean
     @ConditionalOnMissingBean(DialoguePort.class)
@@ -100,16 +91,12 @@ public class DialoguePortConfiguration {
     }
 
     /**
-     * 对话实时消息订阅端口（P74/P75，）。
+ * Live dialogue message subscription port (P74 and P75), consumed by the sandbox SSE hub of map so that an
+     * NPC utterance becomes an npc:talk bubble.
      *
-     * <p>消费方是 map 的沙盘 SSE 中心（NPC 发言 → {@code npc:talk} 气泡）。广播中心
-     * {@link ConversationLiveSseHub} 本身是叶子 Bean，但仍用 {@link ObjectProvider} 传递：
-     * 沙盘 SSE 中心的装配链已经很长（{@code → WorldEngine → npc 状态 → 移动/沙盘端口}），
-     * 不该因为「注册一个监听器」再多一条启动顺序约束。</p>
-     *
-     * @param conversationLiveHubProvider 会话实时广播中心（可能不存在）
-     *
-     * @return 端口实现
+     * The broadcast hub ConversationLiveSseHub is a leaf bean but is still passed through an ObjectProvider, because the
+     * assembly chain of the sandbox SSE hub is already long, running through WorldEngine and the npc state into the
+     * movement and sandbox ports, and registering one listener should not add another startup ordering constraint.
      */
     @Bean
     @ConditionalOnMissingBean(ConversationLivePort.class)
@@ -119,18 +106,11 @@ public class DialoguePortConfiguration {
     }
 
     /**
-     * 旧对话会话读写端口（P125，）。
+ * Read and write port for the legacy dialogue conversations (P125).
      *
-     * <p>三个仓储都走 {@link ObjectProvider}：裁剪装配（单测、只跑评估台的上下文）里它们不必同时存在，
-     * 缺席时端口按契约退化为空值/no-op，而不是让整个上下文起不来。</p>
-     *
-     * @param conversationRepositoryProvider 会话仓储（可能不存在）
-     *
-     * @param messageRepositoryProvider 消息仓储（可能不存在）
-     *
-     * @param memberRepositoryProvider 成员仓储（可能不存在）
-     *
-     * @return 端口实现
+     * The three repositories come through ObjectProviders because trimmed assemblies, such as unit tests and a context
+     * that only runs the evaluation console, do not provide them together. When one is absent the port degrades to
+     * empty values and no-ops as its contract allows, instead of preventing the context from starting.
      */
     @Bean
     @ConditionalOnMissingBean(ConversationPort.class)
@@ -145,14 +125,11 @@ public class DialoguePortConfiguration {
     }
 
     /**
-     * 对话 prompt 上下文片段端口（P126，）。
+ * Prompt context segment port of the dialogue (P126).
      *
-     * <p>装配成 bean 而不是让调用方自己 new：这个端口在单聊与群聊两条路径上各调一次，
-     * 门控（记忆开关/RAG 开关）全在实现里，装配点必须唯一。</p>
-     *
-     * @param conversationContextServiceProvider 上下文注入服务（可能不存在）
-     *
-     * @return 端口实现
+     * It is assembled as a bean rather than created by each caller because the port is called once on the single-chat
+     * path and once on the group-chat path, and the gating for the memory switch and the RAG switch lives entirely in
+     * the implementation, so the assembly point has to be unique.
      */
     @Bean
     @ConditionalOnMissingBean(PromptContextPort.class)

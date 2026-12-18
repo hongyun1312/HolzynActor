@@ -21,9 +21,9 @@ package com.holzyn.actor.domain.mapgen.plugin;
 import com.holzyn.actor.domain.mapnav.entity.ActorNpcPath;
 import com.holzyn.actor.domain.mapnav.service.NpcSpatialView;
 import com.holzyn.actor.domain.mapnav.vo.SpatialFix;
-import com.holzyn.actor.shared.dto.MapPathView;
-import com.holzyn.actor.shared.dto.SpatialCandidateView;
-import com.holzyn.actor.shared.dto.SpatialFixView;
+import com.holzyn.actor.shared.dto.map.MapPathView;
+import com.holzyn.actor.shared.dto.map.SpatialCandidateView;
+import com.holzyn.actor.shared.dto.map.SpatialFixView;
 
 /**
  * map 侧「实体/VO → 契约 record」的唯一投影口径。

@@ -1,9 +1,9 @@
 package com.holzyn.actor.ai.spring;
 
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiChatRequest.ChatMessage;
-import com.holzyn.actor.shared.dto.AiChatResult;
-import com.holzyn.actor.shared.dto.AiProviderConfig;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest.ChatMessage;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
+import com.holzyn.actor.shared.dto.ai.AiProviderConfig;
 import com.holzyn.actor.ai.langchain4j.DynamicEmbeddingModelFactory;
 import com.holzyn.actor.domain.debug.entity.ActorAiCallLog;
 import com.holzyn.actor.domain.debug.repository.ActorAiCallLogRepository;
@@ -41,7 +41,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * AiSpringChatGateway 语义缓存集成测试（AI 接入层重构 M5，2026-09-XX）。
+ * AiSpringChatGateway 语义缓存集成测试（AI 接入层重构，2026-09-XX）。
  * <p>职责：验证 userId 入口（4 参 chatCompletion / chatCompletionJson）——
  * ①首次调用 miss → 调 LLM + 入缓存；②同 query 第二次命中 → 复用缓存回复（不二次调 LLM）+
  * trace 带 semantic_cache_hit=true；③chatCompletionJson 走同一缓存；④embedding 未配置 → 恒 miss 不缓存。</p>
@@ -67,6 +67,9 @@ class AiSpringChatGatewaySemanticCacheTest {
     void setUp() throws Exception {
         repository = Mockito.mock(ActorAiCallLogRepository.class);
         traceService = new AiCallTraceService(repository);
+        // A directly constructed service keeps the off default of the full-payload switch (@Value-injected only),
+        // but this test asserts detail_json, so turn it on explicitly.
+        setField(traceService, "fullPayloadEnabled", true);
         factory = Mockito.mock(DynamicChatModelFactory.class);
         chatModel = Mockito.mock(OpenAiChatModel.class);
         modelApiService = Mockito.mock(ModelApiService.class);
@@ -75,7 +78,7 @@ class AiSpringChatGatewaySemanticCacheTest {
         semanticCacheService = new SemanticCacheService(
                 new AiProviderPortAdapter(modelApiService), embeddingFactory, null);
         setField(semanticCacheService, "enabled", true);
-        // 2026-09-21 抓修：语义缓存改为 fail-closed 场景白名单——本测试验证缓存机制本身，故放行全部场景
+        // 抓修：语义缓存改为 fail-closed 场景白名单——本测试验证缓存机制本身，故放行全部场景
         setField(semanticCacheService, "sceneAllow", "*");
         setField(semanticCacheService, "threshold", 0.9);
         setField(semanticCacheService, "maxSize", 200);
@@ -169,7 +172,7 @@ class AiSpringChatGatewaySemanticCacheTest {
     }
 
     /**
-     * 2026-09-21 抓修（世界运行真实缺陷）：<b>世界运行场景即使开启缓存也不参与</b>——同 query 两次都
+ * 抓修（世界运行真实缺陷）：<b>世界运行场景即使开启缓存也不参与</b>——同 query 两次都
      * 必须真调 LLM，且<b>一次 query 向量化都不发生</b>（零成本）。原实现按 Q8「全部非流式统一生效」，
      * 实测世界运行 15 分钟内 43% 的决策/情绪调用命中缓存被回放（深夜复用白天行动、不同 NPC 复用同一
      * 句行动文本）。本用例用场景上下文锁定该回归点。

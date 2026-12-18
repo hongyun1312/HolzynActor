@@ -25,17 +25,17 @@ import com.holzyn.actor.domain.world.entity.PlayerItem;
 import com.holzyn.actor.domain.world.repository.PlayerAvatarRepository;
 import com.holzyn.actor.domain.world.repository.PlayerItemRepository;
 import com.holzyn.actor.domain.world.service.WorldClockService;
-import com.holzyn.actor.shared.dto.AvatarDraft;
-import com.holzyn.actor.shared.dto.AvatarView;
-import com.holzyn.actor.shared.dto.CharacterProfileView;
-import com.holzyn.actor.shared.dto.WorldEventCommand;
-import com.holzyn.actor.shared.dto.WorldEventView;
-import com.holzyn.actor.shared.dto.WorldLocationView;
+import com.holzyn.actor.shared.dto.character.AvatarDraft;
+import com.holzyn.actor.shared.dto.character.AvatarView;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
+import com.holzyn.actor.shared.dto.world.WorldEventCommand;
+import com.holzyn.actor.shared.dto.world.WorldEventView;
+import com.holzyn.actor.shared.dto.world.WorldLocationView;
 import com.holzyn.actor.shared.error.BizException;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
-import com.holzyn.actor.shared.port.LocationQueryPort;
-import com.holzyn.actor.shared.port.ProjectPort;
-import com.holzyn.actor.shared.port.WorldEventPublishPort;
+import com.holzyn.actor.shared.port.world.LocationQueryPort;
+import com.holzyn.actor.shared.port.project.ProjectPort;
+import com.holzyn.actor.shared.port.world.WorldEventPublishPort;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -103,7 +103,7 @@ class PlayerAvatarServiceTest {
                 new WorldLocationView(2L, "集市", "market", "", 1, 1, 300d, 260d, 20d, ""),
                 new WorldLocationView(3L, "无名渡口", "dock", "", 3, 2, null, null, 5d, "")));
         service = new PlayerAvatarService(avatars, items, locations, characters, projects,
-                clock, timeCost, eventBus, properties, null, new ObjectMapper(), null);
+                clock, timeCost, eventBus, properties, new ObjectMapper(), null);
     }
 
     @Test

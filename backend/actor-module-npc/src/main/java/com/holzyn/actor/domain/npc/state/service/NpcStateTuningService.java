@@ -20,8 +20,8 @@ package com.holzyn.actor.domain.npc.state.service;
 
 import com.holzyn.actor.shared.error.BizException;
 import com.holzyn.actor.domain.npc.state.config.NpcStateProperties;
-import com.holzyn.actor.shared.dto.SettingEntryView;
-import com.holzyn.actor.shared.port.SettingsStorePort;
+import com.holzyn.actor.shared.dto.platform.SettingEntryView;
+import com.holzyn.actor.shared.port.platform.SettingsStorePort;
 import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;

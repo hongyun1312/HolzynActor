@@ -1,7 +1,7 @@
 package com.holzyn.actor.domain.memory.service;
 
-import com.holzyn.actor.shared.port.ProjectPort;
-import com.holzyn.actor.shared.port.WorldMemoryPort;
+import com.holzyn.actor.shared.port.project.ProjectPort;
+import com.holzyn.actor.shared.port.world.WorldMemoryPort;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
@@ -18,7 +18,7 @@ import com.holzyn.actor.domain.memory.service.MemoryArchiveService;
 import com.holzyn.actor.domain.memory.service.MemoryWorkingService;
 
 /**
- * 记忆巩固编排服务单元测试（M5，domain/memory/service，同包）。
+ * 记忆巩固编排服务单元测试（domain/memory/service，同包）。
  * <p>职责：验证——会话结束巩固（开关/空 sessionKey 门控、委托 MemoryWorkingService.consolidateSession、
  * 返回提升条数、无服务/异常隔离）+ 统一定时维护（开关门控、L1 维护[TTL 清理 + 巩固扫描]、
  * 归档维护[按项目遍历 超龄扫描 + 保留滚动 + 二次清理]、单步失败隔离、步骤计数）。
@@ -45,6 +45,10 @@ class MemoryConsolidationServiceTest {
         ReflectionTestUtils.setField(service, "workingService", workingService);
         ReflectionTestUtils.setField(service, "archiveService", archiveService);
         ReflectionTestUtils.setField(service, "projectPort", projectPort);
+        // The maintenance entries read their gates without null checks, so the hand-built instance states
+        // the state they used to infer from a missing port: world mounted, runtime active.
+        ReflectionTestUtils.setField(service, "worldGate", MemoryTestPorts.worldMounted());
+        ReflectionTestUtils.setField(service, "runtimeGate", MemoryTestPorts.activation(true));
     }
 
     // ==================== 会话结束巩固 ====================
@@ -119,8 +123,8 @@ class MemoryConsolidationServiceTest {
      */
     @Test
     void maintenanceRunsWorkingAndArchive() {
-        when(workingService.cleanupExpired()).thenReturn(2);
-        when(workingService.consolidateStaleSweep()).thenReturn(3);
+        when(workingService.cleanupExpired(Mockito.anyCollection())).thenReturn(2);
+        when(workingService.consolidateStaleSweep(Mockito.anyCollection())).thenReturn(3);
         when(archiveService.scanAgeArchiving(1L)).thenReturn(1);
         when(archiveService.enforceRetention(1L)).thenReturn(1);
         when(archiveService.cleanupArchive(1L)).thenReturn(2);
@@ -131,8 +135,8 @@ class MemoryConsolidationServiceTest {
 
         int steps = service.maintenance();
         assertEquals(2, steps, "L1 维护 + 归档维护两步");
-        verify(workingService).cleanupExpired();
-        verify(workingService).consolidateStaleSweep();
+        verify(workingService).cleanupExpired(Mockito.anyCollection());
+        verify(workingService).consolidateStaleSweep(Mockito.anyCollection());
         verify(archiveService, times(2)).scanAgeArchiving(Mockito.anyLong());
         verify(archiveService, times(2)).enforceRetention(Mockito.anyLong());
         verify(archiveService, times(2)).cleanupArchive(Mockito.anyLong());
@@ -143,7 +147,7 @@ class MemoryConsolidationServiceTest {
      */
     @Test
     void maintenanceIsolatesWorkingFailure() {
-        when(workingService.cleanupExpired()).thenThrow(new RuntimeException("L1 维护失败"));
+        when(workingService.cleanupExpired(Mockito.anyCollection())).thenThrow(new RuntimeException("L1 维护失败"));
         when(projectPort.allProjectIds()).thenReturn(List.of(1L));
         when(archiveService.scanAgeArchiving(1L)).thenReturn(0);
         when(archiveService.enforceRetention(1L)).thenReturn(0);
@@ -178,21 +182,21 @@ class MemoryConsolidationServiceTest {
     @Test
     void maintenanceWithoutArchiveRunsWorkingOnly() {
         ReflectionTestUtils.setField(service, "archiveService", null);
-        when(workingService.cleanupExpired()).thenReturn(0);
-        when(workingService.consolidateStaleSweep()).thenReturn(0);
+        when(workingService.cleanupExpired(Mockito.anyCollection())).thenReturn(0);
+        when(workingService.consolidateStaleSweep(Mockito.anyCollection())).thenReturn(0);
         assertEquals(1, service.maintenance());
-        verify(workingService).cleanupExpired();
-        verify(workingService).consolidateStaleSweep();
+        verify(workingService).cleanupExpired(Mockito.anyCollection());
+        verify(workingService).consolidateStaleSweep(Mockito.anyCollection());
     }
 
     /**
-     * 无项目端口：归档维护跳过项目遍历仍计步（不抛异常）。
+     * 项目列表为空：归档维护不遍历任何项目，仍按「归档维护已执行」计一步（不抛异常）。
      */
     @Test
-    void maintenanceNullProjectRepositorySafe() {
-        ReflectionTestUtils.setField(service, "projectPort", null);
-        when(workingService.cleanupExpired()).thenReturn(0);
-        when(workingService.consolidateStaleSweep()).thenReturn(0);
-        assertEquals(2, service.maintenance(), "归档服务在但无项目端口 → 空遍历仍计 1 步");
+    void maintenanceEmptyProjectListStillCountsArchiveStep() {
+        when(projectPort.allProjectIds()).thenReturn(List.of());
+        when(workingService.cleanupExpired(Mockito.anyCollection())).thenReturn(0);
+        when(workingService.consolidateStaleSweep(Mockito.anyCollection())).thenReturn(0);
+        assertEquals(2, service.maintenance(), "归档服务在但无项目 → 空遍历仍计 1 步");
     }
 }

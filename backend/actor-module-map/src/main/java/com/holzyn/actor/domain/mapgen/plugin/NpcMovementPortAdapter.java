@@ -21,8 +21,8 @@ package com.holzyn.actor.domain.mapgen.plugin;
 import com.holzyn.actor.domain.mapnav.entity.ActorNpcPath;
 import com.holzyn.actor.domain.mapnav.service.NpcIntentLock;
 import com.holzyn.actor.domain.mapnav.service.NpcMovementService;
-import com.holzyn.actor.shared.dto.MapPathView;
-import com.holzyn.actor.shared.port.NpcMovementPort;
+import com.holzyn.actor.shared.dto.map.MapPathView;
+import com.holzyn.actor.shared.port.map.NpcMovementPort;
 
 import java.util.Optional;
 

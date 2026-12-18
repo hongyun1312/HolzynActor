@@ -22,7 +22,7 @@ import com.holzyn.actor.domain.world.entity.ActorWorldEntity;
 import com.holzyn.actor.domain.world.entity.ActorWorldMacroEvent;
 import com.holzyn.actor.domain.world.repository.ActorWorldEntityRepository;
 import com.holzyn.actor.domain.world.repository.ActorWorldMacroEventRepository;
-import com.holzyn.actor.shared.port.WorldLocalityPort;
+import com.holzyn.actor.shared.port.world.WorldLocalityPort;
 import com.holzyn.actor.shared.util.NpcRefs;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -35,12 +35,12 @@ import java.util.Optional;
 import java.util.Set;
 
 /**
- * 「所处之地」段渲染（段 2F + 单行版）——B5 从 {@code AiContextInjector} 原样搬入 world。
+ * 「所处之地」段渲染（段 2F + 单行版）—— 从 {@code AiContextInjector} 原样搬入 world。
  *
  * <p><b>为什么搬</b>：这段文本的每一行都来自世界实体状态表与宏观事件表，去重键是
  * {@code provenance:provenanceRef}（世界事件的来源标识），「更旧的变化不再注入」的口径来自
  * 编年史的时间窗。这些规则只有 world 能解释；留在 agent 侧就变成了「agent 里有一份世界语义」，
- * 也正是 B5 要清掉的耦合。搬运后 agent 只剩一次调用。</p>
+ * 也正是 要清掉的耦合。搬运后 agent 只剩一次调用。</p>
  *
  * <p><b>行为等价性</b>：整段逻辑逐行搬运，唯一的接口变化是把「角色事实」由构造参数传入
  * （{@code selfCharacterId}/{@code selfName}/{@code locationName}）——原先这些值由

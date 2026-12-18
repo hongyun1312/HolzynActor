@@ -13,35 +13,31 @@
 -->
 <template>
   <!--
-    「界面与布局」设置页：所有骨架偏好的可视化出口。
-    为什么必须有这一页：布局重构后大量设置变成了「拖拽/点图标」这类隐性操作，
-    没有集中入口的话，用户（尤其从旧版升级上来的老用户）会找不到；
-    这里同时也是「重置到默认」的唯一出口。
-    项目内外共用同一页（偏好是用户级、与项目无关）。
+    Appearance and layout settings: the visual exit for every shell preference.
+    The page has to exist because the layout rewrite turned many settings into hidden gestures such as dragging
+    or icon clicks, which nobody finds without one place that lists them, and it is also the only way to reset
+    everything. Project and global mode share this page, since the preferences are user level.
   -->
   <div class="settings-stack">
-    <PageHeader
-      title="界面与布局"
-      desc="侧栏宽度、信息密度、面板固定与导览。所有偏好保存在本地浏览器，不影响项目数据。"
-    >
+    <PageHeader :title="t('settings.appearance.title')" :desc="t('settings.appearance.desc')">
       <template #actions>
         <el-button size="small" @click="restartTour">
           <el-icon><HIcon name="ic_public_highlight" /></el-icon>
-          <span>重看界面导览</span>
+          <span>{{ t('settings.appearance.restartTour') }}</span>
         </el-button>
-        <el-button size="small" @click="resetAll">恢复默认</el-button>
+        <el-button size="small" @click="resetAll">{{ t('settings.appearance.reset') }}</el-button>
       </template>
     </PageHeader>
 
-    <!-- ===== 侧栏 ===== -->
+    <!-- ===== Sidebar ===== -->
     <section class="set-card">
       <div class="set-card-head">
-        <h3 class="set-card-title">域侧栏</h3>
-        <span class="set-tip">用于「去哪一页」；窄屏（&lt;1024）会自动改为滑入式</span>
+        <h3 class="set-card-title">{{ t('settings.appearance.sidebarTitle') }}</h3>
+        <span class="set-tip">{{ t('settings.appearance.sidebarTip') }}</span>
       </div>
 
       <div class="set-row">
-        <span class="set-row-label">侧栏宽度</span>
+        <span class="set-row-label">{{ t('settings.appearance.sidebarWidth') }}</span>
         <div class="set-control wide">
           <el-slider
             :model-value="layout.sidebarWidth"
@@ -57,27 +53,27 @@
       </div>
 
       <div class="set-row">
-        <span class="set-row-label">默认折叠</span>
+        <span class="set-row-label">{{ t('settings.appearance.sidebarCollapsed') }}</span>
         <div class="set-control">
-          <el-switch :model-value="layout.sidebarCollapsed" @update:model-value="v => layout.toggleSidebar(v)" />
+          <el-switch :model-value="layout.sidebarCollapsed" @update:model-value="(v) => layout.toggleSidebar(v)" />
         </div>
-        <span class="set-value is-fill">折叠后仅显示图标（收起 56px）</span>
+        <span class="set-value is-fill">{{ t('settings.appearance.sidebarCollapsedHint') }}</span>
       </div>
 
       <div class="set-row">
-        <span class="set-row-label">允许拖拽改宽</span>
+        <span class="set-row-label">{{ t('settings.appearance.sidebarDrag') }}</span>
         <div class="set-control">
-          <el-switch :model-value="layout.dragEnabled" @update:model-value="v => layout.setDragEnabled(v)" />
+          <el-switch :model-value="layout.dragEnabled" @update:model-value="(v) => layout.setDragEnabled(v)" />
         </div>
-        <span class="set-value is-fill">关闭后侧栏右缘的拖拽手柄隐藏（避免误触）</span>
+        <span class="set-value is-fill">{{ t('settings.appearance.sidebarDragHint') }}</span>
       </div>
     </section>
 
-    <!-- ===== 信息密度 ===== -->
+    <!-- ===== Density ===== -->
     <section class="set-card">
       <div class="set-card-head">
-        <h3 class="set-card-title">信息密度</h3>
-        <span class="set-tip">同时影响行高、间距、字号与内容区留白</span>
+        <h3 class="set-card-title">{{ t('settings.appearance.densityTitle') }}</h3>
+        <span class="set-tip">{{ t('settings.appearance.densityTip') }}</span>
       </div>
       <div class="ap-density">
         <button
@@ -87,66 +83,83 @@
           :class="{ active: layout.density === d.key }"
           @click="layout.setDensity(d.key)"
         >
-          <span class="ap-density-name">{{ d.name }}</span>
-          <span class="ap-density-desc">{{ d.desc }}</span>
+          <span class="ap-density-name">{{ t(`shell.density.${d.key}.name`) }}</span>
+          <span class="ap-density-desc">{{ t(`shell.density.${d.key}.desc`) }}</span>
         </button>
       </div>
 
       <div class="set-row">
-        <span class="set-row-label">内容宽度</span>
+        <span class="set-row-label">{{ t('settings.appearance.contentWidth') }}</span>
         <div class="set-control">
-          <el-radio-group :model-value="layout.contentMode" @update:model-value="v => layout.setContentMode(v)">
-            <el-radio-button v-for="m in CONTENT_MODES" :key="m.key" :value="m.key">{{ m.name }}</el-radio-button>
+          <el-radio-group :model-value="layout.contentMode" @update:model-value="(v) => layout.setContentMode(v)">
+            <el-radio-button v-for="m in CONTENT_MODES" :key="m.key" :value="m.key">{{
+              t(`shell.content.${m.key}.name`)
+            }}</el-radio-button>
           </el-radio-group>
         </div>
         <span class="set-value is-fill">{{ contentModeHint }}</span>
       </div>
     </section>
 
-    <!-- ===== 面板（抽屉）固定 ===== -->
+    <!-- ===== Panel pinning ===== -->
     <section class="set-card">
       <div class="set-card-head">
-        <h3 class="set-card-title">面板固定</h3>
-        <span class="set-tip">固定后的面板常驻显示并挤压内容区，不会被 Esc 或点击空白关闭</span>
+        <h3 class="set-card-title">{{ t('settings.appearance.drawersTitle') }}</h3>
+        <span class="set-tip">{{ t('settings.appearance.drawersTip') }}</span>
       </div>
       <div class="ap-drawers">
         <div v-for="d in DRAWERS" :key="d.id" class="ap-drawer-item">
           <el-icon class="ap-drawer-icon" :size="16"><HIcon :name="d.icon" /></el-icon>
           <span class="ap-drawer-text">
-            <span class="ap-drawer-name">{{ d.title }}</span>
-            <span class="ap-drawer-side">{{ d.side === 'left' ? '左侧' : '右侧' }}</span>
+            <span class="ap-drawer-name">{{ t(d.titleKey) }}</span>
+            <span class="ap-drawer-side">{{
+              d.side === 'left' ? t('settings.appearance.drawerLeft') : t('settings.appearance.drawerRight')
+            }}</span>
           </span>
-          <el-tag v-if="layout.pinnedOpen[d.id]" size="small" type="success" effect="plain">已常驻</el-tag>
-          <el-tag v-else-if="layout.openDrawerId === d.id" size="small" type="primary" effect="plain">打开中</el-tag>
+          <el-tag v-if="layout.pinnedOpen[d.id]" size="small" type="success" effect="plain">{{
+            t('settings.appearance.drawerPinned')
+          }}</el-tag>
+          <el-tag v-else-if="layout.openDrawerId === d.id" size="small" type="primary" effect="plain">{{
+            t('settings.appearance.drawerOpening')
+          }}</el-tag>
           <el-button size="small" text @click="layout.toggleDrawer(d.id)">
-            {{ layout.isDrawerVisible(d.id) ? '关闭' : '打开' }}
+            {{
+              layout.isDrawerVisible(d.id) ? t('settings.appearance.drawerClose') : t('settings.appearance.drawerOpen')
+            }}
           </el-button>
-          <el-button size="small" :type="layout.drawerPinned[d.id] ? 'primary' : 'default'" text @click="layout.toggleDrawerPin(d.id)">
-            {{ layout.drawerPinned[d.id] ? '取消固定' : '固定' }}
+          <el-button
+            size="small"
+            :type="layout.drawerPinned[d.id] ? 'primary' : 'default'"
+            text
+            @click="layout.toggleDrawerPin(d.id)"
+          >
+            {{ layout.drawerPinned[d.id] ? t('settings.appearance.drawerUnpin') : t('settings.appearance.drawerPin') }}
           </el-button>
         </div>
       </div>
     </section>
 
-    <!-- ===== 导览与快捷键 ===== -->
+    <!-- ===== Tour and shortcuts ===== -->
     <section class="set-card">
       <div class="set-card-head">
-        <h3 class="set-card-title">上手辅助</h3>
-        <span class="set-tip">新布局的入口变了，这些辅助能帮你快速找回肌肉记忆</span>
+        <h3 class="set-card-title">{{ t('settings.appearance.helpTitle') }}</h3>
+        <span class="set-tip">{{ t('settings.appearance.helpTip') }}</span>
       </div>
       <div class="set-row">
-        <span class="set-row-label">界面导览</span>
+        <span class="set-row-label">{{ t('settings.appearance.tourLabel') }}</span>
         <div class="set-control">
-          <el-button size="small" @click="restartTour">播放导览</el-button>
+          <el-button size="small" @click="restartTour">{{ t('settings.appearance.tourPlay') }}</el-button>
         </div>
-        <span class="set-value is-fill">{{ layout.tourSeen ? '已观看过（可随时重看）' : '尚未观看' }}</span>
+        <span class="set-value is-fill">{{
+          layout.tourSeen ? t('settings.appearance.tourSeen') : t('settings.appearance.tourUnseen')
+        }}</span>
       </div>
       <div class="set-row">
-        <span class="set-row-label">快捷键速查</span>
+        <span class="set-row-label">{{ t('settings.appearance.hotkeyLabel') }}</span>
         <div class="set-control">
-          <el-button size="small" @click="layout.openDrawer('help')">打开帮助面板</el-button>
+          <el-button size="small" @click="layout.openDrawer('help')">{{ t('settings.appearance.openHelp') }}</el-button>
         </div>
-        <span class="set-value is-fill">命令面板 Ctrl+K · 侧栏 Ctrl+B · 密度 Ctrl+Shift+D</span>
+        <span class="set-value is-fill">{{ t('settings.appearance.hotkeyList') }}</span>
       </div>
     </section>
   </div>
@@ -154,13 +167,14 @@
 
 <script setup>
 /**
- * 界面与布局设置页。
+ * Appearance and layout settings page.
  *
- * <p>职责：把 layout store 的全部偏好暴露为可视化控件，并提供「恢复默认」与「重看导览」。
- * 本页**不含任何业务数据请求**——偏好全部在本地，因此项目内外可共用同一组件
- * （路由：`/world/:id/settings/appearance` 与 `/settings/appearance`）。</p>
+ * It exposes every layout store preference as a visible control and adds restore defaults and replay tour. The
+ * page makes no business request at all, since the preferences are local, which is why project and global mode
+ * can share one component at /world/:id/settings/appearance and /settings/appearance.
  */
 import { computed } from 'vue'
+import { useI18n } from 'vue-i18n'
 import {
   useLayoutStore,
   DENSITY_MODES,
@@ -172,27 +186,34 @@ import {
 import { useShellLayout } from '@/shared/layout/useShellLayout'
 import PageHeader from '@/shared/layout/PageHeader.vue'
 
+const { t } = useI18n()
 const layout = useLayoutStore()
 const { effectiveSidebarWidth } = useShellLayout()
 
-/** 与 AppShell 的抽屉声明保持一致的只读清单（仅用于本页展示与开关） */
+/** Read only list matching the drawer declarations in AppShell, used here for display and toggles only */
 const DRAWERS = [
-  { id: 'pinned', title: '主工作区', icon: 'ic_gallery_map_all', side: 'left' },
-  { id: 'cast', title: '角色', icon: 'ic_public_contacts', side: 'left' },
-  { id: 'mind', title: '记忆与知识', icon: 'ic_public_albums', side: 'left' },
-  { id: 'world', title: '世界设定', icon: 'ic_public_worldclock', side: 'left' },
-  { id: 'ai-runtime', title: 'AI 运行状态', icon: 'ic_public_spinner', side: 'right' },
-  { id: 'help', title: '帮助与快捷键', icon: 'ic_public_file', side: 'right' }
+  { id: 'pinned', titleKey: 'settings.appearance.drawer.workspace', icon: 'ic_gallery_map_all', side: 'left' },
+  { id: 'cast', titleKey: 'settings.appearance.drawer.cast', icon: 'ic_public_contacts', side: 'left' },
+  { id: 'mind', titleKey: 'settings.appearance.drawer.mind', icon: 'ic_public_albums', side: 'left' },
+  { id: 'world', titleKey: 'settings.appearance.drawer.world', icon: 'ic_public_worldclock', side: 'left' },
+  { id: 'ai-runtime', titleKey: 'settings.appearance.drawer.aiRuntime', icon: 'ic_public_spinner', side: 'right' },
+  { id: 'help', titleKey: 'settings.appearance.drawer.help', icon: 'ic_public_file', side: 'right' }
 ]
 
-const contentModeHint = computed(() => (
-  layout.contentMode === 'wide' ? '表格/图谱类页面更实用' : '长文阅读更舒适（推荐）'
-))
+const contentModeHint = computed(() =>
+  layout.contentMode === 'wide'
+    ? t('settings.appearance.contentHintWide')
+    : t('settings.appearance.contentHintCentered')
+)
 
-function onWidth(v) { layout.setSidebarWidth(v) }
-function restartTour() { layout.startTour() }
+function onWidth(v) {
+  layout.setSidebarWidth(v)
+}
+function restartTour() {
+  layout.startTour()
+}
 
-/** 恢复默认：宽高/折叠/密度/内容宽度/拖拽/固定面板全部复位（不动主题与账户） */
+/** Restore defaults: width, collapse, density, content width, drag and pinned panels, leaving theme and account */
 function resetAll() {
   layout.resetSidebarWidth()
   layout.toggleSidebar(false)
@@ -208,30 +229,76 @@ function resetAll() {
 </script>
 
 <style scoped>
-/* V2.1：卡片/标题/行控件/提示走全局设置页规范（.set-card/.set-card-head/.set-row 等），
-   此处仅保留密度选择器与抽屉清单的本页特有样式。 */
-/* 密度三档选择卡 */
-.ap-density { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: var(--space-2, 8px); margin-bottom: var(--space-3, 12px); }
+/* Cards, titles, rows and hints follow the global settings page rules, so only the density picker and the
+   drawer list are specific to this page */
+/* Density picker */
+.ap-density {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: var(--space-2, 8px);
+  margin-bottom: var(--space-3, 12px);
+}
 .ap-density-item {
-  display: flex; flex-direction: column; gap: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
   padding: 10px 12px;
   background: var(--bg-layer-2);
   border: 1px solid var(--border-l1);
-  border-radius: var(--radius-md, 12px);
-  cursor: pointer; text-align: left;
-  transition: all .15s var(--dsw-ease);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  text-align: left;
+  transition: all var(--duration-hover) var(--ease-standard);
 }
-.ap-density-item:hover { border-color: var(--accent-border); }
-.ap-density-item.active { border-color: var(--accent); background: var(--accent-soft); }
-.ap-density-name { font-size: var(--density-font, 0.9rem); font-weight: 600; color: var(--text-primary); }
-.ap-density-desc { font-size: var(--density-font-sm, 0.82rem); color: var(--text-tertiary); line-height: 1.5; }
+.ap-density-item:hover {
+  border-color: var(--accent-border);
+}
+.ap-density-item.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.ap-density-name {
+  font-size: var(--fs-subtitle);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.ap-density-desc {
+  font-size: var(--fs-body);
+  color: var(--text-tertiary);
+  line-height: 1.5;
+}
 
-/* 面板（抽屉）固定清单：行分隔线式列表 */
-.ap-drawers { display: flex; flex-direction: column; }
-.ap-drawer-item { display: flex; align-items: center; gap: var(--space-2, 8px); padding: 7px 0; border-bottom: 1px dashed var(--border-l1); }
-.ap-drawer-item:last-child { border-bottom: none; }
-.ap-drawer-icon { color: var(--accent-text); flex-shrink: 0; }
-.ap-drawer-text { display: flex; flex-direction: column; flex: 1; min-width: 0; }
-.ap-drawer-name { font-size: var(--density-font-sm, 0.82rem); color: var(--text-primary); }
-.ap-drawer-side { font-size: 0.72rem; color: var(--text-tertiary); }
+/* Panel pinning list: rows separated by dashed rules */
+.ap-drawers {
+  display: flex;
+  flex-direction: column;
+}
+.ap-drawer-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2, 8px);
+  padding: 7px 0;
+  border-bottom: 1px dashed var(--border-l1);
+}
+.ap-drawer-item:last-child {
+  border-bottom: none;
+}
+.ap-drawer-icon {
+  color: var(--accent-text);
+  flex-shrink: 0;
+}
+.ap-drawer-text {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+.ap-drawer-name {
+  font-size: var(--fs-body);
+  color: var(--text-primary);
+}
+.ap-drawer-side {
+  font-size: var(--fs-meta);
+  color: var(--text-tertiary);
+}
 </style>

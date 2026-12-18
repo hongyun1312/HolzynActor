@@ -18,7 +18,7 @@
 
 package com.holzyn.actor.domain.world.service;
 
-import com.holzyn.actor.shared.dto.WorldFrameSnapshot;
+import com.holzyn.actor.shared.dto.world.WorldFrameSnapshot;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;

@@ -1,0 +1,1 @@
+var e=Object.freeze({caption:11,meta:12});export{e as t};

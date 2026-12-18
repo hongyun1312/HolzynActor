@@ -43,7 +43,7 @@ public final class DecisionSampler {
      *
      * @param mode 采样模式：sample（按分布加权随机）/ argmax（取概率最大项，确定性）
      *
-     * @param rng 随机源（R4b-B2 起必须由容器随机源派生；{@code null} 时退化为 argmax，见下）
+ * @param rng 随机源（起必须由容器随机源派生；{@code null} 时退化为 argmax，见下）
      *
      * @return 选中的候选键/档位索引字符串（无分布返回 null）
      */
@@ -52,7 +52,7 @@ public final class DecisionSampler {
             return null;
         }
         // argmax：概率最大项（相等时取首个，与响应序一致，确定性）。
-        // R4b-B2：随机源缺失（未装配容器随机源/调用方无上下文）时不再 new Random() 兜底，
+        // 随机源缺失（未装配容器随机源/调用方无上下文）时不再 new Random 兜底，
         // 而是退化为 argmax——宁可取确定性最大值，也不制造「同一分布两次跑出不同结果」的不可回放行为。
         if (!"sample".equalsIgnoreCase(mode) || rng == null) {
             return argmax(probabilities);
@@ -84,7 +84,7 @@ public final class DecisionSampler {
      *
      * @param mode 采样模式
      *
-     * @param rng 随机源（R4b-B2 起必须由容器随机源派生；{@code null} 时退化为 {@code p >= 0.5}）
+ * @param rng 随机源（起必须由容器随机源派生；{@code null} 时退化为 {@code p >= 0.5}）
      */
     public static boolean decide(double pTrue, String mode, Random rng) {
         double p = Math.max(0, Math.min(1, pTrue));

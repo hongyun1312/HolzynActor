@@ -1,9 +1,9 @@
 package com.holzyn.actor.ai.spring;
 
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiChatRequest.ChatMessage;
-import com.holzyn.actor.shared.dto.AiChatResult;
-import com.holzyn.actor.shared.dto.AiProviderConfig;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest.ChatMessage;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
+import com.holzyn.actor.shared.dto.ai.AiProviderConfig;
 import com.holzyn.actor.ai.langchain4j.DynamicEmbeddingModelFactory;
 import com.holzyn.actor.domain.settings.service.ModelApiService;
 import com.holzyn.actor.domain.platform.plugin.AiProviderPortAdapter;
@@ -28,12 +28,12 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * SemanticCacheService 单元测试（AI 接入层重构 M5 语义缓存，2026-09-XX）。
+ * SemanticCacheService 单元测试（AI 接入层重构 语义缓存，2026-09-XX）。
  * <p>职责：验证语义缓存核心逻辑——①开关/最小长度/无 user 消息/未配置 embedding/向量化失败 → 一律 miss（零阻断）；
  * ②命中：同 model+jsonMode+温度且相似度 ≥ threshold → 复用缓存回复；
  * ③未命中：模型/温度/jsonMode 任一不同或相似度不足 → miss；
  * ④record 后容量 FIFO 淘汰；空输出不入缓存；⑤余弦相似度纯逻辑。</p>
- * <p>2026-09-21 抓修追加（世界运行真实缺陷）：⑥<b>fail-closed 场景白名单</b>——总开关关闭、
+ * <p> 抓修追加（世界运行真实缺陷）：⑥<b>fail-closed 场景白名单</b>——总开关关闭、
  * 白名单为空、场景不在名单内 → 一律 miss 且<b>不做 query 向量化</b>（世界运行时命中即回放旧决策：
  * 实测深夜复用白天行动、不同 NPC 复用同一句行动文本）。既有用例统一以
  * {@code sceneAllow="*"} + 显式 scene 走"开发工作流"口径，业务口径另由白名单用例覆盖。</p>
@@ -141,7 +141,7 @@ class SemanticCacheServiceTest {
         assertNull(r.hit());
     }
 
-    // ==================== 2026-09-21 抓修：fail-closed 场景白名单 ====================
+    // ==================== 抓修：fail-closed 场景白名单 ====================
 
     /**
      * 白名单为空（缺省）：任何场景都不参与缓存，且<b>连 query 向量化都不做</b>（零成本）——

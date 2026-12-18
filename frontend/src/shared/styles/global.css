@@ -1,10 +1,12 @@
 * { margin: 0; padding: 0; box-sizing: border-box; }
-/* 基准字号 16 → 17px（2026-10-30 可读性修复）。
-   全仓 822 处 font-size 里有 ~500 处是 rem（0.72/0.74/0.78/0.8rem…），
-   在 16px 基准下这些标签只有 11.5~12.8px，实测截图里"字小、不醒目"的就是它们。
-   抬基准而不是逐个改 rem：一处生效、比例不失真；px 声明（11/12px）不受影响，
-   仍按需在具体组件里单独抬。 */
-html { font-size: 17px; scroll-behavior: smooth; }
+/* Root font size became 17px in a readability fix that lifted about 500 rem-based
+   declarations at once. Type now comes from the --fs-* px scale, so this value sizes no label;
+   it only decides the inherited default for text that declares nothing, and the subtitle tier
+   keeps that default on the scale instead of inventing a seventeenth size. */
+html { font-size: var(--fs-subtitle); scroll-behavior: smooth; }
+/* Mobile engines inflate text on their own when a page has no mobile texture; 100% keeps the
+   declared sizes. */
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 html, body { width: 100%; }
 body {
   font-family: var(--dsw-font-family);
@@ -23,10 +25,10 @@ img { max-width: 100%; display: block; }
 /* 科技卡片（令牌化：分层背景 + 阴影 + 主色悬浮） */
 .tech-card {
   background: var(--bg-layer-1);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-md);
   box-shadow: var(--shadow-lv2);
   border: 1px solid var(--border-l1);
-  transition: all 0.3s var(--dsw-ease);
+  transition: all var(--duration-page) var(--ease-standard);
 }
 .tech-card:hover {
   box-shadow: var(--shadow-lv3);
@@ -39,7 +41,7 @@ img { max-width: 100%; display: block; }
 /* 通用滚动条（令牌化，全局） */
 ::-webkit-scrollbar { width: var(--scrollbar-width); height: var(--scrollbar-width); }
 ::-webkit-scrollbar-track { background: var(--scrollbar-track); }
-::-webkit-scrollbar-thumb { background: var(--scrollbar-thumb); border-radius: 4px; }
+::-webkit-scrollbar-thumb { background: var(--scrollbar-thumb); border-radius: var(--radius-xs); }
 ::-webkit-scrollbar-thumb:hover { background: var(--scrollbar-thumb-hover); }
 ::selection { background: var(--accent-soft); color: var(--text-primary); }
 
@@ -49,7 +51,7 @@ img { max-width: 100%; display: block; }
    ============================================================ */
 .markdown-body {
   color: var(--text-primary);
-  font-size: 16px;
+  font-size: var(--fs-subtitle);
   line-height: 28px;
   word-break: break-word;
 }
@@ -59,10 +61,13 @@ img { max-width: 100%; display: block; }
 .markdown-body h1, .markdown-body h2, .markdown-body h3, .markdown-body h4 {
   font-weight: 700; margin: 20px 0 10px; line-height: 1.4; color: var(--text-primary);
 }
-.markdown-body h1 { font-size: 24px; }
-.markdown-body h2 { font-size: 22px; }
-.markdown-body h3 { font-size: 20px; }
-.markdown-body h4 { font-size: 16px; }
+/* h1 and h2 both land on the headline tier: 24px and the former 22px round to the same step, and
+   the alternative was dropping h2 to 20, which collapsed it into h3 instead. Markdown replies
+   rarely open with h1, so the duplicate costs less than the broken 1-2-3 order. */
+.markdown-body h1 { font-size: var(--fs-headline); }
+.markdown-body h2 { font-size: var(--fs-headline); }
+.markdown-body h3 { font-size: var(--fs-title); }
+.markdown-body h4 { font-size: var(--fs-subtitle); }
 .markdown-body ul, .markdown-body ol { margin: 0 0 12px; padding-left: 24px; }
 .markdown-body ul { list-style: disc; }
 .markdown-body ol { list-style: decimal; }
@@ -70,24 +75,24 @@ img { max-width: 100%; display: block; }
 .markdown-body blockquote {
   margin: 12px 0; padding: 4px 14px; color: var(--text-secondary);
   border-left: 3px solid var(--accent-border); background: var(--accent-softer);
-  border-radius: 0 8px 8px 0;
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
 }
 .markdown-body code {
   font-family: var(--dsw-font-family-code);
-  font-size: 14px; line-height: 22px;
+  font-size: var(--fs-body); line-height: 22px;
   background: var(--bg-layer-3); color: var(--accent-text);
-  border-radius: 6px; padding: 1px 6px;
+  border-radius: var(--radius-xs); padding: 1px 6px;
 }
 .markdown-body pre {
   background: var(--bg-layer-3);
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   padding: 12px 14px;
   margin: 12px 0;
   overflow-x: auto;
   border: 1px solid var(--border-l1);
 }
 .markdown-body pre code {
-  background: transparent; color: var(--text-regular); padding: 0; font-size: 13px; line-height: 22px;
+  background: transparent; color: var(--text-regular); padding: 0; font-size: var(--fs-body-sm); line-height: 22px;
 }
 .markdown-body pre code .hljs-comment, .markdown-body pre code .hljs-quote { color: var(--text-tertiary); font-style: italic; }
 .markdown-body pre code .hljs-keyword, .markdown-body pre code .hljs-selector-tag, .markdown-body pre code .hljs-built_in { color: #b37cff; }
@@ -104,7 +109,7 @@ img { max-width: 100%; display: block; }
 .markdown-body hr { border: none; border-top: 1px solid var(--border-l2); margin: 16px 0; }
 .markdown-body a { color: var(--accent-text); text-decoration: none; }
 .markdown-body a:hover { text-decoration: underline; }
-.markdown-body img { border-radius: 8px; }
+.markdown-body img { border-radius: var(--radius-sm); }
 .markdown-body strong { font-weight: 600; }
 
 /* ============================================================
@@ -123,9 +128,9 @@ img { max-width: 100%; display: block; }
   flex-wrap: wrap;
 }
 .page-title {
-  /* 《Web 桌面端界面设计规范 v1.0》§2：页面内标题区 28–32px Semibold。
-     根字号 17px → 1.65rem ≈ 28px；字重 600（700 在 28px 上会发闷）。 */
-  font-size: 1.65rem;
+  /* Spec §7.5 puts the page title at 28-32px Semibold, and the display tier is the only step in
+     that band. Weight 600 because 700 at this size reads muddy in Chinese. */
+  font-size: var(--fs-display);
   font-weight: 600;
   line-height: 1.25;
   letter-spacing: -0.01em;
@@ -134,7 +139,7 @@ img { max-width: 100%; display: block; }
 }
 .page-desc {
   margin-top: 4px;
-  font-size: var(--density-font-sm, 0.82rem);
+  font-size: var(--fs-body);
   /* 页头描述直接压在 AppShell 的半透明内容层上，背后是会动的背景画布（实测中灰 ~#a9aeb5），
      --text-secondary(#61666e) 在这种底上对比度只有 2.6:1，截图里几乎糊掉 →
      提到 --text-regular(#3c4148)，浅色主题下 ≈ 4.6:1，深色主题下本来就是近白，仍然可读 */
@@ -144,14 +149,14 @@ img { max-width: 100%; display: block; }
 .page-actions { display: flex; align-items: center; gap: var(--space-2, 8px); flex-wrap: wrap; }
 /* 嵌入子面板的页头（PageHeader size="sm"）：画廊标签面板 / 工作流面板内使用 */
 .page-header.is-sm { margin-bottom: var(--space-3, 12px); }
-.page-header.is-sm .page-title { font-size: 1.1rem; }
-.page-header.is-sm .page-desc { font-size: var(--density-font-xs, 0.78rem); }
+.page-header.is-sm .page-title { font-size: var(--fs-title); }
+.page-header.is-sm .page-desc { font-size: var(--fs-body-sm); }
 
 /* 页内主导航标签（PageTabs 组件）：三层导航的中间层，视觉比面板内标签更重。
    左置形态统一提供 128px 导航列宽、去掉右侧外边距、内容区不裁切
    （此前由 3 个页面各自 scoped 复制同一段样式）。 */
 .page-tabs.is-top > .el-tabs__header { margin-bottom: var(--space-3, 12px); }
-.page-tabs.is-top > .el-tabs__header .el-tabs__item { font-size: var(--density-font-md, 0.9rem); }
+.page-tabs.is-top > .el-tabs__header .el-tabs__item { font-size: var(--fs-subtitle); }
 .page-tabs.is-left { height: 100%; min-height: 0; display: flex; }
 .page-tabs.is-left > .el-tabs__header { flex-shrink: 0; margin: 0; }
 .page-tabs.is-left .el-tabs__nav-wrap { width: var(--page-tabs-nav-w, 128px); }
@@ -172,13 +177,13 @@ img { max-width: 100%; display: block; }
    切换子页时观感跳变。此处把「分组卡片 + 标题 + 描述 + 行控件 + 提示 + 动作区」
    提升为全局类（与 .page-header / .page-tabs 同思路），设置页只写内容、不再自定卡片样式。
 
-   统一后的设置页排版阶梯（全站唯一口径）：
-     - 页面标题  : 1.3rem / 700      （PageHeader，既有）
-     - 卡片标题  : 0.95rem / 700     （.set-card-title）
-     - 卡片说明  : 0.82rem / 二级   （.set-card-desc，行高 1.7）
-     - 行标签    : 0.82rem / 二级   （.set-row-label，标签列宽统一 140px）
-     - 内联提示  : 0.82rem / 二级   （.set-hint）
-     - 次级小字  : 0.78rem / 三级   （.set-tip）
+   设置页排版阶梯（全站唯一口径，全部取自 --fs-*，页面不再写本地字号）：
+     - 页面标题  : --fs-display  / 700         （PageHeader）
+     - 卡片标题  : --fs-subtitle / 700         （.set-card-title）
+     - 卡片说明  : --fs-body     / 二级，行高 1.7（.set-card-desc）
+     - 行标签    : --fs-body     / 二级        （.set-row-label，标签列宽统一 140px）
+     - 内联提示  : --fs-body     / 二级        （.set-hint）
+     - 次级小字  : --fs-body-sm  / 三级        （.set-tip）
      - 纵向节奏  : 16px（--content-gap），卡片之间一律等距
      - 卡片内边距: 纵向跟随信息密度档（--density-card-pad），横向 24px
 
@@ -198,20 +203,41 @@ img { max-width: 100%; display: block; }
        </section>
      </div>
    ============================================================ */
-/* 设置子页容器：统一纵向节奏（页头 / 说明 / 卡片之间一律 16px） */
+/* 设置子页容器：分组之间用发丝线分隔，不再每个分组套一张卡。
+   设置页整页已落在同一块不透明表面上（.settings-page > .ps-body），分组再套卡就成了「卡片里放卡片」，
+   通用设置页一屏能看到四五层边框，视觉噪音盖过设置项本身。改成一表面 + 分隔线后，
+   分组数量与信息都不变，页面上的卡片数量降到 0。 */
 .settings-stack {
   display: flex;
   flex-direction: column;
-  gap: var(--content-gap, 16px);
+  gap: 0;
 }
-.settings-stack > .page-header { margin-bottom: 0; }
+.settings-stack > .page-header {
+  margin-bottom: var(--content-gap, 16px);
+  padding-bottom: var(--content-gap, 16px);
+  border-bottom: 1px solid var(--border-l1);
+}
+.settings-stack > .set-card {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  padding: var(--space-4, 16px) 0;
+}
+.settings-stack > .set-card + .set-card { border-top: 1px solid var(--border-l1); }
+/* 危险区仍单独描边：它需要和普通设置项在视觉上分开 */
+.settings-stack > .set-card.is-danger {
+  margin: var(--space-2, 8px) 0;
+  padding: var(--space-4, 16px) var(--space-5, 20px);
+  border: 1px solid var(--state-danger-bg);
+  border-radius: var(--radius-md);
+}
 
 /* 分组卡片：与 tech-card 同材质（分层底 + 描边 + 圆角），但无悬浮反馈
    （设置卡片不可点，避免「看起来能点」的误导）；内边距统一 */
 .set-card {
   background: var(--bg-layer-1);
   border: 1px solid var(--border-l1);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-md);
   padding: var(--density-card-pad, 16px) 24px;
 }
 /* 危险区等语义卡片：仅描边着色 */
@@ -219,7 +245,7 @@ img { max-width: 100%; display: block; }
 
 /* 卡片标题：全设置页统一（比页面标题小一级） */
 .set-card-title {
-  font-size: 0.95rem;
+  font-size: var(--fs-subtitle);
   font-weight: 700;
   color: var(--text-primary);
   line-height: 1.4;
@@ -227,7 +253,7 @@ img { max-width: 100%; display: block; }
 }
 /* 卡片说明：统一字号 / 行高 / 颜色 */
 .set-card-desc {
-  font-size: var(--density-font-sm, 0.82rem);
+  font-size: var(--fs-body);
   color: var(--text-secondary);
   line-height: 1.7;
   margin: 0 0 12px;
@@ -259,23 +285,23 @@ img { max-width: 100%; display: block; }
 .set-row-label {
   width: 140px;
   flex-shrink: 0;
-  font-size: var(--density-font-sm, 0.82rem);
+  font-size: var(--fs-body);
   color: var(--text-secondary);
 }
 .set-control { display: flex; align-items: center; gap: var(--space-2, 8px); flex-wrap: wrap; }
 .set-control.wide { flex: 1; max-width: 420px; }
-.set-value { font-size: var(--density-font-sm, 0.82rem); color: var(--text-tertiary); }
+.set-value { font-size: var(--fs-body); color: var(--text-tertiary); }
 .set-value.is-fill { flex: 1; min-width: 0; }
 
 /* 内联提示（控件右侧小字） */
 .set-hint {
   margin-left: 10px;
-  font-size: var(--density-font-sm, 0.82rem);
+  font-size: var(--fs-body);
   color: var(--text-secondary);
 }
 /* 次级提示 / 角标说明（更弱的小字） */
 .set-tip {
-  font-size: 0.78rem;
+  font-size: var(--fs-body-sm);
   color: var(--text-tertiary);
   line-height: 1.6;
 }
@@ -343,7 +369,7 @@ body.is-resizing * { cursor: col-resize !important; }
 /* ===== 浅色：白玻璃（保留正常深色文字，不覆盖 --text-*） ===== */
 .glass-scene {
   /* 玻璃材质参数
-     ⚠ 2026-10-30 用户反馈「中间与背景靠色、容器太透明、背景与文字混杂」：
+ ⚠ 用户反馈「中间与背景靠色、容器太透明、背景与文字混杂」：
      原来是 0.35/0.6/0.45 的白纱，压在云间列车画布上等于把文字泡在背景里
      （0.6 白 ÷ 背景 = 有效对比度只剩 3~4:1，二级文字直接不够 WCAG AA）。
      现在把「承载正文的层」抬到 0.86 以上，只让背景层（画布/装饰）保持半透明——
@@ -421,7 +447,7 @@ body.is-resizing * { cursor: col-resize !important; }
   --el-tabs-header-bg-color: transparent;
 
   /* 主页世界地图（--hm-*）：底色透明露出云间列车，面板玻璃化
-     ⚠ 2026-10-30：面板原来只有 0.45/0.6 白，压在画布上文字与背景糊在一起
+ ⚠ 面板原来只有 0.45/0.6 白，压在画布上文字与背景糊在一起
      （用户原话「界面中间与背景靠色…背景与文字混杂」）。承载正文的面板一律 ≥0.9，
      只留边缘与顶部栏做玻璃感；描边同时加深，容器边界必须看得见。 */
   --hm-page-bg: transparent;
@@ -533,7 +559,7 @@ body.is-resizing * { cursor: col-resize !important; }
 }
 
 /* ===== 材质分工（规范 §7）：玻璃只给导航层与控制层，内容面用不透明表面 =====
-   2026-11-27 调整依据：《Web 桌面端界面设计规范 v1.0》§7「玻璃材质仅用于导航层和控制层：
+ 调整依据：《Web 桌面端界面设计规范 v1.0》§7「玻璃材质仅用于导航层和控制层：
    桌面 Sidebar、顶部工具栏、Popover、浮动面板。主内容区、长列表、表格禁止使用 backdrop-filter」。
    旧实现把 .tech-card / .set-card / .el-card 也做成「半透明 + 背景模糊」，云间列车画布直接透过卡片，
    实测出现两类问题：① 表格行文字压在画面上读不清（普通人群页）；② 空白页整片露出背景，页面像没做完。
@@ -553,11 +579,46 @@ body.is-resizing * { cursor: col-resize !important; }
 
 /* 表格内容面：EP 在 `.el-table` 自身上重新声明了 --el-table-*（变量在元素本层赋值，
    祖先的继承值会被它盖掉），所以必须直接命中 `.el-table`，改 .glass-scene 那一层不生效。
-   实测（2026-11-27）：不写这段时整表透明，行文字直接压在云间列车画布上。 */
+ 实测：不写这段时整表透明，行文字直接压在云间列车画布上。 */
 .el-table {
   --el-table-bg-color: var(--surface-content, var(--bg-layer-1));
   --el-table-tr-bg-color: transparent;
   --el-table-header-bg-color: var(--surface-content-2, var(--bg-layer-2));
+}
+/* Surface radii: Element Plus declares these on the component's own selector (4px, or
+   --el-border-radius-base for dialogs), so a :root pin cannot reach them and every dialog and
+   popover would keep a radius outside the scale. Same property, same selector, ours later. */
+.el-dialog {
+  --el-dialog-border-radius: var(--radius-lg);
+}
+.el-message-box {
+  --el-messagebox-border-radius: var(--radius-lg);
+}
+.el-popover {
+  --el-popover-border-radius: var(--radius-sm);
+}
+.el-card {
+  --el-card-border-radius: var(--radius-md);
+}
+/* Element Plus either derives or hardcodes a handful of control radii: `calc(base - 1px)` on small
+   buttons, bordered small checkboxes and small segmented groups, `100px` on the progress track.
+   With the base pinned at 6 those land on 5 and 100 — three more values outside the scale. Pin
+   them on the component selector; our bundle loads after the vendor one, and round and large
+   variants keep their own radius by specificity. Segmented items stay at `base - 2px`: that is the
+   nested inner surface, which the spec puts one step down. */
+.el-button--small,
+.el-checkbox.is-bordered.el-checkbox--small,
+.el-segmented--small {
+  border-radius: var(--radius-xs);
+}
+.el-progress-bar__outer,
+.el-progress-bar__inner {
+  border-radius: var(--radius-pill);
+}
+/* Tags read their radius from a local variable that Element Plus defaults to 4px, so the property
+   override on `.el-tag` alone never applies. Round tags keep the shape token. */
+.el-tag {
+  --el-tag-border-radius: var(--radius-xs);
 }
 /* 科技卡悬浮态恢复主色描边（不被上方玻璃规则吞掉） */
 .glass-scene .tech-card:hover { border-color: var(--accent-border); }
@@ -744,7 +805,7 @@ body.holzyn-glass .el-popper.is-light {
   margin-right: 0;
 }
 .h-dialog .el-dialog__title {
-  font-size: 1.06rem;
+  font-size: var(--fs-title);
   font-weight: 700;
   color: var(--text-primary);
   letter-spacing: 0.01em;
@@ -826,7 +887,7 @@ body.holzyn-glass .el-popper.is-light {
 .h-dialog-fit .el-dialog__body::-webkit-scrollbar { width: 8px; }
 .h-dialog-fit .el-dialog__body::-webkit-scrollbar-thumb {
   background: var(--scrollbar-thumb, #cdd5e2);
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
 }
 /* 底部按钮区与正文之间加分隔线，滚动时视觉上明确「正文到此为止」 */
 .h-dialog-fit .el-dialog__footer {
@@ -866,8 +927,8 @@ body.holzyn-glass .el-popper.is-light {
   /* 只动 transform / opacity：这两个属性不走布局与重绘，交给合成器线程（§4.1 依据 MDN） */
   will-change: transform, opacity;
   animation-name: gtb-tile-life;
-  animation-duration: 600ms;   /* JS 会按 ±15% 抖动覆盖 */
-  animation-timing-function: cubic-bezier(0.2, 0.75, 0.3, 1);
+  animation-duration: var(--anim-life);   /* JS 会按 ±15% 抖动覆盖 */
+  animation-timing-function: var(--ease-enter);
   animation-fill-mode: forwards;
 }
 @keyframes gtb-tile-life {
@@ -886,7 +947,7 @@ body.holzyn-glass .el-popper.is-light {
    ============================================================ */
 .gtb-tile.is-rip {
   animation-name: gtb-tile-rip;
-  animation-timing-function: cubic-bezier(0.15, 0.7, 0.25, 1);
+  animation-timing-function: var(--ease-enter);
 }
 @keyframes gtb-tile-rip {
   0%   { opacity: 0; transform: scale(0.55); }
@@ -897,10 +958,220 @@ body.holzyn-glass .el-popper.is-light {
 
 .gtb-tile.is-wave {
   animation-name: gtb-tile-wave;
-  animation-timing-function: ease-in-out;
+  animation-timing-function: var(--ease-standard);
 }
 @keyframes gtb-tile-wave {
   0%   { opacity: 0; transform: scale(0.9); }
   22%  { opacity: var(--peak, 0.22); transform: scale(1); }
   100% { opacity: 0; transform: scale(1); }
+}
+
+/* ============================================================
+   Phone tier (portrait, html[data-viewport="phone"])
+   Target canvases: 19.5:9 (390x844) and sqrt2:1 (390x552 / 596x844).
+   Four cross-page chores live here so that 40+ pages do not each grow a copy:
+     - reclaim width from padding: stack the page header, narrow card padding, own line for labels;
+     - clamp dialogs and drawers, whose template widths run off a 390px screen;
+     - give tab strips and tables usable width;
+     - stay clear of the notch and the home indicator.
+   Per-page layout (a list column becoming an overlay drawer) stays in that page's own styles;
+   nothing here guesses a page's structure.
+   ============================================================ */
+
+/* Page header: side by side squeezes the title into two lines and pushes the actions off screen. */
+html[data-viewport="phone"] .page-header {
+  flex-direction: column;
+  align-items: stretch;
+  /* A wrapping column turns the actions into a second column that overflows sideways, and the
+     shell content clips overflow-x, so the whole page would be cropped without any scrollbar. */
+  flex-wrap: nowrap;
+}
+html[data-viewport="phone"] .page-title {
+  font-size: var(--fs-headline);
+}
+html[data-viewport="phone"] .page-desc {
+  margin-top: 2px;
+}
+/* Actions wrap among themselves, but no single button may own a whole row (primary vs secondary). */
+html[data-viewport="phone"] .page-actions {
+  gap: var(--space-2, 8px);
+  min-width: 0;
+}
+/* Two buttons per row: three or more in a row overflow 390px, and one button alone reads as a
+   broken grid. Buttons only; selects and switches keep their own width. */
+html[data-viewport="phone"] .page-actions > .el-button {
+  flex: 1 1 calc(50% - var(--space-2, 8px) / 2);
+  min-width: 0;
+}
+
+/* Settings cards: 24px side padding eats 12% of a 390px screen. */
+html[data-viewport="phone"] .set-card {
+  padding-left: 14px;
+  padding-right: 14px;
+}
+html[data-viewport="phone"] .set-form {
+  max-width: none;
+}
+/* Row controls: the label takes its own line above the control, since a 140px label column plus
+   the control leaves only 200px at 390px. */
+html[data-viewport="phone"] .set-row {
+  align-items: flex-start;
+  gap: 6px;
+}
+html[data-viewport="phone"] .set-row-label {
+  width: 100%;
+}
+html[data-viewport="phone"] .set-hint {
+  margin-left: 0;
+}
+html[data-viewport="phone"] .set-control.wide {
+  flex: 1 1 100%;
+  max-width: none;
+}
+/* el-form rows carry label-width as inline pixels (usually 140px), a third of the usable width;
+   the label moves to its own line and the control returns to the left edge. Element writes the
+   label width inline, so only !important can override it. Inline forms (filter bars) already wrap. */
+html[data-viewport="phone"] .el-form:not(.el-form--inline) .el-form-item {
+  display: block;
+}
+html[data-viewport="phone"] .el-form:not(.el-form--inline) .el-form-item__label {
+  width: 100% !important;
+  height: auto;
+  line-height: 1.5;
+  padding-right: 0;
+  margin-bottom: 2px;
+  justify-content: flex-start;
+}
+html[data-viewport="phone"] .el-form:not(.el-form--inline) .el-form-item__content {
+  margin-left: 0 !important;
+}
+
+/* Dialogs and drawers: width clamped to the viewport.
+   Element writes the template width inline (--el-dialog-width for dialogs, width for drawers), so
+   only !important wins here; no selector can outrank an inline declaration. */
+html[data-viewport="phone"] .el-dialog {
+  --el-dialog-width: calc(100vw - 24px) !important;
+  --el-dialog-margin-top: 12px;
+  max-width: calc(100vw - 24px);
+}
+html[data-viewport="phone"] .el-drawer {
+  width: min(92vw, 420px) !important;
+  max-width: 92vw;
+}
+/* Body height capped at 66vh instead of 80vh: phone screens are short, so header and footer
+   buttons have to stay visible at the same time. */
+html[data-viewport="phone"] .h-dialog .el-dialog__body {
+  max-height: 66vh;
+}
+html[data-viewport="phone"] .h-dialog .el-dialog__footer {
+  flex-wrap: wrap;
+}
+html[data-viewport="phone"] .settings-dialog.el-dialog {
+  height: min(640px, calc(100dvh - 48px));
+}
+html[data-viewport="phone"] .h-dialog-fit {
+  max-height: calc(100dvh - 24px);
+}
+/* Poppers stay inside the screen: a 316px menu anchored at the right edge runs off it. */
+html[data-viewport="phone"] .el-popper {
+  max-width: calc(100vw - 16px);
+}
+
+/* Page-level tab strips (second and third navigation layers): 7 to 11 tabs never fit on one line.
+   Element shifts them arrow by arrow, which means hunting for invisible tabs; wrapping lays them
+   all out where they can be seen and tapped. A wrapped strip has no underline target, so the
+   active tab switches to a filled pill. The nav is float + nowrap and sizes to the sum of its
+   tabs, so the float has to go before wrapping can work at all. */
+html[data-viewport="phone"] .el-tabs--top > .el-tabs__header .el-tabs__nav-wrap,
+html[data-viewport="phone"] .el-tabs--top > .el-tabs__header .el-tabs__nav-scroll {
+  overflow: visible;
+}
+html[data-viewport="phone"] .el-tabs--top > .el-tabs__header .el-tabs__nav {
+  float: none;
+  flex-wrap: wrap;
+  white-space: normal;
+  transition: none;
+}
+html[data-viewport="phone"] .el-tabs--top > .el-tabs__header .el-tabs__nav-prev,
+html[data-viewport="phone"] .el-tabs--top > .el-tabs__header .el-tabs__nav-next,
+html[data-viewport="phone"] .el-tabs--top > .el-tabs__header .el-tabs__active-bar {
+  display: none;
+}
+html[data-viewport="phone"] .el-tabs--top > .el-tabs__header .el-tabs__item {
+  height: 32px;
+  padding: 0 10px;
+  font-size: var(--fs-body);
+}
+html[data-viewport="phone"] .el-tabs--top > .el-tabs__header .el-tabs__item.is-active {
+  border-radius: var(--radius-pill);
+  background: var(--bg-active);
+}
+/* Element's 24-column grid keeps its percentages at any width, so a span-9 column stays 126px wide
+   on a phone and wraps its text one character per line. Rows fall back to a single column here;
+   the two pages that use the grid (lineage cards, resident dialog fields) are plain field stacks. */
+html[data-viewport="phone"] .el-row > .el-col {
+  flex: 0 0 100%;
+  max-width: 100%;
+}
+/* Element Plus scrolls tables sideways on its own; this only keeps a table from widening its host. */
+html[data-viewport="phone"] .el-table {
+  max-width: 100%;
+}
+/* A fixed right column (actions) always sits on top of the scrolled body on a phone, so its cells
+   need an opaque background; otherwise body text shows through the buttons as doubled lines. */
+html[data-viewport="phone"] .el-table .el-table-fixed-column--left,
+html[data-viewport="phone"] .el-table .el-table-fixed-column--right {
+  background: var(--el-bg-color);
+}
+/* Pagination rows (total + sizes + pager + jumper) measure about 430px, so on a 390px screen the
+   right-aligned row pushes "共 N 条" and the page-size select off the left edge. Wrapping keeps every
+   control reachable; the row also has to start at the left, since flex-end centring moves the
+   overflow outside the viewport. */
+html[data-viewport="phone"] .el-pagination {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  white-space: normal;
+  gap: 6px 8px;
+  padding: 0;
+  /* Full width so the wrapped rows start at the page edge even when the host wrapper right-aligns. */
+  width: 100%;
+}
+html[data-viewport="phone"] .el-pagination .el-pagination__total,
+html[data-viewport="phone"] .el-pagination .el-pagination__sizes,
+html[data-viewport="phone"] .el-pagination .el-pagination__jump {
+  margin: 0;
+}
+/* Select and jump input keep a fixed width in Element Plus, which is wider than the wrapped row
+   needs once they no longer share a line with the pager. The select still has to show the full
+   "20 条/页" label, so it keeps just enough width for the text plus the caret. */
+html[data-viewport="phone"] .el-pagination .el-pagination__sizes .el-select {
+  width: 96px;
+}
+html[data-viewport="phone"] .el-pagination .el-pagination__jump .el-input {
+  width: 44px;
+}
+
+/* Safe area: keep the home indicator clear of content, the drawer and topbar take their own inset. */
+html[data-viewport="phone"] .shell-content {
+  padding-bottom: calc(var(--content-pad-y, 12px) + var(--safe-bottom, 0px));
+}
+
+/* ============================================================
+   Reduced motion: the global opt out.
+   Pages wrote their own durations in 11 different values and none of them answered this
+   preference, so motion stayed on for users who asked the system to turn it off. Killing the
+   duration here covers every existing page without touching them; information is preserved
+   because nothing depends on an animation completing to become visible.
+   ============================================================ */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 1ms !important;
+    animation-delay: 0ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+    transition-delay: 0ms !important;
+    scroll-behavior: auto !important;
+  }
 }

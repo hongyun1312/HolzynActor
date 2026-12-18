@@ -42,14 +42,14 @@ import java.util.concurrent.atomic.AtomicLong;
  */
 @Slf4j
 @Component
-public class UnitySessionRegistry implements com.holzyn.actor.shared.port.UnitySessionPort {
+public class UnitySessionRegistry implements com.holzyn.actor.shared.port.unity.UnitySessionPort {
 
     /**
      * WS 会话属性键：项目 ID（握手拦截器写入，处理器/下行中心/心跳读取）。
      *
      * <p><b>为什么这个键住在注册表而不是处理器</b>：它是「会话 ↔ 项目」这条映射的<b>唯一约定</b>，
      * 三个读取方（上行处理器、下行中心、心跳 tick）分别在三个类里。键留在处理器上，就迫使
-     * 下行中心为了一个字符串常量去 import 自己的上行处理器——B3 迁移时这条 import 正是
+ * 下行中心为了一个字符串常量去 import 自己的上行处理器—— 迁移时这条 import 正是
      * {@code UnityWsHub} 无法单独搬进构件的唯一原因。</p>
      */
     public static final String ATTR_PROJECT_ID = "unity.projectId";

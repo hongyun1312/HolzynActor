@@ -15,45 +15,73 @@
   <div class="dlg-group-bar" data-role="group-bar">
     <div class="dgb-scene">
       <span class="dgb-label">📍</span>
-      <span class="dgb-loc" :title="'场景地点 ID：' + (session?.locationId ?? '—')">
-        {{ session?.locationName || '未选地点' }}
+      <span class="dgb-loc" :title="t('dialogue.group.locationIdTitle', { id: session?.locationId ?? '—' })">
+        {{ session?.locationName || t('dialogue.group.noLocation') }}
       </span>
-      <el-button size="small" text type="primary" @click="openChangeLoc">换场</el-button>
+      <el-button size="small" text type="primary" @click="openChangeLoc">{{ t('dialogue.group.changeScene') }}</el-button>
     </div>
 
     <div class="dgb-members">
-      <span v-if="!members.length" class="dgb-empty">暂无成员，请先换场或拉人</span>
+      <span v-if="!members.length" class="dgb-empty">{{ t('dialogue.group.emptyMembers') }}</span>
       <span v-for="m in members" :key="m.characterRef" class="dgb-member" :class="m.source">
         {{ m.characterName || m.characterRef }}
-        <span class="dgb-src" :title="m.source === 'manual' ? '拉人加入（换场保留）' : '同地点在场（换场重算）'">
-          {{ m.source === 'manual' ? '拉' : '在' }}
+        <span
+          class="dgb-src"
+          :title="
+            m.source === 'manual'
+              ? t('dialogue.group.manualSourceTitle')
+              : t('dialogue.group.presentSourceTitle')
+          "
+        >
+          {{
+            m.source === 'manual'
+              ? t('dialogue.group.manualSourceShort')
+              : t('dialogue.group.presentSourceShort')
+          }}
         </span>
-        <button type="button" class="dgb-x" title="移除成员" @click="remove(m)">×</button>
+        <button type="button" class="dgb-x" :title="t('dialogue.group.removeMember')" @click="remove(m)">×</button>
       </span>
-      <el-button size="small" text type="primary" @click="openInvite">拉人</el-button>
+      <el-button size="small" text type="primary" @click="openInvite">{{ t('dialogue.group.invite') }}</el-button>
     </div>
 
-    <!-- 换场对话框 -->
-    <el-dialog v-model="changeLoc.visible" title="换场（重算在场成员）" width="420px" append-to-body>
-      <p class="dgb-tip">换场后：同地点在场角色重新入群；拉人加入的成员保留。</p>
-      <el-select v-model="changeLoc.locationId" filterable placeholder="选择新地点（留空自动选在场最多的地点）" style="width: 100%">
-        <el-option :value="null" label="自动（在场最多的地点）" />
+    <!-- Change scene: recompute present members from the new location -->
+    <el-dialog v-model="changeLoc.visible" :title="t('dialogue.group.changeSceneTitle')" width="420px" append-to-body>
+      <p class="dgb-tip">{{ t('dialogue.group.changeSceneHint') }}</p>
+      <el-select
+        v-model="changeLoc.locationId"
+        filterable
+        :placeholder="t('dialogue.group.changeScenePlaceholder')"
+        style="width: 100%"
+      >
+        <el-option :value="null" :label="t('dialogue.create.locationAuto')" />
         <el-option v-for="l in locations" :key="l.locationId" :label="l.locationName" :value="l.locationId" />
       </el-select>
       <template #footer>
-        <el-button @click="changeLoc.visible = false">取消</el-button>
-        <el-button type="primary" :loading="busy" @click="doChangeLoc">确认换场</el-button>
+        <el-button @click="changeLoc.visible = false">{{ t('common.action.cancel') }}</el-button>
+        <el-button type="primary" :loading="busy" @click="doChangeLoc">{{ t('dialogue.group.confirmSceneChange') }}</el-button>
       </template>
     </el-dialog>
 
-    <!-- 拉人对话框 -->
-    <el-dialog v-model="invite.visible" title="拉人入群" width="420px" append-to-body>
-      <el-select v-model="invite.characterRef" filterable placeholder="选择要拉入的角色" style="width: 100%">
-        <el-option v-for="c in inviteCandidates" :key="'npc:' + c.id" :label="c.name" :value="'npc:' + c.id" />
+    <!-- Invite: characters and residents are separate groups; player avatar never appears -->
+    <el-dialog v-model="invite.visible" :title="t('dialogue.group.inviteTitle')" width="420px" append-to-body>
+      <el-select
+        v-model="invite.characterRef"
+        filterable
+        :placeholder="t('dialogue.group.invitePlaceholder')"
+        style="width: 100%"
+      >
+        <el-option-group v-if="inviteGroups.characters.length" :label="t('dialogue.group.characterGroup')">
+          <el-option v-for="c in inviteGroups.characters" :key="'npc:' + c.id" :label="c.name" :value="'npc:' + c.id" />
+        </el-option-group>
+        <el-option-group v-if="inviteGroups.residents.length" :label="t('dialogue.group.residentGroup')">
+          <el-option v-for="c in inviteGroups.residents" :key="'npc:' + c.id" :label="c.name" :value="'npc:' + c.id" />
+        </el-option-group>
       </el-select>
       <template #footer>
-        <el-button @click="invite.visible = false">取消</el-button>
-        <el-button type="primary" :disabled="!invite.characterRef" :loading="busy" @click="doInvite">拉入</el-button>
+        <el-button @click="invite.visible = false">{{ t('common.action.cancel') }}</el-button>
+        <el-button type="primary" :disabled="!invite.characterRef" :loading="busy" @click="doInvite">{{
+          t('dialogue.group.inviteAction')
+        }}</el-button>
       </template>
     </el-dialog>
   </div>
@@ -61,33 +89,43 @@
 
 <script setup>
 /**
- * 对谈群聊场景条（M5）。
- * <p>职责：群聊会话的场景化成员管理——地点展示/换场（重算在场）、拉人（manual 标记）、
- * 成员列表（在场/拉人徽标）与移除。只做展示与事件转发，数据与 API 由 DialogueView 统一持有。</p>
+ * Group chat scene bar.
+ *
+ * Owns the visible scene, the member strip (present / invited badges) and the two dialogs for
+ * changing scene and inviting. Data and API calls stay in DialogueView; this component only renders
+ * and forwards events.
  */
 import { computed, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
+import { useI18n } from 'vue-i18n'
+import { dialogueGroupRoster } from '../roster'
 
 const props = defineProps({
-  /** 当前群聊会话（含 locationName/locationId） */
+  /** Current group session (locationName/locationId) */
   session: { type: Object, default: null },
-  /** 群聊成员列表（DialogueGroupMemberVO[]） */
+  /** Group members (DialogueGroupMemberVO[]) */
   members: { type: Array, default: () => [] },
-  /** 可选地点列表 [{locationId, locationName}] */
+  /** Selectable locations [{locationId, locationName}] */
   locations: { type: Array, default: () => [] },
-  /** 项目角色列表（拉人候选） */
+  /** Project characters (invite candidates) */
   characters: { type: Array, default: () => [] }
 })
 const emit = defineEmits(['change-location', 'invite', 'remove', 'refresh'])
+const { t } = useI18n()
 
 const busy = ref(false)
 const changeLoc = reactive({ visible: false, locationId: null })
 const invite = reactive({ visible: false, characterRef: null })
 
-/** 拉人候选：未在群中的角色（去重 by id） */
-const inviteCandidates = computed(() => {
-  const inGroup = new Set(props.members.map(m => m.characterRef))
-  return props.characters.filter(c => !inGroup.has('npc:' + c.id))
+/** Invite candidates split by kind, excluding members already in the group. */
+const inviteGroups = computed(() => {
+  const inGroup = new Set(props.members.map((m) => m.characterRef))
+  const roster = dialogueGroupRoster(props.characters)
+  const keep = (c) => !inGroup.has('npc:' + c.id)
+  return {
+    characters: roster.characters.filter(keep),
+    residents: roster.residents.filter(keep)
+  }
 })
 
 function openChangeLoc() {
@@ -100,9 +138,9 @@ async function doChangeLoc() {
   try {
     await emit('change-location', changeLoc.locationId)
     changeLoc.visible = false
-    ElMessage.success('已换场，在场成员已更新')
+    ElMessage.success(t('dialogue.group.toast.sceneChanged'))
   } catch (e) {
-    ElMessage.error(e.message || '换场失败')
+    ElMessage.error(e.message || t('dialogue.group.toast.sceneFailed'))
   } finally {
     busy.value = false
   }
@@ -118,9 +156,9 @@ async function doInvite() {
   try {
     await emit('invite', invite.characterRef)
     invite.visible = false
-    ElMessage.success('已拉入群聊')
+    ElMessage.success(t('dialogue.group.toast.invited'))
   } catch (e) {
-    ElMessage.error(e.message || '拉人失败')
+    ElMessage.error(e.message || t('dialogue.group.toast.inviteFailed'))
   } finally {
     busy.value = false
   }
@@ -130,7 +168,7 @@ async function remove(m) {
   try {
     await emit('remove', m.characterRef)
   } catch (e) {
-    ElMessage.error(e.message || '移除失败')
+    ElMessage.error(e.message || t('dialogue.group.toast.removeFailed'))
   }
 }
 </script>
@@ -145,23 +183,59 @@ async function remove(m) {
   background: var(--bg-layer-1);
   flex-wrap: wrap;
 }
-.dgb-scene, .dgb-members { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.dgb-label { font-size: 0.8rem; }
-.dgb-loc { font-size: 0.8rem; font-weight: 600; color: var(--text-primary); }
-.dgb-empty { font-size: 0.74rem; color: var(--text-tertiary); }
+.dgb-scene,
+.dgb-members {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.dgb-label {
+  font-size: var(--fs-body);
+}
+.dgb-loc {
+  font-size: var(--fs-body);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.dgb-empty {
+  font-size: var(--fs-body-sm);
+  color: var(--text-tertiary);
+}
 .dgb-member {
-  display: inline-flex; align-items: center; gap: 4px;
-  padding: 2px 6px 2px 8px; border-radius: 999px;
-  font-size: 0.74rem; color: var(--text-primary);
-  border: 1px solid var(--border-l2); background: var(--bg-layer-2);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px 2px 8px;
+  border-radius: var(--radius-pill);
+  font-size: var(--fs-body-sm);
+  color: var(--text-primary);
+  border: 1px solid var(--border-l2);
+  background: var(--bg-layer-2);
 }
-.dgb-member.manual { border-color: color-mix(in srgb, var(--state-primary) 40%, transparent); }
-.dgb-src { font-size: 0.64rem; opacity: 0.75; }
+.dgb-member.manual {
+  border-color: color-mix(in srgb, var(--state-primary) 40%, transparent);
+}
+.dgb-src {
+  font-size: var(--fs-caption);
+  opacity: 0.75;
+}
 .dgb-x {
-  border: none; background: transparent; cursor: pointer;
-  color: var(--text-tertiary); font-size: 0.9rem; line-height: 1;
-  padding: 0 2px; border-radius: 4px;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  color: var(--text-tertiary);
+  font-size: var(--fs-subtitle);
+  line-height: 1;
+  padding: 0 2px;
+  border-radius: var(--radius-xs);
 }
-.dgb-x:hover { color: #f56c6c; }
-.dgb-tip { font-size: 0.76rem; color: var(--text-secondary); margin: 0 0 8px; }
+.dgb-x:hover {
+  color: #f56c6c;
+}
+.dgb-tip {
+  font-size: var(--fs-body-sm);
+  color: var(--text-secondary);
+  margin: 0 0 8px;
+}
 </style>

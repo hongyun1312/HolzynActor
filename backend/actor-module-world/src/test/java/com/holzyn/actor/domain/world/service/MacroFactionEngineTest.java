@@ -9,7 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 势力数值引擎单元测试（宏观社会演化系统 M1，domain/world/service，纯静态）。
+ * 势力数值引擎单元测试（宏观社会演化系统，domain/world/service，纯静态）。
  * <p>职责：验证影响力演进（贡献/经济加权 + 向均值回归）、关系分漂移与状态机派生
  * （hostile/tense/neutral/friendly/allied）、事件触发（faction_split/faction_alliance/power_shift）、
  * 钳制与确定性。</p>
@@ -43,7 +43,7 @@ class MacroFactionEngineTest {
     }
 
     /**
-     * 入账贡献（M2：参战/效力 → 势力影响力）推高目标势力影响力；无贡献按 0.98 向均值回归。
+ * 入账贡献（参战/效力 → 势力影响力）推高目标势力影响力；无贡献按 0.98 向均值回归。
      */
     @Test
     void contributionRaisesInfluence() {
@@ -109,7 +109,7 @@ class MacroFactionEngineTest {
     }
 
     /**
-     * 影响力位移 &gt;30% → 势力易主重大事件（阈值判定；M2 触发 AI 叙事）。
+ * 影响力位移 &gt;30% → 势力易主重大事件（阈值判定； 触发 AI 叙事）。
      */
     @Test
     void bigShiftTriggersTakeoverEvent() {
@@ -126,7 +126,7 @@ class MacroFactionEngineTest {
         assertTrue(saw, "影响力位移超阈值应触发势力易主事件");
     }
 
-    // ==================== M3 民怨/收成因果链（粮价→生计→势力/舆论末端） ====================
+    // ==================== 民怨/收成因果链（粮价→生计→势力/舆论末端） ====================
 
     /**
      * 高民怨（&gt;30 起）侵蚀当权势力影响力（每点 −0.04）；民怨 ≥80 → 民变风险事件。

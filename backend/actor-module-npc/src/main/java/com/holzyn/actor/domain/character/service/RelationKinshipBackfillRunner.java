@@ -18,7 +18,7 @@
 
 package com.holzyn.actor.domain.character.service;
 
-import com.holzyn.actor.shared.port.WorldGatePort;
+import com.holzyn.actor.shared.port.project.WorldGatePort;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.ApplicationArguments;

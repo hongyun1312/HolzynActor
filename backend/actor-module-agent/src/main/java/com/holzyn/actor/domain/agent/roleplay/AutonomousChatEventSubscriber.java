@@ -20,8 +20,8 @@ package com.holzyn.actor.domain.agent.roleplay;
 
 import com.holzyn.actor.shared.port.IdentityPort;
 import com.holzyn.actor.domain.agent.event.WorldEventBus;
-import com.holzyn.actor.shared.port.WorldEventListener;
-import com.holzyn.actor.shared.dto.WorldEventView;
+import com.holzyn.actor.shared.port.world.WorldEventListener;
+import com.holzyn.actor.shared.dto.world.WorldEventView;
 import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -37,7 +37,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * 事件→无玩家群聊回应轮订阅者（社会对话层修复 B 层，domain/agent/roleplay）。
  * <p><b>定位</b>： NPC 间自主对话的「事件回应轮」统一触发入口——世界事件总线每次
  * publish 后旁路消费（对齐 {@code LearningRelationEventSubscriber}/{@code AgentMemoryEventSubscriber}
- * 订阅者模式，遵守 R1 依赖方向 agent 域内部单向消费；总线对订阅者异常隔离，零阻断）。</p>
+ * 订阅者模式，遵守 依赖方向 agent 域内部单向消费；总线对订阅者异常隔离，零阻断）。</p>
  * <p><b>为什么收敛到订阅者</b>：修复前事件回应轮仅两处直挂（跨日引擎事件 WorldEngine +
  * 手动/AI 注入事件 WorldEventService），情绪/关系/行动/成长等事件不触发——长跑第 1/2 轮实证
  * 「村里有事没人议论」。统一订阅后<b>任何</b>重要度≥阈值、带地点的事件都会在所在地点触发
@@ -70,8 +70,10 @@ public class AutonomousChatEventSubscriber implements WorldEventListener {
     private final WorldEventBus worldEventBus;
     private final AutonomousChatService autonomousChatService;
 
-    /** 当前用户解析（本地单用户 id=1；null=回退 1L） */
-    @Autowired(required = false)
+    /**
+     * 当前用户解析（本地单用户 id=1）。
+     */
+    @Autowired
     private IdentityPort currentUserProvider;
 
     /**
@@ -203,7 +205,7 @@ public class AutonomousChatEventSubscriber implements WorldEventListener {
             if (gameHour != null) {
                 lastEventRoundHour.put(locKey, gameHour);
             }
-            Long userId = currentUserProvider == null ? 1L : currentUserProvider.currentUserId();
+            Long userId = currentUserProvider.currentUserId();
             log.info("[无玩家群聊] 事件回应轮触发（订阅者）: project={} 地点={} 重要度={} 事件={}",
                     projectId, event.getLocationName(), importance, shortText(event.getContent()));
             autonomousChatService.triggerEventResponseAsync(projectId, userId,

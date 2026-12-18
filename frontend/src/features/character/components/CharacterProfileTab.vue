@@ -11,38 +11,33 @@
   limitations under the License.
   SPDX-License-Identifier: Apache-2.0
 
-  角色详情 · 「角色档案（11 维）」Tab（R6-A4 施工图 §4.4.2 纯提取）。
-
-  复用而非重建：11 维渲染一直由 components/PersonaArchivePanel.vue 承担（服务端 personaRenderText
-  按维切分 + 「原始 JSON」折叠面板），编辑器入口固定指向 PersonaEditorDialog（G1b 已解禁）。
-  本组件只补「未选中角色 / 未生成档案」两个空态与两个入口按钮，不再造第二个档案渲染器。
-
-  状态归属：roleCard 由 useCharacterSelection 持有（版本历史对话框也要用同一份），
-  本组件只收 props；生成/编辑/历史都 emit 给父组件接线。
+  Character detail · 11-dimension profile tab.
+  Renders through PersonaArchivePanel and exposes generation, editing and version
+  history actions; roleCard state stays in the parent.
 -->
 <template>
   <div v-if="!character" class="main-empty">
-    <EmptyState size="inline" icon="ic_public_contacts" title="从左侧选择一个角色查看详情" />
+    <EmptyState size="inline" icon="ic_public_contacts" :title="t('character.tabs.selectCharacter')" />
   </div>
   <template v-else>
     <div v-if="!roleCard" class="main-empty">
       <EmptyState
         size="page"
         icon="ic_public_albums"
-        title="该角色还没有 11 维档案"
-        desc="由 AI 依据角色设定生成：身份、性格、目标、说话方式、关系态度等 11 个维度。生成后可在「记忆 / 状态」等标签页复用。"
-        primary-text="AI 生成角色档案"
+        :title="t('character.persona.editor.emptyTitle')"
+        :desc="t('character.persona.tab.emptyDesc')"
+        :primary-text="t('character.persona.editor.generate')"
         :primary-icon="'MagicStick'"
         @primary="emit('generate', character)"
       />
     </div>
     <template v-else>
-      <!-- 只读 11 维档案（组件：features/character/components/PersonaArchivePanel.vue） -->
+        <!-- Read-only profile rendered by PersonaArchivePanel -->
       <PersonaArchivePanel :card="roleCard" :character-name="character.name" />
       <div class="persona-ops">
-        <!-- G1b 解禁：档案可视化编辑器（表单为主 + JSON 兜底 + AI 补全 + 版本历史/回滚） -->
-        <el-button size="small" text type="primary" @click="emit('edit-persona')">编辑角色档案（11 维）</el-button>
-        <el-button size="small" text @click="emit('open-versions')">版本历史</el-button>
+        <!-- Visual editor with form, JSON, AI completion and version rollback -->
+        <el-button size="small" text type="primary" @click="emit('edit-persona')">{{ t('character.persona.tab.edit') }}</el-button>
+        <el-button size="small" text @click="emit('open-versions')">{{ t('character.persona.tab.versionHistory') }}</el-button>
       </div>
     </template>
   </template>
@@ -50,17 +45,19 @@
 
 <script setup>
 /**
- * 11 维角色档案 Tab（R6-A4 §4.4.2，从 CharacterView.vue 的「角色档案（11 维）」pane 整页搬迁）。
- * <p>纯展示：不调接口、不持状态。空态 CTA 与两个按钮全部上抛，
- * 「档案版本历史」对话框留在父组件（详情头部的「版本历史」按钮与这里共用同一份 state）。</p>
+ * 11-dimension profile tab. Presentational: no requests or local state, and every
+ * action is emitted to the parent.
  */
 import PersonaArchivePanel from './PersonaArchivePanel.vue'
 import EmptyState from '@/shared/components/EmptyState.vue'
+import { useI18n } from 'vue-i18n'
+
+const { t } = useI18n()
 
 defineProps({
-  /** 当前选中角色（null = 未选中，显示引导空态） */
+  /** Selected character; null shows the selection prompt. */
   character: { type: Object, default: null },
-  /** 该角色的档案 VO（null = 尚未生成，显示生成 CTA） */
+  /** Profile view object; null shows the generation prompt. */
   roleCard: { type: Object, default: null }
 })
 const emit = defineEmits(['generate', 'edit-persona', 'open-versions'])

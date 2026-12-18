@@ -9,7 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 「继续当前正在做的事」的地点改写（2026-11-05）。
+ * 「继续当前正在做的事」的地点改写。
  *
  * <p>保护两件事：①活动与地点不相容时，候选文本必须自己说出「此处不便、得先回去」——
  * 这是把空间事实写进选项，而不是只写在约束句里；②信息不足（地点未知/活动为空）时

@@ -19,7 +19,7 @@
 package com.holzyn.actor.domain.world.fact.service;
 
 import com.holzyn.actor.domain.world.fact.entity.ActorWorldFact;
-import com.holzyn.actor.shared.dto.WorldFactView;
+import com.holzyn.actor.shared.dto.world.WorldFactView;
 
 /**
  * 事实实体 → 契约视图的单一转换点（剩余次批）。

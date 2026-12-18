@@ -6,7 +6,7 @@
     <parent>
         <groupId>com.holzyn</groupId>
         <artifactId>holzyn-actor-parent</artifactId>
-        <version>1.1.4-beta.1</version>
+        <version>1.1.5-beta.1</version>
     </parent>
 
     <artifactId>actor-module-project</artifactId>
@@ -21,7 +21,7 @@
 
       **整域闭合**：62 个主源码全部在本构件
       （domain.project 20 + domain.worldstore 42）。
-      施工顺序同 B8/B9/B10「先清六条边、再搬文件」：
+ 施工顺序同 //「先清六条边、再搬文件」：
         · agent -> project 12 文件 → 0（P17 ProjectPort 加宽：summaryOf/activeProjectIds/
           projectIdsOf/worldSessionOpen/detailOf/detailsOf/searchByKeyword；P26 加宽
           tryMaintenanceWithResult；AutonomousChatService 改吃 ProjectView）
@@ -31,7 +31,7 @@
         · project -> ops 1 文件 → 0（P128；原始资料入库从直接调 knowledge 改走契约）
         · project -> platform 1 文件 → 0（PromptCatalog/UsageMeter/TraceContextPort）
       未闭合：ops -> project 仍留 1 个文件（DevDbBrowseService 直连原始 JDBC 浏览 worldstore
-      的 RegistryTables/WorldDataSourceFactory），B15 随 dev 域收口；见 module-dependencies.yaml。
+ 的 RegistryTables/WorldDataSourceFactory）， 随 dev 域收口；见 module-dependencies.yaml。
 
       worldstore 为什么也在这个构件：目录库/世界库分档、挂载闸门、存档生命周期都是「世界这个
       项目的存储形态」，与 actor_project 同属一个聚合；拆分会让 ProjectPort 与 WorldGatePort

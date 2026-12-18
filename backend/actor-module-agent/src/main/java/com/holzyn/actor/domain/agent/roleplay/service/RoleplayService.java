@@ -20,10 +20,11 @@ package com.holzyn.actor.domain.agent.roleplay.service;
 
 import com.holzyn.actor.shared.error.BizException;
 import com.holzyn.actor.shared.util.JsonUtil;
+import com.holzyn.actor.shared.util.PromptPhrases;
 import com.holzyn.actor.shared.port.IdentityPort;
 import com.holzyn.actor.domain.agent.learning.service.RelationDynamicsService;
-import com.holzyn.actor.shared.port.MemoryPort;
-import com.holzyn.actor.shared.port.MemoryQueryPort;
+import com.holzyn.actor.shared.port.memory.MemoryPort;
+import com.holzyn.actor.shared.port.memory.MemoryQueryPort;
 import com.holzyn.actor.domain.agent.perception.PerceptionService;
 import com.holzyn.actor.domain.agent.prompt.GroupReplyParse;
 import com.holzyn.actor.domain.agent.prompt.LayeredPromptBuilder;
@@ -31,35 +32,36 @@ import com.holzyn.actor.domain.agent.prompt.PromptContract;
 import com.holzyn.actor.domain.agent.prompt.PromptLayers;
 import com.holzyn.actor.domain.agent.prompt.PromptMetricsService;
 import com.holzyn.actor.domain.agent.runtime.AgentRuntime;
-import com.holzyn.actor.shared.dto.CharacterProfileView;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
-import com.holzyn.actor.shared.dto.AiUsageRecord;
-import com.holzyn.actor.shared.dto.PromptVars;
+import com.holzyn.actor.shared.dto.ai.AiUsageRecord;
+import com.holzyn.actor.shared.dto.platform.PromptVars;
 import com.holzyn.actor.shared.port.PromptCatalog;
-import com.holzyn.actor.shared.port.PromptScenePort;
+import com.holzyn.actor.shared.port.platform.PromptScenePort;
 import com.holzyn.actor.shared.port.UsageMeter;
-import com.holzyn.actor.shared.dto.ConversationMemberView;
-import com.holzyn.actor.shared.dto.ConversationTurnDraft;
-import com.holzyn.actor.shared.dto.ConversationTurnEnd;
-import com.holzyn.actor.shared.dto.ConversationTurnView;
-import com.holzyn.actor.shared.dto.ConversationView;
-import com.holzyn.actor.shared.port.ConversationPort;
-import com.holzyn.actor.shared.port.PromptContextPort;
+import com.holzyn.actor.shared.dto.dialogue.ConversationMemberView;
+import com.holzyn.actor.shared.dto.dialogue.ConversationTurnDraft;
+import com.holzyn.actor.shared.dto.dialogue.ConversationTurnEnd;
+import com.holzyn.actor.shared.dto.dialogue.ConversationTurnView;
+import com.holzyn.actor.shared.dto.dialogue.ConversationView;
+import com.holzyn.actor.shared.port.dialogue.ConversationPort;
+import com.holzyn.actor.shared.port.platform.PromptContextPort;
 import com.holzyn.actor.domain.agent.context.AgentCallContext;
 import com.holzyn.actor.shared.util.MemoryDedup;
-import com.holzyn.actor.shared.dto.WorldLocationView;
-import com.holzyn.actor.shared.port.WorldSeedPort;
-import com.holzyn.actor.shared.dto.WorldDialogRound;
-import com.holzyn.actor.shared.dto.WorldEvolutionTurnView;
-import com.holzyn.actor.shared.dto.WorldSceneView;
-import com.holzyn.actor.shared.port.WorldClockReadPort;
-import com.holzyn.actor.shared.port.WorldDialogPort;
-import com.holzyn.actor.shared.port.WorldEvolutionPort;
+import com.holzyn.actor.shared.dto.world.WorldLocationView;
+import com.holzyn.actor.shared.port.worldgen.WorldSeedPort;
+import com.holzyn.actor.shared.dto.world.WorldDialogRound;
+import com.holzyn.actor.shared.dto.world.WorldEvolutionTurnView;
+import com.holzyn.actor.shared.dto.world.WorldSceneView;
+import com.holzyn.actor.shared.port.world.WorldClockReadPort;
+import com.holzyn.actor.shared.port.world.WorldDialogPort;
+import com.holzyn.actor.shared.port.world.WorldEvolutionPort;
 import com.holzyn.actor.shared.util.WorldTimeText;
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiChatResult;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
 import com.holzyn.actor.shared.port.AiGateway;
-import com.holzyn.actor.shared.port.EvolutionStream;
+import com.holzyn.actor.shared.port.world.EvolutionStream;
+import com.holzyn.actor.support.sse.SseLifecycle;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -87,21 +89,25 @@ import java.util.stream.Collectors;
 
 import org.springframework.transaction.annotation.Transactional;
 import com.holzyn.actor.domain.agent.roleplay.AutonomousChatService;
+import com.holzyn.actor.domain.agent.roleplay.CatchphrasePromptSanitizer;
+import com.holzyn.actor.domain.agent.roleplay.ConversationGenerationRegistry;
+import com.holzyn.actor.domain.agent.roleplay.GroupChatContext;
+import com.holzyn.actor.domain.agent.roleplay.GroupSchedulingGuard;
 import com.holzyn.actor.domain.agent.roleplay.RoleplayContextService;
 import com.holzyn.actor.domain.agent.roleplay.SocialDenialService;
 
 /**
- * 角色扮演组件（阶段 C，domain/agent/roleplay）——对话/群聊/演化 AI 编排收编 + B5 crowd 渲染并入。
+ * 角色扮演组件（阶段 C，domain/agent/roleplay）——对话/群聊/演化 AI 编排收编 + crowd 渲染并入。
  * <p>定位：把认知结果翻译为<b>符合人设的语言/行为表达</b>——
  * 单聊/群聊/演化/事件回应；并让普通 NPC 也能进入对话。 收编：</p>
  * <ul>
  * <li><b>单聊编排</b>（原 {@code ChatService.buildMessages/generate/generateTitle}）：
  * system_prompt（角色卡/档案）+ 用户档案 + 场景 + 感知【当前所见】+ 记忆/RAG/人群环境 + 历史窗口 + 超窗摘要；</li>
  * <li><b>群聊编排</b>（原 {@code GroupChatService.runRound/generateOne/pickNext/decideSpeaker/
- * buildCharacterMessages/...}）：AI 按发言欲望选发言人 + 逐角色流式生成 + 成员索引调度（B5）；</li>
+ * buildCharacterMessages/...}）：AI 按发言欲望选发言人 + 逐角色流式生成 + 成员索引调度；</li>
  * <li><b>演化编排</b>（原 {@code WorldEvolutionService.orchestrate/aiSelect}）：AI 导演逐拍编排
  * + AI 选角；</li>
- * <li><b>crowd 渲染</b>（B5）：复用 {@link RoleplayContextService#resolveCharacterPrompt}（成员类型化）。</li>
+ * <li><b>crowd 渲染</b>：复用 {@link RoleplayContextService#resolveCharacterPrompt}（成员类型化）。</li>
  * </ul>
  * <p>接线：旧服务（ChatService/GroupChatService/WorldEvolutionService）保留兼容壳 + roleplay 开关
  * 委托本组件；AgentRuntime 扮演步骤委托本组件。记忆侧一律经 {@link AgentMemoryService}（记忆组件）。</p>
@@ -129,6 +135,20 @@ public class RoleplayService {
     @org.springframework.beans.factory.annotation.Value("${holzyn.actor.roleplay.history-budget-chars:60000}")
     private int historyBudgetChars = 60000;
 
+    @Value("${holzyn.actor.roleplay.group-context.history-max-turns:60}")
+    private int groupHistoryMaxTurns = GroupChatContext.DEFAULT_MAX_TURNS;
+
+    @Value("${holzyn.actor.roleplay.group-context.history-max-chars:8000}")
+    private int groupHistoryMaxChars = GroupChatContext.DEFAULT_MAX_CHARS;
+
+    @Value("${holzyn.actor.roleplay.group-context.goal-max-chars:800}")
+    private int groupGoalMaxChars = GroupChatContext.DEFAULT_GOAL_MAX_CHARS;
+
+    @Value("${holzyn.actor.roleplay.group-context.memory-max-chars:1500}")
+    private int groupMemoryMaxChars = GroupChatContext.DEFAULT_MEMORY_MAX_CHARS;
+
+    private GroupSchedulingGuard groupSchedulingGuard = new GroupSchedulingGuard();
+
     /** 玩家最近一次发言还没人接时的提示行长度上限（超长截断，避免整段长文挤掉历史） */
     private static final int PENDING_QUESTION_MAX_CHARS = 160;
 
@@ -143,6 +163,9 @@ public class RoleplayService {
 
     /** SSE 事件超时（毫秒）：300 秒无写入则断开（收编自 ChatService；群聊回复上限可调到 1~20） */
     private static final long SSE_TIMEOUT_MS = 300_000L;
+
+    /** Thrown from the token consumer when a generation is told to stop; the message is never shown. */
+    private static final String STOPPED_SENTINEL = "对话已停止";
 
     /** 虚拟线程执行器：流式生成在虚拟线程运行，避免占用请求线程（收编自 ChatService） */
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
@@ -186,6 +209,20 @@ public class RoleplayService {
     private static final int MIN_SHARED_FRAGMENT = 12;
     /** 跨角色搬运判定的比对窗口（最近 N 条有效发言） */
     private static final int CROSS_SPEAKER_WINDOW = 30;
+    /**
+     * 跨角色「换个人把同一句再说一遍」的字面相似度下限（双字组 Dice）。
+     *
+     * <p>连续 12 字重合抓的是逐字搬运，抓不到「同一条消息换个人名、改两个称呼」的改写——
+     * 实测孙秀兰说「腰是旧毛病，推磨推的…」，下一位沈伯年接着说「腰是旧毛病，磨豆腐磨的…」，
+     * 最长重合只有 9 字，逐字判据整条漏过。这一档改用整句相似度：同一场闲聊里跨角色相邻
+     * 109 对发言实测，唯一一条改写搬运是 0.60，其余最高 0.42——0.55 落在两档之间的空档里。</p>
+     */
+    private static final double CROSS_SPEAKER_ECHO_DICE = 0.55;
+    /**
+     * 跨角色相似度判定的最短句长（归一化后字符数）：短句（「是啊」「你先歇着」）天然会撞车，
+     * 只对长句做整句相似度判定。
+     */
+    private static final int CROSS_SPEAKER_ECHO_MIN_LEN = 20;
 
     /**
      * 近义复读判定的最短句长（归一化后字符数）：短句多是「是啊」「嗯」这类应答，
@@ -240,8 +277,8 @@ public class RoleplayService {
     /** 对话上下文注入片段（P126 契约；记忆 + RAG 知识 + 人群环境） */
     private final PromptContextPort promptContextPort;
     private final CharacterQueryPort characterQueryPort;
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.holzyn.actor.shared.port.PersonaPort personaService;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.holzyn.actor.shared.port.growth.PersonaPort personaService;
     private final AiGateway aiChatGateway;
     private final PromptScenePort promptService;
     private final UsageMeter usageLogService;
@@ -264,9 +301,9 @@ public class RoleplayService {
      * 作息运行态访问器（：普通型 NPC 的 state 列迁入 actor_state.activity_state，
      * 入睡判定不得再从主表实体读取；Spring 自动装配）
      */
-    private final com.holzyn.actor.shared.port.NpcActivityPort npcActivityStateService;
+    private final com.holzyn.actor.shared.port.character.NpcActivityPort npcActivityStateService;
 
-    /** B2 感知注入开关（默认 true；false 行为与 B1 前一致） */
+    /** 感知注入开关（默认 true；false 行为与 前一致） */
     @Value("${holzyn.actor.perception.enabled:true}")
     private boolean perceptionEnabled;
 
@@ -301,13 +338,62 @@ public class RoleplayService {
     @Autowired(required = false)
     private com.holzyn.actor.support.sse.SseLifecycle sseLifecycle;
 
-    /** NPC 状态端口 */
+    /**
+     * Stop line of the running generations, one ticket per turn.
+     *
+     * <p>Setter injection on purpose: an {@code @Autowired} field would add a new ArchUnit R03 violation
+     * and the frozen store only shrinks, while a constructor parameter would break every existing
+     * construction point of this class.</p>
+     */
+    private ConversationGenerationRegistry generationRegistry;
+
+    /** Registry injector (see {@link #generationRegistry}). */
     @Autowired(required = false)
-    private com.holzyn.actor.shared.port.NpcStatePort npcStateService;
+    public void setGenerationRegistry(ConversationGenerationRegistry generationRegistry) {
+        this.generationRegistry = generationRegistry;
+    }
+
+    /**
+     * The registry, created on demand when the container did not inject one.
+     *
+     * <p>The class carries no state a test would want to stub - it is a map of stop flags - so a private
+     * instance keeps unit tests and early calls on the same code path instead of a second null-guarded
+     * branch in every generation method.</p>
+     */
+    private ConversationGenerationRegistry registry() {
+        ConversationGenerationRegistry current = generationRegistry;
+        if (current == null) {
+            synchronized (this) {
+                if (generationRegistry == null) {
+                    generationRegistry = new ConversationGenerationRegistry();
+                }
+                current = generationRegistry;
+            }
+        }
+        return current;
+    }
+
+    /**
+     * Whether a generation should unwind: the caller's own flag (auto-play) or a stop request.
+     *
+     * <p>One helper so the token loop and the catch block cannot disagree about why a turn ended; when
+     * they disagree, a stop is reported as a failure and a failure as a stop.</p>
+     *
+     * @param alive caller-owned flag, null when the caller has none
+     * @param cancelled a registry probe for the conversation
+     * @return true when the generation must stop
+     */
+    private static boolean stopped(AtomicBoolean alive, boolean cancelled) {
+        return cancelled || (alive != null && !alive.get());
+    }
+
+    /** NPC 状态端口 */
+    @Autowired
+    private com.holzyn.actor.shared.port.character.NpcStatePort npcStateService;
 
     /** 沙盘状态端口 */
-    @Autowired(required = false)
-    private com.holzyn.actor.shared.port.SandboxStatePort sandboxStateService;
+    @Autowired
+    private com.holzyn.actor.shared.port.map.SandboxStatePort sandboxStateService;
 
     /** Prompt 工程指标（群聊契约格式合规率埋点；字段注入保持构造器不变） */
     @Autowired(required = false)
@@ -317,15 +403,15 @@ public class RoleplayService {
      * 成长合规（阶段护栏 + 面具合规 + 拦截指标；：三类服务收敛成契约
      * {@code GrowthCompliancePort}；字段注入保持构造器不变）
      */
-    @Autowired(required = false)
-    private com.holzyn.actor.shared.port.GrowthCompliancePort compliancePort;
+    @Autowired
+    private com.holzyn.actor.shared.port.growth.GrowthCompliancePort compliancePort;
 
     /**
      * 社交意愿门控（搭话瞬间 boolean 判定「此刻是否愿意回应」；字段注入保持构造器不变；
      * 实测一致率 92.3%，升级策略 top1Prob≥0.5 采纳 决策模型 否则升 Qwen）
      */
-    @Autowired(required = false)
-    private com.holzyn.actor.shared.port.DecisionGatePort socialWillingnessGate;
+    @Autowired
+    private com.holzyn.actor.shared.port.decision.DecisionGatePort socialWillingnessGate;
 
     /** 社交拒绝连锁（拒绝后记忆 L1 + 对搭话者好感微降 + 情绪异步 + 沙盘想法；字段注入保持构造器不变） */
     @Autowired(required = false)
@@ -334,7 +420,7 @@ public class RoleplayService {
     /**
      * 统一 AI 上下文注入器（对话链 V2.0 装配：段 1A 世界观 system 前缀 + 段 2D 世界动态 +
      * 段 2F few-shot 真实历史抽取 + 段 3I Post-History 行为护栏；字段注入保持构造器不变）。
-     * <p>2026-10-08 批 2 对话链：单聊/群聊模板把批 1 判定统一门的 V2.0 骨架迁移到对话——
+ * <p> 批 2 对话链：单聊/群聊模板把批 1 判定统一门的 V2.0 骨架迁移到对话——
      * ① 世界观简报（common_knowledge 精炼常识）拼入 system 前缀（段 1A，缓存友好）；
      * ② 当前世界动态精简行（段 2D）拼入 CURRENT_STATE；③ few-shot 真实对话示例（段 2F）
      * 拼入 MEMORY_CONTEXT；④ 行为护栏（段 3I）落在触发消息末尾（Post-History 高权重位）。</p>
@@ -343,28 +429,46 @@ public class RoleplayService {
     private com.holzyn.actor.domain.agent.context.AiContextInjector aiContextInjector;
 
     /**
-     * 认知注意力档位提供器（，LOD×群聊参与度双向联动的对话侧）：
-     * ① desire 加分（参与度≥2 档或 focus 档 → desire +1 封顶 5，高参与/高关注更愿接话）；
-     * ② 群聊参与度记录（发言=spoke、在场=attended 回灌注意力升档信号）。
-     * 字段注入 + @Lazy 破 bean 环（roleplay → cognitiveAttentionService → realTimeDecisionService
-     * → … 环）；null=未装配走既有行为（零联动）。
+     * 认知注意力档位提供器（，LOD×群聊参与度双向联动的对话侧）： ① desire 加分（参与度≥2 档或 focus 档 → desire +1 封顶 5，高参与/高关注更愿接话）；②
+     * 群聊参与度记录（发言=spoke、在场=attended 回灌注意力升档信号）。
      */
     @org.springframework.context.annotation.Lazy
-    @Autowired(required = false)
-    private com.holzyn.actor.shared.port.AttentionPort attentionPort;
+    @Autowired
+    private com.holzyn.actor.shared.port.growth.AttentionPort attentionPort;
 
     /**
-     * 玩家同构（V1.2 M0 §4.4.3 / R4）：单聊入口兜底创建 {@code controller='player'} 行。
+ * 玩家同构（V1.2 §4.4.3）：单聊入口兜底创建 {@code controller='player'} 行。
      *
-     * <p>为什么在这里兜底：旧世界没有经过 M0 的初始化，玩家行不存在；第一次对谈是最自然的
+ * <p>为什么在这里兜底：旧世界没有经过 的初始化，玩家行不存在；第一次对谈是最自然的
      * 补建时机（设计文档 §8.2「RoleplayService.generateSingleReply 入口兜底」）。
      * 服务内部受 {@code world-loop.enabled} 门控，默认关闭时零行为变化。</p>
      */
-    @Autowired(required = false)
-    private com.holzyn.actor.shared.port.CharacterCommandPort playerCharacterService;
+    @Autowired
+    private com.holzyn.actor.shared.port.character.CharacterCommandPort playerCharacterService;
 
-    /** 对话回写世界（V1.2 M1：dialog 事件/位置/时间/批量抽取；开关关时 no-op） */
-    @Autowired(required = false)
+    /** World output language, deciding the bracket shapes of a stored reply; null keeps Chinese. */
+    private com.holzyn.actor.shared.port.world.WorldSettingPort worldSettingPort;
+
+    /** Required setter: the port is always wired, and a constructor change would break every construction point. */
+    @org.springframework.beans.factory.annotation.Autowired
+    public void setWorldSettingPort(com.holzyn.actor.shared.port.world.WorldSettingPort port) {
+        this.worldSettingPort = port;
+    }
+
+    /** World output language of a project, Chinese when the setting cannot be read. */
+    private com.holzyn.actor.shared.view.ContentLanguage contentLanguageOf(Long projectId) {
+        if (worldSettingPort == null || projectId == null) {
+            return com.holzyn.actor.shared.view.ContentLanguage.DEFAULT;
+        }
+        try {
+            return worldSettingPort.contentLanguage(projectId);
+        } catch (RuntimeException e) {
+            return com.holzyn.actor.shared.view.ContentLanguage.DEFAULT;
+        }
+    }
+
+    /** 对话回写世界（V1.2：dialog 事件/位置/时间/批量抽取；开关关时 no-op） */
+    @Autowired
     private WorldDialogPort worldDialogPort;
 
     // ==================== 长跑 修复配置（无玩家群聊失控循环防护） ====================
@@ -477,17 +581,25 @@ public class RoleplayService {
      */
     public List<AiChatRequest.ChatMessage> buildReplyMessages(ConversationView conv, long pendingTurnId,
                                                               Long characterId, Long userId) {
+        return buildReplyMessages(conv, pendingTurnId, characterId, userId, false);
+    }
+
+    // Assembles one single-chat reply request. continuation=true is an auto-play beat: the task layer then
+    // asks the character to carry the scene instead of answering a line the player never spoke.
+    public List<AiChatRequest.ChatMessage> buildReplyMessages(ConversationView conv, long pendingTurnId,
+                                                              Long characterId, Long userId, boolean continuation) {
         List<AiChatRequest.ChatMessage> messages = new ArrayList<>();
         // ① 稳定前缀（L1/L2 缓存层）：V2.0 段 1A 世界观简报 + 角色 system prompt（SYSTEM+ROLE_PROFILE）+ 本地账户档案
         // 批 2 对话链：世界观简报（common_knowledge 精炼常识）拼入 system 前缀——跨版本稳定、缓存友好
         // （normalizeForLlm 会把多条 system 合并为唯一前置 system 段，段 1A+1B+1C 全在前缀）
-        // 2026-11-04 实跑复核：网关会把调用方 system 内容整体后置到最后一条 user 末尾，
-        // 角色卡因此落在 prompt 最末端、吃不到前缀缓存。卡段（世界观简报+角色卡+本地账户档案）
-        // 改挂第一条 user、置于历史之前，走「static 前缀 + 卡段」这条每角色一条的长前缀。
+        // Verified in a real run: the gateway moves the caller's system text to the end
+        // of the last user message, so the character card lost the prefix cache. The card block (world
+        // brief + card + local account profile) now rides the first user message ahead of history,
+        // giving each character one long "static prefix + card" chain.
         StringBuilder card = new StringBuilder();
         String brief = aiContextInjector == null ? "" : aiContextInjector.worldBrief(conv.projectId());
         if (brief != null && !brief.isBlank()) {
-            card.append("【世界观】\n").append(brief);
+            card.append("[World setting]\n").append(brief);
         }
         card.append(card.length() > 0 ? "\n\n" : "").append(resolveSystemPrompt(conv));
         String npcProfile = currentUserProvider.playerProfileText();
@@ -538,10 +650,11 @@ public class RoleplayService {
         String name = characterId == null ? null : characterName(characterId);
         LayeredPromptBuilder layered = LayeredPromptBuilder.builder();
         StringBuilder currentState = new StringBuilder();
-        // 批 2 对话链：段 2D 当前世界动态精简行（世界历时刻 · 季节 · 天气）置顶——轻量确定性、零 AI
+        // Batch 2, dialogue chain: 2D world-now one-liner (world time, season, weather) goes first --
+        // deterministic and free of AI calls.
         String dynamics = aiContextInjector == null ? "" : aiContextInjector.worldDynamicsLine(conv.projectId());
         if (dynamics != null && !dynamics.isBlank()) {
-            currentState.append("【当前世界动态】").append(dynamics);
+            currentState.append("[World now]").append(dynamics);
         }
         if (scene != null && !scene.isBlank()) {
             if (currentState.length() > 0) {
@@ -564,7 +677,7 @@ public class RoleplayService {
             if (memoryCtx.length() > 0) {
                 memoryCtx.append(PromptLayers.BLOCK_SEP);
             }
-            memoryCtx.append("【过往对话摘要】").append(past);
+            memoryCtx.append("[Earlier conversation summary]").append(past);
         }
         // 批 2 对话链：段 2F few-shot 真实历史抽取（该角色近期真实对话范例 + 模板兜底）拼入记忆段
         String fewShot = aiContextInjector == null ? "" : aiContextInjector.dialogueFewShot(conv.projectId(), memberRef);
@@ -575,12 +688,21 @@ public class RoleplayService {
             memoryCtx.append(fewShot);
         }
         layered.section(PromptLayers.MEMORY_CONTEXT, memoryCtx.toString());
-        layered.section(PromptLayers.TASK, PromptContract.singleChatTask(name));
+        layered.section(PromptLayers.TASK, continuation
+                ? PromptContract.continuationChatTask(name)
+                : PromptContract.singleChatTask(name));
         // 批 2 对话链：段 3I 行为护栏（Post-History 高权重位，TASK 之后、输出契约之前）
-        if (aiContextInjector != null) {
-            layered.section(PromptLayers.POST_HISTORY_GUARD, aiContextInjector.dialogueGuardRail(name));
+        String guard = aiContextInjector == null ? "" : aiContextInjector.dialogueGuardRail(name);
+        String alreadySaid = com.holzyn.actor.shared.util.SpeechHabit.alreadySaid(
+                recentSelfLines(history, characterId));
+        if (!alreadySaid.isBlank()) {
+            guard = guard.isBlank() ? alreadySaid : guard + PromptLayers.BLOCK_SEP + alreadySaid;
         }
-        layered.section(PromptLayers.OUTPUT_FORMAT, PromptContract.singleChatOutputFormat(name));
+        if (!guard.isBlank()) {
+            layered.section(PromptLayers.POST_HISTORY_GUARD, guard);
+        }
+        layered.section(PromptLayers.OUTPUT_FORMAT,
+                PromptContract.singleChatOutputFormat(name, contentLanguageOf(conv.projectId())));
         String trigger = layered.build();
         // ⑤ 历史消息（事件→user 角色；跳过占位消息与空回复残留）
         for (int i = from; i < history.size(); i++) {
@@ -601,7 +723,7 @@ public class RoleplayService {
             messages.add(new AiChatRequest.ChatMessage("user", trigger));
         }
         // llama.cpp 兼容归一化：合并相邻 system（仅稳定前缀）+ 结构校验
-        return normalizeForLlm(messages);
+        return normalizeForLlm(CatchphrasePromptSanitizer.sanitizeMessages(messages));
     }
 
     /**
@@ -748,16 +870,31 @@ public class RoleplayService {
                     || m.content() == null || m.content().isBlank()) {
                 continue;
             }
-            String text = m.content().trim().replaceAll("\\s+", " ");
+            String visible = GroupChatContext.stripThoughts(m.content());
+            if (visible.isBlank()) {
+                continue;
+            }
+            String text = visible.replaceAll("\\s+", " ");
             out.add(text.length() <= 60 ? text : text.substring(0, 60) + "…");
         }
         return out;
     }
 
     /**
+     * Prefix put in front of a session-scoped scenario row when it enters the AI context.
+     *
+     * A scenario is the situation the player set up for an auto-play performance: it is context for what happens
+     * next, not something the player said, so it must not read as a player turn.
+     */
+    public static final String SCENE_CONTEXT_PREFIX = "【Scene】";
+
+    /**
      * 把单聊历史消息映射为 AI 对话消息（静态， 收编 {@code ChatService.toAiMessage}，行为不变）。
      */
     public static AiChatRequest.ChatMessage toAiMessage(ConversationTurnView m) {
+        if ("scene".equals(m.type()) && m.content() != null && !m.content().isBlank()) {
+            return new AiChatRequest.ChatMessage("system", SCENE_CONTEXT_PREFIX + m.content());
+        }
         if ("event".equals(m.type()) && m.content() != null && !m.content().isBlank()) {
             return new AiChatRequest.ChatMessage("system", ConversationTurnView.EVENT_CONTEXT_PREFIX + m.content());
         }
@@ -780,6 +917,11 @@ public class RoleplayService {
      * @return AI 对话消息（event→user【世界事件】/ user→user / assistant(done)→assistant；其余 null）
      */
     public static AiChatRequest.ChatMessage toLayeredAiMessage(ConversationTurnView m) {
+        if ("scene".equals(m.type()) && m.content() != null && !m.content().isBlank()) {
+            // Scenario rows ride the user side for the same reason world events do: a mid-history system
+            // message would be merged into the stable prefix and break its cache.
+            return new AiChatRequest.ChatMessage("user", SCENE_CONTEXT_PREFIX + m.content());
+        }
         if ("event".equals(m.type()) && m.content() != null && !m.content().isBlank()) {
             return new AiChatRequest.ChatMessage("user", ConversationTurnView.EVENT_CONTEXT_PREFIX + m.content());
         }
@@ -856,8 +998,38 @@ public class RoleplayService {
      */
     public void generateSingleReply(SseEmitter emitter, ConversationView conv, long turnId, Long characterId,
                                     Long userId) {
-        // V1.2 M0：旧世界首次对谈时兜底创建玩家角色（幂等；开关关闭时 no-op）
-        if (playerCharacterService != null && conv != null) {
+        generateSingleReplySink(new EmitterSink(emitter), emitter, false, false, conv, turnId, characterId,
+                userId, null);
+    }
+
+    // Headless single-chat beat for the auto-play loop.
+    // No SSE request exists to stream into, so the beat goes to the conversation live hub and every frame
+    // carries the message id the page attaches its bubble to. Same builder, gates and persistence as the
+    // player path, only the sink differs, so a beat cannot drift from a normal reply.
+    // Returns true when the beat produced content; false means the scene did not advance.
+    public boolean generateSingleReplyHeadless(ConversationView conv, long turnId, Long characterId, Long userId,
+                                               AtomicBoolean alive) {
+        if (conv == null || conv.id() == null || characterId == null) {
+            return false;
+        }
+        EventSink sink = new HubSink(conv.id());
+        Map<String, Object> started = new LinkedHashMap<>();
+        started.put("assistantMessageId", turnId);
+        started.put("characterId", characterId);
+        started.put("characterName", characterQueryPort.nameOf(characterId));
+        sink.send(SseLifecycle.EVENT_MESSAGE_START, started);
+        return generateSingleReplySink(sink, null, true, true, conv, turnId, characterId, userId, alive);
+    }
+
+    // Single-chat reply core shared by the player stream and the auto-play loop.
+    // sink is the event output, emitter the same stream when the caller owns one (null on the headless path),
+    // headless means nobody holds an SSE connection, continuation marks an auto-play beat, and alive is the
+    // stop flag. Returns true when a real reply was stored.
+    private boolean generateSingleReplySink(EventSink sink, SseEmitter emitter, boolean headless, boolean continuation,
+                                            ConversationView conv, long turnId, Long characterId, Long userId,
+                                            AtomicBoolean alive) {
+        // V1.2：旧世界首次对谈时兜底创建玩家角色（幂等；开关关闭时 no-op）
+        if (conv != null) {
             try {
                 playerCharacterService.ensurePlayerCharacter(conv.projectId(), userId);
             } catch (Exception e) {
@@ -865,6 +1037,16 @@ public class RoleplayService {
             }
         }
         StringBuilder full = new StringBuilder();
+        // A dropped connection is not a stop. The page may be switched away mid-turn, and a turn that keeps
+        // generating is worth more than half a sentence: generation runs to the end and the whole reply is
+        // stored, the sink simply stops receiving frames. Only the stop endpoint unwinds a turn.
+        boolean[] connectionLost = {false};
+        // The stop line of this turn: bound to the row being written so a stop landing before the first
+        // token still knows which message to mark as stopped.
+        ConversationGenerationRegistry.Ticket ticket = registry().open(conv.id(), headless
+                ? ConversationGenerationRegistry.Kind.BEAT
+                : ConversationGenerationRegistry.Kind.SINGLE);
+        ticket.bind(turnId, characterId);
         long startMs = System.currentTimeMillis();
         // 用量（AI 结束后才知道；流式路径由网关回调写入）
         int[] usage = new int[4];
@@ -875,7 +1057,7 @@ public class RoleplayService {
         try {
             // 阶段护栏（stage_compliance）：无语言输出能力的阶段（INFANT）→ 硬阻断 AI 对话，
             // 直接输出程序化婴儿回应（零 AI 调用；验收「构造 INFANT 强制对话 → 护栏拦截」的落点）
-            if (compliancePort != null && characterId != null) {
+            if (characterId != null) {
                 try {
                     CharacterProfileView ch = characterQueryPort.profileOf(characterId);
                     String block = ch == null ? null
@@ -888,18 +1070,15 @@ public class RoleplayService {
                                 new ConversationTurnEnd(infantText, null, 0, 0, 0, 0));
                         log.info("[对话][护栏] 阶段硬阻断：会话={} 角色={}（{}），AI 未调用，程序化回应",
                                 conv.id(), characterId, block);
-                        try {
-                            emitter.send(SseEmitter.event().name("token")
-                                    .data(Map.of("delta", infantText, "characterId", characterId)));
-                            emitter.send(SseEmitter.event().name("done")
-                                    .data(Map.of("assistantMessageId", turnId,
-                                            "characterId", characterId,
-                                            "content", infantText, "tokenIn", 0, "tokenOut", 0)));
-                        } catch (IOException ex) {
-                            log.debug("[对话][护栏] SSE 已断开（忽略）: conv={}", conv.id());
-                        }
-                        emitter.complete();
-                        return;
+                        sink.send(SseLifecycle.EVENT_TOKEN,
+                                Map.of("delta", infantText, "characterId", characterId));
+                        sink.send(SseLifecycle.EVENT_DONE,
+                                Map.of("assistantMessageId", turnId, "characterId", characterId,
+                                        "content", infantText, "tokenIn", 0, "tokenOut", 0));
+                        completeQuietly(emitter);
+                        // A programmatic reply is not performance content: the headless path ends the scene here
+                        // instead of letting an infant monologue loop forever
+                        return false;
                     }
                 } catch (Exception e) {
                     log.warn("[对话][护栏] 阶段判定失败（放行 AI 对话，零阻断）: conv={} : {}",
@@ -909,7 +1088,10 @@ public class RoleplayService {
             // 社交意愿门控（搭话瞬间 boolean 判定「此刻是否愿意回应」）：不愿意 → 程序化简短拒绝
             // （零 AI 生成，亚秒返回）+ 拒绝连锁（记忆/好感/情绪/沙盘）；门控失败/未启用 → fail-open
             // 放行（现状有求必应，门控是新增层，失败不降级体验）。判定时机=单聊/被打招呼共用入口。
-            if (socialWillingnessGate != null && characterId != null) {
+            // Auto play skips this gate: the gate answers "somebody just spoke to you, do you answer?", while a
+            // performance is a stage the player set up themselves. Its refusal branch also ends the whole
+            // performance, so a refusal on the first beat makes the feature look broken.
+            if (!continuation && characterId != null) {
                 try {
                     Long gs = worldClockService == null ? null
                             : worldClockService.currentEngineGameSecond(conv.projectId());
@@ -917,22 +1099,17 @@ public class RoleplayService {
                     var wr = socialWillingnessGate.evaluateSocialWillingness(conv.projectId(), characterId,
                             charName, stateText);
                     if (!wr.willing()) {
-                        String denial = socialWillingnessGate.socialDenialText(charName, denialReasonOf(wr));
+                        String denial = socialWillingnessGate.socialDenialText(charName, denialReasonOf(characterId));
                         conversationPort.finishTurn(turnId,
                                 new ConversationTurnEnd(denial, null, 0, 0, 0, 0));
                         log.info("[对话][社交意愿] 拒绝回应：会话={} 角色={}（{}）理由={}",
                                 conv.id(), characterId, charName, wr.disposition());
                         // SSE 推送（token + done 对齐正常回复通道，前端无需特判）
-                        try {
-                            emitter.send(SseEmitter.event().name("token")
-                                    .data(Map.of("delta", denial, "characterId", characterId)));
-                            emitter.send(SseEmitter.event().name("done")
-                                    .data(Map.of("assistantMessageId", turnId,
-                                            "characterId", characterId,
-                                            "content", denial, "tokenIn", 0, "tokenOut", 0)));
-                        } catch (java.io.IOException ex) {
-                            log.debug("[对话][社交意愿] SSE 已断开（忽略）: conv={}", conv.id());
-                        }
+                        sink.send(SseLifecycle.EVENT_TOKEN,
+                                Map.of("delta", denial, "characterId", characterId));
+                        sink.send(SseLifecycle.EVENT_DONE,
+                                Map.of("assistantMessageId", turnId, "characterId", characterId,
+                                        "content", denial, "tokenIn", 0, "tokenOut", 0));
                         // 拒绝连锁（记忆/好感/情绪/沙盘；搭话者为玩家 → 好感跳过）
                         if (socialDenialService != null) {
                             try {
@@ -945,15 +1122,17 @@ public class RoleplayService {
                                 log.debug("[对话][社交意愿] 拒绝连锁失败（静默）: {}", ex.getMessage());
                             }
                         }
-                        emitter.complete();
-                        return;
+                        completeQuietly(emitter);
+                        // A refusal is not performance content: the headless path ends the scene here
+                        return false;
                     }
                 } catch (Exception e) {
                     log.warn("[对话][社交意愿] 门控判定失败（fail-open 放行 AI 对话，零阻断）: conv={} : {}",
                             conv.id(), e.getMessage());
                 }
             }
-            List<AiChatRequest.ChatMessage> messages = buildReplyMessages(conv, turnId, characterId, userId);
+            List<AiChatRequest.ChatMessage> messages = buildReplyMessages(conv, turnId, characterId, userId,
+                    continuation);
             // ：流式调用不返回 AiChatResult，供应商/模型从本次调用 trace 取——
             // 用量入账补齐 provider/model（此前 dialog 用量行这两列恒为 null，大模型管理后端无记录可查）
             java.util.concurrent.atomic.AtomicReference<Long> providerRef = new java.util.concurrent.atomic.AtomicReference<>();
@@ -962,14 +1141,23 @@ public class RoleplayService {
                 aiChatGateway.chatCompletionStream(userId, conv.projectId(), null,
                         new AiChatRequest(null, messages, 0.7, 2048),
                         delta -> {
+                            // The stop button lands here: after a stop the turn is cut at the next token instead
+                            // of waiting for the model to finish the sentence
+                            if (stopped(alive, ticket.cancelled())) {
+                                throw new RuntimeException(STOPPED_SENTINEL);
+                            }
                             full.append(delta);
+                            if (connectionLost[0]) {
+                                // Nobody is listening any more; the reply still has to be stored whole
+                                return;
+                            }
                             Map<String, Object> tokenData = new LinkedHashMap<>();
                             tokenData.put("delta", delta);
                             tokenData.put("characterId", characterId);
-                            try {
-                                emitter.send(SseEmitter.event().name("token").data(tokenData));
-                            } catch (IOException ex) {
-                                throw new RuntimeException("SSE 连接已断开", ex);
+                            if (!sink.send(SseLifecycle.EVENT_TOKEN, tokenData)) {
+                                connectionLost[0] = true;
+                                log.info("[对话] 流连接已断开，本轮继续生成并完整落库：会话={} 角色={} 已生成 {} 字",
+                                        conv.id(), characterId, full.length());
                             }
                         },
                         u -> {
@@ -978,7 +1166,7 @@ public class RoleplayService {
                             usage[2] = u.cacheHitTokens();
                             usage[3] = u.cacheMissTokens();
                         });
-                com.holzyn.actor.shared.dto.AiCallStamp stamp = AgentCallContext.currentStamp();
+                com.holzyn.actor.shared.dto.ai.AiCallStamp stamp = AgentCallContext.currentStamp();
                 if (stamp != null) {
                     providerRef.set(stamp.providerId());
                     modelRef.set(stamp.model());
@@ -992,22 +1180,21 @@ public class RoleplayService {
                 log.warn("[对话] 会话={} 角色={} 生成空回复（模型空响应，tokens={}/{}），不写入会话历史",
                         conv.id(), characterId, usage[0], usage[1]);
                 conversationPort.failTurn(turnId, null);
-                try {
-                    emitter.send(SseEmitter.event().name("error")
-                            .data(Map.of("message", "AI 返回空回复，请重试")));
-                } catch (Exception ignored) {
-                    // 前端已断开时忽略推送失败
-                }
-                emitter.complete();
-                return;
+                sink.send(SseLifecycle.EVENT_ERROR, Map.of("message", "AI 返回空回复，请重试"));
+                completeQuietly(emitter);
+                return false;
             }
+            // Canonical form on save: one kind of content per line, in the world's bracket shapes.
+            String stored = com.holzyn.actor.shared.util.DialogueFormat.normalize(full.toString(),
+                    contentLanguageOf(conv.projectId()));
             conversationPort.finishTurn(turnId,
-                    new ConversationTurnEnd(full.toString(), null, usage[0], usage[1], usage[2], usage[3]));
-            // V1.2 M1：单聊一轮回写世界（事件/位置/时间；开关关时 no-op）
-            boolean worldLoop = worldDialogPort != null && worldDialogPort.enabled();
+                    new ConversationTurnEnd(stored, null, usage[0], usage[1], usage[2], usage[3]));
+            // V1.2：单聊一轮回写世界（事件/位置/时间；开关关时 no-op）
+            boolean worldLoop = worldDialogPort.enabled();
             if (worldLoop) {
                 try {
-                    String summary = (charName == null ? "角色" : charName) + "：" + full;
+                    String summary = (charName == null ? "角色" : charName) + "："
+                            + com.holzyn.actor.shared.util.DialogueFormat.speechOnly(stored);
                     if (summary.length() > 300) {
                         summary = summary.substring(0, 300);
                     }
@@ -1023,7 +1210,7 @@ public class RoleplayService {
             // mask_compliance 软修正：单聊回复违背当前面具情境禁止表达 →
             // 指标计数 + 记日志 + 破绽演化（真实的人违背表达规则本身就是失态/破绽，不替换 AI 文本——
             // 替换程序化文本比偶尔失态更假）；失败零阻断
-            if (compliancePort != null && characterId != null && full.length() > 0) {
+            if (characterId != null && full.length() > 0) {
                 try {
                     CharacterProfileView ch = characterQueryPort.profileOf(characterId);
                     Long gs = worldClockService == null ? null : worldClockService.currentEngineGameSecond(conv.projectId());
@@ -1046,7 +1233,8 @@ public class RoleplayService {
                 }
             }
             // S2 沙盘 npc:talk：单聊回复也广播到会话实时 Hub（旁观语义），沙盘 Hub 经监听器转发对话气泡
-            if (conversationLiveSseHub != null && characterId != null
+            // The headless path already pushed every token to the same hub: a second broadcast would duplicate it
+            if (!headless && conversationLiveSseHub != null && characterId != null
                     && full.length() > 0) {
                 try {
                     Map<String, Object> talk = new LinkedHashMap<>();
@@ -1055,17 +1243,16 @@ public class RoleplayService {
                     talk.put("characterName", charName);
                     talk.put("role", "assistant");
                     talk.put("type", "text");
-                    talk.put("content", full.toString());
+                    talk.put("content", stored);
                     talk.put("gameTimeText", conv.gameTimeText());
                     conversationLiveSseHub.broadcast(conv.id(), talk);
                 } catch (Exception e) {
                     log.debug("[Roleplay] 单聊回复围观广播失败（不影响生成）: conv={} : {}", conv.id(), e.getMessage());
                 }
             }
-            emitter.send(SseEmitter.event().name("done")
-                    .data(Map.of("assistantMessageId", turnId, "characterId", characterId,
-                            "content", full.toString(),
-                            "tokenIn", usage[0], "tokenOut", usage[1])));
+            sink.send(SseLifecycle.EVENT_DONE, Map.of("assistantMessageId", turnId, "characterId", characterId,
+                    "characterName", charName == null ? "" : charName,
+                    "content", stored, "tokenIn", usage[0], "tokenOut", usage[1]));
             log.info("[对话] 角色={}：{}", charName, full.toString());
             log.info("[对话] 任务结束：会话={} 角色={} 耗时={}ms tokens={}/{}", conv.id(), charName,
                     System.currentTimeMillis() - startMs, usage[0], usage[1]);
@@ -1076,26 +1263,65 @@ public class RoleplayService {
                     (int) (System.currentTimeMillis() - startMs)));
             log.info("[Roleplay] 单聊生成完成：会话={} 角色={} tokens={}/{}", conv.id(), characterId,
                     usage[0], usage[1]);
-            // 对话完成后自动评估高重要度角色的行动（after_dialog， 统一经 AgentRuntime 门面）
-            agentRuntime.evaluateAfterDialogAsync(conv.id(), userId);
-            // 对话完成后异步抽取长期记忆（记忆组件）；V1.2 M1 开关开时改由 dialog_digest 批量抽取
-            if (!worldLoop) {
-                memoryPort.extractAfterRound(conv.id(), userId);
+            if (!headless) {
+                // 对话完成后自动评估高重要度角色的行动（after_dialog， 统一经 AgentRuntime 门面）
+                // A beat every 2 seconds: evaluating actions per beat would double-count with the decision line
+                agentRuntime.evaluateAfterDialogAsync(conv.id(), userId);
+                // 对话完成后异步抽取长期记忆（记忆组件）；V1.2 开关开时改由 dialog_digest 批量抽取
+                // The headless path extracts once when the performance ends: per beat would be twelve AI calls
+                if (!worldLoop) {
+                    memoryPort.extractAfterRound(conv.id(), userId);
+                }
             }
             // 状态；冷却/人群门控/失败回退在服务内）
             maybeEmotionEvalFromDialog(conv, characterId, userId);
-            emitter.complete();
+            completeQuietly(emitter);
+            return true;
         } catch (Exception e) {
             log.warn("[Roleplay] SSE 对话生成失败: conv={} : {}", conv.id(), e.getMessage());
-            conversationPort.failTurn(turnId, full.length() > 0 ? full.toString() : null);
-            try {
-                emitter.send(SseEmitter.event().name("error").data(Map.of("message", friendlyError(e))));
-            } catch (Exception ignored) {
-                // 前端已断开时忽略推送失败
+            if (stopped(alive, ticket.cancelled())) {
+                // A stop keeps the fragment and says so. Treating it as a failure used to offer a retry that
+                // talked over the player's own decision, and an empty placeholder row is noise, not a line.
+                if (full.length() > 0) {
+                    conversationPort.stopTurn(turnId, full.toString());
+                    Map<String, Object> done = new LinkedHashMap<>();
+                    done.put("assistantMessageId", turnId);
+                    done.put("characterId", characterId);
+                    done.put("content", full.toString());
+                    done.put("stopped", true);
+                    sink.send(SseLifecycle.EVENT_DONE, done);
+                } else {
+                    conversationPort.deleteTurn(turnId);
+                }
+            } else {
+                // Keep whatever was generated, marked failed: the surface shows it as a broken line with a
+                // retry, never as a normal reply. Nobody can be told about it when the connection is already gone.
+                conversationPort.failTurn(turnId, full.length() > 0 ? full.toString() : null);
+                if (!connectionLost[0]) {
+                    sink.send(SseLifecycle.EVENT_ERROR, Map.of("message", friendlyError(e)));
+                }
             }
-            emitter.complete();
+            completeQuietly(emitter);
+            return false;
         } finally {
+            ticket.close();
             AgentCallContext.endTrace();
+        }
+    }
+
+    /**
+     * Close a stream without letting a already-closed connection mask the real outcome.
+     *
+     * @param emitter stream to close; null on the headless path
+     */
+    private static void completeQuietly(SseEmitter emitter) {
+        if (emitter == null) {
+            return;
+        }
+        try {
+            emitter.complete();
+        } catch (RuntimeException ignored) {
+            // The connection is already gone: this only closes the stream, a second error helps nobody
         }
     }
 
@@ -1107,17 +1333,19 @@ public class RoleplayService {
         String charName = characterId == null ? null
                 : characterQueryPort.nameOf(characterId);
         String locText = (location == null || location.isBlank())
-                ? "通过手机等远程通讯软件进行对话（远程通话/文字消息）" : location;
+                ? "talking over a phone or messaging app (remote call or text messages)" : location;
         List<AiChatRequest.ChatMessage> messages = List.of(
                 new AiChatRequest.ChatMessage("system",
-                        "你是一位善于提炼对话主题的世界观拟题助手。请根据给定的角色、对话所在地与世界时间，"
-                                + "生成一个简短、有画面感、贴合世界设定的中文对话标题（不超过 20 字）。"
-                                + "只输出标题本身，不要引号、不要标点修饰、不要任何解释。"),
+                        "You name conversations for this world. Given the character, where the conversation"
+                                + " happened and the world time, write one short, vivid title in the world's"
+                                + " output language (at most 20 characters). Output the title alone: no"
+                                + " quotes, no decorative punctuation, no explanation."),
                 new AiChatRequest.ChatMessage("user",
-                        "角色：" + (charName == null ? "（未知角色）" : charName)
-                                + "\n对话所在地：" + locText
-                                + "\n世界时间：" + (gameTimeText == null || gameTimeText.isBlank() ? "未指定" : gameTimeText)
-                                + "\n请生成对话标题。"));
+                        "Character: " + (charName == null ? "(unknown character)" : charName)
+                                + "\nWhere: " + locText
+                                + "\nWorld time: " + (gameTimeText == null || gameTimeText.isBlank()
+                                        ? "unspecified" : gameTimeText)
+                                + "\nWrite the conversation title."));
         long startMs = System.currentTimeMillis();
         try {
             AiChatResult result = AgentCallContext.run("title_gen", characterId, () ->
@@ -1167,14 +1395,8 @@ public class RoleplayService {
         // 会话结束兜底（懒检查）：距上条消息超过阈值视为上次会话已结束，本轮开始前异步补提完整记忆
         // （须在更新 lastMessageAt 之前调用）
         memoryPort.maybeExtractAfterIdle(conv.id(), currentUserId);
-        // 清理历史遗留的 streaming 残留（如页面刷新中断），置为 failed 避免阻塞后续
-        for (ConversationTurnView residual : conversationPort.turnsOf(conversationId)) {
-            if (residual != null && residual.id() != null && "assistant".equals(residual.role())
-                    && "streaming".equals(residual.status())) {
-                conversationPort.failTurn(residual.id(),
-                        (residual.content() == null ? "" : residual.content()) + "（已中断）");
-            }
-        }
+        // 清理历史遗留的 streaming 残留（页面刷新/进程重启中断）：标为 stopped，避免卡住后续轮次
+        interruptStaleTurns(conversationId);
 
         ConversationTurnView user = conversationPort.appendTurn(
                 new ConversationTurnDraft(conversationId, null, "user", "text", content));
@@ -1219,7 +1441,7 @@ public class RoleplayService {
         // 关键：SecurityContext 不随虚拟线程传播，必须在请求线程捕获当前用户 ID
         Long userId = currentUserProvider.currentUserId();
         ConversationView conv = requireOwned(conversationId, userId);
-        // ：统一工具创建生成流发射器（超时 + 终止清理置 alive/互斥标志）
+        // ：统一工具创建生成流发射器（超时 + 心跳）；停止不走连接，见下方说明
         SseEmitter emitter;
         // 并发互斥：同一会话已有生成任务时拒绝重复流
         AtomicBoolean flag = generating.computeIfAbsent(conversationId, k -> new AtomicBoolean(false));
@@ -1229,18 +1451,21 @@ public class RoleplayService {
             emitter.completeWithError(new BizException(409, "该会话已有消息正在生成，请稍候"));
             return emitter;
         }
-        // alive 标志：连接超时/完成/出错后置 false，生成线程据此安静终止
-        AtomicBoolean alive = new AtomicBoolean(true);
-        Runnable cleanup = () -> { alive.set(false); flag.set(false); };
-        emitter = sseLifecycle == null ? new SseEmitter(SSE_TIMEOUT_MS) : sseLifecycle.create(SSE_TIMEOUT_MS, 0L, cleanup);
-        if (sseLifecycle == null) {
-            emitter.onCompletion(cleanup);
-            emitter.onTimeout(cleanup);
-            emitter.onError(e -> cleanup.run());
-        }
+        // The connection is deliberately not wired to a stop flag. Leaving the page mid-turn used to abort the
+        // round and stamp every half line as failed; the reply the player already paid for is worth more than
+        // that. Only the stop endpoint unwinds a generation, so the emitter carries no cleanup hook.
+        emitter = sseLifecycle == null ? new SseEmitter(SSE_TIMEOUT_MS) : sseLifecycle.create(SSE_TIMEOUT_MS, 0L, null);
 
-        // 关键：SecurityContext 不随虚拟线程传播，必须在请求线程捕获当前用户 ID
+        // A group round streams several characters, so it runs off the request thread just like a single reply.
+        // The player path never asks whether the world is running: the player is talking to these people now.
         if ("group".equals(conv.mode())) {
+            executor.execute(() -> {
+                try {
+                    runGroupRound(emitter, conv, userId, forceCharacterId, null);
+                } finally {
+                    flag.set(false);
+                }
+            });
             return emitter;
         }
 
@@ -1270,8 +1495,115 @@ public class RoleplayService {
         }
         final long turnId = targetTurnId;
         final Long characterId = targetCharacterId;
-        executor.execute(() -> generateSingleReply(emitter, conv, turnId, characterId, userId));
+        executor.execute(() -> {
+            try {
+                generateSingleReply(emitter, conv, turnId, characterId, userId);
+            } finally {
+                flag.set(false);
+            }
+        });
         return emitter;
+    }
+
+    /**
+     * Runs one player-triggered conversation turn for a backend task and writes events to the supplied sink.
+     *
+     * The task owns the turn; closing a stream subscriber never cancels it. Cancellation stops the current
+     * speaker at the next cooperative check while keeping the existing stopped-fragment semantics.
+     */
+    public boolean runPlayerTurn(EventSink sink, Long conversationId, Long forceCharacterId, Long userId,
+                                 AtomicBoolean alive) {
+        ConversationView conv = requireOwned(conversationId, userId);
+        AtomicBoolean flag = generating.computeIfAbsent(conversationId, k -> new AtomicBoolean(false));
+        if (!flag.compareAndSet(false, true)) {
+            throw new BizException(409, "该会话已有消息正在生成，请稍候");
+        }
+        try {
+            if ("group".equals(conv.mode())) {
+                runGroupRoundSink(sink, conv, userId, forceCharacterId, alive, null, true, null);
+                return true;
+            }
+            ConversationTurnView pending = null;
+            for (ConversationTurnView m : conversationPort.turnsOf(conversationId)) {
+                if (m != null && "assistant".equals(m.role()) && "streaming".equals(m.status())) {
+                    pending = m;
+                    break;
+                }
+            }
+            long targetTurnId;
+            Long targetCharacterId;
+            if (pending != null) {
+                targetTurnId = pending.id() == null ? 0L : pending.id();
+                targetCharacterId = pending.characterId();
+            } else {
+                List<ConversationMemberView> members = conversationPort.activeMembersOf(conversationId);
+                if (members.isEmpty()) {
+                    return true;
+                }
+                targetCharacterId = members.get(0).characterId();
+                targetTurnId = conversationPort.beginTurn(new ConversationTurnDraft(
+                        conversationId, targetCharacterId, "assistant", "text", ""));
+            }
+            return generateSingleReplySink(sink, null, false, false, conv, targetTurnId, targetCharacterId,
+                    userId, alive);
+        } finally {
+            flag.set(false);
+        }
+    }
+
+    /**
+     * Stops whatever is generating in one conversation and reports what it stopped.
+     *
+     * <p>Idempotent by design: with nothing running it still sweeps placeholder rows left behind by a
+     * crash or a restart, so a stuck "正在输入" bubble has a way out that does not need a page reload.</p>
+     *
+     * @param conversationId conversation to stop
+     * @param userId owning user
+     * @return stopped / assistantMessageId / characterId / kind, plus recovered when it only swept rows
+     */
+    public Map<String, Object> stopGeneration(Long conversationId, Long userId) {
+        requireOwned(conversationId, userId);
+        Map<String, Object> out = new LinkedHashMap<>();
+        ConversationGenerationRegistry.Snapshot running = registry().requestStop(conversationId);
+        out.put("stopped", running != null);
+        if (running != null) {
+            out.put("assistantMessageId", running.turnId());
+            out.put("characterId", running.characterId());
+            out.put("kind", running.kind() == null ? null : running.kind().name().toLowerCase());
+        } else {
+            // Nothing is unwinding, so a streaming row here has no owner: settle it instead of leaving the
+            // page waiting for a turn nobody is producing any more.
+            out.put("recovered", interruptStaleTurns(conversationId));
+        }
+        return out;
+    }
+
+    /**
+     * Marks every unowned placeholder of a conversation as stopped.
+     *
+     * <p>A streaming row that nobody owns means the generating process is gone (crash, restart, killed
+     * container). It cannot be resumed, and the only honest end state is "stopped": the fragment stays
+     * readable and the surface stops waiting. A blank placeholder is deleted instead - an empty bubble
+     * labelled as stopped is noise, not a line.</p>
+     *
+     * @param conversationId conversation to sweep
+     * @return how many rows were settled
+     */
+    private int interruptStaleTurns(Long conversationId) {
+        int settled = 0;
+        for (ConversationTurnView row : conversationPort.turnsOf(conversationId)) {
+            if (row == null || row.id() == null || !"assistant".equals(row.role())
+                    || !"streaming".equals(row.status())) {
+                continue;
+            }
+            if (row.content() == null || row.content().isBlank()) {
+                conversationPort.deleteTurn(row.id());
+            } else {
+                conversationPort.stopTurn(row.id(), row.content());
+            }
+            settled++;
+        }
+        return settled;
     }
 
     // ==================== 群聊编排（收编 GroupChatService.runRound 系） ====================
@@ -1393,6 +1725,10 @@ public class RoleplayService {
     private int runGroupRoundSink(EventSink sink, ConversationView conv, Long userId, Long forceCharacterId,
                                   AtomicBoolean alive, SseEmitter emitter, boolean evaluateAfterDialog,
                                   String chatBackground) {
+        // One ticket for the whole round: a stop ends it at the current speaker instead of letting the round
+        // pick the next one
+        ConversationGenerationRegistry.Ticket ticket = registry().open(conv.id(),
+                ConversationGenerationRegistry.Kind.GROUP);
         try {
             long roundStart = System.currentTimeMillis();
             List<ConversationMemberView> members = conversationPort.activeMembersOf(conv.id());
@@ -1406,7 +1742,7 @@ public class RoleplayService {
                         continue;
                     }
                     if (m.characterId() != null) {
-                        com.holzyn.actor.shared.dto.CharacterProfileView p =
+                        com.holzyn.actor.shared.dto.character.CharacterProfileView p =
                                 characterQueryPort.profileOf(m.characterId());
                         if (p != null && p.player()) {
                             log.info("[群聊-无玩家] 跳过玩家角色（不得由 AI 代打）：会话={} 角色={}",
@@ -1458,7 +1794,7 @@ public class RoleplayService {
             // 说话意愿修复（C 层）：开场轮例外——本场还没人开口时，全员「不愿接话」
             // 不得让整场胎死腹中（否则事件回应轮 0 条消息直接归档，世界又变安静）；保留候选，
             // 由发言人选评估挑出最相关成员起头，后续节拍再按真实意愿自然收束。
-            if (socialWillingnessGate != null && !candidates.isEmpty()) {
+            if (!candidates.isEmpty()) {
                 try {
                     Long gs = worldClockService == null ? null
                             : worldClockService.currentEngineGameSecond(conv.projectId());
@@ -1502,7 +1838,7 @@ public class RoleplayService {
             Set<String> failedRefs = new HashSet<>();
             // 单条回复连续失败计数（防模型/网关持续故障时空转）
             int consecutiveReplyFailures = 0;
-            while (replies < maxReplies && (alive == null || alive.get())) {
+            while (replies < maxReplies && !stopped(alive, ticket.cancelled())) {
                 // 现实时长上限（无玩家轮）：单轮耗时超限即收尾——防长剧集独占调度线程/阻塞世界引擎
                 if (gateBudget && System.currentTimeMillis() - roundStart > roundMaxWallMs) {
                     log.info("[群聊-无玩家] 单轮现实时长超限（上限 {}ms），本轮提前结束：会话={} 已回复={}",
@@ -1516,7 +1852,7 @@ public class RoleplayService {
                 ConversationMemberView next = pickNext(conv, userId, candidates, used, first ? forceCharacterId : null,
                         evaluateAfterDialog, kickoff && first, chatBackground, gateBudget, lastSpeakerRef, failedRefs);
                 if (next == null && gateBudget && silentPicks < groupSilenceTolerance
-                        && (alive == null || alive.get())) {
+                        && !stopped(alive, ticket.cancelled())) {
                     // 无玩家轮：一次「无人接话」只算一次停顿。连续 tolerate 次才收轮，
                     // 让三人闲谈有重新起头的机会，而不是两句就散场。
                     silentPicks++;
@@ -1524,7 +1860,7 @@ public class RoleplayService {
                             silentPicks, groupSilenceTolerance, conv.id());
                     continue;
                 }
-                if (next == null || (alive != null && !alive.get())) {
+                if (next == null || stopped(alive, ticket.cancelled())) {
                     if (next == null && gateBudget) {
                         log.info("[群聊-无玩家] 无人想接话/评估失败，本轮结束：会话={}", conv.id());
                     }
@@ -1580,8 +1916,8 @@ public class RoleplayService {
             // （对话→关系好感）：群聊轮内 NPC 两两互动，一轮后每对双向 +dialogDelta
             //
             applyGroupChatRelationDeltas(conv, members);
-            // V1.2 M1：玩家群聊一轮回写世界（自主群聊由 AutonomousChatService 按节拍另发）
-            boolean worldLoop = worldDialogPort != null && worldDialogPort.enabled();
+            // V1.2：玩家群聊一轮回写世界（自主群聊由 AutonomousChatService 按节拍另发）
+            boolean worldLoop = worldDialogPort.enabled();
             if (worldLoop && evaluateAfterDialog) {
                 try {
                     java.util.List<String> refs = new java.util.ArrayList<>();
@@ -1610,7 +1946,7 @@ public class RoleplayService {
             if (evaluateAfterDialog) {
                 agentRuntime.evaluateAfterDialogAsync(conv.id(), userId);
             }
-            // 记忆抽取（无玩家轮对齐群聊：每轮后照常抽取各参与者记忆）；V1.2 M1 开关开时改由 digest 批量抽取
+            // 记忆抽取（无玩家轮对齐群聊：每轮后照常抽取各参与者记忆）；V1.2 开关开时改由 digest 批量抽取
             if (!worldLoop) {
                 memoryPort.extractAfterRound(conv.id(), userId);
             }
@@ -1618,12 +1954,18 @@ public class RoleplayService {
             maybeEmotionEvalFromGroupRound(conv, members, userId);
             log.info("[群聊] 本轮结束：会话={} 共 {} 条回复，耗时={}ms 无玩家={}", conv.id(), replies,
                     System.currentTimeMillis() - roundStart, !evaluateAfterDialog);
-            if (alive == null || alive.get()) {
-                sink.send(com.holzyn.actor.support.sse.SseLifecycle.EVENT_DONE,
-                        Map.of("group", true, "count", replies));
-                if (emitter != null) {
-                    emitter.complete();
-                }
+            // A stopped round still reports its terminal frame: another tab watching the same conversation
+            // settles on it instead of waiting forever for a turn that already ended.
+            boolean cancelled = stopped(alive, ticket.cancelled());
+            Map<String, Object> ended = new LinkedHashMap<>();
+            ended.put("group", true);
+            ended.put("count", replies);
+            if (cancelled) {
+                ended.put("stopped", true);
+            }
+            sink.send(com.holzyn.actor.support.sse.SseLifecycle.EVENT_DONE, ended);
+            if (emitter != null) {
+                emitter.complete();
             }
             return replies;
         } catch (Exception e) {
@@ -1638,6 +1980,8 @@ public class RoleplayService {
                 }
             }
             return 0;
+        } finally {
+            ticket.close();
         }
     }
 
@@ -1662,11 +2006,14 @@ public class RoleplayService {
         Long characterId = member.characterId();
         long turnId = conversationPort.beginTurn(new ConversationTurnDraft(
                 conv.id(), characterId, "assistant", "text", ""));
+        // The row belongs to the round's ticket, so a stop knows which bubble is speaking right now
+        registry().bindTurn(conv.id(), turnId, characterId);
 
         String charName = memberName(member);
-        if (alive != null && !alive.get()) {
-            log.info("[群聊] 连接已关闭，跳过角色={}（ID={}）的生成：会话={}", charName, characterId, conv.id());
-            conversationPort.failTurn(turnId, "（已中断）");
+        if (stopped(alive, registry().cancelled(conv.id()))) {
+            // Nothing was written yet: an empty bubble labelled as stopped is noise, not a line
+            log.info("[群聊] 本轮已停止，跳过角色={}（ID={}）的生成：会话={}", charName, characterId, conv.id());
+            conversationPort.deleteTurn(turnId);
             return false;
         }
         log.info("[群聊] 角色={}（ID={}）开始回复：会话={}", charName, characterId, conv.id());
@@ -1690,7 +2037,7 @@ public class RoleplayService {
         try {
             // 阶段护栏（stage_compliance）：无语言输出能力的阶段（INFANT）→ 硬阻断群聊 AI 回复，
             // 程序化婴儿回应（零 AI；与单聊同口径）
-            if (compliancePort != null && characterId != null) {
+            if (characterId != null) {
                 try {
                     CharacterProfileView ch = characterQueryPort.profileOf(characterId);
                     String block = ch == null ? null
@@ -1760,6 +2107,20 @@ public class RoleplayService {
                 }
                 return false;
             }
+            // 连选防护（D-11）：群里还有别人时，同一位角色不该连着说两条。调度层已经在
+            // 候选人 ≥2 时回避「上一发言者」，但模型把同一句话拆成两条、或两条通道各写一遍时，
+            // 玩家看到的就是一个人自问自答（实测赵秀娘连发两条「给陈婆捎两升米」）。
+            // 命中即按「本轮没接话」处理，发言权立刻轮给下一位。
+            if (hasOtherMembers(conv) && isConsecutiveSameSpeaker(conv.id(), characterId)) {
+                log.info("[群聊] 角色={} 紧接自己上一句发言，跳过：会话={} 内容={}",
+                        charName, conv.id(), truncate(cleaned, 30));
+                try {
+                    conversationPort.deleteTurn(turnId);
+                } catch (Exception e) {
+                    log.debug("[群聊] 连选占位删除失败（忽略）: {}", e.getMessage());
+                }
+                return false;
+            }
             // 复读防护：同一角色在同一场会话里把同一句话再说一遍（实跑里有人连着 5 次一字不差地
             // 重复开场白，对面接不上，整场像卡带）。命中同角色已说过的话 → 视为本轮没接话：
             // 删掉占位行按「无回复」返回，让发言权轮到别人——比把重复句写进历史更能救场。
@@ -1785,15 +2146,29 @@ public class RoleplayService {
                 }
                 return false;
             }
+            String internalThought = reply.internalThought();
+            if (internalThought != null && !internalThought.isBlank()) {
+                List<String> earlier = earlierThoughtsFor(conv.id(), characterId);
+                if (com.holzyn.actor.shared.util.SpeechHabit.repeatsEarlier(internalThought, earlier)) {
+                    log.info("[群聊] 角色={} 心声与己方历史心声重复，移除心声段：会话={}",
+                            charName, conv.id());
+                    reply = new GroupReplyParse.GroupReply(reply.dialogue(), reply.action(),
+                            reply.emotion(), reply.emotionIntensity(), null, reply.compliant());
+                }
+            }
             // ：原始 JSON 契约存 raw_stream（调试回看 action/emotion/internal_thought）
-            conversationPort.finishTurn(turnId, new ConversationTurnEnd(cleaned, truncate(full.toString(), 3000),
+            // Canonical form on save: the JSON fields become the same line-marked text every other surface stores.
+            String stored = com.holzyn.actor.shared.util.DialogueFormat.compose(
+                    reply.action(), cleaned, reply.internalThought(),
+                    contentLanguageOf(conv.projectId()));
+            conversationPort.finishTurn(turnId, new ConversationTurnEnd(stored, truncate(full.toString(), 3000),
                     usage[0], usage[1], usage[2], usage[3]));
             // 群聊参与度记录（，双向联动的对话侧信号源）：发言成功 → 发言者 spoke、
             // 在场其他成员 attended（内存态零副作用；失败静默跳过）
             recordGroupParticipation(conv, member, characterId);
             // mask_compliance 软修正（群聊与单聊同口径）：回复违背当前面具情境禁止表达 →
             // 指标计数 + 破绽演化（不替换 AI 文本；群聊对象=在场其他成员）
-            if (compliancePort != null && characterId != null && cleaned.length() > 0) {
+            if (characterId != null && cleaned.length() > 0) {
                 try {
                     CharacterProfileView ch = characterQueryPort.profileOf(characterId);
                     Long gs = worldClockService == null ? null : worldClockService.currentEngineGameSecond(conv.projectId());
@@ -1858,6 +2233,13 @@ public class RoleplayService {
             return true;
         } catch (Exception e) {
             String errMsg = e.getMessage() == null ? "" : e.getMessage();
+            if (stopped(alive, registry().cancelled(conv.id()))) {
+                // A stop is not a failure: drop the placeholder, the round ends at this speaker. Nothing
+                // readable can be kept here - the non-streaming call either returns a whole JSON reply or
+                // throws before anything usable was parsed.
+                conversationPort.deleteTurn(turnId);
+                return false;
+            }
             if (errMsg.contains("SSE 连接已断开") || e instanceof IllegalStateException) {
                 conversationPort.failTurn(turnId, full.length() > 0 ? full.toString() : "（已中断）");
                 return false;
@@ -1883,6 +2265,20 @@ public class RoleplayService {
         }
     }
 
+    private List<String> earlierThoughtsFor(Long conversationId, Long characterId) {
+        if (conversationId == null || characterId == null) {
+            return List.of();
+        }
+        List<String> out = new ArrayList<>();
+        try {
+            out.addAll(GroupChatContext.ownThoughtsInConversation(
+                    conversationPort.turnsOf(conversationId), characterId));
+        } catch (Exception e) {
+            return List.of();
+        }
+        return out;
+    }
+
     /**
      * Prompt 工程：群聊 JSON 契约附带信息的落地——
      * ① emotion_update → 写回情绪（NpcStateService.evaluateEmotion 冷却门控内，失败静默）；
@@ -1900,7 +2296,7 @@ public class RoleplayService {
             return;
         }
         // ① 情绪写回（轻量契约情绪，冷却/失败回退在服务内）
-        if (reply.emotion() != null && npcStateService != null) {
+        if (reply.emotion() != null ) {
             try {
                 String ref = memberRefOf(member);
                 // ：类型值字面量统一走 NpcRefs.normalizeType（member_type 既有值以 common 为准）
@@ -1915,7 +2311,7 @@ public class RoleplayService {
         }
         // ② 内心想法 → 沙盘想法气泡（仅特殊型 NPC 有沙盘状态；失败静默）
         // ：类型值字面量比较统一走 NpcRefs.isCommonType（member_type 既有值以 common 为准）
-        if (reply.internalThought() != null && !reply.internalThought().isBlank() && sandboxStateService != null
+        if (reply.internalThought() != null && !reply.internalThought().isBlank()
                 && member.characterId() != null
                 && !com.holzyn.actor.shared.util.NpcRefs.isCommonType(member.memberType())) {
             try {
@@ -1972,8 +2368,27 @@ public class RoleplayService {
                     .filter(m -> m.characterId().equals(forceCharacterId))
                     .findFirst().orElse(null);
         }
+        List<ConversationMemberView> eligible = new ArrayList<>();
+        List<String> excludedNames = new ArrayList<>();
+        for (ConversationMemberView member : members) {
+            if (containsMemberRef(failedRefs, member)) {
+                excludedNames.add(memberName(member));
+            } else {
+                eligible.add(member);
+            }
+        }
+        if (eligible.isEmpty()) {
+            log.info("[群聊-调度] 全部成员均被排除，本轮结束：会话={}", conv.id());
+            return null;
+        }
+        String exclusionNote = excludedNames.isEmpty() ? ""
+                : "\n-- Scheduling note: these members could not complete their last turn and are"
+                + " excluded from the candidates: " + String.join(", ", excludedNames)
+                + "; do not pick them; --";
         try {
-            Map<String, Object> decision = decideSpeaker(conv, userId, members, chatBackground, null);
+            String firstNote = exclusionNote.isBlank() ? null : exclusionNote;
+            Map<String, Object> decision = evaluateSpeaker(conv, userId, eligible, chatBackground,
+                    firstNote, failedRefs);
             ConversationMemberView chosen = acceptDecision(decision, kickoff);
             if (chosen == null) {
                 if (decision != null) {
@@ -1987,16 +2402,17 @@ public class RoleplayService {
                     return null;
                 }
                 log.info("[群聊-调度] AI 评估失败（输出为空/解析失败），转轮询兜底选下一位：成员={}",
-                        memberName(members.get(0)));
-                return members.get(0);
+                        memberName(eligible.get(0)));
+                return eligible.get(0);
             }
             // 2026-10 长跑修复：防自言自语 + 防重选失败者——仅无玩家轮（avoidConsecutive）启用；
             // 候选人 ≥2 且命中「上一成功发言成员」或「本轮回复失败的成员」→ 带回避提示重评估一次
             boolean hitLastSpeaker = lastSpeakerRef != null && sameMemberRef(lastSpeakerRef, chosen);
             boolean hitFailed = containsMemberRef(failedRefs, chosen);
-            if (avoidConsecutive && members.size() >= 2 && (hitLastSpeaker || hitFailed)) {
-                String avoidNote = avoidNoteFor(hitLastSpeaker, hitFailed);
-                Map<String, Object> retry = decideSpeaker(conv, userId, members, chatBackground, avoidNote);
+            if (avoidConsecutive && eligible.size() >= 2 && (hitLastSpeaker || hitFailed)) {
+                String avoidNote = avoidNoteFor(hitLastSpeaker, hitFailed) + exclusionNote;
+                Map<String, Object> retry = evaluateSpeaker(conv, userId, eligible, chatBackground,
+                        avoidNote, failedRefs);
                 ConversationMemberView retryChosen = acceptDecision(retry, kickoff);
                 if (retryChosen == null) {
                     // V1.3 修：重试仍无人接话（或仍指向同一人）时，原先 fail-open 会保留原选中，
@@ -2026,14 +2442,28 @@ public class RoleplayService {
             return chosen;
         } catch (Exception e) {
             if (!fallbackOnFailure) {
-                log.info("[群聊-调度] AI 评估不可用，本轮结束：会话={}", conv.id());
+            log.info("[群聊-调度] AI 评估不可用，本轮结束：会话={}", conv.id());
                 log.warn("[Roleplay] 群聊发言人评估失败，本轮结束: conv={} : {}", conv.id(), e.getMessage());
                 return null;
             }
-            log.info("[群聊-调度] AI 评估不可用，转轮询兜底：候选第一位成员={}", memberName(members.get(0)));
+            log.info("[群聊-调度] AI 评估不可用，转轮询兜底：候选第一位成员={}", memberName(eligible.get(0)));
             log.warn("[Roleplay] 群聊发言人评估失败，转轮询兜底: conv={} : {}", conv.id(), e.getMessage());
-            return members.get(0);
+            return eligible.get(0);
         }
+    }
+
+    private Map<String, Object> evaluateSpeaker(ConversationView conv, Long userId,
+                                                List<ConversationMemberView> candidates, String chatBackground,
+                                                String avoidNote, Set<String> excludedRefs) {
+        List<String> memberRefs = new ArrayList<>();
+        for (ConversationMemberView candidate : candidates) {
+            memberRefs.add(memberRefOf(candidate));
+        }
+        List<ConversationTurnView> allTurns = conversationPort.turnsOf(conv.id());
+        String key = GroupSchedulingGuard.key(conv.projectId(), conv.id(), memberRefs,
+                GroupChatContext.historyWatermark(allTurns), excludedRefs, avoidNote);
+        return groupSchedulingGuard.execute(key, () -> decideSpeaker(conv, userId, candidates,
+                chatBackground, avoidNote)).orElse(null);
     }
 
     /**
@@ -2056,7 +2486,7 @@ public class RoleplayService {
         return mr != null && ref.equals(mr);
     }
 
-    /** 成员 ref 是否在给定集合中（防重选失败者判定）。 */
+    /** Member ref present in the given set; used to avoid re-picking a member who just failed. */
     private boolean containsMemberRef(Set<String> refs, ConversationMemberView m) {
         if (refs == null || refs.isEmpty() || m == null) {
             return false;
@@ -2065,14 +2495,15 @@ public class RoleplayService {
         return mr != null && refs.contains(mr);
     }
 
-    /** 回避提示段（注入发言人评估 Prompt）：防连续同人发言 + 防重选失败成员。 */
+    /** Avoidance note for the speaker-selection prompt: no back-to-back speaker, no re-picking a failure. */
     private String avoidNoteFor(boolean hitLastSpeaker, boolean hitFailed) {
-        StringBuilder sb = new StringBuilder("\n—— 调度注意：");
+        StringBuilder sb = new StringBuilder("\n-- Scheduling note: ");
         if (hitLastSpeaker) {
-            sb.append("上一位发言者刚刚说过话，若候选还有其他成员，请勿连续选择同一人发言（避免自言自语）；");
+            sb.append("the previous speaker has just spoken; if other candidates exist, do not pick the"
+                    + " same member again (avoid talking to yourself); ");
         }
         if (hitFailed) {
-            sb.append("该成员刚才发言未能完成，请勿选择他，改选其他成员；");
+            sb.append("this member's last turn could not be completed; do not pick them, choose another; ");
         }
         return sb.toString();
     }
@@ -2251,7 +2682,7 @@ public class RoleplayService {
      */
     private void recordGroupParticipation(ConversationView conv, ConversationMemberView speaker,
                                           Long characterId) {
-        if (attentionPort == null || conv == null || conv.projectId() == null) {
+        if (conv == null || conv.projectId() == null) {
             return;
         }
         try {
@@ -2263,7 +2694,7 @@ public class RoleplayService {
             String speakerRef = speaker == null ? null : memberRefOf(speaker);
             if (speakerRef != null && !speakerRef.isBlank()) {
                 attentionPort.recordParticipation(conv.projectId(), speakerRef,
-                        com.holzyn.actor.shared.port.AttentionPort.PARTICIPATION_SPOKE, gameSecond);
+                        com.holzyn.actor.shared.port.growth.AttentionPort.PARTICIPATION_SPOKE, gameSecond);
             }
             for (ConversationMemberView m : conversationPort.activeMembersOf(conv.id())) {
                 if (m == null || m.id() == null
@@ -2273,7 +2704,7 @@ public class RoleplayService {
                 String ref = memberRefOf(m);
                 if (ref != null && !ref.isBlank()) {
                     attentionPort.recordParticipation(conv.projectId(), ref,
-                            com.holzyn.actor.shared.port.AttentionPort.PARTICIPATION_ATTENDED, gameSecond);
+                            com.holzyn.actor.shared.port.growth.AttentionPort.PARTICIPATION_ATTENDED, gameSecond);
                 }
             }
         } catch (Exception e) {
@@ -2283,7 +2714,7 @@ public class RoleplayService {
 
     /**
      * AI 评估各成员发言欲望（收编 {@code GroupChatService.decideSpeaker}，行为不变）。
-     * 候选以「成员序号 1..N」标识（避免 special/crowd 对象 ID 撞车，B5）。
+ * 候选以「成员序号 1..N」标识（避免 special/crowd 对象 ID 撞车）。
      * <p><b>2026-10 长跑修复（防自言自语/重复）</b>：{@code avoidNote} 非空时追加到成员序号列表之后
      * ——「上一位发言者刚说过话请勿连续选择同一人 / 该成员发言失败请改选其他成员」的调度注意段。</p>
      *
@@ -2294,9 +2725,10 @@ public class RoleplayService {
                                               String avoidNote) {
         String membersSummary = buildMembersSummary(conv, candidates);
         String context = buildContext(conv);
-        // 说话意愿修复（A 层）：注入「本场背景」——此前触发本次交谈的缘由（世界事件文本）
-        // 只进退场/收尾编排，发言人评估完全看不到；开场轮上下文为空时模型无据可依，只能答 desire=1
-        // 「无人想接话」，剧集 1 节拍即收尾。
+        // Speaking-willingness fix (layer A): inject the scene background -- the world event that started
+        // this conversation. It previously reached only the entry/exit orchestration, so the speaker
+        // evaluation saw an empty context on the opening round, answered desire=1 for everyone and the
+        // episode wrapped after one beat.
         String prompt = promptService.groupOrchestrator(userId, conv.projectId(), membersSummary, context,
                 chatBackground);
         if (!candidates.isEmpty()) {
@@ -2304,24 +2736,25 @@ public class RoleplayService {
             for (int i = 0; i < candidates.size(); i++) {
                 ConversationMemberView m = candidates.get(i);
                 if (memberDesc.length() > 0) {
-                    memberDesc.append("、");
+                    memberDesc.append(", ");
                 }
-                memberDesc.append("成员").append(i + 1).append(":").append(memberName(m));
+                memberDesc.append("member ").append(i + 1).append(": ").append(memberName(m));
             }
-            prompt = prompt + "\n—— 成员序号列表（memberIndex 只能从其中选择 1~" + candidates.size()
-                    + "；允许选择已发言角色，剧情连贯时同一角色可继续接话）：——\n"
+            prompt = prompt + "\n-- Member index (memberIndex must be one of 1.." + candidates.size()
+                    + "; a member who already spoke may be picked again when the story calls for it): --\n"
                     + memberDesc + "\n";
         }
         if (avoidNote != null && !avoidNote.isBlank()) {
             prompt = prompt + avoidNote;
         }
-        // 用量累计（长跑审计改进：评估调用在成功/失败出口统一记一次，
-        // 成功路径归属到最终选中的成员——消除 v1 长跑 character_id=null 占 51% 的审计盲区）
+        // Usage accounting (long-run audit fix): the evaluation call is recorded once on either exit,
+        // and the success path attributes it to the finally selected member -- this removed the
+        // character_id=null blind spot that covered 51% of calls in the v1 long run.
         int[] usageAcc = new int[4];
         for (int attempt = 1; attempt <= MAX_RETRY; attempt++) {
             try {
                 AiChatRequest req = new AiChatRequest(null, List.of(
-                        new AiChatRequest.ChatMessage("system", "你只输出严格的 JSON，不输出任何其他文字。"),
+                        new AiChatRequest.ChatMessage("system", PromptPhrases.JSON_NO_PROSE),
                         new AiChatRequest.ChatMessage("user", prompt)), 0.7, DESIRE_MAX_TOKENS, true);
                 AiChatResult result = AgentCallContext.run("dialog", null, () ->
                         aiChatGateway.chatCompletion(userId, conv.projectId(), null, req));
@@ -2358,10 +2791,10 @@ public class RoleplayService {
                 // desire +1 封顶 5——高参与/高关注角色更愿接话（真人正在聊的人更投入）。
                 // 只做程序化加分，不改变 desire 解析（1~5）与阈值语义（上轮说话意愿 B/C 层不受影响）
                 int baseDesire = desire;
-                if (attentionPort != null && conv.projectId() != null && desire < DESIRE_MAX) {
+                if (conv.projectId() != null && desire < DESIRE_MAX) {
                     try {
                         String ref = memberRefOf(chosen);
-                        boolean focus = com.holzyn.actor.shared.port.AttentionPort.TIER_FOCUS
+                        boolean focus = com.holzyn.actor.shared.port.growth.AttentionPort.TIER_FOCUS
                                 .equals(attentionPort.tierOf(conv.projectId(), ref));
                         boolean highParticipation =
                                 attentionPort.participationLevel(conv.projectId(), ref) >= 2;
@@ -2404,19 +2837,19 @@ public class RoleplayService {
         Long characterId = member.characterId();
         String memberRef = memberRefOf(member);
         List<AiChatRequest.ChatMessage> messages = new ArrayList<>();
-        // ① 稳定前缀（L1/L2 缓存层）：V2.0 段 1A 世界观简报 + 角色 system prompt + 本地账户档案
-        // 批 2 对话链：世界观简报（common_knowledge 精炼常识）拼入 system 前缀（缓存友好，
-        // normalizeForLlm 合并为唯一前置 system 段）
-        // 2026-11-04 实跑复核：网关（AiGateway.withUnifiedSystem）会把调用方的 system 内容
-        // 整体后置到「最后一条 user」末尾（当初目的是不让场景说明污染跨场景共享前缀）。但角色卡不是
-        // 场景说明，它是每角色恒定的半静态内容——被后置后，群聊 prompt 末尾 2,250 字符全是卡，
-        // 可缓存前缀只剩「统一 system + 契约/名册」，实测 dialog 命中率被压到 44%。
-        // 改法：卡段（世界观简报 + 角色卡 + 本地账户档案）挂成第一条 user 消息、置于历史之前，
-        // 走「static 前缀 + 卡段」这条每角色一条的长前缀（见 data/ai-final-bodies 验证脚本）。
+        // (1) Stable prefix (L1/L2 cache layers): 1A world brief + character system prompt + local
+        // account profile. Batch 2, dialogue chain: the world brief rides the system prefix, which is
+        // cache friendly because normalizeForLlm merges it into one leading system block.
+        // Verified in a real run: the gateway moves caller system text to the end of the
+        // last user message, meant to keep scene notes out of the shared prefix. A character card is not
+        // a scene note, though -- it is per-character semi-static content, so being pushed to the end
+        // left 2,250 characters of card at the tail and only system+contract+roster cacheable, pinning
+        // dialog hit rate at 44%. Fix: mount the card block (world brief + card + local account profile)
+        // as the first user message ahead of history, giving one long per-character prefix.
         StringBuilder card = new StringBuilder();
         String brief = aiContextInjector == null ? "" : aiContextInjector.worldBrief(conv.projectId());
         if (brief != null && !brief.isBlank()) {
-            card.append("【世界观】\n").append(brief);
+            card.append("[World setting]\n").append(brief);
         }
         card.append(card.length() > 0 ? "\n\n" : "").append(resolveCharacterSystemPrompt(conv, member));
         String npcProfile = currentUserProvider.playerProfileText();
@@ -2424,7 +2857,11 @@ public class RoleplayService {
             card.append("\n\n").append(npcProfile);
         }
         messages.add(new AiChatRequest.ChatMessage("user", card.toString()));
-        List<ConversationTurnView> history = conversationPort.turnsOf(conv.id());
+        List<ConversationTurnView> allHistory = conversationPort.turnsOf(conv.id());
+        List<ConversationTurnView> sceneTurns = GroupChatContext.currentEpisode(allHistory);
+        List<ConversationTurnView> history = GroupChatContext.window(sceneTurns,
+                groupHistoryMaxTurns, groupHistoryMaxChars);
+        boolean historyTruncated = history.size() < sceneTurns.size();
         // 记忆检索 query=最近一条实质消息；纯 NPC↔NPC 自治聊天历史只有 assistant/system 角色
         // （无 user 消息）→ 兜底本场背景（事件回应轮=「世界事件后的自发回应——<事件>」/概率轮=
         // 「同地点 NPC 日常闲聊」，恒非空）——修复「自治聊天 memory_tier 恒空查询」缺陷（2026-10 长跑实测）
@@ -2432,15 +2869,16 @@ public class RoleplayService {
         if (lastUserText == null || lastUserText.isBlank()) {
             lastUserText = chatBackground;
         }
-        // ② 变化段素材（L3/L4）：记忆上下文（B5 普通型 NPC 走 character_ref 版）+ 感知 + 超窗摘要
+        // ② 变化段素材（L3/L4）：记忆上下文（普通型 NPC 走 character_ref 版）+ 感知 + 超窗摘要
         // ：npc:{id} 不再编码类型，此处按意图 B 处理（是否普通型查 actor_profile.type）
         String context = characterQueryPort.isCommonNpc(conv.projectId(), memberRef)
                 ? promptContextPort.promptContextByRef(userId, conv.projectId(), memberRef, lastUserText, null)
                 : promptContextPort.promptContextOf(userId, conv.projectId(), characterId, lastUserText, null);
+        context = GroupChatContext.budgetContext(context, groupGoalMaxChars, groupMemoryMaxChars);
         String perception = "";
-        // B2（感知）：群聊每位发言人注入自己的【当前所见】感知段
+        // （感知）：群聊每位发言人注入自己的【当前所见】感知段
         // ：群聊感知段不重复注入【核心记忆】（L3 已由 buildContextByRef 记忆段恒在注入，避免双份）；
-        // 状态段按对话开关 inject-dialog 注入【当前状态】全量段（§8.1）
+        // 状态段按对话开关 inject-dialog 注入【Current state】全量段（§8.1）
         if (perceptionEnabled) {
             long perceptionStart = System.currentTimeMillis();
             try {
@@ -2465,23 +2903,21 @@ public class RoleplayService {
                 log.warn("[Roleplay] 群聊感知段注入失败，跳过: conv={} 成员={} : {}", conv.id(), memberRef, e.getMessage());
             }
         }
-        // 群聊同样按字符预算注入历史：长线程里「记得住前 100 句」是活人感的前提，
-        // 固定 20 条会让模型每轮从头再聊一遍同几件事（复读 / 话题打转）
-        int from = historyStart(history);
+        int from = 0;
         String past = "";
-        // ：npc:{id} 不再编码类型，此处按意图 B 处理（是否普通型查 actor_profile.type）
-        if (from > 0 && !characterQueryPort.isCommonNpc(conv.projectId(), memberRef)) {
+        // npc:{id} carries no type any more; decide by intent B (is this an ordinary resident).
+        if (historyTruncated && !characterQueryPort.isCommonNpc(conv.projectId(), memberRef)) {
             past = agentMemoryService.conversationSummaryOf(conv.projectId(), characterId);
         }
-        // ③ 双角色上下文：对家视角（当前发言者 vs 在场其他人/上一发言者）
+        // (3) Two-sided context: the counterpart view (current speaker vs others present / last speaker).
         String partnerContext = buildPartnerContext(conv, member, history);
-        // ④ 变化段 → 单一 user 触发消息（分层组装）
+        // (4) Changing blocks -> one user trigger message, assembled layer by layer.
         String name = memberName(member);
         LayeredPromptBuilder layered = LayeredPromptBuilder.builder();
-        // 批 2 对话链：段 2D 当前世界动态精简行（世界历时刻 · 季节 · 天气）置顶——轻量确定性、零 AI
+        // Batch 2, dialogue chain: 2D world-now one-liner first -- deterministic and free of AI calls.
         String dynamics = aiContextInjector == null ? "" : aiContextInjector.worldDynamicsLine(conv.projectId());
         String currentState = (dynamics == null || dynamics.isBlank()) ? perception
-                : "【当前世界动态】" + dynamics
+                : "[World now]" + dynamics
                         + (perception == null || perception.isBlank() ? "" : PromptLayers.BLOCK_SEP + perception);
         layered.section(PromptLayers.CURRENT_STATE, currentState);
         StringBuilder memoryCtx = new StringBuilder();
@@ -2492,7 +2928,7 @@ public class RoleplayService {
             if (memoryCtx.length() > 0) {
                 memoryCtx.append(PromptLayers.BLOCK_SEP);
             }
-            memoryCtx.append("【过往对话摘要】").append(past);
+            memoryCtx.append("[Earlier conversation summary]").append(past);
         }
         // 批 2 对话链：段 2F few-shot 真实历史抽取（该角色近期真实对话范例 + 模板兜底）拼入记忆段
         String fewShot = aiContextInjector == null ? "" : aiContextInjector.dialogueFewShot(conv.projectId(), memberRef);
@@ -2502,7 +2938,8 @@ public class RoleplayService {
             }
             memoryCtx.append(fewShot);
         }
-        layered.section(PromptLayers.MEMORY_CONTEXT, memoryCtx.toString());
+        layered.section(PromptLayers.MEMORY_CONTEXT,
+                GroupChatContext.capText(memoryCtx.toString(), groupMemoryMaxChars));
         // 双角色上下文段（对家身份/状态/态度——提高角色间交互的自然与针对性）
         // 玩家插话若还没人接，一并塞进 TASK（高权重位）：实测「玩家问一句没人理」是群里最伤人的体验
         layered.section(PromptLayers.TASK, buildGroupReplyTask(name, partnerContext, chatBackground,
@@ -2532,16 +2969,24 @@ public class RoleplayService {
                     continue;
                 }
                 String nm = memberNameOf(m.characterId(), conv);
-                String content = (nm == null ? "" : nm + "：")
-                        + (m.content() == null ? "" : m.content());
-                messages.add(new AiChatRequest.ChatMessage("assistant", content));
+                String contentBody = GroupChatContext.stripThoughts(m.content());
+                if (contentBody.isBlank()) {
+                    continue;
+                }
+                boolean ownTurn = characterId != null && characterId.equals(m.characterId());
+                if (ownTurn) {
+                    messages.add(new AiChatRequest.ChatMessage("assistant", contentBody));
+                } else {
+                    String content = (nm == null ? "" : nm + "：") + contentBody;
+                    messages.add(new AiChatRequest.ChatMessage("user", content));
+                }
             }
         }
         if (!trigger.isBlank()) {
             messages.add(new AiChatRequest.ChatMessage("user", trigger));
         }
         // llama.cpp 兼容归一化：合并相邻 system + 结构校验
-        return normalizeForLlm(messages);
+        return normalizeForLlm(CatchphrasePromptSanitizer.sanitizeMessages(messages));
     }
 
     /**
@@ -2639,22 +3084,25 @@ public class RoleplayService {
     private String buildGroupReplyTask(String speaker, String partnerContext, String chatBackground,
                                        boolean kickoffSpeaker, String roster, String pendingQuestion,
                                        java.util.List<String> selfLines) {
-        String who = speaker == null || speaker.isBlank() ? "你" : speaker;
+        String who = speaker == null || speaker.isBlank() ? "you" : speaker;
         StringBuilder sb = new StringBuilder();
         sb.append(PromptContract.groupReplyTask(who));
         if (chatBackground != null && !chatBackground.isBlank()) {
-            sb.append(PromptLayers.BLOCK_SEP).append("【本场背景】").append(chatBackground);
+            sb.append(PromptLayers.BLOCK_SEP).append("[Scene background] ").append(chatBackground);
             if (kickoffSpeaker) {
                 sb.append(PromptLayers.BLOCK_SEP)
-                        .append("本场还没有人开口，由你来起头：请围绕上面的背景/话题自然开口")
-                        .append("（可以是议论、感慨、招呼、搭话或起个话头），不要等别人先说话。");
+                        .append("Nobody has spoken yet; open the scene yourself, naturally, around the")
+                        .append(" background or topic above (a remark, a sigh, a greeting, a question or a")
+                        .append(" fresh thread are all fine). Do not wait for someone else to start.");
             }
         }
         if (pendingQuestion != null && !pendingQuestion.isBlank()) {
-            sb.append(PromptLayers.BLOCK_SEP).append("【玩家刚开口】「").append(pendingQuestion).append("」")
+            sb.append(PromptLayers.BLOCK_SEP).append("[Player just said] \"").append(pendingQuestion)
+                    .append("\"")
                     .append(PromptLayers.BLOCK_SEP)
-                    .append("这句话还没有人接——先把玩家的话接住（直接回答、反问、或顺着他的话头说），")
-                    .append("再谈别的；不要无视他另起一个话题。");
+                    .append("Nobody has picked this up yet. Take the player's words first (answer,")
+                    .append(" counter-question, or follow their thread), then move on; do not ignore it")
+                    .append(" and start an unrelated topic.");
         }
         if (partnerContext != null && !partnerContext.isBlank()) {
             sb.append(PromptLayers.BLOCK_SEP).append(partnerContext);
@@ -2662,39 +3110,61 @@ public class RoleplayService {
         if (roster != null && !roster.isBlank()) {
             sb.append(PromptLayers.BLOCK_SEP).append(roster);
             sb.append(PromptLayers.BLOCK_SEP)
-                    .append("不要重复对话历史里已经出现过的句子或半句：换一种说法、换一个角度，")
-                    .append("或者把话让给别人。");
+                    .append("Do not repeat any sentence or half sentence already in the conversation")
+                    .append(" history: rephrase it, take another angle, or leave the turn to someone else.");
         }
         if (selfLines != null && !selfLines.isEmpty()) {
-            sb.append(PromptLayers.BLOCK_SEP).append("【你自己刚说过】");
+            sb.append(PromptLayers.BLOCK_SEP).append("[What you just said]");
             for (String line : selfLines) {
-                sb.append(PromptLayers.BLOCK_SEP).append("· ").append(line);
+                sb.append(PromptLayers.BLOCK_SEP).append("- ").append(line);
             }
             sb.append(PromptLayers.BLOCK_SEP)
-                    .append("这几句已经说过了，本轮不要再换个说法把同一件事重说一遍：")
-                    .append("要么补一条新信息（具体的人、数目、去处、时辰），要么直接回应对方刚说的话，")
-                    .append("要么就别接这个话头。");
+                    .append("You have already said these. Do not restate the same thing this round in")
+                    .append(" other words: add a new fact (a person, a place, an hour, a price), answer")
+                    .append(" what the other side just said, or let the thread drop.");
+        }
+        String alreadySaid = com.holzyn.actor.shared.util.SpeechHabit.alreadySaid(selfLines);
+        if (!alreadySaid.isBlank()) {
+            sb.append(PromptLayers.BLOCK_SEP).append(alreadySaid);
         }
         sb.append(PromptLayers.BLOCK_SEP)
-                .append("对话历史中【角色名：】前缀代表其他角色的发言，请针对他们的最新发言做出针对性回应。")
-                .append("只回复这一轮，严格只用第一人称扮演【").append(who).append("】：只说你自己的话，")
-                .append("不要替其他角色发言，不要代答，不要转述或标注其他角色的台词。")
-                // V1.3 修 D13：此前只禁止「替别人说」，没禁止「把别人的话再说一遍」。
-                // 实测 32 对 ≥12 字整句搬运（最长 43 字，连「你给我」一起搬，语义直接反转）。
+                .append("In the history, a [Name:] prefix marks another character's line; respond to")
+                .append(" their latest line specifically. Reply for this turn only, strictly in the")
+                .append(" first person as ").append(who).append(": say only your own words, never speak")
+                .append(" for another character, never answer on their behalf, never retell or label")
+                .append(" another character's lines.")
+                // V1.3 fix D13: the old rule only banned speaking for others, not restating them.
+                // A real run found 32 pairs of verbatim copies of 12+ characters (longest 43, one
+                // flipping the meaning by carrying "you give me" along).
                 .append(PromptLayers.BLOCK_SEP)
-                .append("【不许复述】别人刚说过的句子不要重复、不要改写、不要换成自己的口吻再讲一遍；")
-                .append("你要么给出自己的判断（赞同/反对/怀疑/补充一条实情），")
-                .append("要么说一件只有你知道的事（人名、数目、去处、时辰、旧怨），要么只应一声。")
+                .append("[No restating] Do not repeat, paraphrase or re-voice in your own tone a line")
+                .append(" someone just said; either give your own judgement (agree, disagree, doubt, add")
+                .append(" one fact), or tell something only you know (a name, a place, an hour, a price,")
+                .append(" an old grudge), or just acknowledge it.")
                 .append(PromptLayers.BLOCK_SEP)
-                .append("【说自己的】不要每句都是「是啊」「说得对」「这话在理」——真人聊天里有人唱反调、")
-                .append("有人打岔、有人只顾说自己的事。轮到你时就说你最在意的那一点。")
+                .append("[Say your own thing] Do not answer every line with \"yes\", \"true\" or \"that's")
+                .append(" fair\" -- in real conversation somebody argues, somebody cuts in, somebody only")
+                .append(" talks about their own business. On your turn, say the one thing you care most")
+                .append(" about.")
                 .append(PromptLayers.BLOCK_SEP)
-                .append("【动作】整场不要每句都加（…）动作旁白，至多一半的发言带动作；")
-                .append("动作只能来自你自己的手边物件与身份（屠户的刀、船工的缆、塾师的戒尺），")
-                .append("不要写别人的动作，也不要借用别人的招牌动作。")
+                .append("[Action] Do not attach a (...) action beat to every line; at most half your")
+                .append(" turns may carry one. Actions may only come from objects and roles you actually")
+                .append(" have (the butcher's knife, the boatman's rope, the schoolmaster's ruler); never")
+                .append(" write another character's action and never borrow their signature gesture.")
+                // A fixed length range flattened every speaker to the same sentence length, which made
+                // the profile's sentence-length shard useless; length now defers to the profile, with a
+                // fallback range only when the profile has no voice fingerprint.
                 .append(PromptLayers.BLOCK_SEP)
-                .append("【长短】通常一两句（十五到五十字）就够，只有说到你真正在意的事才多说两句；")
-                .append("不要每次都写满一整段。");
+                .append("[Length] Sentence length follows your own speech habits: when the profile has a")
+                .append(" voice fingerprint, follow its sentence-length rule -- a terse speaker says three")
+                .append(" to five characters and stops, a long-winded one may run a whole string in one")
+                .append(" breath. Without one, one or two sentences (fifteen to forty characters) is fine.")
+                .append(" Either way, do not fill a whole paragraph every time.")
+                .append(PromptLayers.BLOCK_SEP)
+                .append("[Voice] Address forms and tone follow your age, trade and the local accent (if the")
+                .append(" profile's voice fingerprint says so, follow it); use a verbal tic at most once or")
+                .append(" twice in a scene, never on every line; people in one scene must not sound alike,")
+                .append(" and do not copy anyone else's tone from the history.");
         return sb.toString();
     }
 
@@ -2727,11 +3197,11 @@ public class RoleplayService {
                 return "";
             }
             String selfName = self == null ? null : memberName(self);
-            StringBuilder sb = new StringBuilder("【在场】");
-            sb.append(String.join("、", names)).append("（共 ").append(names.size()).append(" 人）。");
+            StringBuilder sb = new StringBuilder("[Present]");
+            sb.append(String.join(", ", names)).append(" (").append(names.size()).append(" people).");
             if (selfName != null && !selfName.isBlank()) {
-                sb.append("你只说").append(selfName).append("的话；称呼在场的人只用上面这些名字，")
-                        .append("不要提及不在名单里的人。");
+                sb.append(" Speak only as ").append(selfName).append("; address only the names listed")
+                        .append(" above and never mention anyone not on the list.");
             }
             return sb.toString();
         } catch (Exception e) {
@@ -2777,17 +3247,21 @@ public class RoleplayService {
             }
             String partnerName = characterName(partnerId);
             String partnerRef = memberRefOf(conv, partnerId);
-            String state = npcStateService == null ? "" : npcStateService.stateSegment(conv.projectId(), partnerRef, null);
-            StringBuilder sb = new StringBuilder("【对家】").append(partnerName == null ? "对方" : partnerName);
+            String state = npcStateService.stateSegment(conv.projectId(), partnerRef, null);
+            StringBuilder sb = new StringBuilder("[Counterpart] ")
+                    .append(partnerName == null ? "the other person" : partnerName);
             if (state != null && !state.isBlank()) {
-                sb.append("（").append(state.trim()).append("）");
+                sb.append(" (").append(state.trim()).append(")");
             }
-            sb.append(" 是与你对话的对象。");
-            // V1.3 修 D13：只给一句「大意」（≤18 字），不给原话——给了原话，模型最省力的
-            // 做法就是照抄（实测 43 字整句换个人再说一遍）。
-            String gist = partnerIdx >= 0 ? gistOf(history.get(partnerIdx).content()) : "";
+            sb.append(" is who you are talking to.");
+            // V1.3 fix D13: hand over a one-line gist (18 characters or less), never the original line.
+            // Given the original, the cheapest thing for the model to do is copy it -- a real run showed
+            // a 43-character line re-issued by a different character.
+            String gist = partnerIdx >= 0
+                    ? gistOf(GroupChatContext.stripThoughts(history.get(partnerIdx).content())) : "";
             if (!gist.isBlank()) {
-                sb.append("他刚说的意思是「").append(gist).append("」——你接着这个意思说，不要重复他的原句。");
+                sb.append(" What they just said amounts to \"").append(gist).append("\" - continue from")
+                        .append(" that meaning, do not repeat their wording.");
             }
             return sb.toString();
         } catch (Exception e) {
@@ -2797,7 +3271,7 @@ public class RoleplayService {
     }
 
     /**
-     * 生成全体成员角色摘要（收编 {@code GroupChatService.buildMembersSummary}，行为不变；B5 含普通 NPC）。
+ * 生成全体成员角色摘要（收编 {@code GroupChatService.buildMembersSummary}，行为不变； 含普通 NPC）。
      */
     private String buildMembersSummary(ConversationView conv, List<ConversationMemberView> members) {
         StringBuilder sb = new StringBuilder();
@@ -2809,18 +3283,18 @@ public class RoleplayService {
                 if (npc == null) {
                     continue;
                 }
-                sb.append("成员序号: ").append(memberName(m))
-                        .append("（普通居民");
+                sb.append("member index: ").append(memberName(m))
+                        .append(" (ordinary resident");
                 if (npc.occupation() != null && !npc.occupation().isBlank()) {
-                    sb.append("，职业 ").append(npc.occupation());
+                    sb.append(", occupation ").append(npc.occupation());
                 }
                 if (npc.affiliation() != null && !npc.affiliation().isBlank()) {
-                    sb.append("，归属 ").append(npc.affiliation());
+                    sb.append(", affiliated with ").append(npc.affiliation());
                 }
                 if (npc.location() != null && !npc.location().isBlank()) {
-                    sb.append("，现居 ").append(npc.location());
+                    sb.append(", lives in ").append(npc.location());
                 }
-                sb.append("）\n");
+                sb.append(")\n");
                 continue;
             }
             CharacterProfileView ch = m.characterId() == null ? null
@@ -2828,21 +3302,19 @@ public class RoleplayService {
             if (ch == null) {
                 continue;
             }
-            sb.append("成员序号: ").append(ch.name())
-                    .append(ch.title() == null || ch.title().isBlank() ? "" : "（" + ch.title() + "）")
-                    .append("；重要度 ").append(ch.importance() == null ? 1 : ch.importance());
-            if (personaService != null) {
-                try {
-                    List<String> bits = new ArrayList<>();
-                    bits.addAll(personaService.newTextsOf(ch.characterId(), bits, 4, "dims", "personality", "traits_summary"));
-                    bits.addAll(personaService.newTextsOf(ch.characterId(), bits, 4, "dims", "values", "life_goals"));
-                    bits.addAll(personaService.newTextsOf(ch.characterId(), bits, 4, "dims", "habits", "micro_movements"));
-                    if (!bits.isEmpty()) {
-                        sb.append("；人设：").append(String.join("、", bits));
-                    }
-                } catch (Exception ignored) {
-                    // 角色卡解析失败时忽略人设摘要
+            sb.append("member index: ").append(ch.name())
+                    .append(ch.title() == null || ch.title().isBlank() ? "" : " (" + ch.title() + ")")
+                    .append("; importance ").append(ch.importance() == null ? 1 : ch.importance());
+            try {
+                List<String> bits = new ArrayList<>();
+                bits.addAll(personaService.newTextsOf(ch.characterId(), bits, 4, "dims", "personality", "traits_summary"));
+                bits.addAll(personaService.newTextsOf(ch.characterId(), bits, 4, "dims", "values", "life_goals"));
+                bits.addAll(personaService.newTextsOf(ch.characterId(), bits, 4, "dims", "habits", "micro_movements"));
+                if (!bits.isEmpty()) {
+                    sb.append("; persona: ").append(String.join(", ", bits));
                 }
+            } catch (Exception ignored) {
+                // Ignore the persona summary when the character card cannot be parsed.
             }
             sb.append("\n");
         }
@@ -2850,20 +3322,23 @@ public class RoleplayService {
     }
 
     /**
-     * 生成最近对话上下文（供群聊编排系统提示； 收编 {@code GroupChatService.buildContext}，行为不变）。
+     * Recent conversation context for the group orchestrator prompt.
      */
     private String buildContext(ConversationView conv) {
-        List<ConversationTurnView> history = conversationPort.turnsOf(conv.id());
-        int from = historyStart(history);
+        List<ConversationTurnView> history = GroupChatContext.currentSceneWindow(
+                conversationPort.turnsOf(conv.id()), groupHistoryMaxTurns, groupHistoryMaxChars);
         StringBuilder sb = new StringBuilder();
-        for (int i = from; i < history.size(); i++) {
+        for (int i = 0; i < history.size(); i++) {
             ConversationTurnView m = history.get(i);
             if ("user".equals(m.role())) {
-                sb.append("玩家：").append(m.content() == null ? "" : m.content()).append("\n");
+                sb.append("Player: ").append(m.content() == null ? "" : m.content()).append("\n");
             } else if ("event".equals(m.type()) && m.content() != null) {
                 sb.append(ConversationTurnView.EVENT_CONTEXT_PREFIX).append(m.content()).append("\n");
             } else if ("assistant".equals(m.role()) && "done".equals(m.status()) && m.content() != null) {
-                sb.append(characterName(m.characterId())).append("：").append(m.content()).append("\n");
+                String visible = GroupChatContext.stripThoughts(m.content());
+                if (!visible.isBlank()) {
+                    sb.append(characterName(m.characterId())).append(": ").append(visible).append("\n");
+                }
             }
         }
         return sb.toString();
@@ -2884,7 +3359,9 @@ public class RoleplayService {
      */
     private boolean hasNoSubstantiveMessages(Long conversationId) {
         try {
-            return hasNoSubstantive(conversationPort.turnsOf(conversationId));
+            List<ConversationTurnView> scene = GroupChatContext.currentSceneWindow(
+                    conversationPort.turnsOf(conversationId), groupHistoryMaxTurns, groupHistoryMaxChars);
+            return hasNoSubstantive(scene);
         } catch (Exception e) {
             log.debug("[Roleplay] 开场轮判定失败（按非开场处理）: conv={} : {}", conversationId, e.getMessage());
             return false;
@@ -2935,6 +3412,7 @@ public class RoleplayService {
                 return null;
             }
             List<ConversationTurnView> history = conversationPort.turnsOf(conv.id());
+            history = GroupChatContext.currentSceneWindow(history, groupHistoryMaxTurns, groupHistoryMaxChars);
             for (int i = history.size() - 1; i >= 0; i--) {
                 ConversationTurnView m = history.get(i);
                 if (m != null && m.characterId() != null
@@ -2985,23 +3463,23 @@ public class RoleplayService {
                 .collect(Collectors.joining("\n\n"));
         String history = worldEvolutionPort.evolutionTurns(evolutionId).stream()
                 .limit(EVOLUTION_CONTEXT_WINDOW)
-                .map(t -> (t.characterId() == null ? "【" + typeLabel(t.type()) + "】" : charName(t.characterId()))
-                        + "：" + t.content())
+                .map(t -> (t.characterId() == null ? "[" + typeLabel(t.type()) + "]" : charName(t.characterId()))
+                        + ": " + t.content())
                 .collect(Collectors.joining("\n"));
-        if (history.isBlank()) history = "（暂无经过）";
+        if (history.isBlank()) history = "(nothing has happened yet)";
 
         String prompt = promptTemplateService.render(userId, projectId,
                 PromptCatalog.CODE_EVOLUTION, PromptVars.fromMap(Map.of(
-                        "world_setting", worldSetting.isBlank() ? "（未提供）" : worldSetting,
+                        "world_setting", worldSetting.isBlank() ? "(not provided)" : worldSetting,
                         "scene_background", sceneBackground,
                         "characters", charactersText,
                         "history", history,
                         "evolution_background", background == null ? "" : background,
                         "world_frame", worldFrameSummary == null || worldFrameSummary.isBlank()
-                                ? "（当前无生效世界帧）" : worldFrameSummary)));
+                                ? "(no active world frame)" : worldFrameSummary)));
 
         AiChatRequest req = new AiChatRequest(null, List.of(
-                new AiChatRequest.ChatMessage("system", "你只输出严格的 JSON，不输出任何其他文字。"),
+                new AiChatRequest.ChatMessage("system", PromptPhrases.JSON_ONLY),
                 new AiChatRequest.ChatMessage("user", prompt)), EVOLVE_TEMPERATURE, EVOLVE_MAX_TOKENS, true);
         long startMs = System.currentTimeMillis();
         AiChatResult result = AgentCallContext.run("world_event", null, () ->
@@ -3056,51 +3534,56 @@ public class RoleplayService {
         List<WorldSceneView> scenes = worldEvolutionPort.scenesOfProject(projectId);
         List<CharacterProfileView> chars = characterQueryPort.profilesOfProject(projectId);
         List<CharacterProfileView> candidates = chars.stream()
-                .filter(c -> (personaService != null && personaService.latestPersonaJson(c.characterId()).isPresent()))
+                .filter(c -> (personaService.latestPersonaJson(c.characterId()).isPresent()))
                 .collect(Collectors.toList());
         if (candidates.isEmpty()) {
             candidates = chars;
         }
-        String sceneText = scenes.isEmpty() ? "（无预设场景，可全局演化）"
+        String sceneText = scenes.isEmpty() ? "(no preset scenes; a global evolution is allowed)"
                 : scenes.stream().map(s -> "ID " + s.id() + " " + s.name()
-                        + (s.description() == null ? "" : "：" + s.description()))
+                        + (s.description() == null ? "" : ": " + s.description()))
                         .collect(Collectors.joining("\n"));
         String charText = candidates.stream()
-                .map(c -> "ID " + c.characterId() + " " + c.name() + (c.title() == null ? "" : "（" + c.title() + "）"))
+                .map(c -> "ID " + c.characterId() + " " + c.name() + (c.title() == null ? "" : " (" + c.title() + ")"))
                 .collect(Collectors.joining("\n"));
 
         String prompt = """
-                你是一位虚构世界的「选角导演」。请为一场世界演化选择场景、背景与参与角色，输出一个 JSON 对象，禁止输出其他文字。
+                You cast scenes for a fictional world. Choose the scene, the background and the participants
+                of one world evolution; output one JSON object and nothing else.
 
-                —— 输出结构 ——
-                { "sceneId": 场景ID或null（null=全局/世界演化）, "background": "演化背景设定（一段话，含此刻的情境/氛围/为什么这些人在这里）",
-                  "characterIds": [角色ID数组（2-4位，出场必须有剧情理由）], "title": "演化标题（一句话）", "reason": "选角理由（50字内）" }
+                -- Output shape --
+                { "sceneId": scene id or null (null = global / world-wide evolution),
+                  "background": "what this evolution is about (one paragraph: the situation, the mood, why these people are here)",
+                  "characterIds": [character ids, 2-4 of them, each must have a story reason to appear],
+                  "title": "evolution title (one line)", "reason": "why this cast (within 50 characters)" }
 
-                —— 要求 ——
-                1. 若用户已指定场景/角色，必须优先沿用，不要擅自更换。
-                2. 选角要符合世界观与角色人设：优先选有剧情关联、能产生互动的主要角色。
-                3. background 要有具体情境（时间地点氛围），为角色互动提供自然动机。
-                4. 场景/角色 ID 必须从下列列表中选取（sceneId 可为 null=全局）。
-                5. 今日世界状态是当前世界的真实事实（导演上帝视角），选角与背景设定必须与它一致，
-                   不凭空编造与它冲突的世界状态；需要呼应今日宏观事件时可围绕它们设计情境。
+                -- Requirements --
+                1. If the user already fixed a scene or character, keep it; never swap it out.
+                2. Cast against the world setting and each character's persona: prefer major characters who are
+                   already connected and can actually interact.
+                3. background needs a concrete situation (time, place, mood) that gives the interaction a natural motive.
+                4. Scene and character ids must come from the lists below (sceneId may be null = global).
+                5. Today's world state is the truth of this world (you see it from above as the director). The cast
+                   and background must agree with it; never invent a conflicting world state. When today's macro
+                   events need an echo, build the situation around them.
 
-                —— 世界设定 ——
+                -- World setting --
                 %s
 
-                —— 今日世界状态（当前世界帧） ——
+                -- Today's world state (current world frame) --
                 %s
 
-                —— 可选场景 ——
+                -- Available scenes --
                 %s
 
-                —— 候选角色 ——
+                -- Candidate characters --
                 %s
-                """.formatted(worldSetting.isBlank() ? "（未提供）" : worldSetting,
-                worldFrameSummary == null || worldFrameSummary.isBlank() ? "（当前无生效世界帧）" : worldFrameSummary,
+                """.formatted(worldSetting.isBlank() ? "(not provided)" : worldSetting,
+                worldFrameSummary == null || worldFrameSummary.isBlank() ? "(no active world frame)" : worldFrameSummary,
                 sceneText, charText);
 
         AiChatRequest req = new AiChatRequest(null, List.of(
-                new AiChatRequest.ChatMessage("system", "你只输出严格的 JSON，不输出任何其他文字。"),
+                new AiChatRequest.ChatMessage("system", PromptPhrases.JSON_ONLY),
                 new AiChatRequest.ChatMessage("user", prompt)), EVOLVE_TEMPERATURE, EVOLVE_MAX_TOKENS, true);
         try {
             AiChatResult result = AgentCallContext.run("world_event", null, () ->
@@ -3249,23 +3732,23 @@ public class RoleplayService {
                 .collect(Collectors.joining("\n\n"));
         String history = worldEvolutionPort.evolutionTurns(evolutionId).stream()
                 .limit(EVOLUTION_CONTEXT_WINDOW)
-                .map(t -> (t.characterId() == null ? "【" + typeLabel(t.type()) + "】" : charName(t.characterId()))
-                        + "：" + t.content())
+                .map(t -> (t.characterId() == null ? "[" + typeLabel(t.type()) + "]" : charName(t.characterId()))
+                        + ": " + t.content())
                 .collect(Collectors.joining("\n"));
         if (history.isBlank()) {
-            history = "（剧情刚开始，还没有任何发展）";
+            history = "(the story has only just begun)";
         }
 
         String prompt = promptTemplateService.render(userId, projectId,
                 PromptCatalog.CODE_EVOLUTION_SCHEDULE, PromptVars.fromMap(Map.of(
-                        "world_setting", worldSetting.isBlank() ? "（未提供）" : worldSetting,
+                        "world_setting", worldSetting.isBlank() ? "(not provided)" : worldSetting,
                         "scene_background", sceneBackground,
                         "characters", charactersText,
                         "history", history,
                         "world_frame", worldFrameSummary == null || worldFrameSummary.isBlank()
-                                ? "（当前无生效世界帧）" : worldFrameSummary)));
+                                ? "(no active world frame)" : worldFrameSummary)));
         AiChatRequest req = new AiChatRequest(null, List.of(
-                new AiChatRequest.ChatMessage("system", "你只输出严格的 JSON，不输出任何其他文字。"),
+                new AiChatRequest.ChatMessage("system", PromptPhrases.JSON_ONLY),
                 new AiChatRequest.ChatMessage("user", prompt)), EVOLVE_TEMPERATURE, EVOLVE_SCHEDULE_MAX_TOKENS, true);
 
         Map<String, Object> decision = null;
@@ -3353,7 +3836,7 @@ public class RoleplayService {
         if (activeCharacterIds.isEmpty()) {
             d.put("characterId", null);
             d.put("desire", 3);
-            d.put("reason", "无在场角色");
+            d.put("reason", "no characters present");
             d.put("beatType", "text");
             d.put("sceneEvent", "");
             d.put("joins", List.of());
@@ -3363,7 +3846,7 @@ public class RoleplayService {
         int idx = (turnCount == null ? 0 : turnCount) % activeCharacterIds.size();
         d.put("characterId", activeCharacterIds.get(idx));
         d.put("desire", 3);
-        d.put("reason", "调度暂不可用，按在场顺序轮询推进");
+        d.put("reason", "scheduling unavailable; rotating through those present in order");
         d.put("beatType", "text");
         d.put("sceneEvent", "");
         d.put("joins", List.of());
@@ -3512,25 +3995,29 @@ public class RoleplayService {
         String sceneBackground = buildSceneBackground(sceneId, background);
         String gameTime = currentGameTimeText(projectId);
         StringBuilder ctx = new StringBuilder();
-        ctx.append("这是一场场景化世界演化（非普通对话），发生在特定的场景/地点中。你的一举一动都在场景里发生、可被其他角色观察到；")
-                .append("说话用第一人称，行动用第三人称描述行为（可夹在对话中，如：（她端起咖啡杯））。");
+        ctx.append("This is a scene-based world evolution, not an ordinary conversation, and it happens in a")
+                .append(" specific scene or place. Everything you do happens on that stage and can be observed")
+                .append(" by the other characters. Speak in the first person; describe actions in the third")
+                .append(" person, possibly inline with dialogue, e.g. (she sets down the coffee cup).");
         if (!worldSetting.isBlank()) {
-            ctx.append("\n\n【世界观】\n").append(worldSetting);
+            ctx.append("\n\n[World setting]\n").append(worldSetting);
         }
         if (gameTime != null && !gameTime.isBlank()) {
-            ctx.append("\n\n【当前游戏时刻】").append(gameTime);
+            ctx.append("\n\n[Current game time] ").append(gameTime);
         }
-        ctx.append("\n\n【场景背景】\n").append(sceneBackground.isBlank() ? "（全局演化，无固定场景）" : sceneBackground);
-        // 场景化演化重构：注入当前世界帧「今日世界状态」（导演上帝视角事实源；空=不注入）
+        ctx.append("\n\n[Scene background]\n")
+                .append(sceneBackground.isBlank() ? "(global evolution, no fixed scene)" : sceneBackground);
+        // Scene-based evolution rework: inject today's world state (the director's source of truth;
+        // blank means skip).
         if (worldFrameSummary != null && !worldFrameSummary.isBlank()) {
-            ctx.append("\n\n【今日世界状态（当前世界帧）】\n").append(worldFrameSummary);
+            ctx.append("\n\n[Today's world state]\n").append(worldFrameSummary);
         }
         messages.add(new AiChatRequest.ChatMessage("system", ctx.toString()));
 
         List<WorldEvolutionTurnView> history = worldEvolutionPort.evolutionTurns(evolutionId);
         int from = Math.max(0, history.size() - EVOLUTION_CONTEXT_WINDOW);
         // 记忆检索 query=最近剧情（tier 判定与 L2 语义检索的情境；无剧情回退场景背景，上限 300 字符——
-        // 修复「演化注入空查询→tier 恒 LOW + L2 相关性=0」缺陷，2026-09-30 长跑实测）
+        // 修复「演化注入空查询→tier 恒 LOW + L2 相关性=0」缺陷， 长跑实测）
         String memoryQuery = history.isEmpty() ? null : history.get(history.size() - 1).content();
         if (memoryQuery == null || memoryQuery.isBlank()) {
             memoryQuery = background;
@@ -3545,34 +4032,44 @@ public class RoleplayService {
 
         for (int i = from; i < history.size(); i++) {
             WorldEvolutionTurnView t = history.get(i);
-            String name = t.characterId() == null ? "【" + typeLabel(t.type()) + "】" : charName(t.characterId());
-            messages.add(new AiChatRequest.ChatMessage("system", name + "：" + t.content()));
+            String name = t.characterId() == null ? "[" + typeLabel(t.type()) + "]" : charName(t.characterId());
+            messages.add(new AiChatRequest.ChatMessage("system", name + ": " + t.content()));
         }
 
         String speaker = charName(characterId);
-        String instruction = "当前轮到【" + speaker + "】。这一拍是【"
-                + ("action".equals(beatType) ? "行为" : "对话") + "】。"
+        String instruction = "It is now " + speaker + "'s turn. This beat is "
+                + ("action".equals(beatType) ? "an action" : "dialogue") + ". "
                 + ("action".equals(beatType)
-                ? "请主要用行动/行为推进剧情（如站起身、走向某物、拿起/放下、望向某人、做某个表情或动作），可辅以简短台词，用第三人称描述。"
-                : "请主要用第一人称说话，自然接续最近剧情，回应在场角色的最新言行，可夹带动作描写（用括号）。")
-                + "结合【场景背景】【世界观】与最近剧情，像真实社交中身处该场景的角色一样反应，有互动、有情绪、逻辑自洽，不要机械重复。"
-                + "不要替其他角色发言，不要转述其他角色的台词，不要以【】或『某某说：』开头。";
+                ? "Advance the story mainly through action or behaviour (stand up, walk to something, pick"
+                        + " something up or put it down, look at someone, make a face), with a short line of"
+                        + " dialogue if needed, described in the third person."
+                : "Speak mainly in the first person, pick up the latest turn naturally and answer what the"
+                        + " characters present just said or did, with an inline action beat in parentheses if"
+                        + " it helps.")
+                + " Using the scene background, the world setting and the recent story, react the way"
+                + " someone actually in that scene would: interact, show feeling, stay self-consistent, and"
+                + " do not repeat yourself mechanically. Never speak for another character, never retell"
+                + " their lines, and never open with a [] or \"X said:\" label.";
         if (scheduleReason != null && !scheduleReason.isBlank()) {
-            instruction = instruction + "\n（调度理由：" + scheduleReason + "）";
+            instruction = instruction + "\n(scheduling reason: " + scheduleReason + ")";
         }
         messages.add(new AiChatRequest.ChatMessage("system", instruction));
-        // llama.cpp 兼容归一化：合并相邻 system（含逐拍历史）+ 末尾指示 system 转 user（防多条连续 system 空响应）
+        // llama.cpp compatibility: merge adjacent system messages (history included) and turn the
+        // trailing instruction into a user message, otherwise a run of consecutive system messages
+        // yields an empty reply.
         return normalizeForLlm(messages);
     }
 
     /**
-     * 解析角色对话系统 Prompt（最新角色卡渲染的 system_prompt，无卡时降级；演化拍使用）。
+     * Character system prompt for an evolution beat: newest persona shards, or the generic identity
+     * sentence when no profile exists.
      */
     private String resolveEvolutionCharacterSystemPrompt(Long characterId) {
-        // ：角色卡 system_prompt 已废弃——改为分片渲染档案（单聊场景），无档案时用通用兜底身份句。
-        String personaShards = personaService == null ? "" : personaService.renderShardsForScene(characterId, "dialog_system");
+        // The character-card system_prompt column is gone; render the profile shards for the single-chat
+        // scene instead, with a generic identity sentence when no profile exists.
+        String personaShards = personaService.renderShardsForScene(characterId, "dialog_system");
         return personaShards == null || personaShards.isBlank()
-                ? "你是这个世界中的一位角色，请保持角色身份与世界观一致地进行对话。"
+                ? "You are a character in this world. Stay in character and consistent with the world setting."
                 : personaShards;
     }
 
@@ -3643,7 +4140,7 @@ public class RoleplayService {
         }
     }
 
-    // ==================== crowd 渲染与成员（B5，复用 RoleplayContextService） ====================
+    // ==================== crowd 渲染与成员（复用 RoleplayContextService） ====================
 
     /**
      * 解析成员的角色 system_prompt（成员类型化渲染； 复用 RoleplayContextService）。
@@ -3684,21 +4181,22 @@ public class RoleplayService {
     // ==================== 私有辅助（单聊/群聊， 收编） ====================
 
     /**
-     * 解析单聊角色的 system_prompt（取第一个成员的类型化渲染，B5）。
+ * System prompt for a one-to-one conversation: typed render of the first member.
      */
     private String resolveSystemPrompt(ConversationView conv) {
         List<ConversationMemberView> members = conversationPort.activeMembersOf(conv.id());
         if (members.isEmpty()) {
-            return "你是这个世界中的一位角色，请保持角色身份与世界观一致地进行对话。";
+            return "You are a character in this world. Stay in character and consistent with the world"
+                    + " setting.";
         }
         ConversationMemberView first = members.get(0);
-        // ：类型值字面量统一走 NpcRefs.normalizeType（member_type 既有值以 common 为准）
+        // Type literals go through NpcRefs.normalizeType (stored member_type is common).
         String type = com.holzyn.actor.shared.util.NpcRefs.normalizeType(first.memberType());
         return roleplayContextService.resolveCharacterPrompt(conv.projectId(), type, first.characterId());
     }
 
     /**
-     * 解析会话成员对应的统一角色引用（B5：统一单前缀 {@code npc:{id}}）。
+ * 解析会话成员对应的统一角色引用（统一单前缀 {@code npc:{id}}）。
      */
     private String memberRefOf(ConversationView conv, Long characterId) {
         return conversationPort.activeMembersOf(conv.id()).stream()
@@ -3716,7 +4214,7 @@ public class RoleplayService {
      * 冷却/人群门控/失败回退全部在 {@link NpcStateService#evaluateEmotion} 内，本方法仅 try 隔离。
      */
     private void maybeEmotionEvalFromDialog(ConversationView conv, Long characterId, Long userId) {
-        if (npcStateService == null || conv == null || characterId == null) {
+        if (conv == null || characterId == null) {
             return;
         }
         try {
@@ -3725,7 +4223,7 @@ public class RoleplayService {
             // ：npc:{id} 不再编码类型，此处按意图 B 处理（npc_type 存库值改查 actor_profile.type）
             String type = characterQueryPort.typeOf(conv.projectId(), ref);
             npcStateService.evaluateEmotion(conv.projectId(), ref, type,
-                    "近期对话", context, null, DIALOGUE_EMOTION_IMPORTANCE);
+                    "recent conversation", context, null, DIALOGUE_EMOTION_IMPORTANCE);
         } catch (Exception e) {
             log.debug("[Roleplay] 对话情绪评估挂钩失败（静默）: conv={} : {}", conv.id(), e.getMessage());
         }
@@ -3736,7 +4234,7 @@ public class RoleplayService {
      * 冷却在服务内——每人每游戏小时最多 1 次，未冷却成员零成本跳过）。
      */
     private void maybeEmotionEvalFromGroupRound(ConversationView conv, List<ConversationMemberView> members, Long userId) {
-        if (npcStateService == null || conv == null || members == null || members.isEmpty()) {
+        if (conv == null || members == null || members.isEmpty()) {
             return;
         }
         try {
@@ -3775,8 +4273,8 @@ public class RoleplayService {
             if (sb.length() > 0) {
                 sb.append("\n");
             }
-            String roleLabel = "user".equals(m.role()) ? "对方" : "角色";
-            sb.append(roleLabel).append("：").append(capText(content, 200));
+            String roleLabel = "user".equals(m.role()) ? "Other" : "Character";
+            sb.append(roleLabel).append(": ").append(capText(content, 200));
         }
         return sb.toString();
     }
@@ -3792,7 +4290,7 @@ public class RoleplayService {
     }
 
     /**
-     * 成员统一角色引用（B5：统一单前缀 {@code npc:{id}}）。
+ * 成员统一角色引用（统一单前缀 {@code npc:{id}}）。
      */
     private String memberRefOf(ConversationMemberView member) {
         // ：npc:{id} 单前缀拼装统一走 NpcRefs.of（引用不再编码 special/crowd 类型，旧 type 局部变量已删）
@@ -3816,23 +4314,23 @@ public class RoleplayService {
     private List<ConversationMemberView> applyGroupSocialWillingness(ConversationView conv,
                                                                       List<ConversationMemberView> candidates,
                                                                       Long gs) {
-        Map<String, com.holzyn.actor.shared.dto.SocialWillingnessQuery> items = new LinkedHashMap<>();
+        Map<String, com.holzyn.actor.shared.dto.decision.SocialWillingnessQuery> items = new LinkedHashMap<>();
         for (ConversationMemberView m : candidates) {
             if (m.characterId() == null) {
                 continue;
             }
             String ref = com.holzyn.actor.shared.util.NpcRefs.of(m.characterId());
-            items.put(ref, new com.holzyn.actor.shared.dto.SocialWillingnessQuery(ref, m.characterId(),
+            items.put(ref, new com.holzyn.actor.shared.dto.decision.SocialWillingnessQuery(ref, m.characterId(),
                     memberName(m), buildGroupSocialStateText(conv, m, gs)));
         }
         if (items.isEmpty()) {
             return candidates;
         }
-        List<com.holzyn.actor.shared.dto.SocialWillingnessView> verdicts =
+        List<com.holzyn.actor.shared.dto.decision.SocialWillingnessView> verdicts =
                 socialWillingnessGate.evaluateSocialWillingnessBatch(conv.projectId(),
                         new ArrayList<>(items.values()));
         Map<String, Boolean> willing = new LinkedHashMap<>();
-        for (com.holzyn.actor.shared.dto.SocialWillingnessView v : verdicts) {
+        for (com.holzyn.actor.shared.dto.decision.SocialWillingnessView v : verdicts) {
             if (v != null && v.key() != null) {
                 willing.put(v.key(), v.willing());
             }
@@ -3875,21 +4373,24 @@ public class RoleplayService {
             if (characterId != null) {
                 CharacterProfileView ch = characterQueryPort.profileOf(characterId);
                 if (ch != null) {
-                    sb.append(ch.name() == null || ch.name().isBlank() ? "该角色" : ch.name());
+                    sb.append(ch.name() == null || ch.name().isBlank() ? "this character" : ch.name());
                     String activity = ch.currentActivity();
-                    sb.append("此刻").append(activity == null || activity.isBlank()
-                            ? "正在忙自己的事" : activity.trim());
+                    sb.append(" is right now ").append(activity == null || activity.isBlank()
+                            ? "busy with their own affairs" : activity.trim());
                     if (ch.location() != null && !ch.location().isBlank()) {
-                        sb.append("，在").append(ch.location().trim());
+                        sb.append(", at ").append(ch.location().trim());
                     }
-                    sb.append("。");
+                    sb.append('.');
                 }
             }
-            sb.append("有人过来与其搭话说话。");
+            sb.append(" Someone comes over to strike up a conversation.");
             return sb.toString();
         } catch (Exception e) {
             log.debug("[社交意愿] 单聊情境文本构造失败（占位，零阻断）: {}", e.getMessage());
-            return charName == null ? "（角色此刻的情境未知）" : charName + "此刻正在忙自己的事。有人过来与其搭话说话。";
+            return charName == null
+                    ? "(this character's situation is unknown)"
+                    : charName + " is busy with their own affairs. Someone comes over to strike up a"
+                            + " conversation.";
         }
     }
 
@@ -3900,29 +4401,64 @@ public class RoleplayService {
         try {
             StringBuilder sb = new StringBuilder();
             String name = memberName(m);
-            sb.append(name == null || name.isBlank() ? "该角色" : name);
+            sb.append(name == null || name.isBlank() ? "this character" : name);
             if (m.characterId() != null) {
                 CharacterProfileView ch = characterQueryPort.profileOf(m.characterId());
                 if (ch != null) {
                     String activity = ch.currentActivity();
-                    sb.append("此刻").append(activity == null || activity.isBlank()
-                            ? "正在忙自己的事" : activity.trim());
+                    sb.append(" is right now ").append(activity == null || activity.isBlank()
+                            ? "busy with their own affairs" : activity.trim());
                     if (ch.location() != null && !ch.location().isBlank()) {
-                        sb.append("，在").append(ch.location().trim());
+                        sb.append(", at ").append(ch.location().trim());
                     }
                 }
             }
-            sb.append("。有几个人正在说话，问其要不要接话。");
+            sb.append(". Several people are talking nearby; ask whether this character wants to join in.");
             return sb.toString();
         } catch (Exception e) {
             log.debug("[社交意愿] 群聊情境文本构造失败（占位，零阻断）: {}", e.getMessage());
-            return "该角色此刻正在忙自己的事。有几个人正在说话，问其要不要接话。";
+            return "This character is busy with their own affairs. Several people are talking nearby;"
+                    + " ask whether this character wants to join in.";
         }
     }
 
-    /** 拒绝文本理由短语（boolean 判定不输出理由；按处置给通用措辞）。 */
-    private String denialReasonOf(com.holzyn.actor.shared.dto.SocialWillingnessView wr) {
-        return "正忙，无暇应答";
+    /**
+     * In-world refusal clause that follows the character name inside the parenthesised beat.
+     *
+     * <p>The engine used to hand {@code "busy and cannot answer"} to the renderer, so a refused
+     * player read an English internal token in the message body (and the same token went into the
+     * denial chain's memory). The clause now names what the character is busy with, and the shape
+     * is keyed on the character so one character stays recognisable while different characters do
+     * not all refuse with the same sentence.</p>
+     *
+     * @param characterId the refusing character (null falls back to a generic clause)
+     * @return Chinese clause without the surrounding parentheses
+     */
+    private String denialReasonOf(Long characterId) {
+        String activity = "";
+        try {
+            CharacterProfileView ch = characterId == null ? null : characterQueryPort.profileOf(characterId);
+            activity = ch == null || ch.currentActivity() == null ? "" : ch.currentActivity().trim();
+        } catch (Exception e) {
+            log.debug("[对话][社交意愿] 当前活动读取失败（改用通用措辞）: {}", e.getMessage());
+        }
+        activity = refusalActivity(activity);
+        boolean second = characterId != null && Math.floorMod(characterId.intValue(), 2) == 0;
+        if (activity.isEmpty()) {
+            return second ? "没抬头，只嗯了一声" : "正忙着自个儿的事，没应声";
+        }
+        return second
+                ? "没顾上抬头，手头是「" + activity + "」"
+                : "正忙着，手头是「" + activity + "」，没应声";
+    }
+
+    /** Cuts a refusal clause's activity to one short phrase, dropping trailing punctuation. */
+    private static String refusalActivity(String activity) {
+        if (activity == null) {
+            return "";
+        }
+        String text = activity.trim().replaceAll("[。！？；，、\\s]+$", "");
+        return text.length() > 24 ? text.substring(0, 24) : text;
     }
 
     /** 角色类型（npc:{id} 不再编码类型，情绪评估/连锁需要行内 type；未知返回 null）。 */
@@ -3977,25 +4513,41 @@ public class RoleplayService {
         if (!hasLocation && !hasTime) {
             return null;
         }
-        String locText = hasLocation ? location : "通过手机等远程通讯软件进行对话（远程通话/文字消息，非面对面）";
-        String timeText = hasTime ? time : "未指定";
-        return "【当前对话场景】本次对话发生的地点：" + locText + "；发生时间（世界时间）：" + timeText
-                + "。请严格按照该场景与时间进行角色扮演：若为面对面场景，请自然地描述周围环境、光线、声音、"
-                + "在场人物等细节；若为远程通讯（手机/文字消息/语音通话），请体现通讯方式的质感与距离感，"
-                + "不要凭空描述未出现在场景中的画面。";
+        String locText = hasLocation ? location
+                : "talking over a phone or messaging app (remote call or text, not face to face)";
+        String timeText = hasTime ? time : "unspecified";
+        return "[Current scene] This conversation takes place at: " + locText
+                + "; at this world time: " + timeText
+                + ". Play strictly inside that scene and time: in a face-to-face scene, describe the"
+                + " surroundings, light, sounds and who is present naturally; over remote channels"
+                + " (phone, text, voice call), convey the texture and distance of the medium. Never"
+                + " describe a picture that is not part of the scene.";
     }
 
     /**
-     * 解析群聊成员的对话系统 Prompt（B5 成员类型化）。
+ * 解析群聊成员的对话系统 Prompt（成员类型化）。
      */
     private String resolveCharacterSystemPrompt(ConversationView conv, ConversationMemberView member) {
         // ：类型值字面量统一走 NpcRefs.normalizeType（member_type 既有值以 common 为准）
         String type = com.holzyn.actor.shared.util.NpcRefs.normalizeType(member.memberType());
-        return roleplayContextService.resolveCharacterPrompt(conv.projectId(), type, member.characterId());
+        long gameDay = 0L;
+        try {
+            Long gs = worldClockService == null ? null
+                    : worldClockService.currentEngineGameSecond(conv.projectId());
+            if (gs != null) {
+                gameDay = Math.floorDiv(gs, 86400L);
+            }
+        } catch (Exception e) {
+            gameDay = 0L;
+        }
+        List<ConversationTurnView> scene = GroupChatContext.currentEpisode(
+                conversationPort.turnsOf(conv.id()));
+        return roleplayContextService.resolveCharacterPrompt(conv.projectId(), type,
+                member.characterId(), gameDay, scene);
     }
 
     /**
-     * 成员显示名（B5）：member_name 快照优先，否则双查（先特殊角色表再普通 NPC 表）。
+ * 成员显示名：member_name 快照优先，否则双查（先特殊角色表再普通 NPC 表）。
      */
     private String memberName(ConversationMemberView member) {
         if (member.memberName() != null && !member.memberName().isBlank()) {
@@ -4005,7 +4557,7 @@ public class RoleplayService {
     }
 
     /**
-     * 消息归属角色名（B5）：按会话成员类型解析名字（双查兜底）。
+ * 消息归属角色名：按会话成员类型解析名字（双查兜底）。
      */
     private String memberNameOf(Long memberId, ConversationView conv) {
         if (memberId == null) {
@@ -4122,55 +4674,52 @@ public class RoleplayService {
 
     // ==================== 私有辅助（演化， 收编 WorldEvolutionService） ====================
 
-    /**
-     * 角色人设摘要（从角色卡提取关键信息；无卡时用档案 detail）。
-     */
+    /** Persona summary drawn from the character card; the profile detail is the fallback. */
     private String personaSummary(Long characterId) {
         CharacterProfileView ch = characterQueryPort.profileOf(characterId);
         if (ch == null) return "";
-        if (personaService != null) {
-            try {
-                StringBuilder sb = new StringBuilder();
-                sb.append("身份：").append(personaService.textOf(characterId, "无头衔", "dims", "identity", "identity_title"))
-                        .append("；社会阶层：").append(personaService.textOf(characterId, "未知", "dims", "identity", "social_class"));
-                sb.append("\n性格特质：").append(String.join("、", personaService.textsOf(characterId, "dims", "personality", "traits_summary")));
-                sb.append("\n目标：").append(String.join("、", personaService.textsOf(characterId, "dims", "values", "life_goals")));
-                sb.append("\n说话风格：").append(personaService.textOf(characterId, "自然", "dims", "voice", "register"));
-                return sb.toString();
-            } catch (Exception e) {
-                // 忽略，降级
-            }
+        try {
+            StringBuilder sb = new StringBuilder();
+            sb.append("Title: ").append(personaService.textOf(characterId, "untitled", "dims", "identity", "identity_title"))
+                    .append("; social class: ").append(personaService.textOf(characterId, "unknown", "dims", "identity", "social_class"));
+            sb.append("\nTraits: ").append(String.join(", ", personaService.textsOf(characterId, "dims", "personality", "traits_summary")));
+            sb.append("\nGoals: ").append(String.join(", ", personaService.textsOf(characterId, "dims", "values", "life_goals")));
+            sb.append("\nSpeech style: ").append(personaService.textOf(characterId, "natural", "dims", "voice", "register"));
+            return sb.toString();
+        } catch (Exception e) {
+            // Ignore and fall back to the profile detail.
         }
-        return "档案：" + (ch.detail() == null ? "" : ch.detail());
+        return "Profile: " + (ch.detail() == null ? "" : ch.detail());
     }
 
     /**
-     * 组装场景背景（演化场景 + 演化背景叠加； 收编 {@code WorldEvolutionService.buildSceneBackground}）。
+     * Compose the scene background: the evolution scene plus the evolution's own background.
      */
     private String buildSceneBackground(Long sceneId, String background) {
         StringBuilder sb = new StringBuilder();
         if (sceneId != null) {
             WorldSceneView s = worldEvolutionPort.scene(sceneId);
             if (s != null) {
-                sb.append("地点：").append(s.name());
-                if (s.description() != null) sb.append("（").append(s.description()).append("）");
-                if (s.background() != null) sb.append("\n场景背景：").append(s.background());
+                sb.append("Place: ").append(s.name());
+                if (s.description() != null) sb.append(" (").append(s.description()).append(")");
+                if (s.background() != null) sb.append("\nScene background: ").append(s.background());
             }
         } else {
-            sb.append("全局（世界）演化，无固定地点。");
+            sb.append("A global (world-wide) evolution with no fixed place.");
         }
         if (background != null && !background.isBlank()) {
-            sb.append("\n本场设定：").append(background);
+            sb.append("\nScene premise: ").append(background);
         }
         return sb.toString();
     }
 
     /**
-     * 角色名解析。
+     * Character name, with a placeholder when the id is missing.
      */
     private String charName(Long characterId) {
-        if (characterId == null) return "系统";
-        return (characterQueryPort.nameOf(characterId) == null ? "角色 " + characterId : characterQueryPort.nameOf(characterId));
+        if (characterId == null) return "system";
+        return (characterQueryPort.nameOf(characterId) == null
+                ? "character " + characterId : characterQueryPort.nameOf(characterId));
     }
 
     /**
@@ -4223,15 +4772,62 @@ public class RoleplayService {
     }
 
     /**
-     * 消息类型中文标签。
+     * Type label used in prompt history lines.
      */
     private String typeLabel(String type) {
         return switch (type == null ? "" : type) {
-            case "action" -> "行动";
-            case "system" -> "系统";
-            case "event" -> "事件";
-            default -> "对话";
+            case "action" -> "action";
+            case "system" -> "system";
+            case "event" -> "event";
+            default -> "dialogue";
         };
+    }
+
+    /**
+     * 会话里是否还有别的在场成员（只有一个人时，「连说两句」是唯一选项，不该拦）。
+     *
+     * @param conv 会话
+     *
+     * @return true=成员数 ≥2
+     */
+    private boolean hasOtherMembers(ConversationView conv) {
+        try {
+            return conv != null && conv.id() != null
+                    && conversationPort.activeMembersOf(conv.id()).size() > 1;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /**
+     * 会话里上一条有内容的发言是否出自同一角色（连选判据）。
+     *
+     * <p>读的是<b>已落库的历史</b>而不是本轮内存状态：模型/通道把同一角色写了两条时，
+     * 第一条已经落库，只有回读历史才看得见。</p>
+     *
+     * @param conversationId 会话 ID
+     *
+     * @param characterId    本轮发言角色
+     *
+     * @return true=上一位发言者就是自己
+     */
+    private boolean isConsecutiveSameSpeaker(Long conversationId, Long characterId) {
+        if (conversationId == null || characterId == null) {
+            return false;
+        }
+        try {
+            java.util.List<ConversationTurnView> history = conversationPort.turnsOf(conversationId);
+            for (int i = history.size() - 1; i >= 0; i--) {
+                ConversationTurnView turn = history.get(i);
+                if (turn == null || turn.content() == null || turn.content().isBlank()) {
+                    continue;
+                }
+                return characterId.equals(turn.characterId());
+            }
+        } catch (Exception e) {
+            return false;
+        }
+        return false;
     }
 
     /**
@@ -4260,7 +4856,7 @@ public class RoleplayService {
         if (conversationId == null || characterId == null || content == null || content.isBlank()) {
             return false;
         }
-        String norm = normalizeLine(content);
+        String norm = normalizeLine(com.holzyn.actor.shared.util.DialogueFormat.speechOnly(content));
         if (norm.length() < 4) {
             return false;
         }
@@ -4272,7 +4868,7 @@ public class RoleplayService {
                     || turn.content().isBlank()) {
                 continue;
             }
-            String prev = normalizeLine(turn.content());
+            String prev = normalizeLine(com.holzyn.actor.shared.util.DialogueFormat.speechOnly(turn.content()));
             if (prev.length() < 4) {
                 continue;
             }
@@ -4345,11 +4941,15 @@ public class RoleplayService {
     }
 
     /**
-     * 跨角色整句搬运判定：本轮内容与最近其他角色的发言互相整句包含（且长度过阈值）→ 视为搬运。
+     * 跨角色整句搬运判定：本轮内容与最近其他角色的发言重复 → 视为搬运。
      *
      * <p>与 {@link #isRepeatedLine} 的分工：那个防「同一个人把同一句再说一遍」，这个防
-     * 「换个人把同一句再说一遍」。只认整句包含关系，不做模糊相似——同一个世界里的两个人
-     * 说同一件事很自然，逐字复用同一句话才是破功的地方。</p>
+     * 「换个人把同一句再说一遍」。两档判据：</p>
+     * <ol>
+     *   <li><b>逐字搬运</b>：连续重合 ≥ {@code MIN_SHARED_FRAGMENT} 字（{@code TextEcho}）；</li>
+     *   <li><b>改写搬运</b>：整句双字组 Dice ≥ {@code CROSS_SPEAKER_ECHO_DICE}——同一条消息
+     *       换个人名、改两个称呼，连续重合掉到十来个字，但整句仍是同一句话。</li>
+     * </ol>
      *
      * @param conversationId 会话 ID
      *
@@ -4363,13 +4963,14 @@ public class RoleplayService {
         if (conversationId == null || content == null || content.isBlank()) {
             return false;
         }
-        String norm = normalizeLine(content);
+        String norm = normalizeLine(com.holzyn.actor.shared.util.DialogueFormat.speechOnly(content));
         if (norm.length() < MIN_SHARED_FRAGMENT) {
             return false;
         }
         java.util.List<ConversationTurnView> history = conversationPort.turnsOf(conversationId);
         int checked = 0;
         java.util.List<String> others = new java.util.ArrayList<>();
+        double bestEcho = 0d;
         for (int i = history.size() - 1; i >= 0 && checked < CROSS_SPEAKER_WINDOW; i--) {
             ConversationTurnView turn = history.get(i);
             if (turn == null || !"assistant".equals(turn.role()) || !"done".equals(turn.status())
@@ -4379,17 +4980,30 @@ public class RoleplayService {
             if (characterId != null && characterId.equals(turn.characterId())) {
                 continue;
             }
-            String prev = normalizeLine(turn.content());
+            String prev = normalizeLine(com.holzyn.actor.shared.util.DialogueFormat.speechOnly(turn.content()));
             if (prev.length() < MIN_SHARED_FRAGMENT) {
                 continue;
             }
             checked++;
-            others.add(turn.content());
+            others.add(com.holzyn.actor.shared.util.DialogueFormat.speechOnly(turn.content()));
+            // 整句相似度：抓「换个人把同一句改几个字再说一遍」（逐字重合判据漏掉的那一档）
+            if (norm.length() >= CROSS_SPEAKER_ECHO_MIN_LEN && prev.length() >= CROSS_SPEAKER_ECHO_MIN_LEN) {
+                bestEcho = Math.max(bestEcho, bigramDice(prev, norm));
+            }
         }
         // V1.3 修 D13：判据从「整句互相包含」改为「连续重合 ≥12 字」——实测搬运常顺手改称呼
         // （「你给我捎句话」→「给大牛捎句话」），整句包含判据会漏，而 12 字连续相同已不可能是巧合。
-        return com.holzyn.actor.shared.util.TextEcho
-                .echoesAny(content, others, MIN_SHARED_FRAGMENT);
+        if (com.holzyn.actor.shared.util.TextEcho
+                .echoesAny(com.holzyn.actor.shared.util.DialogueFormat.speechOnly(content), others, MIN_SHARED_FRAGMENT)) {
+            return true;
+        }
+        // 改写搬运：连续重合不足 12 字，但整句相似度已经高到不像两个人在说话
+        if (bestEcho >= CROSS_SPEAKER_ECHO_DICE) {
+            log.info("[群聊] 本轮与他人台词整句高度相似（Dice={}），按搬运处理：会话={}",
+                    String.format(java.util.Locale.ROOT, "%.2f", bestEcho), conversationId);
+            return true;
+        }
+        return false;
     }
 
     /**

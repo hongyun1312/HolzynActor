@@ -18,11 +18,11 @@
 
 package com.holzyn.actor.domain.character.service;
 
-import com.holzyn.actor.shared.dto.LineageEdgeView;
-import com.holzyn.actor.shared.dto.WorldMesoGroupView;
-import com.holzyn.actor.shared.dto.WorldMesoMembershipView;
-import com.holzyn.actor.shared.port.GrowthLineagePort;
-import com.holzyn.actor.shared.port.WorldMesoPort;
+import com.holzyn.actor.shared.dto.growth.LineageEdgeView;
+import com.holzyn.actor.shared.dto.world.WorldMesoGroupView;
+import com.holzyn.actor.shared.dto.world.WorldMesoMembershipView;
+import com.holzyn.actor.shared.port.growth.GrowthLineagePort;
+import com.holzyn.actor.shared.port.world.WorldMesoPort;
 import com.holzyn.actor.shared.util.NpcRefs;
 import com.holzyn.actor.domain.character.vo.CharacterRelationGraphVO;
 import com.holzyn.actor.domain.npc.profile.entity.ActorCharacter;
@@ -42,7 +42,7 @@ import java.util.Set;
  * 关系拓扑节点「附加语义」解析器（UI V3.0 · 关系工作台只增不改新增）。
  *
  * <p><b>为什么需要它</b>：重做前的关系拓扑只有「姓名 + 重要度 + 圆点」三种可编码信息，
- * 关系表为空时整块画布就是一片孤立圆点（实测：青禾村 17 节点 / 0 关系），界面看上去像坏了。
+ * 关系表为空时整块画布就是一片孤立圆点（实测：某世界 17 节点 / 0 关系），界面看上去像坏了。
  * 而「谁和谁是一拨人」这件事世界内核里<b>本来就有真实答案</b>：</p>
  * <ul>
  * <li><b>中观组织</b>：{@code actor_meso_membership}（active 成员关系）× {@code actor_meso_group}

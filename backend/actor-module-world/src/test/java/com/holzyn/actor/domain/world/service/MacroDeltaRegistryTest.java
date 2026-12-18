@@ -15,8 +15,8 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.when;
 
 /**
- * 可扩展入账协议注册表单元测试（宏观社会演化系统 M6.5a，domain/world/service，同包）。
- * <p>职责：验证种子匹配（M2 映射迁移语义一致）、关键词命中抑制纯类型规则（防双入账）、
+ * 可扩展入账协议注册表单元测试（宏观社会演化系统.5a，domain/world/service，同包）。
+ * <p>职责：验证种子匹配（映射迁移语义一致）、关键词命中抑制纯类型规则（防双入账）、
  * 占位符（{{faction}}/{{topIssue}}）、DB 项目覆盖、热更新缓存失效、关键词 JSON 工具。</p>
  */
 class MacroDeltaRegistryTest {
@@ -32,7 +32,7 @@ class MacroDeltaRegistryTest {
         when(ruleRepository.findByProjectIdOrderByIdAsc(anyLong())).thenReturn(List.of());
     }
 
-    /** trade 类型 → 经济三指标（M2 语义一致）。 */
+    /** trade 类型 → 经济三指标（语义一致）。 */
     @Test
     void tradeTypeHitsEconomyThreeIndicators() {
         List<MacroDeltaRegistry.Hit> hits = MacroDeltaRegistry.seedLookup("在集市经营米行", "trade");
@@ -93,7 +93,7 @@ class MacroDeltaRegistryTest {
         assertTrue(MacroDeltaRegistry.seedLookup(null, null).isEmpty());
     }
 
-    /** M3：移动行为按文本入账（走路/赶路/前往 → economy.market_activity）。 */
+    /** 移动行为按文本入账（走路/赶路/前往 → economy.market_activity）。 */
     @Test
     void moveKeywordsBookToMarketActivity() {
         List<MacroDeltaRegistry.Hit> walk = MacroDeltaRegistry.seedLookup("正走在路上，去医馆", "move");

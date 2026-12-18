@@ -22,30 +22,31 @@ import com.holzyn.actor.domain.world.entity.ActorStoryPlan;
 import com.holzyn.actor.domain.world.entity.ActorWorldLocation;
 import com.holzyn.actor.domain.world.entity.ActorWorldSetting;
 import com.holzyn.actor.shared.view.WorldCategory;
-import com.holzyn.actor.shared.view.WorldTone;
+import com.holzyn.actor.shared.view.WorldMode;
 import com.holzyn.actor.domain.world.repository.ActorStoryPlanRepository;
 import com.holzyn.actor.domain.world.repository.ActorWorldSettingRepository;
 import com.holzyn.actor.domain.world.repository.WorldLocationRepository;
 import com.holzyn.actor.domain.world.service.LocationNormalizationService;
-import com.holzyn.actor.shared.dto.RegionGeometry;
-import com.holzyn.actor.shared.dto.StoryPlanCommand;
-import com.holzyn.actor.shared.dto.StoryPlanView;
-import com.holzyn.actor.shared.dto.WorldLocationCommand;
-import com.holzyn.actor.shared.dto.WorldLocationView;
-import com.holzyn.actor.shared.dto.WorldSettingCommand;
-import com.holzyn.actor.shared.dto.WorldSettingView;
-import com.holzyn.actor.shared.port.WorldSeedPort;
+import com.holzyn.actor.shared.dto.world.RegionGeometry;
+import com.holzyn.actor.shared.dto.world.StoryPlanCommand;
+import com.holzyn.actor.shared.dto.world.StoryPlanView;
+import com.holzyn.actor.shared.dto.world.WorldLocationCommand;
+import com.holzyn.actor.shared.dto.world.WorldLocationView;
+import com.holzyn.actor.shared.dto.world.WorldSettingCommand;
+import com.holzyn.actor.shared.dto.world.WorldSettingView;
+import com.holzyn.actor.shared.port.worldgen.WorldSeedPort;
+import lombok.extern.slf4j.Slf4j;
 
 import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 世界种子数据端口的过渡实现（R7 随 world/project 构件收口）。
+ * 世界种子数据端口的过渡实现（随 world/project 构件收口）。
  *
  * <p><b>为什么设定的写入走 {@code ProjectService.saveWorldSetting} 而不是直接写仓储</b>：
  * 那个方法是<b>既有的唯一写入口</b>——它自己带版本化覆盖语义、提交后的常识向量化动作、
  * 以及 {@code WorldSettingDTO} 的字段校验。绕过它直接 {@code repository.save} 会造出第二条写路径
- * （AGENTS §8.1.4），而且丢掉「保存后触发向量化」这个副作用。B11 project 构件收口时这条写路径
+ * （AGENTS §8.1.4），而且丢掉「保存后触发向量化」这个副作用。 project 构件收口时这条写路径
  * 会整体迁到 world，届时只换适配器实现，契约不动。</p>
  *
  * <p><b>为什么地点与故事规划直接写仓储</b>：这两个领域当前没有门面服务（地点只有归一服务，
@@ -55,6 +56,7 @@ import java.util.List;
  * <p><b>为什么版本号在适配器里算</b>：{@code nextVersion} 是「同一项目的历史链」规则，
  * 属于 world 表的写入语义。放到 worldgen 侧会让两个写者（人工保存 + 生成落库）各算一套版本。</p>
  */
+@Slf4j
 public class WorldSeedPortAdapter implements WorldSeedPort {
 
     /** 世界设定仓储（最新版读写；设定表的唯一写入口在本适配器） */
@@ -114,13 +116,36 @@ public class WorldSeedPortAdapter implements WorldSeedPort {
             target.setVersion(1);
         }
         target.setName(command.name());
-        // 世界类别固定八类：非空就必须能归一成那八个标签之一，归不了一律抛业务异常（HTTP 400）。
-        // 为什么用 require 而不是 normalize：normalize 会把不认识的题材静默丢成 null，
-        // 用户以为选上了、实际没落库；require 直接回「只能从这八类里选」，前端就能提示补选。
+        // Genre is fixed to eight labels. A user form is rejected outright so the picker can ask
+        // again; a worldgen confirm narrows and keeps what the world already carries, because that
+        // run has already been paid for and answers only once (see WorldCategory.narrowOrKeep).
         String genre = command.genre() == null ? "" : command.genre().trim();
-        target.setGenre(genre.isEmpty() ? null : WorldCategory.require(genre));
-        // 世界程度：空值按 standard 落库（显式写下来，避免「空=未设置」与「空=标准」两种语义混用）
-        target.setTone(WorldTone.ofCode(command.tone()).code());
+        boolean fromWorldgen = command.worldgenTaskId() != null;
+        if (fromWorldgen) {
+            target.setGenre(WorldCategory.narrowOrKeep(genre, target.getGenre()));
+        } else {
+            target.setGenre(genre.isEmpty() ? null : WorldCategory.require(genre));
+        }
+        // 世界模式：创建时写入，之后一律沿用已有值（模式不可更改——工作流、初始化步骤、
+        // 页面集与引擎子系统都按它定型，中途改等于把世界换成另一个）
+        String requested = command.worldMode() == null ? "" : command.worldMode().trim();
+        WorldMode existing = WorldMode.find(target.getWorldMode()).orElse(null);
+        WorldMode resolved = existing != null ? existing
+                : (requested.isEmpty() ? WorldMode.NORMAL : WorldMode.ofCode(requested));
+        if (existing != null && !requested.isEmpty() && !existing.code().equalsIgnoreCase(requested)
+                && !existing.label().equals(requested)) {
+            log.debug("[世界设定] 忽略模式修改请求：project={}, 已有={}, 请求={}",
+                    command.projectId(), existing.code(), requested);
+        }
+        target.setWorldMode(resolved.code());
+        // Output language: the request wins when present (it is user-editable), otherwise keep the
+        // stored value, otherwise the default. Unknown values are normalised here so a hand-edited
+        // database or an old import package can never inject a third language into the prompts.
+        String requestedLanguage = command.contentLanguage() == null ? "" : command.contentLanguage().trim();
+        com.holzyn.actor.shared.view.ContentLanguage language = requestedLanguage.isEmpty()
+                ? com.holzyn.actor.shared.view.ContentLanguage.ofCode(target.getContentLanguage())
+                : com.holzyn.actor.shared.view.ContentLanguage.ofCode(requestedLanguage);
+        target.setContentLanguage(language.code());
         target.setEra(command.era());
         target.setGeography(command.geography());
         target.setFactions(command.factions());
@@ -309,11 +334,7 @@ public class WorldSeedPortAdapter implements WorldSeedPort {
      * @return 视图
      */
     private static WorldSettingView toView(ActorWorldSetting setting) {
-        return new WorldSettingView(setting.getId(), setting.getProjectId(), setting.getVersion(),
-                setting.getName(), setting.getGenre(), setting.getTone(), setting.getEra(), setting.getGeography(),
-                setting.getFactions(), setting.getMagicSystem(), setting.getCulture(), setting.getHistory(),
-                setting.getFreeText(), setting.getCommonKnowledge(), setting.getCommonKnowledgeAt(),
-                setting.getStatus(), setting.getWorldgenTaskId(), setting.getCreatedAt(), setting.getUpdatedAt());
+        return com.holzyn.actor.domain.world.service.WorldSettingViews.of(setting);
     }
 
     /**

@@ -1,26 +1,26 @@
-【任务】
-你是一位世界设定整理专家。请阅读以下世界观文件，将其内容【总结并分段】为七个部分，严格输出一个 JSON 对象。
+[Task]
+You are an expert at organising world settings. Read the world-building file below and [summarise it into seven sections]. Output a strict JSON object.
 
-【输入】
+[Input]
 
 {{files_content}}
-【要求】
-1. 总结必须忠实于原文，不得编造原文不存在的设定；内容不足的分段可为空字符串或简短描述。
-2. 各分段应尽量完整覆盖原文对应章节，不要遗漏重要信息。
-3. 角色信息分段请完整保留角色详细信息（姓名/身份/性格/能力/经历/关系等），后续会逐个提取角色，丢失即角色缺失。
+[Requirements]
+1. The summary must stay faithful to the original and invent no setting that is not there; a section with little material may be an empty string or a short description.
+2. Each section should cover its corresponding part of the original as fully as possible, missing nothing important.
+3. Keep the character section in full (names, standing, personality, ability, history, relationships): characters are extracted one by one later, and anything lost here is a character lost.
 
-【输出】
+[Output]
 {
-  "projectName": "项目名称（从内容或文件名推断）",
-  "projectSummary": "项目概要（100 字内）",
-  "worldName": "世界观名称",
-  "genre": "题材",
-  "era": "时代背景",
-  "geography": "地理设定（地理/地图/地貌/生态/版图，忠实概括原文）",
-  "factions": "势力格局（势力/阵营/组织/政治格局，忠实概括原文）",
-  "magicSystem": "规则体系（规则/体系/能力/法则/魔法/科技，忠实概括原文）",
-  "culture": "社会文化（文化/风俗/民俗/社会/传统/信仰，忠实概括原文）",
-  "history": "历史脉络（历史/脉络/纪元/大事/时间线，忠实概括原文）",
-  "supplement": "补充设定（上述六类之外的其他设定内容，如实收录）",
-  "characters": "角色信息（文件中出现的全部角色设定原文，尽量完整保留每个角色的详细信息，不要压缩丢失）"
+  "projectName": "project name (worked out from the content or the file name)",
+  "projectSummary": "project summary (within 100 characters)",
+  "worldName": "name of the world",
+  "genre": "genre",
+  "era": "era",
+  "geography": "geography (land, map, landform, ecology, territory: a faithful summary)",
+  "factions": "powers (powers, factions, organisations, political order: a faithful summary)",
+  "magicSystem": "system of rules (rules, systems, abilities, laws, magic, technology: a faithful summary)",
+  "culture": "society and culture (culture, customs, folkways, society, tradition, faith: a faithful summary)",
+  "history": "historical thread (history, eras, great events, timeline: a faithful summary)",
+  "supplement": "anything else (setting material outside the six above, recorded as it stands)",
+  "characters": "character information (the original text of every character in the file, keeping each one's detail as fully as possible rather than compressing it away)"
 }

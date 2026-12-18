@@ -19,10 +19,10 @@
 package com.holzyn.actor.domain.worldmap.service;
 
 import com.holzyn.actor.shared.error.BizException;
-import com.holzyn.actor.shared.dto.CharacterProfileView;
-import com.holzyn.actor.shared.dto.WorldLocationView;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
+import com.holzyn.actor.shared.dto.world.WorldLocationView;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
-import com.holzyn.actor.shared.port.LocationQueryPort;
+import com.holzyn.actor.shared.port.world.LocationQueryPort;
 import com.holzyn.actor.domain.sandbox.entity.ActorSandboxScene;
 import com.holzyn.actor.domain.sandbox.entity.ActorSandboxState;
 import com.holzyn.actor.domain.sandbox.repository.ActorSandboxSceneRepository;
@@ -45,11 +45,11 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 世界地图只读查询服务（位置移动与地图生成系统 · M1~M3）——新首页 2D 地图 / 图谱 /
+ * 世界地图只读查询服务（位置移动与地图生成系统 · ~）——新首页 2D 地图 / 图谱 /
  * 感知空间段的数据门面。
  * <p>数据源：actor_sandbox_scene.layout_json（regions/roads/placements）+ actor_npc_home/
  * actor_home_member（住所与住户）+ actor_world_location（地点坐标区）。纯只读零写零 AI。</p>
- * <p><b>M3 感知联动扩展（只读门面）</b>：区域反查 {@link #regionAt}（坐标→区域口语描述）、
+ * <p><b> 感知联动扩展（只读门面）</b>：区域反查 {@link #regionAt}（坐标→区域口语描述）、
  * 八方位 {@link #bearing}（东/南/西/北/东南…）、路程口语化 {@link #distanceText}（步/里）、
  * 距离分级 {@link #distanceGrade}（近/中/远）、附近角色 {@link #nearbyRefs}（途中可见用）。
  * 坐标域对齐：沙盘中心化坐标（posX/posZ）↔ 地图坐标 [0, scene_size) 换算见
@@ -87,14 +87,14 @@ public class WorldMapQueryService {
     private com.holzyn.actor.domain.mapgen.repository.ActorMapFeatureRepository featureRepository;
 
     /**
-     * 沙盘状态仓库（M3 附近角色查询——途中可见/途中遭遇用；字段注入保持构造器不变，
+ * 沙盘状态仓库（附近角色查询——途中可见/途中遭遇用；字段注入保持构造器不变，
      * 存量单测零改动；null=未装配跳过附近角色查询）
      */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private ActorSandboxStateRepository sandboxStateRepository;
 
     /**
-     * 沙盘状态服务（M3 哈希派生兜底——坐标反查/附近角色查询无沙盘行时派生兜底；
+ * 沙盘状态服务（哈希派生兜底——坐标反查/附近角色查询无沙盘行时派生兜底；
      * 字段注入保持构造器不变，null=未装配跳过兜底）
      */
     @org.springframework.context.annotation.Lazy
@@ -113,7 +113,7 @@ public class WorldMapQueryService {
     }
 
     /**
-     * 地点名反查地点 ID（M3 决策情境路程远近：候选 target=地点名 → locationId；精确匹配，
+ * 地点名反查地点 ID（决策情境路程远近：候选 target=地点名 → locationId；精确匹配，
      * 无命中返回 null；失败返回 null 零阻断）。
      *
      * @param projectId 项目 ID
@@ -140,7 +140,7 @@ public class WorldMapQueryService {
     }
 
     /**
-     * 目标路程远近（M3 §4.5 ③，决策情境路程远近）：角色当前沙盘坐标 → 目标地点（区域中心，
+ * 目标路程远近（§4.5 ③，决策情境路程远近）：角色当前沙盘坐标 → 目标地点（区域中心，
      * 地图坐标转中心化比较）→ 距离分级「近(≤50m)/中(≤200m)/远(&gt;200m)」+ 口语化路程。
      * <p>数据源：actor_world_location 区域中心；地点无区域中心/仓库未装配 → 返回 null
      * （调用方不附加距离标注）。坐标统一中心化域比较。</p>
@@ -176,10 +176,10 @@ public class WorldMapQueryService {
         }
     }
 
-    // ==================== M3 感知联动：只读门面纯函数 ====================
+    // ==================== 感知联动：只读门面纯函数 ====================
 
     /**
-     * 区域反查（M3）：沙盘中心化坐标 → 命中区域（地图坐标 [0, scene_size) 域比较）。
+ * 区域反查：沙盘中心化坐标 → 命中区域（地图坐标 [0, scene_size) 域比较）。
      * <p>坐标换算：沙盘中心化 + size/2 → 地图坐标；遍历该项目全部地点区域，
      * 命中条件 = 坐标到区域中心直线距离 ≤ 区域半径（半径缺省 12）。返回区域口语描述
      * （regionDesc 优先，无则地点名）。无命中返回 null（感知回退「在{地点名}」）。</p>
@@ -305,7 +305,7 @@ public class WorldMapQueryService {
     }
 
     /**
-     * 八方位（M3，纯静态）：从 (fromX, fromZ) 指向 (toX, toZ) 的方位中文（东/东南/南/西南/西/西北/北/东北）。
+ * 八方位（纯静态）：从 (fromX, fromZ) 指向 (toX, toZ) 的方位中文（东/东南/南/西南/西/西北/北/东北）。
      *
      * @param fromX 起点 X
      *
@@ -335,7 +335,7 @@ public class WorldMapQueryService {
     }
 
     /**
-     * 路程口语化（M3，纯静态）：米 → 步/里（距离 ÷ 0.6m 取整为步，≥100 步进里）。
+ * 路程口语化（纯静态）：米 → 步/里（距离 ÷ 0.6m 取整为步，≥100 步进里）。
      * <p>对齐感知纪律「不给精确坐标，只给方位/路程口语」——感知/对话素材用。</p>
      *
      * @param meters 距离（米；&lt;=0 回退「几步路」）
@@ -367,7 +367,7 @@ public class WorldMapQueryService {
     }
 
     /**
-     * 距离分级（M3，纯静态）：近(≤50m)/中(≤200m)/远(&gt;200m)——决策情境路程远近（§4.5 ③）。
+ * 距离分级（纯静态）：近(≤50m)/中(≤200m)/远(&gt;200m)——决策情境路程远近（§4.5 ③）。
      *
      * @param meters 距离（米）
      *
@@ -384,7 +384,7 @@ public class WorldMapQueryService {
     }
 
     /**
-     * 附近角色（M3 途中可见/途中遭遇）：以沙盘中心化坐标为中心，返回距离 ≤ 阈值（格）的
+ * 附近角色（途中可见/途中遭遇）：以沙盘中心化坐标为中心，返回距离 ≤ 阈值（格）的
      * 其他角色 ref 列表（排除 excludeRef）。
      * <p>数据源：沙盘状态行（posX/posZ 权威坐标，含移动插值中角色）；无沙盘行/仓库未装配
      * → 空列表（fail-open，感知不因途中可见失败而阻断）。</p>

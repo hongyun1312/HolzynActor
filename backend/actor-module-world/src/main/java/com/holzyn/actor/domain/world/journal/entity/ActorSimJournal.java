@@ -30,7 +30,7 @@ import lombok.Data;
 import java.time.LocalDateTime;
 
 /**
- * 模拟账本行，对应表 {@code actor_sim_journal}（R4a-A3；迁移 {@code V219}）。
+ * 模拟账本行，对应表 {@code actor_sim_journal}（迁移 {@code V219}）。
  *
  * <p><b>与 {@code actor_event} 的分工</b>：那是「给人看的事件流」（幂等键 + 滚动淘汰 + 只有
  * {@code game_hour}），这是「可按秒回放的追加账本」。两者目的不同，本表不替代、不回填、
@@ -93,7 +93,7 @@ public class ActorSimJournal {
     /** 落账的真实时刻（保留策略按它滚动，不按游戏秒——游戏倍率会让「30 游戏日」长短不一）。 */
     @Column(name = "created_at", nullable = false)
     private LocalDateTime createdAt;
-    /** 乐观锁版本号（R5 标准列）：JPA {@code @Version} 维护，每次更新 +1。 */
+    /** 乐观锁版本号（标准列）：JPA {@code @Version} 维护，每次更新 +1。 */
     @Version
     @Column(name = "row_version", nullable = false)
     private long rowVersion;

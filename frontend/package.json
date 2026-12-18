@@ -1,6 +1,6 @@
 {
   "name": "holzyn-actor-frontend",
-  "version": "1.1.4-beta.1",
+  "version": "1.1.5-beta.1",
   "private": true,
   "type": "module",
   "scripts": {
@@ -12,6 +12,14 @@
     "format": "prettier --write \"src/**/*.{js,vue,css}\"",
     "format:check": "prettier --check \"src/**/*.{js,vue,css}\"",
     "check:size": "node scripts/check-vue-size.mjs",
+    "check:i18n": "node scripts/check-i18n.mjs",
+    "check:api": "node scripts/check-api-exports.mjs",
+    "check:mirror": "node scripts/check-mirror-drift.mjs",
+    "check:worldName": "node scripts/check-world-name.mjs",
+    "check:copy": "node scripts/check-copy.mjs",
+    "check:layout": "node scripts/check-layout.mjs",
+    "check:tokens": "node scripts/check-tokens.mjs",
+    "check": "npm run check:i18n && npm run check:copy && npm run check:layout && npm run check:tokens && npm run check:api && npm run check:mirror && npm run check:worldName && npm run check:size && npm run lint",
     "prepare": "cd .. && husky"
   },
   "dependencies": {
@@ -25,6 +33,7 @@
     "pinia": "^4.0.2",
     "pixi.js": "^8.22.0",
     "vue": "^3.5.41",
+    "vue-i18n": "^11.4.24",
     "vue-router": "^5.2.0"
   },
   "devDependencies": {

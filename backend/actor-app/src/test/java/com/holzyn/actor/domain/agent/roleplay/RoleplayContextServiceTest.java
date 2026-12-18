@@ -4,7 +4,7 @@ import com.holzyn.actor.domain.growth.persona.service.PersonaService;
 import com.holzyn.actor.domain.npc.profile.repository.ActorCharacterRepository;
 import com.holzyn.actor.domain.npc.profile.entity.ActorCharacter;
 import com.holzyn.actor.domain.project.entity.ActorProject;
-import com.holzyn.actor.shared.port.ProjectPort;
+import com.holzyn.actor.shared.port.project.ProjectPort;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
@@ -13,36 +13,41 @@ import org.springframework.test.util.ReflectionTestUtils;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.when;
 
 /**
- * RoleplayContextService（B5 F4 普通 NPC 档案渲染）单元测试（domain/agent/roleplay）。
- * <p>职责：验证普通 NPC 成员 system_prompt 渲染（姓名/性别/种族含次级种族/年龄/归属/职业/所在地/详情
- * + 世界观片段，修 L-09）与特殊角色成员<b>档案分片渲染</b>（O6 G1a：角色卡 system_prompt 已废弃，
- * 改由 {@code PersonaService.renderShardsForScene(id, "dialog_system")} 按场景产出）、世界观片段节选。</p>
+ * Unit tests for RoleplayContextService, the F4 profile rendering for ordinary NPCs, in domain/agent/roleplay.
+ *
+ * It verifies the system_prompt rendering of an ordinary NPC member, covering the name, gender, race including the
+ * subrace, age, affiliation, occupation, location and details plus the worldview fragment, which fixes L-09, the persona
+ * shard rendering of a special member, where O6 G1a deprecated the character-card system prompt so that
+ * PersonaService.renderShardsForScene(id, "dialog_system") produces the shards per scene, and the excerpt of the
+ * worldview fragment.
  */
 class RoleplayContextServiceTest {
 
-    private com.holzyn.actor.shared.port.PersonaPort personaService;
+    private com.holzyn.actor.shared.port.growth.PersonaPort personaService;
     private ActorCharacterRepository characterRepository;
-    private com.holzyn.actor.shared.port.ProjectPort projectPort;
+    private com.holzyn.actor.shared.port.project.ProjectPort projectPort;
     private RoleplayContextService service;
 
     @BeforeEach
     void setUp() {
-        personaService = Mockito.mock(com.holzyn.actor.shared.port.PersonaPort.class);
+        personaService = Mockito.mock(com.holzyn.actor.shared.port.growth.PersonaPort.class);
         characterRepository = Mockito.mock(ActorCharacterRepository.class);
-        projectPort = Mockito.mock(com.holzyn.actor.shared.port.ProjectPort.class);
-        //：角色只经 CharacterQueryPort 读——真适配器包住 mock 仓储，测试按仓储打桩
+        projectPort = Mockito.mock(com.holzyn.actor.shared.port.project.ProjectPort.class);
+        // characters are read only through CharacterQueryPort, with the real adapter wrapping the mock
+        // repository, so the test stubs at the repository.
         service = new RoleplayContextService(
                 com.holzyn.actor.testsupport.ViewFixtures.queryPort(characterRepository, null),
                 projectPort);
         ReflectionTestUtils.setField(service, "personaService", personaService);
     }
 
-    /** 构造普通 NPC 档案视图（渲染入口收契约视图，不再收实体） */
-    private com.holzyn.actor.shared.dto.CharacterProfileView npc(String name, String gender, String race,
+    /** Builds an ordinary NPC profile view; since the rendering entry point takes a contract view instead of an entity. */
+    private com.holzyn.actor.shared.dto.character.CharacterProfileView npc(String name, String gender, String race,
                                                                  String subRace, Integer age, String affiliation,
                                                                  String occupation, String location, String detail) {
         return com.holzyn.actor.testsupport.ViewFixtures.profile()
@@ -52,7 +57,7 @@ class RoleplayContextServiceTest {
                 .build();
     }
 
-    /** 仓储行（端口适配器从仓储实体映射出视图，因此打桩仍要实体） */
+    /** A repository row; the port adapter maps the repository entity to a view, so the stub still needs an entity. */
     private ActorCharacter npcRow(String name, String gender, String race, String subRace, Integer age,
                                   String affiliation, String occupation, String location, String detail) {
         ActorCharacter n = new ActorCharacter();
@@ -71,42 +76,45 @@ class RoleplayContextServiceTest {
     }
 
     /**
-     * 普通 NPC 档案渲染：姓名/性别/种族含次级种族/年龄/归属/职业/所在地/详情 + 世界观片段齐全。
+     * Ordinary NPC profile rendering: the name, gender, race including the subrace, age, affiliation, occupation,
+     * location and details, together with the worldview fragment.
      */
     @Test
     void renderCrowdPromptIncludesIdentityAndWorld() {
-        com.holzyn.actor.shared.dto.CharacterProfileView n = npc("林小满", "女", "人族", "汉族", 18, "城南布庄",
+        com.holzyn.actor.shared.dto.character.CharacterProfileView n = npc("林小满", "女", "人族", "汉族", 18, "城南布庄",
                 "账房学徒", "城南街巷", "性子安静，记账时爱走神，常被掌柜唠叨。");
         String prompt = RoleplayContextService.renderCrowdPrompt(n, "一座依山傍水的古城，商贸繁华。");
 
         assertTrue(prompt.contains("林小满"), "含姓名");
         assertTrue(prompt.contains("女"), "含性别");
         assertTrue(prompt.contains("汉族"), "含次级种族（代替一级种族人族）");
-        assertTrue(prompt.contains("18岁"), "含年龄");
+        assertTrue(prompt.contains("18 years old"), "含年龄");
         assertTrue(prompt.contains("城南布庄"), "含归属");
         assertTrue(prompt.contains("账房学徒"), "含职业");
         assertTrue(prompt.contains("城南街巷"), "含所在地");
         assertTrue(prompt.contains("性子安静"), "含角色详情");
         assertTrue(prompt.contains("一座依山傍水的古城"), "含世界观片段");
-        assertTrue(prompt.contains("不要编造"), "含防 OOC 约束");
+        assertTrue(prompt.contains("never invent setting"), "含防 OOC 约束");
     }
 
     /**
-     * 渲染容错：无次级种族用一级种族；空字段跳过不堆砌；null 档案回退提示。
+     * Rendering tolerance: without a subrace the primary race is used, empty fields are skipped rather than padded, and
+     * a null profile falls back to a hint.
      */
     @Test
     void renderCrowdPromptToleratesMissingFields() {
-        com.holzyn.actor.shared.dto.CharacterProfileView n = npc("阿花", null, "妖精", null, null, null, null, null,
+        com.holzyn.actor.shared.dto.character.CharacterProfileView n = npc("阿花", null, "妖精", null, null, null, null, null,
                 null);
         String prompt = RoleplayContextService.renderCrowdPrompt(n, null);
         assertTrue(prompt.contains("阿花"));
         assertTrue(prompt.contains("妖精"), "无次级种族用一级种族");
-        assertTrue(prompt.contains("普通居民"), "空职业回退普通居民");
-        assertTrue(RoleplayContextService.renderCrowdPrompt(null, null).contains("普通居民"), "null 档案回退");
+        assertFalse(prompt.contains("works as"), "空职业不渲染职业标签");
+        assertTrue(RoleplayContextService.renderCrowdPrompt(null, null).contains("ordinary resident"),
+                "null 档案回退");
     }
 
     /**
-     * resolveCharacterPrompt：crowd 成员走档案渲染（mock npc 仓库）。
+     * resolveCharacterPrompt routes a crowd member through profile rendering, with the npc repository mocked.
      */
     @Test
     void resolveCrowdMemberRendersProfile() {
@@ -125,8 +133,53 @@ class RoleplayContextServiceTest {
     }
 
     /**
-     * resolveCharacterPrompt：special 成员走 11 维档案分片渲染（G1a：角色卡 system_prompt 已废弃），
-     * 且按 Prompt 工程规范 V1.0 §1 前置「你是{name}，绝不能跳出角色」角色锚定（SYSTEM 层）。
+     * Residents carry the eleven-dimension persona too: a crowd member's system prompt must include the shards, voice
+     * fingerprint included. Residents and special characters differ only in profile completeness, so leaving the shards
+     * out flattened seven resident speakers of one scene into the same tone.
+     */
+    @Test
+    void resolveCrowdMemberInjectsPersonaShards() {
+        ActorCharacter n = npcRow("阿花", "女", "人族", "汉族", 30, "码头", "搬运工", "东港", "力气大话不多。");
+        when(characterRepository.findById(12L)).thenReturn(Optional.of(n));
+        when(personaService.renderShardsForScene(12L, RoleplayContextService.SCENE_CROWD_DIALOG))
+                .thenReturn("【Voice print】\n句长：5-12 字，一句是一句｜用词：码头白话\n口头禅：「扛得动」、「不碍事」");
+        when(personaService.textsOf(12L, "dims", "voice", "catchphrases"))
+                .thenReturn(java.util.List.of("扛得动", "不碍事"));
+
+        String prompt = service.resolveCharacterPrompt(100L, "crowd", 12L);
+
+        assertTrue(prompt.contains("阿花"), "结构列仍在（姓名/职业）");
+        assertTrue(prompt.contains("搬运工"));
+        assertTrue(prompt.contains("【Voice print】"), "居民档案分片必须进 system prompt");
+        assertFalse(prompt.contains("口头禅"), "原始口头禅列表不得进入 system prompt");
+        assertEquals(1, prompt.split("\\[Catchphrase\\]", -1).length - 1,
+                "配额标记只能出现一次");
+        assertTrue(prompt.contains("扛得动") || prompt.contains("不碍事"),
+                "配额应保留一个候选口头禅");
+    }
+
+    /**
+     * A resident with no archive (blank shard text) degrades to the structure columns, with no orphan shard header.
+     */
+    @Test
+    void resolveCrowdMemberWithoutPersonaFallsBackToStructureColumns() {
+        ActorCharacter n = npcRow("阿花", "女", "人族", "汉族", 30, "码头", "搬运工", "东港", "力气大话不多。");
+        when(characterRepository.findById(12L)).thenReturn(Optional.of(n));
+        when(personaService.renderShardsForScene(12L, RoleplayContextService.SCENE_CROWD_DIALOG))
+                .thenReturn("");
+
+        String prompt = service.resolveCharacterPrompt(100L, "crowd", 12L);
+
+        assertTrue(prompt.contains("阿花"));
+        assertTrue(prompt.contains("力气大话不多"), "详情照常渲染");
+        assertFalse(prompt.contains("语言指纹"), "空分片不得留下孤立段头");
+    }
+
+    /**
+     * resolveCharacterPrompt routes a special member through the eleven-dimension persona shard rendering, since G1a
+     * deprecated the character-card system prompt, and prepends the role anchoring sentence required by section 1 of the
+     * prompt engineering standard V1.0, stating that the model is the named character and must never break character, at
+     * the SYSTEM layer.
      */
     @Test
     void resolveSpecialMemberUsesPersonaShards() {
@@ -140,11 +193,13 @@ class RoleplayContextServiceTest {
         String prompt = service.resolveCharacterPrompt(100L, "special", 3L);
 
         assertTrue(prompt.contains("玄铁"), "special 成员应档案分片渲染");
-        assertTrue(prompt.startsWith("你是玄铁，绝不能跳出角色。"), "system 应以角色锚定开场（规范 §1 SYSTEM 层）");
+        assertTrue(prompt.startsWith("You are 玄铁. Never break character."),
+                "system 应以角色锚定开场（规范 §1 SYSTEM 层）");
     }
 
     /**
-     * 空档案（分片为空串）→ 降级通用世界观提示（数据缺失兜底，不是兼容层）。
+     * An empty persona, whose shards are empty strings, degrades to the generic worldview hint, which is a fallback for
+     * missing data rather than a compatibility layer.
      */
     @Test
     void resolveSpecialMemberFallsBackWhenNoPersona() {
@@ -152,11 +207,13 @@ class RoleplayContextServiceTest {
 
         String prompt = service.resolveCharacterPrompt(100L, "special", 3L);
 
-        assertEquals("你是这个世界中的一位角色，请保持角色身份与世界观一致地进行对话。", prompt);
+        assertEquals("You are a character in this world. Stay in character and consistent with the world"
+                + " setting.", prompt);
     }
 
     /**
-     * 世界观片段节选：项目概要前 N 字 + 省略号；无概要/项目返回 null。
+     * The worldview fragment excerpt takes the first N characters of the project summary followed by an ellipsis, and
+     * returns null without a summary or without a project.
      */
     @Test
     void worldSnippetTruncatesAndToleratesMissing() {

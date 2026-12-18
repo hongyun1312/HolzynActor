@@ -27,7 +27,7 @@ import org.springframework.stereotype.Component;
  * 决策模型接入配置（{@code holzyn.actor.ai.decision.*}）。
  *
  * <p><b>通用化说明</b>：本配置类描述的是「一家可插拔的决策模型」——
- * 具体接哪家由 {@code adapter} 决定（{@code nanojev} / {@code strands-decider-2b} / {@code laya}，
+ * 具体接哪家由 {@code adapter} 决定（{@code local-eval} / {@code strands-decider-2b} / {@code laya}，
  * 见 {@code com.holzyn.actor.ai.decision.adapter}），本类不假设任何单一模型的端点与模型名。</p>
  *
  * <p><b>两种运行形态</b>（{@code mode}）：</p>
@@ -54,7 +54,7 @@ public class DecisionProperties {
     /** 运行形态：api（远端网关）/ local（本机托管模型进程） */
     private String mode = "api";
 
-    /** 适配器 ID（nanojev / strands-decider-2b / laya；空=缺省适配器） */
+    /** 适配器 ID（local-eval / strands-decider-2b / laya；空=缺省适配器） */
     private String adapter = "";
 
     /**
@@ -78,8 +78,8 @@ public class DecisionProperties {
     /** 建连超时（秒，默认 10） */
     private int timeoutConnectSeconds = 10;
 
-    /** 读超时（秒，默认 30：决策模型单次前向数十 ms 级，30s 足够宽松） */
-    private int timeoutReadSeconds = 30;
+    /** Read timeout in seconds (aligned with application.yml; default 60). */
+    private int timeoutReadSeconds = 60;
 
     /** 单次请求总时长上限（秒，默认 60：> 读超时，作为硬性兜底） */
     private int timeoutRequestSeconds = 60;
@@ -91,7 +91,7 @@ public class DecisionProperties {
      * 决策调用并发上限（默认 12）。
      *
      * <p>决策模型是单进程小模型服务时并发吞吐有限；无界并发会把请求堆进服务端队列，
-     * 每个都拖到超时再重试，形成死亡螺旋（2026-11-04 实跑事故：12 刺激同 tick 齐发，
+ * 每个都拖到超时再重试，形成死亡螺旋（实跑事故：12 刺激同 tick 齐发，
      * 5 分钟 400+ 超时、6900+ 防重入重试）。此上限是全局限流，不是每场景配额。</p>
      *
      * <p>默认值取 12 的依据：四游戏日实跑里 5,603 次判定有 2,445 次在闸门排队超时降级
@@ -125,6 +125,9 @@ public class DecisionProperties {
     /** 采样段 */
     private Sampling sampling = new Sampling();
 
+    /** Text-model decision route; independent from the local/remote decision model budget. */
+    private Text text = new Text();
+
     /** 本地部署段 */
     private Local local = new Local();
 
@@ -136,6 +139,23 @@ public class DecisionProperties {
         private String mode = "sample";
         /** 固定随机种子（可空=每次随机；注入后采样可复现，供测试/回放） */
         private Long seed;
+    }
+
+    /** Text-model judge guard: quality first, so queued callers wait longer than the small model. */
+    @Getter
+    @Setter
+    public static class Text {
+        /** Maximum concurrent text decision calls. */
+        private int maxConcurrent = 16;
+
+        /** Maximum wait for a text decision slot in milliseconds. */
+        private long queueWaitMs = 120_000L;
+
+        /**
+         * Estimated input-token ceiling per text judge request. Batches that exceed it are split
+         * before sending, leaving room for the configured output budget in a 32K context window.
+         */
+        private int maxEstimatedPromptTokens = 29_000;
     }
 
     /**

@@ -19,6 +19,7 @@
 package com.holzyn.actor.domain.world.service;
 
 import com.holzyn.actor.domain.world.config.MesoProperties;
+import com.holzyn.actor.shared.util.PromptSections;
 import com.holzyn.actor.domain.world.entity.ActorMesoDirective;
 import com.holzyn.actor.domain.world.entity.ActorMesoGroup;
 import com.holzyn.actor.domain.world.entity.ActorMesoMembership;
@@ -134,28 +135,28 @@ public class MesoDirectiveRouter {
             if (memberships.isEmpty()) {
                 return "";
             }
-            StringBuilder sb = new StringBuilder("【组织处境】");
+            StringBuilder sb = new StringBuilder(PromptSections.GROUP_STANDING);
             int used = 6;
             int shown = 0;
             for (ActorMesoMembership m : memberships) {
                 if (shown >= 2) {
-                    break; // 最多呈现 2 个组织（长度预算保护）
+                    break; // at most two groups, to keep the length budget
                 }
                 ActorMesoGroup g = groupRepository.findById(m.getGroupId()).orElse(null);
                 if (g == null || !"active".equals(g.getStatus())) {
                     continue;
                 }
                 String role = roleLabel(m.getRole());
-                StringBuilder line = new StringBuilder("\n· 你在「").append(g.getName()).append("」中任")
-                        .append(role);
+                StringBuilder line = new StringBuilder("\n- You serve as ").append(role)
+                        .append(" in \"").append(g.getName()).append('"');
                 if (withInfluence && g.getInfluence() != null && g.getInfluence() > 0) {
-                    line.append("（组织影响力 ").append(Math.round(g.getInfluence())).append("）");
+                    line.append(" (group influence ").append(Math.round(g.getInfluence())).append(")");
                 }
                 List<ActorMesoDirective> ds = activeDirectivesFor(projectId, m.getGroupId(), gameSecond);
                 if (!ds.isEmpty()) {
                     String hint = directiveHint(ds.get(0));
                     if (!hint.isBlank()) {
-                        line.append("；组织叮嘱：").append(hint);
+                        line.append("; the group's instruction: ").append(hint);
                     }
                 }
                 if (used + line.length() <= budget) {
@@ -171,17 +172,17 @@ public class MesoDirectiveRouter {
         }
     }
 
-    /** 组内角色显示名。 */
+    /** Display name of a member role inside a group. */
     static String roleLabel(String role) {
         if (role == null) {
-            return "成员";
+            return "a member";
         }
         return switch (role) {
-            case "leader" -> "首领";
-            case "elder" -> "长老";
-            case "core" -> "核心成员";
-            case "affiliate" -> "外围成员";
-            default -> "成员";
+            case "leader" -> "the leader";
+            case "elder" -> "an elder";
+            case "core" -> "a core member";
+            case "affiliate" -> "an outer member";
+            default -> "a member";
         };
     }
 
@@ -202,13 +203,13 @@ public class MesoDirectiveRouter {
                 List<String> fb = new ArrayList<>();
                 constraint.path("forbidden").forEach(n -> fb.add(n.asText()));
                 if (!fb.isEmpty()) {
-                    sb.append("，忌").append(String.join("/", fb));
+                    sb.append("; avoid ").append(String.join("/", fb));
                 }
             }
             JsonNode resource = root.path("resourceDelta");
             if (resource.isObject() && resource.path("hint").isTextual()
                     && !resource.path("hint").asText().isBlank()) {
-                sb.append("，").append(resource.path("hint").asText());
+                sb.append("; ").append(resource.path("hint").asText());
             }
             if (sb.length() == 0) {
                 JsonNode note = root.path("note");

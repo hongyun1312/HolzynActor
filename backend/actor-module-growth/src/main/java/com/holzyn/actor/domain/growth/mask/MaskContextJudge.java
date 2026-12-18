@@ -18,9 +18,9 @@
 
 package com.holzyn.actor.domain.growth.mask;
 
-import com.holzyn.actor.shared.dto.ChoiceVerdictView;
-import com.holzyn.actor.shared.dto.DecisionOptionView;
-import com.holzyn.actor.shared.port.DecisionGatePort;
+import com.holzyn.actor.shared.dto.decision.ChoiceVerdictView;
+import com.holzyn.actor.shared.dto.decision.DecisionOptionView;
+import com.holzyn.actor.shared.port.decision.DecisionGatePort;
 import com.holzyn.actor.shared.util.NpcRefs;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -49,8 +49,10 @@ public class MaskContextJudge {
             MaskContextCode.BEFORE_CHILD,
             MaskContextCode.BEFORE_RIVAL);
 
-    /** 判定层端口（字段注入保持构造器不变；null=未装配直接回退程序化） */
-    @Autowired(required = false)
+    /**
+     * 判定层端口（）。
+     */
+    @Autowired
     private DecisionGatePort decisionGate;
 
     /**
@@ -67,7 +69,7 @@ public class MaskContextJudge {
      * @return 采纳的对象情境码；null=未启用/升级/失败/输入缺失（回退程序化）
      */
     public String decide(Long projectId, String npcRef, String npcName, String partnerText) {
-        if (npcRef == null || partnerText == null || partnerText.isBlank() || decisionGate == null) {
+        if (npcRef == null || partnerText == null || partnerText.isBlank() ) {
             return null;
         }
         try {

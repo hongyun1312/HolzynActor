@@ -113,7 +113,7 @@
         @size-change="(s) => { size = s; page = 1; load() }" />
     </div>
 
-    <!-- M5：调试页内嵌项目级 AI 助手（「解释这次决策」直接唤起，不再跳转新标签页） -->
+    <!-- 调试页内嵌项目级 AI 助手（「解释这次决策」直接唤起，不再跳转新标签页） -->
     <AiTraceAssistant ref="assistantRef" :project-id="panelProjectId" />
   </div>
 </template>
@@ -135,7 +135,7 @@ const total = ref(0)
 const page = ref(1)
 const size = ref(20)
 
-// M5：调试页内嵌助手（「解释这次决策」内联唤起）
+// 调试页内嵌助手（「解释这次决策」内联唤起）
 const assistantRef = ref(null)
 const panelProjectId = ref(null)
 
@@ -208,7 +208,7 @@ function openCallDetail(id) {
   router.push({ path: '/ai-call-detail', query: { id } })
 }
 
-/** 「解释这次决策」（M5 深化）：内联唤起调试页内嵌助手面板并自动提问（不再跳转主前端新标签页）。 */
+/** 「解释这次决策」（深化）：内联唤起调试页内嵌助手面板并自动提问（不再跳转主前端新标签页）。 */
 function askExplain(row) {
   const pid = row.projectId
   if (!pid) {

@@ -16,7 +16,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-// 遗传婚育谱系 API（R6-A3：传输层换成生成客户端）
+// 遗传婚育谱系 API（传输层换成生成客户端）
 // 数据源：LineageService.familyTree / ActorGrowthGenomeRepository（调试控制器代理）
 import { configuration, unwrap } from './client'
 import { GrowthDebugApi } from './generated/api/growth-debug-api'

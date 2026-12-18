@@ -30,11 +30,12 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
- * {@link AgentRuntimePortAdapter}（P99）预算窗口方法的单元测试（P2a-2）。
+ * Unit tests for the budget window methods of AgentRuntimePortAdapter (P99), from P2a-2.
  *
- * <p>只测本轮新增的 5 个窗口方法与既有 {@code tryConsumeAiBudget} 的委托/降级语义：
- * 预算闸存在时逐个转发到 {@link BudgetGuard}，缺失时保持历史行为（开/关窗 no-op、
- * 已用返回 0、扣减返回 false），不让 npc 的状态推进因裁剪装配起不来。</p>
+ * Only the five window methods added by P2a-2 and the delegation and degradation semantics of the existing
+ * tryConsumeAiBudget are covered: when the budget guard is present every call forwards to BudgetGuard, and when it is
+ * missing the historical behaviour is kept, meaning opening or closing a window is a no-op, the used amount is 0 and a
+ * deduction returns false, so the state advancement of npc does not fail to start because of a trimmed wiring.
  */
 class AgentRuntimePortAdapterTest {
 
@@ -106,13 +107,13 @@ class AgentRuntimePortAdapterTest {
         assertFalse(adapter.tryConsumeAiBatchBudget(1L), "预算闸缺失时批次扣减也返回 false");
     }
 
-    /** 构造只带预算闸的适配器；其余协作者与本测试无关，传 null provider 即可。 */
+    /** Builds an adapter carrying only the budget guard; the other collaborators do not matter to this test, so a null provider is enough. */
     private static AgentRuntimePortAdapter adapterWith(BudgetGuard guard) {
         return new AgentRuntimePortAdapter(
                 provider(null), provider(null), provider(null), provider(null), provider(guard), provider(null));
     }
 
-    /** 固定返回值的 ObjectProvider（生产里由 Spring 提供）。 */
+    /** An ObjectProvider returning a fixed value; in production Spring supplies it. */
     private static <T> ObjectProvider<T> provider(T value) {
         @SuppressWarnings("unchecked")
         ObjectProvider<T> provider = mock(ObjectProvider.class);

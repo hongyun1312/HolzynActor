@@ -55,22 +55,22 @@ import com.holzyn.actor.shared.event.DomainEvent;
 import com.holzyn.actor.shared.contract.MultiProvider;
 
 /**
- * 模块登记表（R4a；施工图 §5.4 启动序列的 2–7 步）。
+ * 模块登记表（施工图 §5.4 启动序列的 2–7 步）。
  *
  * <p><b>它回答三个问题</b>：装了哪些模块（{@code @ActorModule} → 描述符）、每个端口由谁实现
- * （167 个 port + 4 个提供方内核契约 → Bean 绑定）、哪些 Bean 没归属（诊断）。
+ * （162 个 port 与提供方内核契约 → Bean 绑定）、哪些 Bean 没归属（诊断）。
  * <b>它不回答</b>「模块该做什么」——容器一旦开始解释业务，插件化就退化成「把大单体切成小单体、
  * 再重新耦合回去」（README「不负责什么」的原话）。</p>
  *
  * <p><b>为什么端口要全量校验而不是只校验「被 @Autowired 过的」</b>：Spring 只在注入点解析依赖，
- * 一个端口「没有任何实现」时，只要没人注入它就完全静默——那正是 R3 之前的常态（145 个契约里
+ * 一个端口「没有任何实现」时，只要没人注入它就完全静默——那正是 之前的常态（145 个契约里
  * 有多个是「定义了但没人实现」）。全量扫描才能把「零实现端口」变成一条可见的 WARN。
  * 反之，<b>冲突</b>（≥2 实现）必须 FAIL：运行期注入到哪个实现取决于 Bean 名与 {@code @Primary}，
  * 症状是行为漂移而不是异常，是最难查的一类故障。</p>
  *
- * <p><b>为什么过渡适配器要显式认领</b>：R3 把 110 个端口适配器留在
+ * <p><b>为什么过渡适配器要显式认领</b>： 把 110 个端口适配器留在
  * {@code com.holzyn.actor.app.plugin.*}（搬进构件会重建刚清掉的入边）。这些 Bean 的包名里没有
- * 模块标识，容器只能靠 {@link ActorModule#transitionPackages()} 认领；认领表本身就是 R7 的
+ * 模块标识，容器只能靠 {@link ActorModule#transitionPackages} 认领；认领表本身就是 的
  * 待办清单——{@code transitionBeans} 从 110 降到 0 的那天，过渡期结束。</p>
  */
 @Component
@@ -78,17 +78,28 @@ public class ModuleRegistry {
 
     private static final Logger log = LoggerFactory.getLogger(ModuleRegistry.class);
 
-    /** 端口接口所在包（{@code shared.port} 是扁平的 144 个接口）。 */
+    /** 端口接口所在包；端口允许按能力域再分包（见 architecture/port-inventory.tsv 的 domain 列）。 */
     static final String PORT_PACKAGE = "com.holzyn.actor.shared.port";
 
-    /** 端口类文件名扫描式（{@code classpath*} 可穿透 Boot 的嵌套 jar）。 */
-    private static final String PORT_RESOURCE_PATTERN = "classpath*:com/holzyn/actor/shared/port/*.class";
+    /** 端口包在资源路径里的写法，用来从 class 文件 URL 反推 FQCN。 */
+    private static final String PORT_PACKAGE_PATH = "com/holzyn/actor/shared/port/";
+
+    /**
+     * 端口类文件扫描式（{@code classpath*} 可穿透 Boot 的嵌套 jar）。
+     *
+     * <p>两条而不是一条 {@code **&#47;*.class}：Spring 的 Ant 风格里 {@code **} 只匹配子目录，
+     * 不匹配基包自身，只写一条会让迁到子包的端口全部消失，而这条链路的症状是「契约归零」
+     * 而不是编译失败——必须两种深度都扫。</p>
+     */
+    private static final List<String> PORT_RESOURCE_PATTERNS = List.of(
+            "classpath*:com/holzyn/actor/shared/port/*.class",
+            "classpath*:com/holzyn/actor/shared/port/**/*.class");
 
     /**
      * 提供方内核契约（施工图 §5.4 第 4 步的 4 个）。
      *
      * <p>用字符串而非 {@code Class} 常量：{@code EventJournal} / {@code DeterministicRandom} 分别在
-     * A3 / B1 才进 {@code shared}，A1 编译期它们还不存在。字符串 + {@code isPresent} 让同一个
+ * A3 / 才进 {@code shared}，A1 编译期它们还不存在。字符串 + {@code isPresent} 让同一个
      * 容器能跨批次工作，且天然忽略「还没实现」的内核契约（它们会进 {@code unboundPorts}）。</p>
      */
     private static final List<String> KERNEL_PROVIDER_CONTRACTS = List.of(
@@ -349,29 +360,25 @@ public class ModuleRegistry {
         Set<String> seen = new HashSet<>();
         PathMatchingResourcePatternResolver resolver =
                 new PathMatchingResourcePatternResolver(context.getClassLoader());
-        try {
-            Resource[] resources = resolver.getResources(PORT_RESOURCE_PATTERN);
-            for (Resource resource : resources) {
-                String filename = resource.getFilename();
-                if (filename == null || !filename.endsWith(".class") || filename.startsWith("package-info")) {
-                    continue;
-                }
-                String simpleName = filename.substring(0, filename.length() - ".class".length());
-                String className = PORT_PACKAGE + "." + simpleName;
-                if (!seen.add(className)) {
-                    continue;
-                }
-                try {
-                    Class<?> type = ClassUtils.resolveClassName(className, context.getClassLoader());
-                    if (type.isInterface() && !type.isAnnotation()) {
-                        contracts.add(type);
+        for (String pattern : PORT_RESOURCE_PATTERNS) {
+            try {
+                for (Resource resource : resolver.getResources(pattern)) {
+                    String className = classNameOf(resource);
+                    if (className == null || !seen.add(className)) {
+                        continue;
                     }
-                } catch (RuntimeException ex) {
-                    scan.failures.add(Failure.of("", "端口类无法加载：" + className + "（" + ex.getMessage() + "）"));
+                    try {
+                        Class<?> type = ClassUtils.resolveClassName(className, context.getClassLoader());
+                        if (type.isInterface() && !type.isAnnotation()) {
+                            contracts.add(type);
+                        }
+                    } catch (RuntimeException ex) {
+                        scan.failures.add(Failure.of("", "端口类无法加载：" + className + "（" + ex.getMessage() + "）"));
+                    }
                 }
+            } catch (IOException ex) {
+                scan.failures.add(Failure.of("", "扫描 " + PORT_PACKAGE + " 失败：" + ex.getMessage()));
             }
-        } catch (IOException ex) {
-            scan.failures.add(Failure.of("", "扫描 " + PORT_PACKAGE + " 失败：" + ex.getMessage()));
         }
         for (String className : KERNEL_PROVIDER_CONTRACTS) {
             if (!ClassUtils.isPresent(className, context.getClassLoader()) || !seen.add(className)) {
@@ -381,6 +388,39 @@ public class ModuleRegistry {
         }
         contracts.sort(Comparator.comparing(Class::getName));
         return contracts;
+    }
+
+    /**
+     * 从 class 文件资源反推契约 FQCN，子包深度不限。
+     *
+     * <p>当初用「简单名 + PORT_PACKAGE」拼字符串，只在端口全部平铺时成立；分包后那样拼出的是
+     * 不存在的类名，而 {@code resolveClassName} 会抛异常并计入 failures，最后表现为端口全部
+     * 未绑定。改成从 URL 里截 PORT_PACKAGE_PATH 之后的路径，平铺与子包走同一条逻辑。</p>
+     *
+     * @param resource classpath 资源（可能是目录里的文件，也可能是嵌套 jar 里的条目）
+     * @return 契约 FQCN，非 class 文件或路径不含端口包时返回 null
+     */
+    private static String classNameOf(Resource resource) {
+        String filename = resource.getFilename();
+        if (filename == null || !filename.endsWith(".class") || filename.startsWith("package-info")) {
+            return null;
+        }
+        String url;
+        try {
+            url = resource.getURL().toString();
+        } catch (IOException ex) {
+            // 读不到 URL 就当作不是契约：调用方已经把「扫不到任何端口」当成失败上报。
+            return null;
+        }
+        int at = url.indexOf(PORT_PACKAGE_PATH);
+        if (at < 0) {
+            return null;
+        }
+        String tail = url.substring(at + PORT_PACKAGE_PATH.length());
+        if (!tail.endsWith(".class") || tail.startsWith("package-info")) {
+            return null;
+        }
+        return PORT_PACKAGE + "." + tail.substring(0, tail.length() - ".class".length()).replace('/', '.');
     }
 
     private void bindPorts(Scan scan, List<Class<?>> contracts) {
@@ -396,7 +436,7 @@ public class ModuleRegistry {
                 scan.unboundPorts.add(contract.getSimpleName());
                 continue;
             }
-            // R4a：「一对多」契约（WorldEventListener / FactDecayHook…）标了 @MultiProvider，
+            // 「一对多」契约（WorldEventListener / FactDecayHook…）标了 @MultiProvider，
             // 实现数就是订阅方/钩子数，列全量、不判冲突。判定依据写在契约定义处而不是容器白名单里，
             // 新增订阅方契约时不会静默失效。
             if (contract.isAnnotationPresent(MultiProvider.class)) {
@@ -548,7 +588,7 @@ public class ModuleRegistry {
     }
 
     /**
-     * 账本状态（R4a-A3）。
+ * 账本状态。
      *
      * <p>四种取值，每一种都对应一句可执行的运维判断：</p>
      * <ul>

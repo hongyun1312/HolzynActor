@@ -1,0 +1,1 @@
+import{i as e}from"./language-BFrmYtzA.js";function t(e){return String(e??``).trim().toLowerCase().replace(/[.\s-]+/g,`_`)}function n(n,r,i){let a=r??``;if(a===``)return i??``;let o=`backend.${n}.${t(a)}`;return e.global.te(o)?e.global.t(o):i??String(a)}export{n as t};

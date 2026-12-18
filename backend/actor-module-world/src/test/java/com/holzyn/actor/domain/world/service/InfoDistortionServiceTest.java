@@ -1,7 +1,7 @@
 package com.holzyn.actor.domain.world.service;
 
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiChatResult;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
 import com.holzyn.actor.shared.port.IdentityPort;
 import com.holzyn.actor.domain.world.config.WorldInfoProperties;
 import com.holzyn.actor.shared.port.AiGateway;
@@ -15,6 +15,11 @@ import org.mockito.Mockito;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -29,7 +34,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * 信息认知失真改写服务单元测试（世界演化与游戏时间系统 M5，domain/world/service）。
+ * 信息认知失真改写服务单元测试（世界演化与游戏时间系统，domain/world/service）。
  * <p>职责：验证——① AI 改写调用与<b>（受众×包×游戏日）缓存收敛</b>（同键同日只调 1 次 AI，
  * 换日/换受众重新调用）；② 无失真规则 → 原文直返零 AI；③ AI 失败/关断 → 规则兜底（传闻前缀，
  * 确定性零成本）；④ 规则兜底/文本清理纯静态逻辑。</p>
@@ -51,10 +56,15 @@ class InfoDistortionServiceTest {
         traceContextPort = Mockito.mock(TraceContextPort.class);
         props = new WorldInfoProperties();
         service = new InfoDistortionService(promptTemplateService, aiChatGateway, traceContextPort,
-                usageLogService, props);
+                usageLogService, props,
+                Mockito.mock(com.holzyn.actor.shared.port.world.WorldSettingPort.class));
         IdentityPort c = Mockito.mock(IdentityPort.class);
         when(c.currentUserId()).thenReturn(1L);
         ReflectionTestUtils.setField(service, "currentUserProvider", c);
+        com.holzyn.actor.shared.port.agent.AgentContextPort ctx = Mockito.mock(
+                com.holzyn.actor.shared.port.agent.AgentContextPort.class);
+        when(ctx.worldContextPrefix(any(), any())).thenReturn("");
+        ReflectionTestUtils.setField(service, "agentContextPort", ctx);
         when(traceContextPort.traceAiCall(anyString(), any(), Mockito.anyInt(), any()))
                 .thenAnswer(inv -> ((java.util.function.Supplier<?>) inv.getArgument(3)).get());
         when(promptTemplateService.render(any(), any(), anyString(), any())).thenReturn("prompt");
@@ -138,6 +148,49 @@ class InfoDistortionServiceTest {
         verify(aiChatGateway, times(2)).chatCompletion(any(), any(), any(), any());
     }
 
+    @Test
+    void sameAudienceSamePromptFromDifferentPacketsCoalescesInFlight() throws Exception {
+        AiChatResult result = Mockito.mock(AiChatResult.class);
+        when(result.content()).thenReturn("集市粮价飞涨");
+        when(result.providerId()).thenReturn(1L);
+        when(result.model()).thenReturn("mock-model");
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        when(aiChatGateway.chatCompletion(any(), any(), any(), any())).thenAnswer(inv -> {
+            entered.countDown();
+            release.await(5, TimeUnit.SECONDS);
+            return result;
+        });
+        List<String> rules = List.of("距离越远越夸大");
+        String content = "集市粮价飞涨，有人开始囤粮";
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            Future<String> first = pool.submit(() -> service.distortForNpc(1L, "npc:1", "沈砚秋·村长",
+                    101L, content, rules, "消息经商队传来", 1L));
+            assertTrue(entered.await(3, TimeUnit.SECONDS));
+            Future<String> second = pool.submit(() -> service.distortForNpc(1L, "npc:1", "沈砚秋·村长",
+                    202L, content, rules, "消息经商队传来", 1L));
+            TimeUnit.MILLISECONDS.sleep(150);
+            release.countDown();
+            assertEquals(first.get(3, TimeUnit.SECONDS), second.get(3, TimeUnit.SECONDS));
+        } finally {
+            release.countDown();
+            pool.shutdownNow();
+        }
+        verify(aiChatGateway, times(1)).chatCompletion(any(), any(), any(), any());
+        assertEquals(1, service.cacheSize(), "equivalent prompts from two packets share one version");
+    }
+
+    @Test
+    void sameContentWithDifferentChannelDoesNotShareAVersion() {
+        mockAiResult("集市粮价飞涨");
+        List<String> rules = List.of("距离越远越夸大");
+        service.distortForNpc(1L, "npc:1", "沈砚秋·村长", 101L, "集市粮价飞涨", rules, "商队口信", 1L);
+        service.distortForNpc(1L, "npc:1", "沈砚秋·村长", 101L, "集市粮价飞涨", rules, "坊市闲谈", 1L);
+
+        verify(aiChatGateway, times(2)).chatCompletion(any(), any(), any(), any());
+    }
+
     // ==================== 静态纯逻辑 ====================
 
     @Test
@@ -161,16 +214,16 @@ class InfoDistortionServiceTest {
         assertFalse(InfoDistortionService.cleanText("普通文本").isBlank());
     }
 
-    // ==================== 批6 收口：info_distortion 世界视角段 2D（2026-10-10） ====================
+    // ==================== 批6 收口：info_distortion 世界视角段 2D ====================
 
-    /** AI 改写请求前置 段2D【当前世界动态】；注入器未装配 → 原样（fail-open）。 */
+    /** AI 改写请求前置 段2D【World now】；注入器未装配 → 原样（fail-open）。 */
     @Test
     void distortionRequestPrependsWorldDynamics() {
         mockAiResult("「集市粮价飞涨」");
-        com.holzyn.actor.shared.port.AgentContextPort injector =
-                Mockito.mock(com.holzyn.actor.shared.port.AgentContextPort.class);
+        com.holzyn.actor.shared.port.agent.AgentContextPort injector =
+                Mockito.mock(com.holzyn.actor.shared.port.agent.AgentContextPort.class);
         when(injector.worldContextPrefix(1L, null))
-                .thenReturn("【世界观】青禾村\n\n【当前世界动态】\n世界历 0420年05月15日 · 夏 · 天气晴");
+                .thenReturn("【World setting】青禾村\n\n【World now】\n世界历 0420年05月15日 · 夏 · 天气晴");
         ReflectionTestUtils.setField(service, "agentContextPort", injector);
 
         service.distortForNpc(1L, "special:1", "沈砚秋·村长", 1L,
@@ -179,8 +232,8 @@ class InfoDistortionServiceTest {
         ArgumentCaptor<AiChatRequest> cap = ArgumentCaptor.forClass(AiChatRequest.class);
         verify(aiChatGateway).chatCompletion(any(), any(), any(), cap.capture());
         String userMsg = cap.getValue().messages().get(1).content();
-        assertTrue(userMsg.startsWith("【世界观】"), "info_distortion 必须前置 段1A【世界观】: " + userMsg);
-        assertTrue(userMsg.contains("【当前世界动态】"), "应含段2D 当前世界动态: " + userMsg);
+        assertTrue(userMsg.startsWith("【World setting】"), "info_distortion 必须前置 段1A【World setting】: " + userMsg);
+        assertTrue(userMsg.contains("【World now】"), "应含段2D 当前世界动态: " + userMsg);
         assertTrue(userMsg.contains("prompt"), "模板正文须保留在段 2D 之后");
     }
 

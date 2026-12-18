@@ -20,7 +20,7 @@ package com.holzyn.actor.domain.dev.service;
 
 import com.holzyn.actor.domain.debug.service.DebugDbService;
 import com.holzyn.actor.shared.error.BizException;
-import com.holzyn.actor.shared.port.WorldStoreAccessPort;
+import com.holzyn.actor.shared.port.project.WorldStoreAccessPort;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.jdbc.core.JdbcTemplate;

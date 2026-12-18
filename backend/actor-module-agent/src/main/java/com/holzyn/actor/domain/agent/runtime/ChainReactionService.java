@@ -19,13 +19,13 @@
 package com.holzyn.actor.domain.agent.runtime;
 
 import com.holzyn.actor.shared.util.NpcRefs;
-import com.holzyn.actor.shared.dto.ActionPlanView;
-import com.holzyn.actor.shared.dto.ActivityUpdateView;
-import com.holzyn.actor.shared.dto.CharacterProfileView;
-import com.holzyn.actor.shared.dto.CharacterRelationView;
+import com.holzyn.actor.shared.dto.agent.ActionPlanView;
+import com.holzyn.actor.shared.dto.character.ActivityUpdateView;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
+import com.holzyn.actor.shared.dto.character.CharacterRelationView;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
-import com.holzyn.actor.shared.port.NpcActivityPort;
-import com.holzyn.actor.shared.port.WorldClockReadPort;
+import com.holzyn.actor.shared.port.character.NpcActivityPort;
+import com.holzyn.actor.shared.port.world.WorldClockReadPort;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -83,25 +83,25 @@ public class ChainReactionService {
     @Autowired(required = false)
     private RealTimeDecisionService realtimeDecisionService;
 
-    /** 世界时钟（链式刺激的游戏时刻基准；null=未知，按 null 传递由上层回退） */
-    @Autowired(required = false)
+    /**
+     * 世界时钟（链式刺激的游戏时刻基准）。
+     */
+    @Autowired
     private WorldClockReadPort worldClockService;
 
-    /** 沙盘状态端口（人群围观 thought_text + SSE；null=未装配跳过围观落点） */
-    @Autowired(required = false)
-    private com.holzyn.actor.shared.port.SandboxStatePort sandboxStateService;
+    /**
+     * 沙盘状态端口（人群围观 thought_text + SSE）。
+     */
+    @Autowired
+    private com.holzyn.actor.shared.port.map.SandboxStatePort sandboxStateService;
 
     /**
-     * NPC 作息运行态访问器。
-     * <p><b>为什么必须有它</b>：人群围观要把围观文本写进该 NPC 的"最近行动"，而
-     * {@code state} / {@code last_action} / {@code daily_plan_json} 三个运行态字段已随
-     * {@code actor_profile_ordinary} 物理废弃迁入 {@code actor_state}
-     * （{@code activity_state} / {@code last_action} / {@code daily_plan_json}，运行态唯一家）——
-     * 主表档案投影上再无 {@code setLastAction} 之类入口，改写运行态只能经本端口。</p>
-     * <p>字段注入（非 final）保持既有构造器签名不变（存量单测零改动）；{@code null}=未装配 →
-     * 退化为"只广播思考气泡、不改运行态"（零阻断，不影响主流程）。</p>
+     * NPC 作息运行态访问器。为什么必须有它：人群围观要把围观文本写进该 NPC 的"最近行动"，而 {@code state} / {@code last_action} / {@code
+     * daily_plan_json} 三个运行态字段已随 {@code actor_profile_ordinary} 物理废弃迁入 {@code actor_state} （{@code activity_state}
+     * / {@code last_action} / {@code daily_plan_json}，运行态唯一家）—— 主表档案投影上再无 {@code setLastAction} 之类入口，改写运行态只能经本端口。
+     * 字段注入（非 final）保持既有构造器签名不变（存量单测零改动）；{@code null}=。
      */
-    @Autowired(required = false)
+    @Autowired
     private NpcActivityPort npcActivityStateService;
 
     /**
@@ -111,7 +111,7 @@ public class ChainReactionService {
      * 半夜还在围观的人群」两种口径同时存在，活人感反而更假。作息编码的判定口径统一走
      * {@link NpcSleepSchedule}，与周期决策的作息门控同源。{@code null}=未装配 → 退化为不过滤。</p>
      */
-    private final org.springframework.beans.factory.ObjectProvider<com.holzyn.actor.shared.port.NpcMovementPort>
+    private final org.springframework.beans.factory.ObjectProvider<com.holzyn.actor.shared.port.map.NpcMovementPort>
             npcMovementPort;
 
     /**
@@ -314,7 +314,7 @@ public class ChainReactionService {
      * 只写 {@code last_action}，<b>不动</b>{@code activity_state}（围观不得覆盖作息状态机语义）。</p>
      */
     private void crowdOnlook(Long projectId, String location, String actorName, String actionText, Long gameSecond) {
-        if (sandboxStateService == null || location == null || location.isBlank()) {
+        if (location == null || location.isBlank()) {
             return;
         }
         try {
@@ -371,7 +371,7 @@ public class ChainReactionService {
             if (idx > 0) {
                 // ：运行态写回 actor_state（原 ordinaryNpcRepository.saveAll 回写实体字段的路径已随
                 // 主表运行态列移除而失效）；端口未装配/写失败 → 仅广播不改运行态（零阻断）
-                if (npcActivityStateService != null && !runStateUpdates.isEmpty()) {
+                if (!runStateUpdates.isEmpty()) {
                     npcActivityStateService.setActivities(projectId, runStateUpdates);
                 }
                 log.info("[链式] 重大行动人群围观: project={} loc={} 围观={} 行动={}", projectId, location, idx,
@@ -463,7 +463,7 @@ public class ChainReactionService {
         return NpcSleepSchedule.sleeping(npcMovementPort.getIfAvailable(), projectId, ref, gameSecond);
     }
 
-    /** 项目特殊 NPC 列表（失败返回空列表；长跑抓修 排除已故角色；V1.2 M0 排除玩家——玩家行动可触发链式，但不作为被 AI 反应对象）。 */
+    /** 项目特殊 NPC 列表（失败返回空列表；长跑抓修 排除已故角色；V1.2 排除玩家——玩家行动可触发链式，但不作为被 AI 反应对象）。 */
     private List<CharacterProfileView> safeChars(Long projectId) {
         try {
             return characterQueryPort.profilesOfProject(projectId)
@@ -477,7 +477,7 @@ public class ChainReactionService {
     /** 当前游戏秒（引擎推进位置；失败返回 null）。 */
     private Long currentGameSecond(Long projectId) {
         try {
-            return worldClockService == null ? null : worldClockService.currentEngineGameSecond(projectId);
+            return worldClockService.currentEngineGameSecond(projectId);
         } catch (Exception e) {
             return null;
         }

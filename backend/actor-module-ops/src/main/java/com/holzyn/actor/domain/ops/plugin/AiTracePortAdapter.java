@@ -21,8 +21,8 @@ package com.holzyn.actor.domain.ops.plugin;
 import com.holzyn.actor.domain.debug.service.AiCallContext;
 import com.holzyn.actor.domain.debug.service.AiCallTrace;
 import com.holzyn.actor.domain.debug.service.AiCallTraceService;
-import com.holzyn.actor.shared.port.AiTraceHandle;
-import com.holzyn.actor.shared.port.AiTracePort;
+import com.holzyn.actor.shared.port.ai.AiTraceHandle;
+import com.holzyn.actor.shared.port.ai.AiTracePort;
 
 /**
  * {@link AiTracePort} 的过渡实现：转发到 legacy 的 {@code AiCallTraceService} / {@code AiCallContext}。

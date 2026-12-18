@@ -22,47 +22,47 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 
 /**
- * 测试侧的仓库路径定位（`backend/architecture/` 下的台账与基线）。
+ * Repository path location on the test side, for the ledgers and baselines under backend/architecture/.
  *
- * <p><b>为什么需要它</b>：surefire 的工作目录是<b>构件目录</b>（{@code backend/actor-app}），
- * 不是仓库根；而 {@code architecture/*.txt} 这类台账按设计住在 {@code backend/architecture}。
- * 从当前目录逐级向上找 {@code architecture} 目录，是唯一与「从哪一层启动测试」无关的定位方式。</p>
+ * It exists because the surefire working directory is the artifact directory, backend/actor-app, rather
+ * than the repository root, while ledgers such as the architecture text files live by design in
+ * backend/architecture. Walking up level by level from the current directory to find the architecture
+ * directory is the only lookup that does not depend on the level the tests start from.
  *
- * <p><b>为什么集中成一个方法而不是每个测试各写一份</b>：{@code MappingsSnapshotTest}（路由基线）与
- * {@code RandomSourceGuardTest}（随机源白名单）读的是同一个目录、同一套「找不到就直接失败」的语义。
- * 两份拷贝迟早会漂移成「一个找 {@code architecture}、一个找 {@code backend/architecture}」，
- * 而症状是「基线看起来更新了、其实写到了别处」——静默失效，比报错难查得多。</p>
+ * It is one shared method rather than one copy per test because MappingsSnapshotTest, which owns the
+ * routing baseline, and RandomSourceGuardTest, which owns the random source allow list, read the same
+ * directory under the same fail-immediately-if-missing semantics. Two copies would eventually drift into
+ * one looking for architecture and the other for backend/architecture, and the symptom would be a
+ * baseline that looks updated while it was written somewhere else, a silent failure far harder to trace
+ * than an error.
  */
-final class BackendPaths {
+public final class BackendPaths {
 
-    /** 向上查找的最大层数（构件目录 → backend → 仓库根，留一层余量）。 */
+    /** Maximum number of levels searched upwards, from the artifact directory through backend to the repository root, with one level of headroom. */
     private static final int MAX_DEPTH = 4;
 
     private BackendPaths() {
     }
 
     /**
-     * 定位 {@code backend/architecture/} 下的文件。
+     * Locates a file under backend/architecture/.
      *
-     * @param fileName 文件名（如 {@code mappings-baseline.txt}）
-     *
-     * @return 绝对路径（可能尚不存在——存在性由调用方判定）
-     *
-     * @throws IllegalStateException 向上四层都找不到 {@code architecture} 目录
+     * The caller passes the file name, for example mappings-baseline.txt. The returned absolute path may
+     * not exist yet, since the caller decides whether it must. An IllegalStateException is thrown when no
+     * architecture directory is found within four levels upwards.
      */
-    static Path architecture(String fileName) {
+    public static Path architecture(String fileName) {
         return backendRoot().resolve("architecture").resolve(fileName);
     }
 
     /**
-     * 定位 {@code backend/} 目录（同时是「主源码扫描」的根：legacy 的 {@code src/main/java}
-     * 与每个 {@code actor-*} 构件下的同名目录都在它下面）。
+     * Locates the backend/ directory, which is also the root of the main source scan: the legacy
+     * src/main/java tree and the directory of the same name under every actor-* artifact both sit below it.
      *
-     * @return backend 目录的绝对路径
-     *
-     * @throws IllegalStateException 向上四层都找不到 {@code architecture} 目录
+     * The absolute path of the backend directory is returned. An IllegalStateException is thrown when no
+     * architecture directory is found within four levels upwards.
      */
-    static Path backendRoot() {
+    public static Path backendRoot() {
         Path dir = Path.of("").toAbsolutePath();
         for (int depth = 0; depth < MAX_DEPTH && dir != null; depth++) {
             if (isBackendRoot(dir)) {
@@ -75,11 +75,12 @@ final class BackendPaths {
     }
 
     /**
-     * 判定某层目录是否是 {@code backend/}。
+     * Decides whether a directory at one level is backend/.
      *
-     * <p>两个地标任一成立即可：{@code architecture/}（台账所在的完整检出版）或 {@code actor-app/pom.xml}
-     * （不含台账、仅源码的检出）。后者让只做源码扫描的守卫在精简检出里仍可运行，
-     * 而读取台账的守卫仍会因文件缺失而明确失败，不会静默放行。</p>
+     * Either landmark is sufficient: architecture/, which a full checkout carrying the ledgers has, or
+     * actor-app/pom.xml, which a source-only checkout has. The second landmark lets source-scanning guards
+     * run in a trimmed checkout, while a guard that reads a ledger still fails clearly on the missing file
+     * instead of passing silently.
      */
     private static boolean isBackendRoot(Path dir) {
         return Files.isDirectory(dir.resolve("architecture"))

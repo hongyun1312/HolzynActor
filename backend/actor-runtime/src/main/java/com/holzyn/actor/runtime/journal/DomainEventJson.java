@@ -23,7 +23,7 @@ import java.lang.reflect.RecordComponent;
 import com.holzyn.actor.shared.event.DomainEvent;
 
 /**
- * 域事件 → 账本载荷 JSON（R4a-A3）。
+ * 域事件 → 账本载荷 JSON。
  *
  * <p><b>为什么手写而不用 Jackson</b>：容器的编译期依赖是「{@code actor-shared} + Spring 技术依赖」
  * （施工图 §4.1 边界三原则之一）。为了把一个由 5 种标量组成的 record 变成 JSON 而给容器引入

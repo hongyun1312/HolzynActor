@@ -24,7 +24,7 @@ import java.util.Map;
  * 归档包内的一个内容块描述（{@code package.json} 里 {@code contents} 数组的一项）。
  *
  * <p><b>为什么包要自述内容</b>：{@code .holzyn} 是跨设备搬运的容器，同一个扩展名可能装着世界、
- * 陪伴角色档案，或将来别的模块的产物。读取方不该靠"猜文件是否存在"来判断包是什么——那会让
+ * 或其他模块的产物。读取方不该靠"猜文件是否存在"来判断包是什么——那会让
  * "包里没有我要的东西"与"包坏了"变成同一种失败。每块内容在这里登记类型、版本与相对路径，
  * 读取方按 {@link #kind()} 挑自己认识的那块，其余原样忽略。</p>
  *
@@ -33,7 +33,7 @@ import java.util.Map;
  *
  * <p>所属构件：actor-support（技术支撑，无业务语义）</p>
  *
- * @param kind    内容类型（如 {@code world} / {@code companion}），大小写敏感、由提供方定义
+ * @param kind    内容类型（如 {@code world}），大小写敏感、由提供方定义
  * @param version 该类型内容的格式版本（读取方据此拒绝比自己新的内容）
  * @param path    包内相对路径（目录或单文件；空表示包根）
  * @param label   展示名（世界名 / 角色名，仅用于导入预览与日志）
@@ -55,7 +55,7 @@ public record ArchiveContent(String kind, String version, String path, String la
     /**
      * 是否是给定类型。
      *
-     * @param expected 期望类型（如 {@code companion}）
+     * @param expected 期望类型（如 {@code world}）
      *
      * @return true=匹配（大小写不敏感）
      */

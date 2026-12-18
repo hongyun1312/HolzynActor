@@ -1,12 +1,12 @@
 package com.holzyn.actor.domain.debug.service;
 
-import com.holzyn.actor.shared.dto.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
 import com.holzyn.actor.domain.debug.entity.ActorAiCallLog;
 import com.holzyn.actor.domain.debug.repository.ActorAiCallLogRepository;
 import com.holzyn.actor.domain.ops.usage.TestUsageLog;
 import com.holzyn.actor.domain.ops.usage.TestUsageLogRepository;
 import com.holzyn.actor.domain.ops.usage.TestUsageLogService;
-import com.holzyn.actor.shared.port.WorldRuntimePort;
+import com.holzyn.actor.shared.port.world.WorldRuntimePort;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -25,7 +25,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
 /**
- * 长跑测试用量明细（表 {@code actor_test_usage_log}）单元测试 —— 2026-09-27 第 3 轮长跑新增。
+ * 长跑测试用量明细（表 {@code actor_test_usage_log}）单元测试 —— 第 3 轮长跑新增。
  *
  * <p>被测对象横跨两个包（{@code domain/usage} 的写入器 + {@code domain/debug} 的埋点汇聚点），
  * 因 {@code AiCallTrace} 的构造器与 {@code AiCallTraceService} 的仓库构造器都是包内可见，
@@ -314,8 +314,8 @@ class AiCallTraceServiceTestUsageHookTest {
     }
 
     /** 只填 lastGameSecond 的时钟视图（其余列按「缺省即 unknown」留 null）。 */
-    private static com.holzyn.actor.shared.dto.ClockView clockAt(long gameSecond) {
-        return new com.holzyn.actor.shared.dto.ClockView(null, null, null, gameSecond, null, null,
+    private static com.holzyn.actor.shared.dto.world.ClockView clockAt(long gameSecond) {
+        return new com.holzyn.actor.shared.dto.world.ClockView(null, null, null, gameSecond, null, null,
                 null, null, null, null, null, null, null, null, null, null, null, null, null, null,
                 null, null);
     }

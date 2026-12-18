@@ -14,13 +14,13 @@
 <template>
   <div class="timeline-view">
     <!-- 统一页头：标题 + 说明 + 页面级操作（新增事件 / AI 识别） -->
-    <PageHeader title="时间线" desc="事件、行动与记忆的时间轴">
+    <PageHeader :title="t('nav.item.timeline.name')" :desc="t('nav.item.timeline.desc')">
       <template #actions>
         <el-button size="small" type="warning" plain :loading="aiGenerating" @click="doAiGenerate">
-          <el-icon><HIcon name="MagicStick" /></el-icon>&nbsp;AI 识别事件
+          <el-icon><HIcon name="MagicStick" /></el-icon>&nbsp;{{ t('world.timeline.aiDetect') }}
         </el-button>
         <el-button size="small" type="primary" @click="openAddEvent">
-          <el-icon><HIcon name="Plus" /></el-icon>&nbsp;新增事件
+          <el-icon><HIcon name="Plus" /></el-icon>&nbsp;{{ t('world.timeline.addEvent') }}
         </el-button>
       </template>
     </PageHeader>
@@ -29,14 +29,17 @@
     <div class="tl-toolbar">
       <div class="toolbar-left">
         <el-segmented v-model="precision" :options="precisionOptions" size="small" />
+        <el-segmented v-model="groupMode" :options="groupOptions" size="small" />
         <el-checkbox-group v-model="typeFilter" class="type-filter" @change="reload">
-          <el-checkbox-button value="event">世界事件</el-checkbox-button>
-          <el-checkbox-button value="action">角色行动</el-checkbox-button>
-          <el-checkbox-button value="memory">记忆里程碑</el-checkbox-button>
+          <el-checkbox-button value="event">{{ t('world.timeline.filterEvent') }}</el-checkbox-button>
+          <el-checkbox-button value="action">{{ t('world.timeline.filterAction') }}</el-checkbox-button>
+          <el-checkbox-button value="memory">{{ t('world.timeline.filterMemory') }}</el-checkbox-button>
         </el-checkbox-group>
       </div>
       <div class="toolbar-right">
-        <el-tag v-if="clock" size="small" type="danger" effect="light" class="now-tag">▬ 现在 · {{ nowText }}</el-tag>
+        <el-tag v-if="clock" size="small" type="danger" effect="light" class="now-tag"
+          >▬ {{ t('world.timeline.now') }} · {{ nowText }}</el-tag
+        >
       </div>
     </div>
 
@@ -46,9 +49,9 @@
         <EmptyState
           size="page"
           icon="ic_public_clock"
-          title="时间线上还没有节点"
-          desc="世界事件、角色行动与记忆里程碑都会汇聚到这里，形成这个世界的编年史。"
-          :points="['世界推进时自动新增', '可手动补录事件', '也可让 AI 从记忆里识别事件']"
+          :title="t('world.timeline.emptyTitle')"
+          :desc="t('world.timeline.emptyDesc')"
+          :points="[t('world.timeline.emptyPoint1'), t('world.timeline.emptyPoint2'), t('world.timeline.emptyPoint3')]"
         />
       </div>
       <div v-else class="tl-axis-wrap">
@@ -56,11 +59,14 @@
         <div class="tl-axis">
           <!-- 横红线：标记当前项目所处时间段（来自世界时钟）。放在轴顶部 = 「最新的在最近处」 -->
           <div class="tl-now-line">
-            <span class="tl-now-label">现在 · {{ nowText }}</span>
+            <span class="tl-now-label">{{ t('world.timeline.now') }} · {{ nowText }}</span>
           </div>
           <!-- 分组刻度标签（按精度切换：年/月/日）+ 节点卡片（新→旧） -->
           <div v-for="(grp, gi) in groups" :key="gi" class="tl-group">
-            <div class="tl-group-label">{{ grp.label }}</div>
+            <div class="tl-group-label">
+              {{ grp.label }}
+              <span v-if="grp.hint" class="tl-group-hint">{{ grp.hint }}</span>
+            </div>
             <div v-for="n in grp.items" :key="n.key" class="tl-node" :class="`kind-${n.kind}`" @click="selectNode(n)">
               <div class="tl-card">
                 <div class="tl-card-head">
@@ -85,39 +91,45 @@
         </div>
         <!-- 续加载进度 / 到底提示（同时是 IntersectionObserver 的观测哨兵） -->
         <div ref="sentinelRef" class="tl-foot">
-          <span class="tl-count">已显示 {{ nodes.length }} / 共 {{ total }} 条</span>
+          <span class="tl-count">{{ t('world.timeline.shown', { shown: nodes.length, total }) }}</span>
           <el-button v-if="hasMore" size="small" plain :loading="loadingMore" @click="loadMore">
-            {{ loadingMore ? '加载中…' : '加载更多' }}
+            {{ loadingMore ? t('world.timeline.loadingMore') : t('world.timeline.loadMore') }}
           </el-button>
-          <span v-else-if="nodes.length > 0" class="tl-end">已到最早一条</span>
+          <span v-else-if="nodes.length > 0" class="tl-end">{{ t('world.timeline.earliest') }}</span>
         </div>
       </div>
     </div>
 
     <!-- 事件详情抽屉 -->
-    <el-drawer v-model="detailDrawer" :title="selected?.title || '事件详情'" size="420px">
+    <el-drawer v-model="detailDrawer" :title="selected?.title || t('world.timeline.detailTitle')" size="420px">
       <template v-if="selected">
         <div class="dt-grid">
           <div class="dt-item">
-            <span class="k">类型</span
-            ><span class="v"
+            <span class="k">{{ t('world.timeline.fieldType') }}</span><span class="v"
               ><el-tag size="small" :type="nodeTagType(selected.kind)" effect="plain">{{
                 nodeKindLabel(selected.kind)
               }}</el-tag></span
             >
           </div>
           <div class="dt-item">
-            <span class="k">世界时间</span><span class="v">{{ selected.gameTime || '—' }}</span>
+            <span class="k">{{ t('world.timeline.fieldWorldTime') }}</span><span class="v">{{
+              selected.gameTime || '—'
+            }}</span>
           </div>
           <div class="dt-item">
-            <span class="k">现实时间</span><span class="v">{{ fmtTime(selected.time) }}</span>
+            <span class="k">{{ t('world.timeline.fieldRealTime') }}</span><span class="v">{{
+              fmtTime(selected.time)
+            }}</span>
           </div>
           <div class="dt-item">
-            <span class="k">所属角色</span><span class="v">{{ selected.characterName || '世界' }}</span>
+            <span class="k">{{ t('world.timeline.fieldCharacter') }}</span><span class="v">{{
+              selected.characterName || t('world.timeline.worldFallback')
+            }}</span>
           </div>
           <div class="dt-item">
-            <span class="k">触发来源</span
-            ><span class="v">{{ selected.source ? sourceLabel(selected.source) : '—' }}</span>
+            <span class="k">{{ t('world.timeline.fieldSource') }}</span><span class="v">{{
+              selected.source ? sourceLabel(selected.source) : '—'
+            }}</span>
           </div>
         </div>
         <div class="dt-content">{{ displayText(selected) }}</div>
@@ -125,24 +137,26 @@
     </el-drawer>
 
     <!-- 事件对话框（手动持久化；AI 识别走上方按钮） -->
-    <el-dialog v-model="addDialog.visible" title="新增事件（手动）" width="520px">
+    <el-dialog v-model="addDialog.visible" :title="t('world.timeline.addEventTitle')" width="520px">
       <el-form label-width="80px">
-        <el-form-item label="事件标题">
-          <el-input v-model="addDialog.title" placeholder="如：帝国军队进驻边境" maxlength="100" />
+        <el-form-item :label="t('world.timeline.fieldTitle')">
+          <el-input v-model="addDialog.title" :placeholder="t('world.timeline.titlePlaceholder')" maxlength="100" />
         </el-form-item>
-        <el-form-item label="事件内容" required>
+        <el-form-item :label="t('world.timeline.fieldContent')" required>
           <el-input
             v-model="addDialog.content"
             type="textarea"
             :rows="4"
-            placeholder="描述事件经过（含时间地点影响），将持久化到项目时间线"
+            :placeholder="t('world.timeline.contentPlaceholder')"
             maxlength="2000"
           />
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="addDialog.visible = false">取消</el-button>
-        <el-button type="primary" :loading="addDialog.loading" @click="doAddEvent">添加</el-button>
+        <el-button @click="addDialog.visible = false">{{ t('world.timeline.cancel') }}</el-button>
+        <el-button type="primary" :loading="addDialog.loading" @click="doAddEvent">{{
+          t('world.timeline.confirmAdd')
+        }}</el-button>
       </template>
     </el-dialog>
   </div>
@@ -150,28 +164,26 @@
 
 <script setup>
 /**
- * 时间线页。
- * <p>职责：以游戏时间为竖轴的全局事件视图（项目「编年史」）——
- * 头部工具栏（精度切换 + 类型筛选 + 手动新增事件[持久化] + AI 从世界观识别生成事件）；
- * 主体竖轴时间线（分组刻度 + 节点卡片 + 横红线标记当前时间段）；
- * 点击卡片打开详情抽屉。数据来自统一聚合接口 /api/worlds/{id}/timeline
- * （actor_event 多类节点[event/manual/evolution/system/action/crowd/world] + 行动 plan/log +
- * 世界事件消息 + 记忆摘要）。
- * <b>B1</b>：接入 /api/worlds/{id}/world-events/stream SSE——收到 world-event 自动重新加载，
- * 行动/居民活动/世界事件/演化归档实时上轴；crowd（居民活动）/world（世界事件）/evolution（演化归档）/
- * manual（手动）/system（系统）节点标签与配色。</p>
+ * Timeline: the project chronicle on a vertical axis of game time.
+ *
+ * Toolbar (precision, type filter, manual entry, AI detection), grouped axis with node cards and
+ * a now marker, and a detail drawer. Data comes from /api/worlds/{id}/timeline; the world-events
+ * SSE stream reloads the axis whenever an event lands.
  */
-import { ref, reactive, computed, onMounted, onBeforeUnmount, nextTick } from 'vue'
+import { ref, reactive, computed, onMounted, onBeforeUnmount, nextTick, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { useI18n } from 'vue-i18n'
 import {
   fetchProjectTimeline,
   createProjectEvent,
   aiGenerateProjectEvent,
   fetchWorldClock,
+  fetchNarrativeThreads,
   worldEventsStreamUrl
 } from '@/shared/api'
 import { stripInternal, clipSentence } from '@/shared/narrative/worldFeed'
+import { parseWorldTimeText } from '@/shared/worldClock'
 import { createSubscription, SSE_EVENTS } from '@/shared/sse/sseClient'
 import PageHeader from '@/shared/layout/PageHeader.vue'
 // V2.0 批次二：空态统一走 EmptyState
@@ -179,23 +191,31 @@ import EmptyState from '@/shared/components/EmptyState.vue'
 
 const route = useRoute()
 const projectId = Number(route.params.id)
+const { t } = useI18n()
 
 // ===== 工具栏 =====
-const precisionOptions = [
-  { label: '年', value: 'year' },
-  { label: '月', value: 'month' },
-  { label: '日', value: 'day' }
-]
+const precisionOptions = computed(() => [
+  { label: t('world.timeline.precisionYear'), value: 'year' },
+  { label: t('world.timeline.precisionMonth'), value: 'month' },
+  { label: t('world.timeline.precisionDay'), value: 'day' }
+])
 const precision = ref('month')
 const typeFilter = ref(['event', 'action', 'memory'])
 
-// ===== 数据 =====
+/** Axis grouping: by the calendar, or by the narrative line each event belongs to. */
+const groupOptions = computed(() => [
+  { label: t('world.timeline.groupTime'), value: 'time' },
+  { label: t('world.timeline.groupThread'), value: 'thread' }
+])
+const groupMode = ref(route.query.group === 'thread' ? 'thread' : 'time')
+/** Lines of the project, loaded lazily on the first switch to thread grouping. */
+const narrativeThreads = ref([])
+
+// Data
 /**
- * 每批条数（首屏与续加载同一批大小）。
- *
- * <p>100 而不是 25：25 条在 1440×900 下只够填一屏多一点，用户「一直向下滑才加载」的体验就是这么来的；
- * 100 条约等于 30 屏，覆盖近期历史不需要滚动，且首屏渲染仍在百毫秒量级。与后端
- * `TimelineService.PAGE_DEFAULT_LIMIT`（100）显式对齐——两边不一致会出现「要 100 只给 25」。</p>
+ * Batch size for the first page and for continuation. 100 rather than 25: it covers recent
+ * history without endless scrolling and stays inside the first-render budget. Kept aligned with
+ * `TimelineService.PAGE_DEFAULT_LIMIT`, or the two disagree about how much "100" is.
  */
 const PAGE_SIZE = 100
 
@@ -225,35 +245,39 @@ const sentinelRef = ref(null)
 const addDialog = reactive({ visible: false, loading: false, title: '', content: '' })
 
 /**
- * 类型文案（B1：多类节点——event/manual/evolution/system + action/crowd/world； 增 roleplay；
+ * 类型文案（多类节点——event/manual/evolution/system + action/crowd/world； 增 roleplay；
  * /：world_frame=世界帧事件[每日帧宏观事件/扩散到达/演化归档统一类别]；
  * crowd/common 同义（新写入 common，历史 crowd 兼容），都按「居民活动」渲染）
  */
 function nodeKindLabel(kind) {
   return (
     {
-      event: '世界事件',
-      manual: '手动事件',
-      evolution: '演化归档',
-      system: '系统',
-      action: '角色行动',
-      crowd: '居民活动',
-      common: '居民活动',
-      world: '世界事件',
-      memory: '记忆里程碑',
-      roleplay: 'NPC 自发对话',
-      world_frame: '世界帧',
-      dialog: '对话',
-      fact: '约定',
-      move_encounter: '相遇',
-      macro: '世界大事',
+      event: t('world.timeline.label.worldEvent'),
+      manual: t('world.timeline.label.manualEvent'),
+      evolution: t('world.timeline.label.evolution'),
+      system: t('world.timeline.label.system'),
+      action: t('world.timeline.label.characterAction'),
+      crowd: t('world.timeline.label.crowdActivity'),
+      common: t('world.timeline.label.crowdActivity'),
+      world: t('world.timeline.label.worldEvent'),
+      memory: t('world.timeline.label.memoryMilestone'),
+      roleplay: t('world.timeline.label.npcConversation'),
+      world_frame: t('world.timeline.label.worldFrame'),
+      dialog: t('world.timeline.label.dialog'),
+      fact: t('world.timeline.label.agreement'),
+      move_encounter: t('world.timeline.label.encounter'),
+      macro: t('world.timeline.label.worldAffair'),
+      // Events the narrative director publishes: one per game day, plus the climax written when
+      // a line is paid off.
+      narrative: t('world.timeline.label.storyBeat'),
+      narrative_climax: t('world.timeline.label.climax'),
       // 行动节点的触发源是引擎内部概念（执行/刺激/刺激恢复），对读者都只是「角色行动」
-      execution: '角色行动',
-      stimulus: '角色行动',
-      stimulus_resume: '角色行动',
-      scheduled: '角色行动',
-      after_dialog: '角色行动'
-    }[kind] || '世界动态'
+      execution: t('world.timeline.label.characterAction'),
+      stimulus: t('world.timeline.label.characterAction'),
+      stimulus_resume: t('world.timeline.label.characterAction'),
+      scheduled: t('world.timeline.label.characterAction'),
+      after_dialog: t('world.timeline.label.characterAction')
+    }[kind] || t('world.timeline.label.worldActivity')
   )
 }
 function nodeTagType(kind) {
@@ -269,7 +293,9 @@ function nodeTagType(kind) {
       world: 'warning',
       memory: 'success',
       roleplay: 'primary',
-      world_frame: 'warning'
+      world_frame: 'warning',
+      narrative: 'primary',
+      narrative_climax: 'danger'
     }[kind] || 'info'
   )
 }
@@ -278,17 +304,18 @@ function nodeTagType(kind) {
 function sourceLabel(s) {
   return (
     {
-      manual: '手动',
-      ai: 'AI 识别',
-      simulation: '世界模拟',
-      evolution: '演化归档',
-      dialog: '对话',
+      manual: t('world.timeline.label.manual'),
+      ai: t('world.timeline.label.ai'),
+      simulation: t('world.timeline.label.simulation'),
+      evolution: t('world.timeline.label.evolution'),
+      dialog: t('world.timeline.label.dialog'),
       // 行动的来源枚举与节点类别同名，映射成同一个中文标签，卡片上就不会出现
       // 「角色行动 + 行动」两枚含义重复的标签（改前每张行动卡都带着）
-      action: '角色行动',
-      crowd: '居民活动',
-      common: '居民活动',
-      roleplay: 'NPC 自发'
+      action: t('world.timeline.label.characterAction'),
+      crowd: t('world.timeline.label.crowdActivity'),
+      common: t('world.timeline.label.crowdActivity'),
+      roleplay: t('world.timeline.label.npcShort'),
+      director: t('world.timeline.label.director')
     }[s] || ''
   )
 }
@@ -300,15 +327,19 @@ function fmtTime(t) {
 }
 
 /**
- * 世界时间的短口径：「潮汐岛·月相纪历 1050年03月15日 11时06分」→「03月15日 11:06」。
- * 完整文本放到节点 title 与详情抽屉里，卡片上只留能定位的那几位。
- *
- * @param {string} t 完整世界时间文本
- * @returns {string} 短文本
+ * Short world time: the calendar prefix is dropped on cards (the full text stays in the tooltip
+ * and the drawer) and the shape follows the locale.
  */
-function compactGameTime(t) {
-  const m = /(\d{4})年(\d{2})月(\d{2})日\s*(\d{2})时(\d{2})分/.exec(String(t || ''))
-  return m ? `${m[2]}月${m[3]}日 ${m[4]}:${m[5]}` : String(t || '')
+function compactGameTime(text) {
+  const parts = parseWorldTimeText(text)
+  return parts
+    ? t('world.timeline.dateTime', {
+        month: parts.month,
+        day: parts.day,
+        hour: parts.hour,
+        minute: parts.minute
+      })
+    : String(text || '')
 }
 
 /**
@@ -321,17 +352,12 @@ const nowText = computed(() => {
   const raw = String(c.gameTimeText || '')
   const compact = compactGameTime(raw)
   if (compact && compact !== raw) return compact
-  return raw || `第 ${c.day || 1} 日 · ${c.periodText || ''}`
+  return raw || t('world.timeline.dayPeriod', { day: c.day || 1, period: c.periodText || '' })
 })
 
 /**
- * 节点标题的展示文本。
- *
- * <p>行动类节点的标题由引擎拼出，带内部引用前缀（`npc:10：途中交互（云姑）`），
- * 直接上屏等于把 id 摊给用户看。这里剥掉 `npc:10：` 这类前缀，只留可读的后半句。</p>
- *
- * @param {object} n 节点
- * @returns {string} 展示标题
+ * Display title of a node: the engine prefixes action titles with internal refs such as
+ * `npc:10：`, and showing those puts ids on screen, so only the readable half is kept.
  */
 function headTitle(n) {
   const raw = stripInternal(n?.title || '')
@@ -340,14 +366,8 @@ function headTitle(n) {
 }
 
 /**
- * 节点正文的展示文本。
- *
- * <p>对话类节点的正文是整段多人群聊（「第 2 轮：甲、乙 在 某地 交谈；…」），
- * 原样铺在编年史上就是一大段流水，读者抓不到重点。这里压成「在某地聊了几句」，
- * 其他类别超过 80 字也截断——时间线负责让人看见「发生过什么」，细节交给详情与对话页。</p>
- *
- * @param {object} n 节点
- * @returns {string} 展示文本
+ * Display body of a node: a group conversation arrives as a transcript, which reads as a wall of
+ * text on the chronicle, so it is compressed to one line; other kinds are clipped at 80 chars.
  */
 function displayText(n) {
   const raw = stripInternal(n?.text || '')
@@ -357,7 +377,7 @@ function displayText(n) {
   if (title && raw.startsWith(title.slice(0, 12))) return ''
   if (/^第\s*\d+\s*轮[：:]/.test(raw) || /交谈[；;]/.test(raw.slice(0, 40))) {
     const place = /在\s*([^；;，。]{1,20}?)\s*交谈/.exec(raw)?.[1]
-    return place ? `在${place}聊了几句` : '众人聊了几句'
+    return place ? t('narrative.feed.groupTalkAt', { place }) : t('narrative.feed.groupTalk')
   }
   return clipSentence(raw, 80)
 }
@@ -375,39 +395,134 @@ function compareNodeDesc(a, b) {
   return String(b?.time || '').localeCompare(String(a?.time || ''))
 }
 
-/** 按精度对节点分组（年/月/日），保持新→旧顺序 */
-const groups = computed(() => {
-  // 同一角色同一游戏小时内的同一句话只留一条：行动被打断后重新规划，会连着落三四条同样的记录
+/**
+ * Nodes to render: newest first, minus the rows that carry no reader value.
+ *
+ * Relation deltas are an internal ledger (`affinity 100 -> 100, delta 0`), roleplay rows are a
+ * second snapshot of the same dialog, and an action that was interrupted and replanned lands
+ * three or four identical rows — one per engine phase. Only the last of those is a story.
+ */
+const orderedNodes = computed(() => {
   const ACTION_KINDS = new Set(['action', 'execution', 'stimulus', 'stimulus_resume', 'scheduled', 'after_dialog'])
   const seen = new Set()
-  const ordered = [...nodes.value].sort(compareNodeDesc).filter((n) => {
-    // 关系数值是内部账本（好感 100→100（Δ0）），编年史里没有读者的信息；
-    // roleplay 是同一段对话的第二份快照，和 dialog 节点内容重复
+  return [...nodes.value].sort(compareNodeDesc).filter((n) => {
     if (n.kind === 'relation' || n.kind === 'roleplay') return false
-    // 行动被打断后重新规划，会连着落三四条同样的记录：同一角色同一游戏小时只留一条
     if (!ACTION_KINDS.has(n.kind)) return true
     const key = `${n.characterName || n.characterId || ''}|${n.gameHour ?? ''}|${String(n.title || n.text || '').slice(0, 24)}`
     if (seen.has(key)) return false
     seen.add(key)
     return true
   })
-  const groups = []
-  let cur = null
-  for (const n of ordered) {
-    const label = groupKeyOf(n)
-    if (!cur || cur.label !== label) {
-      cur = { label, items: [] }
-      groups.push(cur)
-    }
-    cur.items.push(n)
-  }
-  return groups
 })
+
+/** Thread owning a node: the event the director published for a beat, or one beat evidence row. */
+const threadByEventId = computed(() => {
+  const map = new Map()
+  for (const thread of narrativeThreads.value) {
+    for (const beat of thread.beats || []) {
+      if (beat.eventId != null) map.set(Number(beat.eventId), thread)
+      for (const id of beat.evidenceEventIds || []) map.set(Number(id), thread)
+    }
+  }
+  return map
+})
+
+/**
+ * Axis groups under the current mode.
+ *
+ * Time mode cuts by year / month / day and keeps the chronological order. Thread mode walks the
+ * lines in salience order so the day's main line leads, and parks everything the director never
+ * attached to a line at the end: those rows are real, they just are not part of a story yet.
+ */
+const groups = computed(() => {
+  const ordered = orderedNodes.value
+  if (groupMode.value !== 'thread') {
+    const out = []
+    let cur = null
+    for (const n of ordered) {
+      const label = groupKeyOf(n)
+      if (!cur || cur.label !== label) {
+        cur = { label, hint: '', items: [] }
+        out.push(cur)
+      }
+      cur.items.push(n)
+    }
+    return out
+  }
+  const buckets = new Map()
+  const loose = []
+  for (const n of ordered) {
+    const eventId = eventIdOf(n)
+    const thread = eventId == null ? null : threadByEventId.value.get(eventId)
+    if (!thread) {
+      loose.push(n)
+      continue
+    }
+    const bucket = buckets.get(thread.id)
+    if (bucket) bucket.items.push(n)
+    else buckets.set(thread.id, { label: thread.title, hint: '', items: [n] })
+  }
+  const out = []
+  for (const thread of narrativeThreads.value) {
+    const bucket = buckets.get(thread.id)
+    if (!bucket) continue
+    bucket.hint = t('world.timeline.threadCount', {
+      status: threadStatusText(thread.status),
+      count: bucket.items.length
+    })
+    out.push(bucket)
+  }
+  if (loose.length) {
+    out.push({
+      label: t('world.timeline.looseLabel'),
+      hint: t('world.timeline.looseHint', { count: loose.length }),
+      items: loose
+    })
+  }
+  return out
+})
+
+/** Actor event id behind a timeline node key (`event-123`), null for every other node kind. */
+function eventIdOf(n) {
+  const m = /^event-(\d+)$/.exec(String(n?.key || ''))
+  return m ? Number(m[1]) : null
+}
+
+/** Thread status as a word a reader can use. */
+function threadStatusText(status) {
+  const key = {
+    open: 'open',
+    escalating: 'escalating',
+    turning: 'turning',
+    closed: 'closed',
+    stalled: 'stalled',
+    archived: 'archived'
+  }[status]
+  return key ? t(`world.timeline.threadStatus.${key}`) : t('world.timeline.threadStatus.fallback')
+}
+
+/** Load the lines once; a failed load keeps the switch usable and retries on the next toggle. */
+async function loadNarrativeThreads() {
+  if (narrativeThreads.value.length) return
+  try {
+    narrativeThreads.value = (await fetchNarrativeThreads(projectId)) || []
+  } catch (_) {
+    narrativeThreads.value = []
+  }
+}
+
+watch(
+  groupMode,
+  (mode) => {
+    if (mode === 'thread') loadNarrativeThreads()
+  },
+  { immediate: true }
+)
 
 /** 世界时间里的年月日（「… 1050年03月13日 17时39分」→ 1050/03/13）；没有世界时间的节点返回 null */
 function gameParts(n) {
-  const m = /(\d{4})年(\d{2})月(\d{2})日/.exec(String(n?.gameTime || ''))
-  return m ? { y: m[1], m: m[2], d: m[3] } : null
+  const parts = parseWorldTimeText(n?.gameTime)
+  return parts ? { y: parts.year, m: parts.month, d: parts.day } : null
 }
 
 /**
@@ -419,17 +534,18 @@ function gameParts(n) {
 function groupKeyOf(n) {
   const p = gameParts(n)
   if (!p) return groupLabel(n.time)
-  if (precision.value === 'year') return `${p.y}年`
-  if (precision.value === 'day') return `${p.m}月${p.d}日`
-  return `${p.y}年${p.m}月`
+  if (precision.value === 'year') return t('world.timeline.group.year', { year: p.y })
+  if (precision.value === 'day') return t('world.timeline.group.day', { month: p.m, day: p.d })
+  return t('world.timeline.group.month', { year: p.y, month: p.m })
 }
 
 /** 按精度计算分组标签（现实时间兜底） */
-function groupLabel(t) {
-  const s = String(t || '')
-  if (precision.value === 'year') return s.slice(0, 4) || '未知'
-  if (precision.value === 'day') return s.slice(0, 10) || '未知'
-  return s.slice(0, 7) || '未知'
+function groupLabel(value) {
+  const s = String(value || '')
+  const unknown = t('common.text.unknown')
+  if (precision.value === 'year') return s.slice(0, 4) || unknown
+  if (precision.value === 'day') return s.slice(0, 10) || unknown
+  return s.slice(0, 7) || unknown
 }
 
 /** 组装请求参数（类型筛选） */
@@ -483,7 +599,7 @@ async function load(opts = {}) {
     total.value = page.total
     hasMore.value = page.hasMore
   } catch (e) {
-    if (!append) ElMessage.error(e.message || '时间线加载失败')
+    if (!append) ElMessage.error(e.message || t('world.timeline.message.loadFailed'))
   } finally {
     if (append) loadingMore.value = false
     else loading.value = false
@@ -584,18 +700,18 @@ function openAddEvent() {
 
 /** 手动新增事件（持久化到 actor_event，source=manual） */
 async function doAddEvent() {
-  if (!addDialog.content.trim()) return ElMessage.warning('请填写事件内容')
+  if (!addDialog.content.trim()) return ElMessage.warning(t('world.timeline.message.contentRequired'))
   addDialog.loading = true
   try {
     await createProjectEvent(projectId, {
-      title: addDialog.title.trim() || '项目事件',
+      title: addDialog.title.trim() || t('world.timeline.message.defaultTitle'),
       content: addDialog.content.trim()
     })
-    ElMessage.success('事件已添加到时间线')
+    ElMessage.success(t('world.timeline.message.added'))
     addDialog.visible = false
     await refreshLoaded()
   } catch (e) {
-    ElMessage.error(e.message || '添加失败')
+    ElMessage.error(e.message || t('world.timeline.message.addFailed'))
   } finally {
     addDialog.loading = false
   }
@@ -606,10 +722,14 @@ async function doAiGenerate() {
   aiGenerating.value = true
   try {
     const event = await aiGenerateProjectEvent(projectId)
-    ElMessage.success(`AI 已生成事件：${event.title || '世界事件'}`)
+    ElMessage.success(
+      t('world.timeline.message.aiGenerated', {
+        title: event.title || t('world.timeline.message.aiEventFallback')
+      })
+    )
     await refreshLoaded()
   } catch (e) {
-    ElMessage.error(e.message || 'AI 识别失败')
+    ElMessage.error(e.message || t('world.timeline.message.aiFailed'))
   } finally {
     aiGenerating.value = false
   }
@@ -626,7 +746,7 @@ onMounted(async () => {
 })
 
 /**
- * 世界事件流 SSE：收到 world-event 自动重新加载时间线（B1，行动/居民/事件/演化实时上轴；
+ * 世界事件流 SSE：收到 world-event 自动重新加载时间线（行动/居民/事件/演化实时上轴；
  * 统一订阅型客户端——断线自动重连[指数退避]，心跳监听，页面离开关闭）
  */
 let worldSub = null
@@ -672,7 +792,7 @@ onBeforeUnmount(() => {
   /* 规范 §7：内容面不用磨砂，直接给内容层底色（--surface-content），
      改前是 --bg-layer-1（0.85 半透明），云间列车画布直接透到工具栏与时间轴面板里。 */
   background: var(--surface-content, var(--bg-layer-1));
-  border-radius: var(--radius-md, 12px);
+  border-radius: var(--radius-md);
   border: 1px solid var(--border-l1);
   padding: 10px 16px;
   display: flex;
@@ -703,7 +823,7 @@ onBeforeUnmount(() => {
 .tl-body {
   flex: 1;
   background: var(--surface-content, var(--bg-layer-1));
-  border-radius: var(--radius-md, 12px);
+  border-radius: var(--radius-lg);
   border: 1px solid var(--border-l1);
   padding: 20px 28px;
   overflow-y: auto;
@@ -734,15 +854,22 @@ onBeforeUnmount(() => {
   flex-direction: column;
 }
 .tl-group-label {
-  font-size: 0.8rem;
+  font-size: var(--fs-body);
   font-weight: 700;
   color: var(--text-secondary);
   margin: 14px 0 8px;
   padding: 2px 8px;
   background: var(--surface-content-2, var(--bg-layer-2));
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   display: inline-block;
   width: fit-content;
+}
+/* Secondary line of a group label (thread status and size, or why rows stand alone). */
+.tl-group-hint {
+  margin-left: 8px;
+  font-size: var(--fs-meta);
+  font-weight: 400;
+  color: var(--text-tertiary);
 }
 .tl-node {
   position: relative;
@@ -766,7 +893,7 @@ onBeforeUnmount(() => {
   top: 14px;
   width: 12px;
   height: 12px;
-  border-radius: 50%;
+  border-radius: var(--radius-circle);
   border: 3px solid var(--surface-content, var(--bg-layer-1));
   box-shadow: 0 0 0 2px var(--text-placeholder);
 }
@@ -814,12 +941,12 @@ onBeforeUnmount(() => {
 /* V2.0 批次二：680 硬编码 → 长文阅读列令牌（时间线卡片承载事件正文，与正文列同源，CJK 40 字/行） */
 .tl-card {
   border: 1px solid var(--border-l1);
-  border-radius: var(--radius-sm, 8px);
+  border-radius: var(--radius-md);
   padding: 10px 14px;
   background: var(--surface-content-2, var(--bg-layer-2));
   transition:
-    box-shadow 0.2s,
-    border-color 0.2s;
+    box-shadow var(--duration-control) var(--ease-standard),
+    border-color var(--duration-control) var(--ease-standard);
   max-width: none;
 }
 .tl-card:hover {
@@ -836,19 +963,19 @@ onBeforeUnmount(() => {
   margin-left: 0;
 }
 .tl-card-time {
-  font-size: 0.72rem;
+  font-size: var(--fs-meta);
   color: var(--text-placeholder);
   margin-left: auto;
   white-space: nowrap;
   flex-shrink: 0;
 }
 .tl-card-title {
-  font-size: 0.92rem;
+  font-size: var(--fs-subtitle);
   font-weight: 600;
   color: var(--text-primary);
 }
 .tl-card-text {
-  font-size: 0.82rem;
+  font-size: var(--fs-body);
   color: var(--text-secondary);
   line-height: 1.6;
   margin-top: 4px;
@@ -880,9 +1007,9 @@ onBeforeUnmount(() => {
   display: inline-block;
   background: var(--el-color-danger);
   color: #fff;
-  font-size: 0.72rem;
+  font-size: var(--fs-meta);
   padding: 2px 10px;
-  border-radius: 4px;
+  border-radius: var(--radius-xs);
   font-weight: 600;
 }
 
@@ -897,11 +1024,11 @@ onBeforeUnmount(() => {
   margin-top: 12px;
 }
 .tl-count {
-  font-size: 0.76rem;
+  font-size: var(--fs-body-sm);
   color: var(--text-placeholder);
 }
 .tl-end {
-  font-size: 0.76rem;
+  font-size: var(--fs-body-sm);
   color: var(--text-placeholder);
 }
 
@@ -918,22 +1045,22 @@ onBeforeUnmount(() => {
 }
 .dt-item .k {
   color: var(--text-secondary);
-  font-size: 0.8rem;
+  font-size: var(--fs-body);
   width: 70px;
   flex-shrink: 0;
 }
 .dt-item .v {
   color: var(--text-primary);
-  font-size: 0.85rem;
+  font-size: var(--fs-body);
 }
 .dt-content {
-  font-size: 0.9rem;
+  font-size: var(--fs-subtitle);
   color: var(--text-regular);
   line-height: 1.8;
   white-space: pre-wrap;
   word-break: break-word;
   background: var(--bg-layer-2);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   padding: 14px;
 }
 </style>

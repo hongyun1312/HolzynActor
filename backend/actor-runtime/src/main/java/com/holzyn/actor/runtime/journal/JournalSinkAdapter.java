@@ -21,7 +21,7 @@ package com.holzyn.actor.runtime.journal;
 import com.holzyn.actor.shared.kernel.DomainEventListener;
 import com.holzyn.actor.shared.kernel.EventJournal;
 import com.holzyn.actor.shared.kernel.JournalEntry;
-import com.holzyn.actor.shared.port.WorldGatePort;
+import com.holzyn.actor.shared.port.project.WorldGatePort;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -35,7 +35,7 @@ import java.util.HexFormat;
 import com.holzyn.actor.shared.event.DomainEvent;
 
 /**
- * 域事件 → 账本旁路（R4a-A3；施工图 §6.3 的 {@code JournalSink}）。
+ * 域事件 → 账本旁路（施工图 §6.3 的 {@code JournalSink}）。
  *
  * <p><b>它是什么</b>：一个 {@link DomainEventListener}——订阅总线上的每一个域事件，把它折算成
  * 一行账本。用「实现订阅接口」而不是「总线里写死一次调用」，是因为 A1 已经把「实现即注册」

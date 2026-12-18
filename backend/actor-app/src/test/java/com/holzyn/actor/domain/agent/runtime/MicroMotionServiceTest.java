@@ -1,7 +1,7 @@
 package com.holzyn.actor.domain.agent.runtime;
 
-import com.holzyn.actor.shared.dto.NpcInnerStateView;
-import com.holzyn.actor.shared.port.SandboxStatePort;
+import com.holzyn.actor.shared.dto.character.NpcInnerStateView;
+import com.holzyn.actor.shared.port.map.SandboxStatePort;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
@@ -17,11 +17,11 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * 微动作（M4）单元测试。
+ * Unit tests for micro motions.
  *
- * <p><b> 改口径</b>：服务改为消费 {@code NpcInnerStateView}（契约投影），
- * 因此夹具从「实体 + setter」换成「测试内可变 builder + build()」——
- * 断言仍是同一批阈值（健康告急最优先、需求最低者胜出、情绪映射、冷却、人群同样适用）。</p>
+ * changed the approach: the service now consumes the NpcInnerStateView contract, so the fixture changed from an
+ * entity with setters to a mutable builder inside the test plus build(). The assertions still cover the same thresholds:
+ * critical health comes first, the lowest need wins, the mood mapping, the cooldown, and the crowd behaving the same way.
  */
 class MicroMotionServiceTest {
 
@@ -39,13 +39,14 @@ class MicroMotionServiceTest {
         f.set(service, sandboxStateService);
     }
 
-    /** 状态夹具：默认「都不告急」，逐个用例覆盖需要的维度。 */
+    /** The state fixture, which by default reports nothing as critical, with each case overriding the dimensions it needs. */
     private static State state() {
         return new State();
     }
 
     /**
-     * {@code NpcInnerStateView} 的可变测试构造器（契约 record 有 16 个分量，只填微动作关心的几列）。
+     * The mutable test builder for NpcInnerStateView; the contract record has 16 components and only the few columns that
+     * micro motions care about are filled.
      */
     private static final class State {
 
@@ -94,7 +95,7 @@ class MicroMotionServiceTest {
 
     @Test
     void resolveMotion_healthAlertFirst() {
-        NpcInnerStateView st = state().health(20).hunger(10).build(); // 健康告急最优先
+        NpcInnerStateView st = state().health(20).hunger(10).build(); // Critical health comes first.
         assertEquals("捂着胸口，脸色发白", MicroMotionService.resolveMotion(st));
     }
 
@@ -133,7 +134,8 @@ class MicroMotionServiceTest {
         assertEquals(a1, a2, "同一 ref 种子稳定");
         assertNotNull(a1);
         assertTrue(!a1.isBlank());
-        // 不同 ref 大概率不同（仅做不相等断言，避免偶发相同导致 flaky——这里只验证池非空且稳定）
+        // Different refs are most likely different, so only an inequality is asserted to keep an occasional collision
+        // from making the test flaky; the point is that the pool is not empty and is stable.
     }
 
     @Test
@@ -157,16 +159,16 @@ class MicroMotionServiceTest {
         props.setMicroMotionCooldownGameMinutes(30);
         NpcInnerStateView st = state().hunger(10).build();
         service.maybeMicroMotion(1L, "special:1", st, 36000L);
-        service.maybeMicroMotion(1L, "special:1", st, 36400L); // +400 秒 < 30 分钟冷却
+        service.maybeMicroMotion(1L, "special:1", st, 36400L); // 400 seconds more is below the 30-minute cooldown.
         verify(sandboxStateService, Mockito.times(1)).publishThought(anyLong(), any(), any(), any(), any());
 
-        service.maybeMicroMotion(1L, "special:1", st, 54000L); // +18000 秒 = 冷却已过
+        service.maybeMicroMotion(1L, "special:1", st, 54000L); // 18000 seconds more means the cooldown has passed.
         verify(sandboxStateService, Mockito.times(2)).publishThought(anyLong(), any(), any(), any(), any());
     }
 
     @Test
     void maybeMicroMotion_crowdAlsoApplies() {
-        NpcInnerStateView st = state().hunger(5).build(); // 人群也按状态触发小动作（Q7 用户决策：特殊/人群都适用）
+        NpcInnerStateView st = state().hunger(5).build(); // The crowd triggers micro motions by state too, per the Q7 user decision that both special characters and the crowd apply.
         service.maybeMicroMotion(1L, "crowd:12", st, 36000L);
         verify(sandboxStateService).publishThought(Mockito.eq(1L), Mockito.eq("crowd:12"),
                 Mockito.eq("摸了摸咕咕直叫的肚子"), Mockito.eq("m4_micro"), Mockito.eq(36000L));

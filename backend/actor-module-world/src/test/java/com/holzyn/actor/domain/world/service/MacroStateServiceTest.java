@@ -1,7 +1,7 @@
 package com.holzyn.actor.domain.world.service;
 
 import com.holzyn.actor.shared.port.CharacterQueryPort;
-import com.holzyn.actor.shared.port.NpcStatePort;
+import com.holzyn.actor.shared.port.character.NpcStatePort;
 import com.holzyn.actor.domain.world.config.MacroProperties;
 import com.holzyn.actor.domain.world.config.MacroTemplate;
 import com.holzyn.actor.domain.world.entity.ActorWorldMacroSnapshot;
@@ -30,9 +30,9 @@ import com.holzyn.actor.domain.world.service.MacroStateService;
 import com.holzyn.actor.domain.world.service.WorldClockService;
 
 /**
- * 宏观状态服务单元测试（宏观社会演化系统 M1/M3，domain/world/service，同包）。
+ * 宏观状态服务单元测试（宏观社会演化系统 /，domain/world/service，同包）。
  * <p>职责：验证世界观默认状态（三百口人/模板骨架势力/议题/四维科技）、模板语义
- * （M3 双维度模板抽象）、手动初始化覆盖、序列化往返、快照幂等 upsert、滚动上限清理、
+ * （双维度模板抽象）、手动初始化覆盖、序列化往返、快照幂等 upsert、滚动上限清理、
  * 入账聚合、具名 NPC 选取确定性。</p>
  */
 class MacroStateServiceTest {

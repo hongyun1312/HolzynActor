@@ -20,8 +20,8 @@ package com.holzyn.actor.domain.assistant.service;
 
 import com.holzyn.actor.domain.assistant.vo.AssistantCardVO;
 import com.holzyn.actor.domain.assistant.vo.AssistantSourceVO;
-import com.holzyn.actor.shared.dto.AiCallLogBrief;
-import com.holzyn.actor.shared.port.AiCallObservationPort;
+import com.holzyn.actor.shared.dto.ai.AiCallLogBrief;
+import com.holzyn.actor.shared.port.ai.AiCallObservationPort;
 import com.holzyn.actor.shared.util.AiUsageTexts;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -38,7 +38,7 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * 助手运行观测数据源（能力域 E，M3）——面向对话解释的只读聚合。
+ * 助手运行观测数据源（能力域 E）——面向对话解释的只读聚合。
  * <p>职责：把 {@code actor_ai_call_log}（场景/状态/Token/耗时/链路）聚合为<b>模型可读的文本
  * detail + 前端数据卡片</b>，供助手「解释某次决策」「查看 AI 调用统计/排障」两类问题使用。
  * 纯只读（经 P131 {@link AiCallObservationPort} 读 ops 的调用日志），零 AI、零写入。</p>

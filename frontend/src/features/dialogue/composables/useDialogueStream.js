@@ -17,49 +17,38 @@
  */
 
 /**
- * 对谈流式状态机（R6-A4 从 DialogueView 原样抽出，纯搬迁、零行为变更）。
+ * Dialogue streaming state machine.
  *
- * <p>职责：发送 / 重写 / 停止、POST SSE（{@code streamFetch}）接线、单聊与群聊事件路由、
- * 生成秒表、流式占位气泡的增删、完成/失败后的后端对齐。</p>
+ * Owns send, rewrite and stop, the POST SSE wiring, single and group event routing, the generation
+ * stopwatch, the streaming placeholder bubbles, and the resync that follows a finished or failed run.
  *
- * <p><b>时序约定（勿改）</b>：
- * <ul>
- *   <li>发送先本地插入用户消息（单聊再插入 assistant 占位），随后 {@code scrollBottom()}，
- *       最后 {@code openStream()}——与拆分前的调用顺序一致；</li>
- *   <li>{@code openStream()} 内部先 {@code closeStream()}（保证同一时刻只有一个流）；</li>
- *   <li>SSE 订阅只有 {@code openStream()} 一处；卸载清理也只有这里注册的
- *       {@code onBeforeUnmount → closeStream()} 一处（拆分前是 DialogueView.onBeforeUnmount）。</li>
- * </ul></p>
+ * Ordering matters. A send inserts the local user message first (plus an assistant placeholder in
+ * single chat), then scrolls, then opens the stream. Opening a stream closes any previous one first,
+ * and this is the only SSE subscription point: the unmount cleanup registered here is the only one
+ * too.
  *
- * <p>状态仍只有一份：{@code messages} / 当前会话 / 输入框都是父组件传入的同一批 ref，
- * 本 composable 不复制、不深拷贝。</p>
+ * There is still exactly one copy of the state. Messages, the current session and the input are the
+ * refs handed in by the parent; nothing here clones or deep-copies them.
  */
 
 import { onBeforeUnmount, ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import {
-  dialogueChatUrl, dialogueRegenerateUrl, dialogueGroupChatUrl
-} from '@/shared/api'
-import { streamFetch, SSE_EVENTS } from '@/shared/sse/sseClient'
+import { useI18n } from 'vue-i18n'
+import { SSE_EVENTS } from '@/shared/sse/sseClient'
+import { runDialogueTurn } from '@/shared/api/dialogueRuns'
 
 /**
- * @param {Object} options 接线参数（全部来自父组件，保持同一批响应式引用）
- * @param {number} options.projectId 当前项目 id
- * @param {import('vue').Ref<Object|null>} options.session 当前会话
- * @param {import('vue').Ref<Array>} options.messages 已归一化的消息列表
- * @param {import('vue').Ref<string>} options.input 输入框文本
- * @param {() => void} options.scrollBottom 滚动到底（父组件在 nextTick 后转给 DialogueStream）
- * @param {() => Promise<void>} options.syncMessages 重新拉取消息并对齐
- * @param {() => Promise<void>} options.loadSessions 重新拉取会话列表
- * @param {() => void} options.autoResize 输入框自适应高度（转给 DialogueComposer）
- * @returns {{ streamMode: import('vue').Ref<string>, streaming: import('vue').Ref<boolean>,
- *   elapsedSec: import('vue').Ref<number>, send: () => void, rewriteMsg: (msg: Object) => void,
- *   stop: () => void, closeStream: () => void }}
+ * Wires the dialogue stream to the parent's refs.
+ *
+ * Every option is a reactive reference owned by the caller, so the returned functions mutate the
+ * same state the template renders; `scrollBottom` and `autoResize` are callbacks that reach into the
+ * child components owning those DOM nodes.
  */
 export function useDialogueStream(options) {
   const { projectId, session, messages, input, scrollBottom, syncMessages, loadSessions, autoResize } = options
+  const { t } = useI18n()
 
-  /** 当前流式模式：single 单聊 / group 群聊（事件路由分叉） */
+  /** Stream mode: single or group; it decides how incoming events are routed. */
   const streamMode = ref('single')
   const streaming = ref(false)
   const streamClient = ref(null)
@@ -68,81 +57,116 @@ export function useDialogueStream(options) {
   const elapsedSec = ref(0)
   let timer = null
 
-  // ==================== 发送 / 重写 / 停止 ====================
+  // ==================== send / rewrite / stop ====================
   function send() {
     const content = input.value.trim()
     if (!content || !session.value || streaming.value) return
     input.value = ''
     autoResize()
     messages.value.push({
-      id: `u${Date.now()}`, sessionId: session.value.id, role: 'user',
-      characterRef: null, characterName: null, content, metaJson: null,
-      seq: null, streaming: false, swipes: [], kind: null, _key: `u${Date.now()}`
+      id: `u${Date.now()}`,
+      sessionId: session.value.id,
+      role: 'user',
+      characterRef: null,
+      characterName: null,
+      content,
+      metaJson: null,
+      seq: null,
+      streaming: false,
+      swipes: [],
+      kind: null,
+      _key: `u${Date.now()}`
     })
     if (session.value.type === 'group') {
-      // 群聊：逐角色串行流式（group-member 事件按成员创建气泡）
+      // Group chat streams member by member; a bubble is created per group-member event.
       streamMode.value = 'group'
       scrollBottom()
-      openStream(dialogueGroupChatUrl(projectId, session.value.id), { content })
+      openStream('groupChat', { content })
       return
     }
     streamMode.value = 'single'
     messages.value.push({
-      id: `a${Date.now()}`, sessionId: session.value.id, role: 'assistant',
-      characterRef: session.value.characterRef, characterName: session.value.characterName,
-      content: '', metaJson: null, seq: null, streaming: true, swipes: [], kind: null, _key: `a${Date.now()}`
+      id: `a${Date.now()}`,
+      sessionId: session.value.id,
+      role: 'assistant',
+      characterRef: session.value.characterRef,
+      characterName: session.value.characterName,
+      content: '',
+      metaJson: null,
+      seq: null,
+      streaming: true,
+      swipes: [],
+      kind: null,
+      _key: `a${Date.now()}`
     })
     scrollBottom()
-    openStream(dialogueChatUrl(projectId, session.value.id), { content })
+    openStream('chat', { content })
   }
 
   function rewriteMsg(msg) {
     if (!session.value || streaming.value || typeof msg.id !== 'number') return
-    if (session.value.type === 'group') return // 群聊重写暂不支持（M5 边界）
-    // 本地截断：目标及其后作废（对齐后端语义），随后流式占位
-    const idx = messages.value.findIndex(m => m.id === msg.id)
+    if (session.value.type === 'group') return // group rewrite is out of scope for now
+    // Truncate locally first: the target and everything after it are dropped, matching the backend.
+    const idx = messages.value.findIndex((m) => m.id === msg.id)
     if (idx < 0) return
     messages.value.splice(idx)
     messages.value.push({
-      id: `a${Date.now()}`, sessionId: session.value.id, role: 'assistant',
-      characterRef: session.value.characterRef, characterName: session.value.characterName,
-      content: '', metaJson: null, seq: null, streaming: true, swipes: [], kind: null, _key: `a${Date.now()}`
+      id: `a${Date.now()}`,
+      sessionId: session.value.id,
+      role: 'assistant',
+      characterRef: session.value.characterRef,
+      characterName: session.value.characterName,
+      content: '',
+      metaJson: null,
+      seq: null,
+      streaming: true,
+      swipes: [],
+      kind: null,
+      _key: `a${Date.now()}`
     })
     scrollBottom()
-    openStream(dialogueRegenerateUrl(projectId, session.value.id), { messageId: msg.id })
+    openStream('regenerate', { messageId: msg.id })
   }
 
   function stop() {
-    // 取消流：后端断流不落库；本地移除占位后重拉对齐
+    // Cancelling the stream makes the backend drop the round; the placeholder goes, then resync.
     if (streamClient.value) {
-      try { streamClient.value.cancel() } catch (_) { /* 忽略 */ }
+      try {
+        streamClient.value.cancel()
+      } catch (_) {
+        /* already closed */
+      }
     }
-    const idx = messages.value.findIndex(m => m.streaming)
+    const idx = messages.value.findIndex((m) => m.streaming)
     if (idx >= 0) messages.value.splice(idx, 1)
     endStreaming()
     syncMessages()
   }
 
-  // ==================== 流式客户端（streamFetch：POST SSE） ====================
-  function openStream(url, body) {
+  // ==================== stream client (streamFetch: POST SSE) ====================
+  function openStream(action, body) {
     closeStream()
     streaming.value = true
     startTs = Date.now()
-    timer = setInterval(() => { elapsedSec.value = Math.floor((Date.now() - startTs) / 1000) }, 1000)
+    timer = setInterval(() => {
+      elapsedSec.value = Math.floor((Date.now() - startTs) / 1000)
+    }, 1000)
     try {
-      streamClient.value = streamFetch({
-        url,
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
+      streamClient.value = runDialogueTurn(projectId, session.value.id, action, body, {
         onEvent: handleStreamEvent,
-        onError: handleStreamError,
-        onDone: () => {
+        onTerminal: () => {
+          if (!streaming.value) return
           endStreaming()
-          // 完成后对齐后端（真实 id/seq/计数）
+          // Reconcile with the backend once the turn ends: real ids, seq and counters.
           syncMessages()
           loadSessions()
-        }
+        },
+        onCancelled: () => {
+          if (!streaming.value) return
+          endStreaming()
+          syncMessages()
+        },
+        onError: handleStreamError
       })
     } catch (e) {
       handleStreamError({ message: e.message })
@@ -156,13 +180,13 @@ export function useDialogueStream(options) {
       return
     }
     if (name === SSE_EVENTS.TOKEN) {
-      const row = [...messages.value].reverse().find(m => m.streaming)
+      const row = [...messages.value].reverse().find((m) => m.streaming)
       if (row) {
         row.content += d.delta || ''
         scrollBottom()
       }
     } else if (name === SSE_EVENTS.DONE) {
-      const row = [...messages.value].reverse().find(m => m.streaming)
+      const row = [...messages.value].reverse().find((m) => m.streaming)
       if (row) {
         row.streaming = false
         if (d.messageId) row.id = d.messageId
@@ -172,24 +196,32 @@ export function useDialogueStream(options) {
     }
   }
 
-  /** 群聊流式事件：group-member（新角色气泡）→ token（当前气泡）→ group-member-done（定稿）→ done（整轮结束）。 */
+  /** Group events: group-member opens a bubble, token fills it, group-member-done finalizes, done ends the round. */
   function handleGroupStreamEvent(name, d) {
     if (name === 'group-member') {
       messages.value.push({
-        id: `g${Date.now()}`, sessionId: session.value.id, role: 'group',
-        characterRef: d.characterRef, characterName: d.characterName,
-        content: '', metaJson: null, seq: null, streaming: true, swipes: [], kind: null,
+        id: `g${Date.now()}`,
+        sessionId: session.value.id,
+        role: 'group',
+        characterRef: d.characterRef,
+        characterName: d.characterName,
+        content: '',
+        metaJson: null,
+        seq: null,
+        streaming: true,
+        swipes: [],
+        kind: null,
         _key: `g${Date.now()}-${d.characterRef}`
       })
       scrollBottom()
     } else if (name === SSE_EVENTS.TOKEN) {
-      const row = [...messages.value].reverse().find(m => m.streaming)
+      const row = [...messages.value].reverse().find((m) => m.streaming)
       if (row) {
         row.content += d.delta || ''
         scrollBottom()
       }
     } else if (name === 'group-member-done') {
-      const row = [...messages.value].reverse().find(m => m.streaming)
+      const row = [...messages.value].reverse().find((m) => m.streaming)
       if (row) {
         row.streaming = false
         if (d.messageId) row.id = d.messageId
@@ -197,50 +229,67 @@ export function useDialogueStream(options) {
         if (d.seq != null) row.seq = d.seq
       }
     } else if (name === 'group-member-replace') {
-      // V1.3 修 D13：后端剪掉了照抄他人的片段 → 用清洗后的文本替换气泡内容（避免回声上屏）
-      const row = [...messages.value].reverse().find(m => m.streaming && m.characterRef === d.characterRef)
+      // Echoed clauses were cut server side; replace the bubble text so the echo never stays on screen.
+      const row = [...messages.value].reverse().find((m) => m.streaming && m.characterRef === d.characterRef)
       if (row && d.content) row.content = d.content
+    } else if (name === 'group-member-error') {
+      // One member failed; drop its partial bubble and let the remaining members speak.
+      const idx = messages.value.findIndex((m) => m.streaming)
+      if (idx >= 0) messages.value.splice(idx, 1)
     } else if (name === SSE_EVENTS.ERROR) {
-      // 单成员生成失败：移除该成员的空/半截气泡，整轮继续（其余角色照常说话）
-      const idx = messages.value.findIndex(m => m.streaming)
+      // Fatal round error; streamFetch normally intercepts it before onEvent, kept as a safety net.
+      const idx = messages.value.findIndex((m) => m.streaming)
       if (idx >= 0) messages.value.splice(idx, 1)
     } else if (name === SSE_EVENTS.DONE) {
-      // 整轮结束 → 结束后台对齐（真实 id/seq/计数）
+      // Round finished: reconcile ids/seq and tell the user when nobody replied.
+      const replied = Number(d.replied || 0)
+      const failed = Number(d.failed || 0)
       endStreaming()
       syncMessages()
       loadSessions()
+      if (replied === 0 && failed > 0 && !d.aborted) {
+        ElMessage.warning(t('dialogue.stream.noResponse'))
+      }
     }
   }
 
   function handleStreamError(err) {
-    // 移除流式占位（error 时后端未落库回复）
-    const idx = messages.value.findIndex(m => m.streaming)
+    // Drop the streaming placeholder: on an error the backend stored nothing for it.
+    const idx = messages.value.findIndex((m) => m.streaming)
     if (idx >= 0) messages.value.splice(idx, 1)
     endStreaming()
-    let msg = '生成失败，请重试'
+    let msg = t('dialogue.stream.generateFailed')
     if (err && err.kind === 'event' && err.data && err.data.message) msg = err.data.message
     else if (err && err.message) msg = err.message
     ElMessage.error(msg)
-    // 重写失败/截断回滚：重拉后端对齐（后端可能未变更）
+    // A failed or truncated rewrite may have changed nothing, so pull the truth back from the server.
     syncMessages()
     scrollBottom()
   }
 
   function endStreaming() {
     streaming.value = false
-    if (timer) { clearInterval(timer); timer = null }
+    if (timer) {
+      clearInterval(timer)
+      timer = null
+    }
     elapsedSec.value = 0
     streamClient.value = null
   }
 
   function closeStream() {
     if (streamClient.value) {
-      try { streamClient.value.cancel() } catch (_) { /* 忽略 */ }
+      try {
+        if (typeof streamClient.value.detach === 'function') streamClient.value.detach()
+        else streamClient.value.cancel()
+      } catch (_) {
+        /* already closed */
+      }
     }
     endStreaming()
   }
 
-  // 卸载时断流（拆分前为 DialogueView.onBeforeUnmount(() => closeStream())，全页仅此一处）
+  // Unmount closes the stream; this is the only teardown registration on the page.
   onBeforeUnmount(() => {
     closeStream()
   })

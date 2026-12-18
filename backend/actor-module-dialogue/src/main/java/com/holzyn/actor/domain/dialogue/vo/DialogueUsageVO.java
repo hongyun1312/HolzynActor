@@ -19,7 +19,7 @@
 package com.holzyn.actor.domain.dialogue.vo;
 
 /**
- * 对谈上下文用量视图（M4：token 用量实时显示）。
+ * 对谈上下文用量视图（token 用量实时显示）。
  * <p>本地估算（复用 {@code TokenEstimator}：CJK≈0.55 token/字符 + ASCII≈0.28 + 单词开销），
  * 供前端上下文面板展示；真实 token 用量由供应商返回并记入 actor_usage_log
  * （scene=dialogue_chat/dialogue_greeting/dialogue_summary）。</p>

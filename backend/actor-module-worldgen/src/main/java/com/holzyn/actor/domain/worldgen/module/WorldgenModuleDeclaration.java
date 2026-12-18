@@ -22,7 +22,7 @@ import org.springframework.stereotype.Component;
 import com.holzyn.actor.shared.spi.ActorModule;
 
 /**
- * 世界生成模块声明（R4a；15 个 {@code @ActorModule} 之一）。
+ * 世界生成模块声明（15 个 {@code @ActorModule} 之一）。
  *
  * <p><b>职责</b>：建世界时的一次性生成链——世界观、势力、聚落、编年史初稿、地图机制。
  * 它只在「新建世界」与「重生成」时被调用，正常情况下一个世界里跑一次就结束了，

@@ -139,12 +139,12 @@ public final class MacroEconomyEngine {
                 round2(priceChange), round2(stress), events);
     }
 
-    /** 钳制到 [min, max]。R7：调用方 MacroStateService/MacroScheduler 已归位 app 层，改为 public。 */
+    /** 钳制到 [min, max]。：调用方 MacroStateService/MacroScheduler 已归位 app 层，改为 public。 */
     public static double clamp(double v, double min, double max) {
         return Math.max(min, Math.min(max, v));
     }
 
-    /** 两位小数舍入（稳定快照口径）。R7：同上，供 app 层编排复用。 */
+    /** 两位小数舍入（稳定快照口径）。：同上，供 app 层编排复用。 */
     public static double round2(double v) {
         return Math.round(v * 100.0) / 100.0;
     }

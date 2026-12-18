@@ -14,7 +14,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * GatewayConcurrencyLimiter 单元测试（2026-09-29_07 网关并发错峰观察项）。
+ * GatewayConcurrencyLimiter 单元测试（_07 网关并发错峰观察项）。
  * <p>职责：验证并发限流语义——①默认关闭（max-concurrent=0）直通零开销；②启用后并发上限生效：
  * 超出上限排队等待空位、等待超时抛 AiCallException（业务侧按既有失败语义重试/兜底）；
  * ③等待中断抛「排队被中断」；④观测计数：inFlight/maxInFlight/totalWaits/waitTimeouts。</p>

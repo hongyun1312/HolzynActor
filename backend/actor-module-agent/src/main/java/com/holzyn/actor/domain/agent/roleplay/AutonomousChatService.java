@@ -19,31 +19,35 @@
 package com.holzyn.actor.domain.agent.roleplay;
 
 import com.holzyn.actor.shared.util.JsonUtil;
+import com.holzyn.actor.shared.i18n.LocalizedText;
 import com.holzyn.actor.shared.util.NpcRefs;
+import com.holzyn.actor.shared.view.ContentLanguage;
+import com.holzyn.actor.shared.util.PromptPhrases;
+import com.holzyn.actor.shared.util.PromptSections;
 import com.holzyn.actor.domain.agent.event.EventSpec;
 import com.holzyn.actor.domain.agent.event.WorldEventBus;
 import com.holzyn.actor.domain.agent.runtime.BudgetGuard;
-import com.holzyn.actor.shared.dto.CharacterProfileView;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
-import com.holzyn.actor.shared.dto.ConversationDraft;
-import com.holzyn.actor.shared.dto.ConversationMemberDraft;
-import com.holzyn.actor.shared.dto.ConversationMemberView;
-import com.holzyn.actor.shared.dto.ConversationTurnDraft;
-import com.holzyn.actor.shared.dto.ConversationTurnView;
-import com.holzyn.actor.shared.dto.ConversationView;
-import com.holzyn.actor.shared.port.ConversationPort;
+import com.holzyn.actor.shared.dto.dialogue.ConversationDraft;
+import com.holzyn.actor.shared.dto.dialogue.ConversationMemberDraft;
+import com.holzyn.actor.shared.dto.dialogue.ConversationMemberView;
+import com.holzyn.actor.shared.dto.dialogue.ConversationTurnDraft;
+import com.holzyn.actor.shared.dto.dialogue.ConversationTurnView;
+import com.holzyn.actor.shared.dto.dialogue.ConversationView;
+import com.holzyn.actor.shared.port.dialogue.ConversationPort;
 import com.holzyn.actor.domain.agent.context.AgentCallContext;
-import com.holzyn.actor.shared.dto.ProjectView;
-import com.holzyn.actor.shared.dto.AiUsageRecord;
-import com.holzyn.actor.shared.dto.PromptVars;
+import com.holzyn.actor.shared.dto.project.ProjectView;
+import com.holzyn.actor.shared.dto.ai.AiUsageRecord;
+import com.holzyn.actor.shared.dto.platform.PromptVars;
 import com.holzyn.actor.shared.port.PromptCatalog;
 import com.holzyn.actor.shared.port.UsageMeter;
-import com.holzyn.actor.shared.dto.WorldLocationView;
-import com.holzyn.actor.shared.port.LocationQueryPort;
-import com.holzyn.actor.shared.port.WorldClockReadPort;
+import com.holzyn.actor.shared.dto.world.WorldLocationView;
+import com.holzyn.actor.shared.port.world.LocationQueryPort;
+import com.holzyn.actor.shared.port.world.WorldClockReadPort;
 import com.holzyn.actor.shared.util.WorldTimeText;
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiChatResult;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
 import com.holzyn.actor.shared.port.AiGateway;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -124,9 +128,9 @@ public class AutonomousChatService {
     private final WorldEventBus worldEventBus;
     private final BudgetGuard budgetGuard;
 
-    /** 对话回写世界（V1.2 M1：自主群聊逐节拍 dialog 事件 + 剧集收尾 digest；开关关时 no-op） */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.holzyn.actor.shared.port.WorldDialogPort dialogWorldService;
+    /** 对话回写世界（V1.2：自主群聊逐节拍 dialog 事件 + 剧集收尾 digest；开关关时 no-op） */
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.holzyn.actor.shared.port.world.WorldDialogPort dialogWorldService;
     private final AiGateway aiChatGateway;
     private final PromptCatalog promptTemplateService;
     private final UsageMeter usageLogService;
@@ -144,8 +148,8 @@ public class AutonomousChatService {
     /**
      * 记忆组件。
      */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.holzyn.actor.shared.port.MemoryPort agentMemoryService;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.holzyn.actor.shared.port.memory.MemoryPort agentMemoryService;
 
     /**
      * 动态关系服务。
@@ -155,7 +159,7 @@ public class AutonomousChatService {
 
     /**
      * 统一 AI 上下文注入器（角色视角调用注入世界观简报 + 角色核心卡；null=未装配跳过）。
-     * <p>2026-10-07 上下文注入根治：无玩家群聊的退场/收尾编排此前只给「成员1:钱串子、成员2:…」
+ * <p> 上下文注入根治：无玩家群聊的退场/收尾编排此前只给「成员1:钱串子、成员2:…」
      * 这类名字清单——调度判断退场/收尾缺角色与世界观依据。现把世界观简报 + 各成员核心卡摘要
      * 拼进编排 prompt。</p>
      */
@@ -167,8 +171,8 @@ public class AutonomousChatService {
      * <p>只写 {@code actor_profile.location/location_id}，不碰状态表——行踪是角色域的写入口，
      * 状态由 NpcStateService 负责，两者不越界。</p>
      */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.holzyn.actor.shared.port.CharacterCommandPort characterCommandPort;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.holzyn.actor.shared.port.character.CharacterCommandPort characterCommandPort;
 
     // ==================== 开关与参数（application.yml） ====================
 
@@ -184,8 +188,8 @@ public class AutonomousChatService {
      */
     @Value("${holzyn.actor.roleplay.autonomous-chat.daily-cap-per-location:3}")
     private int dailyCapPerLocation = 3;
-    /** 单轮最大节拍数（默认 20） */
-    @Value("${holzyn.actor.roleplay.autonomous-chat.max-beats:20}")
+    /** Maximum beats in one autonomous episode (default 12). */
+    @Value("${holzyn.actor.roleplay.autonomous-chat.max-beats:12}")
     private int maxBeats;
     /** AI 退场/收尾编排的节拍间隔（默认 3） */
     @Value("${holzyn.actor.roleplay.autonomous-chat.orchestrate-interval:3}")
@@ -281,6 +285,27 @@ public class AutonomousChatService {
      */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.holzyn.actor.domain.agent.runtime.RealtimeDecisionActivationService runtimeGate;
+
+    /** World output language, deciding the narration and bracket shapes of a closing beat. */
+    private com.holzyn.actor.shared.port.world.WorldSettingPort worldSettingPort;
+
+    /** Required setter: the port is always wired, and a constructor change would break every construction point. */
+    @org.springframework.beans.factory.annotation.Autowired
+    public void setWorldSettingPort(com.holzyn.actor.shared.port.world.WorldSettingPort port) {
+        this.worldSettingPort = port;
+    }
+
+    /** World output language of a project, Chinese when the setting cannot be read. */
+    private com.holzyn.actor.shared.view.ContentLanguage contentLanguageOf(Long projectId) {
+        if (worldSettingPort == null || projectId == null) {
+            return com.holzyn.actor.shared.view.ContentLanguage.DEFAULT;
+        }
+        try {
+            return worldSettingPort.contentLanguage(projectId);
+        } catch (RuntimeException e) {
+            return com.holzyn.actor.shared.view.ContentLanguage.DEFAULT;
+        }
+    }
 
     /** 虚拟线程执行器（手动注入事件回应轮异步路径） */
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
@@ -665,8 +690,10 @@ public class AutonomousChatService {
                                              Long userId, Long locationId, String locationName, Long gameHour,
                                              String triggerType, String eventContent, Map<String, Object> out) {
         // ① 刷新成员：合并当前同地点合格 NPC（特殊 + 普通）——防御性再检（runEpisode 已按合格数预检）
+        // 本场已告辞的成员（ref）：他人在原地站着，但这场闲聊里不再开口——见 refreshMembers 注释
+        Set<String> departedRefs = new java.util.HashSet<>();
         List<ConversationMemberView> members =
-                refreshMembers(conv, projectId, locationId, locationName);
+                refreshMembers(conv, projectId, locationId, locationName, departedRefs);
         if (members.size() < 2) {
             log.info("[无玩家群聊] 刷新后同地点不足 2 名 NPC，跳过：project={} conv={} 成员={}",
                     projectId, conv.id(), members.size());
@@ -737,7 +764,7 @@ public class AutonomousChatService {
             }
             beats++;
             // ②-a 每拍刷新在场成员：这一小时里有人走过来/回家路过，应当能自然加入这场闲聊
-            members = refreshMembers(conv, projectId, locationId, locationName);
+            members = refreshMembers(conv, projectId, locationId, locationName, departedRefs);
             participants = refsOf(members);
             // ② 本轮预算预检（剧集独立窗口剩余 ≥2 才跑一轮；不足则规则离场后收尾）
             boolean budgetOk = budgetGuard.remainingEpisode(projectId) >= 2;
@@ -773,7 +800,7 @@ public class AutonomousChatService {
                         // Prompt 工程：收尾编排的关系影响（relationship_impact）
                         // 在收尾归档前写回（双向好感增减，reason=闲聊中的具体言行依据）
                         applyRelationshipImpact(conv, plan, members);
-                        applyLeaves(conv, plan, userId);
+                        applyLeaves(conv, plan, userId, departedRefs);
                         if (Boolean.TRUE.equals(plan.get("shouldFinish"))) {
                             if (beats < Math.max(1, minBeats)) {
                                 // 最少节拍未到：先按「还没聊开」处理，收尾理由留到下一轮编排再判
@@ -792,11 +819,11 @@ public class AutonomousChatService {
                         }
                     }
                 } else {
-                    ruleBasedLeave(conv, random.get());
+                    ruleBasedLeave(conv, random.get(), departedRefs);
                 }
             } else if (!budgetOk) {
                 // 预算不足：规则性离场一次后收尾（不再空转）
-                ruleBasedLeave(conv, random.get());
+                ruleBasedLeave(conv, random.get(), departedRefs);
             }
             // ⑥ 在场成员不足 2 → 自然收尾
             if (conversationPort.activeMembersOf(conv.id()).size() <= 1) {
@@ -843,16 +870,16 @@ public class AutonomousChatService {
             // V1.3 修 D14：收尾冷却——旁白说「散了」就要真的散一会儿，
             // 否则同一地点两分钟后又开聊，收尾叙述当场自相矛盾。
             markEpisodeCooldown(projectId, locationId, locationName);
-            addSystemMessage(conv, naturalFinishNarration(finishReason));
+            addSystemMessage(conv, naturalFinishNarration(finishReason, contentLanguageOf(projectId)));
         }
         // ⑨ 收尾归档：会话归档关闭 + 总括事件（参与成员经历记忆由订阅者沉淀）
         Map<String, Object> archive = archiveEpisode(projectId, userId, conv, locationId, locationName,
                 gameHour, participants, beats, triggerType, eventContent, finishReason);
-        // V1.2 M1：剧集收尾抽一次 claims/记忆（不按每 6 轮；自主群聊高频，避免 AI 成本失控）
-        if (dialogWorldService != null && dialogWorldService.enabled() && totalReplies > 0) {
+        // V1.2：剧集收尾抽一次 claims/记忆（不按每 6 轮；自主群聊高频，避免 AI 成本失控）
+        if (dialogWorldService.enabled() && totalReplies > 0) {
             try {
                 dialogWorldService.onAutonomousEpisodeEnd(
-                        com.holzyn.actor.shared.dto.WorldDialogRound.autonomous(
+                        com.holzyn.actor.shared.dto.world.WorldDialogRound.autonomous(
                                 "conversation", projectId, userId, conv.id(),
                                 "autonomous:" + conv.id(), locationId, locationName,
                                 new ArrayList<>(participants), "NPC 自发闲聊收尾：" + beats + " 轮",
@@ -925,12 +952,41 @@ public class AutonomousChatService {
     /**
      * 刷新成员：将「当前同地点合格 NPC」（特殊 + 普通）中尚未入会话者补入成员表；
      * 返回会话当前成员列表（已离开的成员不在此轮加入）。
+     *
+     * <p><b>为什么需要 {@code departedRefs}</b>：告辞只是把成员行删掉，而角色的
+     * {@code actor_profile.location} 还写着这个地点——下一拍按地点补人时会立刻把他拉回来，
+     * 于是出现「刚说完起身告辞，下一句又开口」。这个集合由本场剧集持有，记录本场已经离场的人，
+     * 补人时一律跳过；剧集结束后自然失效（下一场他若还在原地，可以重新入座）。</p>
+     *
+     * @param departedRefs 本场已告辞成员的 ref 集合（可空=不设限）
      */
     private List<ConversationMemberView> refreshMembers(ConversationView conv, Long projectId,
-                                                        Long locationId, String locationName) {
-        syncMembersFromCharacters(conv, projectId, locationId, locationName);
-        gatherNearbyParticipants(conv, projectId, locationId, locationName);
-        return readActiveMembers(conv);
+                                                        Long locationId, String locationName,
+                                                        Set<String> departedRefs) {
+        syncMembersFromCharacters(conv, projectId, locationId, locationName, departedRefs);
+        gatherNearbyParticipants(conv, projectId, locationId, locationName, departedRefs);
+        List<ConversationMemberView> members = readActiveMembers(conv);
+        // 兜底：其他路径（并发剧集/手动加人）把已告辞的人写回了成员表——本场一律不认，
+        // 顺手把成员行删掉，免得他在别的入口又冒出来说话。
+        if (departedRefs != null && !departedRefs.isEmpty()) {
+            for (int i = members.size() - 1; i >= 0; i--) {
+                ConversationMemberView m = members.get(i);
+                String ref = memberRefOf(m);
+                if (ref == null || !departedRefs.contains(ref)) {
+                    continue;
+                }
+                members.remove(i);
+                if (m.characterId() != null) {
+                    try {
+                        conversationPort.removeMember(conv.id(), m.characterId());
+                    } catch (Exception e) {
+                        log.debug("[无玩家群聊] 已告辞成员移出失败（忽略）: conv={} 成员={} : {}",
+                                conv.id(), ref, e.getMessage());
+                    }
+                }
+            }
+        }
+        return members;
     }
 
     /**
@@ -968,8 +1024,9 @@ public class AutonomousChatService {
      * 单场最多补 {@code summon-max-per-episode} 人，不承担人口日常流动。</p>
      */
     private void gatherNearbyParticipants(ConversationView conv, Long projectId,
-                                          Long locationId, String locationName) {
-        if (targetParticipants <= 0 || characterCommandPort == null) {
+                                          Long locationId, String locationName,
+                                          Set<String> departedRefs) {
+        if (targetParticipants <= 0 ) {
             return;
         }
         try {
@@ -990,7 +1047,8 @@ public class AutonomousChatService {
             for (String type : new String[]{NpcRefs.TYPE_SPECIAL, NpcRefs.TYPE_COMMON}) {
                 for (CharacterProfileView ch : characterQueryPort.profilesOfProject(projectId, null, type)) {
                     if (ch == null || ch.characterId() == null || ch.deleted() || ch.player()
-                            || already.contains(NpcRefs.of(ch.characterId()))) {
+                            || already.contains(NpcRefs.of(ch.characterId()))
+                            || departed(departedRefs, ch.characterId())) {
                         continue;
                     }
                     if (!roleplayService.isAwakeCharacter(ch, gameHour)) {
@@ -1063,10 +1121,11 @@ public class AutonomousChatService {
     }
 
     /**
-     * 把同地点的特殊角色与普通 NPC 并入内群（原有成员保留）。
+     * 把同地点的特殊角色与普通 NPC 并入内群（原有成员保留；本场已告辞者除外）。
      */
     private void syncMembersFromCharacters(ConversationView conv, Long projectId,
-                                           Long locationId, String locationName) {
+                                           Long locationId, String locationName,
+                                           Set<String> departedRefs) {
         List<ConversationMemberView> current = conversationPort.activeMembersOf(conv.id());
         // 现有成员 key（member_type:characterId）
         Set<String> present = new java.util.HashSet<>();
@@ -1094,7 +1153,8 @@ public class AutonomousChatService {
         for (CharacterProfileView ch : characterQueryPort
                 .profilesOfProject(projectId, null, NpcRefs.TYPE_SPECIAL)) {
             if (ch == null || ch.characterId() == null || ch.player()
-                    || !npcAtLocation(ch.locationId(), ch.location(), locationId, locationName)) {
+                    || !npcAtLocation(ch.locationId(), ch.location(), locationId, locationName)
+                    || departed(departedRefs, ch.characterId())) {
                 continue;
             }
             // ：成员 key 的类型值统一走 NpcRefs.TYPE_SPECIAL（member_type 既有值以 common 为准）
@@ -1112,7 +1172,8 @@ public class AutonomousChatService {
                 .profilesOfProject(projectId, null, NpcRefs.TYPE_COMMON)) {
             if (npc == null || npc.characterId() == null || npc.deleted() || npc.player()
                     || !npcAtLocation(npc.locationId(), npc.location(),
-                    locationId, locationName)) {
+                    locationId, locationName)
+                    || departed(departedRefs, npc.characterId())) {
                 continue;
             }
             // ：成员 key 的类型值统一走 NpcRefs.TYPE_COMMON（历史 crowd 归一为 common）
@@ -1217,8 +1278,8 @@ public class AutonomousChatService {
     private boolean tomInjectEnabled = true;
 
     /** 角色卡仓库 */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.holzyn.actor.shared.port.PersonaPort personaService;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.holzyn.actor.shared.port.growth.PersonaPort personaService;
 
     /**
      * 为群聊成员组装 ToM 推断深度段（按各特殊成员 OCEAN 宜人性×神经质；
@@ -1241,16 +1302,19 @@ public class AutonomousChatService {
                     continue; // 常规推断不注入（避免噪音）
                 }
                 String name = ch == null || ch.name() == null || ch.name().isBlank()
-                        ? "成员" + idx : ch.name().trim();
+                        ? "member " + idx : ch.name().trim();
                 if (sb.length() > 0) {
-                    sb.append("；");
+                    sb.append("; ");
                 }
-                sb.append(name).append("：").append(com.holzyn.actor.domain.agent.runtime.TomInference.labelOf(tier));
+                sb.append(name).append(": ").append(com.holzyn.actor.domain.agent.runtime.TomInference.labelOf(tier));
             }
             if (sb.length() == 0) {
                 return "";
             }
-            return "【成员推断深度】" + sb + "——退场/收尾判断请顾及各成员理解他人意图的深浅（过度解读者易把寻常话当弦外之音，直接理解者只认明说的事实）。";
+            return PromptSections.MEMBER_INFERENCE + sb
+                    + " - weigh this when judging whether to leave or wrap up: how deeply each member"
+                    + " reads other people's intent (the over-reader hears a subtext in an ordinary"
+                    + " remark, the literal reader only credits what is said outright).";
         } catch (Exception e) {
             log.debug("[无玩家群聊] ToM 段组装失败（跳过）: {}", e.getMessage());
             return "";
@@ -1260,7 +1324,7 @@ public class AutonomousChatService {
     /** 角色卡 persona_json（解析失败返回 null）。 */
     private String personaJsonOf(CharacterProfileView ch) {
         try {
-            return personaService == null ? null : personaService.latestPersonaJson(ch.characterId()).orElse(null);
+            return personaService.latestPersonaJson(ch.characterId()).orElse(null);
         } catch (Exception e) {
             return null;
         }
@@ -1297,7 +1361,7 @@ public class AutonomousChatService {
             // 推断深度档（过度解读/常规推断/直接理解），让调度在判断退场/收尾时顾及成员
             // 各自的意图理解方式；开关关/无特殊成员=空串不注入
             String tomSection = tomInjectEnabled ? tomSectionFor(members) : "";
-            // 上下文注入根治（2026-10-07）：世界观简报 + 各成员角色核心卡摘要拼进编排
+            // 上下文注入根治：世界观简报 + 各成员角色核心卡摘要拼进编排
             // ——此前只有「成员1:钱串子、成员2:…」名字清单，调度判断退场/收尾缺依据；
             // 注入器未装配/无数据 → 空串（保留既有行为）
             String injectedContext = buildOrchestrateInjectedContext(conv, members);
@@ -1315,7 +1379,7 @@ public class AutonomousChatService {
                     long startMs = System.currentTimeMillis();
                     AiChatRequest req = new AiChatRequest(null, List.of(
                             new AiChatRequest.ChatMessage("system",
-                                    system == null || system.isBlank() ? "你只输出严格的 JSON，不输出任何其他文字。" : system),
+                                    system == null || system.isBlank() ? PromptPhrases.JSON_ONLY : system),
                             new AiChatRequest.ChatMessage("user", prompt)), 0.7, ORCHESTRATE_MAX_TOKENS, true);
                     AiChatResult result = AgentCallContext.run("autonomous_chat", null, () ->
                             aiChatGateway.chatCompletion(userId, projectId, null, req));
@@ -1436,7 +1500,8 @@ public class AutonomousChatService {
     /**
      * 应用退场列表：对每位退场成员写「退场」系统消息（广播围观）+ 从会话移除成员。
      */
-    private void applyLeaves(ConversationView conv, Map<String, Object> plan, Long userId) {
+    private void applyLeaves(ConversationView conv, Map<String, Object> plan, Long userId,
+                             Set<String> departedRefs) {
         Object raw = plan == null ? null : plan.get("leaves");
         if (!(raw instanceof List<?> leaves) || leaves.isEmpty()) {
             return;
@@ -1454,6 +1519,9 @@ public class AutonomousChatService {
             addSystemMessage(conv, "【" + name + "】离开了现场" + (reason.isBlank() ? "。" : "：" + reason));
             if (member.characterId() != null) {
                 conversationPort.removeMember(conv.id(), member.characterId());
+                if (departedRefs != null) {
+                    departedRefs.add(NpcRefs.of(member.characterId()));
+                }
             }
             log.info("[无玩家群聊] 成员自愿退场：conv={} 成员={} 理由={}", conv.id(), name, reason);
         }
@@ -1469,7 +1537,7 @@ public class AutonomousChatService {
      * <li><b>已发言成员离场用自然措辞</b>（小集轮换，不再千篇一律「有事离开现场」）。</li>
      * </ul>
      */
-    private void ruleBasedLeave(ConversationView conv, Random rng) {
+    private void ruleBasedLeave(ConversationView conv, Random rng, Set<String> departedRefs) {
         List<ConversationMemberView> members = conversationPort.activeMembersOf(conv.id());
         if (members.size() <= 1) {
             return;
@@ -1497,6 +1565,9 @@ public class AutonomousChatService {
             }
             if (lowest.characterId() != null) {
                 conversationPort.removeMember(conv.id(), lowest.characterId());
+                if (departedRefs != null) {
+                    departedRefs.add(NpcRefs.of(lowest.characterId()));
+                }
             }
             log.info("[无玩家群聊] 规则性离场（预算不足兜底）：conv={} 成员={}", conv.id(), name);
         }
@@ -1549,41 +1620,65 @@ public class AutonomousChatService {
      *
      * @return 世界内自然收尾叙述（恒非空，以「（…）」包裹）
      */
-    private String naturalFinishNarration(String finishReason) {
-        // V1.3 修 D14：保留线程时（会话继续复用）绝不写「众人散去」——下一场还在同一张桌子边，
-        // 这句话会立刻被证伪。改成「话头停了停」的停顿叙述，场景不变、人还在。
+    private String naturalFinishNarration(String finishReason, ContentLanguage language) {
+        // While the thread is kept the next scene sits at the same table, so a line claiming the
+        // group dispersed would be contradicted within minutes; a pause narration keeps it honest.
         if (keepEpisodeThread) {
-            return "（" + pauseLine(finishReason) + "）";
+            return inParens(language, pauseLine(finishReason, language));
         }
         String r = finishReason == null ? "" : finishReason.trim();
         if (r.isBlank()) {
-            return "（这场闲谈就此告一段落，众人各自散去。）";
+            return LocalizedText.of(language,
+                    "（这场闲谈就此告一段落，众人各自散去。）",
+                    "(The talk winds down here, and everyone drifts off.)");
         }
         if (r.contains("AI 预算") || r.contains("预算用尽") || r.contains("现实时长上限")
                 || r.contains("世界已停止运行") || r.contains("无人想接话") || r.contains("只剩下一名角色")
                 || r.contains("剧情上限") || r.contains("收束") || r.contains("收尾")) {
             if (r.contains("世界已停止运行")) {
-                return "（话音未落，村中的喧闹渐渐平息，仿佛被什么按下了暂停。）";
+                return LocalizedText.of(language,
+                        "（话音未落，村中的喧闹渐渐平息，仿佛被什么按下了暂停。）",
+                        "(The words are barely out when the noise of the village fades, as if something"
+                                + " pressed pause.)");
             }
             if (r.contains("入睡") || r.contains("深夜")) {
-                return "（夜深了，众人打着哈欠各自散去，村里重归寂静。）";
+                return LocalizedText.of(language,
+                        "（夜深了，众人打着哈欠各自散去，村里重归寂静。）",
+                        "(It is late; everyone yawns and drifts off, and the village is quiet again.)");
             }
             if (r.contains("只剩下一名角色")) {
-                return "（众人陆续离开，最后只剩一人，这场闲谈就此收场。）";
+                return LocalizedText.of(language,
+                        "（众人陆续离开，最后只剩一人，这场闲谈就此收场。）",
+                        "(One by one the others leave until a single person remains, and the talk ends there.)");
             }
             if (r.contains("现实时长上限")) {
-                return "（这场闲谈不知不觉聊了很久，众人意犹未尽，各自散去。）";
+                return LocalizedText.of(language,
+                        "（这场闲谈不知不觉聊了很久，众人意犹未尽，各自散去。）",
+                        "(The talk ran long without anyone noticing; nobody has had their fill,"
+                                + " but they drift off.)");
             }
             if (r.contains("预算用尽")) {
-                return "（聊到兴尽，天色不早，众人各自散去。）";
+                return LocalizedText.of(language,
+                        "（聊到兴尽，天色不早，众人各自散去。）",
+                        "(The talk has run its course and the hour is late, so everyone drifts off.)");
             }
             if (r.contains("剧情上限")) {
-                return "（这场热闹的闲谈告一段落，众人各自散去。）";
+                return LocalizedText.of(language,
+                        "（这场热闹的闲谈告一段落，众人各自散去。）",
+                        "(This lively talk comes to a stop, and everyone drifts off.)");
             }
-            return "（闲谈渐稀，一时无人再接话，众人便各自散了。）";
+            return LocalizedText.of(language,
+                    "（闲谈渐稀，一时无人再接话，众人便各自散了。）",
+                    "(The talk thins out until nobody answers, and everyone drifts apart.)");
         }
-        // AI 编排给出的自然理由：原样包裹保留
-        return "（" + r + "）";
+        // A natural reason from the orchestrator is already in the world's language: keep it as is.
+        return inParens(language, r);
+    }
+
+    /** Wraps a narration in the parentheses of the world's language. */
+    private static String inParens(ContentLanguage language, String text) {
+        return LocalizedText.isEnglish(LocalizedText.resolve(language))
+                ? "(" + text + ")" : "（" + text + "）";
     }
 
     /**
@@ -1596,30 +1691,51 @@ public class AutonomousChatService {
      *
      * @return 停顿叙述正文（不含外层括号）
      */
-    private String pauseLine(String finishReason) {
+    private String pauseLine(String finishReason, ContentLanguage language) {
         String r = finishReason == null ? "" : finishReason.trim();
-        String[] lines;
+        String[] chinese;
+        String[] english;
         if (r.contains("入睡") || r.contains("深夜") || r.contains("夜色") || r.contains("天色")) {
-            lines = new String[]{
+            chinese = new String[]{
                     "夜气沉下来，有人打了个哈欠，话头就这么断了，谁也没起身走。",
                     "灯芯爆了一下，众人都没作声，只剩窗外零星的虫响。",
                     "说到一半停住了，几个人望着灯火出神，一时没人再开口。"
             };
+            english = new String[]{
+                    "The night air settles, someone yawns, the thread of talk simply stops,"
+                            + " and nobody gets up to leave.",
+                    "The wick sputters once, nobody says anything, and only the scattered insects"
+                            + " outside are heard.",
+                    "The sentence stops halfway; a few of them stare at the lamp, and nobody speaks"
+                            + " again for a while."
+            };
         } else if (r.contains("无人想接话") || r.contains("冷场") || r.contains("无话")) {
-            lines = new String[]{
+            chinese = new String[]{
                     "话头断了片刻，有人低头拨弄手边的东西，屋里静了一静。",
                     "这句没人接，众人各自喝着水，眼神落到别处去了。",
                     "一时无话，只剩器物轻碰的声响，倒也并不尴尬。"
             };
+            english = new String[]{
+                    "The talk breaks for a moment; someone fiddles with whatever is at hand, and the"
+                            + " room goes quiet.",
+                    "Nobody picks that up; they sip their water and let their eyes drift elsewhere.",
+                    "Nothing is said for a while, only the small clink of things, and it is not awkward."
+            };
         } else {
-            lines = new String[]{
+            chinese = new String[]{
                     "话说到这儿告一段落，众人各自歇了口气，还没散开。",
                     "这一节聊完了，有人起身添了回水，屋里静了片刻。",
                     "话题淡下去，几个人各自琢磨自己的事，场面暂时安静下来。"
             };
+            english = new String[]{
+                    "The talk reaches a pause here; everyone catches their breath, not yet dispersing.",
+                    "That part is talked out; someone gets up to refill the water, and the room is quiet"
+                            + " for a moment.",
+                    "The topic fades, a few of them turn to their own thoughts, and the scene quiets down."
+            };
         }
-        int idx = Math.abs(random.get().nextInt()) % lines.length;
-        return lines[idx];
+        int idx = Math.abs(random.get().nextInt()) % chinese.length;
+        return LocalizedText.isEnglish(LocalizedText.resolve(language)) ? english[idx] : chinese[idx];
     }
 
     /**
@@ -1757,11 +1873,11 @@ public class AutonomousChatService {
                     .gameHour(gameHour)
                     .sourceKey("roleplay:round:" + projectId + ":" + conv.id() + ":" + beat)
                     .build());
-            // V1.2 M1：同一节拍补一条 kind=dialog 汇总事件（与 roleplay 事件同源、不同 kind；
+            // V1.2：同一节拍补一条 kind=dialog 汇总事件（与 roleplay 事件同源、不同 kind；
             // 订阅者按 kind 分流，不会触发“议论→事件→议论”自触发环）
-            if (dialogWorldService != null && dialogWorldService.enabled()) {
+            if (dialogWorldService.enabled()) {
                 dialogWorldService.onAutonomousRound(
-                        com.holzyn.actor.shared.dto.WorldDialogRound.autonomous(
+                        com.holzyn.actor.shared.dto.world.WorldDialogRound.autonomous(
                                 "conversation", projectId, userId, conv.id(),
                                 "autonomous:" + conv.id(), locationId, locationName,
                                 new ArrayList<>(participants), content, beat, null, gameHour));
@@ -1934,9 +2050,7 @@ public class AutonomousChatService {
         // （L1 工作记忆）：收尾归档即会话结束——巩固该会话 L1 工作项（草稿复核提升进 L2，
         // task/context/perception 按重要度提升或过期），防止工作记忆滞留；失败不阻断归档
         try {
-            if (agentMemoryService != null) {
-                agentMemoryService.consolidateConversation(conv.id(), userId, false);
-            }
+            agentMemoryService.consolidateConversation(conv.id(), userId, false);
         } catch (Exception e) {
             log.warn("[无玩家群聊] 收尾归档 L1 巩固失败（主流程不受影响）: conv={} : {}", conv.id(), e.getMessage());
         }
@@ -1952,7 +2066,7 @@ public class AutonomousChatService {
                 content.append("（围绕事件「").append(firstDisplayLine(eventContent)).append("」）");
             }
             // 2026-10 长跑修复：收尾理由一律用「世界内自然叙述」（技术性理由不外露到时间线）
-            content.append("；").append(naturalFinishNarration(finishReason));
+            content.append("；").append(naturalFinishNarration(finishReason, contentLanguageOf(projectId)));
             var event = worldEventBus.publish(userId, projectId, EventSpec.builder()
                     .kind("roleplay")
                     .source("roleplay")
@@ -2133,8 +2247,22 @@ public class AutonomousChatService {
     }
 
     /**
+     * 该角色本场是否已告辞（离场者不再被拉回这场闲聊）。
+     *
+     * @param departedRefs 本场已告辞成员的 ref 集合（可空=不设限）
+     *
+     * @param characterId 角色 ID（可空）
+     *
+     * @return true=已离场
+     */
+    private boolean departed(Set<String> departedRefs, Long characterId) {
+        return departedRefs != null && !departedRefs.isEmpty() && characterId != null
+                && departedRefs.contains(NpcRefs.of(characterId));
+    }
+
+    /**
      * 编排注入上下文：世界观简报 + 各成员角色核心卡摘要（供退场/收尾编排判断）。
-     * <p>2026-10-07 上下文注入根治：此前编排 prompt 只有「成员1:钱串子、成员2:…」名字清单，
+ * <p> 上下文注入根治：此前编排 prompt 只有「成员1:钱串子、成员2:…」名字清单，
      * 调度判断退场/收尾缺角色与世界观依据。现拼世界观简报 + 每成员核心卡（≤2 人全量、
      * 多人截断前 3 人防撑爆）；注入器未装配/无数据 → 空串（保留既有行为）。</p>
      *
@@ -2153,7 +2281,7 @@ public class AutonomousChatService {
             StringBuilder sb = new StringBuilder();
             String brief = aiContextInjector.worldBrief(conv.projectId());
             if (!brief.isBlank()) {
-                sb.append("【世界观】\n").append(brief);
+                sb.append("[World setting]\n").append(brief);
             }
             // 批 2 对话链（收尾编排）：段 2D 当前世界动态精简行（世界历时刻 · 季节 · 天气）——
             // 调度判断退场/收尾需要知道此刻世界时刻（如天色已晚/深夜/雨雪），零 AI 确定性
@@ -2162,7 +2290,7 @@ public class AutonomousChatService {
                 if (sb.length() > 0) {
                     sb.append("\n\n");
                 }
-                sb.append("【当前世界动态】").append(dynamics);
+                sb.append("[World now]").append(dynamics);
             }
             List<String> cards = new java.util.ArrayList<>();
             int limit = Math.min(3, members.size());
@@ -2174,7 +2302,7 @@ public class AutonomousChatService {
                 }
                 String card = aiContextInjector.characterCard(conv.projectId(), ref);
                 if (!card.isBlank()) {
-                    cards.add("【成员" + (i + 1) + "】\n" + card);
+                    cards.add("【Member " + (i + 1) + "】\n" + card);
                 }
             }
             if (!cards.isEmpty()) {
@@ -2241,12 +2369,12 @@ public class AutonomousChatService {
                 continue;
             }
             if ("assistant".equals(m.role()) && "done".equals(m.status())) {
-                sb.append("【").append(characterName(m.characterId())).append("】")
+                sb.append("[").append(characterName(m.characterId())).append("]")
                         .append(m.content()).append("\n");
             } else if ("system".equals(m.role())) {
-                sb.append("（系统）").append(m.content()).append("\n");
+                sb.append("(system) ").append(m.content()).append("\n");
             } else if ("event".equals(m.type())) {
-                sb.append("（事件）").append(m.content()).append("\n");
+                sb.append("(event) ").append(m.content()).append("\n");
             }
         }
         return shortText(sb.toString());

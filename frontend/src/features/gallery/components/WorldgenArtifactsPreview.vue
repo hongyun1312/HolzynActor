@@ -15,36 +15,38 @@
   <div class="preview-block">
     <div class="preview-head">
       <div class="preview-title">
-        6 维产物预览<span class="preview-tip"
-          >（按下方内容确认：分节写入世界观、地点按名合并入地点表，均保留历史版本）</span
-        >
+        {{ t('gallery.preview.title') }}<span class="preview-tip">{{ t('gallery.preview.tip') }}</span>
       </div>
       <div class="preview-ops">
         <el-button size="small" :loading="loading" @click="emit('refresh')">
-          <el-icon><HIcon name="Refresh" /></el-icon>&nbsp;刷新预览
+          <el-icon><HIcon name="Refresh" /></el-icon>&nbsp;{{ t('gallery.preview.refresh') }}
         </el-button>
         <template v-if="!embedded">
           <el-button size="small" type="primary" :loading="confirming" :disabled="!preview" @click="emit('confirm')">
-            <el-icon><HIcon name="Check" /></el-icon>&nbsp;确认落库
+            <el-icon><HIcon name="Check" /></el-icon>&nbsp;{{ t('gallery.preview.confirm') }}
           </el-button>
         </template>
         <el-button v-else size="small" type="primary" :disabled="!preview" @click="emit('adopt')">
-          <el-icon><HIcon name="Back" /></el-icon>&nbsp;用这份世界观继续（下一步可改）
+          <el-icon><HIcon name="Back" /></el-icon>&nbsp;{{ t('gallery.preview.adopt') }}
         </el-button>
       </div>
     </div>
 
     <WorldgenPreviewBody :preview="preview" :loading="loading" />
 
-    <!-- 正文较长，滚到底部不必再翻回顶部才能确认 -->
+    <!-- The body is long, so the confirm action repeats here instead of scrolling back up -->
     <div v-if="preview" class="preview-foot">
-      <span class="preview-foot-hint">确认前请通读上方分节，落库后可到世界详情页继续修改。</span>
+      <span class="preview-foot-hint">{{ t('gallery.preview.footHint') }}</span>
       <div class="preview-ops">
-        <el-button size="small" :loading="loading" @click="emit('refresh')">刷新预览</el-button>
+        <el-button size="small" :loading="loading" @click="emit('refresh')">{{
+          t('gallery.preview.refresh')
+        }}</el-button>
         <el-button v-if="!embedded" size="small" type="primary" :loading="confirming" @click="emit('confirm')">
-          确认落库
+          {{ t('gallery.preview.confirm') }}
         </el-button>
-        <el-button v-else size="small" type="primary" @click="emit('adopt')">用这份世界观继续</el-button>
+        <el-button v-else size="small" type="primary" @click="emit('adopt')">
+          {{ t('gallery.preview.adoptShort') }}
+        </el-button>
       </div>
     </div>
   </div>
@@ -52,22 +54,25 @@
 
 <script setup>
 /**
- * worldgen 6 维产物预览（面板内联形态）。
+ * Six part worldgen output preview, inline in the panel.
  *
- * <p>职责：提供预览区的操作外壳——标题与口径说明、「刷新预览」「确认落库 / 用这份世界观继续」
- * 两组动作，正文交给 {@link WorldgenPreviewBody} 渲染；组件内不发请求、不改任务状态，
- * 动作一律以事件交给父级。</p>
+ * It owns the action shell only: the title and the wording that explains what confirming does, plus
+ * the refresh and confirm or adopt actions. The body is rendered by WorldgenPreviewBody. No request
+ * is sent here and no task state is changed; actions leave as events.
  */
+import { useI18n } from 'vue-i18n'
 import WorldgenPreviewBody from '@/shared/components/WorldgenPreviewBody.vue'
 
+const { t } = useI18n()
+
 defineProps({
-  /** 6 维产物预览 VO（WorldGenPreviewVO：dimensions / sections / locations） */
+  /** Preview VO with dimensions, sections and locations */
   preview: { type: Object, default: null },
-  /** 预览加载中（「刷新预览」按钮加载态） */
+  /** Preview is loading, which spins the refresh button */
   loading: { type: Boolean, default: false },
-  /** 确认落库进行中（「确认落库」按钮加载态） */
+  /** Confirm is in flight, which spins the confirm button */
   confirming: { type: Boolean, default: false },
-  /** 嵌入向导：隐藏「确认落库」，改渲染「用这份世界观继续」 */
+  /** Embedded in the wizard: hide confirm and offer adopt instead */
   embedded: { type: Boolean, default: false }
 })
 
@@ -89,10 +94,10 @@ const emit = defineEmits(['refresh', 'confirm', 'adopt'])
 .preview-title {
   font-weight: 700;
   color: var(--text-primary);
-  font-size: 0.95rem;
+  font-size: var(--fs-subtitle);
 }
 .preview-tip {
-  font-size: 0.72rem;
+  font-size: var(--fs-meta);
   color: var(--text-tertiary);
   font-weight: 400;
   margin-left: 8px;
@@ -111,7 +116,7 @@ const emit = defineEmits(['refresh', 'confirm', 'adopt'])
   border-top: 1px solid var(--border-l1);
 }
 .preview-foot-hint {
-  font-size: 0.75rem;
+  font-size: var(--fs-body-sm);
   color: var(--text-tertiary);
 }
 </style>

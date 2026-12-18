@@ -30,10 +30,11 @@
  */
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import { useAiRuntime } from '@/shared/layout/useAiRuntime'
 import { fetchWorldEvents } from '@/shared/api/world'
-import { buildWorldFeed } from '@/shared/narrative/worldFeed'
+import { buildWorldFeed, clipSentence, stripInternal } from '@/shared/narrative/worldFeed'
 import {
   fetchHomeLocationDetail,
   fetchHomeWorldMap,
@@ -52,6 +53,7 @@ import { askAssistant } from '@/features/assistant/assistantStore'
 import { useHomeClock } from './useHomeClock'
 import { useHomeNpcStream } from './useHomeNpcStream'
 import { useHomeWeather } from './useHomeWeather'
+import { mapCategoryLabel } from '../homeLabels'
 
 /**
  * 新首页站点状态与动作。
@@ -61,32 +63,52 @@ import { useHomeWeather } from './useHomeWeather'
  */
 export function useHomeStation(projectId) {
   const router = useRouter()
+  const { t } = useI18n()
 
   // ==================== 事件流 ====================
   /** 事件流 */
   const feed = ref([])
-
-  const kindBadge = {
-    moved: '移动',
-    arrived: '到达',
-    state: '状态',
-    thought: '想法',
-    talk: '对话',
-    join: '登场',
-    leave: '退场',
-    event: '事件',
-    clock: '时钟',
-    action: '行动',
-    injected: '注入'
-  }
 
   function nowTime() {
     const d = new Date()
     return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
   }
 
-  function pushFeed(kind, badge, text) {
-    feed.value.push({ kind, badge: badge || kindBadge[kind] || kind, text, time: nowTime() })
+  /**
+   * Rows that belong to the page's controls, not to the day's story: the header already shows the
+   * clock and the pause state, so repeating them here only pushes real events out of the column.
+   */
+  const FEED_SKIP_KINDS = new Set(['clock'])
+
+  /**
+   * One feed row: engine annotations removed, failure marks dropped, clipped to a readable sentence.
+   *
+   * The seeded history already went through this treatment, but live rows arrive straight from the
+   * event bus, so a reader saw "（未成）", "(目标：…)" and 200-character first-person plans next to
+   * short narrative lines — the same page reading like two different products.
+   */
+  function tidyFeedText(text) {
+    return clipSentence(
+      stripInternal(String(text || ''))
+        .replace(/[（(]未成[）)]/g, '')
+        .replace(/\s*[—－]\s*$/, '')
+        .trim()
+    )
+  }
+
+  function pushFeed(kind, badgeKey, text) {
+    if (FEED_SKIP_KINDS.has(kind)) return
+    const clean = tidyFeedText(text)
+    if (!clean) return
+    const last = feed.value[feed.value.length - 1]
+    if (last && last.text === clean) return
+    feed.value.push({
+      kind,
+      badgeKey: badgeKey || null,
+      badge: badgeKey ? t(badgeKey) : kind,
+      text: clean,
+      time: nowTime()
+    })
     if (feed.value.length > 200) feed.value.splice(0, feed.value.length - 200)
   }
 
@@ -110,7 +132,13 @@ export function useHomeStation(projectId) {
         resolveName: (ref) => statesMap[ref]?.npcName || ''
       })
       for (const it of items.reverse()) {
-        feed.value.push({ kind: 'event', badge: it.badge, text: it.text, time: it.time })
+        feed.value.push({
+          kind: 'event',
+          badgeKey: it.badgeKey,
+          badge: it.badge,
+          text: it.text,
+          time: it.time
+        })
       }
     } catch (_) {
       /* 历史事件取不到不影响实时流 */
@@ -118,7 +146,7 @@ export function useHomeStation(projectId) {
   }
 
   // ==================== 子域 composable ====================
-  /** 左栏角色类型筛选（空 = 全部） */
+  /** Character type filter for the roster; empty means all. */
   const filter = ref('')
 
   const weatherApi = useHomeWeather(projectId, { pushFeed })
@@ -155,48 +183,42 @@ export function useHomeStation(projectId) {
   // ==================== 状态 ====================
   const loaded = ref(false)
 
-  /**
-   * 首屏地图数据加载状态（P0-2）：
-   * - loading：首次加载中（v-loading 已覆盖，不弹卡）
-   * - ok：地图数据就绪（有区域/建筑/住所任一项）
-   * - empty：地图加载成功但世界未初始化（无任何布局数据）
-   * - error：地图接口失败（显示错误 + 重试）
-   */
+  /** Map load state: loading, ok, empty (uninitialized world) or error. */
   const mapLoadState = ref('loading')
   const mapLoadError = ref('')
-  /** 时钟暂停提示是否被用户手动关闭（会话内） */
+  /** Whether the pause hint was dismissed for this session. */
   const pausedHintDismissed = ref(false)
 
-  /** 世界地图（中心化坐标，home.js 已换算） */
+  /** World map data in centered coordinates. */
   const regions = ref([])
   const roads = ref([])
   const placements = ref([])
   const homes = ref([])
 
-  /** 图层筛选 */
+  /** Layer switches. */
   const showLayers = reactive({ roads: true, buildings: true, homes: true, npcs: true })
 
-  /** 地点表（world-locations：名称/类型/简介/重要度） */
+  /** World location table. */
   const worldLocations = ref([])
 
-  /** 抽屉开关 */
+  /** Drawer switches. */
   const interveneOpen = ref(false)
   const roleplayOpen = ref(false)
 
-  /** 地点选中态 */
+  /** Selected location state. */
   const activeLocationId = ref(null)
   const locationDetail = ref(null)
 
-  /** 干预 busy 态 */
+  /** Intervention busy flags. */
   const talking = ref(false)
   const acting = ref(false)
   const injecting = ref(false)
   const rtBusy = ref(false)
 
-  /** 实时决策激活状态 */
+  /** Realtime decision state. */
   const rtDecision = reactive({ active: false, manualEnabled: false, sandboxActive: false, evolutionActive: false })
 
-  /** 宏观 + 曲线 */
+  /** Macro state and curves. */
   const macro = ref(null)
   const macroEvents = ref([])
   const mesoGroups = ref([])
@@ -205,27 +227,22 @@ export function useHomeStation(projectId) {
   const curveOpen = ref(false)
   let macroTimer = null
 
-  /** AI 运行状态（顶栏/右栏共用轮询快照） */
+  /** Shared AI runtime snapshot. */
   const aiWindow = 30
   const aiRuntime = useAiRuntime(() => projectId)
 
   // ==================== 派生 ====================
 
-  /**
-   * 首屏阻塞态提示（P0-2 保留：世界未初始化 / 地图加载失败）。
-   * <p>拆分：**时钟暂停不再走这里**——它原来是一张盖住地图正中的大卡（240×300），
-   * 世界一停就把地图挡掉一半；现改为地图顶部一条紧凑横幅（见 pausedBanner），
-   * 只有「没有地图内容可看」的阻塞态才继续居中提示。</p>
-   */
+  /** Blocking status card; only missing or failed maps appear here. */
   const homeStatus = computed(() => {
     // ① 地图接口失败：错误 + 重试
     if (mapLoadState.value === 'error') {
       return {
         kind: 'error',
         icon: '⚠️',
-        title: '世界地图加载失败',
-        desc: mapLoadError.value || '暂时无法获取世界地图，请检查网络后重试。',
-        action: '重新加载',
+         title: t('home.status.mapErrorTitle'),
+         desc: mapLoadError.value || t('home.status.mapErrorDesc'),
+         action: t('home.status.reload'),
         run: reloadMap
       }
     }
@@ -234,26 +251,26 @@ export function useHomeStation(projectId) {
       return {
         kind: 'uninit',
         icon: '🗺️',
-        title: '世界尚未初始化',
-        desc: '还没有生成世界地图与角色场景。初始化后，角色才会在这片大地上生活、移动。',
-        action: '去初始化',
+        title: t('home.status.uninitTitle'),
+        desc: t('home.status.uninitDesc'),
+        action: t('home.status.goInit'),
         run: goInit
       }
     }
     return null
   })
 
-  /** 时钟暂停横幅（由居中大卡改为地图顶部紧凑横幅） */
+  /** Pause banner data. */
   const pausedBanner = computed(() => {
     if (mapLoadState.value !== 'ok' || !clock.paused || pausedHintDismissed.value) return null
     return { time: clockText.value }
   })
 
-  // ==================== 面板收放（数据栏太多 → 可一键收起，把画面还给地图） ====================
+  // ==================== Panel collapse ====================
   const PANEL_KEY = 'holzyn-actor.home.panels.v1'
-  /** 左栏（角色活动流）是否收起 */
+  /** Whether the character activity panel is collapsed. */
   const leftCollapsed = ref(loadPanel('left'))
-  /** 右栏（世界演化）是否收起 */
+  /** Whether the world evolution panel is collapsed. */
   const rightCollapsed = ref(loadPanel('right'))
 
   function loadPanel(side) {
@@ -261,7 +278,7 @@ export function useHomeStation(projectId) {
       const raw = localStorage.getItem(PANEL_KEY)
       if (raw) return !!JSON.parse(raw)[side]
     } catch (_) {
-      /* 忽略 */
+      /* Ignore unavailable storage. */
     }
     return false
   }
@@ -269,7 +286,7 @@ export function useHomeStation(projectId) {
     try {
       localStorage.setItem(PANEL_KEY, JSON.stringify({ left: leftCollapsed.value, right: rightCollapsed.value }))
     } catch (_) {
-      /* 忽略 */
+      /* Ignore unavailable storage. */
     }
   }
   function toggleLeftPanel() {
@@ -283,7 +300,7 @@ export function useHomeStation(projectId) {
 
   // ==================== 地图 / 天气 / 地点加载 ====================
 
-  /** 世界地图：区域/道路/建筑/住所（home.js 已换算中心化坐标） */
+  /** World map: areas, roads, buildings and homes. */
   async function loadWorldMap() {
     mapLoadState.value = 'loading'
     mapLoadError.value = ''
@@ -294,26 +311,26 @@ export function useHomeStation(projectId) {
       roads.value = m.roads || []
       placements.value = m.placements || []
       homes.value = m.homes || []
-      // 世界未初始化 = 地图加载成功但没有任何布局数据（区域/建筑/住所全空）
+      // A successful empty map means the world has no layout data yet.
       mapLoadState.value = regions.value.length || placements.value.length || homes.value.length ? 'ok' : 'empty'
     } catch (e) {
       mapLoadState.value = 'error'
-      mapLoadError.value = e?.message || '加载世界地图失败'
+      mapLoadError.value = e?.message || t('home.map.errors.loadFailed')
     }
   }
 
-  /** P0-2：地图加载失败后的「重新加载」（地图 + 在途移动一起重拉） */
+  /** Reload the map and in-transit movements after a failure. */
   async function reloadMap() {
     await loadWorldMap()
     await loadMovements()
   }
 
-  /** P0-2：去初始化 → 进入世界初始化页（独立全屏，6 步工作流；默认「跳过已生成」幂等模式） */
+  /** Open the world setup page. */
   function goInit() {
     router.push(`/world/${projectId}/init`)
   }
 
-  /** 并行加载天气与地点表 */
+  /** Load weather and world locations. */
   async function loadWeatherAndLocations() {
     await refreshWeather()
     try {
@@ -343,66 +360,57 @@ export function useHomeStation(projectId) {
     activeLocationId.value = null
   }
 
-  /**
-   * 新地图点选要素 → 地点详情卡。
-   *
-   * <p>新图的要素（建筑/农田/林地/码头…）是**米坐标 + 语义标签**，不再有旧图的 region/placement
-   * 三套模型。这里把要素就地摊成详情卡能显示的最小集：名字、类别、一句构成说明（语义 + 层数 + 尺寸）。
-   * 若要素带 locationCode 且能对上世界地点表，则补上它的简介——那条链路（地点 → 在场角色）
-   * 要等 M7 把 actor 的位置锚到要素上才通，现在只取静态字段。</p>
-   *
-   * @param {object} f /map/bundle 里的单个 feature
-   */
+  /** Turn a picked map feature into the minimal location detail card. */
   function onPickMapFeature(f) {
     if (!f) return onPickEmpty()
     selectedRef.value = null
     activeLocationId.value = null
     const loc = f.locationCode ? matchWorldLocation(f.locationCode) : null
-    // semantic 是摆放器写下的**结构化标注**（一般是 {"compound":true,"part":0} 这类内部字段），
-    // 直接 join 进文案会把 JSON 摆在用户脸上，所以只接受"看起来是人话"的字符串。
+    // Ignore structured placement annotations; only human-readable strings belong in the card.
     const semanticText =
       typeof f.semantic === 'string' && f.semantic && !f.semantic.trim().startsWith('{') ? f.semantic : ''
+    const category = mapCategoryLabel(f.category, t)
     const parts = [
       semanticText,
-      f.category,
-      f.floors ? `${f.floors} 层` : '',
-      f.w && f.d ? `${Math.round(f.w)}×${Math.round(f.d)} 米` : ''
+      category,
+      f.floors ? t('home.map.floors', { count: f.floors }) : '',
+      f.w && f.d
+        ? t('home.map.sizeMeters', {
+            width: Math.round(f.w),
+            height: Math.round(f.d)
+          })
+        : ''
     ]
     locationDetail.value = {
-      name: f.name || (loc && loc.name) || f.code || '未知之地',
-      type: f.category || (loc && loc.type) || '',
-      intro: [loc?.intro, parts.filter(Boolean).join(' · ')].filter(Boolean).join('　'),
+      name: f.name || (loc && loc.name) || f.code || t('home.map.unknownPlace'),
+      type: category || (loc && loc.type) || '',
+      intro: [loc?.intro, parts.filter(Boolean).join(' · ')].filter(Boolean).join(' · '),
       nearby: [],
       homes: [],
       placements: []
     }
   }
 
-  /**
-   * 地图首次渲染就绪 → 结束"地图加载中"的阻塞态。
-   *
-   * <p>新地图自己拉数据，父组件的 mapLoadState 是旧管线（/world-map）留下的三态机。
-   * 这里把"就绪"回写进去，避免旧的空态/错误卡盖在新地图上。</p>
-   */
+  /** Mark the map ready once it renders, bypassing the legacy empty and error cards. */
   function onMapReady() {
     mapLoadState.value = 'ok'
     mapLoadError.value = ''
   }
 
-  /** 点击区域 → 地点详情卡（world-map/location/{id}） */
+  /** Picked area to location detail card. */
   async function onPickRegion(r) {
     activeLocationId.value = r.locationId
     selectedRef.value = null
     try {
       const detail = await fetchHomeLocationDetail(projectId, r.locationId)
-      // 在场角色：detail.characters 为名称数组（服务端按 actor_profile.location_id）
+      // detail.characters is an array of names.
       locationDetail.value = {
         ...detail,
         name: detail.name || r.name,
         nearby: detail.characters || []
       }
     } catch (_) {
-      // 详情接口失败降级：仅区域信息 + 本地就近匹配
+      // Fall back to area data and a local proximity match.
       locationDetail.value = {
         name: r.name,
         type: '',
@@ -412,9 +420,9 @@ export function useHomeStation(projectId) {
     }
   }
 
-  /** 点击建筑 → 地点详情卡（按摆放名匹配地点表 + 就近 NPC） */
+  /** Picked building to location detail card. */
   function onPickPlacement(p) {
-    // 旧 WorldMap2D 时代用它把像素坐标换算成米坐标；新地图管线已中心化换算，这里保留取值口径
+    // Coordinates are already centered by the new map pipeline.
     const _size = validSceneSize(sceneSize.value)
     const px = p.posX,
       pz = p.posZ
@@ -425,26 +433,26 @@ export function useHomeStation(projectId) {
       if (Math.hypot(n.posX - px, n.posZ - pz) <= 10) nearby.push(n.npcName || n.npcRef)
     }
     locationDetail.value = {
-      name: loc ? loc.name : p.name || '未知位置',
-      type: loc ? loc.type : p.category || '',
+      name: loc ? loc.name : p.name || t('home.map.unknownLocation'),
+      type: loc ? loc.type : mapCategoryLabel(p.category, t) || '',
       intro: loc ? loc.intro : '',
       nearby
     }
     activeLocationId.value = null
   }
 
-  /** 点击住所 → 详情卡（名称 + 住户名单） */
+  /** Picked home to detail card. */
   function onPickHome(h) {
     activeLocationId.value = null
     locationDetail.value = {
-      name: h.name || '住所',
-      type: '住所',
+      name: h.name || t('home.map.residence'),
+      type: t('home.map.residence'),
       intro: `${h.locationName || ''}${h.region ? ' · ' + h.region : ''}${h.note ? ' · ' + h.note : ''}`,
       nearby: (h.members || []).map((m) => m.characterName || m.characterRef)
     }
   }
 
-  /** 区域内就近 NPC 名称（详情接口失败降级） */
+  /** Nearby character names for a fallback detail card. */
   function nearbyNpcNames(r) {
     const names = []
     for (const n of Object.values(statesMap)) {
@@ -469,17 +477,21 @@ export function useHomeStation(projectId) {
     return Number.isFinite(n) && n >= 100 ? n : 500
   }
 
-  // ==================== 干预 ====================
+  // ==================== Intervention ====================
 
   async function doTalk({ npcRef, content }) {
     if (!npcRef || !content) return
     talking.value = true
     try {
-      const res = await sandboxInterveneTalk(projectId, { npcRef, content })
-      pushFeed('talk', '插话', `你对${nameOf(npcRef)}说：${content}`)
-      ElMessage.success(res?.message || '插话已发送')
+      await sandboxInterveneTalk(projectId, { npcRef, content })
+      pushFeed(
+        'talk',
+        'narrative.badge.interject',
+        t('home.feed.youSaidTo', { name: nameOf(npcRef), content })
+      )
+      ElMessage.success(t('home.toast.talkSent'))
     } catch (e) {
-      ElMessage.error(e.message || '插话失败')
+      ElMessage.error(e.message || t('home.toast.talkFailed'))
     } finally {
       talking.value = false
     }
@@ -489,11 +501,21 @@ export function useHomeStation(projectId) {
     if (!npcRef) return
     acting.value = true
     try {
-      const res = await sandboxInterveneAction(projectId, { npcRef, reason: '新首页手动触发' })
-      pushFeed('action', '行动', `${nameOf(npcRef)} 触发行动（${res.status || 'planned'}）`)
-      ElMessage.success(`已触发 ${nameOf(npcRef)} 的行动（${res.status || 'planned'}）`)
+      const res = await sandboxInterveneAction(projectId, {
+        npcRef,
+        reason: t('home.actions.manualActionReason')
+      })
+      const status = res.status || 'planned'
+      pushFeed(
+        'action',
+        'narrative.badge.action',
+        t('home.feed.actionTriggered', { name: nameOf(npcRef), status })
+      )
+      ElMessage.success(
+        t('home.toast.actionTriggered', { name: nameOf(npcRef), status })
+      )
     } catch (e) {
-      ElMessage.error(e.message || '触发行动失败')
+      ElMessage.error(e.message || t('home.toast.actionFailed'))
     } finally {
       acting.value = false
     }
@@ -504,20 +526,24 @@ export function useHomeStation(projectId) {
     injecting.value = true
     try {
       const ev = await sandboxInterveneEvent(projectId, { content })
-      pushFeed('event', '注入', `事件已注入：${content}`)
-      ElMessage.success(`事件 #${ev?.id ?? ''} 已注入世界`)
+      pushFeed(
+        'event',
+        'narrative.badge.injected',
+        t('home.feed.injectedEvent', { content })
+      )
+      ElMessage.success(t('home.toast.eventInjected', { id: ev?.id ?? '' }))
     } catch (e) {
-      ElMessage.error(e.message || '事件注入失败')
+      ElMessage.error(e.message || t('home.toast.eventInjectFailed'))
     } finally {
       injecting.value = false
     }
   }
 
-  /** 沙盘「问问助手」：把选中角色上下文带入助手提问（唤起全局助手侧边栏，问题带 npcRef 提升实体解析鲁棒性）。 */
+  /** Ask the assistant about a character, including the reference for entity resolution. */
   function askAssistantAbout(npcRef) {
     const npc = npcList.value.find((n) => n.npcRef === npcRef)
-    const name = npc?.npcName || npcRef || '这个角色'
-    askAssistant(`讲讲${name}（${npcRef}）现在的情况`)
+    const name = npc?.npcName || npcRef || t('home.activity.specialGroup')
+    askAssistant(t('home.assistant.aboutCharacter', { name, ref: npcRef }))
   }
 
   // ==================== 实时决策 ====================
@@ -526,7 +552,7 @@ export function useHomeStation(projectId) {
     try {
       const st = await setRealtimeDecision(projectId, { action: 'open', reason: 'sandbox' })
       applyRtState(st)
-      pushFeed('clock', '实时决策', '世界已开始运行')
+      pushFeed('clock', 'narrative.badge.realtime', t('home.feed.realtimeStarted'))
     } catch (_) {
       /* 静默 */
     }
@@ -546,9 +572,13 @@ export function useHomeStation(projectId) {
     try {
       const st = await setRealtimeDecision(projectId, { action: 'set', enabled })
       applyRtState(st)
-      pushFeed('clock', '实时决策', enabled ? '手动常开：世界持续推进' : '手动关闭：仅页面打开时世界推进')
+      pushFeed(
+        'clock',
+        'narrative.badge.realtime',
+        enabled ? t('home.feed.realtimeManualOn') : t('home.feed.realtimeManualOff')
+      )
     } catch (e) {
-      ElMessage.error(e.message || '实时决策开关操作失败')
+      ElMessage.error(e.message || t('home.toast.rtToggleFailed'))
     } finally {
       rtBusy.value = false
     }

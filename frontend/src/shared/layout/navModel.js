@@ -17,242 +17,191 @@
  */
 
 /**
- * 前端导航模型（项目空间信息架构的**唯一权威**）。
+ * Frontend navigation model, the single source of truth for project-space
+ * information architecture.
  *
- * <p>职责：把「项目空间有哪些功能入口、归属哪个区、用什么图标、排在什么位置」集中成一份纯数据，
- * 供 `<DomainSidebar>` / `<ShellTopbar>` / `<CommandPalette>` / 快捷键共用——任何新增入口只改本文件，
- * 不在组件里另写一份清单。</p>
+ * It describes which entries exist, which domain they belong to, which icon and
+ * position they use, and nothing about wording. Labels live in the message
+ * catalog and are resolved by navLabels.js, which keeps this file dependency free
+ * and safe to import from any environment, including plain Node scripts.
  *
- * <p>组织方式按**用户想做的事**分组，而不是按数据表分组：</p>
- * <ul>
- *   <li>世界：看世界怎么运转——地图、直播、时间线、设定；</li>
- *   <li>人物：看人——角色、对话、人群、关系、谱系；</li>
- *   <li>档案：看沉淀下来的东西——记忆、知识、归档；</li>
- *   <li>设置：外观、模型、数据。</li>
- * </ul>
- *
- * <p>约束：</p>
- * <ul>
- *   <li>只描述**相对路径**（不含 /world/:id 前缀），由 {@link itemPath} 拼装，切换世界自动跟随；</li>
- *   <li>`aliases` 用于「同一入口吸纳旧路由」：旧深链仍可直接访问，但侧栏高亮落回主入口；</li>
- *   <li>`hiddenInSidebar` 的入口不进侧栏，仍可从命令面板与深链到达（一次性流程、低频页）；</li>
- *   <li>图标名必须是已注册名称（Element Plus 兼容名或 ic_public_* 文件名），否则渲染为空；</li>
- *   <li>本文件**零依赖**（不 import vue / router），可在任何环境安全引用。</li>
- * </ul>
+ * Conventions:
+ * - Paths are relative (no /world/:id prefix); itemPath() assembles the rest.
+ * - aliases lets an entry absorb older routes while the sidebar highlight falls
+ *   back to the primary entry.
+ * - hiddenInSidebar entries stay reachable from the command palette and deep links.
+ * - Icon names must exist in the registry, otherwise HIcon renders nothing.
  */
 
 /**
- * 运行模式（**运行契约**，与界面不是同一层概念）。
+ * Operating modes.
  *
- * <p>模式回答「这一层在运行什么」：世界的时钟走不走、这一层的写入边界在哪、每 tick 的 AI 预算是谁的。
- * 模式能力矩阵的唯一来源是后端 `GET /api/modes/capabilities`，前端不复制一份，避免后端调整后界面仍按旧清单裁剪。</p>
+ * A mode answers what this layer is running: whether the world clock advances,
+ * where the write boundary sits, and who owns the per-tick AI budget. The
+ * capability matrix behind these keys comes from GET /api/modes/capabilities; the
+ * frontend never keeps a second copy of it.
  *
- * <p>`routeReady=false` 表示这一模式暂时没有可进入的页面：切换器仍显示它（用户需要知道有这个模式、
- * 以及为什么现在进不去），但点击置灰而不是跳到一个不存在的路由。</p>
+ * routeReady=false means the mode has no page to enter yet. The switcher still
+ * lists it so users can see the mode exists and why it is unavailable, but the
+ * entry is disabled instead of navigating nowhere.
  */
 export const MODES = [
   {
     key: 'world',
-    name: '世界模式',
-    short: '世界',
     icon: 'ic_public_worldclock',
-    desc: '世界按引擎时钟推进 · 角色在其中生活',
     landing: 'sandbox',
     routeReady: true
   },
   {
     key: 'chat',
-    name: '聊天模式',
-    short: '聊天',
     icon: 'ic_public_message',
-    desc: '世界冻结 · 只与角色对话',
     landing: 'chat',
-    routeReady: true
-  },
-  {
-    key: 'companion',
-    name: '陪伴模式',
-    short: '陪伴',
-    icon: 'ic_public_contacts',
-    desc: '没有世界 · 角色按真实时间生活',
-    landing: '/companion',
     routeReady: true
   }
 ]
 
-/** 取模式元信息（未知 key 回退到世界模式） */
+/** Metadata of one mode; unknown keys fall back to the world mode. */
 export function modeInfo(key) {
   return MODES.find((m) => m.key === key) || MODES[0]
 }
 
 /**
- * 陪伴空间的顶层路径。
+ * The four functional domains, in sidebar order.
  *
- * <p>它是**项目外**的路径（不挂在 `/world/:id` 下）：陪伴角色可以不属于任何世界，
- * 把项目塞进 URL 就等于宣称"必须先打开一个世界才能陪她说话"。</p>
- */
-export const COMPANION_HOME = '/companion'
-
-/**
- * 四个功能区的顺序即侧栏分组顺序。
- * <p>`desc` 只用于命令面板与抽屉提示，不渲染成侧栏副标题——侧栏保持一行一名。</p>
+ * Labels are single words by design: the sidebar is 232px wide and a two-word
+ * label gets truncated before the collapse threshold is reached.
  */
 export const DOMAINS = [
-  { key: 'world', name: '世界', icon: 'ic_public_worldclock', order: 1, desc: '地图、直播与时间' },
-  { key: 'cast', name: '人物', icon: 'ic_public_contacts', order: 2, desc: '角色、对话与关系' },
-  { key: 'mind', name: '档案', icon: 'ic_public_folder', order: 3, desc: '记忆、知识与归档' },
-  { key: 'settings', name: '设置', icon: 'ic_public_settings', order: 4, desc: '外观、模型与数据' }
+  { key: 'world', icon: 'ic_public_worldclock', order: 1 },
+  { key: 'cast', icon: 'ic_public_contacts', order: 2 },
+  { key: 'mind', icon: 'ic_public_folder', order: 3 },
+  { key: 'settings', icon: 'ic_public_settings', order: 4 }
 ]
 
-/** 兼容旧调用方：项目空间已无「置顶项」这一层，保留空数组避免引用方报错 */
+/** Kept for older callers: the project space no longer has a pinned layer. */
 export const PINNED_ITEMS = []
 
 /**
- * 项目空间导航项（侧栏按 {@link DOMAINS} 的顺序分组渲染）。
+ * Project-space navigation entries, grouped by DOMAINS order when rendered.
  *
- * <p>字段：key 唯一标识；domain 归属区；path 相对路径；aliases 可直达的等价路径；
- * hiddenInSidebar 不进侧栏（仅命令面板与深链可达）；capability 受运行模式能力矩阵裁剪。</p>
+ * Fields: key identifies the entry; domain places it; path is relative; aliases
+ * are equivalent paths; hiddenInSidebar keeps it out of the sidebar while leaving
+ * the command palette and deep links working; capability trims it per mode.
  */
 export const NAV_ITEMS = [
-  // ===== 区① 世界 =====
+  // Domain 1: world
   {
     key: 'sandbox',
     domain: 'world',
-    name: '世界地图',
     icon: 'ic_gallery_map_all',
     path: 'sandbox',
-    capability: 'world.advance',
-    desc: '现在这个世界正在发生什么'
+    capability: 'world.advance'
   },
   {
     key: 'live',
     domain: 'world',
-    name: '世界直播',
     icon: 'ic_public_play',
     path: 'live',
-    capability: 'world.advance',
-    desc: '实时事件流与角色当前行动'
+    capability: 'world.advance'
   },
   {
     key: 'timeline',
     domain: 'world',
-    name: '时间线',
     icon: 'ic_public_clock',
     path: 'timeline',
-    capability: 'world.advance',
-    desc: '按时间回看事件与行动'
+    capability: 'world.advance'
   },
   {
     key: 'world-detail',
     domain: 'world',
-    name: '世界设定',
     icon: 'ic_public_file',
     path: 'world',
-    aliases: ['world/edit'],
-    desc: '世界观全文与结构化设定'
+    aliases: ['world/edit']
   },
-  // 概览与图谱是低频只读页：保留路由与命令面板入口，不占用侧栏行。
+  // Overview and graph are low-frequency read-only pages: routed and reachable
+  // from the command palette, but they do not take a sidebar row.
   {
     key: 'dashboard',
     domain: 'world',
-    name: '项目概览',
     icon: 'ic_public_home',
     path: 'dashboard',
     capability: 'world.advance',
-    hiddenInSidebar: true,
-    desc: '项目统计与最近动态'
+    hiddenInSidebar: true
   },
   {
     key: 'world-graph',
     domain: 'world',
-    name: '世界图谱',
     icon: 'ic_public_connection',
     path: 'graph',
     capability: 'world.advance',
-    hiddenInSidebar: true,
-    desc: '时间、地点、角色、事件、关系、势力'
+    hiddenInSidebar: true
   },
 
-  // ===== 区② 人物 =====
+  // Domain 2: cast
   {
     key: 'characters',
     domain: 'cast',
-    name: '角色',
     icon: 'ic_public_contacts',
-    path: 'characters',
-    desc: '角色档案、记忆与状态'
+    path: 'characters'
   },
-  // 对话：世界运行中的对话与冻结后的对谈是同一件事的两种状态，入口合并为一个。
+  // Dialogue covers both the running world and the frozen world; they are two
+  // states of the same thing, so they share one entry.
   {
     key: 'chat',
     domain: 'cast',
-    name: '对话',
     icon: 'ic_public_message',
     path: 'chat',
-    aliases: ['dialogue'],
-    desc: '与角色说话'
+    aliases: ['dialogue']
   },
   {
     key: 'crowds',
     domain: 'cast',
-    name: '人群',
     icon: 'ic_public_comments',
-    path: 'crowds',
-    desc: '普通角色名单与调度'
+    path: 'crowds'
   },
   {
     key: 'topology',
     domain: 'cast',
-    name: '关系',
     icon: 'ic_public_connection',
     path: 'topology',
-    capability: 'relation.multi-role',
-    desc: '角色关系网络'
+    capability: 'relation.multi-role'
   },
   {
     key: 'lineage',
     domain: 'cast',
-    name: '谱系',
     icon: 'ic_public_albums',
-    path: 'lineage',
-    desc: '血缘谱系与基因档案'
+    path: 'lineage'
   },
 
-  // ===== 区③ 档案 =====
+  // Domain 3: records
   {
     key: 'world-memory',
     domain: 'mind',
-    name: '项目记忆',
     icon: 'ic_public_time',
     path: 'world-memory',
-    capability: 'memory.tiered',
-    desc: '编年史与实体状态'
+    capability: 'memory.tiered'
   },
   {
     key: 'knowledge',
     domain: 'mind',
-    name: '知识库',
     icon: 'ic_public_highlight',
     path: 'knowledge',
-    capability: 'memory.tiered',
-    desc: '文档、检索与大事记'
+    capability: 'memory.tiered'
   },
   {
     key: 'archive',
     domain: 'mind',
-    name: '记忆归档',
     icon: 'ic_public_folder',
     path: 'archive',
-    capability: 'memory.tiered',
-    desc: '超龄记忆冷存储'
+    capability: 'memory.tiered'
   },
 
-  // ===== 区④ 设置 =====
-  // 设置是一个入口：进入后由设置页自己的页内标签切换子页，侧栏不再被 8 个设置子项淹没。
+  // Domain 4: settings
+  // One settings entry; the page switches sub-pages with its own tabs so the
+  // sidebar is not flooded by eight settings rows.
   {
     key: 'settings-entry',
     domain: 'settings',
-    name: '设置',
     icon: 'ic_public_settings',
     path: 'settings/general',
     aliases: [
@@ -273,117 +222,149 @@ export const NAV_ITEMS = [
       'dialogue/settings/assistant',
       'dialogue/settings/update',
       'dialogue/player-profile'
-    ],
-    desc: '通用、模型、外观与数据'
+    ]
   },
   {
     key: 'usage',
     domain: 'settings',
-    name: 'AI 用量',
     icon: 'ic_public_view_list',
     path: 'settings/usage',
-    hiddenInSidebar: true,
-    desc: 'Token、场景与模型用量'
+    hiddenInSidebar: true
   }
 ]
 
 /**
- * 设置子页清单（**唯一事实来源**）。
- * <p>设置页的页内标签、命令面板条目都从这里派生，避免两处各写一份而漂移。</p>
- * <p>{@code rel} 为相对 `settings/` 的路径段，绝对路径由使用方按界面前缀拼接。</p>
+ * Settings sub-pages, the single source for the in-page tabs, the embedded
+ * dialog tabs and the command palette entries derived from them.
+ *
+ * rel is the path segment below `settings/`; callers prepend their own prefix.
+ * dialog marks the pages that can also render inside the settings dialog, so
+ * the dialog never restates its own tab list.
  */
 export const SETTINGS_SUB_ITEMS = [
-  { key: 'general', rel: 'general', name: '通用', icon: 'ic_public_settings', desc: '账户、主题、世界时钟、导入导出' },
-  { key: 'apis', rel: 'apis', name: 'API 配置', icon: 'ic_public_connection', desc: '模型供应商与密钥' },
-  {
-    key: 'decision-model',
-    rel: 'decision-model',
-    name: '决策模型',
-    icon: 'ic_public_security',
-    desc: '本地推理与远程 API'
-  },
-  { key: 'prompts', rel: 'prompts', name: 'Prompt', icon: 'ic_public_edit', desc: '场景模板与版本' },
-  { key: 'usage', rel: 'usage', name: 'AI 用量', icon: 'ic_public_view_list', desc: 'Token 与模型用量' },
-  { key: 'appearance', rel: 'appearance', name: '界面', icon: 'ic_public_highlight', desc: '面板宽度、信息密度与导览' },
-  { key: 'assistant', rel: 'assistant', name: '助手', icon: 'ic_public_message', desc: '项目助手与 docs 索引' },
-  {
-    key: 'player-profile',
-    rel: 'player-profile',
-    name: '玩家档案',
-    icon: 'ic_public_contacts',
-    desc: '你的 persona 与角色关系'
-  },
-  { key: 'update', rel: 'update', name: '更新与备份', icon: 'ic_public_download', desc: '检查更新、备份与回滚' }
+  { key: 'general', rel: 'general', icon: 'ic_public_settings', dialog: true },
+  { key: 'apis', rel: 'apis', icon: 'ic_public_connection', dialog: true },
+  { key: 'decision-model', rel: 'decision-model', icon: 'ic_public_security' },
+  { key: 'prompts', rel: 'prompts', icon: 'ic_public_edit', dialog: true },
+  { key: 'usage', rel: 'usage', icon: 'ic_public_view_list', dialog: true },
+  { key: 'appearance', rel: 'appearance', icon: 'ic_public_highlight' },
+  { key: 'assistant', rel: 'assistant', icon: 'ic_public_message' },
+  { key: 'player-profile', rel: 'player-profile', icon: 'ic_public_contacts' },
+  { key: 'update', rel: 'update', icon: 'ic_public_download' }
 ]
 
-/** 兼容旧调用方：项目空间已不使用独立界面，保留空数组避免引用方报错 */
+/** Settings sub-page by keyword: its rel path and its key are both accepted. */
+export function settingsItemOf(key) {
+  return SETTINGS_SUB_ITEMS.find((i) => i.rel === key || i.key === key) || null
+}
+
+/** Whether a settings sub-page can be shown inside the settings dialog. */
+export function settingsItemEmbedsInDialog(key) {
+  return !!settingsItemOf(key)?.dialog
+}
+
+/** Kept for older callers: the interface split no longer exists. */
 export const DIALOGUE_ITEMS = []
 export const DIALOGUE_SETTINGS_ITEMS = []
 export const DIALOGUE_SECTIONS = []
 
 /**
- * 抽屉面板清单（**唯一事实来源**）。
- *
- * <p>AppShell 用它构建全部抽屉，ShellTopbar 用它渲染顶栏「面板」下拉；
- * 两处共用同一份元数据，避免"顶栏列了一组、侧栏列了另一组"的漂移。</p>
+ * Drawer panels, the single source for both AppShell rendering and the topbar
+ * panel dropdown, so the two cannot drift apart.
  */
 export const DRAWER_PANELS = [
-  {
-    id: 'cast',
-    title: '人物',
-    icon: 'ic_public_contacts',
-    hint: '角色 / 人群 / 关系 / 谱系',
-    side: 'left',
-    width: 320
-  },
-  { id: 'mind', title: '档案', icon: 'ic_public_folder', hint: '项目记忆 / 知识库 / 归档', side: 'left', width: 320 },
-  { id: 'world', title: '世界', icon: 'ic_public_worldclock', hint: '地图 / 直播 / 时间线', side: 'left', width: 320 },
-  {
-    id: 'ai-runtime',
-    title: 'AI 运行状态',
-    icon: 'ic_public_spinner',
-    hint: '推理中 / 最近调用 / 失败',
-    side: 'right',
-    width: 380
-  },
-  { id: 'help', title: '帮助与快捷键', icon: 'ic_public_file', hint: '快捷键与上手教程', side: 'right', width: 360 }
+  { id: 'cast', icon: 'ic_public_contacts', side: 'left', width: 320 },
+  { id: 'mind', icon: 'ic_public_folder', side: 'left', width: 320 },
+  { id: 'world', icon: 'ic_public_worldclock', side: 'left', width: 320 },
+  { id: 'ai-runtime', icon: 'ic_public_refresh', side: 'right', width: 380 },
+  { id: 'help', icon: 'ic_public_file', side: 'right', width: 360 }
 ]
 
 /**
- * 顶部图标抽屉栏入口（酒馆式肌肉记忆的载体）。
+ * Topbar "more" menu, the single source for everything that used to sit as its
+ * own resident icon.
  *
- * <p>常驻无标签图标按 3 组分（PatternFly：工具条内完整展示的动作 ≤3；Apple HIG：分组 ≤3）：
- * 1 = 定位（面板）；2 = 运行观测（AI 状态）；3 = 显示与帮助（密度/主题/帮助）。</p>
+ * The topbar keeps two controls (this menu, application menu);
+ * everything here is one click deeper. Groups render in this order and a group
+ * with no visible item is dropped, which is what hides the drawer panels on
+ * pages outside a world.
  */
-export const TOPBAR_ENTRIES = [
-  { key: 'panels', name: '面板', icon: 'ic_public_view_list', kind: 'panels', group: 1, hint: '人物 / 档案 / 世界' },
-  {
-    key: 'ai-runtime',
-    name: 'AI 运行状态',
-    icon: 'ic_public_spinner',
-    kind: 'panel',
-    target: 'ai-runtime',
-    group: 2,
-    hint: '推理中 / 排队 / 今日失败'
-  },
-  {
-    key: 'help',
-    name: '帮助与快捷键',
-    icon: 'ic_public_file',
-    kind: 'panel',
-    target: 'help',
-    group: 3,
-    hotkey: '?',
-    hint: '快捷键与上手教程'
-  }
+export const TOPBAR_MORE_GROUPS = ['panels', 'runtime', 'settings', 'support']
+
+/**
+ * Entries of the "more" menu.
+ *
+ * kind=drawer toggles the drawer whose id matches the key, so the panel glyph
+ * and wording come from DRAWER_PANELS instead of being restated here;
+ * kind=settings opens the unified settings surface at the given tab.
+ */
+export const TOPBAR_MORE_ITEMS = [
+  { key: 'cast', kind: 'drawer', group: 'panels', projectOnly: true },
+  { key: 'mind', kind: 'drawer', group: 'panels', projectOnly: true },
+  { key: 'world', kind: 'drawer', group: 'panels', projectOnly: true },
+  { key: 'ai-runtime', kind: 'drawer', group: 'runtime' },
+  { key: 'appearance', kind: 'settings', group: 'settings', tab: 'appearance', icon: 'ic_public_brightness' },
+  { key: 'settings', kind: 'settings', group: 'settings', tab: 'general', icon: 'ic_public_settings' },
+  { key: 'help', kind: 'drawer', group: 'support', hotkey: '?' }
 ]
 
-/** 取某区下的导航项（按 NAV_ITEMS 声明顺序，默认排除不进侧栏的项） */
-export function itemsOfDomain(domain, { includeHidden = false } = {}) {
-  return NAV_ITEMS.filter((i) => i.domain === domain && (includeHidden || !i.hiddenInSidebar))
+/** Metadata of one drawer panel. */
+export function drawerPanelOf(id) {
+  return DRAWER_PANELS.find((p) => p.id === id) || null
 }
 
-/** 判断某导航项是否对应当前路由路径（含 aliases 与子路径前缀匹配） */
+/** "More" menu entries visible in the current context. */
+export function topbarMoreItems({ hasProject = false } = {}) {
+  return TOPBAR_MORE_ITEMS.filter((item) => hasProject || !item.projectOnly)
+}
+
+/**
+ * Convert a kebab-case identifier into the camelCase segment used in message
+ * keys, so `world-detail` resolves as `nav.item.worldDetail.name`.
+ */
+export function navKey(key) {
+  return String(key || '').replace(/-([a-z0-9])/g, (_, c) => c.toUpperCase())
+}
+
+/** Entries of one domain, in declaration order. */
+export function itemsOfDomain(domain, { includeHidden = false, mode = 'normal' } = {}) {
+  return navItemsForMode(mode).filter((i) => i.domain === domain && (includeHidden || !i.hiddenInSidebar))
+}
+
+/**
+ * Entries that the daily world mode hides.
+ *
+ * These pages read the macro layer and faction slices; a daily world returns empty
+ * sets for both, so leaving them in place would show a shell of a page and imply
+ * the world still has a macro simulation running. The map itself is not removed,
+ * it is relabelled: a daily world still needs places, homes and movement.
+ */
+const DAILY_HIDDEN_KEYS = new Set(['live', 'dashboard', 'world-graph'])
+
+/** Entries whose wording changes in daily mode while the route stays the same. */
+const DAILY_OVERRIDE_KEYS = new Set(['sandbox'])
+
+/**
+ * Entries for a world mode, as copies so callers may mutate them safely.
+ *
+ * Entries carrying an overrideKey are labelled from nav.override.<mode>.<key>
+ * instead of nav.item.<key>.
+ */
+export function navItemsForMode(mode) {
+  const daily = mode === 'daily'
+  return NAV_ITEMS.filter((i) => !daily || !DAILY_HIDDEN_KEYS.has(i.key)).map((i) => {
+    const copy = { ...i }
+    if (daily && DAILY_OVERRIDE_KEYS.has(i.key)) copy.overrideKey = 'daily'
+    return copy
+  })
+}
+
+/** Whether an entry is visible in the given world mode. */
+export function isItemVisibleInMode(item, mode) {
+  return mode !== 'daily' || !DAILY_HIDDEN_KEYS.has(item?.key)
+}
+
+/** Whether an entry matches the current route, including aliases and children. */
 export function isItemActive(item, currentPath, projectId) {
   const paths = [item.path, ...(item.aliases || [])]
   return paths.some((p) => {
@@ -392,22 +373,22 @@ export function isItemActive(item, currentPath, projectId) {
   })
 }
 
-/** 拼装项目内绝对路径（`/world/:id/<rel>`）；projectId 为空时返回 `#`（调用方应避免渲染） */
+/** Assemble an in-project absolute path; returns '#' when no project is set. */
 export function itemPath(projectId, relPath) {
   if (projectId === null || projectId === undefined || projectId === '') return '#'
   return `/world/${projectId}/${relPath}`
 }
 
-/** 由当前路由路径反查命中的导航项（用于侧栏高亮与顶栏标题） */
-export function findItemByPath(currentPath, projectId) {
-  const hits = NAV_ITEMS.filter((i) => isItemActive(i, currentPath, projectId))
+/** Reverse lookup from the current route to the matching entry. */
+export function findItemByPath(currentPath, projectId, mode = 'normal') {
+  const hits = navItemsForMode(mode).filter((i) => isItemActive(i, currentPath, projectId))
   if (!hits.length) return null
-  // 按「命中路径长度」降序：最具体的条目优先，避免前缀遮蔽更具体的条目
+  // Most specific match first, so a prefix cannot shadow a deeper entry.
   hits.sort((a, b) => matchPathLen(b, currentPath, projectId) - matchPathLen(a, currentPath, projectId))
   return hits[0]
 }
 
-/** 条目命中的最长路径长度（用于 findItemByPath 的优先级排序） */
+/** Longest matched path length, used to order ambiguous matches. */
 function matchPathLen(item, currentPath, projectId) {
   const paths = [item.path, ...(item.aliases || [])]
   let max = 0
@@ -418,39 +399,37 @@ function matchPathLen(item, currentPath, projectId) {
   return max
 }
 
-/** 取区元信息 */
+/** Metadata of one domain. */
 export function domainOf(key) {
   return DOMAINS.find((d) => d.key === key) || null
 }
 
 /**
- * 侧栏分组（世界 / 人物 / 档案 / 设置）。
- * <p>单条目分组（设置）由 SideNav 扁平化为直达项，不渲染「组头 + 同名子项」两层。</p>
+ * Sidebar sections.
+ *
+ * Single-entry sections such as settings are flattened by SideNav, which avoids
+ * rendering a group header and a child with the same name.
  */
-export function sectionsOfInterface() {
+export function sectionsOfInterface(mode = 'normal') {
   return DOMAINS.map((d) => ({
     key: d.key,
-    name: d.name,
     icon: d.icon,
-    items: itemsOfDomain(d.key).map((i) => ({ ...i }))
+    items: itemsOfDomain(d.key, { mode })
   })).filter((s) => s.items.length > 0)
 }
 
-/** 全部导航项（含不进侧栏的低频页），供命令面板与快捷键使用 */
-export function allNavItems() {
-  return [...NAV_ITEMS]
+/** Every entry, including the ones hidden from the sidebar. */
+export function allNavItems(mode = 'normal') {
+  return navItemsForMode(mode)
 }
 
-/**
- * 兼容旧调用方：界面（浮生 / 对谈）不再是导航分层。
- * <p>返回固定值，调用方按「项目空间单壳」理解即可。</p>
- */
+/** Kept for older callers: the interface layer is no longer a navigation level. */
 export function interfaceOfPath() {
   return 'fusheng'
 }
 
 export function interfaceInfo() {
-  return { key: 'fusheng', name: '世界', desc: '' }
+  return { key: 'fusheng' }
 }
 
 export function itemsOfInterface() {

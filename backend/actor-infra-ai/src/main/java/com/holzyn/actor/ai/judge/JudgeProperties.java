@@ -49,9 +49,9 @@ public class JudgeProperties {
     @Value("${holzyn.actor.evaluation.judge.api-key:}")
     private String apiKey = "";
 
-    /** judge 模型名（与生成模型不同家族：deepseek-v4-flash vs 本地 qwen3.6-35b） */
-    @Value("${holzyn.actor.evaluation.judge.model:deepseek-v4-flash}")
-    private String model = "deepseek-v4-flash";
+    /** judge 模型名（由部署方配置，与生成模型使用不同家族） */
+    @Value("${holzyn.actor.evaluation.judge.model:judge-model}")
+    private String model = "judge-model";
 
     /** judge 读超时（秒，默认 120，与 AI 层同口径） */
     @Value("${holzyn.actor.evaluation.judge.timeout-read-seconds:120}")

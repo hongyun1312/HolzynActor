@@ -22,10 +22,10 @@ import com.holzyn.actor.domain.world.fact.entity.ActorWorldFact;
 import com.holzyn.actor.domain.world.fact.model.FactAuthority;
 import com.holzyn.actor.domain.world.fact.model.FactCommand;
 import com.holzyn.actor.domain.world.fact.repository.ActorWorldFactRepository;
-import com.holzyn.actor.shared.dto.ActionLogView;
-import com.holzyn.actor.shared.port.ActionLogPort;
+import com.holzyn.actor.shared.dto.character.ActionLogView;
+import com.holzyn.actor.shared.port.character.ActionLogPort;
 import com.holzyn.actor.shared.util.NpcRefs;
-import com.holzyn.actor.shared.port.FactDecayHook;
+import com.holzyn.actor.shared.port.world.FactDecayHook;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -36,7 +36,7 @@ import java.util.List;
 import java.util.Optional;
 
 /**
- * M4 事实小时 sweep（世界引擎 ②-e2 调用）。
+ * 事实小时 sweep（世界引擎 ②-e2 调用）。
  *
  * <p>职责分两段：</p>
  * <ol>
@@ -76,7 +76,7 @@ public class FactSweepService {
     /** 承诺人的行动流水（履行证据）；未装配时跳过履行判定，照旧只做过期。 */
     private final ActionLogPort actionLogPort;
 
-    /** 扩展钩子（M4 为空；物品域实现后自动注入，无需改本类）。 */
+    /** 扩展钩子（为空；物品域实现后自动注入，无需改本类）。 */
     @Autowired(required = false)
     private List<FactDecayHook> decayHooks;
 

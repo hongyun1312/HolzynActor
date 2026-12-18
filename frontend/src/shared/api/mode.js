@@ -18,7 +18,7 @@
 
 // 运行模式 API（/api/v1/worlds/{id}/operating-mode 与 /api/v1/modes/capabilities）。
 //
-// 传输层=R6-A3 生成客户端（`OperatingModeApi`）：契约变更后重新生成即同步，
+// 传输层= 生成客户端（`OperatingModeApi`）：契约变更后重新生成即同步，
 // 方法名与必填参数由 openapi 契约直接决定，不在前端手工拼 URL。
 import { configuration, unwrap } from './client'
 import { OperatingModeApi } from './generated/api/operating-mode-api'
@@ -44,7 +44,7 @@ export const switchOperatingMode = (projectId, body) =>
   unwrap(operatingModeApi.operatingmodeSwitchMode(projectId, body))
 
 /**
- * 三模式能力矩阵（前端裁剪入口与守卫的唯一来源）。
+ * 模式能力矩阵（前端裁剪入口与守卫的唯一来源）。
  *
  * @returns {Promise<{capabilities: string[], modes: Array<{mode: string, states: Record<string, string>}>}>}
  */

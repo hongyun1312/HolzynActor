@@ -18,25 +18,26 @@
 
 package com.holzyn.actor.domain.memory.service;
 
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiChatResult;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
 import com.holzyn.actor.shared.port.AiGateway;
 import com.holzyn.actor.shared.error.BizException;
 import com.holzyn.actor.shared.util.NpcRefs;
+import com.holzyn.actor.shared.util.PromptPhrases;
 import com.holzyn.actor.shared.port.IdentityPort;
-import com.holzyn.actor.shared.port.ProjectPort;
+import com.holzyn.actor.shared.port.project.ProjectPort;
 import com.holzyn.actor.shared.port.TraceContextPort;
-import com.holzyn.actor.shared.dto.AiUsageRecord;
+import com.holzyn.actor.shared.dto.ai.AiUsageRecord;
 import com.holzyn.actor.shared.kernel.SimClock;
 import com.holzyn.actor.shared.port.UsageMeter;
-import com.holzyn.actor.shared.dto.CharacterBrainView;
-import com.holzyn.actor.shared.dto.CharacterGoalView;
-import com.holzyn.actor.shared.dto.CharacterRelationView;
-import com.holzyn.actor.shared.dto.CharacterView;
-import com.holzyn.actor.shared.dto.PromptVars;
+import com.holzyn.actor.shared.dto.character.CharacterBrainView;
+import com.holzyn.actor.shared.dto.character.CharacterGoalView;
+import com.holzyn.actor.shared.dto.character.CharacterRelationView;
+import com.holzyn.actor.shared.dto.character.CharacterView;
+import com.holzyn.actor.shared.dto.platform.PromptVars;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
-import com.holzyn.actor.shared.port.ContextSegmentPort;
-import com.holzyn.actor.shared.port.PersonaPort;
+import com.holzyn.actor.shared.port.agent.ContextSegmentPort;
+import com.holzyn.actor.shared.port.growth.PersonaPort;
 import com.holzyn.actor.shared.port.PromptCatalog;
 import com.holzyn.actor.domain.memory.entity.ActorCoreMemory;
 import com.holzyn.actor.domain.memory.repository.ActorCoreMemoryRepository;
@@ -61,7 +62,7 @@ import com.holzyn.actor.domain.memory.service.CoreMemoryUpdateParse;
  * <p>职责：落地设计 §7（L3 核心记忆，Letta core memory blocks 风格）——<b>静态基线组合渲染</b>
  * （角色卡 persona + brainProfile 摘要 + active 目标 + 关键关系四源组合，普通 NPC 走档案轻量基线）、
  * <b>动态核心块</b>（actor_core_memory：CRUD + agent 自编辑 + 版本链 supersedes_id + 只读控制）、
- * <b>恒在上下文注入</b>（【核心记忆】段：静态基线 + 核心块 top-N，有界 token 预算）。</p>
+ * <b>恒在上下文注入</b>（【Core memory】段：静态基线 + 核心块 top-N，有界 token 预算）。</p>
  * <p>关键语义：静态基线<b>不落库</b>（权威源=角色卡/脑力/目标/关系，避免身份数据双源）；
  * 动态核心块表<b>空起步</b>——只有 agent 自编辑（core_memory_update 模板，对话+反思双挂钩）或用户手动 CRUD 才建块；
  * 自编辑升级旧块 version+1 + deleted 软删 + supersedes_id 版本链，<b>归档表写入留</b>；</p>
@@ -173,7 +174,7 @@ public class CoreMemoryService {
     /**
      * 记忆链上下文段位端口（P30，V2.0 段位装配）。
      * <p>批 6 收口（core_memory_update 属批4 记忆链·角色视角）：自编辑请求前置
-     * 段1A【世界观】+段1C【角色核心卡】+段2D【当前世界动态】+段2E【当前状态】
+     * 段1A【World setting】+段1C【角色核心卡】+段2D【World now】+段2E【Current state】
      * （{@code memoryChainContext}）；null=未装配 → 原样渲染（fail-open 零阻断）。</p>
      */
     private final ContextSegmentPort contextSegmentPort;
@@ -233,9 +234,12 @@ public class CoreMemoryService {
     // ==================== 静态基线组合渲染（read：四源组合，不落库，设计 §7.1） ====================
 
     /**
-     * 静态基线文本（【核心记忆】段的基础部分）：特殊型 {@code npc:{id}} 四源组合（角色卡 persona +
-     * brainProfile 摘要 + active 目标 top-N + 关键关系 top-N）；普通型 {@code npc:{id}} 档案轻量基线。
-     * <p>纯读不落库（避免身份数据双源，设计 §4.3）；无任何源可渲染/开关关返回空串。</p>
+     * Baseline text behind the 【Core memory】 segment: for a special character ({@code npc:{id}}) it
+     * combines persona, the brain-profile summary, top active goals and top key relations; for an
+     * ordinary character only the lightweight profile slice applies.
+     *
+     * <p>Read-only on purpose — identity has one authoritative source, never a stored copy — and
+     * empty when nothing can be rendered or the feature is off.</p>
      *
      * @param projectId 项目 ID
      *
@@ -257,12 +261,12 @@ public class CoreMemoryService {
     }
 
     /**
-     * AI 注入口径基线（2026-10-10 身份重复注入根治）：与段 1C【我的身份与处境】/对话
-     * system prompt 分工——persona 档案分片（身份锚定/人格价值观/体质/习惯/面具）与关键关系
-     * 已由段 1C（characterCard 的档案分片 + 【关键关系】）与对话 system prompt
-     * （RoleplayContextService 分片渲染）提供，基线只保留<b>不重复的恒定事实</b>：
-     * 脑力档位 + active 目标。避免同一身份文本在【我的身份与处境】与 —— 身份基线 ——
-     * 重复注入（用户 2026-10-10 报障：请求输入中身份内容重复出现两次）。
+     * Baseline for the AI-facing injection, which deliberately differs from the display one.
+     *
+     * <p>Segment 1C already renders the persona slices (identity anchors, personality, physique,
+     * habits, social mask) and the key relations, and the dialog system prompt renders them again, so
+     * this baseline keeps only the facts nobody else provides: thinking tier and active goals.
+ * Duplicating them was the double identity injection reported.</p>
      */
     private String renderBaselineForPrompt(Long projectId, String characterRef) {
         if (!enabled || projectId == null || characterRef == null || characterRef.isBlank()) {
@@ -280,8 +284,8 @@ public class CoreMemoryService {
      * active 目标 top-N + 关键关系 top-N；每行有界（截断防注入膨胀）。
      * <p>双口径：<b>全量</b>（{@code includePersonaAndRelations=true}，前端详情展示）含
      * persona 档案分片与关键关系；<b>AI 注入</b>（false，{@code renderCoreSegment}/
-     * 自编辑等 Prompt 用）跳过 persona 分片与关键关系——二者分别由段 1C【我的身份与处境】
-     * 与对话 system prompt 渲染，重复注入同一份身份文本会让模型困惑（2026-10-10 报障根治）。</p>
+     * 自编辑等 Prompt 用）跳过 persona 分片与关键关系——二者分别由段 1C【Who you are】
+ * 与对话 system prompt 渲染，重复注入同一份身份文本会让模型困惑（报障根治）。</p>
      */
     private String renderSpecialBaseline(Long projectId, String characterRef, boolean includePersonaAndRelations) {
         // ：npc:{id} 不再编码类型，此处按意图 A 处理——解析 actor_profile.id 统一走 NpcRefs.idOf
@@ -294,7 +298,7 @@ public class CoreMemoryService {
         // ：档案权威源由 actor_profile_card.persona_json 改为 actor_profile.persona_json（11 维 v2）。
         // 说明：下方各段的旧键路径（personality.traits / personality.values 等）是 v1 角色卡口径，
         // 在 v2 档案下不再命中——这是"档案结构升级"的预期结果；core memory 的自省叙述不再维护两套人格文本。
-        // 2026-10-10 收口：仅全量口径渲染档案分片；AI 注入口径跳过（段 1C/对话 system prompt 已渲染同一分片）
+        // 收口：仅全量口径渲染档案分片；AI 注入口径跳过（段 1C/对话 system prompt 已渲染同一分片）
         if (includePersonaAndRelations) {
             String personaJson = personaPort == null ? null : personaPort.latestPersonaJson(characterId).orElse(null);
             if (personaJson != null && !personaJson.isBlank()) {
@@ -337,9 +341,9 @@ public class CoreMemoryService {
             }
             appendLine(sb, "长期目标：" + String.join("；", goalLines));
         }
-        // ④ 关键关系 top-N（权威源 actor_character_relation，intimate/高好感优先）
-        // 2026-10-10 收口：仅全量口径渲染；AI 注入口径由段 1C【关键关系】（characterCard）
-        // 与对话感知【当前所见】关系摘要承担（同一关系不再两处注入）
+        // ④ key relations, top-N (authoritative source is the relation table, intimate first).
+        // Rendered only in the full form: the AI-facing form leaves relations to segment 1C and to the
+        // perception segment, so the same relation is never injected twice.
         if (includePersonaAndRelations) {
             List<String> relationLines = keyRelations(projectId, characterRef, characterId);
             if (!relationLines.isEmpty()) {
@@ -443,43 +447,50 @@ public class CoreMemoryService {
     // ==================== 核心块渲染（恒在上下文，设计 §7.3/§9.1~9.3） ====================
 
     /**
-     * 生成【核心记忆】恒在上下文段：静态基线 + 动态核心块（重要度 desc top-N），有界 token 预算。
-     * <p>格式：<pre>
-     * 【核心记忆】以下是该角色恒定在上下文的核心身份信息（静态基线 + 核心块），回答时始终以此为准：
-     * —— 身份基线 ——
-     * {基线行...}
-     * —— 核心块（可随经历演进）——
-     * [核心信念] {content}
+     * Render the always-in-context core memory segment: static baseline plus the dynamic core blocks
+     * (importance desc, top-N) under a token budget.
+     *
+     * <p>Shape:</p>
+     * <pre>
+     * 【Core memory】Facts about this character that hold at all times ...:
+     * -- Identity baseline --
+     * {baseline lines}
+     * -- Core blocks (revised as the character lives) --
+     * [Core belief] {content}
      * </pre>
-     * 无任何内容/开关关返回空串（调用方跳过注入，保持旧行为）。</p>
      *
-     * @param projectId 项目 ID
+     * <p>Returns an empty string when there is nothing to render or the feature is off, so callers
+     * simply skip the segment.</p>
      *
-     * @param characterRef 统一角色引用
+     * @param projectId project id
      *
-     * @return 【核心记忆】段文本（无内容返回空串）
+     * @param characterRef unified character reference
+     *
+     * @return the segment text, or an empty string
      */
     public String renderCoreSegment(Long projectId, String characterRef) {
         if (!enabled || projectId == null || characterRef == null || characterRef.isBlank()) {
             return "";
         }
         String ref = characterRef.trim();
-        // 2026-10-10 身份去重：AI 注入口径基线（脑力档位+active 目标），不含 persona 分片与
-        // 关键关系（段 1C【我的身份与处境】/对话 system prompt 已渲染，避免重复注入）
+        // The AI-facing baseline carries only the thinking tier and active goals: persona slices and
+        // key relations are already rendered by segment 1C, and repeating them was the duplicate
+        // identity injection reported in 2026-10.
         String baseline = renderBaselineForPrompt(projectId, ref);
         List<ActorCoreMemory> blocks = activeBlocks(projectId, ref);
         if (baseline.isBlank() && blocks.isEmpty()) {
             return "";
         }
         StringBuilder sb = new StringBuilder();
-        sb.append("【核心记忆】以下是该角色恒定在上下文的核心身份信息（静态基线 + 核心块），回答时始终以此为准：");
+        sb.append("【Core memory】Facts about this character that hold at all times (identity baseline "
+                + "plus core blocks). Treat them as authoritative:");
         if (!baseline.isBlank()) {
-            sb.append("\n—— 身份基线 ——\n").append(baseline);
+            sb.append("\n-- Identity baseline --\n").append(baseline);
         }
         if (!blocks.isEmpty()) {
-            sb.append("\n—— 核心块（可随经历演进）——");
+            sb.append("\n-- Core blocks (revised as the character lives) --");
             for (ActorCoreMemory b : blocks) {
-                // 2026-10-10 决策：不设字符/token 预算硬边界，全量注入核心块
+                // 决策：不设字符/token 预算硬边界，全量注入核心块
                 // （条数上限由 activeBlocks 的 injectTopK 约束，字符预算不再截断）
                 sb.append("\n[").append(blockDisplayName(b)).append("] ").append(b.getContent());
             }
@@ -788,7 +799,7 @@ public class CoreMemoryService {
         AiChatResult result = traceContextPort.traceAiCall("memory", charId, () ->
                 aiChatGateway.chatCompletion(userId, projectId, null,
                         new AiChatRequest(null, List.of(
-                                new AiChatRequest.ChatMessage("system", "你只输出严格的 JSON，不输出任何其他文字。"),
+                                new AiChatRequest.ChatMessage("system", PromptPhrases.JSON_ONLY),
                                 new AiChatRequest.ChatMessage("user", finalPrompt)),
                                 SELF_EDIT_TEMPERATURE, selfEditMaxTokens, true)));
         usageMeter.record(new AiUsageRecord(userId, projectId, charId, result.providerId(), result.model(), "memory",

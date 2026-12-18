@@ -1,11 +1,11 @@
 package com.holzyn.actor.domain.world.service;
 
-import com.holzyn.actor.shared.dto.AiChatResult;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
 import com.holzyn.actor.domain.agent.runtime.AiIntensityGate;
-import com.holzyn.actor.shared.port.WorldEngineConfigPort;
+import com.holzyn.actor.shared.port.world.WorldEngineConfigPort;
 import com.holzyn.actor.domain.world.config.MacroProperties;
 import com.holzyn.actor.shared.port.AiGateway;
-import com.holzyn.actor.shared.port.AiIntensityPort;
+import com.holzyn.actor.shared.port.ai.AiIntensityPort;
 import com.holzyn.actor.shared.port.PromptCatalog;
 import com.holzyn.actor.shared.port.TraceContextPort;
 import com.holzyn.actor.shared.port.UsageMeter;
@@ -29,10 +29,10 @@ import static org.mockito.Mockito.when;
 import com.holzyn.actor.domain.world.service.MacroStateService;
 
 /**
- * 宏观 AI 服务单元测试（宏观社会演化系统 M2/M5，domain/world/service，同包，mock 网关）。
+ * 宏观 AI 服务单元测试（宏观社会演化系统 /，domain/world/service，同包，mock 网关）。
  * <p>职责：验证重大行动 AI 判定（JSON 解析/非法宏拒绝/delta 钳制/失败回退 null）、
  * 阈值 AI 叙事（解析/失败回退 null/因果上下文）、独立每日预算（耗尽转兜底零阻断）、
- * M5 AI 强度档（programmatic 零 AI / max 无预算限制）。</p>
+ * AI 强度档（programmatic 零 AI / max 无预算限制）。</p>
  */
 class MacroAiServiceTest {
 
@@ -65,6 +65,7 @@ class MacroAiServiceTest {
                 .thenAnswer(inv -> ((java.util.function.Supplier<?>) inv.getArgument(3)).get());
         when(promptTemplateService.render(anyLong(), any(), anyString(), any())).thenReturn("prompt");
         when(promptTemplateService.systemMessage(anyLong(), any(), anyString(), any())).thenReturn("sys");
+        com.holzyn.actor.testsupport.PortStubs.fill(service);
     }
 
     private void stubAi(String content) {
@@ -182,7 +183,7 @@ class MacroAiServiceTest {
         verify(aiChatGateway, never()).chatCompletion(anyLong(), anyLong(), any(), any());
     }
 
-    // ==================== M5 AI 强度档（programmatic/light/full/max） ====================
+    // ==================== AI 强度档（programmatic/light/full/max） ====================
 
     /**
      * programmatic 纯规则档：宏观 AI 全部跳过（判定/叙事均不调用网关）。
@@ -232,73 +233,74 @@ class MacroAiServiceTest {
     // ==================== 批5/批6 世界视角前缀（段1A 世界观 + 段1C 角色 + 段2D 世界动态） ====================
 
     /**
-     * 宏观事件叙事（macro_event）属「世界视角」——前置 段1A【世界观】+ 段2D 当前世界动态
+     * 宏观事件叙事（macro_event）属「世界视角」——前置 段1A【World setting】+ 段2D 当前世界动态
      * （世界历时刻/季节/天气），叙事贴合世界设定与当下世界。
      */
     @Test
     void narrate_prependsWorldDynamicsPrefix() {
         stubAi("{\"title\":\"粮行告急\",\"narrative\":\"本村集市的粮行前挤满了人……\"}");
-        com.holzyn.actor.shared.port.AgentContextPort inj =
-                Mockito.mock(com.holzyn.actor.shared.port.AgentContextPort.class);
+        com.holzyn.actor.shared.port.agent.AgentContextPort inj =
+                Mockito.mock(com.holzyn.actor.shared.port.agent.AgentContextPort.class);
         when(inj.worldContextPrefix(100L, null))
-                .thenReturn("【世界观】青禾村\n\n【当前世界动态】\n青禾村历 0420年09月15日 午时 · 秋季 · 天气晴");
+                .thenReturn("【World setting】青禾村\n\n【World now】\n青禾村历 0420年09月15日 午时 · 秋季 · 天气晴");
         org.springframework.test.util.ReflectionTestUtils.setField(service, "agentContextPort", inj);
-        org.mockito.ArgumentCaptor<com.holzyn.actor.shared.dto.AiChatRequest> reqCaptor =
-                org.mockito.ArgumentCaptor.forClass(com.holzyn.actor.shared.dto.AiChatRequest.class);
+        org.mockito.ArgumentCaptor<com.holzyn.actor.shared.dto.ai.AiChatRequest> reqCaptor =
+                org.mockito.ArgumentCaptor.forClass(com.holzyn.actor.shared.dto.ai.AiChatRequest.class);
 
         MacroAiService.Narrative n = service.narrate(1L, 100L, 5L, "economy", "price_surge",
                 "grain_price", 100.0, 130.0, "规则草稿");
         assertNotNull(n);
         verify(aiChatGateway).chatCompletion(anyLong(), anyLong(), Mockito.isNull(), reqCaptor.capture());
         String user = String.valueOf(reqCaptor.getValue().messages().get(1).content());
-        assertTrue(user.startsWith("【世界观】"), "应前置段1A 世界观: " + user);
-        assertTrue(user.contains("【当前世界动态】"), "应含段2D 当前世界动态: " + user);
+        assertTrue(user.startsWith("【World setting】"), "应前置段1A 世界观: " + user);
+        assertTrue(user.contains("【World now】"), "应含段2D 当前世界动态: " + user);
         assertTrue(user.contains("秋季"), "应含季节: " + user);
         assertTrue(user.contains("prompt"), "模板 prompt 保留: " + user);
     }
 
     /**
-     * 重大行动宏观影响判定（macro_impact）属「世界视角」——前置 段1A【世界观】+ 段1C【角色身份】
-     * （行动者 NPC）+ 段2D 当前世界动态（2026-10-10 用户指示：至少注入世界观与角色身份）。
+     * 重大行动宏观影响判定（macro_impact）属「世界视角」——前置 段1A【World setting】+ 段1C【角色身份】
+ * （行动者 NPC）+ 段2D 当前世界动态（用户指示：至少注入世界观与角色身份）。
      */
     @Test
     void judgeImpact_prependsWorldDynamicsPrefix() {
         stubAi("{\"hasImpact\":true,\"targetMacro\":\"economy\",\"indicator\":\"market_activity\","
                 + "\"delta\":1.2,\"reason\":\"持续经营抬升集市\"}");
-        com.holzyn.actor.shared.port.AgentContextPort inj =
-                Mockito.mock(com.holzyn.actor.shared.port.AgentContextPort.class);
+        com.holzyn.actor.shared.port.agent.AgentContextPort inj =
+                Mockito.mock(com.holzyn.actor.shared.port.agent.AgentContextPort.class);
         when(inj.worldContextPrefix(100L, "special:110"))
-                .thenReturn("【世界观】青禾村\n\n【我的身份与处境】沈砚秋，青禾村村长……\n\n"
-                        + "【当前世界动态】\n青禾村历 0420年09月15日 午时 · 秋季 · 天气晴");
+                .thenReturn("【World setting】青禾村\n\n【Who you are】沈砚秋，青禾村村长……\n\n"
+                        + "【World now】\n青禾村历 0420年09月15日 午时 · 秋季 · 天气晴");
         org.springframework.test.util.ReflectionTestUtils.setField(service, "agentContextPort", inj);
-        org.mockito.ArgumentCaptor<com.holzyn.actor.shared.dto.AiChatRequest> reqCaptor =
-                org.mockito.ArgumentCaptor.forClass(com.holzyn.actor.shared.dto.AiChatRequest.class);
+        org.mockito.ArgumentCaptor<com.holzyn.actor.shared.dto.ai.AiChatRequest> reqCaptor =
+                org.mockito.ArgumentCaptor.forClass(com.holzyn.actor.shared.dto.ai.AiChatRequest.class);
 
         MacroAiService.ImpactJudgment j = service.judgeImpact(1L, 100L, 5L, "special:110", "沈砚秋",
                 "在集市经营米行", "trade", "青禾集市", 4, 5L * 86400L);
         assertNotNull(j);
         verify(aiChatGateway).chatCompletion(anyLong(), anyLong(), Mockito.isNull(), reqCaptor.capture());
         String user = String.valueOf(reqCaptor.getValue().messages().get(1).content());
-        assertTrue(user.startsWith("【世界观】"), "应前置段1A 世界观: " + user);
-        assertTrue(user.contains("【我的身份与处境】"), "应含段1C 行动者身份: " + user);
-        assertTrue(user.contains("【当前世界动态】"), "应含段2D 当前世界动态: " + user);
+        assertTrue(user.startsWith("【World setting】"), "应前置段1A 世界观: " + user);
+        assertTrue(user.contains("【Who you are】"), "应含段1C 行动者身份: " + user);
+        assertTrue(user.contains("【World now】"), "应含段2D 当前世界动态: " + user);
         assertTrue(user.contains("prompt"), "模板 prompt 保留: " + user);
     }
 
-    /** 注入器未装配 → 宏观请求不注入段前缀（零阻断，行为与批5 前一致）。 */
+    /** 上下文为空 → 宏观请求不注入段前缀（零阻断）。 */
     @Test
-    void narrate_skipsPrefixWhenInjectorMissing() {
+    void narrate_skipsPrefixWhenContextIsEmpty() {
         stubAi("{\"title\":\"粮行告急\",\"narrative\":\"本村集市的粮行前挤满了人……\"}");
-        org.springframework.test.util.ReflectionTestUtils.setField(service, "agentContextPort", null);
-        org.mockito.ArgumentCaptor<com.holzyn.actor.shared.dto.AiChatRequest> reqCaptor =
-                org.mockito.ArgumentCaptor.forClass(com.holzyn.actor.shared.dto.AiChatRequest.class);
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "agentContextPort",
+                com.holzyn.actor.testsupport.PortStubs.stub(com.holzyn.actor.shared.port.agent.AgentContextPort.class));
+        org.mockito.ArgumentCaptor<com.holzyn.actor.shared.dto.ai.AiChatRequest> reqCaptor =
+                org.mockito.ArgumentCaptor.forClass(com.holzyn.actor.shared.dto.ai.AiChatRequest.class);
 
         MacroAiService.Narrative n = service.narrate(1L, 100L, 5L, "economy", "price_surge",
                 "grain_price", 100.0, 130.0, "规则草稿");
         assertNotNull(n);
         verify(aiChatGateway).chatCompletion(anyLong(), anyLong(), Mockito.isNull(), reqCaptor.capture());
         String user = String.valueOf(reqCaptor.getValue().messages().get(1).content());
-        assertTrue(!user.contains("【当前世界动态】"), "未装配 → 不注入段2D: " + user);
+        assertTrue(!user.contains("【World now】"), "未装配 → 不注入段2D: " + user);
         assertTrue(user.contains("prompt"), "模板 prompt 保留: " + user);
     }
 }

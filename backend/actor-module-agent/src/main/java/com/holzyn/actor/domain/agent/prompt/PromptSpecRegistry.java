@@ -50,6 +50,41 @@ public class PromptSpecRegistry {
     private static final PromptSpec DEFAULT_SPEC = new PromptSpec("__default__", 1,
             PromptContractType.SCHEMA_JSON, 1024, 0.7);
 
+    /**
+     * Revision of the shared instruction layer.
+     *
+     * <p>The system prompt, the shared contract, the output requirements and the shape of the
+     * stable prefix are the same text for every scene, so a change there changes every scene's
+     * prompt at once. Bumping one number beats editing ninety {@code register} calls and losing
+     * track of which scene was missed; scene-local edits still bump their own version.</p>
+     *
+     * <p>Revision 1: instruction layer rewritten in English, world output language declared once at
+     * the head of the stable prefix, world setting moved into that prefix.</p>
+     *
+     * <p>Revision 2: section headers in every block migrated to the English vocabulary
+     * ({@code 【World setting】} / {@code 【Who you are】} / {@code 【World now】} /
+     * {@code 【Current state】} / {@code 【Where you are】}), and the remaining inline Chinese
+     * instructions plus the JSON-only fallbacks folded into {@code PromptPhrases}.</p>
+     *
+     * <p>Revision 3: persona shard titles and the environment, space and relation headers migrated
+     * too ({@code 【Environment】} / {@code 【Time sense】} / {@code 【Space limits】} /
+     * {@code 【Space options】} / {@code 【Position & heading】} / {@code 【Growth stage】} /
+     * {@code 【What you see】} / {@code 【Location】} / {@code 【Relations】} and the eleven shard
+     * titles). The Chinese vocabulary stayed as the display layer in
+     * {@code PersonaSchema.DIM_TITLES}, so the prompt bytes changed again for every scene.</p>
+     *
+     * <p>Revision 3 also covers the language directive moving into
+     * {@code ContentLanguage#promptDirective} and being added to the per-dimension persona template,
+     * which skips the contract and the stable prefix and previously declared no language at
+     * all.</p>
+     *
+     * <p>Revision 4: long-tail section headers in the perception and few-shot blocks migrated
+     * ({@code 【What you carry】} / {@code 【Goods here】} / {@code 【Work available】} /
+     * {@code 【Sample exchange】}), together with the Chinese field labels and fallback sentences
+     * inside them - a header alone would still have leaked Chinese prose into English worlds.</p>
+     */
+    private static final int SHARED_LAYER_REVISION = 4;
+
     /** 登记表（code → spec）。 */
     private static final Map<String, PromptSpec> SPECS = new ConcurrentHashMap<>();
 
@@ -59,22 +94,22 @@ public class PromptSpecRegistry {
     static {
         // ===== 角色扮演回复 =====
         // 单聊：流式正文（PLAIN_TEXT），0.7-0.9 → 0.8，输出上限 300
-        // v3（2026-10-08 批 2 对话链）：段 1A 世界观 system 前缀 + 段 2D 世界动态 + 段 2F few-shot + 段 3I Post-History 护栏
+        // v3（批 2 对话链）：段 1A 世界观 system 前缀 + 段 2D 世界动态 + 段 2F few-shot + 段 3I Post-History 护栏
         register("dialog_system", 3, PromptContractType.PLAIN_TEXT, 300, 0.8);
         // 群聊逐角色：非流式 JSON 契约，0.7-0.9 → 0.8，输出上限 300
-        // v2（2026-10-08 批 2 对话链）：段 1A 世界观 system 前缀 + 段 2D 世界动态 + 段 2F few-shot + 段 3I Post-History 护栏
+        // v2（批 2 对话链）：段 1A 世界观 system 前缀 + 段 2D 世界动态 + 段 2F few-shot + 段 3I Post-History 护栏
         register("group_reply", 2, PromptContractType.DIALOG_JSON, 300, 0.8);
         // 自主对话（无玩家）逐角色回复：双角色模板，0.6-0.8 → 0.7，输出上限 500
         register("autonomous_reply", 1, PromptContractType.DIALOG_JSON, 500, 0.7);
         // 自主对话退场/收尾编排
-        // v3（2026-10-08 批 2 对话链）：收尾编排注入段 2D 当前世界动态（退场/收尾判断有世界时刻依据）
+        // v3（批 2 对话链）：收尾编排注入段 2D 当前世界动态（退场/收尾判断有世界时刻依据）
         register("autonomous_chat_beat", 3, PromptContractType.SCHEMA_JSON, 400, 0.7);
 
         // ===== 角色实时决策 =====
-        // v5（2026-10-10 批 6 收口）：请求前置 段1A【世界观】稳定简报（worldBrief，模板
+        // v5（批 6 收口）：请求前置 段1A【World setting】稳定简报（worldBrief，模板
         // {{persona_summary}}=段1C 角色核心卡、情境=段2D/2E/2H 由批3 保障）——决策骨架
         // 段1A+1C+2D+2E 补齐；未装配零阻断
-        // v4（2026-10-08 批 3 决策与感知）：action_gen 情境缺【当前状态】段时前置
+        // v4（批 3 决策与感知）：action_gen 情境缺【Current state】段时前置
         // 段2D 当前世界动态 + 段2E 当前状态（STIMULUS 个性刺激情境「只知刺激不知处境」补齐）
         register("action_gen", 5, PromptContractType.DECISION_JSON, 250, 0.4);
         register("interrupt_probe", 2, PromptContractType.SCHEMA_JSON, 120, 0.3);
@@ -83,26 +118,26 @@ public class PromptSpecRegistry {
         register("npc_crowd_decision", 2, PromptContractType.SCHEMA_JSON, 300, 0.6);
 
         // ===== 记忆/提炼/环境等高频角色相关（结构化迁移登记）=====
-        // v2（2026-10-10 批 4 记忆与反思链）：抽取/摘要/复核请求按 V2.0 段位装配——
+        // v2（批 4 记忆与反思链）：抽取/摘要/复核请求按 V2.0 段位装配——
         // 注入 段1A 世界观 + 段1C 角色核心卡 + 段2D 当前世界动态 + 段2E 当前状态
         // （AiContextInjector.memoryChainContext，段 2F 对齐）
         register("memory_extract", 2, PromptContractType.SCHEMA_JSON, 512, 0.2);
         register("memory_extract_review", 2, PromptContractType.SCHEMA_JSON, 300, 0.3);
-        // v2（2026-10-10 批 6 收口）：记忆注入预算档位判定（记忆调度员）前置 段1A+1C+2D+2E
+        // v2（批 6 收口）：记忆注入预算档位判定（记忆调度员）前置 段1A+1C+2D+2E
         // （memoryChainContext，带角色引用调用）——「该给该角色注入多少记忆」先知道世界/身份/处境
         register("memory_tier", 2, PromptContractType.SCHEMA_JSON, 80, 0.2);
-        // v2（2026-10-10 批 6 收口）：L1 自然遗忘模糊化（记忆链·角色视角）前置 段1A+1C+2D+2E
+        // v2（批 6 收口）：L1 自然遗忘模糊化（记忆链·角色视角）前置 段1A+1C+2D+2E
         register("memory_fuzz", 2, PromptContractType.SCHEMA_JSON, 400, 0.6);
         register("memory_summarize", 2, PromptContractType.SCHEMA_JSON, 400, 0.6);
         register("memory_distill", 2, PromptContractType.SCHEMA_JSON, 512, 0.6);
         register("memory_sleep_merge", 2, PromptContractType.SCHEMA_JSON, 400, 0.6);
-        // v2（2026-10-10 批 6 收口）：L3 核心块自编辑（记忆链·角色视角）前置 段1A+1C+2D+2E
+        // v2（批 6 收口）：L3 核心块自编辑（记忆链·角色视角）前置 段1A+1C+2D+2E
         register("core_memory_update", 2, PromptContractType.SCHEMA_JSON, 400, 0.4);
-        // v2（2026-10-10 批 6 收口）：编年史提炼属「世界视角」——前置 段1A【世界观】+段2D
+        // v2（批 6 收口）：编年史提炼属「世界视角」——前置 段1A【World setting】+段2D
         register("chronicle_distill", 2, PromptContractType.SCHEMA_JSON, 512, 0.5);
-        // v2（2026-10-10 批 6 收口）：实体状态更新属「世界视角」——前置 段1A【世界观】+段2D
+        // v2（批 6 收口）：实体状态更新属「世界视角」——前置 段1A【World setting】+段2D
         register("entity_state_update", 2, PromptContractType.SCHEMA_JSON, 400, 0.3);
-        // v2（2026-10-10 批 5 世界与叙事）：日计划前置 段1A+1C+2D+2E（memoryChainContext：
+        // v2（批 5 世界与叙事）：日计划前置 段1A+1C+2D+2E（memoryChainContext：
         // 世界观+角色核心卡+当前世界动态+当前状态）
         register("plan_day", 2, PromptContractType.SCHEMA_JSON, 400, 0.4);
         register("plan_replan", 2, PromptContractType.SCHEMA_JSON, 400, 0.4);
@@ -110,36 +145,41 @@ public class PromptSpecRegistry {
         // 因果账本问题。0.3 / 400——判定题要稳（高温会让模型顺着问题编），输出是
         // {current_location, assumptions[], answer, confidence} 短 JSON，400 token 足够。
         register("temporal_probe", 1, PromptContractType.SCHEMA_JSON, 400, 0.3);
-        // v2（2026-10-10 批 5 世界与叙事）：目标生成前置 段1A+1C+2D+2E（memoryChainContext）
+        // v2（批 5 世界与叙事）：目标生成前置 段1A+1C+2D+2E（memoryChainContext）
         register("goal_gen", 2, PromptContractType.SCHEMA_JSON, 1024, 0.5);
-        // v2（2026-10-10 批 4 记忆与反思链）：反思输入前置 段1A+1C+2D+2E（段 2F 对齐）
+        // v2（批 4 记忆与反思链）：反思输入前置 段1A+1C+2D+2E（段 2F 对齐）
         register("reflection", 2, PromptContractType.SCHEMA_JSON, 512, 0.6);
-        // v2（2026-10-10 批 4 记忆与反思链）：情绪评估在角色卡基础上补 段2D+2E（此刻处境）
+        // v2（批 4 记忆与反思链）：情绪评估在角色卡基础上补 段2D+2E（此刻处境）
         register("npc_emotion_eval", 2, PromptContractType.SCHEMA_JSON, 256, 0.5);
-        // v2（2026-10-10 批 6 收口）：环境描述润色属「世界视角」——前置 段1A【世界观】+段2D
+        // v2（批 6 收口）：环境描述润色属「世界视角」——前置 段1A【World setting】+段2D
         register("environment_desc", 2, PromptContractType.SCHEMA_JSON, 400, 0.7);
-        // v2（2026-10-10 批 6 收口）：每日世界帧属「世界视角」——前置 段1A【世界观】+段2D
+        // v2（批 6 收口）：每日世界帧属「世界视角」——前置 段1A【World setting】+段2D
         register("world_frame_daily", 2, PromptContractType.SCHEMA_JSON, 900, 0.3);
-        // v2（2026-10-10 批 6 收口）：信息认知失真改写属「世界视角」——前置 段1A【世界观】+段2D
+        // v2（批 6 收口）：信息认知失真改写属「世界视角」——前置 段1A【World setting】+段2D
         register("info_distortion", 2, PromptContractType.SCHEMA_JSON, 300, 0.7);
-        // v2（2026-10-10 批 5 世界与叙事）：宏观/中观/涌现属「世界视角」——前置 段1A【世界观】+
+        // v2（批 5 世界与叙事）：宏观/中观/涌现属「世界视角」——前置 段1A【World setting】+
         // 段2D（`worldContextPrefix`；macro_event/meso_directive/macro_emergence 无角色=段1A+2D；
         // macro_impact 带行动者 npcRef=段1A+1C+2D）
         register("macro_event", 2, PromptContractType.SCHEMA_JSON, 512, 0.6);
         register("macro_impact", 2, PromptContractType.SCHEMA_JSON, 400, 0.5);
         register("meso_directive", 2, PromptContractType.SCHEMA_JSON, 512, 0.6);
         register("macro_emergence", 2, PromptContractType.SCHEMA_JSON, 512, 0.6);
-        // v2（2026-10-10 批 6 收口）：群聊编排属「世界视角」——前置 段1A【世界观】+段2D
+        // v2（批 6 收口）：群聊编排属「世界视角」——前置 段1A【World setting】+段2D
         register("group_orchestrator", 2, PromptContractType.SCHEMA_JSON, 200, 0.7);
-        // v2（2026-10-10 批 6 收口）：世界事件生成属「世界视角」——前置 段1A【世界观】+段2D
+        // v2（批 6 收口）：世界事件生成属「世界视角」——前置 段1A【World setting】+段2D
         register("world_event", 2, PromptContractType.SCHEMA_JSON, 400, 0.7);
-        // v2（2026-10-10 批 5 世界与叙事）：世界事件润色属「世界视角」——前置 段1A【世界观】+段2D
+        // v2（批 5 世界与叙事）：世界事件润色属「世界视角」——前置 段1A【World setting】+段2D
         register("world_event_polish", 2, PromptContractType.SCHEMA_JSON, 400, 0.6);
+        // 叙事导演：当日节拍计划（意图/阻碍/转折/收束关键词）。0.6 让转折有新意但不失控；
+        // 600 覆盖 7 个字段（意图/阻碍/转折各一句 + 关键词），超了说明模型在写散文。
+        register("narrative_beat_plan", 1, PromptContractType.SCHEMA_JSON, 600, 0.6);
+        // v2 adds authoritative character gender facts so narrators keep pronouns consistent.
+        register("narrative_day_render", 2, PromptContractType.SCHEMA_JSON, 500, 0.7);
         register("behavior_judge", 1, PromptContractType.SCHEMA_JSON, 700, 0.3);
         // 潜在世界预测注入（P1 ③-2）：基于世界趋势+局势一句话预判未来一天世界走向
-        // v2（2026-10-10 批 6 收口）：属「世界视角」——前置 段1A【世界观】+段2D
+        // v2（批 6 收口）：属「世界视角」——前置 段1A【World setting】+段2D
         register("world_outlook", 2, PromptContractType.PLAIN_TEXT, 200, 0.7);
-        // 世界常识摘要（V2.0 段 1A 稳定世界观注入源，2026-10-08 外网冒烟新增）：依最新世界观
+        // 世界常识摘要（V2.0 段 1A 稳定世界观注入源， 外网冒烟新增）：依最新世界观
         // 提炼 300-500 字「该世界角色都知道的常识」，纯文本正文（非 JSON）——PLAIN_TEXT 0.4 / 900。
         register("world_common_knowledge", 1, PromptContractType.PLAIN_TEXT, 900, 0.4);
         // 世界名与简介建议（world_meta_suggest，新建世界向导「世界名与简介」步）：
@@ -151,7 +191,7 @@ public class PromptSpecRegistry {
         // 抽取（SCHEMA_JSON：knowledge_candidates[{content,importance,is_knowledge}]），
         // 0.3 / 512——「哪些洞察值得沉淀为知识」是严谨判定：低温抑制发散（is_knowledge=false
         // 为默认，防 AI 把临时情绪/一次性事件写成知识）、篇幅收敛（512：候选 2-5 条足够）
-        // v2（2026-10-10 批 6 收口）：记忆-知识桥接判定（记忆链·角色视角）前置 段1A+1C+2D+2E
+        // v2（批 6 收口）：记忆-知识桥接判定（记忆链·角色视角）前置 段1A+1C+2D+2E
         register("knowledge_bridge", 2, PromptContractType.SCHEMA_JSON, 512, 0.3);
         // 世界地图生成（world_map_generate）：SCHEMA_JSON——
         // 输入=地点列表+世界观+角色列表+既有布局种子，输出=regions/roads/placements/homes（同居共宅）。
@@ -164,21 +204,21 @@ public class PromptSpecRegistry {
         // S0（world_map_profile，0.5 / 2048）：地理性格 → 一组带量纲的地理参数（岛多狭长、
         // 山脊朝哪、平原多大、河几条）。温度中等：地理描述需要一点想象，但数字要守范围。
         register("world_map_profile", 1, PromptContractType.SCHEMA_JSON, 2048, 0.5);
-        // S2（world_map_assets，0.5 / 8192）：建筑类型库（12~22 条，含尺寸/层数/配色/形制），
+        // S2（world_map_assets，0.5 / 12288）：建筑类型库（12~22 条，含尺寸/层数/配色/形制），
         // 上限给足——一次要吐 20 条带配色与描述的资产，截断就整批报废。
-        register("world_map_assets", 1, PromptContractType.SCHEMA_JSON, 8192, 0.5);
-        // S3（world_map_roads，0.4 / 4096）：路网拓扑（节点角色 + 连接关系 + 路性格），
+        register("world_map_assets", 1, PromptContractType.SCHEMA_JSON, 12288, 0.5);
+        // S3（world_map_roads，0.4 / 6144）：路网拓扑（节点角色 + 连接关系 + 路性格），
         // 温度偏低：拓扑要稳，不然每次重生成街道结构都变，玩家会觉得世界不真实。
-        register("world_map_roads", 1, PromptContractType.SCHEMA_JSON, 4096, 0.4);
-        // S0b（world_map_brief，0.5 / 2048）：世界数据 → 地图契约（区域方位/设施清单/住所绑定），
+        register("world_map_roads", 1, PromptContractType.SCHEMA_JSON, 6144, 0.4);
+        // S0b（world_map_brief，0.5 / 4096）：世界数据 → 地图契约（区域方位/设施清单/住所绑定），
         // 是「AI 给区域与设施、程序钳制方位与数量」那条边界的输入口。必须在此登记：
         // 未登记的场景会走默认 spec（上限/温度都不对），且 PromptTemplateServiceTest 的模板
         // 总数会与 registry 漂移——V1.3 就漏了这一条（94→95 只改了模板、没登记）。
-        register("world_map_brief", 1, PromptContractType.SCHEMA_JSON, 2048, 0.5);
+        register("world_map_brief", 1, PromptContractType.SCHEMA_JSON, 4096, 0.5);
         // 途中轻量交互（move_encounter）：SCHEMA_JSON——
         // 输入=移动者处境+迎面人物+关系提示，输出={greet:"一句话", stop:bool}（§4.6）。
         // 0.5 / 200：一句招呼的轻量判定，温度中等自然、上限收敛防废话。
-        // v2（2026-10-08 批 3 决策与感知）：注入 段2D 当前世界动态 + 段2E 当前状态
+        // v2（批 3 决策与感知）：注入 段2D 当前世界动态 + 段2E 当前状态
         // （移动者时节天气与自身生理/情绪参与「是否停下搭话」判定）
         register("move_encounter", 2, PromptContractType.SCHEMA_JSON, 200, 0.5);
 
@@ -189,9 +229,10 @@ public class PromptSpecRegistry {
         // 单段产出 5-6 维并要求"具体到可感知细节"，1600 会把细节压回去。
         register("persona_bootstrap_fill_a", 1, PromptContractType.SCHEMA_JSON, 1800, 0.4);
         register("persona_bootstrap_fill_b", 1, PromptContractType.SCHEMA_JSON, 1800, 0.5);
-        // 逐维建档（缓存友好版）：一次只产 1 维，输出量约为整段的 1/5~1/6，上限 1200 足够写满一维；
-        // 温度 0.45 取两段之间的中值，兼顾耦合维的锚定与非耦合维的个体化。
-        register("persona_dim_generate", 1, PromptContractType.SCHEMA_JSON, 2000, 0.45);
+        // One dimension per call. 3000 rather than 1200: the verbose dimensions (habits, experience)
+        // were cut off inside a string at the lower ceiling, the gateway answered structured_output_failed
+        // and the dimension was dropped from the profile. The ceiling is a cap, not a target.
+        register("persona_dim_generate", 1, PromptContractType.SCHEMA_JSON, 3000, 0.45);
 
         // 玩家 persona 六维 AI 补充生成（player_profile_gen，新用户引导「我的形象」页）：
         // 输入=一段自我介绍，输出={identity,background,personality,voice,goals,ability} 六维 JSON
@@ -212,74 +253,76 @@ public class PromptSpecRegistry {
         // （OrdinaryNpcService.NPC_MAX_TOKENS）；温度 0.5 对齐调用点（居民需要发散创造，比建档略高）。
         // 注意：一次调用同时产出"count 位居民 × 11 维档案"，故调用点把批大小收窄到
         // holzyn.actor.crowd.npc-persona-batch-size（默认 5），避免 30 人 × 11 维直接撞上 16384 上限。
-        register("ordinary_npc_gen", 2, PromptContractType.SCHEMA_JSON, 16384, 0.5);
+        // v3：回复从「一个数组」改为「一行一位居民」。整批一个数组时，模型写坏一个对象（多一个 {、
+        // 括号写成 ]、漏一个逗号）会让整份文档不合法，整批归零；逐行框架后坏行只丢自己。
+        register("ordinary_npc_gen", 3, PromptContractType.SCHEMA_JSON, 16384, 0.5);
 
         // ===== 轨道：全生命周期阶段机 + 此刻可发生空间（新建）=====
         // 空间生成（growth_space_generate）：四段式 SCHEMA_JSON（inner/possible_states/
         // possible_actions/forbidden），0.75 / 700——空间是"此刻可发生"的软引导清单，发散度中等
-        // v2（2026-10-10 批 5 世界与叙事）：前置 段1A+1C+2D+2E（memoryChainContext）
+        // v2（批 5 世界与叙事）：前置 段1A+1C+2D+2E（memoryChainContext）
         register("growth_space_generate", 2, PromptContractType.SCHEMA_JSON, 700, 0.75);
         // 阶段跨越 AI 叙事（growth_stage_transition_narrative）：正文 PLAIN_TEXT，0.8 / 500——
         // 编年史入口，叙事需要生动但克制（乡土世界口吻），温度略高增强文学性
-        // v2（2026-10-10 批 5 世界与叙事）：前置 段1A+1C+2D+2E（memoryChainContext）
+        // v2（批 5 世界与叙事）：前置 段1A+1C+2D+2E（memoryChainContext）
         register("growth_stage_transition_narrative", 2, PromptContractType.PLAIN_TEXT, 500, 0.8);
         // 死亡 AI 叙事（growth_death_chronicle）：正文 PLAIN_TEXT，0.7 / 400——丧葬氛围沉重，
         // 温度收敛（0.7）避免轻浮，篇幅收敛（400）保持沉静
-        // v2（2026-10-10 批 5 世界与叙事）：前置 段1A+1C+2D+2E（memoryChainContext）
+        // v2（批 5 世界与叙事）：前置 段1A+1C+2D+2E（memoryChainContext）
         register("growth_death_chronicle", 2, PromptContractType.PLAIN_TEXT, 400, 0.7);
         // 发育阶段行为润色（growth_stage_behavior）：正文 PLAIN_TEXT，0.7 / 300——把程序化
         // 行为骨架展开为带个人化细节的一句话行动（O6 发育演化·stage_gating 策略），
         // 温度中等（0.7）增强生活质感、篇幅收敛（300=一句话）防跑题
-        // v2（2026-10-10 批 5 世界与叙事）：前置 段1A+1C+2D+2E（memoryChainContext）
+        // v2（批 5 世界与叙事）：前置 段1A+1C+2D+2E（memoryChainContext）
         register("growth_stage_behavior", 2, PromptContractType.PLAIN_TEXT, 300, 0.7);
         // 自省-行为一致性校验（self_check，自省漂移检测·候选 A）：SCHEMA_JSON
         // （{"consistent":bool,"reason":str}），0.3 / 256——判定类低温稳定（对齐 shift eval
         // 风格）：反思 vs 决策的「一致/漂移」是严谨判定，低温抑制发散、篇幅收敛防废话
-        // v2（2026-10-10 批 6 收口）：自省一致性校验（记忆链·角色视角）前置 段1A+1C+2D+2E
+        // v2（批 6 收口）：自省一致性校验（记忆链·角色视角）前置 段1A+1C+2D+2E
         register("self_check", 2, PromptContractType.SCHEMA_JSON, 256, 0.3);
         // 主动记忆检索判定（proactive_retrieval，主动记忆检索·P1 ②-1）：SCHEMA_JSON
         // （{"need":bool,"query":str,"reason":str}），0.3 / 256——「是否需要主动想起/查证」
         // 是严谨判定：低温稳定（need=false 为默认，防编造检索冲动）、query 定向收敛防泛问。
-        // v2（2026-10-10 批 4 记忆与反思链）：判定输入前置 段1A+1C+2D+2E（段 2F 对齐）
+        // v2（批 4 记忆与反思链）：判定输入前置 段1A+1C+2D+2E（段 2F 对齐）
         register("proactive_retrieval", 2, PromptContractType.SCHEMA_JSON, 256, 0.3);
         // 能力自评卡更新（self_efficacy_update，能力自评卡·P1 ①-2）：SCHEMA_JSON
         // （{"self_efficacy":{领域:1-5},"self_comment":str,"changed":bool,"reason":str}），
         // 0.3 / 400——自评微调是"克制校准"的严谨判定：低温抑制发散（防自评随反思剧变）、
         // 篇幅收敛（400：领域 3-6 个 + 一句理由足够）
-        // v2（2026-10-10 批 6 收口）：能力自评更新（记忆链·角色视角）前置 段1A+1C+2D+2E
+        // v2（批 6 收口）：能力自评更新（记忆链·角色视角）前置 段1A+1C+2D+2E
         register("self_efficacy_update", 2, PromptContractType.SCHEMA_JSON, 400, 0.3);
         // MUSE 策略切换·AI 档位复核（muse_strategy_check，MUSE 式策略切换·P1 ①-3）：SCHEMA_JSON
         // （{"posture":"conservative|balanced|aggressive","reason":str}），0.3 / 256——
         // 档位复核是"克制校准"的严谨判定：低温抑制发散（防 AI 随意推翻程序化档位）、
         // 篇幅收敛（256：档位 + 一句理由足够）
-        // v2（2026-10-10 批 6 收口）：MUSE 档位复核（记忆链·角色视角）前置 段1A+1C+2D+2E
+        // v2（批 6 收口）：MUSE 档位复核（记忆链·角色视角）前置 段1A+1C+2D+2E
         register("muse_strategy_check", 2, PromptContractType.SCHEMA_JSON, 256, 0.3);
 
         // ===== 轨道：人格演化 + 社会面具（新建）=====
         // 人格偏移评估（growth_persona_shift_eval）：SCHEMA_JSON（shifts[{dim,field,delta,why}]+summary），
         // 0.3 / 500——偏移判定是"宁缺毋滥"的严谨评估：低温（0.3）抑制发散、篇幅收敛（500）防编造
-        // v2（2026-10-10 批 6 收口）：人格偏移评估（记忆链·角色视角）前置 段1A+1C+2D+2E
+        // v2（批 6 收口）：人格偏移评估（记忆链·角色视角）前置 段1A+1C+2D+2E
         register("growth_persona_shift_eval", 2, PromptContractType.SCHEMA_JSON, 500, 0.3);
 
         // ===== 轨道：遗传婚育谱系（新建）=====
         //
         // 判定类低温稳定（对齐 shift eval 风格）；契约与 决策模型 boolean question 同构（N 轨道可替换实现）
-        // v2（2026-10-10 批 5 世界与叙事）：判定前置 段1A+1C+2D+2E（memoryChainContext）
+        // v2（批 5 世界与叙事）：判定前置 段1A+1C+2D+2E（memoryChainContext）
         register("growth_romance_decision", 2, PromptContractType.SCHEMA_JSON, 300, 0.4);
         //
         // 契约与 决策模型 choice question（propose/wait/give_up）同构
-        // v2（2026-10-10 批 5 世界与叙事）：判定前置 段1A+1C+2D+2E（memoryChainContext）
+        // v2（批 5 世界与叙事）：判定前置 段1A+1C+2D+2E（memoryChainContext）
         register("growth_proposal_decision", 2, PromptContractType.SCHEMA_JSON, 300, 0.4);
         // 生育意愿判定（growth_fertility_decision）：SCHEMA_JSON（{want,reason}），0.4 / 300——
         // 契约与 决策模型 score/boolean question 同构
-        // v2（2026-10-10 批 5 世界与叙事）：判定前置 段1A+1C+2D+2E（memoryChainContext）
+        // v2（批 5 世界与叙事）：判定前置 段1A+1C+2D+2E（memoryChainContext）
         register("growth_fertility_decision", 2, PromptContractType.SCHEMA_JSON, 300, 0.4);
         // 新生儿档案（growth_newborn_persona）：SCHEMA_JSON（{given_name,appearance,...}），0.6 / 600——
         // 起名与外貌继承需要一定发散度（0.6），篇幅克制（600：出生只填 ①② 两维的文本子集）
-        // v2（2026-10-10 批 5 世界与叙事）：生成前置 段1A+1C+2D+2E（memoryChainContext）
+        // v2（批 5 世界与叙事）：生成前置 段1A+1C+2D+2E（memoryChainContext）
         register("growth_newborn_persona", 2, PromptContractType.SCHEMA_JSON, 600, 0.6);
         // 婚礼叙事（growth_wedding_narrative）：正文 PLAIN_TEXT，0.8 / 400——喜庆场合，温度略高增强文学性
-        // v2（2026-10-10 批 5 世界与叙事）：叙事前置 段1A+1C+2D+2E（memoryChainContext）
+        // v2（批 5 世界与叙事）：叙事前置 段1A+1C+2D+2E（memoryChainContext）
         register("growth_wedding_narrative", 2, PromptContractType.PLAIN_TEXT, 400, 0.8);
         // 开局家族·档案精修（growth_family_profile_infer）：SCHEMA_JSON（{"people":[{name,gender,age}]}），
         // 0.2 / 900——只做"从既有身份/档案里读出性别与年龄"的客观整理，低温防编造；
@@ -293,7 +336,7 @@ public class PromptSpecRegistry {
         // 按《Prompt 工程规范》§7 变更流程升版（version+1），档位描述必须自包含（改写即换索引）。
         // 场景覆盖《N 轨道开发路径》§2 应用面全景：三插拔点 + 面具两判定点 + 判定类首批
         // + 空间候选选择 + 认知 LOD 与演化判定。模板内容 逐场景落地时配套编写。
-        // 2026-10-08 V2.0 规范化重构批 1：判定输入对齐《AI调用规范化结构_V2.0》段 1+2+3 骨架
+        // V2.0 规范化重构批 1：判定输入对齐《AI调用规范化结构_V2.0》段 1+2+3 骨架
         // （AiContextInjector.decisionInput 全量拼接为单串：1A 稳定世界观/1B 系统指令/1C 角色核心卡/
         // 2D 当前世界动态/2H 本轮输入/3I 行为护栏/3J 输出契约）→ 运行时判定场景统一升版 2→3 留痕。
         // 冒烟/调试样例题
@@ -345,18 +388,20 @@ public class PromptSpecRegistry {
         // Judge 四维合理性评分（复用 JudgeChatClient + PromptTemplateService 模板
         // decision_ab_judge；judge 调用不落 actor_ai_call_log，本登记供模板版本留痕/指标）。
         register("decision_ab_judge", 1, PromptContractType.SCHEMA_JSON, 1024, 0.0);
+        // Text-model decision judge: one structured score response for a whole state batch.
+        register("decision_text_judge", 1, PromptContractType.SCHEMA_JSON, 3072, 0.3);
 
-        // ===== 项目级 AI 助手（2026-10-10）=====
+        // ===== 项目级 AI 助手=====
         // assistant_tool：工具决策一步（jsonMode 结构化）——「判断是否需要查询数据并声明工具调用」
         // 是严谨判定：低温（0.3）抑制发散、篇幅收敛（1024：工具调用 JSON 很短）。
-        // v2（2026-10-12 冒烟）：明示「前一轮工具结果已足够时直接 no_tool、不要重复调用」——
+        // v2（冒烟）：明示「前一轮工具结果已足够时直接 no_tool、不要重复调用」——
         // 实测模型同一轮重复声明 macro_overview ×3 浪费 AI 调用，提示词收敛 + 执行器同参去重双保险。
         // assistant_chat：最终回答（PLAIN_TEXT 流式正文）——叙事需要一定文学性（0.6），
         // 篇幅放宽（1400）容纳双模式回答；事实模式经提示词约束不依赖低温。
         register("assistant_tool", 2, PromptContractType.SCHEMA_JSON, 1024, 0.3);
         register("assistant_chat", 1, PromptContractType.PLAIN_TEXT, 1400, 0.6);
 
-        // ===== 对谈模式（2026-10-12）=====
+        // ===== 对谈模式=====
         // dialogue_reply：单聊回复（PLAIN_TEXT 流式正文）——「像真人一样」的促膝长谈：
         // 需要自然与温度（0.7），篇幅收敛（300=一轮回复，防长篇大论）。
         // 上下文装配见 DialogueContextAssembler（L0 稳定 system + L1 动态 user）。
@@ -374,6 +419,11 @@ public class PromptSpecRegistry {
         // DIALOG_JSON 留待 AI 编排模式扩展）。群聊对话需要自然温度（0.7），篇幅放宽（500=逐角色一轮）。
         // 上下文装配见 DialogueContextAssembler.composeGroup（本人卡 + 场景段 + 【对家】+ 群聊历史）。
         register("dialogue_group_reply", 1, PromptContractType.PLAIN_TEXT, 500, 0.7);
+        // dialogue_suggestion: the player's three reply candidates for the last character turn.
+        // JSON contract because the tone of each option has to survive parsing; temperature 0.8 so the
+        // three directions do not collapse into the same sentence, and 260 output tokens is a ceiling
+        // (three short lines plus the object), not a target.
+        register("dialogue_suggestion", 1, PromptContractType.SCHEMA_JSON, 260, 0.8);
         // dialogue_consolidation（沉淀）：关系 delta + 记忆要点抽取——「沉淀时写什么」是克制的
         // 严谨判定（关系变化宁缺毋滥、记忆要点只写明确发生的活动/共识/承诺），低温（0.3）抑制发散，
         // 篇幅收敛（512=多角色各 1~3 条要点足够）。SCHEMA_JSON（jsonMode=true）只输出 relations 数组；
@@ -387,23 +437,6 @@ public class PromptSpecRegistry {
         // 温度 0：同一上下文必须可复现；500 覆盖 observedText + effects，jsonMode=true。
         register("action_adjudicate", 1, PromptContractType.SCHEMA_JSON, 500, 0.0);
 
-        // ===== 陪伴模式 =====
-        // companion_chat：陪伴角色的一轮回复（PLAIN_TEXT 正文，一行一条由解析器切分）。
-        // 温度 0.8：像真人发消息需要自然与一点即兴；上限 300 对应"一次一两句"，超出说明它开始写小作文。
-        // 上下文装配见 CompanionChatService：设定卡在首条 user（稳定前缀），记忆次之，摘要与近期原文在后。
-        register("companion_chat", 1, PromptContractType.PLAIN_TEXT, 300, 0.8);
-// companion_mood：聊完之后判断她的心情怎么变（严格 JSON，五段：delta/dims/reason/confidence/bond）。
-// 温度 0.2：同一段对话要给出同一个判断，不能被采样漂移成"这次开心下次难过"。
-// 上限 520：bond 段（两项增量 + 里程碑 + 一句理由）比原来多一段，400 会在里程碑名较长时截断 JSON。
-register("companion_mood", 1, PromptContractType.SCHEMA_JSON, 520, 0.2);
-// companion_diary：一天结束时的第一人称日记（上限 900 覆盖 300 字左右）。
-// 温度 0.7：日记要有自己的语气，不能像流水账。
-register("companion_diary", 1, PromptContractType.PLAIN_TEXT, 900, 0.7);
-// companion_note：自己的时间里的笔记（80–200 字的第一人称短记）。
-register("companion_note", 1, PromptContractType.PLAIN_TEXT, 400, 0.8);
-// companion_compress：上下文压缩（把更早的一段交流压成提要，合并已有摘要）。
-// 温度 0.3：提要是留档不是创作；上限 800 是因为它要把新旧两段合成一段。
-register("companion_compress", 1, PromptContractType.PLAIN_TEXT, 800, 0.3);
     }
 
     /** 登记一条场景规格（version=1）。 */
@@ -417,7 +450,8 @@ register("companion_compress", 1, PromptContractType.PLAIN_TEXT, 800, 0.3);
         if (code == null || code.isBlank()) {
             return;
         }
-        SPECS.put(code, new PromptSpec(code, version, contract, maxOutputTokens, temperature));
+        SPECS.put(code, new PromptSpec(code, version + SHARED_LAYER_REVISION, contract,
+                maxOutputTokens, temperature));
     }
 
     /** 查询场景规格（未登记回退默认；场景 null/空回退默认）。 */

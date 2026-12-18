@@ -6,7 +6,7 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * AI 意图驻留锁（2026-11-05）。
+ * AI 意图驻留锁。
  *
  * <p><b>为什么需要它</b>：实测里 AI 决定「顺路去米行讨碗水喝」，权威路径建成、人也走到了
  * （{@code actor_npc_path} status=arrived），但 100 游戏秒后日程就把他叫走——AI 的意图只是

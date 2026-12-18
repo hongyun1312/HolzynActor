@@ -21,7 +21,7 @@ package com.holzyn.actor.app.plugin.npc;
 import com.holzyn.actor.app.wiring.ActionPlanPortAdapter;
 import com.holzyn.actor.domain.npc.goal.entity.ActorActionPlan;
 import com.holzyn.actor.domain.npc.goal.repository.ActorActionPlanRepository;
-import com.holzyn.actor.shared.dto.ActionPlanView;
+import com.holzyn.actor.shared.dto.agent.ActionPlanView;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -40,16 +40,19 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * 到期计划读面（真实时间口径）单元测试 —— 从 {@code EngineSchedulerTest} 迁来。
+ * Unit tests for the read side of due plans, measured in real time; migrated from EngineSchedulerTest for the
+ * one hundred and fifty-eighth time.
  *
- * <p><b>为什么用例必须搬到适配器</b>：M4 冒烟抓到的缺陷是「等待类计划（
- * {@code planned_game_second} 非空）被真实时间定时器抢先执行」——排期「等三小时再做」的计划
- * 六分钟后就被跑掉了。当时的用例写在调度壳里（把真适配器包住 mock 仓储），
- * R4a-A2 把定时触发搬进容器之后，调度器只看得见 {@code dueRealTimePlans} 的返回结果，
- * <b>排除规则完全落在本适配器里</b>。判定搬家，用例就得跟到判定所在的那一层，
- * 否则这条历史缺陷会失去唯一的守门断言。</p>
+ * The cases had to move into the adapter because of a defect caught by the smoke run: waiting plans, that is plans
+ * whose planned_game_second is not empty, were executed by the real-time timer ahead of time, so a plan scheduled to
+ * "wait three hours" ran after six minutes. The cases were originally written inside the scheduling shell, which
+ * wrapped the real adapter around a mock repository. After moved the timer trigger into the container, the
+ * scheduler only sees what dueRealTimePlans returns, and the exclusion rule lives entirely in this adapter. When the
+ * decision moves, the cases must follow it to the layer where the decision now lives; otherwise this historical defect
+ * loses its only guarding assertion.
  *
- * <p>范式：mock 仓储 + 真适配器，无 Spring 上下文（与同目录其余 PortAdapterTest 一致）。</p>
+ * The pattern is a mock repository plus the real adapter, with no Spring context, matching the other PortAdapterTest
+ * classes in this package.
  */
 class ActionPlanPortAdapterTest {
 
@@ -64,13 +67,7 @@ class ActionPlanPortAdapterTest {
     }
 
     /**
-     * 计划行（真实时间到点）。
-     *
-     * @param id 计划 ID
-     *
-     * @param plannedGameSecond 游戏时刻排程（非空=等待类计划）
-     *
-     * @return 实体
+     * A plan row whose real-time instant has come, where a non-null planned game second marks it as a waiting plan.
      */
     private static ActorActionPlan plan(long id, Long plannedGameSecond) {
         ActorActionPlan p = new ActorActionPlan();

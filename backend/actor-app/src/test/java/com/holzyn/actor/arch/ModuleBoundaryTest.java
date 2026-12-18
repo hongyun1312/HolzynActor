@@ -33,20 +33,20 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
 /**
- * R8 构件级边界守卫（B0 新建，设计文档 §5.2 R10–R14）。
+ * 构件级边界守卫（新建，设计文档 §5.2 R10–R14）。
  *
  * <p>为什么现有 {@code ArchitectureTest} 看不见问题：它用包通配（{@code ..entity..}）表达规则，
- * 而 R7 只搬了文件与 POM，包名仍是旧单体——{@code actor-module-memory} 里的
+ * 而 只搬了文件与 POM，包名仍是旧单体——{@code actor-module-memory} 里的
  * {@code com.holzyn.actor.domain.npc.memory.entity} 在守卫眼里仍属于 {@code domain.npc}。
  * 本测试换坐标系：按构件分别 import 各自的 {@code target/classes}，
  * 用「类 FQN → 构件」索引断言构件之间零编译期依赖。
  *
- * <p>M0/B0 的口径（用户 2026-11-19 裁定）：**债务快照 + 严格开关**。
+ * <p>/ 的口径（用户 裁定）：**债务快照 + 严格开关**。
  * <ul>
  *   <li>默认：当前违规集合必须与 {@code architecture/r8-boundary-baseline.txt} 完全一致，
  *       新增/减少都红（减少说明该重记基线）；</li>
  *   <li>{@code -Darch.boundary.strict=true}：目标态口径（共用命名空间 0、app 内 port 实现 = 8 白名单），
- *       B0 必然红，红输出留作「守卫看得见问题」的证据；B12 清零后转硬规则；</li>
+ * 必然红，红输出留作「守卫看得见问题」的证据； 清零后转硬规则；</li>
  *   <li>{@code -Darch.boundary.record=true}：重记基线（只允许在评审通过的批次用）。</li>
  * </ul>
  *
@@ -64,7 +64,7 @@ public class ModuleBoundaryTest {
     private static final String TESTSUPPORT_KEY = BASE_PACKAGE + ".testsupport";
     private static final Path BASELINE = Paths.get("architecture", "r8-boundary-baseline.txt");
 
-    /** B7 之后 app 里允许保留的 port 实现（7 个白名单 + AfterCommitPortAdapter）。 */
+    /** 之后 app 里允许保留的 port 实现（7 个白名单 + AfterCommitPortAdapter）。 */
     private static final Set<String> STRICT_WHITELIST = Set.of(
             BASE_PACKAGE + ".app.wiring.AfterCommitPortAdapter",
             BASE_PACKAGE + ".app.wiring.ActionPlanPortAdapter",
@@ -119,7 +119,7 @@ public class ModuleBoundaryTest {
                         artifacts.add(new Artifact(idOf(dir), dir));
                     }
                 }
-                assertEquals(21, artifacts.size(), "反应堆构件数应为 21；实际 " + artifacts);
+                assertEquals(19, artifacts.size(), "反应堆构件数应为 19；实际 " + artifacts);
                 return List.copyOf(artifacts);
             } catch (Exception error) {
                 throw new IllegalStateException("读取 backend/pom.xml 的 <modules> 失败", error);
@@ -281,7 +281,7 @@ public class ModuleBoundaryTest {
     void R12_适配器必须住在plugin包() {
         System.out.println("[arch] 非 plugin 的 port 实现 " + Model.PORT_VIOLATIONS.size()
                 + " 个（服务级，非适配器，不判违规）");
-        // 白名单是唯一的例外：它们必须住在 app.wiring（B7 口径），由 R13 的集合相等断言兜底。
+        // 白名单是唯一的例外：它们必须住在 app.wiring（口径），由 R13 的集合相等断言兜底。
         Set<String> outside = Model.PORT_ADAPTER_VIOLATIONS.stream()
                 .filter(name -> !STRICT_WHITELIST.contains(name))
                 .collect(Collectors.toCollection(TreeSet::new));

@@ -41,10 +41,7 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import tools.jackson.databind.ObjectMapper;
 
 import java.nio.charset.StandardCharsets;
-import java.time.LocalTime;
-import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -87,18 +84,24 @@ public class WorldWorkflowController {
     private final com.holzyn.actor.support.sse.SseLifecycle sseLifecycle;
 
     /**
-     * 文件解析工作流（SSE）：分段 →（可选）扩写 → 建项目落世界观表 → 知识库存储 → 角色分离入库。
+     * File-parse workflow (SSE): split, optional expansion, create the project plus world
+     * setting, store knowledge docs, then separate characters into the cast.
      *
-     * @param files 多文件（txt/md，单文件 ≤5MB）
+     * @param files uploaded text files (txt/md, at most 5MB each)
      *
-     * @param expand 是否自动 AI 扩写不足 1500 字的分段（默认 false=不扩写，由用户决定；默认不触发扩写）
+     * @param expand true to AI-expand chunks under 1500 characters (default false)
      *
-     * @return SSE 事件流（log / stage / result / error）
+     * @param worldMode mode of the created world ('normal' or 'daily'); absent means normal, an
+     * unknown value is rejected before any AI call so a typo cannot silently create the wrong mode
+     *
+     * @return SSE stream of log / stage / result / error events
      */
     @PostMapping(value = "/import/workflow", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public SseEmitter parseWorkflow(@RequestParam("files") MultipartFile[] files,
-                                    @RequestParam(value = "expand", required = false, defaultValue = "false") boolean expand) {
-        SseEmitter emitter = sseLifecycle.create(0L, 0L, null);
+                                    @RequestParam(value = "expand", required = false, defaultValue = "false") boolean expand,
+                                    @RequestParam(value = "worldMode", required = false) String worldMode) {
+        // 解析一大袋设定文本同样是长步骤：带心跳，避免客户端先按 body timeout 断开。
+        SseEmitter emitter = sseLifecycle.create(0L, SseLifecycle.DEFAULT_HEARTBEAT_MS, null);
         // 关键：必须在请求线程获取 userId（SecurityContext 是 ThreadLocal，不会自动传入异步线程）
         Long userId = identityPort.currentUserId();
         workflowExecutor.execute(() -> {
@@ -130,8 +133,9 @@ public class WorldWorkflowController {
                 if (texts.isEmpty()) {
                     throw new BizException(400, "未读取到有效文件内容");
                 }
-                WorkflowLog wf = new SseWorkflowLog(emitter);
-                WorldParseResultVO result = parseService.parseAndCreate(userId, texts, names, expand, wf);
+                WorkflowLog wf = new com.holzyn.actor.domain.project.support.SseWorkflowLog(
+                        sseLifecycle, objectMapper, emitter, "工作流");
+                WorldParseResultVO result = parseService.parseAndCreate(userId, texts, names, expand, worldMode, wf);
                 sseLifecycle.sendJson(emitter, SseLifecycle.EVENT_RESULT,
                         objectMapper.writeValueAsString(result));
                 emitter.complete();
@@ -147,19 +151,29 @@ public class WorldWorkflowController {
      *
      * @param id 项目 ID
      *
-     * @param body 请求体（rebuild 可选）
+     * @param body 请求体（rebuild 可选；castCount / npcCount 可选，用来按规模建世界）
      *
      * @return SSE 事件流（log / stage / result / error）
      */
     @PostMapping(value = "/{id}/init/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public SseEmitter initWorkflow(@PathVariable Long id, @RequestBody(required = false) WorldInitRequestDTO body) {
-        SseEmitter emitter = sseLifecycle.create(0L, 0L, null);
+        // 长步骤必须带心跳：普通 NPC 单批要跑几分钟，期间没有任何日志事件，
+        // 客户端 5 分钟收不到一个字节就按 body timeout 断开（服务端还在跑，用户看到的是「卡死」）。
+        // 15s 一次 ping 既保活也让前端能区分「在跑」与「断线」。
+        SseEmitter emitter = sseLifecycle.create(0L, SseLifecycle.DEFAULT_HEARTBEAT_MS, null);
         Long userId = identityPort.currentUserId();
         boolean rebuild = body != null && Boolean.TRUE.equals(body.rebuild());
+        // 未传的规模按 -1 交给 InitRunOptions 回落默认值（0 对普通居民是「不要居民」的明确要求）
+        int castCount = body == null || body.castCount() == null ? -1 : body.castCount();
+        int npcCount = body == null || body.npcCount() == null ? -1 : body.npcCount();
         workflowExecutor.execute(() -> {
             try {
-                WorkflowLog wf = new SseWorkflowLog(emitter);
-                WorldInitResultVO result = initService.runInit(userId, id, rebuild, wf);
+                WorkflowLog wf = new com.holzyn.actor.domain.project.support.SseWorkflowLog(
+                        sseLifecycle, objectMapper, emitter, "工作流");
+                WorldInitResultVO result = castCount < 0 && npcCount < 0
+                        ? initService.runInit(userId, id, rebuild, wf)
+                        : initService.runInit(userId, id, rebuild, wf,
+                        new WorldInitService.InitRunOptions(castCount, npcCount));
                 sseLifecycle.sendJson(emitter, SseLifecycle.EVENT_RESULT,
                         objectMapper.writeValueAsString(result));
                 emitter.complete();
@@ -186,67 +200,15 @@ public class WorldWorkflowController {
     }
 
     /**
-     * SSE 错误事件推送 + 关闭（：统一事件名 error + 终止）。
+     * Push an SSE error event and close the stream. The event shape lives in one place
+     * (`SseWorkflowLog`), because the console parses it once.
      *
-     * @param emitter SSE 发射器
+     * @param emitter stream to close
      *
-     * @param message 错误信息
+     * @param message player-facing message
      */
     private void sendError(SseEmitter emitter, String message) {
-        try {
-            Map<String, Object> err = new LinkedHashMap<>();
-            err.put("message", message);
-            sseLifecycle.sendJson(emitter, SseLifecycle.EVENT_ERROR,
-                    objectMapper.writeValueAsString(err));
-        } catch (Exception e) {
-            log.warn("[工作流-SSE] 错误推送失败: {}", e.getMessage());
-        }
-        try {
-            emitter.complete();
-        } catch (Exception ignored) {
-            // 已完成/断开，忽略
-        }
-    }
-
-    /**
-     * SSE 工作流日志回调：把每行后端日志与阶段进度推送给前端控制台。
-     * <p>事件格式：{@code log}={level,message,time}；{@code stage}={name,index,total}（统一常量）。</p>
-     */
-    private class SseWorkflowLog implements WorkflowLog {
-
-        private final SseEmitter emitter;
-        private final DateTimeFormatter timeFmt = DateTimeFormatter.ofPattern("HH:mm:ss");
-
-        SseWorkflowLog(SseEmitter emitter) {
-            this.emitter = emitter;
-        }
-
-        @Override
-        public void info(String message) {
-            try {
-                Map<String, Object> data = new LinkedHashMap<>();
-                data.put("level", "info");
-                data.put("message", message);
-                data.put("time", LocalTime.now().format(timeFmt));
-                sseLifecycle.sendJson(emitter, SseLifecycle.EVENT_LOG,
-                        objectMapper.writeValueAsString(data));
-            } catch (Exception e) {
-                log.warn("[工作流-SSE] 日志推送失败: {}", e.getMessage());
-            }
-        }
-
-        @Override
-        public void stage(String name, int index, int total) {
-            try {
-                Map<String, Object> data = new LinkedHashMap<>();
-                data.put("name", name);
-                data.put("index", index);
-                data.put("total", total);
-                sseLifecycle.sendJson(emitter, SseLifecycle.EVENT_STAGE,
-                        objectMapper.writeValueAsString(data));
-            } catch (Exception e) {
-                log.warn("[工作流-SSE] 阶段推送失败: {}", e.getMessage());
-            }
-        }
+        com.holzyn.actor.domain.project.support.SseWorkflowLog.completeWithError(
+                sseLifecycle, objectMapper, emitter, "工作流", message);
     }
 }

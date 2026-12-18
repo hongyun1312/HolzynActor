@@ -19,67 +19,98 @@
 package com.holzyn.actor.domain.account.service;
 
 import com.holzyn.actor.domain.account.entity.LocalAccount;
+import com.holzyn.actor.shared.util.PromptSections;
 import com.holzyn.actor.domain.account.repository.LocalAccountRepository;
 import com.holzyn.actor.domain.account.vo.LocalAccountVO;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 
 /**
- * 本地个人账户服务（本地单用户模式）。
- * <p>职责：本地账户的读取/首次创建/更新/完成向导标记；对外提供 VO 转换与
- * 「NPC 个性化档案渲染文本」（供对话功能域注入 NPC 上下文使用）。</p>
- * <p>设计说明：本地单用户恒 userId=1；所有字段选填；onboarded 标记首次向导完成状态。</p>
+ * Local account of the single-user installation.
+ *
+ * <p>Owns the one account row: read it (creating an empty one on first read), update it, and mark
+ * the first-run wizard as done. It also renders the account as the "about the user" block handed to
+ * NPC dialogue prompts.</p>
+ *
+ * <p>Every field is optional. The row is keyed by {@link #LOCAL_USER_ID} and the database holds at
+ * most one row per user; concurrent first reads are resolved by
+ * {@link LocalAccountProvisioner}, not by rebuilding the row here.</p>
+ *
+ * <p>Module: domain/account (local identity shared by every world).</p>
  */
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class LocalAccountService {
 
-    /** 本地单用户固定 ID（与历史 sys_user 演示用户约定一致） */
+    /** Fixed id of the local single user, matching the demo user of the retired {@code sys_user} table. */
     public static final long LOCAL_USER_ID = 1L;
 
     private final LocalAccountRepository localAccountRepository;
 
+    private final LocalAccountProvisioner localAccountProvisioner;
+
     /**
-     * 获取本地账户（不存在时惰性创建空档案，保证后续读取非空）。
+     * Read the account, creating an empty row when none exists.
      *
-     * @return 本地账户实体
+     * <p>The lazy insert is race safe: a parallel first read may have inserted the row, and the
+     * unique user index rejects the duplicate. The loser then re-reads the winner instead of
+     * failing the request with a 500.</p>
+     *
+     * @return account entity (never null)
      */
     @Transactional
     public LocalAccount getOrCreate() {
-        return localAccountRepository.findByUserId(LOCAL_USER_ID)
-                .orElseGet(() -> {
-                    LocalAccount account = new LocalAccount();
-                    account.setUserId(LOCAL_USER_ID);
-                    return localAccountRepository.save(account);
-                });
+        LocalAccount existing = localAccountRepository.findByUserId(LOCAL_USER_ID).orElse(null);
+        if (existing != null) {
+            return existing;
+        }
+        try {
+            return localAccountProvisioner.insert(LOCAL_USER_ID);
+        } catch (DataIntegrityViolationException e) {
+            log.debug("Local account insert lost the first-read race; reading the winner back: {}", e.getMessage());
+        }
+        return localAccountRepository.findByUserId(LOCAL_USER_ID).orElseThrow(() -> new IllegalStateException(
+                "Local account row is neither readable nor insertable after a provisioning race"));
     }
 
     /**
-     * 获取本地账户（加行锁；不存在时惰性创建）。
-     * <p>用于「引导完成 / 导览已看过」这类会并发写同一行的标记：整行读改写必须串行，
-     * 否则后提交者用旧值覆盖前者（实测两列互相冲掉）。</p>
+     * Read the account under a row lock, creating an empty row when none exists.
      *
-     * @return 本地账户实体（已持有行锁）
+     * <p>Used by the flags that rewrite the whole row ({@code guide_completed},
+     * {@code layout_tour_seen}). Two of them are written at almost the same moment when the wizard
+     * finishes, and without the lock the later writer overwrites the earlier one with a stale copy
+     * (measured: {@code guide_completed=1} was reset to {@code 0} by the trailing
+     * {@code layout_tour_seen} write).</p>
+     *
+     * @return account entity with the row locked (never null)
      */
     @Transactional
     public LocalAccount getOrCreateForUpdate() {
-        return localAccountRepository.findByUserIdForUpdate(LOCAL_USER_ID)
-                .orElseGet(() -> {
-                    LocalAccount account = new LocalAccount();
-                    account.setUserId(LOCAL_USER_ID);
-                    return localAccountRepository.save(account);
-                });
+        LocalAccount existing = localAccountRepository.findByUserIdForUpdate(LOCAL_USER_ID).orElse(null);
+        if (existing != null) {
+            return existing;
+        }
+        try {
+            return localAccountProvisioner.insert(LOCAL_USER_ID);
+        } catch (DataIntegrityViolationException e) {
+            log.debug("Local account insert lost the first-write race; locking the winner row: {}", e.getMessage());
+        }
+        return localAccountRepository.findByUserIdForUpdate(LOCAL_USER_ID).orElseThrow(() -> new IllegalStateException(
+                "Local account row is neither lockable nor insertable after a provisioning race"));
     }
 
     /**
-     * 查询本地账户（不创建；用于 NPC 上下文只读注入，避免触发写库）。
+     * Read the account without creating it.
      *
-     * @return 本地账户实体或空
+     * <p>Read-only callers (NPC context injection) must not turn a display into a write.</p>
+     *
+     * @return account entity, or null when the machine never finished a first run
      */
     @Transactional(readOnly = true)
     public LocalAccount find() {
@@ -87,16 +118,20 @@ public class LocalAccountService {
     }
 
     /**
-     * 保存/更新本地账户（upsert：不存在则创建，存在则整体覆盖；空字段保留原值或清空由前端决定）。
+     * Save the account (upsert; a missing row is created first).
      *
-     * @param vo 本地账户请求内容（userId 字段忽略，恒写 1）
+     * <p>Null keeps the stored value, empty string clears the field: the request body cannot tell
+     * "not sent" from "sent empty" otherwise. The columns maintained by their own endpoints
+     * ({@code last_project_id}, {@code guide_completed}, {@code layout_tour_seen}) are deliberately
+     * not written here, so a settings save cannot reset them.</p>
      *
-     * @return 保存后的 VO
+     * @param vo request body; its {@code userId} is ignored and the local user id is always written
+     *
+     * @return saved view
      */
     @Transactional
     public LocalAccountVO save(LocalAccountVO vo) {
         LocalAccount account = getOrCreate();
-        // 空字符串也允许保存（用户主动清空某字段）；null 保持原值
         if (vo.getNickname() != null) account.setNickname(vo.getNickname());
         if (vo.getAvatarUrl() != null) account.setAvatarUrl(vo.getAvatarUrl());
         if (vo.getSignature() != null) account.setSignature(vo.getSignature());
@@ -106,19 +141,18 @@ public class LocalAccountService {
         if (vo.getTaboos() != null) account.setTaboos(vo.getTaboos());
         if (vo.getProfileText() != null) account.setProfileText(vo.getProfileText());
         if (vo.getOnboarded() != null) account.setOnboarded(vo.getOnboarded());
-        // lastProjectId 不随通用保存覆盖（专用端点 setLastProject 维护，避免设置页误清空）
-        // guideCompleted / layoutTourSeen 同理：只由专用端点维护，通用保存不得覆盖
         return toVO(localAccountRepository.save(account));
     }
 
     /**
-     * 记录「上次所在项目」（世界沙盘 S1：应用启动直达上次项目）。
-     * <p>语义：进入项目时写入；只写不清（用户选择「始终回上次项目」）——
-     * 返回画廊不清空，下次启动仍回上次项目（项目已删时由前端回退画廊）。</p>
+     * Record the project the user was last in, so a restart can open it directly.
      *
-     * @param projectId 项目 ID（null 视为清空——预留，当前只写不清）
+     * <p>Write-only by design: returning to the gallery does not clear it, and a project that no
+     * longer exists is handled by the client falling back to the gallery.</p>
      *
-     * @return 更新后的 VO
+     * @param projectId project id (null is reserved for a future explicit clear)
+     *
+     * @return saved view
      */
     @Transactional
     public LocalAccountVO setLastProject(Long projectId) {
@@ -128,9 +162,9 @@ public class LocalAccountService {
     }
 
     /**
-     * 标记首次设置向导完成。
+     * Mark the first-run wizard as finished.
      *
-     * @return 更新后的 VO
+     * @return saved view
      */
     @Transactional
     public LocalAccountVO markOnboarded() {
@@ -140,9 +174,9 @@ public class LocalAccountService {
     }
 
     /**
-     * 是否已完成首次设置向导。
+     * Whether the first-run wizard was finished.
      *
-     * @return true 表示已完成
+     * @return true when finished
      */
     @Transactional(readOnly = true)
     public boolean isOnboarded() {
@@ -151,10 +185,12 @@ public class LocalAccountService {
     }
 
     /**
-     * 标记新用户 7 步引导已完成（「完成」与「跳过」同义：都不再自动出现）。
-     * <p>唯一写入口：前端 FirstRunGuide 在完成/跳过时调用；完成后跨重启、跨窗口端口都保持。
+     * Mark the seven-step newcomer guide as finished; skipping counts as finishing.
      *
-     * @return 更新后的 VO
+     * <p>Single write entry: the guide calls this from its finish and skip actions, and the flag has
+     * to survive restarts and window ports, which local storage does not.</p>
+     *
+     * @return saved view
      */
     @Transactional
     public LocalAccountVO markGuideCompleted() {
@@ -165,10 +201,9 @@ public class LocalAccountService {
     }
 
     /**
-     * 重置新用户引导完成标记（教程中心「重看新手引导」）。
-     * <p>唯一写入口：重置后前端置位「待启动」标记并回画廊，引导重新开始。
+     * Reset the newcomer guide flag so the tutorial centre can replay it.
      *
-     * @return 更新后的 VO
+     * @return saved view
      */
     @Transactional
     public LocalAccountVO resetGuide() {
@@ -179,9 +214,9 @@ public class LocalAccountService {
     }
 
     /**
-     * 是否已完成新用户引导（跨重启持久化的权威判断）。
+     * Whether the newcomer guide was finished or skipped; the persisted authority across restarts.
      *
-     * @return true 表示已完成或已跳过
+     * @return true when finished
      */
     @Transactional(readOnly = true)
     public boolean isGuideCompleted() {
@@ -190,11 +225,13 @@ public class LocalAccountService {
     }
 
     /**
-     * 标记「界面导览」（GuidedTour）已看过。
-     * <p>为什么落后端：桌面端窗口 origin 每次启动可能不同，localStorage 里的 `tourSeen` 会丢，
-     * 结果每次启动都自动再播一遍导览（与新用户引导叠加时还会互相遮挡）。
+     * Mark the guided tour as seen.
      *
-     * @return 更新后的 VO
+     * <p>Kept server side because the desktop window origin (including its random port) changes per
+     * launch, and local storage is per origin: a local flag replays the tour on every start, and it
+     * also collides with the newcomer guide.</p>
+     *
+     * @return saved view
      */
     @Transactional
     public LocalAccountVO markLayoutTourSeen() {
@@ -204,9 +241,9 @@ public class LocalAccountService {
     }
 
     /**
-     * 重置「界面导览已看过」标记（设置页/教程中心重看导览时可显式重置；当前重看只影响本机）。
+     * Reset the guided tour flag so settings or the tutorial centre can replay it.
      *
-     * @return 更新后的 VO
+     * @return saved view
      */
     @Transactional
     public LocalAccountVO resetLayoutTourSeen() {
@@ -216,32 +253,35 @@ public class LocalAccountService {
     }
 
     /**
-     * 渲染「NPC 个性化档案」文本（供对话功能域注入 NPC system prompt）。
-     * <p>组成：身份/职业/喜好/禁忌 + 自由长文本；全部为空时返回空串（不注入）。</p>
+     * Render the account as the block injected into NPC dialogue prompts.
      *
-     * @return 渲染后的用户档案文本（可为空）
+     * <p>Only the fields the user filled in are written; an empty account contributes nothing
+     * rather than an empty heading.</p>
+     *
+     * @return prompt block, or an empty string when every field is blank
      */
     @Transactional(readOnly = true)
     public String renderNpcProfile() {
         LocalAccount a = find();
         if (a == null) return "";
         StringBuilder sb = new StringBuilder();
-        if (isNotBlank(a.getIdentity())) sb.append("身份：").append(a.getIdentity()).append("\n");
-        if (isNotBlank(a.getOccupation())) sb.append("职业：").append(a.getOccupation()).append("\n");
-        if (isNotBlank(a.getHobbies())) sb.append("喜好：").append(a.getHobbies()).append("\n");
-        if (isNotBlank(a.getTaboos())) sb.append("禁忌（请勿主动提及或冒犯）：").append(a.getTaboos()).append("\n");
-        if (isNotBlank(a.getProfileText())) sb.append("个人档案：").append(a.getProfileText()).append("\n");
+        if (isNotBlank(a.getIdentity())) sb.append("Identity: ").append(a.getIdentity()).append("\n");
+        if (isNotBlank(a.getOccupation())) sb.append("Occupation: ").append(a.getOccupation()).append("\n");
+        if (isNotBlank(a.getHobbies())) sb.append("Interests: ").append(a.getHobbies()).append("\n");
+        if (isNotBlank(a.getTaboos())) sb.append("Taboo (never raise it or trespass on it): ")
+                .append(a.getTaboos()).append("\n");
+        if (isNotBlank(a.getProfileText())) sb.append("Profile: ").append(a.getProfileText()).append("\n");
         String text = sb.toString().trim();
         if (text.isEmpty()) return "";
-        return "【你对用户的了解】\n" + text;
+        return PromptSections.ABOUT_USER + "\n" + text;
     }
 
     /**
-     * 实体转 VO。
+     * Map the entity onto the view object returned by the API.
      *
-     * @param account 本地账户实体
+     * @param account account entity (nullable)
      *
-     * @return 视图对象
+     * @return view object, or null for a null entity
      */
     public LocalAccountVO toVO(LocalAccount account) {
         if (account == null) return null;
@@ -266,7 +306,7 @@ public class LocalAccountService {
         return vo;
     }
 
-    /** 空白判断（null 或全空白视为空） */
+    /** True when the text carries content (null and blank both count as empty). */
     private boolean isNotBlank(String s) {
         return s != null && !s.isBlank();
     }

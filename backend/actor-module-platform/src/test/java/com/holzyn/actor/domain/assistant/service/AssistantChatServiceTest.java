@@ -1,8 +1,8 @@
 package com.holzyn.actor.domain.assistant.service;
 
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiChatResult;
-import com.holzyn.actor.shared.dto.AiUsage;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
+import com.holzyn.actor.shared.dto.ai.AiUsage;
 import com.holzyn.actor.shared.port.AiGateway;
 import com.holzyn.actor.shared.port.IdentityPort;
 import com.holzyn.actor.shared.port.PromptCatalog;
@@ -13,7 +13,7 @@ import com.holzyn.actor.domain.assistant.entity.ActorAssistantMessage;
 import com.holzyn.actor.domain.assistant.vo.AssistantCardVO;
 import com.holzyn.actor.domain.assistant.vo.AssistantSourceVO;
 import com.holzyn.actor.domain.assistant.vo.AssistantSessionVO;
-import com.holzyn.actor.shared.port.WorldGraphPort;
+import com.holzyn.actor.shared.port.world.WorldGraphPort;
 import com.holzyn.actor.shared.view.WorldGraphVO;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -75,7 +75,7 @@ class AssistantChatServiceTest {
         properties.setMaxToolRounds(3);
         chatService = new AssistantChatService(sessionService, toolExecutor, modeResolver, aiChatGateway,
                 worldGraph, currentUserProvider, promptCatalog, new ImmediateTrace(), properties);
-        // M4：干预服务为字段注入（不改变构造签名），测试经反射注入 mock
+        // 干预服务为字段注入（不改变构造签名），测试经反射注入 mock
         interventionService = Mockito.mock(AssistantInterventionService.class);
         ReflectionTestUtils.setField(chatService, "interventionService", interventionService);
 
@@ -252,7 +252,7 @@ class AssistantChatServiceTest {
 
     @Test
     void modeOverridePassedToResolverSeparately() {
-        // M5：modeOverride 独立传入判定（不拼入问题文本），返回的 fact 模式驱动回答
+        // modeOverride 独立传入判定（不拼入问题文本），返回的 fact 模式驱动回答
         when(modeResolver.resolve(anyString(), anyString(), any()))
                 .thenReturn(new AssistantModeResolver.ModeDecision("fact", "沈砚秋在做什么"));
         when(aiChatGateway.chatCompletionJson(any(), any(), isNull(), any(AiChatRequest.class)))
@@ -276,7 +276,7 @@ class AssistantChatServiceTest {
 
     @Test
     void historyDropsJustAppendedCurrentQuestion() {
-        // M5 收尾抓修：chat() 开头已把当前问题落库（appendUserMessage），recentMessages 取到的
+        // 收尾抓修：chat 开头已把当前问题落库（appendUserMessage），recentMessages 取到的
         // 最后一条就是本轮问题；history() 必须剔除它，否则当前问题在消息列表中重复出现两次，
         // 模型会把「上一条提问」误判为自身。此处断言：发送给 AI 的消息里当前问题只出现一次。
         ActorAssistantMessage q1 = msg(1L, "user", "讲讲沈守拙现在的情况");
@@ -363,7 +363,7 @@ class AssistantChatServiceTest {
 
     @Test
     void metaQuestionSkipsWorldContextAndUsesQaMode() {
-        // M5 打磨：自我介绍/寒暄等与当前世界无关的问题——systemPrompt 不注入世界上下文
+        // 打磨：自我介绍/寒暄等与当前世界无关的问题——systemPrompt 不注入世界上下文
         // （不出现「游戏时间」）、模式约束为问答模式（不出现「世界叙事」），并提示 no_tool。
         when(modeResolver.resolve(anyString(), anyString(), any()))
                 .thenReturn(new AssistantModeResolver.ModeDecision("narrative", "介绍一下你自己"));
@@ -378,16 +378,17 @@ class AssistantChatServiceTest {
 
         chatService.chat(1L, 1L, "介绍一下你自己", null, sink());
 
-        // 工具决策请求的 system 提示：含「元问题」与 no_tool 指引，不含世界上下文段（【世界上下文】）
+        // The tool-decision system prompt must carry the meta-question rule and the no_tool hint, and
+        // must not inject the world context section.
         Mockito.verify(aiChatGateway, Mockito.atLeastOnce()).chatCompletionJson(any(), any(), isNull(),
                 Mockito.argThat((AiChatRequest req) -> {
                     String system = req.messages().stream()
                             .filter(m -> "system".equals(m.role()))
                             .map(AiChatRequest.ChatMessage::content)
                             .reduce("", String::concat);
-                    return system.contains("元问题")
+                    return system.contains("Meta question")
                             && system.contains("no_tool")
-                            && !system.contains("【世界上下文】");
+                            && !system.contains("【World context】");
                 }));
     }
 
@@ -449,7 +450,7 @@ class AssistantChatServiceTest {
         }
 
         @Override
-        public com.holzyn.actor.shared.dto.AiCallStamp currentCall() {
+        public com.holzyn.actor.shared.dto.ai.AiCallStamp currentCall() {
             return null;
         }
 

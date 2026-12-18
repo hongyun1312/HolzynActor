@@ -18,9 +18,10 @@
 
 package com.holzyn.actor.domain.world.service;
 
-import com.holzyn.actor.shared.dto.CharacterProfileView;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
 import com.holzyn.actor.shared.util.NpcRefs;
+import com.holzyn.actor.shared.util.PromptSections;
 import com.holzyn.actor.domain.world.config.WorldInfoProperties;
 import com.holzyn.actor.domain.world.entity.ActorInfoDiffusion;
 import com.holzyn.actor.domain.world.entity.ActorInfoPacket;
@@ -141,7 +142,7 @@ public class InfoPerceptionService {
                         ActorInfoDiffusion fake = new ActorInfoDiffusion();
                         fake.setRegion(packet.getOrigin());
                         fake.setReachedGameSecond(day * 86400L);
-                        fake.setRelayedBy("消息源头");
+                        fake.setRelayedBy("the source itself");
                         reached = Map.of(packet.getOrigin(), fake);
                     }
                 } else {
@@ -163,9 +164,10 @@ public class InfoPerceptionService {
                         ? InfoDiffusionService.relayedBy(packet.getId(),
                         diffusionService.parseStringList(packet.getSpreadChannelsJson()), hit.getRegion())
                         : hit.getRelayedBy();
-                String spreadContext = "消息经" + relayed + "从" + (packet.getOrigin() == null
-                        || packet.getOrigin().isBlank() ? "他处" : packet.getOrigin())
-                        + "传来，距事发地" + InfoDiffusionService.formatLi(distKm);
+                String spreadContext = "Word reached you through " + relayed + " from "
+                        + (packet.getOrigin() == null || packet.getOrigin().isBlank() ? "somewhere else"
+                        : packet.getOrigin())
+                        + ", " + InfoDiffusionService.formatLi(distKm) + " from where it happened";
                 String npcLabel = npcLabel(npc);
                 String perceived = distortionService.distortForNpc(projectId, npc.ref(), npcLabel,
                         packet.getId(), packet.getContent(),
@@ -207,17 +209,17 @@ public class InfoPerceptionService {
         if (visible.isEmpty()) {
             return "";
         }
-        StringBuilder sb = new StringBuilder("【世界动态】");
-        int used = 5; // 段头占位预算
+        StringBuilder sb = new StringBuilder(PromptSections.WORLD_CHANGES);
+        int used = 5; // budget already spent on the header
         int budget = props.getInjectBudgetTokens() <= 0 ? 300 : props.getInjectBudgetTokens();
         for (PerceivedPacket p : visible) {
             String text = abbreviate(p.perceivedText() == null ? p.content() : p.perceivedText(),
                     props.getMaxInjectTextLength());
-            String relayed = p.relayedBy() == null || p.relayedBy().isBlank() ? "传闻" : p.relayedBy();
-            String line = "\n· " + (p.region() == null ? "某地" : p.region()) + "：" + text
-                    + "（经" + relayed + "传来）";
+            String relayed = p.relayedBy() == null || p.relayedBy().isBlank() ? "rumour" : p.relayedBy();
+            String line = "\n- " + (p.region() == null ? "somewhere" : p.region()) + ": " + text
+                    + " (relayed through " + relayed + ")";
             if (used + line.length() > budget) {
-                break; // 预算截断（丢弃多余条）
+                break; // over budget: drop the remaining lines
             }
             sb.append(line);
             used += line.length();
@@ -421,7 +423,7 @@ public class InfoPerceptionService {
             }
             sb.append(role);
         }
-        return sb.length() == 0 ? "（未知身份）" : sb.toString();
+        return sb.length() == 0 ? "(unknown identity)" : sb.toString();
     }
 
     /** 列表非空判定。 */

@@ -19,8 +19,8 @@
 package com.holzyn.actor.domain.world.plugin;
 
 import com.holzyn.actor.domain.world.mode.OperatingModeService;
-import com.holzyn.actor.shared.dto.ModeView;
-import com.holzyn.actor.shared.port.OperatingModePort;
+import com.holzyn.actor.shared.dto.world.ModeView;
+import com.holzyn.actor.shared.port.world.OperatingModePort;
 import com.holzyn.actor.shared.util.ModeCapabilityState;
 import com.holzyn.actor.shared.util.OperatingMode;
 import lombok.RequiredArgsConstructor;

@@ -19,9 +19,9 @@
 package com.holzyn.actor.domain.growth.lineage;
 
 import com.holzyn.actor.shared.util.NpcRefs;
-import com.holzyn.actor.shared.dto.NpcDiagnosticView;
+import com.holzyn.actor.shared.dto.character.NpcDiagnosticView;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
-import com.holzyn.actor.shared.port.NpcDiagnosticsPort;
+import com.holzyn.actor.shared.port.character.NpcDiagnosticsPort;
 import com.holzyn.actor.domain.growth.config.GrowthProperties;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -520,7 +520,7 @@ public class LineageService {
     }
 
     /**
-     * 是否可继承（在世 + 非玩家；V1.2 M0 §7.2：玩家不被选为继承人）。
+ * 是否可继承（在世 + 非玩家；V1.2 §7.2：玩家不被选为继承人）。
      *
      * @param projectId 项目 ID
      *

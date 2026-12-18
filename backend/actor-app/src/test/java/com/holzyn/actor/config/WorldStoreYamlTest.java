@@ -20,30 +20,26 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 世界存档存储配置校验（V1.1.2-beta.1 M1）。
+ * Validation of the world save storage configuration.
  *
- * <p>为什么必须有这个测试：本仓库没有任何 {@code @SpringBootTest}（AGENTS.md §8.4-3），
- * yml 键名拼错、占位符写坏、默认值写反都不会被既有套件发现，只在真实启动/真实搬存档时炸。
- * 沿 {@code WorldConfigYamlTest} 先例：只加载 yml，不启 Spring 上下文。</p>
+ * The test is mandatory because this repository has no test that loads the whole context, so a mistyped yml key, a
+ * broken placeholder, or an inverted default is not discovered by the existing suites and only fails on a real start or
+ * when a save is really moved. Following the precedent of the world configuration test, only the yml is loaded and no
+ * Spring context starts.
  *
- * <p>锁定内容：</p>
- * <ol>
- *   <li>{@code holzyn.actor.world-store.*} 键全部存在且默认值符合设计
- *       （root-dir/archive-dir 留空派生、registry-file=holzyn-registry、pool-size=12、
- *       compact-on-close=true、migrate-legacy=true）；</li>
- *   <li><b>allow-multi-mount 必须为 false</b>——单活动世界是"路由上下文丢失也安全"的前提，
- *       这条一旦被改成 true，分档方案的安全性论证整体失效；</li>
- *   <li><b>Flyway 自动装配必须关闭</b>、目录库位置必须走
- *       {@link com.holzyn.actor.domain.worldstore.RegistrySchema#LOCATION}（M3 改程序化，
- *       改回自动装配会让目录库路径与 {@code WorldPaths} 分叉）；</li>
- *   <li>该配置段能被 {@link WorldStoreProperties} 按生产方式绑定（键名与字段对得上）。</li>
- * </ol>
+ * The locked content is as follows. All storage keys exist and their defaults match the design: the root and archive
+ * directories stay empty and are derived, the registry file name, the pool size of 12, compaction on close, and legacy
+ * migration are as designed. Multiple mounting must be false, since a single active world is the premise of routing
+ * safely even after losing context, and turning it on would void the whole safety argument. Flyway auto-configuration
+ * must be off and the catalog location must come from the registry schema constant, because switching back to
+ * auto-configuration would fork the catalog path away from the path resolver. The section binds to the storage
+ * properties class the way production reads it.
  *
- * <p>所属模块：test/config（配置校验）</p>
+ * The class belongs to the configuration tests of the config test module.
  */
 class WorldStoreYamlTest {
 
-    /** 合并加载 application.yml + application-actor.yml（与真实启动的配置合并口径一致） */
+    /** Loads both configuration files merged, in the same order as a real startup merges them. */
     private static StandardEnvironment env() throws IOException {
         List<PropertySource<?>> sources = new YamlPropertySourceLoader()
                 .load("application", new ClassPathResource("application.yml"));
@@ -68,26 +64,21 @@ class WorldStoreYamlTest {
     void worldStoreKeysResolveToDesignDefaults() throws IOException {
         StandardEnvironment env = env();
 
-        // root-dir 留空 → 由 WorldPaths 派生为 <data-dir>/worlds（写死绝对路径会让存档不可搬移）
+        // An empty root directory is derived as a worlds directory under the data directory, since a hard-coded
+        // absolute path would make saves immovable.
         String rootDir = env.getProperty("holzyn.actor.world-store.root-dir");
         assertTrue(rootDir == null || rootDir.isBlank(),
                 "root-dir 默认必须留空（派生 <data-dir>/worlds），实际=" + rootDir);
 
         assertEquals("holzyn-registry", strAt(env, "holzyn.actor.world-store.registry-file"));
-        // D30/D22 实测：4 条会被一个 tick 的并行事务吃干（等满 10s 后 SQL 掉 schema），
-        // 51 岁的角色因此被日检跳过、停在 ANCIENT。这条断言锁的是**生效值**——上一轮只改 Java
-        // 默认值，yml 的 4 仍然覆盖它，真机因此一直没修好。
+        // A real run showed that four connections are consumed by the parallel transactions of one tick, which wait
+        // the full timeout and then lose the schema prefix in the generated SQL, and that a character was skipped by
+        // the daily check and stayed in the ancient stage because of it. This assertion locks the effective value,
+        // since the previous round changed only the Java default while the yml value kept overriding it, and the
+        // problem therefore stayed broken on real machines.
         assertEquals("12", strAt(env, "holzyn.actor.world-store.pool-size"));
         assertEquals("true", strAt(env, "holzyn.actor.world-store.compact-on-close"));
         assertEquals("true", strAt(env, "holzyn.actor.world-store.mirror-refresh-on-open"));
-    }
-
-    @Test
-    @DisplayName("M3 键位：migrate-legacy 默认 true、archive-dir 默认留空派生")
-    void legacyMigrationKeysArePresent() throws IOException {
-        StandardEnvironment env = env();
-        assertEquals("true", strAt(env, "holzyn.actor.world-store.migrate-legacy"),
-                "migrate-legacy 默认必须为 true：升级安装的用户第一次启动就该自动拆库，不该要求手工步骤");
         String archiveDir = env.getProperty("holzyn.actor.world-store.archive-dir");
         assertTrue(archiveDir == null || archiveDir.isBlank(),
                 "archive-dir 默认必须留空（派生 <data-dir>/archive），实际=" + archiveDir);
@@ -102,15 +93,16 @@ class WorldStoreYamlTest {
     }
 
     @Test
-    @DisplayName("M3/R5：Flyway 自动装配关闭，目录库改程序化迁移（6 schema：db/migration/registry）")
+    @DisplayName("R5：Flyway 自动装配关闭，目录库改程序化迁移（7 schema：db/migration/registry）")
     void flywayIsProgrammaticOnRegistryLocation() throws IOException {
         StandardEnvironment env = env();
         assertEquals("false", strAt(env, "spring.flyway.enabled"),
                 "spring.flyway.enabled 必须为 false：自动装配只认 spring.datasource.url，"
                         + "与 WorldPaths 单一派生目录库位置相冲突（会造成世界与索引分处两个目录）");
 
-        // 程序化位置必须指向目录库基线根，且每个 schema 的基线文件真实存在
-        // （改了字符串没改目录 → 启动即失败，这条断言就是那次失败的提前量）
+        // The programmatic location must point at the catalog baseline root and every schema baseline file must really
+        // exist, since changing the string without changing the directory fails at startup and this assertion is the
+        // early warning for that failure.
         assertEquals("classpath:db/migration/registry",
                 com.holzyn.actor.domain.worldstore.RegistrySchema.LOCATION);
         for (String schema : com.holzyn.actor.domain.worldstore.RegistrySchema.SCHEMAS) {
@@ -122,7 +114,8 @@ class WorldStoreYamlTest {
             }
         }
 
-        // spring.datasource.url 降级为兜底，但仍必须指向目录库（指向旧库就等于把旧库当目录库）
+        // The datasource URL is now only a fallback but must still point at the catalog database, since pointing it at
+        // the legacy database would treat that database as the catalog.
         String url = strAt(env, "spring.datasource.url");
         assertTrue(url.contains("holzyn-registry"),
                 "spring.datasource.url 作为兜底也必须指向 holzyn-registry，实际=" + url);
@@ -138,13 +131,13 @@ class WorldStoreYamlTest {
                 .orElseThrow(() -> new AssertionError("world-store 段无法绑定到 WorldStoreProperties"));
 
         assertEquals("holzyn-registry", props.getRegistryFile());
-        // D30：绑定结果必须是 12——这里是「yml 覆盖 Java 默认」的落点，
-        // 上一轮只改了 Java 字段默认值，绑定仍拿到 4，真机因此一直没修好。
+        // The bound value must be 12, since this is where the yml override of the Java default takes effect; the
+        // previous round changed only the Java field default, the binding still produced 4, and the problem therefore
+        // stayed broken on real machines.
         assertEquals(12, props.getPoolSize());
         assertTrue(props.isCompactOnClose());
         assertTrue(props.isMirrorRefreshOnOpen());
         assertFalse(props.isAllowMultiMount(), "allow-multi-mount 绑定结果必须为 false");
-        assertTrue(props.isMigrateLegacy(), "migrate-legacy 绑定结果必须为 true");
         assertTrue(props.getArchiveDir() == null || props.getArchiveDir().isBlank(),
                 "archive-dir 绑定后应为空串（派生），实际=" + props.getArchiveDir());
         assertTrue(props.getRootDir() == null || props.getRootDir().isBlank(),

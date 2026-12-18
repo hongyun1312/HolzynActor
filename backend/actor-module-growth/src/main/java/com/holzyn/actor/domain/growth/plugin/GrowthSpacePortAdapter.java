@@ -20,11 +20,11 @@ package com.holzyn.actor.domain.growth.plugin;
 
 import com.holzyn.actor.domain.growth.space.GrowthSpaceService;
 import com.holzyn.actor.domain.growth.space.GrowthSpaceTrigger;
-import com.holzyn.actor.shared.port.GrowthSpacePort;
+import com.holzyn.actor.shared.port.growth.GrowthSpacePort;
 import org.springframework.beans.factory.ObjectProvider;
 
 /**
- * 「此刻可发生空间」维护面的过渡实现（R7 随 growth 构件收口）。
+ * 「此刻可发生空间」维护面的过渡实现（随 growth 构件收口）。
  *
  * <p><b>为什么空实现而不是抛异常</b>：空间是增强项。空间服务缺席（裁剪装配/单测）时
  * 「保证存在」「渲染段」都只能退化成「什么也不做 / 空串」，与 legacy 里

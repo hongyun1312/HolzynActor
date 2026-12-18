@@ -26,8 +26,8 @@ import com.holzyn.actor.domain.npc.relation.repository.ActorCharacterRelationRep
 import com.holzyn.actor.domain.npc.state.repository.ActorNpcStateRepository;
 import com.holzyn.actor.domain.npc.state.service.NpcActivityStateService;
 import com.holzyn.actor.domain.world.service.WorldClockService;
-import com.holzyn.actor.shared.port.WorldPerceptionPort;
-import com.holzyn.actor.shared.port.WorldViewPort;
+import com.holzyn.actor.shared.port.world.WorldPerceptionPort;
+import com.holzyn.actor.shared.port.world.WorldViewPort;
 import com.holzyn.actor.shared.view.EnvironmentContextVO;
 import com.holzyn.actor.shared.view.WorldViewSnapshot;
 import org.junit.jupiter.api.BeforeEach;
@@ -52,33 +52,34 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * {@link PerceptionService} 的 P3「世界视图单一入口」测试。
+ * Tests for the P3 single entry point of the world view in PerceptionService.
  *
- * <p>钉死三件事：① 有视图时，环境/宏观/生计/时间四项全部来自视图（旧端口与时钟一次都不读）；
- * ② 同一 tick 两个不同角色拿到逐字相同的世界侧文本（同视图）；③ 视图缺席或返回 null 时，
- * 逐端口旧路径仍被调用（可回退，这是 P3 的回归边界）。</p>
+ * Three things are pinned. With a view present, all four parts, environment, macro, livelihood and time, come from the
+ * view and neither the old ports nor the clock are read even once. Within one tick two different characters receive word
+ * for word identical world-side text from the same view. When the view is absent or returns null the old per-port path
+ * is still called, so the change can be rolled back, which is the P3 regression boundary.
  */
 class PerceptionWorldViewTest {
 
-    /** 角色档案仓储（感知自身状态的数据源） */
+    /** The character profile repository, the data source of the perceived own state. */
     private ActorCharacterRepository characterRepository;
 
-    /** 角色关系仓储 */
+    /** The character relationship repository. */
     private ActorCharacterRelationRepository relationRepository;
 
-    /** 角色状态仓储 */
+    /** The character state repository. */
     private ActorNpcStateRepository stateRepository;
 
-    /** 世界时钟（视图缺席时才会被调用） */
+    /** The world clock, called only when the view is absent. */
     private WorldClockService worldClockService;
 
-    /** 世界事件总线 */
+    /** The world event bus. */
     private WorldEventBus worldEventBus;
 
-    /** 旧的世界感知端口（视图缺席时的回退路径） */
+    /** The old world perception port, used as the fallback when the view is absent. */
     private WorldPerceptionPort worldPerceptionPort;
 
-    /** 被测服务 */
+    /** The service under test. */
     private PerceptionService service;
 
     @BeforeEach
@@ -112,7 +113,7 @@ class PerceptionWorldViewTest {
 
         String text = service.buildPerceptionText(1L, "npc:3", 7200L);
 
-        assertTrue(text.contains("【当前环境】视图环境"), "环境段必须来自世界视图：" + text);
+        assertTrue(text.contains("【Environment】视图环境"), "环境段必须来自世界视图：" + text);
         assertTrue(text.contains("【宏观环境】视图宏观"), "宏观段必须来自世界视图：" + text);
         assertTrue(text.contains("【生计压力】视图生计"), "生计段必须来自世界视图：" + text);
         assertFalse(text.contains("旧端口"), "视图在场时不得再读旧端口：" + text);
@@ -131,8 +132,8 @@ class PerceptionWorldViewTest {
         String black = service.buildPerceptionText(1L, "npc:3", 7200L);
         String deer = service.buildPerceptionText(1L, "npc:9", 7200L);
 
-        assertTrue(black.contains("【当前环境】视图环境"));
-        assertTrue(deer.contains("【当前环境】视图环境"));
+        assertTrue(black.contains("【Environment】视图环境"));
+        assertTrue(deer.contains("【Environment】视图环境"));
         assertEquals(worldSideOf(black), worldSideOf(deer),
                 "同一 tick 的两个角色必须看到同一份世界侧文本");
     }
@@ -155,7 +156,7 @@ class PerceptionWorldViewTest {
 
         String text = service.buildPerceptionText(1L, "npc:3", 7200L);
 
-        assertTrue(text.contains("【当前环境】旧端口环境"));
+        assertTrue(text.contains("【Environment】旧端口环境"));
         assertTrue(text.contains("【宏观环境】旧端口宏观"));
         assertTrue(text.contains("【生计压力】旧端口生计"));
         verify(worldPerceptionPort).environmentInjectionSegment(1L, 7200L, 120);
@@ -173,7 +174,7 @@ class PerceptionWorldViewTest {
 
         String text = service.buildPerceptionText(1L, "npc:3", 7200L);
 
-        assertTrue(text.contains("【当前环境】旧端口环境"));
+        assertTrue(text.contains("【Environment】旧端口环境"));
         verify(worldPerceptionPort).environmentInjectionSegment(1L, 7200L, 120);
     }
 
@@ -190,23 +191,21 @@ class PerceptionWorldViewTest {
         verify(worldClockService, never()).gameTimeTextOf(anyLong(), any());
     }
 
-    // ==================== 辅助 ====================
+    // ==================== Helpers ====================
 
     /**
-     * 打桩旧端口的三个世界侧段落。
+     * Stubs the three world-side sections of the old port.
      */
     private void stubLegacyPorts() {
-        when(worldPerceptionPort.environmentInjectionSegment(1L, 7200L, 120)).thenReturn("【当前环境】旧端口环境");
+        when(worldPerceptionPort.environmentInjectionSegment(1L, 7200L, 120)).thenReturn("【Environment】旧端口环境");
         when(worldPerceptionPort.macroDynamicsSegment(1L)).thenReturn("【宏观环境】旧端口宏观");
         when(worldPerceptionPort.livelihoodSegment(1L)).thenReturn("【生计压力】旧端口生计");
     }
 
     /**
-     * 造一个只在指定游戏秒返回同一份快照的端口。
+     * Builds a port that returns the same snapshot only at the given game second and null elsewhere.
      *
-     * @param snapshot 快照
-     *
-     * @return 端口 mock
+     * Returns the port mock.
      */
     private static WorldViewPort viewPort(WorldViewSnapshot snapshot) {
         WorldViewPort port = mock(WorldViewPort.class);
@@ -215,9 +214,7 @@ class PerceptionWorldViewTest {
     }
 
     /**
-     * 造一份定点世界视图（1 号项目、第 7200 游戏秒 = 第 2 小时）。
-     *
-     * @return 世界视图快照
+     * Builds a fixed world view for project 1 at game second 7200, which is the second hour.
      */
     private static WorldViewSnapshot snapshot() {
         EnvironmentContextVO environment = new EnvironmentContextVO();
@@ -225,20 +222,17 @@ class PerceptionWorldViewTest {
         environment.setSeasonName("冬");
         return new WorldViewSnapshot(1L, 7200L, 7200L, 2L,
                 "世界历 0001年01月01日 02时00分", "rain", environment,
-                "【当前环境】视图环境", "【宏观环境】视图宏观", "【生计压力】视图生计");
+                "【Environment】视图环境", "【宏观环境】视图宏观", "【生计压力】视图生计");
     }
 
     /**
-     * 从整段感知文本里截出世界侧三行（环境/宏观/生计），用于「两角色同视图」比对。
-     *
-     * @param text 感知文本
-     *
-     * @return 只含世界侧段的文本
+     * Extracts the three world-side lines, environment, macro and livelihood, from the whole perception text, so the two
+     * characters can be compared on the same view.
      */
     private static String worldSideOf(String text) {
         StringBuilder sb = new StringBuilder();
         for (String line : text.split("\n")) {
-            if (line.startsWith("【当前环境】") || line.startsWith("【宏观环境】")
+            if (line.startsWith("【Environment】") || line.startsWith("【宏观环境】")
                     || line.startsWith("【生计压力】")) {
                 sb.append(line).append('\n');
             }
@@ -247,13 +241,7 @@ class PerceptionWorldViewTest {
     }
 
     /**
-     * 造一个角色档案。
-     *
-     * @param id 角色 ID
-     *
-     * @param name 姓名
-     *
-     * @return 角色实体
+     * Builds a character profile with the given id and name.
      */
     private static ActorCharacter character(long id, String name) {
         ActorCharacter ch = new ActorCharacter();

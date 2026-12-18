@@ -13,26 +13,30 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.holzyn.actor.domain.npc.state.service.NpcStateService;
 
 /**
- * PhysioProfile 单元测试（O6 轨道 G1a：档案 ③ 生理基线 ↔ NPC 状态模块联动）。
+ * Unit tests for PhysioProfile (O6 track G1a: linking the persona physiological baseline with the NPC state module).
  *
- * <p>职责：锁定"生理基线不独立于状态模块"这条要求的可验证证据——</p>
- * <ol>
- *   <li><b>换算正确性</b>：③ 维（代谢/餐制/睡眠需求/作息型/耐痛/耐寒热）→ 个体生效系数；</li>
- *   <li><b>个体睡眠相位</b>：早鸟/中间/夜猫子三类 NPC 的夜间时段各不相同（取代全局统一窗口）；</li>
- *   <li><b>联动生效</b>：同一段时间内，代谢快与代谢慢的 NPC 经 {@link NpcStateService#applyDecay}
- *       衰减出的饥饿值不同——证明档案数值<b>真的驱动</b>了状态模块，而不是写进文本里当装饰；</li>
- *   <li><b>零阻断</b>：脏 JSON / 缺字段回退默认系数，绝不让状态模块停摆。</li>
- * </ol>
- * <p>所属模块：domain/npc/state/service（测试）。</p>
+ * The purpose is to lock in verifiable evidence that the physiological baseline does not live independently of the
+ * state module:
+ *
+ * 1. Conversion correctness, where persona dimension 3 (metabolism, meal cycle, sleep need, chronotype, pain
+ *    tolerance, cold tolerance, heat tolerance) becomes per individual effective coefficients.
+ * 2. Individual sleep phase, where early birds, intermediate types and night owls each get their own night window
+ *    instead of one global window.
+ * 3. Linkage in effect, where a fast and a slow metabolism NPC decay different hunger values over the same stretch of
+ *    time, which proves the persona numbers really drive the state module rather than sitting in text as decoration.
+ * 4. No blocking, where a dirty JSON payload or a missing field falls back to the default coefficients so the state
+ *    module never stalls.
+ *
+ * Module: domain/npc/state/service (tests).
  */
 class PhysioProfileTest {
 
-    /** 档案 ③ 维 JSON → 生效系数（走生产链路：PersonaPhysioViews 解析 + PhysioProfile 换算）。 */
+    /** Turns the persona dimension 3 JSON into effective coefficients through the production path: PersonaPhysioViews parses it and PhysioProfile converts it. */
     private static PhysioProfile fromPhysioJson(String json) {
         return PhysioProfile.from(PersonaPhysioViews.ofJson(json));
     }
 
-    /** 构造一份档案 ③ 维 JSON（字段名 snake_case，与 persona_schema_v2 一致）。 */
+    /** Builds a persona dimension 3 JSON payload whose field names are snake_case, matching persona_schema_v2. */
     private static String physioJson(String metabolism, double mealCycle, double sleepNeed,
                                      String chronotype, int pain, int cold, int heat) {
         return "{"
@@ -46,7 +50,7 @@ class PhysioProfileTest {
                 + "}";
     }
 
-    /** 默认系数：全 1.0，睡眠窗口 22-6（等价于状态模块全局默认，不影响未建档 NPC）。 */
+    /** Default coefficients are all 1.0 with a 22-6 sleep window, which equals the state module global default and leaves NPCs without a dossier unchanged. */
     @Test
     void defaultsAreNeutral() {
         PhysioProfile d = PhysioProfile.defaults();
@@ -60,7 +64,7 @@ class PhysioProfileTest {
         assertEquals(1.0, d.painFactor(), 1e-9);
     }
 
-    /** 缺省/脏数据零阻断：空 JSON、非法 JSON、缺字段都回退默认系数。 */
+    /** Missing or dirty data never blocks: a null JSON, an invalid JSON and a missing field all fall back to the default coefficients. */
     @Test
     void dirtyJsonFallsBackToDefaults() {
         assertEquals(1.0, fromPhysioJson(null).hungerScale(), 1e-9);
@@ -70,7 +74,7 @@ class PhysioProfileTest {
         assertEquals(1.0, PhysioProfile.fromCoefJson("垃圾").hungerScale(), 1e-9);
     }
 
-    /** 换算：代谢慢 → 饿得慢/渴得慢；代谢快 → 全部加速。 */
+    /** Conversion: a slow metabolism slows hunger and thirst, while a fast one speeds everything up. */
     @Test
     void metabolismScalesDecay() {
         PhysioProfile slow = fromPhysioJson(physioJson("slow", 8, 8, "intermediate", 5, 5, 5));
@@ -83,18 +87,18 @@ class PhysioProfileTest {
         assertTrue(fast.thirstScale() > normal.thirstScale(), "代谢快 → 口渴更快");
     }
 
-    /** 换算：餐隔越短 → 饿得越快（以 8 游戏小时为基线）。 */
+    /** Conversion: a shorter meal cycle makes hunger build faster, measured against the eight game hour baseline. */
     @Test
     void mealCycleScalesHunger() {
         PhysioProfile every6 = fromPhysioJson(physioJson("normal", 6, 8, "intermediate", 5, 5, 5));
         PhysioProfile every12 = fromPhysioJson(physioJson("normal", 12, 8, "intermediate", 5, 5, 5));
-        // 8/6 ≈ 1.33；8/12 ≈ 0.67
+        // 8/6 is about 1.33 and 8/12 about 0.67
         assertEquals(1.33, every6.hungerScale(), 0.01);
         assertEquals(0.67, every12.hungerScale(), 0.01);
         assertTrue(every6.hungerScale() > every12.hungerScale(), "吃得勤的人饿得快");
     }
 
-    /** 换算：睡眠需求短 → 精力耗得慢（以 8 小时为基线）。 */
+    /** Conversion: a shorter sleep need drains energy more slowly, measured against the eight hour baseline. */
     @Test
     void sleepNeedScalesEnergy() {
         PhysioProfile lightSleeper = fromPhysioJson(physioJson("normal", 8, 6.0, "intermediate", 5, 5, 5));
@@ -103,7 +107,7 @@ class PhysioProfileTest {
         assertEquals(1.13, heavySleeper.energyScale(), 0.01);
     }
 
-    /** 个体睡眠相位：早鸟 / 中间 / 夜猫子三类各不相同。 */
+    /** Individual sleep phase: early bird, intermediate type and night owl each get a different window. */
     @Test
     void chronotypeShiftsSleepWindow() {
         PhysioProfile early = fromPhysioJson(physioJson("normal", 8, 8, "early_bird", 5, 5, 5));
@@ -114,20 +118,20 @@ class PhysioProfileTest {
         assertEquals(24, owl.sleepStartHour());
         assertEquals(8, owl.sleepEndHour());
 
-        // 21 点：早鸟已入睡，中间型与夜猫子还醒着
+        // At 21:00 the early bird is already asleep while the intermediate type and the night owl are still awake
         assertTrue(early.isSleepWindow(21));
         assertFalse(mid.isSleepWindow(21));
         assertFalse(owl.isSleepWindow(21));
-        // 3 点：三者都在睡
+        // At 03:00 all three are asleep
         assertTrue(early.isSleepWindow(3));
         assertTrue(mid.isSleepWindow(3));
         assertTrue(owl.isSleepWindow(3));
-        // 10 点：都醒着
+        // At 10:00 all three are awake
         assertFalse(early.isSleepWindow(10));
         assertFalse(owl.isSleepWindow(10));
     }
 
-    /** 换算：耐受阈值 → 系数（耐痛高 → 健康侵蚀慢；耐寒低 → 寒冷敏感放大）。 */
+    /** Conversion: tolerance thresholds become coefficients, so high pain tolerance slows health erosion and low cold tolerance amplifies cold sensitivity. */
     @Test
     void toleranceScalesFactors() {
         PhysioProfile hardy = fromPhysioJson(physioJson("normal", 8, 8, "intermediate", 8, 8, 8));
@@ -139,7 +143,7 @@ class PhysioProfileTest {
         assertTrue(frail.painFactor() > hardy.painFactor(), "耐受低 → 健康侵蚀更快");
     }
 
-    /** 系数 JSON 往返无损（落库/读库口径）。 */
+    /** The coefficient JSON survives a round trip unchanged, both as stored and as read back. */
     @Test
     void coefJsonRoundTrip() {
         PhysioProfile p = fromPhysioJson(
@@ -157,15 +161,16 @@ class PhysioProfileTest {
     }
 
     /**
-     * ★ 联动验证（本测试类存在的核心理由）：
-     * 同一段时间、同一份全局配置下，<b>只有生理系数不同</b>的两个 NPC，衰减结果必须不同——
-     * 证明档案 ③ 维数值真正驱动了 NPC 状态模块，而不是"独立出来"的装饰数据。
+     * Linkage check, and the main reason this test class exists: over the same stretch of time and under the same
+     * global configuration, two NPCs that differ only in their physiological coefficients must decay differently,
+     * which proves the persona dimension 3 numbers really drive the NPC state module instead of being decorative data
+     * that lives apart from it.
      */
     @Test
     void applyDecayUsesPerNpcPhysioProfile() {
         NpcStateProperties props = new NpcStateProperties();
-        long from = 12 * 3600L;      // 当日 12:00（白天，三者都醒着）
-        long to = from + 10 * 3600L; // 推进 10 游戏小时
+        long from = 12 * 3600L;      // 12:00 on the current day, in daylight, when all three are awake
+        long to = from + 10 * 3600L; // advance ten game hours
 
         ActorNpcState slow = new ActorNpcState();
         slow.setNpcType("common");
@@ -187,7 +192,7 @@ class PhysioProfileTest {
         assertTrue(fast.getHunger() < slow.getHunger(),
                 "代谢快 + 吃得勤的 NPC 应更饿：fast=" + fast.getHunger() + " slow=" + slow.getHunger());
 
-        // 无系数的 NPC 等价于全局默认（defaults 全 1.0）
+        // An NPC without coefficients equals the global default, whose values are all 1.0
         ActorNpcState plain = new ActorNpcState();
         plain.setNpcType("common");
         plain.setHunger(70);
@@ -198,13 +203,13 @@ class PhysioProfileTest {
     }
 
     /**
-     * ★ 联动的第二重验证：个体睡眠相位会让"同一时刻"的两个 NPC 走不同分支
-     * （一个在恢复精力，一个在消耗精力）。
+     * The second linkage check: an individual sleep phase sends two NPCs down different branches at the same instant,
+     * so one recovers energy while the other keeps spending it.
      */
     @Test
     void applyDecayHonoursIndividualSleepWindow() {
         NpcStateProperties props = new NpcStateProperties();
-        // 21:00 → 23:00：早鸟（21-5）应进入睡眠恢复，中间型（22-6）22 点后进入，夜猫子（24-8）仍在醒着
+        // From 21:00 to 23:00 the early bird (21-5) should be in sleep recovery, the intermediate type (22-6) enters after 22:00, and the night owl (24-8) is still awake
         long from = 21 * 3600L;
         long to = 23 * 3600L;
 
@@ -217,7 +222,7 @@ class PhysioProfileTest {
         assertTrue(owl.getEnergy() < 40, "夜猫子在 21-23 点仍清醒，精力应继续下降，实际 " + owl.getEnergy());
     }
 
-    /** 构造带指定作息型与初始精力的状态行。 */
+    /** Builds a state row with the given chronotype and starting energy. */
     private static ActorNpcState stateWith(String chronotype, int energy) {
         ActorNpcState st = new ActorNpcState();
         st.setNpcType("common");

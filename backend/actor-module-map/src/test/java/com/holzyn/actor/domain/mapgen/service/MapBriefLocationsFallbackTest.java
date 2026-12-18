@@ -22,9 +22,9 @@ import com.holzyn.actor.domain.mapgen.config.MapGenProperties;
 import com.holzyn.actor.domain.mapgen.model.WorldMapBrief;
 import com.holzyn.actor.domain.worldmap.entity.ActorNpcHome;
 import com.holzyn.actor.domain.worldmap.repository.ActorNpcHomeRepository;
-import com.holzyn.actor.shared.dto.WorldLocationView;
-import com.holzyn.actor.shared.port.LocationQueryPort;
-import com.holzyn.actor.shared.port.WorldSeedPort;
+import com.holzyn.actor.shared.dto.world.WorldLocationView;
+import com.holzyn.actor.shared.port.world.LocationQueryPort;
+import com.holzyn.actor.shared.port.worldgen.WorldSeedPort;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -38,7 +38,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
- * S0b 契约的「世界地点兜底」单测（P6-B1 根因回归）。
+ * S0b 契约的「世界地点兜底」单测（P6- 根因回归）。
  *
  * <p><b>失败现场</b>：{@code mapgen.ai-enabled=false} 时旧实现直接用
  * {@link WorldMapBrief#genericFallback(int)}（只有户数、没有任何设施）。于是机制兜底地图只生成

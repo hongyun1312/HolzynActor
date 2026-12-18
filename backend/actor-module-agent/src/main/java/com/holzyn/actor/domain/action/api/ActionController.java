@@ -20,15 +20,15 @@ package com.holzyn.actor.domain.action.api;
 
 import com.holzyn.actor.shared.error.BizException;
 import com.holzyn.actor.shared.port.IdentityPort;
-import com.holzyn.actor.shared.dto.ActionLogView;
-import com.holzyn.actor.shared.dto.ActionPlanView;
-import com.holzyn.actor.shared.dto.CharacterProfileView;
+import com.holzyn.actor.shared.dto.character.ActionLogView;
+import com.holzyn.actor.shared.dto.agent.ActionPlanView;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
 import com.holzyn.actor.shared.error.R;
-import com.holzyn.actor.shared.port.ActionLogPort;
-import com.holzyn.actor.shared.port.ActionPlanCommandPort;
-import com.holzyn.actor.shared.port.ActionPlanPort;
+import com.holzyn.actor.shared.port.character.ActionLogPort;
+import com.holzyn.actor.shared.port.character.ActionPlanCommandPort;
+import com.holzyn.actor.shared.port.agent.ActionPlanPort;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
-import com.holzyn.actor.shared.port.ProjectPort;
+import com.holzyn.actor.shared.port.project.ProjectPort;
 import com.holzyn.actor.domain.agent.runtime.AgentRuntime;
 import com.holzyn.actor.domain.action.service.ActionSseHub;
 import lombok.RequiredArgsConstructor;
@@ -70,8 +70,8 @@ public class ActionController {
     private final ActionLogPort actionLogPort;
     private final CharacterQueryPort characterQueryPort;
     /** 旧对话读写面（P125 契约，世界事件时间线不再直连会话/消息仓储） */
-    private final com.holzyn.actor.shared.port.ConversationPort conversationPort;
-    private final com.holzyn.actor.shared.port.ProjectPort projectPort;
+    private final com.holzyn.actor.shared.port.dialogue.ConversationPort conversationPort;
+    private final com.holzyn.actor.shared.port.project.ProjectPort projectPort;
     private final IdentityPort currentUserProvider;
     private final ObjectMapper objectMapper;
 
@@ -170,7 +170,7 @@ public class ActionController {
 
         List<ActionPlanView> plans = List.of();
         List<ActionLogView> logs = List.of();
-        List<com.holzyn.actor.shared.dto.ConversationTurnView> events = List.of();
+        List<com.holzyn.actor.shared.dto.dialogue.ConversationTurnView> events = List.of();
         if (!ids.isEmpty()) {
             plans = actionPlanPort.plansOfCharacters(ids);
             logs = actionLogPort.logsOfCharacters(ids);
@@ -183,7 +183,7 @@ public class ActionController {
             // 世界事件：该项目全部会话的 event 消息
             List<Long> convIds = conversationPort
                     .conversationsOfProjectAndUser(projectId, currentUserProvider.currentUserId())
-                    .stream().map(com.holzyn.actor.shared.dto.ConversationView::id).toList();
+                    .stream().map(com.holzyn.actor.shared.dto.dialogue.ConversationView::id).toList();
             if (!convIds.isEmpty()) {
                 events = conversationPort.turnsOfType(convIds, "event");
             }
@@ -193,7 +193,7 @@ public class ActionController {
         LocalDateTime end = parseDate(endDate, false);
         List<ActionPlanView> filteredPlans = filterPlansByTime(plans, start, end);
         List<ActionLogView> filteredLogs = filterLogsByTime(logs, start, end);
-        List<com.holzyn.actor.shared.dto.ConversationTurnView> filteredEvents =
+        List<com.holzyn.actor.shared.dto.dialogue.ConversationTurnView> filteredEvents =
                 filterEventsByTime(events, start, end);
 
         Map<String, Object> result = new LinkedHashMap<>();
@@ -310,7 +310,7 @@ public class ActionController {
      *
      * @return 视图 Map
      */
-    private Map<String, Object> eventVO(com.holzyn.actor.shared.dto.ConversationTurnView e) {
+    private Map<String, Object> eventVO(com.holzyn.actor.shared.dto.dialogue.ConversationTurnView e) {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("id", e.id());
         m.put("conversationId", e.conversationId());
@@ -332,7 +332,7 @@ public class ActionController {
      */
     private List<Map<String, Object>> mergeTimeline(List<ActionPlanView> plans,
                                                     List<ActionLogView> logs,
-                                                    List<com.holzyn.actor.shared.dto.ConversationTurnView> events) {
+                                                    List<com.holzyn.actor.shared.dto.dialogue.ConversationTurnView> events) {
         List<Map<String, Object>> nodes = new ArrayList<>();
         for (ActionPlanView p : plans) {
             Map<String, Object> n = planVO(p);
@@ -340,7 +340,7 @@ public class ActionController {
             n.put("time", p.plannedTime() != null ? p.plannedTime() : p.createdAt());
             nodes.add(n);
         }
-        for (com.holzyn.actor.shared.dto.ConversationTurnView e : events) {
+        for (com.holzyn.actor.shared.dto.dialogue.ConversationTurnView e : events) {
             Map<String, Object> n = eventVO(e);
             n.put("kind", "event");
             n.put("time", e.createdAt());
@@ -397,8 +397,8 @@ public class ActionController {
     /**
      * 按时间范围过滤世界事件（依据 created_at）。
      */
-    private List<com.holzyn.actor.shared.dto.ConversationTurnView> filterEventsByTime(
-            List<com.holzyn.actor.shared.dto.ConversationTurnView> events, LocalDateTime start, LocalDateTime end) {
+    private List<com.holzyn.actor.shared.dto.dialogue.ConversationTurnView> filterEventsByTime(
+            List<com.holzyn.actor.shared.dto.dialogue.ConversationTurnView> events, LocalDateTime start, LocalDateTime end) {
         return events.stream()
                 .filter(e -> (start == null || !e.createdAt().isBefore(start))
                         && (end == null || !e.createdAt().isAfter(end)))

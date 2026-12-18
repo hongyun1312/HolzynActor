@@ -22,10 +22,10 @@ import com.holzyn.actor.domain.sandbox.entity.ActorSandboxState;
 import com.holzyn.actor.domain.sandbox.repository.ActorSandboxStateRepository;
 import com.holzyn.actor.domain.worldmap.service.WorldMapQueryService;
 import com.holzyn.actor.domain.worldmap.vo.WorldMapVO;
-import com.holzyn.actor.shared.dto.MapHome;
-import com.holzyn.actor.shared.dto.MapPosition;
-import com.holzyn.actor.shared.dto.SandboxStateView;
-import com.holzyn.actor.shared.port.MapQueryPort;
+import com.holzyn.actor.shared.dto.map.MapHome;
+import com.holzyn.actor.shared.dto.map.MapPosition;
+import com.holzyn.actor.shared.dto.map.SandboxStateView;
+import com.holzyn.actor.shared.port.map.MapQueryPort;
 
 import java.util.ArrayList;
 import java.util.List;

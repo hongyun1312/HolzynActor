@@ -25,7 +25,7 @@ import java.time.LocalDateTime;
 
 /**
  * 地图要素（表 actor_map_feature）——<b>几何层</b>：一栋房、一块田、一片林、一座桥、一个码头。
- * <p>与语义层的分工（用户决策 #11）：{@code actor_world_location} 回答「青禾家住哪」
+ * <p>与语义层的分工（用户决策 #11）：{@code actor_world_location} 回答「某户人家住哪」
  * （名字级的公共地点），本表回答「那间屋子的墙在哪个米数」。两层用 {@link #code}
  * 与 {@link #locationCode} 关联，不互为外键——地点可以没有建筑，建筑也可以不属于任何命名地点。</p>
  * <p>坐标一律米：{@link #posX}/{@link #posZ} 是<b>占地面中心</b>，{@link #sizeW}/{@link #sizeD}
@@ -182,7 +182,7 @@ public class ActorMapFeature {
     private String regionCode;
 
     /**
-     * 归属住所（actor_npc_home.id 的字符串形式；V5 / M6 的核心列）。
+ * 归属住所（actor_npc_home.id 的字符串形式；V5 / 的核心列）。
      *
      * <p>这一列让「世界数据里的 12 个住所」与「图上的 12 栋主屋」真正绑定：
      * 角色可以顺着 {@code owner_home_ref} 找到自己家那栋房子，房子也能反查住着谁。
@@ -214,11 +214,11 @@ public class ActorMapFeature {
     private LocalDateTime updatedAt;
 
     /** 插入前回调。 */
-    /** 世界时间轴（游戏秒）：R5 起由 {@code WorldTimeListener} 统一填充，读不到时钟写 0 并告警。 */
+    /** 世界时间轴（游戏秒）： 起由 {@code WorldTimeListener} 统一填充，读不到时钟写 0 并告警。 */
     @Column(name = "game_second")
     private Long gameSecond;
 
-    /** 乐观锁版本号（R5 标准列）：JPA {@code @Version} 维护，每次更新 +1。 */
+    /** 乐观锁版本号（标准列）：JPA {@code @Version} 维护，每次更新 +1。 */
     @Version
     @Column(name = "row_version", nullable = false)
     private long rowVersion;

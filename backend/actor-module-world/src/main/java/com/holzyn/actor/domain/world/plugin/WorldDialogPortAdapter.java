@@ -20,15 +20,15 @@ package com.holzyn.actor.domain.world.plugin;
 
 import com.holzyn.actor.domain.world.dialog.model.DialogRound;
 import com.holzyn.actor.domain.world.dialog.service.DialogWorldService;
-import com.holzyn.actor.shared.dto.WorldDialogRound;
-import com.holzyn.actor.shared.port.WorldDialogPort;
+import com.holzyn.actor.shared.dto.world.WorldDialogRound;
+import com.holzyn.actor.shared.port.world.WorldDialogPort;
 
 /**
  * {@link WorldDialogPort} 的过渡实现。
  *
  * <p><b>为什么住在 legacy</b>：{@code DialogWorldService} 与 {@code DialogRound} 仍属 legacy 的
- * {@code domain.world.dialog} 包（B5 尚未迁出的 130 个文件之一）；插件不允许反向依赖 legacy，
- * 所以「契约 record → legacy builder」这段映射只能暂时放这里，R7 随 {@code transition} 一起清零。</p>
+ * {@code domain.world.dialog} 包（尚未迁出的 130 个文件之一）；插件不允许反向依赖 legacy，
+ * 所以「契约 record → legacy builder」这段映射只能暂时放这里， 随 {@code transition} 一起清零。</p>
  *
  * <p><b>行为等价性</b>：三个方法都是 1:1 直调，唯一加工是字段搬运：</p>
  * <ul>

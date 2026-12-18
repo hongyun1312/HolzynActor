@@ -18,25 +18,27 @@
 
 package com.holzyn.actor.domain.growth.persona;
 
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiChatResult;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
 import com.holzyn.actor.shared.port.AiGateway;
 import com.holzyn.actor.domain.growth.config.GrowthPersonaProperties;
-import com.holzyn.actor.shared.dto.CharacterRelationView;
-import com.holzyn.actor.shared.dto.NpcDiagnosticView;
+import com.holzyn.actor.shared.dto.character.CharacterRelationView;
+import com.holzyn.actor.shared.dto.character.NpcDiagnosticView;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
-import com.holzyn.actor.shared.port.NpcDiagnosticsPort;
-import com.holzyn.actor.shared.dto.AiUsageRecord;
-import com.holzyn.actor.shared.dto.PromptVars;
+import com.holzyn.actor.shared.port.character.NpcDiagnosticsPort;
+import com.holzyn.actor.shared.dto.ai.AiUsageRecord;
+import com.holzyn.actor.shared.dto.platform.PromptVars;
 import com.holzyn.actor.shared.port.IdentityPort;
 import com.holzyn.actor.shared.port.PromptCatalog;
 import com.holzyn.actor.shared.port.TraceContextPort;
 import com.holzyn.actor.shared.port.UsageMeter;
-import com.holzyn.actor.shared.dto.WorldLocationView;
+import com.holzyn.actor.shared.util.PromptPhrases;
+import com.holzyn.actor.shared.util.LifeCondition;
+import com.holzyn.actor.shared.dto.world.WorldLocationView;
 
-import com.holzyn.actor.shared.dto.ClockView;
+import com.holzyn.actor.shared.dto.world.ClockView;
 
-import com.holzyn.actor.shared.port.LocationQueryPort;
+import com.holzyn.actor.shared.port.world.LocationQueryPort;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -54,45 +56,31 @@ import java.util.function.BiConsumer;
 import com.holzyn.actor.domain.growth.persona.service.PersonaService;
 
 /**
- * 角色档案 AI 两段式建档服务。
- * <p><b>职责</b>：给一个<b>已存在</b>{@code actor_profile} 行的 NPC，用两段式 AI 生成完整 11 维档案并落库。
- * 这是"AI 全量生成 20 人 11 维档案"的核心链路（青禾村基线世界），也是世界创建期"创意发散生成全量初始化世界"
- * 与存量迁移补全的共用通道——<b>全系统只有这一条 AI 建档链路</b>（旧的 {@code character_card_gen} 角色卡
- * Schema 已在 废弃，模板已迁到 v2 输出契约；{@code CharacterCardService} 的生成路径应 delegate 到本服务）。</p>
- * <p><b>两段式分工</b>：</p>
- * <ul>
- * <li><b>段 A</b>（{@code persona_bootstrap_fill_a}）→ ①身份与社会、②外貌与体质、④气质与人格、
- * ⑤价值观与动机、⑨经历与创伤；</li>
- * <li><b>段 B</b>（{@code persona_bootstrap_fill_b}）→ ③生理基线、⑥能力与知识、⑦语言与表达、
- * ⑧习惯与日常、⑩发育·遗传·谱系、⑪社会面具。</li>
- * </ul>
- * <p>为什么要分段：一次让模型产出 11 维会同时触发"上下文锚定"与"个体发明"两种相反的要求，
- * 输出会被压扁成泛泛之谈；分段后每段只带一种主导要求，
- * 且单段可独立重试（段 A 失败不影响其它 NPC，段 B 失败可单独补跑）。</p>
- * <p><b>分层约束（"受控幻觉"，Prompt 内显式传达两种强度）</b>：</p>
- * <ul>
- * <li><b>非耦合维</b>（②外貌体质、④人格、⑦语言、⑪面具）→ <b>鼓励大胆创造</b>，具体到可感知细节
- * （疤痕/老花/口音/称呼/小动作/面具切换阈值）——这是"个体辨识度"的唯一来源；</li>
- * <li><b>耦合维</b>（①身份与社会、③生理基线、⑥能力知识、⑧习惯日常、⑨经历、⑩发育谱系）→
- * <b>严格锚定既有模块数据</b>：① 贴世界观 + 角色主表结构列 + 地点表；③ 与状态模块生理参数口径一致
- * （睡眠/代谢/餐制取值在合理范围，且<b>说明它是 per-NPC 参数来源</b>）；⑥ 落在世界观允许的知识范围内
- * （不得出现超出时代的技术/概念）；⑧ 与计划模块的日程粒度兼容；⑨ 能挂到记忆/编年史上；
- * ⑩ 与关系的谱系类型兼容。</li>
- * </ul>
- * <p>约束强度由模板正文承担（模板是本规则的唯一载体），本类负责把"锚定材料"（世界观/骨架/锚定文本/
- * 地点/关系/段 A 结果）如实喂进去——<b>模型只能锚定它看得见的东西</b>。</p>
- * <p><b>落库路径（唯一）</b>：一律
- * 由它按 {@code _sources} 分派：③ 生理基线 → {@code actor_state.physio_json}（并立即换算生效系数）、
- * ⑤ 目标 → {@code actor_goal}、⑥ 知识领域/盲区 → {@code actor_knowledge_doc}，其余 PERSONA 字段留在
- * {@code actor_profile.persona_json}。<b>本类绝不自己拼 persona_json</b>（一旦自拼就会出现"两套落库"，
- * 生理基线/目标/知识立刻产生双源）。</p>
- * <p><b>零阻断</b>：AI 超时、返回非法 JSON、指定维度全空、角色行不存在、savePersona 未生效——
- * 一律 {@code log.warn} 后返回 {@code null}，<b>不抛异常</b>（建档是批处理的一环，单个 NPC 的模型抖动
- * 不允许打断整批 20 人）。解析失败的原始输出会截断 500 字符记 warn，便于定位是模板问题还是模型问题。</p>
- * <p><b>事务说明</b>：本类公开方法<b>不加</b>{@code @Transactional}——两段 AI 调用耗时可达数十秒，
- * 事务内持连接会堵住世界 tick 与其它写库；落库由 {@link PersonaService#savePersona} 自身的短事务承担。
- * 因此"段 A 已落库、段 B 失败"是可能的中间态，这是刻意的（保留已得维度，符合 §7 的 partial 口径），
- * 可单独重跑 {@link #fillB} 补齐。</p>
+ * Two-stage AI bootstrap for a character profile: given an existing {@code actor_profile} row, fill
+ * the full eleven-dimension profile and persist it. This is the only AI bootstrap path in the
+ * system, shared by world creation and by backfilling existing worlds.
+ *
+ * <p>Stage A ({@code persona_bootstrap_fill_a}) covers identity, appearance, personality, values
+ * and experience; stage B ({@code persona_bootstrap_fill_b}) covers physiology, ability, voice,
+ * habits, development and the social mask. Asking for all eleven at once flattens the output,
+ * because anchoring to existing data and inventing individual detail pull in opposite directions;
+ * one stage carries one dominant demand and can be retried on its own.</p>
+ *
+ * <p>Coupling decides the constraint strength, and the templates carry it: appearance, personality,
+ * voice and mask may be invented boldly down to sensory detail, which is the only source of
+ * individuality; identity, physiology and the remaining coupled dimensions must stay anchored to
+ * the module data the model can actually see. This class only feeds that material in - world,
+ * skeleton, anchor text, places, relations and the stage A result.</p>
+ *
+ * <p>Everything is persisted through {@link PersonaService#savePersona}, which dispatches by
+ * {@code _sources}. This class never assembles persona_json itself; doing so would create a second
+ * write path and give physiology, goals and knowledge two sources of truth.</p>
+ *
+ * <p>Nothing here fails loudly: a timeout, illegal JSON, an empty dimension or a missing row logs a
+ * warning and returns null, because a bootstrap runs in batches and one shaky model answer must not
+ * stop the other characters. The methods are not transactional either: the two AI calls can take
+ * tens of seconds, and holding a connection would block the world tick. A half-filled profile is an
+ * accepted intermediate state and can be completed by calling {@link #fillB} again.</p>
  */
 @Slf4j
 @Service
@@ -142,21 +130,22 @@ public class PersonaBootstrapService {
     /** 段 A 结果回灌段 B 的上限 */
     private static final int PERSONA_A_MAX = 6000;
 
-    /** 锚定文本缺失时进 Prompt 的占位提示（"没有锚定"本身也是一条必须传达给模型的约束） */
+    /** Placeholder handed to the model when no anchor text exists; "no anchor" is itself a constraint. */
     private static final String ANCHOR_MISSING_HINT =
-            "（开发者未提供锚定文本：本角色只有骨架结构列，请在骨架与世界观允许的范围内合理构建，"
-                    + "不得发明影响他人或世界史的经历）";
+            "(the developer provided no anchor text: this character has only the structured skeleton"
+                    + " columns, so build within what the skeleton and the world allow, and invent no"
+                    + " experience that affects other people or the world's history)";
 
     /** 角色档案只读面（结构列/锚定文本/当前档案版本； 起不再直连实体仓储） */
     private final NpcDiagnosticsPort npcDiagnosticsPort;
     /** 世界观（① 的锚定依据） */
-    private final com.holzyn.actor.shared.port.WorldSeedPort worldSeedPort;
+    private final com.holzyn.actor.shared.port.worldgen.WorldSeedPort worldSeedPort;
     /** 地点仓库（① 的地名/活动范围的锚定依据） */
     private final LocationQueryPort worldLocationRepository;
     /** 社会关系只读面（⑨ 经历与 ⑩ 谱系的兼容依据） */
     private final CharacterQueryPort characterQueryPort;
     /** 世界时钟仓库（只读：记录生成时的世界时刻，供审计回溯） */
-    private final com.holzyn.actor.shared.port.WorldRuntimePort worldRuntimePort;
+    private final com.holzyn.actor.shared.port.world.WorldRuntimePort worldRuntimePort;
     /** 档案服务（唯一的落库出口：按 _sources 分派 + 版本自增 + 落库前剥离模块权威维） */
     private final PersonaService personaService;
     /** 档案校验器 */
@@ -172,15 +161,16 @@ public class PersonaBootstrapService {
     /** 建档幂等配置（默认 true=非 force 路径复用既有档案，基线还原不再重跑 43 次引导） */
     private final GrowthPersonaProperties growthPersonaProperties;
 
-    /** AI 调用埋点（原 AiCallContext；null=未装配直接执行）。 */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    /**
+ * AI 调用埋点（原 AiCallContext）。
+     */
+    @org.springframework.beans.factory.annotation.Autowired
     private TraceContextPort traceContextPort;
 
     /** AI 调用埋点包装（null=未装配直接执行）。 */
     private AiChatResult traceCall(String scene, Long characterId, int attempt,
                                    java.util.function.Supplier<AiChatResult> call) {
-        return traceContextPort == null ? call.get()
-                : traceContextPort.traceAiCall(scene, characterId, attempt, call);
+        return traceContextPort.traceAiCall(scene, characterId, attempt, call);
     }
 
     /**
@@ -273,19 +263,19 @@ public class PersonaBootstrapService {
     /** 前序维度回灌上限（控 Prompt 体量；① 在最前，超长时优先保留被引用最多的早期维度） */
     private static final int PERSONA_SO_FAR_MAX = 12000;
 
-    /** 11 维中文名（仅任务段的可读提示；字段契约仍以模板第二节为准） */
+    /** Readable name of each of the eleven dimensions, used only in the task segment. */
     private static final Map<String, String> DIM_LABELS = Map.ofEntries(
-            Map.entry(PersonaSchema.Dims.IDENTITY, "身份与社会"),
-            Map.entry(PersonaSchema.Dims.APPEARANCE, "外貌与体质"),
-            Map.entry(PersonaSchema.Dims.PHYSIO, "生理基线"),
-            Map.entry(PersonaSchema.Dims.PERSONALITY, "气质与人格"),
-            Map.entry(PersonaSchema.Dims.VALUES, "价值观与动机"),
-            Map.entry(PersonaSchema.Dims.ABILITY, "能力与知识"),
-            Map.entry(PersonaSchema.Dims.VOICE, "语言与表达"),
-            Map.entry(PersonaSchema.Dims.HABITS, "习惯与日常"),
-            Map.entry(PersonaSchema.Dims.EXPERIENCE, "经历与创伤"),
-            Map.entry(PersonaSchema.Dims.DEVELOPMENT, "发育·遗传·谱系"),
-            Map.entry(PersonaSchema.Dims.MASK, "社会面具"));
+            Map.entry(PersonaSchema.Dims.IDENTITY, "identity and social standing"),
+            Map.entry(PersonaSchema.Dims.APPEARANCE, "appearance and physique"),
+            Map.entry(PersonaSchema.Dims.PHYSIO, "physiological baseline"),
+            Map.entry(PersonaSchema.Dims.PERSONALITY, "temperament and personality"),
+            Map.entry(PersonaSchema.Dims.VALUES, "values and motives"),
+            Map.entry(PersonaSchema.Dims.ABILITY, "ability and knowledge"),
+            Map.entry(PersonaSchema.Dims.VOICE, "language and expression"),
+            Map.entry(PersonaSchema.Dims.HABITS, "habits and daily life"),
+            Map.entry(PersonaSchema.Dims.EXPERIENCE, "experience and trauma"),
+            Map.entry(PersonaSchema.Dims.DEVELOPMENT, "development, heredity and lineage"),
+            Map.entry(PersonaSchema.Dims.MASK, "social mask"));
 
     /**
      * 逐维建档（前缀缓存友好版）：同一角色的 11 次调用共用一段逐字节一致的静态前缀。
@@ -342,7 +332,7 @@ public class PersonaBootstrapService {
         String characterBase = renderDimCharacterBase(ch, anchorForPrompt, pid, profileId);
         String systemMessage = promptTemplateService.systemMessage(uid, pid, SCENE_DIM, null);
         if (systemMessage.isBlank()) {
-            systemMessage = "你只输出严格的 JSON，不输出任何其他文字。DO NOT OUTPUT ANYTHING OTHER THAN VALID JSON.";
+            systemMessage = PromptPhrases.JSON_ONLY;
         }
         // 累加器：{"schema_version":2,"dims":{...}}（逐维写入，最后一次落库）
         ObjectNode root = PersonaJson.mapper().createObjectNode();
@@ -355,15 +345,24 @@ public class PersonaBootstrapService {
         for (int i = 0; i < PersonaSchema.ALL_DIMS.size(); i++) {
             String dim = PersonaSchema.ALL_DIMS.get(i);
             String soFar = dimsNode.size() == 0
-                    ? "（本次是第 1 维，暂无前序维度：请完全依据第一节世界观与第三节角色基础信息生成）"
+                    ? "(this is dimension 1, so there are no earlier dimensions yet: rely entirely on"
+                            + " the world in section 1 and the character material in section 3)"
                     : truncate(dimsNode.toString(), PERSONA_SO_FAR_MAX);
             Map<String, Object> ph = new LinkedHashMap<>();
+            ph.put("language_directive", languageDirective(pid));
             ph.put("world_setting", world);
             ph.put("character_base", characterBase);
             ph.put("persona_so_far", soFar);
             ph.put("dim_task", renderDimTask(i, dim));
             String prompt = promptTemplateService.render(uid, pid,
                     PromptCatalog.CODE_PERSONA_DIM, PromptVars.fromMap(ph));
+            if (prompt == null) {
+                prompt = "";
+            }
+            String life = LifeCondition.promptBlock(pid == null ? 0L : pid, ch.name());
+            if (!life.isBlank()) {
+                prompt = prompt + "\n\n" + life;
+            }
             boolean ok = false;
             for (int attempt = 1; attempt <= MAX_RETRY && !ok; attempt++) {
                 long attemptStart = System.currentTimeMillis();
@@ -491,44 +490,34 @@ public class PersonaBootstrapService {
     }
 
     /**
-     * 逐维建档的"角色基础原始信息"段：项目级材料（地点、关系）在前，角色级材料（骨架、锚定）在后。
-     * <p>顺序是缓存策略的一部分：同项目内所有角色共享"地点 + 关系"这段，排在最前能让后建的角色
-     * 复用前一个角色已经预填过的更长的前缀。</p>
+     * The raw character material for per-dimension bootstrap: project-level material (places,
+     * relations) first, character-level material (skeleton, anchor) after it.
      *
-     * @param ch 角色行
-     *
-     * @param anchorForPrompt 进 Prompt 的锚定文本（已兜底占位）
-     *
-     * @param projectId 项目 ID
-     *
-     * @param profileId 本角色 ID
-     *
-     * @return 角色基础原始信息文本
+     * <p>The order is part of the caching strategy: every character of a project shares the
+     * place and relation block, so putting it first lets each later character reuse the prefix the
+     * previous one already warmed.</p>
      */
     private String renderDimCharacterBase(NpcDiagnosticView ch, String anchorForPrompt, Long projectId, Long profileId) {
         StringBuilder sb = new StringBuilder();
-        sb.append("【项目背景·已有地点清单】\n").append(renderLocations(projectId)).append("\n\n");
-        sb.append("【项目背景·本角色已有关系】\n").append(renderRelations(projectId, profileId)).append("\n\n");
-        sb.append("【本角色骨架（结构列，权威数据，不可更改，只能与之相容）】\n").append(buildSkeleton(ch)).append("\n\n");
-        sb.append("【本角色锚定文本（开发者已写内容，必须完整保留其事实）】\n").append(anchorForPrompt);
+        sb.append("【Project context: known places】\n").append(renderLocations(projectId)).append("\n\n");
+        sb.append("【Project context: this character's existing relations】\n")
+                .append(renderRelations(projectId, profileId)).append("\n\n");
+        sb.append("【This character's skeleton (structured columns: authoritative, unchangeable,"
+                + " stay compatible with them)】\n").append(buildSkeleton(ch)).append("\n\n");
+        sb.append("【This character's anchor text (written by the developer: keep every fact of it)】\n")
+                .append(anchorForPrompt);
         return sb.toString();
     }
 
-    /**
-     * 本次任务段（固定放 Prompt 最后一段，避免把易变内容前置破坏前缀缓存）。
-     *
-     * @param index 维度序号（0 基）
-     *
-     * @param dim 维度键名
-     *
-     * @return 任务文本
-     */
+    /** The task segment, deliberately last so the volatile content never breaks the prefix cache. */
     private String renderDimTask(int index, String dim) {
         String label = DIM_LABELS.getOrDefault(dim, dim);
-        return "现在只生成第 " + (index + 1) + "/11 维：" + dim + "（" + label + "）。\n"
-                + "要求：严格照抄第二节该维的字段契约与示例结构；只输出形如 "
-                + "{\"dims\":{\"" + dim + "\":{ ... }}} 的 JSON；"
-                + "不要输出其它维度、不要输出 schema_version/_sources/generated_by 等顶层键、不要输出任何解释文字。";
+        return "Generate dimension " + (index + 1) + "/11 only: " + dim + " (" + label + ").\n"
+                + "Copy the field contract and the example structure for this dimension from section 2"
+                + " exactly; output only JSON shaped like "
+                + "{\"dims\":{\"" + dim + "\":{ ... }}}; "
+                + "do not output other dimensions, do not output top-level keys such as"
+                + " schema_version/_sources/generated_by, and do not add any explanation.";
     }
 
     /**
@@ -705,7 +694,7 @@ public class PersonaBootstrapService {
 
     /**
      * 批量建档（顺序执行、逐个落库、单个失败不影响其余）。
-     * <p>用途：青禾村 20 人基线建档 / 存量 NPC 批量补全。串行是刻意的——AI 通道有并发与预算门控，
+     * <p>用途：批量基线建档（如 20 人）/ 存量 NPC 批量补全。串行是刻意的——AI 通道有并发与预算门控，
      * 而且串行能让"每个 NPC 一个版本号"的落库顺序稳定可回溯。每个 NPC 结束后回调一次进度
      * （供 SSE/前端进度条），回调自身抛异常不影响后续建档。</p>
      *
@@ -846,7 +835,7 @@ public class PersonaBootstrapService {
         String systemMessage = promptTemplateService.systemMessage(uid, pid, scene, null);
         if (systemMessage.isBlank()) {
             // 模板未配系统提示词时的兜底（不阻断）：输出契约措辞在模板正文里已有一份
-            systemMessage = "你只输出严格的 JSON，不输出任何其他文字。DO NOT OUTPUT ANYTHING OTHER THAN VALID JSON.";
+            systemMessage = PromptPhrases.JSON_ONLY;
         }
         for (int attempt = 1; attempt <= MAX_RETRY; attempt++) {
             long attemptStart = System.currentTimeMillis();
@@ -980,7 +969,12 @@ public class PersonaBootstrapService {
             // 段 B 的输入 = 第一段结果（只回灌 A 的 5 维，不带 _sources 等噪音）
             ph.put("persona_a_json", renderSegmentAJson(base));
         }
-        return promptTemplateService.render(userId, projectId, scene, PromptVars.fromMap(ph));
+        String rendered = promptTemplateService.render(userId, projectId, scene, PromptVars.fromMap(ph));
+        String life = LifeCondition.promptBlock(projectId == null ? 0L : projectId, ch == null ? null : ch.name());
+        if (rendered == null) {
+            rendered = "";
+        }
+        return life.isBlank() ? rendered : rendered + "\n\n" + life;
     }
 
     //
@@ -988,46 +982,61 @@ public class PersonaBootstrapService {
     //
 
     /**
-     * 世界观自由文本（① 的锚定依据）。
+     * Language declaration for this world's prose.
      *
-     * @param projectId 项目 ID
+     * <p>The per-dimension template skips the shared contract and the world prefix on purpose (its
+     * own body is already ~43k characters), so without this line the archive would be written in
+     * the model's default language instead of the world's. The sentence comes from
+     * {@code ContentLanguage#promptDirective} - the same method the gateway prepends - so the two
+     * insertion points can never drift apart.</p>
      *
-     * @return 世界观文本；无设定时返回占位提示（不返回空串，避免模型以为"没有约束"）
+     * @param projectId project id (nullable)
+     *
+     * @return directive line, or empty when the world has no setting yet
      */
-    private String renderWorld(Long projectId) {
-        com.holzyn.actor.shared.dto.WorldSettingView setting =
+    private String languageDirective(Long projectId) {
+        com.holzyn.actor.shared.dto.world.WorldSettingView setting =
                 projectId == null ? null : worldSeedPort.latestSetting(projectId);
-        String text = setting == null ? null : setting.getFreeText();
-        if (text == null || text.isBlank()) {
-            return "（本项目暂无世界观设定文本：请按角色骨架中的种族/归属/职业推断一个自洽的时代与地理，"
-                    + "并保持全档案内部一致）";
-        }
-        return truncate(text, WORLD_MAX);
+        return setting == null ? "" : setting.language().promptDirective();
     }
 
     /**
-     * 角色骨架（结构列，权威在 {@code actor_profile}，模型不可修改，只能与之相容）。
+     * World setting text used as the identity anchor.
      *
-     * @param ch 角色行
-     *
-     * @return 骨架文本（每行一项，缺列省略）
+     * The structured sections are included, not only the free-form remainder: a world whose era and
+     * technology live in the rules section used to reach this prompt as an empty string, so the
+     * profile was inferred from an occupation and could easily land in the wrong century.
      */
+    private String renderWorld(Long projectId) {
+        com.holzyn.actor.shared.dto.world.WorldSettingView setting =
+                projectId == null ? null : worldSeedPort.latestSetting(projectId);
+        String text = com.holzyn.actor.shared.util.WorldSettingDigest.render(
+                setting, com.holzyn.actor.shared.util.WorldSettingDigest.Budget.SCENE);
+        if (text.isBlank()) {
+            return "(this project has no world setting text yet: infer a self-consistent era and"
+                    + " geography from the race, affiliation and occupation in the skeleton, and keep"
+                    + " the whole profile internally consistent)";
+        }
+        return text;
+    }
+
+    /** Character skeleton: the authoritative structured columns the model may only stay compatible with. */
     private String buildSkeleton(NpcDiagnosticView ch) {
         StringBuilder sb = new StringBuilder();
-        appendLine(sb, "姓名", ch.name());
-        appendLine(sb, "性别", ch.gender());
-        appendLine(sb, "种族", ch.race());
-        appendLine(sb, "次级种族", ch.subRace());
-        appendLine(sb, "头衔", ch.title());
-        appendLine(sb, "归属", ch.affiliation());
-        appendLine(sb, "职业", ch.occupation());
-        appendLine(sb, "当前所在地点", ch.location());
-        appendLine(sb, "当前活动", ch.currentActivity());
-        appendLine(sb, "年龄", ch.age() == null ? null : String.valueOf(ch.age()));
-        appendLine(sb, "发育阶段", ch.stage());
-        appendLine(sb, "NPC 类型", "common".equalsIgnoreCase(ch.type()) ? "普通型（common）" : "特殊型（special）");
-        appendLine(sb, "主角", Integer.valueOf(1).equals(ch.isProtagonist()) ? "是" : null);
-        appendLine(sb, "重要度", ch.importance() == null ? null : String.valueOf(ch.importance()));
+        appendLine(sb, "name", ch.name());
+        appendLine(sb, "gender", ch.gender());
+        appendLine(sb, "race", ch.race());
+        appendLine(sb, "sub-race", ch.subRace());
+        appendLine(sb, "title", ch.title());
+        appendLine(sb, "affiliation", ch.affiliation());
+        appendLine(sb, "occupation", ch.occupation());
+        appendLine(sb, "current location", ch.location());
+        appendLine(sb, "current activity", ch.currentActivity());
+        appendLine(sb, "age", ch.age() == null ? null : String.valueOf(ch.age()));
+        appendLine(sb, "developmental stage", ch.stage());
+        appendLine(sb, "NPC type", "common".equalsIgnoreCase(ch.type()) ? "common" : "special");
+        appendLine(sb, "protagonist", Integer.valueOf(1).equals(ch.isProtagonist()) ? "yes" : null);
+        appendLine(sb, "importance", ch.importance() == null ? null : String.valueOf(ch.importance()));
         return truncate(sb.toString(), SKELETON_MAX);
     }
 
@@ -1046,20 +1055,15 @@ public class PersonaBootstrapService {
         return firstNonBlank(anchorText, ch == null ? null : ch.detail());
     }
 
-    /**
-     * 地点清单（① 的地名/活动范围的锚定依据）。
-     *
-     * @param projectId 项目 ID
-     *
-     * @return 地点清单文本
-     */
+    /** Location list, the anchor for place names and the range a character moves in. */
     private String renderLocations(Long projectId) {
         if (projectId == null) {
-            return "（无地点数据）";
+            return "(no location data)";
         }
         List<WorldLocationView> list = worldLocationRepository.locationsOf(projectId);
         if (list == null || list.isEmpty()) {
-            return "（本项目暂无地点清单：可用骨架中的所在地点，或按世界观合理命名，但不要与世界观地理冲突）";
+            return "(this project has no location list yet: reuse the location in the skeleton, or name"
+                    + " places that fit the world, but never conflict with the world's geography)";
         }
         StringBuilder sb = new StringBuilder();
         int shown = 0;
@@ -1068,11 +1072,11 @@ public class PersonaBootstrapService {
                 continue;
             }
             if (sb.length() > 0) {
-                sb.append('、');
+                sb.append(", ");
             }
             sb.append(loc.getName());
             if (loc.getType() != null && !loc.getType().isBlank()) {
-                sb.append('（').append(loc.getType()).append('）');
+                sb.append(" (").append(loc.getType()).append(')');
             }
             shown++;
             if (sb.length() >= LOCATION_MAX) {
@@ -1080,27 +1084,20 @@ public class PersonaBootstrapService {
             }
         }
         if (shown < (list.size())) {
-            sb.append(" 等 ").append(list.size()).append(" 处");
+            sb.append(" and ").append(list.size()).append(" places in all");
         }
         return truncate(sb.toString(), LOCATION_MAX);
     }
 
-    /**
-     * 已有关系清单（⑨ 经历不得与关系矛盾；⑩ 谱系只能引用其中的亲属）。
-     *
-     * @param projectId 项目 ID
-     *
-     * @param profileId 本角色 ID
-     *
-     * @return 关系清单文本（只列与本角色相关的边）
-     */
+    /** Existing relations, which the experience and lineage dimensions must not contradict. */
     private String renderRelations(Long projectId, Long profileId) {
         if (projectId == null || profileId == null) {
-            return "（无关系数据）";
+            return "(no relation data)";
         }
         List<CharacterRelationView> all = characterQueryPort.relationsOfProject(projectId);
         if (all == null || all.isEmpty()) {
-            return "（本项目暂无角色关系数据：⑩ 谱系请留空，不要凭空发明亲属）";
+            return "(this project has no relation data yet: leave the lineage dimension empty and do"
+                    + " not invent kin)";
         }
         StringBuilder sb = new StringBuilder();
         for (CharacterRelationView r : all) {
@@ -1117,33 +1114,28 @@ public class PersonaBootstrapService {
                 continue;
             }
             if (sb.length() > 0) {
-                sb.append('；');
+                sb.append("; ");
             }
-            sb.append(other).append('（').append(r.relationType() == null ? "未注明" : r.relationType());
+            sb.append(other).append(" (").append(r.relationType() == null ? "unspecified" : r.relationType());
             if (r.relationState() != null && !r.relationState().isBlank()) {
-                sb.append('，').append(r.relationState());
+                sb.append(", ").append(r.relationState());
             }
-            sb.append('）');
+            sb.append(')');
             if (sb.length() >= RELATION_MAX) {
                 break;
             }
         }
         if (sb.length() == 0) {
-            return "（本角色暂无已登记的社会关系：⑩ 谱系请留空，不要凭空发明亲属）";
+            return "(this character has no registered social ties yet: leave the lineage dimension"
+                    + " empty and do not invent kin)";
         }
         return truncate(sb.toString(), RELATION_MAX);
     }
 
-    /**
-     * 段 A 结果回灌（段 B 的一致性依据）：只序列化 A 的 5 维，序列化口径与落库完全一致（snake_case）。
-     *
-     * @param base 档案（段 B 的基底）
-     *
-     * @return 段 A 的 5 维 JSON；无内容时返回占位提示
-     */
+    /** Segment A result, fed back as the consistency anchor for segment B; the five dimensions only. */
     private String renderSegmentAJson(PersonaProfile base) {
         if (base == null || base.getDims() == null) {
-            return "（第一段结果缺失）";
+            return "(the first segment produced no result)";
         }
         PersonaProfile slim = new PersonaProfile();
         PersonaProfile.Dims dims = new PersonaProfile.Dims();
@@ -1154,13 +1146,13 @@ public class PersonaBootstrapService {
         dims.setExperience(base.getDims().getExperience());
         slim.setDims(dims);
         if (!hasAnyDimContent(slim, DIMS_A)) {
-            return "（第一段结果缺失）";
+            return "(the first segment produced no result)";
         }
         String json;
         try {
             json = PersonaJson.write(slim);
         } catch (RuntimeException e) {
-            return "（第一段结果序列化失败：" + e.getMessage() + "）";
+            return "(serialising the first segment failed: " + e.getMessage() + ")";
         }
         return truncate(json, PERSONA_A_MAX);
     }
@@ -1236,6 +1228,28 @@ public class PersonaBootstrapService {
         legacy.setPersonaVersion(expected);
         legacy.setAnchorText(anchor);
         p.setLegacy(legacy);
+        // Units are the one field the model keeps from the previous character, so they are cleaned here
+        // rather than trusted from the reply.
+        if (p.getDims() != null && p.getDims().getIdentity() != null) {
+            PersonaUnits.normalise(p.getDims().getIdentity().getProperty(), eraLevelOf(projectId));
+        }
+    }
+
+    /**
+     * The world's declared tech level, read from the same digest the prompt uses; blank when the
+     * project has no setting yet, which leaves units untouched.
+     */
+    private String eraLevelOf(Long projectId) {
+        try {
+            com.holzyn.actor.shared.dto.world.WorldSettingView setting =
+                    projectId == null ? null : worldSeedPort.latestSetting(projectId);
+            String text = com.holzyn.actor.shared.util.WorldSettingDigest.render(
+                    setting, com.holzyn.actor.shared.util.WorldSettingDigest.Budget.SCENE);
+            return com.holzyn.actor.shared.util.WorldProfile.levelOf(text);
+        } catch (RuntimeException e) {
+            log.debug("[AI建档] 读取世界时代档失败，单位不做归一：{}", e.getMessage());
+            return "";
+        }
     }
 
     /**
@@ -1575,7 +1589,7 @@ public class PersonaBootstrapService {
             return "";
         }
         String t = s.trim();
-        return t.length() <= max ? t : t.substring(0, max) + "…（已截断）";
+        return t.length() <= max ? t : t.substring(0, max) + "... (truncated)";
     }
 
     /** 取首个非空白字符串（null 安全）。 */

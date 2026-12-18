@@ -1,1 +1,1 @@
-你只输出一句话行动描述，不输出任何其他文字。
+Output one sentence describing the action, and nothing else.

@@ -18,7 +18,7 @@
 
 package com.holzyn.actor.app.wiring;
 
-import com.holzyn.actor.shared.port.DecisionGatePort;
+import com.holzyn.actor.shared.port.decision.DecisionGatePort;
 import com.holzyn.actor.domain.growth.space.GrowthSpace;
 import com.holzyn.actor.domain.growth.space.GrowthSpaceParse;
 import com.holzyn.actor.domain.growth.space.GrowthSpaceService;
@@ -37,15 +37,15 @@ import com.holzyn.actor.domain.npc.state.entity.ActorNpcState;
 import com.holzyn.actor.domain.npc.state.repository.ActorNpcStateRepository;
 import com.holzyn.actor.domain.npc.state.service.NpcActivityStateService;
 import com.holzyn.actor.domain.npc.state.service.NpcStateService;
-import com.holzyn.actor.shared.dto.MapPlaceView;
-import com.holzyn.actor.shared.dto.SpaceChoiceView;
-import com.holzyn.actor.shared.dto.SpaceDecisionQuery;
-import com.holzyn.actor.shared.dto.SpacePickQuery;
-import com.holzyn.actor.shared.dto.SpacePickView;
-import com.holzyn.actor.shared.port.SpatialQueryPort;
-import com.holzyn.actor.shared.port.SpaceDecisionPort;
-import com.holzyn.actor.shared.port.WorldClockReadPort;
-import com.holzyn.actor.shared.port.WorldPerceptionPort;
+import com.holzyn.actor.shared.dto.map.MapPlaceView;
+import com.holzyn.actor.shared.dto.agent.SpaceChoiceView;
+import com.holzyn.actor.shared.dto.agent.SpaceDecisionQuery;
+import com.holzyn.actor.shared.dto.agent.SpacePickQuery;
+import com.holzyn.actor.shared.dto.agent.SpacePickView;
+import com.holzyn.actor.shared.port.map.SpatialQueryPort;
+import com.holzyn.actor.shared.port.agent.SpaceDecisionPort;
+import com.holzyn.actor.shared.port.world.WorldClockReadPort;
+import com.holzyn.actor.shared.port.world.WorldPerceptionPort;
 import com.holzyn.actor.shared.util.NpcRefs;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -56,20 +56,23 @@ import java.util.List;
 import java.util.Random;
 
 /**
- * 成长空间决策端口的过渡实现（R7 随 growth 构件收口）。
+ * Transitional implementation of the growth space decision port (finalized when the growth artifact is
+ * completed).
  *
- * <p><b>它做了什么</b>：把 legacy 里 {@code NpcStateService} 的整段「空间路径」
- * （ensureSpace → 解析空间文档 → 组装候选 → 合并社交/生理候选 → 前置条件上下文 → 判定 → 选中项）
- * 原样搬到这里。这一段之所以整体搬而不是拆成五段契约：中间五步传的都是 growth 的内部结构
- * （空间文档、前置条件上下文、候选记录），拆开只会把「顺序」这个最重要的知识复制回 npc。</p>
+ * It moves the whole space path of the legacy NpcStateService here unchanged: ensureSpace, parse the space document,
+ * assemble candidates, merge social and physiological candidates, build the precondition context, decide, and pick
+ * the winner. The path is moved as one piece rather than split into five contracts because the five intermediate steps
+ * pass growth-internal structures, namely the space document, the precondition context, and the candidate records,
+ * and splitting them would copy the most important knowledge, which is their order, back into npc.
  *
- * <p><b>为什么这里可以 import npc 的实体与仓储</b>：{@code transition} 包是搬家期间的适配层
- * （见 {@code module-dependencies.yaml} 的 transition 段），不计入模块耦合预算；它的职责就是
- * 「借用两侧的实现把一串跨模块调用接起来」。R7 删 legacy 时，这一段会以
- * 「growth 自己读角色状态」的形式重新归位。</p>
+ * Importing npc entities and repositories is allowed here because the transition package is the adapter layer used
+ * while code is being moved, as the transition section of module-dependencies.yaml describes, and it does not count
+ * against the module coupling budget. Its job is precisely to connect a chain of cross-module calls by borrowing the
+ * implementations on both sides. When deletes legacy this path returns in the form of growth reading character
+ * state on its own.
  *
- * <p><b>零阻断</b>：原实现的每一层都是「失败就返回 null（回退程序化候选集）」，这里保持同一语义，
- * 只在最外层留一条 warn 日志。</p>
+ * Zero blocking: every layer of the original implementation returns null on failure and falls back to the programmatic
+ * candidate set, and that semantics is preserved here with a single warn log at the outermost layer.
  */
 public class SpaceDecisionPortAdapter implements SpaceDecisionPort {
 
@@ -99,45 +102,24 @@ public class SpaceDecisionPortAdapter implements SpaceDecisionPort {
 
     private final ObjectProvider<ActorNpcStateRepository> stateRepositoryProvider;
 
-    private final ObjectProvider<com.holzyn.actor.shared.port.MapQueryPort> sandboxProvider;
+    private final ObjectProvider<com.holzyn.actor.shared.port.map.MapQueryPort> sandboxProvider;
 
     /**
-     * 确定性随机源（R4b-B2；施工图 §4.6 / P150）。
+ * Deterministic random source (blueprint section 4.6 and P150).
      *
-     * <p>本适配器是这个端口上「projectId / characterId / 游戏秒同时可见」的那一层，
-     * 随机源在这里派生一次，再交给 npc 侧的 {@code lowCandidates}——
-     * 改造前那处内联 {@code new Random()} 让「同一角色同一天拿到的生理候选顺序」不可复现。</p>
+     * This adapter is the layer where the project id, the character id, and the game second are visible at the same
+     * time, so the random source is derived once here and handed to lowCandidates on the npc side. Before this change
+     * an inline new Random() made the order of physiological candidates a character received on the same day
+     * unreproducible.
      */
     private final com.holzyn.actor.shared.kernel.DeterministicRandom deterministicRandom;
 
     /**
-     * 构造器。
-     *
-     * @param growthSpaceProvider 空间服务（可能不存在）
-     *
-     * @param socialGatheringProvider 社交聚集候选（可能不存在）
-     *
-     * @param decisionGateProvider 判定闸（可能不存在）
-     *
-     * @param characterRepositoryProvider 角色仓储（可能不存在）
-     *
-     * @param npcStateServiceProvider 状态服务（可能不存在）
-     *
-     * @param activityServiceProvider 作息运行态服务（可能不存在）
-     *
-     * @param statePropertiesProvider 状态配置（可能不存在）
-     *
-     * @param mapQueryProvider 地图查询端口（可能不存在）
-     *
-     * @param environmentProvider 环境上下文（可能不存在）
-     *
-     * @param clockProvider 世界时钟只读端口（可能不存在）
-     *
-     * @param triggerJudgeProvider 空间触发判定（可能不存在）
-     *
-     * @param stateRepositoryProvider 状态仓储（可能不存在）
-     *
-     * @param sandboxProvider 沙盘状态读口（可能不存在；候选距离标注用）
+     * Creates the adapter with providers for the growth space service, the social gathering candidates, the decision
+     * gate, the character repository, the NPC state service, the activity state service, the state properties, the map
+     * query port, the environment context, the world clock read port, the space trigger judge, the state repository,
+     * and the sandbox state read port used for candidate distance labels. Every provider may be absent, in which case
+     * the corresponding step is skipped.
      */
     public SpaceDecisionPortAdapter(ObjectProvider<GrowthSpaceService> growthSpaceProvider,
                                     ObjectProvider<SocialGatheringService> socialGatheringProvider,
@@ -151,7 +133,7 @@ public class SpaceDecisionPortAdapter implements SpaceDecisionPort {
                                     ObjectProvider<WorldClockReadPort> clockProvider,
                                     ObjectProvider<SpaceTriggerJudge> triggerJudgeProvider,
                                     ObjectProvider<ActorNpcStateRepository> stateRepositoryProvider,
-                                    ObjectProvider<com.holzyn.actor.shared.port.MapQueryPort> sandboxProvider,
+                                    ObjectProvider<com.holzyn.actor.shared.port.map.MapQueryPort> sandboxProvider,
                                     com.holzyn.actor.shared.kernel.DeterministicRandom deterministicRandom) {
         this.growthSpaceProvider = growthSpaceProvider;
         this.socialGatheringProvider = socialGatheringProvider;
@@ -198,7 +180,8 @@ public class SpaceDecisionPortAdapter implements SpaceDecisionPort {
                 return null;
             }
             String currentActivity = currentActivityOf(projectId, npcRef);
-            // 决策时 ensureSpace（空间缺失/TTL 过期 → 按 LOD 生成；普通 NPC ambient 档 AI 空间）
+            // ensureSpace runs during the decision: a missing space or an expired TTL regenerates it at the
+            // configured level of detail, and ordinary NPCs use the ambient AI space tier.
             growthSpaceService.ensureSpace(projectId, npcRef, gs);
             GrowthSpace space = growthSpaceService.currentSpace(projectId, npcRef);
             if (space == null || space.getSpaceJson() == null || space.getSpaceJson().isBlank()) {
@@ -229,13 +212,14 @@ public class SpaceDecisionPortAdapter implements SpaceDecisionPort {
             NpcStateProperties props = statePropertiesProvider.getIfAvailable();
             if (props != null && props.getPhysio() != null && props.getPhysio().isEnabled()) {
                 Integer hour = (int) Math.floorDiv(gs, 3600L) % 24;
-                //：npc 侧返回跨模块投影（SpaceCandidateView），由 growth 的 fromView 装进池子
-                List<com.holzyn.actor.shared.dto.SpaceCandidateView> physio = PhysioNeedService.lowCandidates(
+                // the npc side returns a cross-module projection, SpaceCandidateView, which growth folds
+                // into the pool through fromView.
+                List<com.holzyn.actor.shared.dto.agent.SpaceCandidateView> physio = PhysioNeedService.lowCandidates(
                         st, props.getPhysio(), hour, npcStateService.locationNames(projectId),
                         deterministicRandom.randomOf("npc",
                                 "project:" + projectId + ":npc:" + npc.getId(), gs, "npc.physio.low"));
                 if (!physio.isEmpty()) {
-                    for (com.holzyn.actor.shared.dto.SpaceCandidateView v : physio) {
+                    for (com.holzyn.actor.shared.dto.agent.SpaceCandidateView v : physio) {
                         extra.add(SpaceDecisionCandidates.fromView(v));
                     }
                     suppressLight = PhysioNeedService.hasLowNeed(st, props.getPhysio(), hour);
@@ -374,13 +358,14 @@ public class SpaceDecisionPortAdapter implements SpaceDecisionPort {
             SpacePreconditionEvaluator.Context pctx = preconditionContext(projectId, npc, gs, st);
             String currentActivity = query.currentActivity() == null || query.currentActivity().isBlank()
                     ? currentActivityOf(projectId, npcRef) : query.currentActivity();
-            // 候选池：空间文档 + 通用三项（额外候选为空）+ 调用方额外候选（生理低值等）
+            // Candidate pool: the space document plus the three generic options when there are no extra
+            // candidates, plus any extras the caller supplies such as low physiological needs.
             List<SpaceDecisionCandidates.SpaceCandidate> candidates;
             if (query.extraCandidates().isEmpty()) {
                 candidates = SpaceDecisionCandidates.candidatesFrom(doc, needsOf(st));
             } else {
                 List<SpaceDecisionCandidates.SpaceCandidate> extra = new ArrayList<>();
-                for (com.holzyn.actor.shared.dto.SpaceCandidateView v : query.extraCandidates()) {
+                for (com.holzyn.actor.shared.dto.agent.SpaceCandidateView v : query.extraCandidates()) {
                     if (v != null) {
                         extra.add(SpaceDecisionCandidates.fromView(v));
                     }
@@ -391,9 +376,11 @@ public class SpaceDecisionPortAdapter implements SpaceDecisionPort {
             if (candidates.size() < 2) {
                 return SpacePickView.EMPTY;
             }
-            // 社交聚集候选：独处 + 非深夜 + 不在社交中心 → 「去茶馆坐坐」这类迁移候选。
-            // 这一段原先只挂在人群路径（decideCrowdSpace）上，特殊角色走 pickSpace 时永远拿不到，
-            // 于是「居民自己流向热闹处」只在人群调度开着时才可能发生（实测 4 个游戏日 0 次）。
+            // Social gathering candidates: being alone, not late at night, and not at a social centre enables
+            // migration candidates such as going to sit in the teahouse. This block used to hang only on the crowd
+            // path, decideCrowdSpace, so a character that took pickSpace never received it and residents drifted
+            // toward busy places only while crowd scheduling was enabled, which was measured at zero times across
+            // four game days.
             SocialGatheringService social = socialGatheringProvider.getIfAvailable();
             if (social != null) {
                 List<SpaceDecisionCandidates.SpaceCandidate> socialCandidates = social.candidatesFor(
@@ -402,7 +389,7 @@ public class SpaceDecisionPortAdapter implements SpaceDecisionPort {
                         engineHourOfDay(projectId));
                 if (!socialCandidates.isEmpty()) {
                     List<SpaceDecisionCandidates.SpaceCandidate> extraAll = new ArrayList<>();
-                    for (com.holzyn.actor.shared.dto.SpaceCandidateView v : query.extraCandidates()) {
+                    for (com.holzyn.actor.shared.dto.agent.SpaceCandidateView v : query.extraCandidates()) {
                         if (v != null) {
                             extraAll.add(SpaceDecisionCandidates.fromView(v));
                         }
@@ -438,25 +425,18 @@ public class SpaceDecisionPortAdapter implements SpaceDecisionPort {
     }
 
     /**
-     * 候选距离标注（带目标地点的候选追加「（距 X 近/中/远）」；坐标/地图不可用则原样返回）。
-     *
-     * @param projectId 项目 ID
-     *
-     * @param npcRef 角色引用
-     *
-     * @param candidates 候选池
-     *
-     * @return 标注后的候选池（失败返回原列表）
+     * Annotates candidates with distances, appending the near, medium, or far band to candidates that carry a target
+     * location. Candidates are returned unchanged when the coordinates or the map are unavailable.
      */
     private List<SpaceDecisionCandidates.SpaceCandidate> enrichWithDistance(
             Long projectId, String npcRef, List<SpaceDecisionCandidates.SpaceCandidate> candidates) {
         SpatialQueryPort spatial = mapQueryProvider.getIfAvailable();
-        com.holzyn.actor.shared.port.MapQueryPort sandbox = sandboxProvider.getIfAvailable();
+        com.holzyn.actor.shared.port.map.MapQueryPort sandbox = sandboxProvider.getIfAvailable();
         if (spatial == null || sandbox == null || candidates == null || candidates.isEmpty()) {
             return candidates;
         }
         try {
-            com.holzyn.actor.shared.dto.SandboxStateView st = sandbox.sandboxStateOf(projectId, npcRef).orElse(null);
+            com.holzyn.actor.shared.dto.map.SandboxStateView st = sandbox.sandboxStateOf(projectId, npcRef).orElse(null);
             if (st == null || st.posX() == null || st.posZ() == null) {
                 return candidates;
             }
@@ -490,7 +470,7 @@ public class SpaceDecisionPortAdapter implements SpaceDecisionPort {
         }
     }
 
-    /** 当前行动（作息运行态里最近一次动作；未装配/为空返回 null）。 */
+    /** Returns the current action, meaning the latest activity recorded in the activity state, or null when the service is absent or the value is empty. */
     private String currentActivityOf(Long projectId, String npcRef) {
         NpcActivityStateService activityService = activityServiceProvider.getIfAvailable();
         if (activityService == null) {
@@ -507,13 +487,13 @@ public class SpaceDecisionPortAdapter implements SpaceDecisionPort {
         return null;
     }
 
-    /** 此刻所在地点（地图端口未装配时返回 null）。 */
+    /** Returns the place the character is at right now, or null when the map port is absent. */
     private MapPlaceView placeOf(Long projectId, String npcRef) {
         SpatialQueryPort spatialQueryPort = mapQueryProvider.getIfAvailable();
         return spatialQueryPort == null ? null : spatialQueryPort.placeAt(projectId, npcRef);
     }
 
-    /** 引擎推进位置的时刻（小时；不可读返回 null，按非深夜宽松处理）。 */
+    /** Returns the hour of day at the engine position, or null when it cannot be read, which is then treated permissively as not late at night. */
     private Integer engineHourOfDay(Long projectId) {
         WorldClockReadPort clock = clockProvider.getIfAvailable();
         if (clock == null) {
@@ -529,10 +509,12 @@ public class SpaceDecisionPortAdapter implements SpaceDecisionPort {
     }
 
     /**
-     * 空间路径 precondition 判定上下文（时刻/状态/在场者/全村/天气/地点）。
+     * Builds the precondition context of the space path, covering the hour, the needs, who is present, the whole
+     * village, the weather, and the location.
      *
-     * <p>与 legacy {@code NpcStateService#buildSpacePreconditionContext} 同口径：
-     * 在场者名单读角色主表（同地点角色名 + 全村在世角色名），天气经统一环境服务。</p>
+     * The rule matches the legacy NpcStateService#buildSpacePreconditionContext: the present names are read from the
+     * main character table, which supplies the names at the same location plus the names of every living character in
+     * the village, and the weather comes from the unified environment service.
      */
     private SpacePreconditionEvaluator.Context preconditionContext(Long projectId, ActorCharacter npc,
                                                                    Long gameSecond, ActorNpcState st) {
@@ -570,11 +552,12 @@ public class SpaceDecisionPortAdapter implements SpaceDecisionPort {
     }
 
     /**
-     * 状态行 → 空间需求快照（growth 的裁剪投影；7 列）。
+     * Maps a state row onto the trimmed space need snapshot of growth, which has seven columns.
      *
-     * <p>本方法存在的唯一理由：{@code transition} 是搬家期适配层，唯一允许同时看见
-     * npc 实体与 growth 投影的地方（不参与耦合预算，见 module-dependencies.yaml 的 transition 段）。
-     * R7 后这段换算由 growth 自己从端口取 {@code SpaceNeedSnapshot.of(view)}。</p>
+     * The method exists for one reason: transition is the adapter layer of the move and the only place allowed to see
+     * both the npc entity and the growth projection, and it does not count against the coupling budget, as the
+ * transition section of module-dependencies.yaml states. After growth performs this conversion itself through
+     * SpaceNeedSnapshot.of(view).
      */
     private static SpaceNeedSnapshot needsOf(ActorNpcState st) {
         if (st == null) {

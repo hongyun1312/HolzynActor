@@ -16,9 +16,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-// 项目级 AI 助手前端状态（模块级单例，跨路由/页面保持）。
-// 记忆态（落盘、刷新保持）：侧边栏展开与否、面板宽度。
-// 会话态（仅内存，刷新回空态）：当前会话、消息列表、流式状态。
+// Project-level assistant state, a module singleton that survives route changes.
+// Persistent: panel open state and width. In memory: active session, messages and streaming.
 import { reactive, readonly } from 'vue'
 
 const STORAGE_KEY = 'holzyn.ui.assistant.v1'
@@ -27,7 +26,7 @@ const ASSISTANT_WIDTH_DEFAULT = 400
 const ASSISTANT_WIDTH_MIN = 320
 const ASSISTANT_WIDTH_MAX = 640
 
-/** 读取持久化偏好（损坏时静默回退默认）。 */
+/** Read persisted preferences, falling back silently when storage is corrupt. */
 function loadPrefs() {
   const fallback = { sidebarOpen: false, width: ASSISTANT_WIDTH_DEFAULT }
   try {
@@ -47,35 +46,35 @@ function clamp(w) {
   return Math.min(ASSISTANT_WIDTH_MAX, Math.max(ASSISTANT_WIDTH_MIN, w))
 }
 
-/** 模块级响应式状态。 */
+/** Module-level reactive state. */
 export const assistantState = reactive({
   ...loadPrefs(),
-  /** 当前项目 ID（由路由驱动；null=非项目页，浮窗隐藏） */
+  /** Current project id from the route; null hides the launcher. */
   projectId: null,
-  /** 会话列表（按更新时间倒序） */
+  /** Sessions ordered by update time descending. */
   sessions: [],
-  /** 当前会话 ID */
+  /** Active session id. */
   activeSessionId: null,
-  /** 当前会话默认模式 */
+  /** Default mode of the active session. */
   defaultMode: 'narrative',
-  /** 当前会话干预确认粒度（strict 严格 / standard 标准 / trust 信任） */
+  /** Intervention confirmation granularity: strict, standard or trust. */
   confirmMode: 'standard',
-  /** 消息列表（user/assistant） */
+  /** User and assistant messages. */
   messages: [],
-  /** 是否正在流式回答 */
+  /** Whether a reply is streaming. */
   streaming: false,
-  /** 最近一次错误（展示用） */
+  /** Last error shown in the panel. */
   lastError: null,
-  /** 面板加载态 */
+  /** Panel loading state. */
   loading: false,
-  /** 待发送问题队列（外部入口「问问助手」/调试页「解释这次决策」写入，会话就绪后消费） */
+  /** Questions queued by external entry points, sent once a session is ready. */
   pendingAsks: []
 })
 
-/** 只读导出（外部只经 action 修改）。 */
+/** Read-only view; mutations go through actions. */
 export const assistant = readonly(assistantState)
 
-/** 持久化记忆态（展开/宽度）。 */
+/** Persist the open state and width. */
 function persist() {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify({
@@ -83,38 +82,38 @@ function persist() {
       width: assistantState.width
     }))
   } catch (_) {
-    // localStorage 不可用（隐私模式等）时静默忽略
+    // Ignore unavailable localStorage, for example in private mode.
   }
 }
 
 export const ASSISTANT_WIDTH_RANGE = { min: ASSISTANT_WIDTH_MIN, max: ASSISTANT_WIDTH_MAX }
 
-/** 展开侧边栏。 */
+/** Open the panel. */
 export function openAssistant() {
   assistantState.sidebarOpen = true
   persist()
 }
 
-/** 收起侧边栏（回浮窗；会话与消息保留）。 */
+/** Close the panel while keeping the session and messages. */
 export function closeAssistant() {
   assistantState.sidebarOpen = false
   assistantState.streaming = false
   persist()
 }
 
-/** 切换展开/收起。 */
+/** Toggle the panel. */
 export function toggleAssistant() {
   if (assistantState.sidebarOpen) closeAssistant()
   else openAssistant()
 }
 
-/** 拖拽改宽（记忆态）。 */
+/** Set the panel width. */
 export function setAssistantWidth(w) {
   assistantState.width = clamp(w)
   persist()
 }
 
-/** 进入项目：重置项目会话态（跨项目隔离）。 */
+/** Enter a project and reset its session state when the project changes. */
 export function enterProject(projectId) {
   if (assistantState.projectId !== projectId) {
     assistantState.projectId = projectId
@@ -128,17 +127,14 @@ export function enterProject(projectId) {
   }
 }
 
-/**
- * 外部入口唤起助手并提问（沙盘「问问助手」/调试页「解释这次决策」等）。
- * 展开侧边栏 + 把问题加入待发送队列（会话加载就绪后由 Widget 消费发送）。
- */
+/** Open the panel and queue a question for an external entry point. */
 export function askAssistant(question) {
   if (!question || !question.trim()) return
   openAssistant()
   assistantState.pendingAsks.push(question.trim())
 }
 
-/** 更新当前会话干预确认粒度（strict/standard/trust）。 */
+/** Set the intervention confirmation granularity. */
 export function setConfirmMode(mode) {
   assistantState.confirmMode = mode
 }

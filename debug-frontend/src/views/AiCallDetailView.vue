@@ -204,7 +204,7 @@
             </div>
           </template>
 
-          <!-- 无 detail_json 的旧记录（2026-08-24 前生成 / 非 AI 环节）：基础字段兜底渲染 -->
+          <!-- 无 detail_json 的旧记录（前生成 / 非 AI 环节）：基础字段兜底渲染 -->
           <template v-else>
             <div class="no-detail-tip">
               <el-alert type="info" :closable="false" show-icon

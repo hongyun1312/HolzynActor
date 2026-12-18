@@ -23,12 +23,12 @@ import tools.jackson.databind.JsonNode;
 /**
  * 裁决产生的效果草稿（V1.2 §4.6）。
  *
- * <p>M2 只校验并落 {@code actor_plan.effects_json}；真正应用由 M3 的
+ * <p> 只校验并落 {@code actor_plan.effects_json}；真正应用由 的
  * {@code EffectApplier} 承担（本类不落库、不改状态）。</p>
  *
  * @param op             操作码（fact.upsert / relation.delta / memory.add ...）
  * @param body           操作体
- * @param idempotencyKey 幂等键（可空，M3 补齐）
+ * @param idempotencyKey 幂等键（可空， 补齐）
  */
 public record EffectOp(String op, JsonNode body, String idempotencyKey) {
 }

@@ -18,9 +18,9 @@
 
 package com.holzyn.actor.shared.port;
 
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiChatResult;
-import com.holzyn.actor.shared.dto.AiUsage;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
+import com.holzyn.actor.shared.dto.ai.AiUsage;
 
 import java.util.function.Consumer;
 import com.holzyn.actor.shared.contract.FrozenApi;
@@ -28,7 +28,7 @@ import com.holzyn.actor.shared.contract.FrozenApi;
 /**
  * AI 调用契约（设计文档 §5.1 P14）。
  *
- * <p><b>谁提供</b>：{@code infra-ai} 插件（<b>B1</b>）。<b>谁消费</b>：agent / decision / growth /
+ * <p><b>谁提供</b>：{@code infra-ai} 插件（<b></b>）。<b>谁消费</b>：agent / decision / growth /
  * dialogue / memory / npc / world / worldgen / project / platform / ops——清单③里
  * {@code agent→infra-ai}(19)、{@code world→infra-ai}(13)、{@code dialogue→infra-ai}(9)、
  * {@code growth→infra-ai}(6)、{@code memory→infra-ai}(6)、{@code ops→infra-ai}(6)、
@@ -43,15 +43,15 @@ import com.holzyn.actor.shared.contract.FrozenApi;
  *
  * <p><b>刻意不在契约里</b>：</p>
  * <ul>
- *   <li>{@code testProvider(...)}：返回 {@code Map<String,Object>}，违反签名禁则（V1.2.0 §5.2 R2），
+ * <li>{@code testProvider(...)}：返回 {@code Map<String,Object>}，违反签名禁则（V1.2.0 §5.2），
  *       且业务侧 0 处调用——只有设置页连通性测试在用，留在实现层。</li>
  *   <li>{@code embed(...)} / {@code usageOf(...)}：设计文档 §5.1 列了，但本仓目前还没有真实调用方
  *       能通过端口调用（向量写入在 memory/knowledge 内部直连 LangChain4j；
  *       用量聚合在 platform 的 {@code UsageLogService}）。按 S4「新增 port 必须有真实调用方」，
- *       等方法迁移到端口那天再加，避免再造一个 R2 的 {@code ConsolidateCommand} 式错签名。</li>
+ * 等方法迁移到端口那天再加，避免再造一个 的 {@code ConsolidateCommand} 式错签名。</li>
  *   <li>供应商运行时配置（{@code AiProviderConfig}，含明文 Key）：另有两个
  *       {@code chatCompletion(projectId, config, request)} 重载供判定层自解析供应商时使用，
- *       属于 B14 的收口范围；在它消失之前不进契约，避免把凭据类型钉进冻结面。</li>
+ * 属于 的收口范围；在它消失之前不进契约，避免把凭据类型钉进冻结面。</li>
  * </ul>
  *
  * <p><b>事务铁律</b>（AGENTS.md §8.1.1 / 设计文档 §5.4 T5）：本端口的方法<b>一律不得</b>在事务内调用。

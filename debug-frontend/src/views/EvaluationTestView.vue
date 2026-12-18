@@ -140,7 +140,7 @@
       <el-card shadow="never" class="card">
         <template #header>
           <div class="card-title">
-            ④ 评估批跑（POST /test/eval-runs：LLM-as-Judge 五维 1-5 绝对评分，云端 deepseek-v4-flash）
+            ④ 评估批跑（POST /test/eval-runs：LLM-as-Judge 五维 1-5 绝对评分，云端 judge-model）
           </div>
         </template>
         <div class="preview-box">

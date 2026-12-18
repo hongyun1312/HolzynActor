@@ -17,28 +17,14 @@
  */
 
 /**
- * 角色页（features/character）的选中态、列表加载与 AI 捏人轮询
- * （R6-A4 施工图 §4.4.2，从 CharacterView.vue 纯提取）。
+ * Selection, list loading and AI cast polling for the character page.
  *
- * <p><b>为什么抽出来</b>：左栏列表、右栏详情 Tab、关系拓扑三处都读写同一份「当前选中角色」。
- * 拆成子组件后若各存一份，左栏点选不会刷新右栏、拓扑图内点选也不会高亮左栏
- * （R6-A4 高危点 3：选中态是跨栏共享状态，只能有一份）。因此选中态 + 列表加载 +
- * 角色档案/发育概览加载 + AI 捏人轮询全部收在这一个模块，父组件只做接线。</p>
- *
- * <p><b>轮询唯一性（高危点 1）</b>：AI 捏人只有本模块一处 {@code setInterval}——
- * 启动只发生在 {@link startAiCast} → {@link startCastPolling}；
- * 停止只有三条路径：终态（succeeded/failed/canceled）在 {@link refreshCastTask} 内、
- * 重启前在 {@link startCastPolling} 内先 {@code stopCastPolling()}、离开页面在
- * {@code onBeforeUnmount}。子组件一律不得再起第二个定时器。</p>
- *
- * <p><b>按需加载不变（高危点 2）</b>：本模块只负责「选中角色 → 角色档案 + 发育概览」这一段。
- * 目标/计划（CharacterGoalsTab）、状态（CharacterPhysioPanel）、人格与面具（CharacterDetailTabs）
- * 各自按 {@code active} 触发 {@code load*}；记忆由 CharacterMemoryPanel 自己按角色变化重载。
- * 拆分没有把任何 {@code load*} 变成「挂载即全量加载」。</p>
- *
- * <p><b>不读路由</b>：{@code projectId} 由父组件显式传入，本模块不碰 useRoute。</p>
+ * Selection is shared across the left list, detail tabs and topology, so this module is
+ * its single owner. Cast polling has one start point and one timer; panels load their
+ * own data when active instead of loading everything on mount.
  */
 import { computed, onBeforeUnmount, reactive, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   fetchCharacters,
@@ -46,41 +32,39 @@ import {
   generateCharacterCard,
   fetchCharacterCard,
   fetchWorldLocations,
-  // O6 G2 全生命周期阶段机：项目全 NPC 发育概览（年龄/阶段/认知 LOD/空间源，只读）
+  // Growth overview for all NPCs in the project.
   fetchGrowthOverview,
-  // AI 生成角色：复用 worldgen character 工作流（按世界观造人 + 逐角色深度档案）
+  // AI cast generations reuse the worldgen character workflow.
   createWorldgenTask,
   fetchWorldgenTask
 } from '@/shared/api'
 
-/**
- * @param {number} projectId 项目 id（本页全部接口的第一个参数）
- * @returns 选中态、列表数据、加载函数、AI 捏人任务状态与轮询控制
- */
+/** Selection, list data, loaders, cast task state and polling control. */
 export function useCharacterSelection(projectId) {
-  // ===== 左栏：角色列表 =====
+  const { t } = useI18n()
+  // ===== Character list =====
   const characters = ref([])
   const currentChar = ref(null)
   const typeFilter = ref(null)
   const generatingMap = reactive({})
   const generatingAll = ref(false)
 
-  // 类型筛选后的角色列表
+  // Characters after the type filter.
   const filteredChars = computed(() => {
     if (!typeFilter.value) return characters.value
     return characters.value.filter((c) => c.type === typeFilter.value)
   })
 
-  // 「关系拓扑」Tab 刷新键：角色集合变化（新增/删除）时改变该值，触发拓扑图重新拉取
+  // Refresh key that changes when the set of characters changes.
   const charRefreshKey = computed(() => characters.value.map((c) => c.id).join(','))
 
-  // ===== 右栏：详情 Tab =====
+  // ===== Detail tabs =====
   const infoTab = ref('overview')
   const roleCard = ref(null)
-  // O6 G2 全生命周期阶段机：项目全 NPC 发育概览（id → {age, stage, stageLabel, tier, ...}，概览 Tab 展示）
+  // Growth overview by character id.
   const growthMap = ref({})
 
-  /** 加载角色列表 */
+  /** Load the character list. */
   async function loadChars() {
     try {
       characters.value = await fetchCharacters(projectId)
@@ -91,37 +75,34 @@ export function useCharacterSelection(projectId) {
         await selectChar(characters.value[0])
       }
     } catch (e) {
-      ElMessage.error(e.message || '加载角色失败')
+      ElMessage.error(e.message || t('character.view.messages.loadCharsFailed'))
     }
   }
 
-  /** 选中角色：加载角色卡 + （目标/计划由 CharacterGoalsTab 按 active + character 自行重拉）
-   *  （keepTab=true 时保持当前 Tab，用于关系拓扑图内点选角色）
-   *  <p>记忆不再在这里加载：角色变化由 CharacterMemoryPanel 自己 watch 后重载（V2.0 §13.4）。</p> */
+  /** Select a character and load its profile and growth overview. */
   async function selectChar(ch, keepTab = false) {
     currentChar.value = ch
     if (!keepTab) infoTab.value = 'overview'
-    // 「详细信息」折叠态由 CharacterOverviewPanel 自己按 character.id 变化复位（V2.0 §13.4）
+    // The overview panel resets its own expanded state when the character changes.
     await loadRoleCard()
     await loadGrowthOverview()
   }
 
-  /** 关系拓扑图内点击节点 → 在左侧选中该角色（保持当前「关系拓扑」Tab，图内立即高亮其关联） */
+  /** Select a character from a topology node while staying on the topology tab. */
   async function selectCharFromTopology(id) {
     const ch = characters.value.find((c) => c.id === id)
     if (!ch) return
-    // 图内点选也同步左侧列表选中态；keepTab 保持停留在「关系拓扑」Tab
+    // Also updates the left list selection; keepTab stays on topology.
     await selectChar(ch, true)
   }
 
-  /** 关系拓扑图内点击空白画布 → 取消左侧选中角色（selectedCharacterId→null，拓扑图全部节点恢复清晰显示；保持停留在「关系拓扑」Tab）
-   *  <p>目标/计划与记忆分别由 CharacterGoalsTab / CharacterMemoryPanel 按 character 变化自行清空（R6-A4 §4.4.2）。</p> */
+  /** Clear the selection when the topology canvas background is clicked. */
   function clearSelectionFromTopology() {
     currentChar.value = null
     roleCard.value = null
   }
 
-  /** 加载当前角色最新角色卡 */
+  /** Load the selected character's latest profile. */
   async function loadRoleCard() {
     roleCard.value = null
     if (!currentChar.value) return
@@ -130,12 +111,11 @@ export function useCharacterSelection(projectId) {
     } catch (_) {
       roleCard.value = null
     }
-    // 状态位与真相对齐：列表接口返回的 hasCard 是「拉列表那一刻」的快照，档案可能在那之后
-    // 才生成；不一致时以档案接口为准，否则概览页会出现「角色档案 未生成」而档案正文就在下面。
+    // The list's hasCard flag is a snapshot; align it with the authoritative profile call.
     if (currentChar.value) currentChar.value.hasCard = !!roleCard.value
   }
 
-  /** 加载项目全 NPC 发育概览（O6 G2：年龄/阶段/认知 LOD/空间源；旧 jar 无端点静默 → 展示 —） */
+  /** Load the growth overview; a missing endpoint falls back to dashes. */
   async function loadGrowthOverview() {
     try {
       const r = await fetchGrowthOverview(projectId)
@@ -150,47 +130,44 @@ export function useCharacterSelection(projectId) {
     }
   }
 
-  /** 当前角色发育条目（概览 Tab 用；无数据返回 null） */
+  /** Growth entry for a character, or null. */
   function growthOf(ch) {
     return (ch && growthMap.value[ch.id]) || null
   }
 
-  /** 按角色 ID 生成角色档案（生成后刷新列表与当前选中档案） */
+  /** Generate a profile by character id and refresh the list and selection. */
   async function generateOneById(id, label) {
-    // V2.0：重入保护。此前只靠按钮的 :loading 视觉禁用，空态改用 EmptyState 后按钮不再带 loading，
-    // 连点两次就会发出两次 AI 生成请求（真实计费）。守卫加在这里，两条入口都受保护。
+    // Re-entry guard: every entry path can trigger a paid AI call.
     if (generatingMap[id]) return
     generatingMap[id] = true
     try {
       await generateCharacterCard(id)
-      if (label) ElMessage.success(`${label}角色档案已生成`)
+      if (label) ElMessage.success(t('character.view.messages.generatedProfile', { label }))
       await loadChars()
       if (currentChar.value?.id === id) await loadRoleCard()
     } catch (e) {
-      ElMessage.error(e.message || '生成失败')
+      ElMessage.error(e.message || t('character.view.messages.generateFailed'))
     } finally {
       generatingMap[id] = false
     }
   }
 
-  /** 单角色生成角色档案 */
+  /** Generate one character's profile. */
   async function generateOne(row) {
-    await generateOneById(row.id, `「${row.name}」`)
+    await generateOneById(
+      row.id,
+      t('character.view.quotedName', { name: row.name })
+    )
   }
 
-  /**
-   * 一键生成全部角色档案（串行）。
-   * <p>行为：只生成「尚未生成档案」的 NPC 角色（hasCard=false），
-   * 已生成档案的角色自动跳过（不重复调用 AI，避免浪费 token）；
-   * 若所有角色均已生成档案，则给出友善提醒并直接返回。</p>
-   */
+  /** Generate missing profiles serially, skipping characters that already have one. */
   async function generateAll() {
-    // 只挑选尚未生成档案的角色；hasCard 由后端 list 接口批量返回
+    // hasCard comes from the list endpoint.
     const pending = characters.value.filter((c) => !c.hasCard)
     const skipped = characters.value.length - pending.length
-    // 全部都已生成档案：友善提醒，不做任何 AI 调用
+    // Nothing missing: stop before any AI call.
     if (pending.length === 0) {
-      ElMessage.info('所有角色均已生成角色档案，无需重复生成 🎉')
+      ElMessage.info(t('character.view.messages.allProfilesReady'))
       return
     }
     generatingAll.value = true
@@ -201,38 +178,54 @@ export function useCharacterSelection(projectId) {
         await generateCharacterCard(c.id)
         ok++
       } catch (e) {
-        ElMessage.warning(`「${c.name}」生成失败：${e.message}`)
+        ElMessage.warning(
+          t('character.view.messages.generateAllItemFailed', {
+            name: t('character.view.quotedName', { name: c.name }),
+            message: e.message
+          })
+        )
       } finally {
         generatingMap[c.id] = false
       }
     }
     generatingAll.value = false
-    // 汇总：成功数 / 本次实际生成数；有跳过时额外说明已生成数量
+    // Summarize successes and skipped characters.
     ElMessage.success(
       skipped > 0
-        ? `一键生成完成：成功 ${ok}/${pending.length}，已跳过 ${skipped} 个已生成角色档案的角色`
-        : `一键生成完成：成功 ${ok}/${pending.length}`
+        ? t('character.view.messages.generateAllDoneSkipped', {
+            ok,
+            total: pending.length,
+            skipped
+          })
+        : t('character.view.messages.generateAllDone', {
+            ok,
+            total: pending.length
+          })
     )
     await loadChars()
   }
 
-  /** 删除角色 */
+  /** Delete a character after confirmation. */
   async function removeCharacter(row) {
     try {
-      await ElMessageBox.confirm(`确认删除角色「${row.name}」？`, '删除确认', { type: 'warning' })
+      await ElMessageBox.confirm(
+        t('character.view.messages.deleteCharacterConfirm', { name: row.name }),
+        t('character.view.messages.deleteTitle'),
+        { type: 'warning' }
+      )
       await deleteCharacter(row.id)
-      ElMessage.success('角色已删除')
+      ElMessage.success(t('character.view.messages.deleted'))
       if (currentChar.value?.id === row.id) {
         currentChar.value = null
         roleCard.value = null
       }
       await loadChars()
     } catch (_) {
-      /* 取消或失败 */
+      /* Cancelled or failed. */
     }
   }
 
-  // D3 F11：角色「位置」候选来源 = 世界观地点表（地点表优先，可自由输入兜底；空表回退启发式）
+  // Location candidates come from the world's place table; free entry stays available.
   const locationOptions = ref([])
   async function loadLocationOptions() {
     try {
@@ -243,14 +236,10 @@ export function useCharacterSelection(projectId) {
     }
   }
 
-  // ===== AI 生成角色（按世界观造人）=====
+  // ===== AI cast generation =====
   /**
-   * AI 生成角色（按世界观造人）。
-   *
-   * <p>为什么不在这里写提示词：角色阵容 + 逐角色深度档案 + 落库幂等已经是
-   * {@code worldgen_character_v1} 工作流的职责，前端只负责「创建任务 → 显示进度 → 刷新列表」。
-   * 该工作流的输入由后端从世界观设定拼装，因此新角色天然受世界观与地点约束，
-   * 不会凭空造出设定里不存在的种族/势力。</p>
+   * Prompts, roster design and idempotent persistence belong to worldgen_character_v1;
+   * this side only creates the task, shows progress and refreshes the list.
    */
   const castDialog = ref(false)
   const castStarting = ref(false)
@@ -259,7 +248,7 @@ export function useCharacterSelection(projectId) {
   let castPollTimer = null
 
   const castTaskStatus = computed(() => castTask.value?.status || '')
-  /** 生成中（含建任务瞬间）：禁用关闭以外的所有操作 */
+  /** Running, including task creation: disable every action except closing. */
   const castTaskRunning = computed(() => castStarting.value || castTaskStatus.value === 'running')
   const castNodes = computed(() => castTask.value?.nodes || [])
   const castDoneCount = computed(() => castNodes.value.filter((n) => n.status === 'succeeded').length)
@@ -271,20 +260,28 @@ export function useCharacterSelection(projectId) {
   })
   const castCurrentLabel = computed(() => {
     const running = castNodes.value.find((n) => n.status === 'running')
-    if (running) return running.label ? `正在生成：${running.label}` : '正在生成…'
-    if (castTaskStatus.value === 'succeeded') return '角色已生成完毕'
-    if (castTaskStatus.value === 'failed') return '生成中断'
-    if (castTaskStatus.value === 'canceled') return '生成已取消'
-    if (castError.value) return '任务创建失败'
-    return castStarting.value ? '正在创建任务…' : '准备就绪'
+    if (running) {
+      return running.label
+        ? t('character.view.cast.current.generatingWithLabel', { label: running.label })
+        : t('character.view.cast.current.generating')
+    }
+    if (castTaskStatus.value === 'succeeded') return t('character.view.cast.current.done')
+    if (castTaskStatus.value === 'failed') return t('character.view.cast.current.interrupted')
+    if (castTaskStatus.value === 'canceled') return t('character.view.cast.current.canceled')
+    if (castError.value) return t('character.view.cast.current.taskFailed')
+    return castStarting.value
+      ? t('character.view.cast.current.creating')
+      : t('character.view.cast.current.ready')
   })
   const castStatusText = computed(() => {
     const s = castTaskStatus.value
-    if (s === 'running') return '生成中，请勿关闭应用'
-    if (s === 'succeeded') return '已写入角色列表'
-    if (s === 'failed') return '生成失败'
-    if (s === 'canceled') return '已取消'
-    return castError.value ? '未开始' : '待开始'
+    if (s === 'running') return t('character.view.cast.status.running')
+    if (s === 'succeeded') return t('character.view.cast.status.succeeded')
+    if (s === 'failed') return t('character.view.cast.status.failed')
+    if (s === 'canceled') return t('character.view.cast.status.canceled')
+    return castError.value
+      ? t('character.view.cast.status.notStarted')
+      : t('character.view.cast.status.pending')
   })
   const castErrorText = computed(() => {
     if (castError.value) return castError.value
@@ -292,7 +289,7 @@ export function useCharacterSelection(projectId) {
     return failed?.error || ''
   })
 
-  /** 打开窗口并立即开始（已有任务在跑时只打开窗口看进度） */
+  /** Open the dialog and start immediately unless a task is already running. */
   function openAiCast() {
     castDialog.value = true
     if (!castTaskRunning.value && castTaskStatus.value !== 'succeeded') {
@@ -300,7 +297,7 @@ export function useCharacterSelection(projectId) {
     }
   }
 
-  /** 创建 character 工作流任务并开始轮询 */
+  /** Create the character workflow task and start polling. */
   async function startAiCast() {
     if (castTaskRunning.value) return
     castError.value = ''
@@ -316,19 +313,19 @@ export function useCharacterSelection(projectId) {
       await refreshCastTask(res.taskId)
       startCastPolling(res.taskId)
     } catch (e) {
-      castError.value = e.message || '角色生成任务创建失败'
+      castError.value = e.message || t('character.view.messages.castCreateFailed')
       ElMessage.error(castError.value)
     } finally {
       castStarting.value = false
     }
   }
 
-  /** 启动轮询（唯一启动点；先停再起，避免重复定时器） */
+  /** Start polling after stopping any previous timer. */
   function startCastPolling(taskId) {
     stopCastPolling()
     castPollTimer = setInterval(() => refreshCastTask(taskId), 2000)
   }
-  /** 停止轮询（终态 / 重启 / 离页三条路径共用） */
+  /** Stop polling; terminal state, restart and unmount share this path. */
   function stopCastPolling() {
     if (castPollTimer) {
       clearInterval(castPollTimer)
@@ -343,7 +340,7 @@ export function useCharacterSelection(projectId) {
         stopCastPolling()
         if (t.status === 'succeeded') {
           await loadChars()
-          ElMessage.success('角色已生成并写入列表')
+          ElMessage.success(t('character.view.messages.castDone'))
         }
       }
       return t
@@ -352,11 +349,11 @@ export function useCharacterSelection(projectId) {
     }
   }
 
-  // 离页必须停轮询：否则回到画廊/主页后仍在每 2s 打一次接口
+  // Always stop polling on unmount.
   onBeforeUnmount(stopCastPolling)
 
   return {
-    // 选中态与列表
+    // Selection and list
     characters,
     currentChar,
     typeFilter,
@@ -368,7 +365,7 @@ export function useCharacterSelection(projectId) {
     roleCard,
     growthMap,
     growthOf,
-    // 加载与动作
+    // Loading and actions
     loadChars,
     selectChar,
     selectCharFromTopology,
@@ -381,7 +378,7 @@ export function useCharacterSelection(projectId) {
     removeCharacter,
     locationOptions,
     loadLocationOptions,
-    // AI 捏人（任务状态 + 唯一轮询）
+    // AI cast (task state and the single poller)
     castDialog,
     castTaskStatus,
     castTaskRunning,

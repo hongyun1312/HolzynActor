@@ -1,197 +1,247 @@
 # ============================================================
-# HolzynActor 功能业务配置（application-actor.yml）
-# 用途：世界运行功能模块参数 —— 智能体运行时 / 感知 / 记忆 / 世界引擎（含屏障与前瞻预热）/
-#      成长与生命 / Unity 对接 / 行为质量评估 / 世界帧 / 时间季节 / 项目记忆 / 信息扩散 /
-#      宏观演化 / 沙盘 / 学习 / NPC 状态 / 实时决策 / 群聊 / 社交聚集 / 调度 / 世界观生成。
-# 加载：由 application.yml（系统底层主文件）顶部 spring.config.import 引入；键与主文件互斥不重复。
+# HolzynActor feature configuration (application-actor.yml).
+# Holds the parameters of the world run feature modules: agent runtime, perception, memory, world
+# engine (including the tick barrier and lookahead warm-up), growth and life, Unity integration,
+# behaviour quality evaluation, world frames, time and seasons, project memory, information
+# diffusion, macro evolution, sandbox, learning, NPC state, real-time decisions, group chat, social
+# gathering, scheduling, and world generation.
+# Imported through spring.config.import at the top of application.yml, the base configuration file;
+# the keys of the two files are disjoint.
 # ============================================================
 
 holzyn:
   actor:
-    # ---- 智能体运行时（AgentRuntime 决策循环）----
+    # ---- Agent runtime (the AgentRuntime decision loop) ----
     agent:
-      # AgentRuntime 总开关（false=trigger 直接跳过不执行管线）
+      # Master switch of AgentRuntime; false makes a trigger skip the pipeline entirely.
       enabled: ${HOLOZYN_ACTOR_AGENT_ENABLED:true}
-      # 每决策循环 AI 预算缺省值（与 WorldEngine max-ai-calls 同源）
+      # Default AI budget per decision loop, the same source as the WorldEngine max-ai-calls value.
       budget-per-tick: ${HOLOZYN_ACTOR_AGENT_BUDGET_PER_TICK:5}
-      # 决策防重入粒度：true=按「项目|角色」隔离（同角色不并发、不同角色可并发）；
-      # false=全局单标志（一个角色的 AI 调用会挡住其余角色，仅回退用）
+      # Re-entrancy granularity. true isolates per project and character, so the same character never
+      # runs concurrently while different characters may. false uses one global flag, which makes the
+      # AI call of one character block all others, and is kept only as a fallback.
       reentrancy-per-character: ${HOLOZYN_ACTOR_AGENT_REENTRANCY_PER_CHARACTER:true}
-      # 世界事件总线：事件发布总开关（false=行动/人群/注入不再写 actor_event；演化归档/手动事件仍直写）
+      # World event bus: master switch of event publication. When false, actions, crowds, and
+      # injections no longer write actor_event, while evolution archive and manual events still write
+      # directly.
       events-enabled: ${HOLOZYN_ACTOR_AGENT_EVENTS_ENABLED:true}
-      # 事件滚动保护：每项目最多保留的事件条数（防无人值守逐时事件膨胀 H2；0=不限制）
+      # Event rolling guard: maximum events kept per project, which keeps unattended hourly events
+      # from inflating H2; 0 means unlimited.
       events-max-per-project: ${HOLOZYN_ACTOR_AGENT_EVENTS_MAX_PER_PROJECT:5000}
-    # 判定上下文装配（AiContextInjector）
+    # Decision context assembly (AiContextInjector).
     context:
-      # 决策模型（0.6B 判定层）判定输入精简装配：true=世界一行+角色 3 行+情境+一行约束（约 300-500 字符/state）
-      # ⚠️ 2026-11-04 实跑事故：全量装配 20-34KB/请求（12 states × 2.6KB），单请求 5s 起步、
-      #    34KB 报文 120s 无响应 → 世界推进超时重试风暴。false=切回全量（仅对照/复现用，勿长期开）
+      # Compact decision input for the decision model: one world line, three character lines, the
+      # situation, and one constraint line, about 300 to 500 characters per state.
+      # A real run showed that the full assembly produced 20 to 34KB per request (12
+      # states at 2.6KB each), which took 5s per request to start and left a 34KB payload unanswered
+      # for 120s, triggering a retry storm in world advance. false switches back to the full assembly
+      # for comparison and reproduction only and must not stay enabled.
       decision-compact: ${HOLOZYN_ACTOR_CONTEXT_DECISION_COMPACT:true}
-      # 精简角色行字符上限（身份+性格关键词+当下状态）
+      # Character cap of a compact character line: identity, personality keywords, and current state.
       decision-card-chars: ${HOLOZYN_ACTOR_CONTEXT_DECISION_CARD_CHARS:220}
-      # 精简世界行字符上限（名称｜题材｜年代｜地域｜时刻；整项装填，超预算丢整项、不切半句）
+      # Character cap of a compact world line: name, genre, era, region, and time of day. Items are
+      # filled whole, so an item that exceeds the budget is dropped rather than cut mid-sentence.
       decision-world-chars: ${HOLOZYN_ACTOR_CONTEXT_DECISION_WORLD_CHARS:64}
-      # 常驻前缀（跨场景稳定头）：true=在 user 正文前拼「人物名册 + 地点 + 民情常识」，
-      # 把连续稳定前缀从 1 个缓存块（≈2048 token）拉到 2-3 块；false=回到契约+世界观两段头（对照用）
-      # ⚠️ 2026-11-04 两游戏日实测：命中率 32.35%，根因是稳定头仅 780-1940 token，跨不过缓存块
+      # Persistent prefix, the stable header shared across scenes. When true, the person roster,
+      # locations, and local customs are concatenated before the user body, which extends the stable
+      # prefix from one cache block of about 2048 tokens to two or three blocks. false returns to the
+      # two-part header of contract plus worldview.
+      # Two game days showed a 32.35 percent hit rate, because the stable
+      # header was only 780 to 1940 tokens and did not cross a cache block.
       stable-prefix: ${HOLOZYN_ACTOR_CONTEXT_STABLE_PREFIX:true}
-      # 名册单人字符上限（姓名/年龄/性别/身份/归属/常在/性格/说话风格）
+      # Character cap per roster person: name, age, gender, identity, affiliation, usual presence,
+      # personality, and speech style.
       stable-person-chars: ${HOLOZYN_ACTOR_CONTEXT_STABLE_PERSON_CHARS:200}
-      # 地点单条字符上限（名称（类型）：简介）
+      # Character cap per location entry, written as name (type): description.
       stable-location-chars: ${HOLOZYN_ACTOR_CONTEXT_STABLE_LOCATION_CHARS:140}
-      # 民情常识字符上限（取 actor_world_setting.common_knowledge）
+      # Character cap of the local customs text, taken from actor_world_setting.common_knowledge.
       stable-custom-chars: ${HOLOZYN_ACTOR_CONTEXT_STABLE_CUSTOM_CHARS:600}
-    # 感知上下文：对话/决策注入【当前所见】感知段
+    # Perception context, which injects the currently perceived section into dialogue and decisions.
     perception:
       enabled: ${HOLOZYN_ACTOR_PERCEPTION_ENABLED:true}
-      # 感知注入【当前目标】/【今日计划】段
+      # Inject the current goal and today's plan sections into perception.
       goals-enabled: ${HOLOZYN_ACTOR_PERCEPTION_GOALS_ENABLED:true}
-      # 感知附带情境知识片段（决策不违反世界规则；检索消耗 scene=embedding 用量）
+      # Attach situational knowledge to perception so decisions do not break world rules; retrieval
+      # consumes usage under the embedding scene.
       knowledge-enabled: ${HOLOZYN_ACTOR_PERCEPTION_KNOWLEDGE_ENABLED:true}
-    # 对话/事件后自动评估行动总开关（成本控制；false 仅手动 + scheduled 触发）
+    # Master switch of automatic action evaluation after dialogue and events, used for cost control;
+    # false leaves only manual and scheduled triggers.
     action:
       auto-evaluate: ${HOLOZYN_ACTOR_ACTION_AUTO_EVALUATE:true}
-    # 知识库 RAG 总开关（true=对话自动检索注入知识片段 + 人群环境摘要）
+    # Master switch of knowledge base RAG; true makes dialogue retrieve and inject knowledge snippets
+    # together with the crowd environment summary.
     rag:
       enabled: ${HOLOZYN_ACTOR_RAG_ENABLED:true}
-    # 知识库检索结果缓存（角色没换地点/活动时 query 逐游戏小时重复，缓存避免重复向量化+检索；
-    # 只读检索非决策；知识文档写入/删除时显式失效）
+    # Knowledge base retrieval result cache. While a character stays in the same place and activity,
+    # the query repeats every game hour, so the cache avoids repeated vectorisation and retrieval;
+    # the lookup is read-only and never a decision, and writes or deletes of knowledge documents
+    # invalidate it explicitly.
     knowledge:
-      # 检索结果缓存开关
+      # Whether retrieval results are cached.
       query-cache-enabled: ${HOLOZYN_ACTOR_KNOWLEDGE_QUERY_CACHE_ENABLED:true}
-      # 缓存容量上限（超限整体清空——条目极小、重建便宜）
+      # Capacity ceiling; exceeding it clears the whole cache, since entries are tiny and cheap to rebuild.
       query-cache-max: ${HOLOZYN_ACTOR_KNOWLEDGE_QUERY_CACHE_MAX:2000}
-      # 缓存有效期（毫秒；知识写入/删除另有显式失效，此处只兜底漏失效）
+      # Cache lifetime in milliseconds. Knowledge writes and deletes invalidate explicitly, so this
+      # only covers a missed invalidation.
       query-cache-ttl-ms: ${HOLOZYN_ACTOR_KNOWLEDGE_QUERY_CACHE_TTL_MS:300000}
-    # ---- 记忆系统（长期记忆 L2 / 工作记忆 L1 / 核心记忆 L3 / 归档 / 注入 / 巩固 / 模糊 / 蒸馏 / 向量 / 路由）----
+    # ---- Memory system: long-term L2, working L1, core L3, archive, injection, consolidation, fuzz, distillation, vectors, routing ----
     memory:
-      # 长期记忆总开关（true=每轮回复后 AI 抽取关键事实/摘要写入并注入）
+      # Master switch of long-term memory; true makes AI extract key facts and a summary after every
+      # reply and inject them later.
       enabled: ${HOLOZYN_ACTOR_MEMORY_ENABLED:true}
-      # 记忆注入 top-K：每轮注入的角色级事实记忆条数（重要度 desc + 较新优先）
+      # Injection top-K: character-level fact memories injected per round, ordered by importance
+      # descending with newer entries first.
       top-k: ${HOLOZYN_ACTOR_MEMORY_TOP_K:8}
-      # 记忆注入 top-K：每轮注入的项目级记忆条数（世界大事记，所有角色可见）
+      # Injection top-K: project-level memories injected per round, the world chronicle visible to
+      # every character.
       project-top-k: ${HOLOZYN_ACTOR_MEMORY_PROJECT_TOP_K:4}
-      # 记忆预算：每角色/项目记忆条数上限，超限按「重要度×新旧」滚动淘汰低价值记忆
+      # Memory budget: row ceiling per character and per project; beyond it, low-value memories are
+      # rolled out by importance times recency.
       budget: ${HOLOZYN_ACTOR_MEMORY_BUDGET:50}
-      # 会话摘要生成间隔：每 N 轮生成一条 summary 记忆（上下文压缩承接）
+      # Session summary interval: one summary memory every N rounds, which carries context compression.
       summary-interval: ${HOLOZYN_ACTOR_MEMORY_SUMMARY_INTERVAL:10}
-      # 去重阈值：新事实与已有记忆文本重叠度高于该值则判定重复丢弃
+      # Deduplication threshold: a new fact whose text overlap with existing memories exceeds this
+      # value is considered a duplicate and dropped.
       dedup-threshold: ${HOLOZYN_ACTOR_MEMORY_DEDUP_THRESHOLD:0.6}
-      # 记忆门控：寒暄/无实质信息的轮次跳过提取（连 AI 都不调用，省 token）
+      # Memory gate: rounds that carry only greetings or no substantive information skip extraction
+      # entirely, without even calling AI, which saves tokens.
       gate:
-        # 门控总开关
+        # Master switch of the gate.
         enabled: ${HOLOZYN_ACTOR_MEMORY_GATE_ENABLED:true}
-        # 单聊寒暄最大字符数：最新用户消息含寒暄词且长度 ≤ 该值 → 视为寒暄跳过
+        # Greeting length ceiling for single chat: when the latest user message contains a greeting
+        # word and is no longer than this value, it counts as a greeting and is skipped.
         greeting-max-len: ${HOLOZYN_ACTOR_MEMORY_GATE_GREETING_MAX_LEN:20}
-        # 群聊寒暄最大字符数（群聊更容易产生实质信息，阈值更宽松）
+        # Greeting length ceiling for group chat, which is looser because group chat is more likely
+        # to carry substantive information.
         group-greeting-max-len: ${HOLOZYN_ACTOR_MEMORY_GATE_GROUP_GREETING_MAX_LEN:8}
-        # AI 复核开关（启发式通过后再让 AI 判断一次是否有值得记住的事实）
+        # Whether AI reviews the message once more after the heuristic passes, to decide whether any
+        # fact is worth remembering.
         ai-review: ${HOLOZYN_ACTOR_MEMORY_GATE_AI_REVIEW:false}
-      # 会话结束懒检查阈值（真实分钟）：距上条消息超过该值视为上次会话已结束，
-      # 下次对话开始前异步补提一次完整记忆
+      # Lazy session end threshold in real minutes: when more time than this has passed since the last
+      # message, the previous session counts as ended and a full memory extraction is submitted
+      # asynchronously before the next conversation starts.
       session-timeout-minutes: ${HOLOZYN_ACTOR_MEMORY_SESSION_TIMEOUT_MINUTES:30}
-      # 事件→记忆沉淀（事件带当事人写经历记忆 + 重大世界事件写项目级大事记）
+      # Event to memory settlement: an event with participants writes experience memories, and a major
+      # world event writes a project-level chronicle entry.
       record-events: ${HOLOZYN_ACTOR_MEMORY_RECORD_EVENTS:true}
-      # 行动记忆沉淀阈值（行动重要度=决策 urgency 1-5，≥ 该值写 observation 经历记忆）
+      # Action memory threshold. An action's importance is the decision urgency on a scale of 1 to 5,
+      # and at or above this value an observation experience memory is written.
       action-importance-threshold: ${HOLOZYN_ACTOR_MEMORY_ACTION_IMPORTANCE_THRESHOLD:4}
-      # 事件经历记忆写入阈值（事件重要度≥该值才为在场当事人写经历）
+      # Event experience memory threshold: an event at or above this importance writes experiences
+      # for the participants present.
       event-importance-threshold: ${HOLOZYN_ACTOR_MEMORY_EVENT_IMPORTANCE_THRESHOLD:2}
-      # 项目级大事记写入阈值（重大世界事件重要度≥该值才写【世界大事记】）
+      # Project chronicle threshold: a major world event at or above this importance writes a world
+      # chronicle entry.
       project-event-importance-threshold: ${HOLOZYN_ACTOR_MEMORY_PROJECT_EVENT_IMPORTANCE_THRESHOLD:4}
-      # 检索默认 top-K（AgentMemoryService.retrieve 未显式传参时使用）
+      # Default retrieval top-K, used when AgentMemoryService.retrieve is called without an explicit value.
       retrieval-top-k: ${HOLOZYN_ACTOR_MEMORY_RETRIEVAL_TOP_K:8}
-      # recency 指数衰减半程（小时：N 小时前的记忆衰减到 e^-1≈0.37）
+      # Half-life in hours of exponential recency decay: a memory N hours old decays to about 0.37.
       recency-decay-hours: ${HOLOZYN_ACTOR_MEMORY_RECENCY_DECAY_HOURS:24}
-      # 记忆 staleness：高重要事实标记「可能过时」（重要度阈值 + 超期游戏日判定）
+      # Memory staleness: highly important facts are marked as possibly outdated, decided by an
+      # importance threshold and an age in game days.
       stale-importance-threshold: ${HOLOZYN_ACTOR_MEMORY_STALE_IMPORTANCE_THRESHOLD:3}
       stale-after-game-days: ${HOLOZYN_ACTOR_MEMORY_STALE_AFTER_GAME_DAYS:3}
-      # 工作记忆（L1：draft/task/context/perception 写入 + 会话热缓冲注入 + 结束双缓冲巩固进 L2 + TTL 清理）
+      # Working memory L1: draft, task, context, and perception writes, hot buffer injection during a
+      # session, double-buffer consolidation into L2 at session end, and TTL cleanup.
       working:
-        # L1 工作记忆总开关（false=不写/不注入/不巩固/不清理 L1，行为回到直写 L2）
+        # Master switch of L1; false stops writes, injection, consolidation, and cleanup of L1 and
+        # returns the behaviour to writing L2 directly.
         enabled: ${HOLOZYN_ACTOR_MEMORY_WORKING_ENABLED:true}
-        # 工作项 TTL（小时；远大于会话超时，保证会话结束巩固前不提前过期）
+        # Working item TTL in hours, far larger than the session timeout so that nothing expires
+        # before the session end consolidation.
         ttl-hours: ${HOLOZYN_ACTOR_MEMORY_WORKING_TTL_HOURS:48}
-        # 会话热缓冲注入条数上限
+        # Row ceiling of the session hot buffer injection.
         hot-top-k: ${HOLOZYN_ACTOR_MEMORY_WORKING_HOT_TOP_K:5}
-        # task/context/perception 提升进 L2 的重要度阈值（低于该值直接过期）
+        # Importance threshold for promoting task, context, and perception items into L2; below it an
+        # item simply expires.
         promote-importance-threshold: ${HOLOZYN_ACTOR_MEMORY_WORKING_PROMOTE_IMPORTANCE_THRESHOLD:3}
-        # 每角色 active task 上限（超限淘汰最旧 task，工作项有界防膨胀）
+        # Active task ceiling per character; beyond it the oldest task is evicted, which bounds working items.
         max-task-active: ${HOLOZYN_ACTOR_MEMORY_WORKING_MAX_TASK_ACTIVE:3}
-        # 感知快照/情境知识上下文工作项写入开关（false=感知不写 L1，仅注入已有工作项）
+        # Whether perception writes working items for perception snapshots and situational knowledge.
+        # When false, perception only injects existing working items.
         perception-enabled: ${HOLOZYN_ACTOR_MEMORY_WORKING_PERCEPTION_ENABLED:true}
-        # 定时维护开关（TTL 清理 + 巩固扫描）
+        # Whether scheduled maintenance runs TTL cleanup and the consolidation sweep.
         maintenance-enabled: ${HOLOZYN_ACTOR_MEMORY_WORKING_MAINTENANCE_ENABLED:true}
-        # 定时维护间隔（毫秒）
+        # Scheduled maintenance interval in milliseconds.
         maintenance-interval-ms: ${HOLOZYN_ACTOR_MEMORY_WORKING_MAINTENANCE_INTERVAL_MS:1800000}
-        # 巩固扫描超龄阈值（真实分钟：active 超该值未巩固即由扫描提升/过期）
+        # Age threshold in real minutes for the consolidation sweep: an active item older than this
+        # is promoted or expired by the sweep.
         sweep-min-age-minutes: ${HOLOZYN_ACTOR_MEMORY_WORKING_SWEEP_MIN_AGE_MINUTES:120}
-        # 已终结（consolidated/expired）工作项物理清理保留期（天）
+        # Retention in days for physically removing finished working items (consolidated or expired).
         retain-days: ${HOLOZYN_ACTOR_MEMORY_WORKING_RETAIN_DAYS:7}
-        # 去重阈值（与记忆 dedup-threshold 同口径，Dice 二元组）
+        # Deduplication threshold, consistent with the memory dedup-threshold and using Dice bigrams.
         dedup-threshold: ${HOLOZYN_ACTOR_MEMORY_WORKING_DEDUP_THRESHOLD:0.6}
-      # 核心记忆（L3：静态基线组合渲染 + 核心块 CRUD + core_memory_update 自编辑 + 恒在上下文注入）
+      # Core memory L3: rendered static baseline, core block CRUD, self editing through
+      # core_memory_update, and always-present context injection.
       core:
-        # L3 核心记忆总开关
+        # Master switch of L3 core memory.
         enabled: ${HOLOZYN_ACTOR_MEMORY_CORE_ENABLED:true}
-        # 每角色核心块上限
+        # Core block ceiling per character.
         max-blocks-per-character: ${HOLOZYN_ACTOR_MEMORY_CORE_MAX_BLOCKS_PER_CHARACTER:8}
-        # 每块内容上限（字）
+        # Content ceiling per block in characters.
         max-chars-per-block: ${HOLOZYN_ACTOR_MEMORY_CORE_MAX_CHARS_PER_BLOCK:400}
-        # 恒在注入块数上限
+        # Block ceiling of the always-present injection.
         inject-top-k: ${HOLOZYN_ACTOR_MEMORY_CORE_INJECT_TOP_K:8}
-        # 恒在注入字符预算
+        # Token budget of the always-present injection.
         inject-token-budget: ${HOLOZYN_ACTOR_MEMORY_CORE_INJECT_TOKEN_BUDGET:800}
-        # agent 自编辑总开关（对话/反思挂钩；false=仅用户手动 CRUD）
+        # Master switch of agent self editing, hooked into dialogue and reflection; false leaves only
+        # manual CRUD by the user.
         self-edit-enabled: ${HOLOZYN_ACTOR_MEMORY_CORE_SELF_EDIT_ENABLED:true}
-        # 自编辑 AI 最大输出 token
+        # Maximum output tokens of a self-editing AI call.
         self-edit-max-tokens: ${HOLOZYN_ACTOR_MEMORY_CORE_SELF_EDIT_MAX_TOKENS:1024}
-        # 基线渲染：active 目标 top-N
+        # Baseline rendering: top-N active goals.
         baseline-goal-top-n: ${HOLOZYN_ACTOR_MEMORY_CORE_BASELINE_GOAL_TOP_N:3}
-        # 基线渲染：关键关系 top-N
+        # Baseline rendering: top-N key relationships.
         baseline-relation-top-n: ${HOLOZYN_ACTOR_MEMORY_CORE_BASELINE_RELATION_TOP_N:5}
-        # 普通 NPC（crowd）轻量基线开关（false=普通 NPC 不渲染基线）
+        # Whether ordinary NPCs in the crowd tier render a lightweight baseline.
         baseline-crowd-enabled: ${HOLOZYN_ACTOR_MEMORY_CORE_BASELINE_CROWD_ENABLED:true}
-      # 归档（触发[age/superseded/downgraded/evicted/manual] + 版本链 + 还原 + 保留策略；归档不参与日常注入）
+      # Archive with the triggers age, superseded, downgraded, evicted, and manual, plus a version
+      # chain, restore, and retention. Archived rows never take part in daily injection.
       archive:
-        # 归档服务总开关
+        # Master switch of the archive service.
         enabled: ${HOLOZYN_ACTOR_MEMORY_ARCHIVE_ENABLED:true}
-        # 每项目归档保留上限（超限按「重要度低+旧」滚动软删；0=不限制）
+        # Archive row ceiling per project; beyond it the least important and oldest rows are soft
+        # deleted on a rolling basis. 0 means unlimited.
         max-per-project: ${HOLOZYN_ACTOR_MEMORY_ARCHIVE_MAX_PER_PROJECT:5000}
-        # 归档内软删（deleted=1）条目物理二次清理保留期（天）
+        # Retention in days before archived rows already soft deleted with deleted=1 are physically removed.
         retain-days: ${HOLOZYN_ACTOR_MEMORY_ARCHIVE_RETAIN_DAYS:90}
-        # 定时维护总开关（超龄扫描 + 保留滚动 + 二次清理）
+        # Whether scheduled maintenance runs the age scan, retention rolling, and second cleanup.
         maintenance-enabled: ${HOLOZYN_ACTOR_MEMORY_ARCHIVE_MAINTENANCE_ENABLED:true}
-        # 定时维护间隔（毫秒）
+        # Scheduled maintenance interval in milliseconds.
         maintenance-interval-ms: ${HOLOZYN_ACTOR_MEMORY_ARCHIVE_MAINTENANCE_INTERVAL_MS:21600000}
-        # 超龄扫描开关（false=不自动超龄归档，仍可手动 API 触发）
+        # Whether the age scan runs; false stops automatic age archiving while the manual API still works.
         age-scan-enabled: ${HOLOZYN_ACTOR_MEMORY_ARCHIVE_AGE_SCAN_ENABLED:true}
-        # 超龄判定：长期无访问阈值（access_count ≤ 该值视为长期无访问）
+        # Age criterion: an access count at or below this value counts as long unused.
         low-access-count: ${HOLOZYN_ACTOR_MEMORY_ARCHIVE_LOW_ACCESS_COUNT:1}
-        # 超龄判定重要度阈值（与记忆 stale-importance-threshold 同口径）
+        # Age criterion importance threshold, consistent with the memory stale-importance-threshold.
         stale-importance-threshold: ${HOLOZYN_ACTOR_MEMORY_ARCHIVE_STALE_IMPORTANCE_THRESHOLD:3}
-        # 超龄判定超期游戏日阈值（与记忆 stale-after-game-days 同口径）
+        # Age criterion in game days, consistent with the memory stale-after-game-days value.
         stale-after-game-days: ${HOLOZYN_ACTOR_MEMORY_ARCHIVE_STALE_AFTER_GAME_DAYS:3}
-        # 预算淘汰归档开关（false=淘汰仍走软删，开启才额外写归档 evicted）
+        # Whether budget eviction also writes an archive row with trigger evicted. When false,
+        # eviction only soft deletes.
         evict-enabled: ${HOLOZYN_ACTOR_MEMORY_ARCHIVE_EVICT_ENABLED:false}
-        # 反思降级归档开关（反思后低重要度证据降级归档）
+        # Whether low-importance evidence is downgraded into the archive after reflection.
         downgrade-enabled: ${HOLOZYN_ACTOR_MEMORY_ARCHIVE_DOWNGRADE_ENABLED:true}
-        # 反思降级重要度阈值（证据记忆重要度 ≤ 该值才降级归档；高重要证据留 L2）
+        # Reflection downgrade threshold: evidence at or below this importance is downgraded into the
+        # archive, while highly important evidence stays in L2.
         downgrade-importance-threshold: ${HOLOZYN_ACTOR_MEMORY_ARCHIVE_DOWNGRADE_IMPORTANCE_THRESHOLD:3}
-      # 分场景注入（对话/决策/感知/反思统一：分层权重 + token 预算 + 条数上限）
+      # Per-scene injection shared by dialogue, decision, perception, and reflection, with layered
+      # weights, token budgets, and row ceilings.
       inject:
-        # 分场景注入总开关（false=回退旧 rankForInjection 路径）
+        # Master switch of per-scene injection; false falls back to the former rankForInjection path.
         enabled: ${HOLOZYN_ACTOR_MEMORY_INJECT_ENABLED:true}
-        # 上下文预算（token，超预算从低分丢起）
+        # Context budgets in tokens; over budget, the lowest scored entries are dropped first.
         budget-core-tokens: ${HOLOZYN_ACTOR_MEMORY_INJECT_BUDGET_CORE_TOKENS:800}
         budget-working-tokens: ${HOLOZYN_ACTOR_MEMORY_INJECT_BUDGET_WORKING_TOKENS:400}
         budget-l2-tokens: ${HOLOZYN_ACTOR_MEMORY_INJECT_BUDGET_L2_TOKENS:1200}
-        # L2 角色级注入条数上限
+        # Row ceiling of character-level L2 injection.
         l2-top-k: ${HOLOZYN_ACTOR_MEMORY_INJECT_L2_TOP_K:8}
-        # L2 项目级（世界大事记）注入条数上限
+        # Row ceiling of project-level L2 injection, the world chronicle.
         project-top-k: ${HOLOZYN_ACTOR_MEMORY_INJECT_PROJECT_TOP_K:4}
-        # L1 热缓冲注入条数上限
+        # Row ceiling of L1 hot buffer injection.
         working-top-k: ${HOLOZYN_ACTOR_MEMORY_INJECT_WORKING_TOP_K:5}
-        # 分层权重（重要度/recency/relevance；episodic 侧重近因、semantic 侧重匹配、reflection 侧重权威）
+        # Layer weights over importance, recency, and relevance. Episodic memories favour recency,
+        # semantic memories favour relevance, and reflection favours authority.
         weight-episodic-imp: ${HOLOZYN_ACTOR_MEMORY_INJECT_WEIGHT_EPISODIC_IMP:2}
         weight-episodic-rec: ${HOLOZYN_ACTOR_MEMORY_INJECT_WEIGHT_EPISODIC_REC:3.5}
         weight-episodic-rel: ${HOLOZYN_ACTOR_MEMORY_INJECT_WEIGHT_EPISODIC_REL:1.5}
@@ -201,723 +251,798 @@ holzyn:
         weight-reflection-imp: ${HOLOZYN_ACTOR_MEMORY_INJECT_WEIGHT_REFLECTION_IMP:3}
         weight-reflection-rec: ${HOLOZYN_ACTOR_MEMORY_INJECT_WEIGHT_REFLECTION_REC:2}
         weight-reflection-rel: ${HOLOZYN_ACTOR_MEMORY_INJECT_WEIGHT_REFLECTION_REL:1}
-      # 后台巩固编排（MemoryConsolidationService 统一编排层：L1 草稿批量提升/事实合并/编年史补漏+归档）
+      # Background consolidation orchestration. MemoryConsolidationService is the single orchestration
+      # layer for batch promotion of L1 drafts, fact merging, and chronicle backfill with archiving.
       consolidation:
-        # 统一编排总开关（false=本编排跳过；各服务独立调度仍按其自身开关运行）
+        # Master switch of the orchestration; false skips it while each service keeps running on its
+        # own schedule according to its own switch.
         enabled: ${HOLOZYN_ACTOR_MEMORY_CONSOLIDATION_ENABLED:true}
-        # 统一维护开关（手动/调试触发用）
+        # Whether the orchestration runs its own maintenance job, used for manual and debug triggers.
         maintenance-enabled: ${HOLOZYN_ACTOR_MEMORY_CONSOLIDATION_MAINTENANCE_ENABLED:true}
-        # 统一维护间隔（毫秒）
+        # Maintenance interval in milliseconds.
         maintenance-interval-ms: ${HOLOZYN_ACTOR_MEMORY_CONSOLIDATION_MAINTENANCE_INTERVAL_MS:1800000}
-        # 批量巩固 cron 兜底开关（false=仅游戏日边界[世界引擎记忆周期钩子]触发）
+        # Whether the cron fallback for batch consolidation runs; false leaves only the game day
+        # boundary trigger from the world engine memory cycle hook.
         batch-cron-enabled: ${HOLOZYN_ACTOR_MEMORY_CONSOLIDATION_BATCH_CRON_ENABLED:true}
-        # 批量巩固 cron 兜底间隔（毫秒；覆盖引擎长暂停/低负载场景）
+        # Interval of the cron fallback in milliseconds, which covers long engine pauses and low load.
         batch-interval-ms: ${HOLOZYN_ACTOR_MEMORY_CONSOLIDATION_BATCH_INTERVAL_MS:21600000}
-        # 事实合并 Dice 阈值（同角色同主题强重复才合并为一条 semantic + supersedes 链）
+        # Dice threshold for fact merging: only strong duplicates of the same character and topic merge
+        # into one semantic memory with a supersedes chain.
         merge-threshold: ${HOLOZYN_ACTOR_MEMORY_CONSOLIDATION_MERGE_THRESHOLD:0.85}
-      # 抽取三重机制门槛（「什么值得记」准则 + 重要度分级 + 操作判定）
+      # Extraction gates, made of the worth-remembering criteria, the importance grading, and the
+      # operation verdict.
       extract-gate:
-        # importance≤该值直接丢弃（无长期价值）
+        # At or below this importance a candidate is dropped as having no long-term value.
         drop-below: ${HOLOZYN_ACTOR_MEMORY_EXTRACT_GATE_DROP_BELOW:1}
-        # importance<该值进 L1 草稿待巩固复核
+        # Below this importance a candidate becomes an L1 draft awaiting consolidation review.
         draft-below: ${HOLOZYN_ACTOR_MEMORY_EXTRACT_GATE_DRAFT_BELOW:3}
-        # 按需 AI 复核阈值（候选重要度≥该值或带 update/invalidate 操作才走复核）
+        # Threshold for an on-demand AI review: a candidate at or above this importance, or one that
+        # carries an update or invalidate operation, goes through review.
         review-threshold: ${HOLOZYN_ACTOR_MEMORY_EXTRACT_GATE_REVIEW_THRESHOLD:3}
-        # 按需 AI 复核总开关（false=候选直接按初判执行零复核调用）
+        # Master switch of the on-demand AI review; false applies the initial verdict directly with
+        # no review call at all.
         review-enabled: ${HOLOZYN_ACTOR_MEMORY_EXTRACT_GATE_REVIEW_ENABLED:true}
-      # update/invalidate 旧条匹配阈值（Dice 二元组；无匹配退化为 add/丢弃）
+      # Matching threshold for superseding an old row on update or invalidate, using Dice bigrams;
+      # without a match the operation degrades to add or drop.
       supersede-match-threshold: ${HOLOZYN_ACTOR_MEMORY_SUPERSEDE_MATCH_THRESHOLD:0.4}
-      # L1 模糊化（艾宾浩斯遗忘曲线 + 睡眠清洗 + 琐事合并 + 超清醒兜底）
+      # L1 fuzzing with an Ebbinghaus forgetting curve, sleep cleanup, trivia merging, and an
+      # over-awake fallback.
       fuzz:
-        # 模糊系统总开关（false=写路径直落 L2）
+        # Master switch of fuzzing; false writes straight to L2.
         enabled: ${HOLOZYN_ACTOR_MEMORY_FUZZ_ENABLED:true}
-        # 经历类记忆先写 L1 短期缓冲（false=直落 L2）
+        # Whether experience memories go to the L1 short-term buffer first; false writes L2 directly.
         write-short-term-first: ${HOLOZYN_ACTOR_MEMORY_FUZZ_WRITE_SHORT_TERM_FIRST:true}
-        # 艾宾浩斯初始复查间隔（游戏秒）
+        # Initial Ebbinghaus review interval in game seconds.
         initial-interval-seconds: ${HOLOZYN_ACTOR_MEMORY_FUZZ_INITIAL_INTERVAL_SECONDS:1800}
-        # 间隔增长因子（1.8^n 次方衰减）
+        # Interval growth factor, applied as 1.8 to the power n.
         growth-factor: ${HOLOZYN_ACTOR_MEMORY_FUZZ_GROWTH_FACTOR:1.8}
-        # 最大复查间隔（游戏秒）
+        # Maximum review interval in game seconds.
         max-interval-seconds: ${HOLOZYN_ACTOR_MEMORY_FUZZ_MAX_INTERVAL_SECONDS:86400}
-        # 基础遗忘率（每次复查默认遗忘率）
+        # Base forgetting rate, the default rate of one review.
         base-rate: ${HOLOZYN_ACTOR_MEMORY_FUZZ_BASE_RATE:0.15}
-        # 滞回阻尼系数（遗忘率 = 上轮×0.7 + 本轮×0.3）
+        # Hysteresis damping factor, computed as last round times 0.7 plus this round times 0.3.
         dampening-factor: ${HOLOZYN_ACTOR_MEMORY_FUZZ_DAMPENING_FACTOR:0.7}
-        # 遗忘率下限（强记忆不会彻底归零遗忘）
+        # Forgetting rate floor, so that a strong memory never decays all the way to zero.
         rate-floor: ${HOLOZYN_ACTOR_MEMORY_FUZZ_RATE_FLOOR:0.02}
-        # 嵌入噪声上限（模糊程度越高噪声越大）
+        # Embedding noise ceiling; the fuzzier a memory, the more noise it carries.
         max-noise: ${HOLOZYN_ACTOR_MEMORY_FUZZ_MAX_NOISE:0.12}
-        # 睡眠清洗（隔夜清洗：琐事合并 / 临睡模糊跳升 / 高重要·高频进 L2）
+        # Sleep cleanup, which runs overnight: trivia is merged, memories near bedtime jump in fuzz,
+        # and highly important or frequently retrieved memories enter L2.
         sleep-cleanup:
-          # 睡眠清洗开关（false=不清洗，仅清醒期渐进模糊）
+          # Whether sleep cleanup runs; false leaves only gradual fuzzing while awake.
           enabled: ${HOLOZYN_ACTOR_MEMORY_FUZZ_SLEEP_CLEANUP_ENABLED:true}
-          # 大睡关键词（命中才触发隔夜清洗；小憩类词排除在外）
+          # Major sleep keywords, which must match to trigger overnight cleanup; nap words are excluded.
           big-sleep-keywords: ${HOLOZYN_ACTOR_MEMORY_FUZZ_SLEEP_CLEANUP_BIG_SLEEP_KEYWORDS:睡觉,就寝,卧床,歇息,眠,睡}
-          # 睡眠清洗冷却（游戏秒：同一"夜"只洗一次）
+          # Sleep cleanup cooldown in game seconds, so that one night is cleaned only once.
           min-interval-game-seconds: ${HOLOZYN_ACTOR_MEMORY_FUZZ_SLEEP_CLEANUP_MIN_INTERVAL_GAME_SECONDS:43200}
-          # 超清醒兜底阈值（游戏秒：超时无睡眠动作强制清洗）
+          # Over-awake fallback threshold in game seconds: without any sleep action for this long,
+          # cleanup is forced.
           awake-max-game-seconds: ${HOLOZYN_ACTOR_MEMORY_FUZZ_SLEEP_CLEANUP_AWAKE_MAX_GAME_SECONDS:86400}
-          # 临睡前窗口（游戏秒：窗口内写入的记忆计入"临睡前"）
+          # Pre-sleep window in game seconds; memories written inside it count as just before sleep.
           pre-sleep-window-seconds: ${HOLOZYN_ACTOR_MEMORY_FUZZ_SLEEP_CLEANUP_PRE_SLEEP_WINDOW_SECONDS:10800}
-          # 睡眠模糊跳升量
+          # Fuzz increment applied by sleep.
           fuzz-jump: ${HOLOZYN_ACTOR_MEMORY_FUZZ_SLEEP_CLEANUP_FUZZ_JUMP:0.3}
-          # 睡眠模糊跳升封顶
+          # Ceiling of the fuzz increment applied by sleep.
           fuzz-jump-cap: ${HOLOZYN_ACTOR_MEMORY_FUZZ_SLEEP_CLEANUP_FUZZ_JUMP_CAP:0.7}
-          # 琐事判定阈值（重要度 ≤ 该值=琐事，琐事合并压缩重存 L1，不删除）
+          # Trivia threshold: importance at or below this value marks trivia, which is merged,
+          # compressed, and stored again in L1 rather than deleted.
           trivial-importance: ${HOLOZYN_ACTOR_MEMORY_FUZZ_SLEEP_CLEANUP_TRIVIAL_IMPORTANCE:2}
-          # 睡眠清洗蒸馏触发：重要度阈值（1~5）
+          # Sleep cleanup distillation trigger: importance threshold on a scale of 1 to 5.
           distill-importance: ${HOLOZYN_ACTOR_MEMORY_FUZZ_SLEEP_CLEANUP_DISTILL_IMPORTANCE:4}
-          # 睡眠清洗蒸馏触发：检索次数阈值（反复被检索=重要，强化保留）
+          # Sleep cleanup distillation trigger: retrieval count threshold, since repeated retrieval
+          # marks a memory as important and keeps it strengthened.
           distill-retrieval: ${HOLOZYN_ACTOR_MEMORY_FUZZ_SLEEP_CLEANUP_DISTILL_RETRIEVAL:3}
-          # 琐事合并行起点模糊度（概括记忆"记不太清"观感）
+          # Starting fuzz of a merged trivia row, which gives a summarized memory its hazy feel.
           merged-fuzz-start: ${HOLOZYN_ACTOR_MEMORY_FUZZ_SLEEP_CLEANUP_MERGED_FUZZ_START:0.5}
-        # 维护调度开关
+        # Whether the maintenance job runs.
         maintenance-enabled: ${HOLOZYN_ACTOR_MEMORY_FUZZ_MAINTENANCE_ENABLED:true}
-        # 维护调度间隔（毫秒）
+        # Maintenance interval in milliseconds.
         maintenance-interval-ms: ${HOLOZYN_ACTOR_MEMORY_FUZZ_MAINTENANCE_INTERVAL_MS:1800000}
-      # 跨层蒸馏（L1→L2→L3 巩固）
+      # Cross-layer distillation, consolidating L1 into L2 and L2 into L3.
       distill:
-        # 蒸馏总开关
+        # Master switch of distillation.
         enabled: ${HOLOZYN_ACTOR_MEMORY_DISTILL_ENABLED:true}
-        # 模糊度阈值：fuzz_level ≥ 该值且达检索阈值才蒸馏进 L2
+        # Fuzz threshold: a memory distils into L2 only at or above this fuzz level and at or above
+        # the retrieval threshold.
         fuzz-threshold: ${HOLOZYN_ACTOR_MEMORY_DISTILL_FUZZ_THRESHOLD:0.6}
-        # 检索次数阈值：retrieval_count ≥ 该值才蒸馏
+        # Retrieval count threshold; a memory distils only at or above this count.
         retrieval-threshold: ${HOLOZYN_ACTOR_MEMORY_DISTILL_RETRIEVAL_THRESHOLD:3}
-        # 重要度阈值：importance ≥ 该值且检索达阈值也进 L2
+        # Importance threshold; at or above it a memory also enters L2 once the retrieval threshold is met.
         importance-threshold: ${HOLOZYN_ACTOR_MEMORY_DISTILL_IMPORTANCE_THRESHOLD:0.7}
-        # 最小压缩比（蒸馏后体量至少压缩 20%，否则不蒸馏）
+        # Minimum compression ratio: distillation must shrink the content by at least 20 percent.
         min-reduction-ratio: ${HOLOZYN_ACTOR_MEMORY_DISTILL_MIN_REDUCTION_RATIO:0.2}
-        # L3 巩固：7 日内检索次数阈值
+        # L3 consolidation: retrieval count threshold within 7 days.
         l3-retrieval-7d: ${HOLOZYN_ACTOR_MEMORY_DISTILL_L3_RETRIEVAL_7D:5}
-        # L3 巩固：计划相关性阈值
+        # L3 consolidation: plan relevance threshold.
         l3-plan-relevance-threshold: ${HOLOZYN_ACTOR_MEMORY_DISTILL_L3_PLAN_RELEVANCE_THRESHOLD:0.5}
-        # L3 巩固：单条正文上限字符
+        # L3 consolidation: character ceiling of one body text.
         l3-max-chars: ${HOLOZYN_ACTOR_MEMORY_DISTILL_L3_MAX_CHARS:400}
-        # 模板版本（升级模板时递增使 AI 输出解析兼容）
+        # Template version; increment it on a template upgrade so that AI output parsing stays compatible.
         prompt-version: ${HOLOZYN_ACTOR_MEMORY_DISTILL_PROMPT_VERSION:v1}
-      # 记忆向量化（混合检索：向量相似 + BM25/关键词）
+      # Memory vectorisation for hybrid retrieval over vector similarity and BM25 or keywords.
       vector:
-        # 混合检索向量权重（总分 = 该值×向量相似 + (1-该值)×BM25/关键词）
+        # Vector weight of hybrid retrieval: score is this value times vector similarity plus the
+        # complement times the BM25 or keyword score.
         hybrid-vec-weight: ${HOLOZYN_ACTOR_MEMORY_VECTOR_HYBRID_VEC_WEIGHT:0.6}
-        # 同文本向量复用（嵌入是幂等只读计算，按「供应商|模型|文本」复用；false=每次重新调用）
+        # Reuse of vectors for identical text. Embedding is an idempotent read-only computation, so
+        # results are reused per provider, model, and text; false calls the provider every time.
         text-cache-enabled: ${HOLOZYN_ACTOR_MEMORY_VECTOR_TEXT_CACHE_ENABLED:true}
-        # 复用缓存容量上限（超限整体清空，防无界增长）
+        # Capacity ceiling of the reuse cache; exceeding it clears the cache to prevent unbounded growth.
         text-cache-max: ${HOLOZYN_ACTOR_MEMORY_VECTOR_TEXT_CACHE_MAX:5000}
-      # 路由注入（tier 判定 + 预算 + 优先级截断 + trace）
+      # Router injection, covering tier decision, budget, priority truncation, and trace.
       router:
-        # 路由注入总开关（false=回退旧 buildLegacy 路径）
+        # Master switch of router injection; false falls back to the former buildLegacy path.
         enabled: ${HOLOZYN_ACTOR_MEMORY_ROUTER_ENABLED:true}
-        # L1 清晰度阈值：fuzz_level ≤ 该值视为清晰
+        # L1 clarity threshold: a fuzz level at or below it counts as clear.
         fuzz-clear-threshold: ${HOLOZYN_ACTOR_MEMORY_ROUTER_FUZZ_CLEAR_THRESHOLD:0.3}
-        # 预算档位（token）：LOW/MID/HIGH
+        # Token budgets of the LOW, MID, and HIGH tiers.
         budget-low-tokens: ${HOLOZYN_ACTOR_MEMORY_ROUTER_BUDGET_LOW_TOKENS:300}
         budget-mid-tokens: ${HOLOZYN_ACTOR_MEMORY_ROUTER_BUDGET_MID_TOKENS:800}
         budget-high-tokens: ${HOLOZYN_ACTOR_MEMORY_ROUTER_BUDGET_HIGH_TOKENS:2000}
-        # LOW 档 L1 清晰条数上限
+        # Row ceiling of clear L1 entries in the LOW tier.
         low-l1-top-k: ${HOLOZYN_ACTOR_MEMORY_ROUTER_LOW_L1_TOP_K:3}
-        # MID 档 L2 条数上限
+        # Row ceiling of L2 entries in the MID tier.
         mid-l2-top-k: ${HOLOZYN_ACTOR_MEMORY_ROUTER_MID_L2_TOP_K:3}
-        # HIGH 档 L2 条数上限
+        # Row ceiling of L2 entries in the HIGH tier.
         high-l2-top-k: ${HOLOZYN_ACTOR_MEMORY_ROUTER_HIGH_L2_TOP_K:5}
-        # HIGH 档模糊 L1 条数上限
+        # Row ceiling of fuzzy L1 entries in the HIGH tier.
         high-fuzzy-l1-top-k: ${HOLOZYN_ACTOR_MEMORY_ROUTER_HIGH_FUZZY_L1_TOP_K:3}
-        # trace 环形缓冲上限
+        # Capacity of the trace ring buffer.
         trace-max-entries: ${HOLOZYN_ACTOR_MEMORY_ROUTER_TRACE_MAX_ENTRIES:200}
-    # ---- 陪伴（角色级作用域：作息 / 心情 / 主动 / 日记；与项目级的世界时钟无关）----
-    companion:
-      day:
-        # 换日时刻：凌晨几点之后算新的一天（0–23，默认 5）。
-        # 它同时决定日记的「今天」与陪伴对话线程的「今天」——两处必须切在同一天，
-        # 否则会出现「日记写在前一天、消息落进后一天」。凌晨 2 点还属于昨晚。
-        rotate-hour: ${HOLOZYN_ACTOR_COMPANION_ROTATE_HOUR:5}
-      # 上下文压缩：按实测输入 token 判断水位，把更早的一段对话压成提要，近期消息原样保留。
-      # 两个触发：上一轮输入超过窗口的四成，或距上次调用已经隔了很久（隔夜再聊先压一次）。
-      context:
-        # 模型上下文窗口（token，8000–1000000）。模型目录允许这项为空（本地网关普遍不报），故显式配置。
-        window-tokens: ${HOLOZYN_ACTOR_COMPANION_CONTEXT_WINDOW_TOKENS:64000}
-        # 触发压缩的占比（0.1–0.9，默认 0.4 = 四成）。
-        threshold-ratio: ${HOLOZYN_ACTOR_COMPANION_CONTEXT_THRESHOLD_RATIO:0.4}
-        # 压缩后原样保留的最近消息条数（2–100）：更早的部分由提要接手。
-        keep-tail: ${HOLOZYN_ACTOR_COMPANION_CONTEXT_KEEP_TAIL:12}
-        # 空闲多少小时后，下一次对话先压缩（0=关，默认 8）。
-        idle-hours: ${HOLOZYN_ACTOR_COMPANION_CONTEXT_IDLE_HOURS:8}
-        # 至少压掉多少条才值得压（2–200）：两三条就压，摘要比原文还贵。
-        min-span-messages: ${HOLOZYN_ACTOR_COMPANION_CONTEXT_MIN_SPAN_MESSAGES:6}
-      # 对话节奏：决定「正在输入」多久、分段之间停多久、一次最多连发几条。
-      # 这些参数只调度已生成文本的发送时机，不改变 prompt、不额外调模型。
-      rhythm:
-        # 打字速度（字/秒）。时长 = 字数 / cps，再乘以相位倍率。
-        typing-cps: ${HOLOZYN_ACTOR_COMPANION_RHYTHM_TYPING_CPS:5}
-        # 「正在输入」最短时长（毫秒）：一句「嗯」也要有个喘气的工夫。
-        typing-min-ms: ${HOLOZYN_ACTOR_COMPANION_RHYTHM_TYPING_MIN_MS:900}
-        # 「正在输入」最长时长（毫秒）：再长就不像打字，像卡住了。
-        typing-max-ms: ${HOLOZYN_ACTOR_COMPANION_RHYTHM_TYPING_MAX_MS:9000}
-        # 发送前的随机抖动（比例，±）：同样的字数是同一个数，太机械。
-        pre-send-jitter-ratio: ${HOLOZYN_ACTOR_COMPANION_RHYTHM_JITTER:0.25}
-        # 分段之间的停顿区间（毫秒）：一行一条，条与条之间停一下。
-        segment-pause-min-ms: ${HOLOZYN_ACTOR_COMPANION_RHYTHM_SEGMENT_PAUSE_MIN_MS:600}
-        segment-pause-max-ms: ${HOLOZYN_ACTOR_COMPANION_RHYTHM_SEGMENT_PAUSE_MAX_MS:1600}
-        # 单条消息的等待上限（毫秒，含相位倍率）：睡着时 ×8 会算到 90 秒，
-        # 那是好的人设、却是差的连接——上限只截断这一条要等多久，不改变「她明显更慢」。
-        max-delay-ms: ${HOLOZYN_ACTOR_COMPANION_RHYTHM_MAX_DELAY_MS:15000}
-        # 她在「自己的时间」里（写笔记、整理记忆）时，在相位倍率之上再乘这个值。
-        busy-multiplier: ${HOLOZYN_ACTOR_COMPANION_RHYTHM_BUSY_MULTIPLIER:2.5}
-        # 睡着时的倍率（配合 sleep-policy）。
-        asleep-multiplier: ${HOLOZYN_ACTOR_COMPANION_RHYTHM_ASLEEP_MULTIPLIER:8.0}
-        # 连发合并窗口（毫秒）：她在生成时收到的下一条消息，等这一轮说完再一起看。
-        merge-window-ms: ${HOLOZYN_ACTOR_COMPANION_RHYTHM_MERGE_WINDOW_MS:1200}
-        # 一次回复最多连发几条（超出部分合并到最后一条，不删内容）。
-        max-segments: ${HOLOZYN_ACTOR_COMPANION_RHYTHM_MAX_SEGMENTS:3}
-        # 允许「（不回）」：她可以想你但没打扰你。
-        silent-reply: ${HOLOZYN_ACTOR_COMPANION_RHYTHM_SILENT_REPLY:true}
-        # 已读策略：on-seen（界面可见才标）/ immediate（收到即标）。
-        read-mode: ${HOLOZYN_ACTOR_COMPANION_RHYTHM_READ_MODE:on-seen}
-      # 个人层节拍：她的作息与心情按真实时间走，与世界是否推进无关。
-      life:
-        # 节拍间隔（毫秒，30–300 秒）：太短是空转，太长会整段错过「刚睡着」这类瞬间。
-        tick-ms: ${HOLOZYN_ACTOR_COMPANION_LIFE_TICK_MS:60000}
-        # 离线结算条数上限（保留最早与最晚）：避免离线一周回来收到两百条消息。
-        max-offline-events: ${HOLOZYN_ACTOR_COMPANION_LIFE_MAX_OFFLINE_EVENTS:3}
-        # 离线补算的小时上限：再久远的过去只补最近这一段。
-        max-settle-hours: ${HOLOZYN_ACTOR_COMPANION_LIFE_MAX_SETTLE_HOURS:72}
-        # 心情基线（0–100）：她的「平常样子」。
-        mood-base: ${HOLOZYN_ACTOR_COMPANION_LIFE_MOOD_BASE:65}
-        # 基调回归半衰期（小时，0.5–72）：越小越快回到基线。
-        mood-half-life-hours: ${HOLOZYN_ACTOR_COMPANION_LIFE_MOOD_HALF_LIFE_HOURS:8}
-        # 每天最多写几条「自己的时间」笔记（0 = 关掉）。
-        self-time:
-          daily-max: ${HOLOZYN_ACTOR_COMPANION_LIFE_SELF_TIME_DAILY_MAX:2}
-        # 是否自动写日记（换日后的第一次节拍写刚过去那一天）。
-        diary-enabled: ${HOLOZYN_ACTOR_COMPANION_LIFE_DIARY_ENABLED:true}
-      # 主动找你：先过抑制清单，再掷骰子；掷中也不等于发消息。
-      proactive:
-        # 总开关（关掉之后她只在被问时说话）。
-        enabled: ${HOLOZYN_ACTOR_COMPANION_PROACTIVE_ENABLED:true}
-        # 每天最多主动几次（不含用户要求的提醒）。
-        daily-cap: ${HOLOZYN_ACTOR_COMPANION_PROACTIVE_DAILY_CAP:4}
-        # 基础概率：沉默越久越大，心情越想念越大。
-        base-chance: ${HOLOZYN_ACTOR_COMPANION_PROACTIVE_BASE_CHANCE:0.3}
-        # 概率上限：再想他也不该「每次必中」。
-        cap: ${HOLOZYN_ACTOR_COMPANION_PROACTIVE_CAP:0.9}
-        # 多久掷一次骰子（分钟）。
-        roll-interval-min: ${HOLOZYN_ACTOR_COMPANION_PROACTIVE_ROLL_INTERVAL_MIN:45}
-        # 刚聊过多久之内不主动（分钟）。
-        min-silence-min: ${HOLOZYN_ACTOR_COMPANION_PROACTIVE_MIN_SILENCE_MIN:30}
-        # 安静时段（小时，含头不含尾；23–8 即 23:00 到次日 08:00）。
-        quiet-start: ${HOLOZYN_ACTOR_COMPANION_PROACTIVE_QUIET_START:23}
-        quiet-end: ${HOLOZYN_ACTOR_COMPANION_PROACTIVE_QUIET_END:8}
-        # 有可分享的笔记时，选它的概率。
-        note-share-chance: ${HOLOZYN_ACTOR_COMPANION_PROACTIVE_NOTE_SHARE_CHANCE:0.5}
-        # 节假日表随包发布（resources/holidays/cn-<年份>.json），缺某年时按周末判断。
-    # ---- 世界引擎（推进/时钟/屏障/前瞻预热）----
+    # ---- World engine: advance, clock, barrier, lookahead warm-up ----
     world:
-      # 世界持续模拟总开关（true=定时推进活跃项目的角色/人群/世界事件）
+      # Master switch of continuous world simulation; true advances characters, crowds, and world
+      # events of active projects on a schedule.
       sim-enabled: ${HOLOZYN_ACTOR_WORLD_SIM_ENABLED:true}
-      # 玩家化身：他在不在这个世界里，由心跳判定（真实时间，与世界跑多快无关）。
+      # Player avatar presence, decided by a heartbeat in real time regardless of how fast the world runs.
       avatar:
-        # 心跳超时（毫秒，30 秒–1 小时，默认 5 分钟）：超过这个时长没有心跳即视为离场。
-        # 前端每 30 秒跳一次，留足三次重试；调得比心跳间隔还短，会让每次网络抖动都算一次离场。
+        # Heartbeat timeout in milliseconds, from 30 seconds to 1 hour and 5 minutes by default. Without
+        # a heartbeat for longer than this the avatar counts as absent.
+        # The frontend beats every 30 seconds, which leaves three retries; a value shorter than the beat
+        # interval turns every network hiccup into an absence.
         heartbeat-timeout-ms: ${HOLOZYN_ACTOR_WORLD_AVATAR_HEARTBEAT_TIMEOUT_MS:300000}
-      # 世界时钟速率：每真实小时推进的游戏小时数（每项目可单独覆盖；推荐 rate=4=1 游戏天 6 现实小时）
+      # World clock rate: game hours advanced per real hour. Each project may override it; a rate of 4
+      # is recommended, which makes one game day last six real hours.
       time-rate: ${HOLOZYN_ACTOR_WORLD_TIME_RATE:24}
-      # 模拟扫描周期（毫秒：引擎多久扫描推进一次；⚠️ rate×扫描周期必须 ≥ tick 游戏秒，否则引擎每轮 idle）
+      # Simulation scan interval in milliseconds, that is how often the engine scans and advances. The
+      # product of the rate and the scan interval must be at least one tick of game seconds, otherwise
+      # the engine idles every round.
       scan-interval-ms: ${HOLOZYN_ACTOR_WORLD_SCAN_INTERVAL_MS:12500}
-      # 感知周期 tick 粒度（游戏分钟：每 tick 推进 N 游戏分钟；小时级钩子仍按游戏小时边界触发）
+      # Tick granularity of the perception cycle in game minutes: each tick advances this many game
+      # minutes, while hourly hooks still fire on game hour boundaries.
       tick-game-minutes: ${HOLOZYN_ACTOR_WORLD_TICK_GAME_MINUTES:5}
-      # 单次补算封顶（游戏秒：防长时间离线后雪崩）
+      # Ceiling for a single catch-up in game seconds, which prevents an avalanche after a long absence.
       max-catch-up-seconds: ${HOLOZYN_ACTOR_WORLD_MAX_CATCH_UP_SECONDS:86400}
-      # tick 队列容量（游戏秒，P0-01 根治：墙钟授权前沿的有界上限，即「可完整回补的离线时长上限」；
-      # 默认 7 游戏天——rate=24 覆盖约 7 真实小时离线、rate=4 约 42 真实小时；溢出部分显式计入
-      # dropped_game_seconds 并 WARN，不再静默丢弃）
+      # Tick queue capacity in game seconds: the bounded horizon of wall-clock authorisation, that is
+      # the maximum offline span that can be fully backfilled. The default of 7 game days covers about
+      # 7 real hours offline at rate 24 and about 42 real hours at rate 4; any overflow is counted
+      # explicitly in dropped_game_seconds with a WARN instead of being dropped silently.
       tick-queue-capacity-game-seconds: ${HOLOZYN_ACTOR_WORLD_TICK_QUEUE_CAPACITY_GAME_SECONDS:604800}
-      # 每 tick AI 预算缺省值（角色行动 + 世界事件润色；用尽程序化不冻结；每项目可单独覆盖）
+      # Default AI budget per tick for character actions and world event polish. When it is exhausted
+      # the programmatic path takes over instead of freezing; each project may override it.
       max-ai-calls: ${HOLOZYN_ACTOR_WORLD_MAX_AI_CALLS:5}
-      # 跨日世界事件「AI 润色」通道开关（false=仅机制生成草稿零 AI 成本）
+      # Whether the AI polish channel for cross-day world events runs; false leaves mechanically
+      # generated drafts at no AI cost.
       ai-polish-enabled: ${HOLOZYN_ACTOR_WORLD_AI_POLISH_ENABLED:true}
-      # 世界运行时门控：重启后是否自动恢复上次「手动常开」的运行状态（false=启动时所有世界一律静止；
-      # 记忆蒸馏/批量巩固/中观/宏观/决策/反思/规划/L3 核心自编辑等全部不运行）
+      # World runtime gating: whether the previously enabled manual always-on state is restored after a
+      # restart. When false every world starts still and nothing runs, including memory distillation,
+      # batch consolidation, meso and macro evolution, decisions, reflection, planning, and L3 core
+      # self editing.
       runtime:
         auto-resume: ${HOLOZYN_ACTOR_WORLD_RUNTIME_AUTO_RESUME:false}
-      # tick 屏障：每 tick 等在途写回链排空（窄屏障=只等会写 actor_state/行动结果的决策链；
-      # 屏障已过之后到达的刺激排队到下一 tick；等待超时即放行，世界永不被慢依赖冻结）
+      # Tick barrier: every tick waits for the in-flight write-back chains to drain. The narrow barrier
+      # waits only for decision chains that write actor_state or action results; stimuli that arrive
+      # after the barrier has passed queue for the next tick; a wait timeout releases the tick, so a
+      # slow dependency can never freeze the world.
       barrier:
-        # 总开关（false=完全退回自由并发模型——不等待/不排队/小时级决策串行，快速回退用）
+        # Master switch; false returns fully to the free concurrency model without waiting, queueing,
+        # or serial hourly decisions, and is intended for quick rollback.
         enabled: ${HOLOZYN_ACTOR_WORLD_BARRIER_ENABLED:true}
-        # 单 tick 等待在途任务的上限（毫秒；到点放行 + WARN 计数，不冻结世界）
-        # 1.1.3-beta.1 · T6：默认从 30000 降到 5000。实测本地 35B 单次决策 150~300 秒，
-        # 30 秒上限意味着每个 tick 都白等满 30 秒（rate=24 下等于 720 游戏秒 ≈ 2.4 个 tick），
-        # 世界推进速度被硬压到约 10 游戏秒/真实秒。慢依赖的写回本来就允许落在本 tick 之后，
-        # 5 秒足够吃掉「正常快模型」的尾巴；连续超时后还有自适应退避（1/2、1/4…）。
+        # Ceiling in milliseconds for waiting on in-flight tasks in one tick; on expiry the tick is
+        # released with a WARN count and the world is not frozen.
+        # The default dropped from 30000 to 5000. A local 35B model needs 150 to 300 seconds for one
+        # decision, so a 30 second ceiling meant every tick waited the full 30 seconds, which at rate 24
+        # equals 720 game seconds or about 2.4 ticks, and world advance was pinned at roughly 10 game
+        # seconds per real second. Write-backs of slow dependencies may legitimately land after the
+        # current tick, and 5 seconds absorbs the tail of a normally fast model; consecutive timeouts
+        # additionally trigger adaptive backoff to one half and one quarter.
         max-wait-ms: ${HOLOZYN_ACTOR_WORLD_BARRIER_MAX_WAIT_MS:5000}
-        # 等待轮询间隔（毫秒）
+        # Poll interval of the wait in milliseconds.
         poll-ms: ${HOLOZYN_ACTOR_WORLD_BARRIER_POLL_MS:20}
-        # 等待超过该时长才打 INFO（毫秒，避免正常 tick 刷屏）
+        # A wait longer than this logs at INFO in milliseconds, which keeps normal ticks from flooding
+        # the log.
         slow-wait-log-ms: ${HOLOZYN_ACTOR_WORLD_BARRIER_SLOW_WAIT_LOG_MS:500}
-        # 连续超时多少次后自愈清零在途计数（防漏 complete 的 bug 让每 tick 都白等满上限）
+        # After this many consecutive timeouts the in-flight count is reset to heal itself, which keeps
+        # a missed completion from making every tick burn the full ceiling.
         self-heal-after-timeouts: ${HOLOZYN_ACTOR_WORLD_BARRIER_SELF_HEAL_AFTER_TIMEOUTS:3}
-        # 单次扫描最多推进的 tick 数（长离线/拨钟巨量回补宁可走慢，也不快进雪崩；剩余自然追平）
+        # Maximum ticks advanced by one scan. A long absence or a huge clock jump catches up slowly
+        # rather than fast-forwarding into an avalanche, and the remainder catches up naturally.
         max-catch-up-ticks: ${HOLOZYN_ACTOR_WORLD_BARRIER_MAX_CATCH_UP_TICKS:24}
-        # 小时级角色决策的派发并行度（有界并发让 tick 耗时从 Σ 变 max；1=串行。
-        # ⚠️ 该值与模型服务并发能力、H2 连接池上限一起决定真实吞吐，调整时三处对齐）
+        # Dispatch parallelism of hourly character decisions. Bounded concurrency turns the tick cost
+        # from a sum into a maximum; 1 is serial. This value, the concurrency capacity of the model
+        # service, and the H2 pool ceiling together decide real throughput, so adjust all three together.
         parallel-dispatch: ${HOLOZYN_ACTOR_WORLD_BARRIER_PARALLEL_DISPATCH:4}
-      # 小时级决策扇出的等待总预算（秒）。⚠️ 前瞻预热（lookahead）落地后同步等待已被
-      # 「预热+异步补发」取代，本键不再被使用（字段保留兼容，供回退旧行为与配置解析测试）
+      # Total budget in seconds for waiting on the hourly decision fan-out. Since lookahead warm-up
+      # landed, synchronous waiting was replaced by warm-up plus asynchronous resubmission, so this key
+      # is no longer used; the field is kept for compatibility with the previous behaviour and the
+      # configuration parsing tests.
       dispatch-wait-seconds: ${HOLOZYN_ACTOR_WORLD_DISPATCH_WAIT_SECONDS:1100}
-      # 前瞻预热/异步缓冲：小时边界零停顿的核心（整点前 N 游戏分钟预热触发下一小时全员决策，
-      # 边界对未预热角色异步补发不等待；预热决策的感知与行动时间戳=预热触发 tick 时刻）
+      # Lookahead warm-up and asynchronous buffering, which remove the pause at hour boundaries: N game
+      # minutes before the boundary the decisions of every character for the next hour are warmed up,
+      # and characters that were not warmed up are resubmitted asynchronously at the boundary without
+      # waiting. The perception and action timestamps of a warmed decision equal the tick that
+      # triggered the warm-up.
       lookahead:
-        # 总开关（false=退回「小时边界同步扇出等待」旧行为，仅供快速回退）
+        # Master switch; false returns to the previous synchronous fan-out wait at hour boundaries and
+        # is intended for quick rollback only.
         enabled: ${HOLOZYN_ACTOR_WORLD_LOOKAHEAD_ENABLED:true}
-        # 预热提前量（游戏分钟；rate=4 时 15 游戏分钟 = 3.75 真实分钟，远大于扇出 p95 88s）
+        # Warm-up lead in game minutes. At rate 4, 15 game minutes equal 3.75 real minutes, far above
+        # the 88 second p95 of the fan-out.
         game-minutes: ${HOLOZYN_ACTOR_WORLD_LOOKAHEAD_GAMEMINUTES:15}
-      # 决策重试作业（P0-02 根治 · 可重试性）：AI 决策失败 → 入队可重试作业（指数退避），
-      # 引擎扫描到点重跑决策并回填到原定 gameSecond（时间可以等作业，世界不停下来也不编造）。
-      # max 档（AI 强度）不限重试次数（调用方按档位判定）；其余档位按 retry-max-attempts 上限，
-      # 达到上限 → ABANDONED + 显式决策缺失留痕（比编造更接近真实）
+      # Decision retry jobs, which make decisions retryable: a failed AI decision becomes a retryable
+      # job with exponential backoff, and the engine scans and re-runs it at the due time, backfilling
+      # to the originally scheduled gameSecond, so time may wait for the job while the world neither
+      # stops nor fabricates a result.
+      # The max AI tier has no retry ceiling, decided by the caller per tier, while other tiers stop at
+      # retry-max-attempts and then record ABANDONED with an explicit missing-decision trace, which is
+      # closer to reality than fabrication.
       decision:
         retry-enabled: ${HOLOZYN_ACTOR_WORLD_DECISION_RETRY_ENABLED:true}
-        # 单作业重试次数上限（非 max 档；0/-1=不限）
+        # Retry ceiling per job for tiers other than max; 0 or -1 means unlimited.
         retry-max-attempts: ${HOLOZYN_ACTOR_WORLD_DECISION_RETRY_MAX_ATTEMPTS:8}
-        # 首次重试退避（毫秒，墙钟；每次 × retry-backoff-factor，封顶 retry-max-backoff-ms）
+        # Initial retry backoff in wall-clock milliseconds; each attempt multiplies by
+        # retry-backoff-factor up to retry-max-backoff-ms.
         retry-initial-backoff-ms: ${HOLOZYN_ACTOR_WORLD_DECISION_RETRY_INITIAL_BACKOFF_MS:15000}
-        # 退避增长因子（每次 × factor；≤1=固定间隔）
+        # Backoff growth factor; a value at or below 1 means a fixed interval.
         retry-backoff-factor: ${HOLOZYN_ACTOR_WORLD_DECISION_RETRY_BACKOFF_FACTOR:2.0}
-        # 退避封顶（毫秒）
+        # Backoff ceiling in milliseconds.
         retry-max-backoff-ms: ${HOLOZYN_ACTOR_WORLD_DECISION_RETRY_MAX_BACKOFF_MS:300000}
-        # 每项目待重试作业容量上限（有界队列：溢出即按决策缺失留痕，不无限堆积）
+        # Pending retry job ceiling per project. The queue is bounded, and overflow is recorded as a
+        # missing decision instead of piling up.
         retry-max-pending: ${HOLOZYN_ACTOR_WORLD_DECISION_RETRY_MAX_PENDING:500}
-        # 崩溃残留认领中作业的过期回收窗口（毫秒；认领后超期未收口视为认领方已死，回收重排）
+        # Reclaim window in milliseconds for jobs left claimed by a crash; a claim that is not closed
+        # within it means the claimant died, so the job is reclaimed and rescheduled.
         retry-stale-ms: ${HOLOZYN_ACTOR_WORLD_DECISION_RETRY_STALE_MS:600000}
-      # 世界常识摘要（V2.0 段 1A 稳定世界观注入源）：worldgen 落库/手动保存世界观后依最新
-      # 设定 AI 生成/更新 300-500 字精炼常识；本段为定期兜底扫描（有世界观但常识缺失/
-      # 世界观已更新的项目补生成；0=禁用扫描）
+      # World common knowledge summary, the stable worldview source injected as section 1A. After
+      # worldgen persists a worldview or the worldview is saved manually, AI generates or updates a
+      # refined 300 to 500 character summary from the latest setting; this periodic fallback scan fills
+      # in projects that have a worldview but no summary or an outdated one. 0 disables the scan.
       common-knowledge:
-        # 定期扫描间隔（毫秒；默认 6 小时，对齐知识生命周期维护周期）
+        # Periodic scan interval in milliseconds, 6 hours by default to match the knowledge lifecycle
+        # maintenance cadence.
         scan-interval-ms: ${HOLOZYN_ACTOR_WORLD_COMMON_KNOWLEDGE_SCAN_INTERVAL_MS:21600000}
-    # ---- 角色↔世界闭环（V1.2 M0 地基：事实层/因果链/权威脚手架）----
-    # 总开关默认 true（2026-11-08 整世界长跑后翻转）。
-    # 原来默认 false 是 M0 阶段的「不改变基线行为」策略；M0–M6 与 I1–I4 全部交付后，
-    # 这个默认值成了最大的孤岛来源：关着的时候对话不回写世界、事实不被感知、行动不裁决，
-    # 于是 I 阶段挂在裁决器上的吃/买/卖/做/装备全部不执行——实测角色「说吃了面包」但背包一件不少。
-    # 需要退回旧行为时仍可用 HOLOZYN_ACTOR_WORLD_LOOP_ENABLED=false 一键关闭。
+    # ---- Character and world closed loop: fact layer, causal chain, and authority scaffolding ----
+    # The master switch defaults to true, flipped after a whole-world long run.
+    # The former default of false was the do-not-change-the-baseline policy during the foundation
+    # stage. Once that stage and the following ones were delivered, the default became the largest
+    # source of isolation: with the loop off, dialogue never wrote back to the world, facts were not
+    # perceived, and actions were not adjudicated, so eating, buying, selling, crafting, and equipping,
+    # which all hang on the adjudicator, never executed. A real run showed a character saying it had
+    # eaten bread while the inventory still held every item.
+    # Setting HOLOZYN_ACTOR_WORLD_LOOP_ENABLED=false still restores the previous behaviour in one step.
     world-loop:
       enabled: ${HOLOZYN_ACTOR_WORLD_LOOP_ENABLED:true}
-      # 权威维度：auto（按 Unity 连接态）/ brain（桌面端强制后端权威）/ engine（接引擎）
+      # Authority dimension: auto follows the Unity connection state, brain forces backend authority on
+      # desktop, and engine defers to the engine.
       authority:
         mode: ${HOLOZYN_ACTOR_WORLD_LOOP_AUTHORITY_MODE:auto}
-        # 只允许世界关闭时切换权威（避免运行中半状态）
+        # Authority may be switched only while the world is closed, which avoids a half-applied state
+        # during a run.
         require-closed-for-switch: ${HOLOZYN_ACTOR_WORLD_LOOP_AUTHORITY_REQUIRE_CLOSED_FOR_SWITCH:true}
-        # hydrate 分页大小（每页事实条数）
+        # Page size of hydrate, that is how many facts one page carries.
         hydrate-page-size: ${HOLOZYN_ACTOR_WORLD_LOOP_AUTHORITY_HYDRATE_PAGE_SIZE:500}
-        # 镜像超过该游戏分钟数未更新 → WARN + 决策标注过时
+        # Game minutes after which an unrefreshed mirror logs a WARN and decisions are marked stale.
         stale-warn-game-minutes: ${HOLOZYN_ACTOR_WORLD_LOOP_AUTHORITY_STALE_WARN_GAME_MINUTES:10}
-        # 允许的 drift 条数（0=任何 drift 都记 WARN）
+        # Tolerated drift count; 0 logs a WARN for any drift at all.
         drift-tolerance: ${HOLOZYN_ACTOR_WORLD_LOOP_AUTHORITY_DRIFT_TOLERANCE:0}
-      # 对话回写（M1；M0 只落配置，链路未接）
+      # Dialogue write-back. The capability is in place and the chain is connected.
       dialog:
         enabled: ${HOLOZYN_ACTOR_WORLD_LOOP_DIALOG_ENABLED:true}
-        # 每 N 轮对话触发一次批量抽取
+        # Number of dialogue rounds after which one batch extraction runs.
         extract-batch-rounds: ${HOLOZYN_ACTOR_WORLD_LOOP_DIALOG_EXTRACT_BATCH_ROUNDS:6}
-        # 会话闲置多少游戏分钟后触发抽取
+        # Game minutes of session idleness after which extraction runs.
         extract-idle-game-minutes: ${HOLOZYN_ACTOR_WORLD_LOOP_DIALOG_EXTRACT_IDLE_GAME_MINUTES:10}
-        # 每轮对话折算的游戏分钟（时间成本）
+        # Game minutes charged per dialogue round as a time cost.
         time-cost-minutes-per-round: ${HOLOZYN_ACTOR_WORLD_LOOP_DIALOG_TIME_COST_MINUTES_PER_ROUND:2}
-        # 是否向同地点广播对话事件
+        # Whether a dialogue event is broadcast to the same location.
         announce-to-location: ${HOLOZYN_ACTOR_WORLD_LOOP_DIALOG_ANNOUNCE_TO_LOCATION:true}
-      # 事实层（M0 建能力，M3/M4 接线）
+      # Fact layer.
       fact:
         enabled: ${HOLOZYN_ACTOR_WORLD_LOOP_FACT_ENABLED:true}
-        # 决策提示词注入「我知道的事实」条数上限
+        # Row ceiling of the facts I know section injected into the decision prompt.
         prompt-top-k: ${HOLOZYN_ACTOR_WORLD_LOOP_FACT_PROMPT_TOP_K:8}
-        # 到期扫描周期（游戏小时）
+        # Expiry sweep period in game hours.
         sweep-cron-game-hours: ${HOLOZYN_ACTOR_WORLD_LOOP_FACT_SWEEP_CRON_GAME_HOURS:1}
-        # 秘密类事实是否生成传闻包
+        # Whether secret facts also produce a rumour package.
         rumor-from-secret: ${HOLOZYN_ACTOR_WORLD_LOOP_FACT_RUMOR_FROM_SECRET:true}
-      # 行为裁决（M2；M0 只落配置）
+      # Behaviour adjudication.
       adjudicate:
         enabled: ${HOLOZYN_ACTOR_WORLD_LOOP_ADJUDICATE_ENABLED:true}
-        # 触发 AI 裁决的最低重要度
+        # Minimum importance that triggers AI adjudication.
         ai-min-importance: ${HOLOZYN_ACTOR_WORLD_LOOP_ADJUDICATE_AI_MIN_IMPORTANCE:4}
-        # AI 裁决最多返回的效果条数
+        # Maximum number of effects an AI adjudication may return.
         ai-max-effects: ${HOLOZYN_ACTOR_WORLD_LOOP_ADJUDICATE_AI_MAX_EFFECTS:4}
-        # 规则无法判定时默认放行（fail-open；关开关时与现状一致）
+        # Allow by default when the rules cannot decide, which fails open; with the switch off the
+        # behaviour matches the current baseline.
         default-allow: ${HOLOZYN_ACTOR_WORLD_LOOP_ADJUDICATE_DEFAULT_ALLOW:true}
-      # 因果链（M0 建列，M2/M3 写入）
+      # Causal chain.
       causal:
         enabled: ${HOLOZYN_ACTOR_WORLD_LOOP_CAUSAL_ENABLED:true}
-        # 最大链深（I6）
+        # Maximum chain depth.
         max-depth: ${HOLOZYN_ACTOR_WORLD_LOOP_CAUSAL_MAX_DEPTH:6}
-        # 单条关联链最大节点数
+        # Maximum node count of one chain.
         max-nodes-per-chain: ${HOLOZYN_ACTOR_WORLD_LOOP_CAUSAL_MAX_NODES_PER_CHAIN:32}
-        # 单角色每游戏小时最多被动反应次数
+        # Maximum passive reactions of one character per game hour.
         max-reactions-per-actor-hour: ${HOLOZYN_ACTOR_WORLD_LOOP_CAUSAL_MAX_REACTIONS_PER_ACTOR_HOUR:6}
-      # NPC 主动性（M5；默认关）
+      # NPC initiative, off by default.
       initiative:
         enabled: ${HOLOZYN_ACTOR_WORLD_LOOP_INITIATIVE_ENABLED:false}
         min-urgency: ${HOLOZYN_ACTOR_WORLD_LOOP_INITIATIVE_MIN_URGENCY:3}
         max-per-hour: ${HOLOZYN_ACTOR_WORLD_LOOP_INITIATIVE_MAX_PER_HOUR:2}
-        # 久未见面阈值（游戏日）
+        # Absence threshold in game days.
         absence-days: ${HOLOZYN_ACTOR_WORLD_LOOP_INITIATIVE_ABSENCE_DAYS:3}
         visit-notify: ${HOLOZYN_ACTOR_WORLD_LOOP_INITIATIVE_VISIT_NOTIFY:true}
-    # ---- 物品域（V1.2 I1：定义/堆叠/持有/转移）----
-    # ⚠️ 默认关：关闭时 InventoryPort 不装配，EffectApplier 的 inventory.* 记
-    # SKIPPED_NO_INVENTORY 并继续，行为与基线逐字节一致（R24/I8）。
-    # 桌面端后端验证用 HOLOZYN_ACTOR_ITEM_ENABLED=true 打开。
+    # ---- Item domain: definitions, stacks, holdings, transfers ----
+    # Off by default. When it is off, InventoryPort is not registered and the inventory effects of
+    # EffectApplier record SKIPPED_NO_INVENTORY and continue, which keeps the behaviour byte for byte
+    # identical to the baseline. Backend verification on desktop enables it with
+    # HOLOZYN_ACTOR_ITEM_ENABLED=true.
     item:
       enabled: ${HOLOZYN_ACTOR_ITEM_ENABLED:false}
-      # 实现形态：db（I1，后端权威）/ engine（E1d，引擎权威，尚未实现）
+      # Implementation form: db makes the backend authoritative, while engine defers to the engine and
+      # is not implemented yet.
       provider: ${HOLOZYN_ACTOR_ITEM_PROVIDER:db}
-      # 未知 itemKey 是否懒建最小定义（material/99/0）；false=拒绝未登记物品
+      # Whether an unknown itemKey lazily creates a minimal definition of material tier 99 quantity 0;
+      # false rejects unregistered items.
       lazy-def: ${HOLOZYN_ACTOR_ITEM_LAZY_DEF:true}
-      # 懒建定义的默认堆叠上限
+      # Default stack ceiling of a lazily created definition.
       default-stack-max: ${HOLOZYN_ACTOR_ITEM_DEFAULT_STACK_MAX:99}
-      # 单次转移数量上限（防 AI 幻觉一次搬空世界）
+      # Quantity ceiling of one transfer, which prevents an AI hallucination from moving an entire world
+      # in one step.
       max-qty-per-transfer: ${HOLOZYN_ACTOR_ITEM_MAX_QTY_PER_TRANSFER:999}
-    # ---- 市场交易（V1.2 I2：报价 / 结算 / 赊账）----
-    # ⚠️ 从属于 item.enabled：物品域关闭时 InventoryPort 不装配，市场不生效（效果记 SKIPPED）。
-    # 货币就是物品（默认 coin），走 I1 的持有栈与账本，不另立钱包表。
+    # ---- Market trading: quotes, settlement, credit ----
+    # Subordinate to item.enabled: when the item domain is off, InventoryPort is not registered and the
+    # market has no effect, with the outcome recorded as SKIPPED.
+    # Money is an item, coin by default, and flows through the holdings stacks and the ledger of the
+    # item domain, so no separate wallet table exists.
     market:
       enabled: ${HOLOZYN_ACTOR_MARKET_ENABLED:true}
-      # 计价货币的物品键
+      # Item key of the currency used for pricing.
       currency-item-key: ${HOLOZYN_ACTOR_MARKET_CURRENCY_ITEM_KEY:coin}
-      # 物品定义没写基准价时的默认基准价（文/件）
+      # Default base price, in currency units per item, used when an item definition omits one.
       default-base-price: ${HOLOZYN_ACTOR_MARKET_DEFAULT_BASE_PRICE:10}
-      # 单价下限/上限（防 0 元购与天文数字）
+      # Lower and upper bounds of a unit price, which rule out free purchases and astronomical numbers.
       min-price: ${HOLOZYN_ACTOR_MARKET_MIN_PRICE:1}
       max-price: ${HOLOZYN_ACTOR_MARKET_MAX_PRICE:100000}
-      # 中性库存（件）：视为「正常备货」，价格≈基准价
+      # Neutral stock in items, the level treated as normal supply at which the price is near the base price.
       neutral-stock: ${HOLOZYN_ACTOR_MARKET_NEUTRAL_STOCK:10}
-      # 需求窗口（游戏日）：窗口内成交量作为需求
+      # Demand window in game days; traded volume inside the window counts as demand.
       demand-window-days: ${HOLOZYN_ACTOR_MARKET_DEMAND_WINDOW_DAYS:7}
-      # 报价有效期（游戏分钟）
+      # Quote lifetime in game minutes.
       quote-ttl-game-minutes: ${HOLOZYN_ACTOR_MARKET_QUOTE_TTL_GAME_MINUTES:60}
-      # 成交后是否同步 stock:* 事实（让旁人「看见」货变少了）
+      # Whether a completed trade also synchronises stock facts, so that bystanders see the stock shrink.
       stock-fact-sync: ${HOLOZYN_ACTOR_MARKET_STOCK_FACT_SYNC:true}
-      # 单笔成交数量上限
+      # Quantity ceiling of a single trade.
       max-qty-per-trade: ${HOLOZYN_ACTOR_MARKET_MAX_QTY_PER_TRADE:99}
-    # ---- 制作与建造（V1.2 I3：配方 / 计时作业 / 设施占用）----
-    # ⚠️ 从属于 item.enabled：物品域关闭时没有可扣的材料，CRAFT 保持「配方未知」UNSURE。
-    # 制作不是瞬时的：开工即扣料 → 到点（finish_game_second）才出产物 → 中途离场则材料作废。
+    # ---- Crafting and building: recipes, timed jobs, facility occupancy ----
+    # Subordinate to item.enabled: when the item domain is off there are no materials to deduct, so
+    # CRAFT keeps reporting an unknown recipe as UNSURE.
+    # Crafting is not instantaneous: materials are deducted when the job starts, the product appears at
+    # finish_game_second, and materials are lost if the actor leaves in between.
     craft:
-      # 制作/建造总开关（false=规则层保持 RECIPE_UNKNOWN，行为回 I2 之前）
+      # Master switch of crafting and building; false keeps the rule layer at RECIPE_UNKNOWN and
+      # restores the behaviour before the crafting work.
       enabled: ${HOLOZYN_ACTOR_CRAFT_ENABLED:false}
-      # 一次开工最多做几份（防 AI 幻觉一次把全世界的料吃光）
+      # Maximum batches per job, which prevents an AI hallucination from consuming every material in
+      # the world at once.
       max-batches-per-job: ${HOLOZYN_ACTOR_CRAFT_MAX_BATCHES_PER_JOB:5}
-      # 单次结算扫描最多处理多少件活（剩下的下一轮继续）
+      # Maximum jobs processed by one settlement sweep; the rest continue in the next sweep.
       max-jobs-per-sweep: ${HOLOZYN_ACTOR_CRAFT_MAX_JOBS_PER_SWEEP:50}
-      # 配方没写耗时时的默认耗时（游戏分钟）
+      # Default duration in game minutes when a recipe omits one.
       default-duration-minutes: ${HOLOZYN_ACTOR_CRAFT_DEFAULT_DURATION_MINUTES:30}
-      # 单件活耗时上限（游戏分钟）
+      # Duration ceiling of one job in game minutes.
       max-duration-minutes: ${HOLOZYN_ACTOR_CRAFT_MAX_DURATION_MINUTES:1440}
-      # 建造产物是否写成世界事实（facility:* / prop:*）
+      # Whether a building product is written as a world fact (facility:* or prop:*).
       build-fact-sync: ${HOLOZYN_ACTOR_CRAFT_BUILD_FACT_SYNC:true}
-      # 建造产物的可见性（public=全镇都知道；location=只有到场的人知道）
+      # Visibility of a building product: public means the whole town knows, and location means only
+      # those present know.
       build-visibility: ${HOLOZYN_ACTOR_CRAFT_BUILD_VISIBILITY:location}
-    # ---- 损耗与装备（V1.2 I4：耐久 / 腐坏 / 装备 / 战斗）----
-    # ⚠️ 从属于 item.enabled：物品域关闭时没有可信的持有栈，损耗域整体不生效。
-    # 关闭时（默认）：不腐坏、不磨损、不解析装备；R-ATTACK-01 走 I1 的「身上有武器即算」
-    # 旧路径，R-REPAIR-01 / R-EQUIP-01 直接放行——行为与 I3 逐字节一致。
+    # ---- Wear and equipment: durability, spoilage, equipment, combat ----
+    # Subordinate to item.enabled: when the item domain is off there is no trustworthy holdings stack
+    # and the wear domain has no effect at all.
+    # When it is off, which is the default, nothing spoils, wears, or resolves equipment. The unarmed
+    # attack rule falls back to the item domain rule that any weapon on the person counts, and the
+    # repair and equip rules allow the action outright, which keeps the behaviour byte for byte
+    # identical to the crafting work.
     wear:
-      # 损耗域总开关（耐久 + 腐坏 tick + 装备 + 战斗结算）
+      # Master switch of the wear domain: durability, spoilage ticks, equipment, and combat settlement.
       enabled: ${HOLOZYN_ACTOR_WEAR_ENABLED:false}
-      # 每次挥砍扣多少耐久（扣到 0 就断）
+      # Durability lost per swing; at zero the item breaks.
       attack-wear: ${HOLOZYN_ACTOR_WEAR_ATTACK_WEAR:2}
-      # 成色低于该值视为「卷刃」：还砍得动，但打不狠（裁决给 PARTIAL）
+      # Condition below which a weapon counts as blunted: it still swings but hits weakly, and the
+      # adjudicator returns PARTIAL.
       blunt-threshold: ${HOLOZYN_ACTOR_WEAR_BLUNT_THRESHOLD:25}
-      # 一次修理恢复多少耐久
+      # Durability restored by one repair.
       repair-points: ${HOLOZYN_ACTOR_WEAR_REPAIR_POINTS:25}
-      # 满成色时一击的基准伤害（实际伤害按成色折算，最低 50%）
+      # Base damage of one hit at full condition; actual damage scales with condition down to 50 percent.
       base-damage: ${HOLOZYN_ACTOR_WEAR_BASE_DAMAGE:8}
-      # 护具（body 槽）最多吃掉多少伤害（0–1，按成色折算；0=衣服不影响挨打）
+      # Maximum damage absorbed by body armour, from 0 to 1 and scaled by condition; 0 means clothing
+      # never affects a hit.
       armor-reduction: ${HOLOZYN_ACTOR_WEAR_ARMOR_REDUCTION:0.4}
-      # 装备变化是否同步 equip:* 事实（让旁人「看见他腰间别着刀」）
+      # Whether an equipment change also synchronises equip facts, so that bystanders see a blade at
+      # someone's waist.
       equip-fact-sync: ${HOLOZYN_ACTOR_WEAR_EQUIP_FACT_SYNC:true}
-      # 装备事实的可见性（location=只有到场的人知道；public=全镇都知道）
+      # Visibility of equip facts: location means only those present know, and public means the whole
+      # town knows.
       equip-visibility: ${HOLOZYN_ACTOR_WEAR_EQUIP_VISIBILITY:location}
-    # ---- 开局供给（M×I 对接：让世界刚打开时真的有东西）----
-    # ⚠️ 从属于 item.enabled：物品域关闭时本段整体 no-op（不写任何持有栈）。
-    # 为什么要这一段：I1–I4 之后真实世界的所有持有栈仍是空的，没有东西可旧、可烂、
-    # 可买、可抢——M 侧的感知/裁决/主动性也就永远读不到「他手里有把刀」。
-    # 幂等：每笔发放带固定幂等键（provision:{holder}:{item}:{bag|worn}），
-    # 每次开世界都跑一遍是安全的：第一次真发，之后全是 no-op。
+    # ---- Initial provisioning, so that a world really holds something when it first opens ----
+    # Subordinate to item.enabled: when the item domain is off this section does nothing and writes no
+    # holdings stack.
+    # The reason for this section is that after the item, market, crafting, and wear work the holdings
+    # stacks of a real world were still empty, so nothing existed to age, spoil, buy, or seize, and the
+    # perception, adjudication, and initiative of the other layers could never read that someone holds
+    # a blade.
+    # It is idempotent: every grant carries a fixed idempotency key of
+    # provision:{holder}:{item}:{bag|worn},
+    # so running it on every world open is safe: the first run grants and later runs are no-ops.
     provision:
-      # 供给总开关（仍需 item.enabled=true）
+      # Master provisioning switch; item.enabled must still be true.
       enabled: ${HOLOZYN_ACTOR_PROVISION_ENABLED:true}
-      # 给 NPC 发随身物品（职业家伙 + 口粮 + 衣物）
+      # Grant NPCs personal effects: trade tools, rations, and clothing.
       npc-kit: ${HOLOZYN_ACTOR_PROVISION_NPC_KIT:true}
-      # 给「像店铺的地点」（集市/铺/店/摊/仓/栈/作坊）铺货
+      # Stock places that look like shops: markets, stores, stalls, granaries, depots, and workshops.
       location-stock: ${HOLOZYN_ACTOR_PROVISION_LOCATION_STOCK:true}
-      # 给玩家发开局随身物品（短刀/口粮/100 文/粗布衣）
+      # Grant the player starting effects: a short blade, rations, 100 coins, and a coarse cloth robe.
       player-kit: ${HOLOZYN_ACTOR_PROVISION_PLAYER_KIT:true}
-      # 发下去的衣物是否顺手穿在身上（false=只放进背包）
+      # Whether granted clothing is also worn; false puts it in the bag only.
       auto-wear: ${HOLOZYN_ACTOR_PROVISION_AUTO_WEAR:true}
-      # 单次供给最多处理多少个持有者（防病态世界把开世界拖住）
+      # Maximum holders processed by one provisioning run, so that a pathological world cannot stall
+      # world open.
       max-holders: ${HOLOZYN_ACTOR_PROVISION_MAX_HOLDERS:500}
-    # ---- 角色生命与人格系统（成长/注意力/婚育/婴儿/身后事）----
+    # ---- Character life and persona system: growth, attention, marriage and birth, infants, and legacy ----
     growth:
-      # 认知注意力与高频微决策（每 tick 全 NPC 批量注意力 + 微决策 + 群聊参与度 + 相机聚焦）
-      # ⚠️ env 松弛绑定：连字符直接删除（如 participation-window-game-hours →
-      #   HOLOZYN_ACTOR_GROWTH_ATTENTION_PARTICIPATIONWINDOWGAMEHOURS）
+      # Cognitive attention and high-frequency micro decisions: batched attention for every NPC,
+      # micro decisions, group chat participation, and camera focus each tick.
+      # Note the relaxed environment binding, which deletes hyphens outright; for example
+      # participation-window-game-hours becomes
+      # HOLOZYN_ACTOR_GROWTH_ATTENTION_PARTICIPATIONWINDOWGAMEHOURS.
       attention:
-        # 高频微决策总开关
+        # Master switch of high-frequency micro decisions.
         enabled: ${HOLOZYN_ACTOR_GROWTH_ATTENTION_ENABLED:true}
-        # 批量周期（tick 数，2≈10 游戏分钟）
+        # Batch period in ticks, where 2 is about 10 game minutes.
         period-ticks: ${HOLOZYN_ACTOR_GROWTH_ATTENTION_PERIODTICKS:2}
-        # 微决策打断概率
+        # Probability that a micro decision interrupts.
         interrupt-probability: ${HOLOZYN_ACTOR_GROWTH_ATTENTION_INTERRUPTPROBABILITY:0.05}
-        # 微决策记忆轨迹写入概率
+        # Probability that a micro decision writes a memory trace.
         memory-write-probability: ${HOLOZYN_ACTOR_GROWTH_ATTENTION_MEMORYWRITEPROBABILITY:0.3}
-        # 事件相关度升档档位 / 记忆写入档位
+        # Attention levels that event relevance promotes to and that write memory.
         event-relevance-promote-level: ${HOLOZYN_ACTOR_GROWTH_ATTENTION_EVENTRELEVANCEPROMOTELEVEL:3}
         event-relevance-memory-level: ${HOLOZYN_ACTOR_GROWTH_ATTENTION_EVENTRELEVANCEMEMORYLEVEL:2}
-        # 单 state 情境文本上限（字符）
+        # Character cap of the situation text per state.
         state-text-max-chars: ${HOLOZYN_ACTOR_GROWTH_ATTENTION_STATETEXTMAXCHARS:160}
-        # ① 群聊参与度统计与双向联动
+        # Group chat participation statistics and their two-way linkage.
         participation-enabled: ${HOLOZYN_ACTOR_GROWTH_ATTENTION_PARTICIPATIONENABLED:true}
         participation-window-game-hours: ${HOLOZYN_ACTOR_GROWTH_ATTENTION_PARTICIPATIONWINDOWGAMEHOURS:6}
         participation-level-step: ${HOLOZYN_ACTOR_GROWTH_ATTENTION_PARTICIPATIONLEVELSTEP:2}
         participation-boost-enabled: ${HOLOZYN_ACTOR_GROWTH_ATTENTION_PARTICIPATIONBOOSTENABLED:true}
         desire-boost-enabled: ${HOLOZYN_ACTOR_GROWTH_ATTENTION_DESIREBOOSTENABLED:true}
         participation-recording-enabled: ${HOLOZYN_ACTOR_GROWTH_ATTENTION_PARTICIPATIONRECORDINGENABLED:true}
-        # ② 记忆检索注意力加权（层间优先级修正 + 档位数量配额，全量注入路径）
+        # Attention weighting of memory retrieval on the full injection path: layer priority
+        # adjustment plus per-tier quantity quotas.
         memory-weight-enabled: ${HOLOZYN_ACTOR_GROWTH_ATTENTION_MEMORYWEIGHTENABLED:true}
         memory-tier-adjust-enabled: ${HOLOZYN_ACTOR_GROWTH_ATTENTION_MEMORYTIERADJUSTENABLED:true}
-        # 各注意力档位 L1 清晰段条数上限（focus/ambient/dormant）
+        # Row ceilings of clear L1 entries per attention level (focus, ambient, dormant).
         memory-l1-cap-by-tier: { focus: 5, ambient: 4, dormant: 2 }
-        # 各注意力档位 L2 条数上限（focus/ambient/dormant）
+        # Row ceilings of L2 entries per attention level.
         memory-l2-top-k-by-tier: { focus: 4, ambient: 3, dormant: 2 }
-        # 空间生成记忆条数按注意力档位（focus/ambient/dormant）
+        # Spatial generation memory counts per attention level.
         space-memory-top-k-by-tier: { focus: 3, ambient: 2, dormant: 1 }
-        # ③ 相机注意力聚焦（程序化连续映射；Web 无相机自动跳过零副作用）
+        # Camera attention focus, a programmatic continuous mapping; on the web, where no camera
+        # exists, it is skipped with no side effects.
         camera-focus-enabled: ${HOLOZYN_ACTOR_GROWTH_ATTENTION_CAMERAFOCUSENABLED:true}
         camera-mid-meters: ${HOLOZYN_ACTOR_GROWTH_ATTENTION_CAMERAMIDMETERS:50}
         camera-far-meters: ${HOLOZYN_ACTOR_GROWTH_ATTENTION_CAMERAFARMETERS:100}
-      # 角色档案建档
+      # Character profile creation.
       persona:
-        # AI 建档幂等跳过（非 force 路径在「该段维度已全覆盖」时复用既有 11 维档案、零 AI 调用；
-        # 编辑器「重新生成」与「AI 补全缺失维」不受影响；false=一律重跑，调试重建用）
+        # Idempotent skip of AI profile creation: on a non-forced path whose dimensions are already
+        # fully covered, the existing 11-dimension profile is reused with no AI call. Regeneration from
+        # the editor and filling of missing dimensions with AI are unaffected, and false always re-runs,
+        # which is meant for debug rebuilds.
         bootstrap-idempotent: ${HOLOZYN_ACTOR_GROWTH_PERSONA_BOOTSTRAP_IDEMPOTENT:true}
-      # 遗传婚育谱系（心动/求婚/生育/孕期/谱系）
+      # Hereditary marriage and birth lineage: attraction, proposal, birth, pregnancy, and pedigree.
       reproduction:
-        # 婚育总开关（false=心动/求婚/生育全部跳过，谱系只读）
+        # Master switch of marriage and birth; false skips attraction, proposal, and birth while the
+        # pedigree stays readable.
         enabled: ${HOLOZYN_ACTOR_GROWTH_REPRODUCTION_ENABLED:true}
-        # 遗传度系数 h（h²≈0.49 对齐双生子研究人格遗传度）
+        # Heritability coefficient h, where h squared of about 0.49 matches twin studies of personality.
         heritability: ${HOLOZYN_ACTOR_GROWTH_HERITABILITY:0.7}
-        # 表现型高斯噪声 σ（环境/表达噪声）
+        # Gaussian noise sigma of the phenotype, covering environment and expression noise.
         gaussian-noise-sigma: ${HOLOZYN_ACTOR_GROWTH_GAUSSIAN_NOISE_SIGMA:0.05}
-        # 从头突变率区间（孟德尔 0.1%~0.5%）
+        # De novo mutation rate range, following Mendel at 0.1 to 0.5 percent.
         mutation-rate-min: ${HOLOZYN_ACTOR_GROWTH_MUTATION_RATE_MIN:0.001}
         mutation-rate-max: ${HOLOZYN_ACTOR_GROWTH_MUTATION_RATE_MAX:0.005}
-        # 表观修饰窗口（孕前游戏日；双源：L3 核心记忆 + 世界事件）
+        # Epigenetic modification window in game days before conception, drawing on two sources: L3
+        # core memory and world events.
         epigenetics-window-game-days: ${HOLOZYN_ACTOR_GROWTH_EPIGENETICS_WINDOW_GAME_DAYS:90}
-        # 婚恋适龄（18~60 岁 = YOUTH~MIDDLE）
+        # Marriageable age of 18 to 60, that is the youth through middle life bands.
         marriage-min-age: ${HOLOZYN_ACTOR_GROWTH_MARRIAGE_MIN_AGE:18}
         marriage-max-age: ${HOLOZYN_ACTOR_GROWTH_MARRIAGE_MAX_AGE:60}
-        # 心动好感门槛 + 心动判定冷却（游戏日/对）
+        # Attraction affinity threshold and the attraction check cooldown in game days per pair.
         romance-affinity-threshold: ${HOLOZYN_ACTOR_GROWTH_ROMANCE_AFFINITY_THRESHOLD:60}
         attraction-cooldown-game-days: ${HOLOZYN_ACTOR_GROWTH_ATTRACTION_COOLDOWN_GAME_DAYS:7}
-        # 恋爱期最短时长（游戏日）与求婚检查周期（游戏日）
+        # Minimum courtship length in game days and the proposal check period in game days.
         romance-duration-game-days: ${HOLOZYN_ACTOR_GROWTH_ROMANCE_DURATION_GAME_DAYS:30}
         proposal-check-game-days: ${HOLOZYN_ACTOR_GROWTH_PROPOSAL_CHECK_GAME_DAYS:15}
-        # 孕期（游戏日，人类真实孕期）与生育冷却（游戏日）
+        # Pregnancy in game days, matching human gestation, and the birth cooldown in game days.
         pregnancy-game-days: ${HOLOZYN_ACTOR_GROWTH_PREGNANCY_GAME_DAYS:280}
         cooldown-game-days: ${HOLOZYN_ACTOR_GROWTH_COOLDOWN_GAME_DAYS:180}
-        # 人口上限与生育意愿检查周期（游戏日）
+        # Population ceiling and the fertility intent check period in game days.
         population-cap: ${HOLOZYN_ACTOR_GROWTH_POPULATION_CAP:50}
         fertility-check-game-days: ${HOLOZYN_ACTOR_GROWTH_FERTILITY_CHECK_GAME_DAYS:30}
-        # 谱系追溯代数（血亲禁婚判定）
+        # Generations traced in the pedigree, used to forbid marriage between blood relatives.
         pedigree-generations: ${HOLOZYN_ACTOR_GROWTH_PEDIGREE_GENERATIONS:3}
-        # AI 软判定失败程序化兜底开关
+        # Whether a failed AI soft verdict falls back to the programmatic path.
         programmatic-fallback: ${HOLOZYN_ACTOR_GROWTH_PROGRAMMATIC_FALLBACK:true}
-      # 婴儿行为状态机（零 AI 状态机 + 啼哭刺激父母 + 位置跟随母亲）
+      # Infant behaviour state machine: a zero-AI state machine that cries to stimulate the parents and
+      # follows the mother's position.
       infant:
         enabled: ${HOLOZYN_ACTOR_GROWTH_INFANT_ENABLED:true}
-        # 啼哭阈值（hunger/bladder 跌破即啼哭）与衰减速率
+        # Crying thresholds, triggered when hunger or bladder falls below the value, and decay rates.
         cry-hunger-threshold: ${HOLOZYN_ACTOR_GROWTH_CRY_HUNGER_THRESHOLD:35}
         cry-bladder-threshold: ${HOLOZYN_ACTOR_GROWTH_CRY_BLADDER_THRESHOLD:35}
         hunger-decay-per-hour: ${HOLOZYN_ACTOR_GROWTH_INFANT_HUNGER_DECAY_PER_HOUR:2.5}
         bladder-decay-per-hour: ${HOLOZYN_ACTOR_GROWTH_INFANT_BLADDER_DECAY_PER_HOUR:2.0}
         cry-stimulus-interval-game-hours: ${HOLOZYN_ACTOR_GROWTH_CRY_STIMULUS_INTERVAL_GAME_HOURS:1}
         feeding-restore: ${HOLOZYN_ACTOR_GROWTH_INFANT_FEEDING_RESTORE:35}
-      # 身后事（遗产文本级转移 + DECEASED 谱系标记；死亡开关本身默认关）
+      # Legacy: inheritance handled at the text level plus a DECEASED pedigree mark. The death switch
+      # itself is off by default.
       legacy:
         enabled: ${HOLOZYN_ACTOR_GROWTH_LEGACY_ENABLED:true}
-    # ---- Unity 对接层（Unity 主导实时世界，HA 退居纯 AI 大脑服务）----
+    # ---- Unity integration layer, where Unity drives the real-time world and the backend becomes a pure AI brain service ----
     unity:
-      # Unity 对接总开关（false=WS 端点不注册/上报不生效）
+      # Master switch of Unity integration; false leaves the WebSocket endpoint unregistered and
+      # reports without effect.
       enabled: ${HOLOZYN_ACTOR_UNITY_ENABLED:true}
-      # WebSocket 端点前缀（完整路径 = ws-path + "/{projectId}"）
+      # WebSocket endpoint prefix; the full path is ws-path plus "/{projectId}".
       ws-path: ${HOLOZYN_ACTOR_UNITY_WS_PATH:/ws/unity}
-      # 时钟：Unity 上报驱动（外部时钟权威，连接时生效）/ internal 内部自走
+      # Clock: unity is driven by Unity reports and is authoritative while connected, and internal
+      # runs the clock inside the application.
       clock:
         source: ${HOLOZYN_ACTOR_UNITY_CLOCK_SOURCE:unity}
-        # 建议倍率（1 真实秒 = N 游戏秒；demo 建议 60=1 真实秒 1 游戏分钟）
+        # Suggested rate, where one real second equals N game seconds; a demo suggests 60, which
+        # makes one real second one game minute.
         rate: ${HOLOZYN_ACTOR_UNITY_CLOCK_RATE:60}
-        # 单次上报推进封顶（游戏秒：防 Unity 端异常大跳/重连补报雪崩）
+        # Ceiling in game seconds for one reported advance, which prevents an avalanche from an
+        # abnormally large jump or a reconnect catch-up on the Unity side.
         max-catch-up-game-seconds: ${HOLOZYN_ACTOR_UNITY_CLOCK_MAX_CATCH_UP_GAME_SECONDS:86400}
-      # 坐标换算（1 HA 格 = N Unity 米 + 原点偏移）
+      # Coordinate conversion, where one grid cell equals N Unity metres plus an origin offset.
       coordinate:
         meter-per-cell: ${HOLOZYN_ACTOR_UNITY_COORDINATE_METER_PER_CELL:0.2}
         origin-offset-x: ${HOLOZYN_ACTOR_UNITY_COORDINATE_ORIGIN_OFFSET_X:0}
         origin-offset-z: ${HOLOZYN_ACTOR_UNITY_COORDINATE_ORIGIN_OFFSET_Z:0}
-      # 重连容忍（窗口内重连=接续推进；超时未连=世界静止）
+      # Reconnect tolerance: a reconnect inside the window continues the advance, and a world with no
+      # connection after it stays still.
       reconnect:
         max-window-seconds: ${HOLOZYN_ACTOR_UNITY_RECONNECT_MAX_WINDOW_SECONDS:60}
-      # 感知上报→即时决策
+      # From perception report to immediate decision.
       perception:
         enabled: ${HOLOZYN_ACTOR_UNITY_PERCEPTION_ENABLED:true}
-        # 目标导向冷却（游戏分钟）与广播级冷却（游戏分钟）
+        # Cooldown for a targeted reaction and for a broadcast, both in game minutes.
         cooldown-game-minutes: ${HOLOZYN_ACTOR_UNITY_PERCEPTION_COOLDOWN_GAME_MINUTES:10}
         broadcast-cooldown-game-minutes: ${HOLOZYN_ACTOR_UNITY_PERCEPTION_BROADCAST_COOLDOWN_GAME_MINUTES:60}
-        # 广播单次目标数上限（超限截断，防视野广播 AI 雪崩）
+        # Target ceiling per broadcast; excess targets are truncated to keep a wide field of view from
+        # triggering an AI avalanche.
         broadcast-max-targets: ${HOLOZYN_ACTOR_UNITY_PERCEPTION_BROADCAST_MAX_TARGETS:20}
-      # WS 心跳看门狗（下行心跳 + 失联踢出）
+      # WebSocket heartbeat watchdog with downstream heartbeats and eviction on disconnection.
       heartbeat:
         interval-seconds: ${HOLOZYN_ACTOR_UNITY_HEARTBEAT_INTERVAL_SECONDS:15}
         timeout-seconds: ${HOLOZYN_ACTOR_UNITY_HEARTBEAT_TIMEOUT_SECONDS:45}
-    # ---- 行为质量评估（决策样本评分报告 + 专门测试接口）----
+    # ---- Behaviour quality evaluation: decision sample scoring reports plus dedicated test endpoints ----
     evaluation:
-      # 专门测试接口总开关（false=全部测试接口 403「测试接口未启用」；长跑/评测时经环境变量开启——
-      # 含危险操作[拨时钟快进]与评估批跑）
+      # Master switch of the dedicated test endpoints. When false every test endpoint returns 403 with
+      # test endpoints disabled; enable it through the environment variable for long runs and
+      # evaluations, since it also exposes dangerous operations such as fast-forwarding the clock and
+      # batch evaluation runs.
       test-enabled: ${HOLOZYN_ACTOR_EVALUATION_TEST_ENABLED:false}
-      # LLM-as-Judge：独立云端模型（与生成模型不同家族，规避 self-preference 偏见）
+      # LLM-as-Judge using a separate cloud model of a different family than the generating model,
+      # which avoids self-preference bias.
       judge:
-        base-url: ${HOLOZYN_ACTOR_EVALUATION_JUDGE_BASE_URL:}
-        # ⚠️ 不内置默认 key：请通过环境变量 HOLOZYN_ACTOR_EVALUATION_JUDGE_API_KEY 提供；
-        # judge 仅离线批跑（长跑热路径不调用），未配置时评测接口不可用、不影响世界推进
+        # No default endpoint is built in either: pointing a shipped configuration at somebody else's
+        # gateway publishes infrastructure that has nothing to do with the user. The placeholder stays
+        # on loopback so that an unconfigured judge fails loudly instead of reaching a stranger.
+        base-url: ${HOLOZYN_ACTOR_EVALUATION_JUDGE_BASE_URL:http://127.0.0.1:8000/v1}
+        # No default key is built in; supply it through HOLOZYN_ACTOR_EVALUATION_JUDGE_API_KEY. The
+        # judge runs only in offline batches and is never on the hot path of a long run, so an
+        # unconfigured key disables the evaluation endpoints without affecting world advance.
         api-key: ${HOLOZYN_ACTOR_EVALUATION_JUDGE_API_KEY:}
-        model: ${HOLOZYN_ACTOR_EVALUATION_JUDGE_MODEL:deepseek-v4-flash}
+        model: ${HOLOZYN_ACTOR_EVALUATION_JUDGE_MODEL:judge-model}
         provider-label: ${HOLOZYN_ACTOR_EVALUATION_JUDGE_PROVIDER_LABEL:local-gateway}
-        # 超时（秒，与 AI 层同口径；2026-10-02 随 AI 层调大——同一自托管网关重活生成可达 200s+）
+        # Timeouts in seconds, consistent with the AI layer and raised with it because
+        # heavy generation through the same self-hosted gateway can take 200 seconds or more.
         timeout-read-seconds: ${HOLOZYN_ACTOR_EVALUATION_JUDGE_TIMEOUT_READ_SECONDS:300}
         timeout-connect-seconds: ${HOLOZYN_ACTOR_EVALUATION_JUDGE_TIMEOUT_CONNECT_SECONDS:30}
         timeout-request-seconds: ${HOLOZYN_ACTOR_EVALUATION_JUDGE_TIMEOUT_REQUEST_SECONDS:320}
-        # 批跑并发（路）
+        # Batch run concurrency.
         concurrency: ${HOLOZYN_ACTOR_EVALUATION_JUDGE_CONCURRENCY:4}
-        # 样本输入长度上限（字符，超长截断防 verbosity 偏见）
+        # Character cap of the sample input; longer text is truncated to avoid verbosity bias.
         max-input-chars: ${HOLOZYN_ACTOR_EVALUATION_JUDGE_MAX_INPUT_CHARS:4000}
-        # 输出上限（token）与温度（0.0 保证评分稳定可复现）
+        # Output ceiling in tokens and temperature; 0.0 keeps scoring stable and reproducible.
         max-output-tokens: ${HOLOZYN_ACTOR_EVALUATION_JUDGE_MAX_OUTPUT_TOKENS:1024}
         temperature: ${HOLOZYN_ACTOR_EVALUATION_JUDGE_TEMPERATURE:0.0}
-      # 决策样本采样
+      # Decision sample sampling.
       sampling:
-        # 批跑默认样本数
+        # Default sample count of a batch run.
         default-sample-count: ${HOLOZYN_ACTOR_EVALUATION_SAMPLING_DEFAULT_SAMPLE_COUNT:20}
-        # 批跑默认游戏时间窗（分钟，经 rate 折算真实分钟查询）
+        # Default game time window of a batch run in minutes; the query converts it to real minutes
+        # through the rate.
         default-window-game-minutes: ${HOLOZYN_ACTOR_EVALUATION_SAMPLING_DEFAULT_WINDOW_GAME_MINUTES:1440}
-        # 决策类 scene 集合（DB 采样/JSONL 导入的过滤白名单；同时要求 step_type=ai_call 且 prompt/response 非空）
+        # Decision scenes, the filter allow list for database sampling and JSONL import. A row must
+        # also have step_type ai_call with a non-empty prompt and response.
         scenes: ${HOLOZYN_ACTOR_EVALUATION_SAMPLING_SCENES:action,dialog,interrupt_resume,negotiate}
-      # 评分 rubric 版本（升级时递增，报告与历史批次可区分）
+      # Scoring rubric version; increment it on an upgrade so that reports and historical batches stay
+      # distinguishable.
       rubric:
         version: ${HOLOZYN_ACTOR_EVALUATION_RUBRIC_VERSION:v1}
-    # 长跑测试设施：AI 调用用量明细（每游戏日 token 聚合与逐条复核；测试设施，非领域概念）
-    # 只记 token 不记金额；写入走独立虚拟线程 + 独立开关，失败仅 WARN 绝不阻断 AI
+    # Long-run test facility: AI call usage details with per game day token aggregation and per call
+    # review. This is a test facility, not a domain concept.
+    # Only tokens are recorded, never money. Writes run on a separate virtual thread behind their own
+    # switch, and a failure only logs a WARN and never blocks AI.
     test-usage:
-      # 总开关（默认 false：日常运行零写入；长跑时置 true）
+      # Master switch, off by default so that daily runs write nothing; set it to true for long runs.
       enabled: ${HOLOZYN_ACTOR_TESTUSAGE_ENABLED:false}
-      # 轮次标签（报告按标签过滤，避免跨轮混算；空=UNLABELED）
+      # Run label; reports filter by label so that different runs are never mixed. Empty means UNLABELED.
       run-label: ${HOLOZYN_ACTOR_TESTUSAGE_RUNLABEL:}
-    # ---- 世界帧（每日 00:00 结构化世界状态：天气/宏观事件/信息包/环境变化）----
+    # ---- World frame: structured world state every day at 00:00 covering weather, macro events, information packets, and environment changes ----
     world-frame:
-      # AI 主通道开关（false=每日帧直接走机制兜底，零 AI 成本）
+      # Whether the AI main channel runs; false makes every daily frame use the mechanical fallback at
+      # no AI cost.
       ai-enabled: ${HOLOZYN_ACTOR_WORLD_FRAME_AI_ENABLED:true}
-      # AI 生成温度（低温度保证 JSON 结构与世界观连续性稳定）
+      # AI generation temperature; a low value keeps the JSON structure and worldview continuity stable.
       temperature: ${HOLOZYN_ACTOR_WORLD_FRAME_TEMPERATURE:0.3}
-      # AI 最大输出 token
+      # Maximum AI output tokens.
       max-tokens: ${HOLOZYN_ACTOR_WORLD_FRAME_MAX_TOKENS:4096}
-      # 每帧信息包上限（超出丢弃多余包，防注入膨胀/刷屏）
+      # Packet ceiling per frame; excess packets are dropped to keep injection from inflating or
+      # flooding the prompt.
       max-packets-per-frame: ${HOLOZYN_ACTOR_WORLD_FRAME_MAX_PACKETS_PER_FRAME:5}
-      # 紧急更新限频（次/游戏日；内存计数器，重启丢失可接受）
+      # Emergency update rate limit per game day, counted in memory where loss on restart is accepted.
       max-emergency-per-day: ${HOLOZYN_ACTOR_WORLD_FRAME_MAX_EMERGENCY_PER_DAY:1}
-      # 紧急更新自动触发的事件重要度阈值（world_frame 自身事件不触发防环）
+      # Event importance threshold that triggers an automatic emergency update; events raised by the
+      # world frame itself never trigger one, which prevents a loop.
       emergency-importance-threshold: ${HOLOZYN_ACTOR_WORLD_FRAME_EMERGENCY_IMPORTANCE:4}
-      # 世界观越界关键词（默认空=不校验；命中则帧校验失败回退机制兜底）
+      # Worldview out-of-bounds keywords. Empty means no check; a hit fails frame validation and falls
+      # back to the mechanical path.
       banned-keywords: ${HOLOZYN_ACTOR_WORLD_FRAME_BANNED_KEYWORDS:}
-    # ---- 时间季节系统（季节按游戏月固定绑定 + 统一环境服务）----
+    # ---- Time and season system: seasons bound to game months plus a unified environment service ----
     climate:
-      # 季节系统总开关（false=帧不加季节上下文/不发布季节更替事件/天气切换不季节修正；
-      # 环境上下文服务仍可独立计算）
+      # Master switch of the season system. When false a frame carries no season context, no season
+      # change event is published, and weather switching applies no seasonal correction, while the
+      # environment context service can still compute independently.
       enabled: ${HOLOZYN_ACTOR_CLIMATE_ENABLED:true}
-    # 环境上下文服务（日出日落季节查表 + 每日波动 + 体感气温 + 环境文本 + AI 润色异步预生成）
+    # Environment context service: sunrise and sunset season lookup, daily fluctuation, felt
+    # temperature, environment text, and asynchronous pre-generation of AI polish.
     environment:
-      # 感知/决策【当前环境】段注入开关
+      # Whether the current environment section is injected into perception and decisions.
       inject-perception: ${HOLOZYN_ACTOR_ENVIRONMENT_INJECT_PERCEPTION:true}
-      # 对话【当前环境】段注入开关
+      # Whether the current environment section is injected into dialogue.
       inject-dialogue: ${HOLOZYN_ACTOR_ENVIRONMENT_INJECT_DIALOGUE:true}
-      # 决策情境注入开关（时间+环境段/极值约束/性格加权）
+      # Whether the decision situation receives the environment section, extreme constraints, and
+      # personality weighting.
       inject-decision: ${HOLOZYN_ACTOR_ENVIRONMENT_INJECT_DECISION:true}
-      # 环境描述 AI 润色开关（每日帧/天气切换后异步预生成当日各时段描写；false=仅确定性模板零 AI 成本）
+      # Whether AI polishes environment descriptions, pre-generating the descriptions of each period
+      # of the day asynchronously after a daily frame or a weather change. When false, only the
+      # deterministic templates run at no AI cost.
       ai-polish: ${HOLOZYN_ACTOR_ENVIRONMENT_AI_POLISH:true}
-      # AI 润色每日预算（次/游戏日/项目；耗尽回退模板）
+      # Daily AI polish budget per project per game day; when exhausted the templates take over.
       polish-daily-cap: ${HOLOZYN_ACTOR_ENVIRONMENT_POLISH_DAILY_CAP:8}
-      # AI 润色结果缓存上限（条；超限清空防内存膨胀）
+      # Entry ceiling of the AI polish cache; exceeding it clears the cache to prevent memory growth.
       polish-cache-max-entries: ${HOLOZYN_ACTOR_ENVIRONMENT_POLISH_CACHE_MAX_ENTRIES:2000}
-      # 极值高权重：暴雪/暴雨「天气恶劣」判定体感阈值（℃）
+      # Extreme value weighting: felt temperature in Celsius below which blizzards and heavy rain count
+      # as severe weather.
       storm-travel-feelslike: ${HOLOZYN_ACTOR_ENVIRONMENT_STORM_TRAVEL_FEELSLIKE:5}
-      # 极值高权重：深夜起点小时
+      # Extreme value weighting: the hour at which deep night starts.
       deep-night-hour: ${HOLOZYN_ACTOR_ENVIRONMENT_DEEP_NIGHT_HOUR:22}
-      # 极值高权重：深夜+疲劳能量阈值（强制回家倾向）
+      # Extreme value weighting: deep night combined with a fatigue energy threshold, which pushes a
+      # character to go home.
       deep-night-fatigue-energy: ${HOLOZYN_ACTOR_ENVIRONMENT_DEEP_NIGHT_FATIGUE_ENERGY:30}
-      # 极值高权重：极端低温体感阈值（℃）
+      # Extreme value weighting: felt temperature in Celsius that counts as extreme cold.
       extreme-cold-c: ${HOLOZYN_ACTOR_ENVIRONMENT_EXTREME_COLD_C:-15}
-    # ---- 项目记忆（世界视角公共编年史与实体状态，双系统并列）----
+    # ---- Project memory: the world-level public chronicle and entity state, two parallel systems ----
     world-memory:
-      # 项目记忆总开关（false=不路由/不提炼/不查询/不注入）
+      # Master switch of project memory; false stops routing, distillation, querying, and injection.
       enabled: ${HOLOZYN_ACTOR_WORLD_MEMORY_ENABLED:true}
-      # 编年史保留游戏年数（超龄→归档）
+      # Chronicle retention in game years; older entries are archived.
       chronicle-retention-years: ${HOLOZYN_ACTOR_WORLD_MEMORY_CHRONICLE_RETENTION_YEARS:3}
-      # 事件即时提炼重要度阈值（world_frame 自身事件除外防环）
+      # Importance threshold for immediate event distillation; world frame events are excluded to
+      # prevent a loop.
       instant-importance-threshold: ${HOLOZYN_ACTOR_WORLD_MEMORY_INSTANT_IMPORTANCE_THRESHOLD:4}
-      # 每日批量提炼时刻（游戏日小时；与每日帧生成 00:00 错峰）
+      # Hour of the game day for the daily batch distillation, staggered from the 00:00 daily frame.
       daily-distill-hour: ${HOLOZYN_ACTOR_WORLD_MEMORY_DAILY_DISTILL_HOUR:1}
-      # 项目记忆独立每日 AI 预算（即时提炼+每日提炼+实体更新判定合计；耗尽转批量）
+      # Independent daily AI budget of project memory, covering immediate distillation, daily
+      # distillation, and entity update verdicts together; when exhausted it switches to batch mode.
       daily-ai-cap: ${HOLOZYN_ACTOR_WORLD_MEMORY_DAILY_AI_CAP:20}
-      # 每日提炼 AI 主通道开关（false=直接走机制兜底，零 AI 成本）
+      # Whether the daily distillation AI main channel runs; false uses the mechanical fallback at no
+      # AI cost.
       distill-ai-enabled: ${HOLOZYN_ACTOR_WORLD_MEMORY_DISTILL_AI_ENABLED:true}
-      # 实体状态更新判定开关
+      # Whether entity state updates run.
       entity-update-enabled: ${HOLOZYN_ACTOR_WORLD_MEMORY_ENTITY_UPDATE_ENABLED:true}
-      # 对话抽取路由开关（对话提及世界信息不路由）
+      # Whether world information mentioned in dialogue is routed into project memory.
       route-from-dialog-enabled: ${HOLOZYN_ACTOR_WORLD_MEMORY_ROUTE_FROM_DIALOG_ENABLED:true}
-      # 【世界近闻】注入条数（按游戏日降序）
+      # Number of world recent news entries injected, in descending game day order.
       inject-recent-count: ${HOLOZYN_ACTOR_WORLD_MEMORY_INJECT_RECENT_COUNT:3}
-      # 实体注入范围（nearby=按所在地/关系过滤；all=全量注入）
+      # Entity injection scope: nearby filters by location and relationships, while all injects everything.
       entity-inject-scope: ${HOLOZYN_ACTOR_WORLD_MEMORY_ENTITY_INJECT_SCOPE:nearby}
-      # 【世界动态】注入条数
+      # Number of world dynamics entries injected.
       entity-inject-count: ${HOLOZYN_ACTOR_WORLD_MEMORY_ENTITY_INJECT_COUNT:3}
-    # ---- 信息扩散与三层过滤（扩散引擎 + 感知空间→社会→认知过滤 + AI 失真改写）----
+    # ---- Narrative director: one cross-day line, one beat per day, one story per day ----
+    narrative:
+      # Master switch; false restores the pre-director behaviour completely.
+      enabled: ${HOLOZYN_ACTOR_NARRATIVE_ENABLED:true}
+      # Whether the beat plan asks the model (false keeps the rule-based beat at zero cost).
+      beat-ai-enabled: ${HOLOZYN_ACTOR_NARRATIVE_BEAT_AI_ENABLED:true}
+      # Whether the day story asks the model (false writes the template story instead).
+      render-ai-enabled: ${HOLOZYN_ACTOR_NARRATIVE_RENDER_AI_ENABLED:true}
+      # How far the director may go: stimulus-only injects a situation, stimulus-and-goal also drives
+      # the protagonist's goal so the line can actually close.
+      intervention-level: ${HOLOZYN_ACTOR_NARRATIVE_INTERVENTION_LEVEL:stimulus-and-goal}
+      # Cast members addressed by one beat.
+      beat-target-count: ${HOLOZYN_ACTOR_NARRATIVE_BEAT_TARGET_COUNT:3}
+      # Days without evidence before a line is marked stalled.
+      stall-days: ${HOLOZYN_ACTOR_NARRATIVE_STALL_DAYS:2}
+      # Days after stalling before a line is archived.
+      archive-days: ${HOLOZYN_ACTOR_NARRATIVE_ARCHIVE_DAYS:7}
+      # Hooks shown on the home page.
+      hook-limit: ${HOLOZYN_ACTOR_NARRATIVE_HOOK_LIMIT:3}
+      # Evidence events handed to the story prompt.
+      evidence-limit: ${HOLOZYN_ACTOR_NARRATIVE_EVIDENCE_LIMIT:5}
+      # Continuity bonus for today's live main line; a clearly stronger new line can still replace it.
+      main-continuity-bonus: ${HOLOZYN_ACTOR_NARRATIVE_MAIN_CONTINUITY_BONUS:10}
+      # Candidates considered by the beat prompt.
+      candidate-limit: ${HOLOZYN_ACTOR_NARRATIVE_CANDIDATE_LIMIT:6}
+      # Recent days of world events considered by selection.
+      recent-event-days: ${HOLOZYN_ACTOR_NARRATIVE_RECENT_EVENT_DAYS:3}
+      # Exposes POST /narrative/advance for development and tests only.
+      dev-advance-enabled: ${HOLOZYN_ACTOR_NARRATIVE_DEV_ADVANCE_ENABLED:false}
+    # ---- Information diffusion with three-layer filtering: a diffusion engine, spatial to social to cognitive filters, and AI distortion rewriting ----
     world-info:
-      # 扩散总开关（false=不物化扩散行，感知空间层退化为「origin 在场即知晓」）
+      # Master switch of diffusion. When false no diffusion rows are materialised and the spatial layer
+      # degrades to knowing anything whose origin is present.
       diffusion-enabled: ${HOLOZYN_ACTOR_WORLD_INFO_DIFFUSION_ENABLED:true}
-      # 【世界动态】段注入开关
+      # Whether the world dynamics section is injected.
       inject-enabled: ${HOLOZYN_ACTOR_WORLD_INFO_INJECT_ENABLED:true}
-      # 注入条数上限（三层过滤后可见信息包 ≤N 条注入）
+      # Injection ceiling: at most N information packets survive the three-layer filter.
       inject-max-packets: ${HOLOZYN_ACTOR_WORLD_INFO_INJECT_MAX_PACKETS:3}
-      # 注入总预算（字符，超出截断/丢弃多余条，防撑爆 Prompt）
+      # Total injection budget in characters; excess entries are truncated or dropped to keep the
+      # prompt from overflowing.
       inject-budget-tokens: ${HOLOZYN_ACTOR_WORLD_INFO_INJECT_BUDGET:300}
-      # 单条注入文本长度上限（字符）
+      # Character ceiling of one injected text.
       max-inject-text-length: ${HOLOZYN_ACTOR_WORLD_INFO_MAX_INJECT_TEXT_LENGTH:60}
-      # AI 失真改写开关（false=认知失真走规则模板[按可信度/距离/渠道加传闻前缀]）
+      # Whether AI rewrites distorted information. When false the cognitive layer uses rule templates
+      # that prefix a rumour marker by credibility, distance, and channel.
       distortion-ai-enabled: ${HOLOZYN_ACTOR_WORLD_INFO_DISTORTION_AI_ENABLED:true}
-      # AI 失真改写温度与最大输出 token（单条消息改写）
+      # Temperature and output ceiling of AI distortion rewriting, which rewrites a single message.
       distortion-temperature: ${HOLOZYN_ACTOR_WORLD_INFO_DISTORTION_TEMPERATURE:0.7}
       distortion-max-tokens: ${HOLOZYN_ACTOR_WORLD_INFO_DISTORTION_MAX_TOKENS:2048}
-      # 失真改写结果缓存上限（条，超限清空防内存膨胀）
+      # Entry ceiling of the distortion result cache; exceeding it clears the cache to prevent memory growth.
       distortion-cache-max-entries: ${HOLOZYN_ACTOR_WORLD_INFO_DISTORTION_CACHE_MAX_ENTRIES:20000}
-      # 无坐标时回退的名义距离（公里，距离模型兜底档）
+      # Nominal distance in kilometres used when no coordinates exist, the fallback of the distance model.
       distance-fallback-km: ${HOLOZYN_ACTOR_WORLD_INFO_DISTANCE_FALLBACK_KM:1.0}
-      # 扩散到达事件开关（每包每区域首达发布低重要度事件，内容=区域传闻版）
+      # Whether arrival events are published: the first arrival of a packet in a region publishes a low
+      # importance event whose content is the regional rumour version.
       arrival-event-enabled: ${HOLOZYN_ACTOR_WORLD_INFO_ARRIVAL_EVENT_ENABLED:true}
-      # 到达事件发布并行度（AI 在事务外异步发布、tick 不等待；调高需同步观察 429/超时）
+      # Parallelism of arrival event publication. AI is published asynchronously outside transactions
+      # and the tick never waits; raising it requires watching for 429 responses and timeouts.
       arrival-publish-parallelism: ${HOLOZYN_ACTOR_WORLD_INFO_ARRIVAL_PUBLISH_PARALLELISM:4}
-    # ---- 宏观社会演化系统（人口/经济/势力/文化/科技五子系统）----
+    # ---- Macro social evolution: population, economy, factions, culture, and technology ----
     macro:
-      # 宏观层总开关（false=引擎不推进宏观 tick，入账/回灌零影响）
+      # Master switch of the macro layer; false stops the engine from advancing macro ticks while
+      # accounting and feedback are unaffected.
       enabled: ${HOLOZYN_ACTOR_MACRO_ENABLED:true}
-      # 独立每日 AI 预算（重大行动判定 + 阈值叙事共用；耗尽转规则兜底零阻断）
+      # Independent daily AI budget shared by major action verdicts and threshold narratives; when
+      # exhausted the rules take over without blocking.
       daily-ai-cap: ${HOLOZYN_ACTOR_MACRO_DAILY_AI_CAP:8}
-      # AI 温度（叙事/判定共用）
+      # AI temperature shared by narratives and verdicts.
       temperature: ${HOLOZYN_ACTOR_MACRO_TEMPERATURE:0.7}
-      # 初始参数（可配）
+      # Initial parameters.
       initial:
         population: ${HOLOZYN_ACTOR_MACRO_INITIAL_POPULATION:300}
         grain-price-base: ${HOLOZYN_ACTOR_MACRO_INITIAL_GRAIN_PRICE_BASE:100}
@@ -931,7 +1056,7 @@ holzyn:
         birth-rate: ${HOLOZYN_ACTOR_MACRO_INITIAL_BIRTH_RATE:0.0005}
         death-rate: ${HOLOZYN_ACTOR_MACRO_INITIAL_DEATH_RATE:0.0003}
         migration-rate: ${HOLOZYN_ACTOR_MACRO_INITIAL_MIGRATION_RATE:0.0002}
-      # 阈值（重大变化触发 AI 叙事/概率事件）
+      # Thresholds at which a major change triggers an AI narrative or a probability event.
       thresholds:
         price-change: ${HOLOZYN_ACTOR_MACRO_THRESHOLD_PRICE_CHANGE:0.20}
         faction-shift: ${HOLOZYN_ACTOR_MACRO_THRESHOLD_FACTION_SHIFT:0.30}
@@ -939,7 +1064,8 @@ holzyn:
         stock-shortage-days: ${HOLOZYN_ACTOR_MACRO_THRESHOLD_STOCK_SHORTAGE_DAYS:30}
         caravan-chance: ${HOLOZYN_ACTOR_MACRO_THRESHOLD_CARAVAN_CHANCE:0.015}
         plague-chance: ${HOLOZYN_ACTOR_MACRO_THRESHOLD_PLAGUE_CHANCE:0.004}
-      # 调度时间槽（人口/经济 00:05、势力/舆论 00:10、文化/科技 00:15，与帧生成/编年史错峰）
+      # Schedule slots: population and economy at 00:05, factions and opinion at 00:10, culture and
+      # technology at 00:15, staggered from frame generation and the chronicle.
       schedule:
         daily-hour: ${HOLOZYN_ACTOR_MACRO_SCHEDULE_DAILY_HOUR:0}
         daily-minute: ${HOLOZYN_ACTOR_MACRO_SCHEDULE_DAILY_MINUTE:5}
@@ -947,119 +1073,144 @@ holzyn:
         monthly-minute: ${HOLOZYN_ACTOR_MACRO_SCHEDULE_MONTHLY_MINUTE:15}
         days-per-xun: ${HOLOZYN_ACTOR_MACRO_SCHEDULE_DAYS_PER_XUN:10}
         days-per-month: ${HOLOZYN_ACTOR_MACRO_SCHEDULE_DAYS_PER_MONTH:30}
-      # 每项目快照行数上限（超出删最旧行）
+      # Snapshot row ceiling per project; beyond it the oldest rows are deleted.
       snapshot-max-per-project: ${HOLOZYN_ACTOR_MACRO_SNAPSHOT_MAX_PER_PROJECT:1000}
-      # 生计压力段注入开关（特殊 NPC 决策/对话感知【生计压力】段）
+      # Whether the livelihood pressure section is injected into the decisions and dialogue perception
+      # of special NPCs.
       livelihood-inject: ${HOLOZYN_ACTOR_MACRO_LIVELIHOOD_INJECT:true}
-    # 重大世界帧事件触发演绎（world_frame 事件重要度 ≥ 阈值时自动创建演化会话「演绎」该事件）
+    # Dramatisation triggered by major world frame events: a world frame event at or above the
+    # threshold automatically creates an evolution session that dramatises it.
     evolution-dramatize:
-      # 自动演绎总开关（false=不注册订阅者零成本）
+      # Master switch of automatic dramatisation; false registers no subscriber and costs nothing.
       enabled: ${HOLOZYN_ACTOR_EVOLUTION_DRAMATIZE_ENABLED:false}
-      # 触发重要度阈值（world_frame 事件 importance ≥ 该值才演绎；扩散到达事件 importance=1 天然排除）
+      # Trigger importance threshold; only a world frame event at or above it is dramatised, and
+      # diffusion arrival events at importance 1 are excluded by construction.
       importance-threshold: ${HOLOZYN_ACTOR_EVOLUTION_DRAMATIZE_IMPORTANCE_THRESHOLD:4}
-      # 每项目每游戏日触发上限（内存计数器，超限跳过不报错）
+      # Trigger ceiling per project per game day, counted in memory; beyond it the event is skipped
+      # without an error.
       max-per-day: ${HOLOZYN_ACTOR_EVOLUTION_DRAMATIZE_MAX_PER_DAY:1}
-    # ---- 世界沙盘（SSE 实时通道 / 天气切换）----
+    # ---- World sandbox: SSE real-time channel and weather switching ----
     sandbox:
-      # 沙盘 SSE 实时通道总开关（false=subscribe 仍返回发射器但不广播事件，读接口不受影响）
+      # Master switch of the sandbox SSE channel. When false, subscribe still returns an emitter but no
+      # events are broadcast, and the read endpoints are unaffected.
       sse-enabled: ${HOLOZYN_ACTOR_SANDBOX_SSE_ENABLED:true}
-      # 天气切换总开关（false=POST /sandbox/weather 返回 400，世界帧天气不被外部改动）
+      # Master switch of weather switching. When false, POST /sandbox/weather returns 400 and the world
+      # frame weather cannot be changed from outside.
       weather-switch-enabled: ${HOLOZYN_ACTOR_SANDBOX_WEATHER_SWITCH_ENABLED:true}
-    # ---- 示例世界（首次建库自动注入，开箱即用）----
+    # ---- Demo world, injected automatically on first database creation so that a new install has content ----
     demo-world:
-      # 自动注入开关（默认开）：应用启动时若项目表为空（全新数据库），把内置示例世界
-      # （classpath:demo-world/qingyu-town.holzyn，浮生小镇·青屿镇成品 .holzyn 包）经既有导入服务
-      # 注入数据库。项目表非空=非首次建库，跳过（幂等）；关闭后用户需手动导入或自行造世界。
+      # Automatic injection, on by default. At startup, when the project table is empty, which means a
+      # brand-new database, the built-in demo world at classpath:demo-world/qingyu-town.holzyn, the
+      # finished Qingyu Town package of the floating life town, is imported through the existing import
+      # service. A non-empty project table means this is not a first creation and the step is skipped,
+      # so it is idempotent; when disabled, the user imports a world or creates one by hand.
       seed-enabled: ${HOLOZYN_ACTOR_DEMO_WORLD_SEED_ENABLED:true}
-      # 内置示例世界资源路径（classpath，可覆盖）
+      # Classpath resource of the built-in demo world, which may be overridden.
       resource: ${HOLOZYN_ACTOR_DEMO_WORLD_RESOURCE:demo-world/qingyu-town.holzyn}
-    # ---- 位置移动与地图生成系统（世界地图生成 / 住所 / 连续移动 / 途中交互）----
+    # ---- Location movement and map generation: world map generation, residences, continuous movement, encounters en route ----
     world-map:
-      # 地图生成/查询总开关（false=生成走机制兜底、查询照常；零 AI）
+      # Master switch of map generation and queries. When false, generation uses the mechanical fallback
+      # while queries keep working, at no AI cost.
       enabled: ${HOLOZYN_ACTOR_WORLD_MAP_ENABLED:true}
-      # 步行速度（米/游戏秒，M2 移动换算；默认≈1.4m/s 现实换算@rate=24——文档 §4.4）
+      # Walking speed in metres per game second, used by the movement conversion. The default of about
+      # 1.4 metres per second in real terms corresponds to a rate of 24.
       walk-speed-game-meters-per-second: ${HOLOZYN_ACTOR_WORLD_MAP_WALK_SPEED_GAME_MPS:0.05}
-      # 有路走路、无路直线（M2；预留）
+      # Follow roads where they exist and move in a straight line otherwise; reserved.
       road-follow-enabled: ${HOLOZYN_ACTOR_WORLD_MAP_ROAD_FOLLOW_ENABLED:true}
-      # 途中可遇可交互（M3；预留）
+      # Interactive encounters while travelling; reserved.
       encounter-enabled: ${HOLOZYN_ACTOR_WORLD_MAP_ENCOUNTER_ENABLED:true}
-      # 途中交互冷却（游戏小时，M3；预留）
+      # Encounter cooldown in game hours; reserved.
       encounter-cooldown-game-hours: ${HOLOZYN_ACTOR_WORLD_MAP_ENCOUNTER_COOLDOWN_GAME_HOURS:1}
-      # AI 生成最大重试次数
+      # Maximum AI generation retries.
       generate-ai-retries: ${HOLOZYN_ACTOR_WORLD_MAP_GENERATE_AI_RETRIES:2}
-      # 地图坐标边缘留白（格=米；区域/住所中心离边界的最近距离）
+      # Map coordinate margin in cells, which equal metres: the minimum distance of a region or
+      # residence centre from the edge.
       margin: ${HOLOZYN_ACTOR_WORLD_MAP_MARGIN:40}
-      # 区域最小半径（格=米）
+      # Minimum region radius in cells, which equal metres.
       min-region-radius: ${HOLOZYN_ACTOR_WORLD_MAP_MIN_REGION_RADIUS:8}
-      # 区域最大半径（格=米）
+      # Maximum region radius in cells, which equal metres.
       max-region-radius: ${HOLOZYN_ACTOR_WORLD_MAP_MAX_REGION_RADIUS:90}
-      # 住所与住所最小间距（格=米）
+      # Minimum distance between residences in cells, which equal metres.
       home-min-distance: ${HOLOZYN_ACTOR_WORLD_MAP_HOME_MIN_DISTANCE:12}
-      # 区域重叠最小间距余量（格=米）
+      # Minimum gap between overlapping regions in cells, which equal metres.
       region-gap: ${HOLOZYN_ACTOR_WORLD_MAP_REGION_GAP:4}
-    # ---- 世界地图生成管线 V1.1（S0 档案 → S1 地形 → S2 资产 → S3 路网 → S4 落位 → S5 合成）----
-    # 与上面的 world-map（旧 domain/worldmap 生成段）并存：新管线稳定后再摘掉旧段。
-    # 尺度只有一个来源（size × meters-per-cell）：算法层不许再出现 1024 这类魔法数字，
-    # 改尺度只改这里；库里存的是「米」，所以改尺度不需要迁移数据。
+    # ---- World map generation pipeline: profile, terrain, assets, road network, placement, and composition ----
+    # It coexists with the world-map section above, which covers the former generation stage; the old
+    # section is removed once the new pipeline is stable.
+    # Scale has a single source, size times meters-per-cell, and the algorithms must not reintroduce
+    # magic numbers such as 1024. Changing the scale means changing only this section, because the
+    # database stores metres and therefore needs no data migration.
     mapgen:
-      # 管线总开关（false=拒绝生成，查询照常）
+      # Master switch of the pipeline; false rejects generation while queries keep working.
       enabled: ${HOLOZYN_ACTOR_MAPGEN_ENABLED:true}
-      # AI 开关（false=S0/S2/S3 全走确定性兜底：内置海岛档案 + 内置资产库 + 程序化拓扑，
-      # 管线仍能出图——离线/单测/AI 挂掉都不至于白屏）
+      # AI switch. When false the profile, asset, and road stages all use deterministic fallbacks,
+      # namely a built-in island profile, a built-in asset library, and a procedural topology, so the
+      # pipeline still produces a map and an offline run, a unit test, or an AI outage never leaves a
+      # blank screen.
       ai-enabled: ${HOLOZYN_ACTOR_MAPGEN_AI_ENABLED:true}
-      # 管线版本（落库到 actor_world_map.version，便于识别旧数据）
+      # Pipeline version, stored in actor_world_map.version so that old data stays identifiable.
       pipeline-version: ${HOLOZYN_ACTOR_MAPGEN_PIPELINE_VERSION:4}
-      # 地图边长（格）与每格米数（1 格 = 1 米；坐标一律按米存库）
+      # Map side length in cells and metres per cell, where one cell is one metre and coordinates are
+      # always stored in metres.
       size: ${HOLOZYN_ACTOR_MAPGEN_SIZE:1024}
       meters-per-cell: ${HOLOZYN_ACTOR_MAPGEN_METERS_PER_CELL:1.0}
-      # 产物根目录（空=数据目录下 worldmap/）
+      # Output root directory; empty means worldmap/ under the data directory.
       output-dir: ${HOLOZYN_ACTOR_MAPGEN_OUTPUT_DIR:}
-      # 单次生成的 AI 重试次数（不含首次；失败仍会回落确定性兜底，不无限重试）
+      # AI retries per generation, excluding the first attempt. A remaining failure still falls back to
+      # the deterministic path and never retries forever.
       ai-retries: ${HOLOZYN_ACTOR_MAPGEN_AI_RETRIES:1}
-      # AI 温度（S0/S2）与 S3 拓扑温度（结构化输出，低一点更稳）
+      # AI temperature for the profile and asset stages, and the topology temperature of the road stage,
+      # where a lower value keeps structured output steadier.
       temperature: ${HOLOZYN_ACTOR_MAPGEN_TEMPERATURE:0.5}
       road-temperature: ${HOLOZYN_ACTOR_MAPGEN_ROAD_TEMPERATURE:0.4}
-      # 各阶段输出上限（tokens）
+      # Output ceilings of each stage in tokens.
       profile-max-tokens: ${HOLOZYN_ACTOR_MAPGEN_PROFILE_MAX_TOKENS:2048}
       asset-max-tokens: ${HOLOZYN_ACTOR_MAPGEN_ASSET_MAX_TOKENS:8192}
       road-max-tokens: ${HOLOZYN_ACTOR_MAPGEN_ROAD_MAX_TOKENS:4096}
-      # 单次生成的超时上限（毫秒）
+      # Timeout in milliseconds for one generation.
       run-timeout-ms: ${HOLOZYN_ACTOR_MAPGEN_RUN_TIMEOUT_MS:600000}
-    # ---- 学习系统（动态关系 / 反思）----
+    # ---- Learning system: dynamic relationships and reflection ----
     learning:
-      # 动态关系/好感（互动实时增减好感/信任并发布 relation 事件；启发式为主 + 可选 AI 精修）
+      # Dynamic relationships: interactions adjust affinity and trust in real time and publish relation
+      # events, mostly heuristically with optional AI refinement.
       relations:
         enabled: ${HOLOZYN_ACTOR_LEARNING_RELATIONS_ENABLED:true}
-        # 群聊一轮互动的好感增量（0=对话不增减）
+        # Affinity gained from one group chat exchange; 0 means dialogue changes nothing.
         dialog-delta: ${HOLOZYN_ACTOR_LEARNING_RELATIONS_DIALOG_DELTA:1}
-        # 世界事件共同参与的好感增量（0=事件不增减）
+        # Affinity gained from jointly taking part in a world event; 0 means events change nothing.
         event-delta: ${HOLOZYN_ACTOR_LEARNING_RELATIONS_EVENT_DELTA:1}
-        # 事件参与建模的重要度阈值（事件重要度 ≥ 该值才增减好感；低重要度琐事不扰动关系）
+        # Importance threshold for modelling event participation; only an event at or above it adjusts
+        # affinity, so that trivial matters do not disturb relationships.
         event-importance-threshold: ${HOLOZYN_ACTOR_LEARNING_RELATIONS_EVENT_IMPORTANCE_THRESHOLD:2}
-      # 反思（近期重要记忆 → AI 提炼洞察/更新目标/自省）
+      # Reflection: recent important memories lead to AI-extracted insights, updated goals, and
+      # self-examination.
       reflection:
-        # 反思节奏上限：每角色每游戏日最多反思次数（防自强化叙事失控）
+        # Reflection cadence ceiling: the maximum number of reflections per character per game day,
+        # which keeps a self-reinforcing narrative from running away.
         max-per-game-day: ${HOLOZYN_ACTOR_LEARNING_REFLECTION_MAX_PER_GAME_DAY:2}
-        # 反思触发阈值：近期记忆重要度之和 ≥ 该值才触发
+        # Trigger threshold: reflection runs when the summed importance of recent memories reaches it.
         importance-threshold: ${HOLOZYN_ACTOR_LEARNING_REFLECTION_IMPORTANCE_THRESHOLD:10}
-        # 反思输入最近记忆条数（top-N 证据）
+        # Number of recent memories used as top-N evidence.
         recent-memories: ${HOLOZYN_ACTOR_LEARNING_REFLECTION_RECENT_MEMORIES:10}
-        # 反思周期预算（2026-09-29 P0-2 遗留根治②：反思预算独立命名空间——与引擎 tick 共享
-        # budget_per_tick 会被 24 角色决策链饿死，见次对接文档_20260928_03 §5 冒烟发现）。
-        # 0（默认）=自动浮动：特殊 NPC 数 × max-per-game-day（预算=本周期理论上限，正常永不饿死，
-        #   世界人数多时自动放大）；>0 = 固定覆盖（运维逃生门）。
-        # ⚠️ env 正确形态（连字符删除）：HOLOZYN_ACTOR_LEARNING_REFLECTION_BUDGET_PER_CYCLE
+        # Reflection budget per cycle. The budget uses its own namespace because sharing budget_per_tick
+        # with the engine tick starved the decision chain of 24 characters.
+        # 0, the default, floats automatically as the number of special NPCs times max-per-game-day,
+        # which equals the theoretical maximum of a cycle and is therefore never starved while scaling
+        # with population; a value above 0 fixes it, which is an operations escape hatch.
+        # The correct environment variable form deletes hyphens:
+        # HOLOZYN_ACTOR_LEARNING_REFLECTION_BUDGET_PER_CYCLE.
         budget-per-cycle: ${HOLOZYN_ACTOR_LEARNING_REFLECTION_BUDGET_PER_CYCLE:0}
-    # 普通 NPC（crowd）当日计划 + 事件感知
+    # Daily plan and event perception of ordinary NPCs.
     crowd:
-      # 事件感知打断阈值：本游戏小时内事件重要度 ≥ 该值视为「重大事件」，普通 NPC 当日计划该小时
-      # 被事件打断一次（行动变更为应对事件/议论）
+      # Event perception disruption threshold: an event at or above this importance within the current
+      # game hour counts as major and interrupts the daily plan of an ordinary NPC once in that hour,
+      # changing the action to coping with or discussing the event.
       event-disrupt-importance-threshold: ${HOLOZYN_ACTOR_CROWD_EVENT_DISRUPT_IMPORTANCE_THRESHOLD:3}
-    # ---- NPC 内部状态（生理需求/情绪/历史曲线；决策侧状态权威）----
+    # ---- NPC internal state: physiological needs, emotion, and historical curves, authoritative on the decision side ----
     npc-state:
-      # 总开关（程序化零成本）
+      # Master switch, fully programmatic at no cost.
       enabled: ${HOLOZYN_ACTOR_NPC_STATE_ENABLED:true}
-      # 衰减率（每游戏小时）
+      # Decay rates per game hour.
       decay:
         hunger-per-hour: ${HOLOZYN_ACTOR_NPC_STATE_DECAY_HUNGER_PER_HOUR:1.2}
         thirst-per-hour: ${HOLOZYN_ACTOR_NPC_STATE_DECAY_THIRST_PER_HOUR:2.0}
@@ -1069,26 +1220,28 @@ holzyn:
         social-per-hour: ${HOLOZYN_ACTOR_NPC_STATE_DECAY_SOCIAL_PER_HOUR:0.4}
         fun-per-hour: ${HOLOZYN_ACTOR_NPC_STATE_DECAY_FUN_PER_HOUR:0.5}
         sleep-restore-per-hour: ${HOLOZYN_ACTOR_NPC_STATE_DECAY_SLEEP_RESTORE_PER_HOUR:10.0}
-        # 低需求渐衰（低于阈值后衰减放缓，防「饿到 0 仍按满速掉」）
+        # Tapering of low needs: decay slows once a need falls below the threshold, so that a value at
+        # zero does not keep dropping at full speed.
         taper: ${HOLOZYN_ACTOR_NPC_STATE_DECAY_TAPER:false}
         taper-threshold: ${HOLOZYN_ACTOR_NPC_STATE_DECAY_TAPER_THRESHOLD:20.0}
-      # 人群衰减整体缩放（crowd 轻量列 × 此系数）
+      # Overall scale of crowd decay, applied to the lightweight crowd columns.
       crowd-decay-scale: ${HOLOZYN_ACTOR_NPC_STATE_CROWD_DECAY_SCALE:1.0}
-      # 夜间睡眠参考时段（精力恢复 + 膀胱不下降）
+      # Reference night sleep window, during which energy recovers and bladder does not drop.
       sleep-start-hour: ${HOLOZYN_ACTOR_NPC_STATE_SLEEP_START_HOUR:22}
       sleep-end-hour: ${HOLOZYN_ACTOR_NPC_STATE_SLEEP_END_HOUR:6}
-      # urgency 阈值（0 无 / 1 轻度 / 2 强烈 / 3 健康告急）
+      # Urgency thresholds: 0 none, 1 mild, 2 strong, 3 health alert.
       urgency:
         threshold-strong: ${HOLOZYN_ACTOR_NPC_STATE_URGENCY_THRESHOLD_STRONG:15.0}
         threshold-mild: ${HOLOZYN_ACTOR_NPC_STATE_URGENCY_THRESHOLD_MILD:30.0}
         health-alert: ${HOLOZYN_ACTOR_NPC_STATE_URGENCY_HEALTH_ALERT:25.0}
-      # 健康联动（生理四需长期低于阈值侵蚀 / 全部高于回升阈值回升）
+      # Health linkage: the four physiological needs erode health when they stay low for long, and
+      # health recovers once all of them are above the recovery threshold.
       health:
         corrosion-rate: ${HOLOZYN_ACTOR_NPC_STATE_HEALTH_CORROSION_RATE:0.5}
         recover-rate: ${HOLOZYN_ACTOR_NPC_STATE_HEALTH_RECOVER_RATE:0.2}
         corrosion-threshold: ${HOLOZYN_ACTOR_NPC_STATE_HEALTH_CORROSION_THRESHOLD:20.0}
         recover-threshold: ${HOLOZYN_ACTOR_NPC_STATE_HEALTH_RECOVER_THRESHOLD:70.0}
-      # 行动恢复量（行动类型 → 需求恢复映射；封顶 100 下限 0）
+      # Restored amounts by action type, capped at 100 and floored at 0.
       recovery:
         eat-hunger: ${HOLOZYN_ACTOR_NPC_STATE_RECOVERY_EAT_HUNGER:40}
         drink-thirst: ${HOLOZYN_ACTOR_NPC_STATE_RECOVERY_DRINK_THIRST:35}
@@ -1099,233 +1252,325 @@ holzyn:
         play-fun: ${HOLOZYN_ACTOR_NPC_STATE_RECOVERY_PLAY_FUN:25}
         treat-health: ${HOLOZYN_ACTOR_NPC_STATE_RECOVERY_TREAT_HEALTH:30}
         sleep-health: ${HOLOZYN_ACTOR_NPC_STATE_RECOVERY_SLEEP_HEALTH:5}
-      # 情绪模型（PAD 锚点 + 程序化规则 + AI 评估写回 + OCC + 衰减 + mood 积分）
+      # Emotion model with PAD anchors, programmatic rules, AI evaluation write-back, OCC appraisal,
+      # decay, and a mood integral.
       emotion:
-        # AI 评估写回开关（关=纯程序化）
+        # Whether AI evaluation writes back; off makes the model purely programmatic.
         ai-eval-enabled: ${HOLOZYN_ACTOR_NPC_STATE_EMOTION_AI_EVAL_ENABLED:true}
-        # AI 评估冷却（每 NPC 每游戏小时最多评估 1 次；对话/行动/事件共用）
+        # AI evaluation cooldown: at most one evaluation per NPC per game hour, shared by dialogue,
+        # actions, and events.
         ai-eval-cooldown-hours: ${HOLOZYN_ACTOR_NPC_STATE_EMOTION_AI_EVAL_COOLDOWN_HOURS:1.0}
-        # 世界事件触发 AI 评估的重要度阈值
+        # Importance threshold for a world event to trigger AI evaluation.
         eval-event-importance: ${HOLOZYN_ACTOR_NPC_STATE_EMOTION_EVAL_EVENT_IMPORTANCE:3}
-        # 情绪衰减半衰期（游戏小时，指数衰减回平静锚点）
+        # Emotion decay half-life in game hours, decaying exponentially back to the calm anchor.
         decay-half-life-hours: ${HOLOZYN_ACTOR_NPC_STATE_EMOTION_DECAY_HALF_LIFE_HOURS:6.0}
-        # OCC 显式三维评价增强开关（按合意性/称赞性/喜好性规则映射到 PAD 位移）
+        # Whether explicit three-dimension OCC appraisal runs, mapping desirability, praiseworthiness,
+        # and liking to PAD displacement by rule.
         occ-enabled: ${HOLOZYN_ACTOR_NPC_STATE_EMOTION_OCC_ENABLED:false}
-        # OCC 合意性 → P 轴权重 / 称赞性 → D 轴权重 / 喜好性 → P/D 双轴权重
+        # OCC weights: desirability on the P axis, praiseworthiness on the D axis, and liking on both.
         occ-desirability-weight: ${HOLOZYN_ACTOR_NPC_STATE_EMOTION_OCC_DESIRABILITY_WEIGHT:0.5}
         occ-praiseworthiness-weight: ${HOLOZYN_ACTOR_NPC_STATE_EMOTION_OCC_PRAISEWORTHINESS_WEIGHT:0.3}
         occ-liking-weight: ${HOLOZYN_ACTOR_NPC_STATE_EMOTION_OCC_LIKING_WEIGHT:0.5}
-        # mood 情绪积分权重（mood = 需求mood×(1-w) + 情绪分×w + env）
+        # Weight of the emotion score in the mood integral, computed as need mood times the complement
+        # plus emotion score times this weight plus the environment term.
         mood-weight: ${HOLOZYN_ACTOR_NPC_STATE_EMOTION_MOOD_WEIGHT:0.3}
-        # 心情协同阈值（mood 低于此值 → 负面情绪衰减放慢）
+        # Mood synergy threshold: below it negative emotions decay more slowly.
         mood-synergy-threshold: ${HOLOZYN_ACTOR_NPC_STATE_EMOTION_MOOD_SYNERGY_THRESHOLD:50.0}
-        # 心情协同衰减系数（mood 低于阈值且 P<0 时，衰减量 × 此系数放慢）
+        # Mood synergy factor: when mood is below the threshold and the pleasure axis is negative, the
+        # decay amount is multiplied by this factor to slow down.
         mood-synergy-factor: ${HOLOZYN_ACTOR_NPC_STATE_EMOTION_MOOD_SYNERGY_FACTOR:0.5}
-      # 人群 AI 决策阈值（场景人数 ≤ 此值 → 人群也走 AI 自主决策/情绪 AI 评估）
+      # Crowd AI decision threshold: when a scene holds no more people than this value, the crowd also
+      # uses AI autonomous decisions and AI emotion evaluation.
       ai-crowd-threshold: ${HOLOZYN_ACTOR_NPC_STATE_AI_CROWD_THRESHOLD:20}
-      # 【当前状态】段注入 + 分层驱动
+      # Current state section injection and layered drive.
       inject:
-        # 状态段注入 token 预算（超预算丢低优先级描述）
+        # Token budget of the state section; over budget, lower priority descriptions are dropped.
         state-budget: ${HOLOZYN_ACTOR_NPC_STATE_INJECT_STATE_BUDGET:300}
-        # 决策注入开关（false=决策不注入【当前状态】段）
+        # Whether the current state section is injected into AI decisions; false leaves it out.
         inject-ai-decision: ${HOLOZYN_ACTOR_NPC_STATE_INJECT_AI_DECISION:true}
-        # 对话注入开关（false=对话不注入【当前状态】段）
+        # Whether the current state section is injected into dialogue; false leaves it out.
         inject-dialog: ${HOLOZYN_ACTOR_NPC_STATE_INJECT_DIALOG:true}
-      # 分层驱动（人群概率化驱动：Sims 概率模型 + 需求-地点/对象评分）
+      # Layered drive: probabilistic crowd driving with a Sims-style probability model and need to
+      # place or object scoring.
       drive:
-        # 人群概率化驱动开关（场景人数>阈值时生效）
+        # Whether probabilistic crowd driving runs, which applies when the scene exceeds the crowd
+        # threshold.
         crowd-probabilistic-enabled: ${HOLOZYN_ACTOR_NPC_STATE_DRIVE_CROWD_PROBABILISTIC_ENABLED:true}
-        # 概率化触发阈值（需求值低于此值才纳入概率化候选）
+        # Probabilistic trigger threshold; only a need below it becomes a probabilistic candidate.
         probabilistic-threshold: ${HOLOZYN_ACTOR_NPC_STATE_DRIVE_PROBABILISTIC_THRESHOLD:60.0}
-        # 概率化动作是否移动至目标地点（false=仅更新动作文本不迁移位置）
+        # Whether a probabilistic action also moves to the target place; false only updates the action text.
         move-to-target: ${HOLOZYN_ACTOR_NPC_STATE_DRIVE_MOVE_TO_TARGET:true}
-      # 历史快照曲线（actor_state_history 数据源）
+      # Historical snapshot curves, the data source of actor_state_history.
       history:
-        # 历史快照采样开关（false=引擎推进时不采样，曲线无新数据）
+        # Whether history snapshots are sampled; false stops sampling during engine advance and the
+        # curves receive no new data.
         enabled: ${HOLOZYN_ACTOR_NPC_STATE_HISTORY_ENABLED:true}
-        # 采样粒度（游戏分钟，默认 60=每小时；可切 5=细粒度演示；切小时数小时自动放大保留上限）
+        # Sampling granularity in game minutes, 60 by default which means hourly; a value of 5 gives a
+        # fine-grained demo, and the retention ceiling scales up automatically with a coarser value.
         sample-minutes: ${HOLOZYN_ACTOR_NPC_STATE_HISTORY_SAMPLE_MINUTES:60}
-        # 每项目每 NPC 保留快照条数上限（超出滚动删除最旧）
+        # Snapshot ceiling per NPC per project; beyond it the oldest rows are rolled out.
         max-per-npc: ${HOLOZYN_ACTOR_NPC_STATE_HISTORY_MAX_PER_NPC:168}
-    # ---- 实时行为决策系统（刺激驱动即时决策 + 打断恢复 + 链式反应 + 前瞻/协调）----
+    # ---- Real-time behaviour decision: stimulus-driven immediate decisions, interruption and recovery, chain reactions, lookahead and coordination ----
     realtime-decision:
-      # 即时决策总开关（false=RealTimeDecisionService 全部入口直接跳过）
+      # Master switch of immediate decisions; false makes every entry point of RealTimeDecisionService
+      # return immediately.
       enabled: ${HOLOZYN_ACTOR_REALTIME_DECISION_ENABLED:true}
-      # 实时决策激活闸门：后端启动默认不自动运行——项目级激活 = 手动常开 ∪ 沙盘页打开 ∪ 演化会话进行
-      # （前端经 PUT /api/worlds/{id}/realtime-decision 驱动）；未激活时世界引擎跳过该项目（不耗 AI）
-      # 事件重要度阈值（事件重要度 ≥ 此值才触发在场/相关角色即时决策）
+      # Activation gate of real-time decisions. The backend does not run it automatically at startup:
+      # a project counts as activated when it is manually always-on, or the sandbox page is open, or an
+      # evolution session is running, all driven by the frontend through
+      # PUT /api/worlds/{id}/realtime-decision. Without activation the world engine skips the project at
+      # no AI cost.
+      # Importance threshold of an event for triggering immediate decisions of present or related
+      # characters.
       event-importance-threshold: ${HOLOZYN_ACTOR_REALTIME_EVENT_IMPORTANCE:3}
-      # 每角色即时决策冷却（游戏分钟；紧急状态 urgency≥2 可突破；世界暂停时冷却自然冻结）
+      # Immediate decision cooldown per character in game minutes. An urgent state at urgency 2 or
+      # above may break it, and a paused world freezes the cooldown naturally.
       cooldown-game-minutes: ${HOLOZYN_ACTOR_REALTIME_COOLDOWN_GAME_MINUTES:10}
-      # 打断与恢复：被打断任务记录 + AI 恢复决策（resume/adjust/abandon）三态执行
+      # Interruption and recovery: the interrupted task is recorded and an AI recovery decision of
+      # resume, adjust, or abandon is executed.
       interrupt-enabled: ${HOLOZYN_ACTOR_REALTIME_INTERRUPT_ENABLED:true}
-      # 打断记录恢复过期窗口（游戏分钟：超过未恢复即放弃）
+      # Expiry window in game minutes after which an unresolved interruption is abandoned.
       interrupt-expire-game-minutes: ${HOLOZYN_ACTOR_REALTIME_INTERRUPT_EXPIRE_GAME_MINUTES:60}
-      # 即时决策防重入重试（多角色并发刺激被拦截时自动重试，保证每个刺激完成「决策→行动→恢复」闭环）
-      # ⚠️ 2026-11-04 实跑事故：20 次 × 3s = 单刺激最长 60s 忙等，与决策模型超时叠成重试风暴
-      #    （5 分钟内 6908 次防重入重试）。默认收敛到 3 次 × 2s；同角色在途时新刺激直接合并跳过。
+      # Re-entrancy retry of immediate decisions: when concurrent stimuli for several characters are
+      # rejected, the decision retries so that every stimulus completes the loop of decision, action,
+      # and recovery.
+      # A real run showed that 20 attempts at 3 seconds each meant up to 60 seconds of
+      # busy waiting per stimulus, which combined with decision model timeouts into a retry storm of
+      # 6,908 re-entrancy retries in 5 minutes. The defaults are reduced to 3 attempts at 2 seconds, and
+      # a new stimulus for a character already in flight is merged or skipped.
       stimulus-retry-max-attempts: ${HOLOZYN_ACTOR_REALTIME_STIMULUS_RETRY_MAX_ATTEMPTS:3}
       stimulus-retry-wait-ms: ${HOLOZYN_ACTOR_REALTIME_STIMULUS_RETRY_WAIT_MS:2000}
-      # 同时在途的即时决策流水线上限（超出即降级跳过，角色保持当前计划，下一 tick 仍紧急会再触发）
-      # ⚠️ 2026-11-04 实跑事故：一次扫描可同时对 12 角色发刺激，每条流水线再派生探针/空间/微决策调用，
-      #    决策模型单进程吞吐约 1 req/s → 队列堆积 → 超时整批失败。0=不限（仅供排障，勿在生产开启）
+      # Ceiling of immediate decision pipelines in flight. Beyond it the stimulus degrades to a skip,
+      # the character keeps its current plan, and an urgent state retriggers on the next tick.
+      # A real run showed that one scan could stimulate 12 characters at once and each
+      # pipeline then derived probe, space, and micro decision calls, while a single decision model
+      # process serves about 1 request per second, so the queue backed up and the whole batch timed out.
+      # 0 means unlimited and is meant for diagnosis only, never for production.
       max-concurrent-decisions: ${HOLOZYN_ACTOR_REALTIME_MAX_CONCURRENT_DECISIONS:3}
-      # 个性注入：【角色个性】段（persona+L3+brainProfile+关系摘要+时间感）注入即时决策情境
+      # Personality injection: the character personality section, built from persona, L3 memory, brain
+      # profile, relationship summary, and sense of time, is injected into the immediate decision situation.
       personality-inject-enabled: ${HOLOZYN_ACTOR_REALTIME_PERSONALITY_INJECT_ENABLED:true}
-      # 个性段总长上限（字符；超限按段边界省略并在日志 WARN 列出段名，不无声截断）
+      # Character ceiling of the whole personality section. Over it, entire sections are omitted at
+      # section boundaries and their names logged as a WARN, never truncated silently.
       personality-max-length: ${HOLOZYN_ACTOR_REALTIME_PERSONALITY_MAX_LENGTH:3000}
-      # 打断前 AI 探针总开关（false=全部刺激走确定性打断，不探针）
+      # Master switch of the AI probe before an interruption; false sends every stimulus through the
+      # deterministic interruption path with no probe.
       interrupt-probe-enabled: ${HOLOZYN_ACTOR_REALTIME_INTERRUPT_PROBE_ENABLED:true}
-      # 强制打断事件重要度阈值（事件重要度 ≥ 此值=重大/安全威胁 → 跳过探针强制打断）
+      # Importance threshold for a forced interruption: an event at or above it counts as major or a
+      # safety threat and interrupts without a probe.
       probe-force-importance-threshold: ${HOLOZYN_ACTOR_REALTIME_PROBE_FORCE_IMPORTANCE:4}
-      # 链式反应：特殊 NPC 行动执行后触发同地点其他特殊 NPC + 关系密切异地人物的即时决策（一跳防环）
+      # Chain reaction: after a special NPC acts, immediate decisions are triggered for other special
+      # NPCs at the same place and for closely related characters elsewhere, one hop only to avoid a loop.
       chain-reaction-enabled: ${HOLOZYN_ACTOR_REALTIME_CHAIN_ENABLED:true}
-      # 关系网扩散阈值（好感或信任 ≥ 此值视为「关系密切」）
+      # Relationship network spread threshold: affinity or trust at or above this value counts as close.
       chain-related-threshold: ${HOLOZYN_ACTOR_REALTIME_CHAIN_RELATED_THRESHOLD:60}
-      # 每行动异地相关人物触发上限（成本护栏防风暴）
+      # Trigger ceiling per action for related characters elsewhere, a cost guard against a storm.
       chain-related-max: ${HOLOZYN_ACTOR_REALTIME_CHAIN_RELATED_MAX:3}
-      # 人群围观行动重要度阈值（决策 urgency ≥ 此值的重大行动 → 同地点人群程序化围观/议论/躲开，零 AI）
+      # Crowd bystander importance threshold: a major action whose urgency reaches it makes the crowd at
+      # the same place watch, discuss, or step away programmatically at no AI cost.
       chain-crowd-importance: ${HOLOZYN_ACTOR_REALTIME_CHAIN_CROWD_IMPORTANCE:4}
-      # 围观人群 NPC 数量上限
+      # Ceiling of crowd NPCs that become bystanders.
       chain-crowd-max: ${HOLOZYN_ACTOR_REALTIME_CHAIN_CROWD_MAX:3}
-      # 独处上下文注入开关（同地点无其他特殊 NPC 且无人群 NPC 时注入【独处】段）
+      # Whether the solitude section is injected when no other special NPC and no crowd NPC is present
+      # at the same place.
       solitude-enabled: ${HOLOZYN_ACTOR_REALTIME_SOLITUDE_ENABLED:true}
-      # 时间感行动：AI 决策输出 wait_minutes → 等待类计划排期 → 到点重新 AI 决策
+      # Time-aware actions: when the AI decision outputs wait_minutes, a waiting plan is scheduled and
+      # a fresh AI decision runs when the wait expires.
       time-sense-action-enabled: ${HOLOZYN_ACTOR_REALTIME_TIME_SENSE_ACTION_ENABLED:true}
-      # 等待时长上限（游戏分钟；AI 的 wait_minutes 超过此值钳制）
+      # Waiting ceiling in game minutes; a larger wait_minutes from the AI is clamped to it.
       wait-max-game-minutes: ${HOLOZYN_ACTOR_REALTIME_WAIT_MAX_GAME_MINUTES:720}
-      # 连续等待上限（同一角色连续两次等待后，下次到期直接执行原动作不再重新决策，防死循环）
+      # Consecutive wait ceiling: after two waits in a row the same character executes the original
+      # action directly when the wait expires instead of deciding again, which avoids an endless loop.
       wait-max-consecutive: ${HOLOZYN_ACTOR_REALTIME_WAIT_MAX_CONSECUTIVE:2}
-      # 生理小动作（状态写回时按状态程序化生成小动作文本[零 AI]，落 thought_text + SSE）
+      # Physiological small gestures: while state is written back, a small gesture text is generated
+      # programmatically from the state at no AI cost and published to thought_text and SSE.
       micro-motion-enabled: ${HOLOZYN_ACTOR_REALTIME_MICRO_MOTION_ENABLED:true}
-      # 小动作生成冷却（游戏分钟，防 SSE 刷屏）
+      # Small gesture cooldown in game minutes, which keeps SSE from flooding.
       micro-motion-cooldown-game-minutes: ${HOLOZYN_ACTOR_REALTIME_MICRO_MOTION_COOLDOWN_GAME_MINUTES:30}
-      # 小动作随机点缀概率（无状态触发时小概率随机一个小动作）
+      # Probability of a random small gesture when no state triggers one.
       micro-motion-random-probability: ${HOLOZYN_ACTOR_REALTIME_MICRO_MOTION_RANDOM_PROBABILITY:0.10}
-      # 环境刺激：消费世界帧产出（帧 diff 天气/环境变化）+ 信息包扩散到达 → 即时决策 + 人群轻量 AI
+      # Environmental stimuli: consuming world frame output such as weather and environment changes in
+      # the frame diff, plus information packet arrivals, to trigger immediate decisions and lightweight
+      # crowd AI.
       environment-enabled: ${HOLOZYN_ACTOR_REALTIME_ENVIRONMENT_ENABLED:true}
-      # 环境刺激独立冷却（游戏分钟；与普通刺激冷却键独立，防天气骤变/扩散高频刷屏）
+      # Separate cooldown of environmental stimuli in game minutes. The key is independent of the normal
+      # stimulus cooldown so that sudden weather changes or frequent diffusion do not flood the pipeline.
       environment-cooldown-game-minutes: ${HOLOZYN_ACTOR_REALTIME_ENVIRONMENT_COOLDOWN_GAME_MINUTES:30}
-      # 单帧 diff 刺激条数上限（一次帧变化最多产生 N 条环境刺激，防风暴）
+      # Stimulus ceiling of one frame diff: one frame change produces at most N environmental stimuli.
       environment-max-diff-per-frame: ${HOLOZYN_ACTOR_REALTIME_ENVIRONMENT_MAX_DIFF_PER_FRAME:5}
-      # 每日环境刺激 AI 预算（每项目每游戏日合计上限，超限跳过；0=不设限）
+      # Daily AI budget of environmental stimuli per project per game day; beyond it stimuli are
+      # skipped, and 0 means no limit.
       environment-daily-max: ${HOLOZYN_ACTOR_REALTIME_ENVIRONMENT_DAILY_MAX:30}
-      # 单次环境刺激人群轻量 AI 上限（防大场景风暴）
+      # Ceiling of lightweight crowd AI per environmental stimulus, which prevents a storm in large scenes.
       environment-crowd-max: ${HOLOZYN_ACTOR_REALTIME_ENVIRONMENT_CROWD_MAX:5}
-      # 空闲降频：有进行中行动且无新刺激时，本游戏小时周期决策跳过（延续行动零 AI）
+      # Idle downshift: when an action is in progress and no new stimulus arrives, the periodic decision
+      # of this game hour is skipped, so continuing an action costs no AI.
       idle-reduction-enabled: ${HOLOZYN_ACTOR_REALTIME_IDLE_REDUCTION_ENABLED:true}
-      # 空闲降频窗口（游戏分钟：距上次决策 < 该时长 → 本次周期决策跳过）
+      # Idle downshift window in game minutes: when the last decision is more recent than this, the
+      # periodic decision of this round is skipped.
       idle-decision-window-game-minutes: ${HOLOZYN_ACTOR_REALTIME_IDLE_DECISION_WINDOW_GAME_MINUTES:120}
-      # 轻量前瞻推演：触发判定=事件重要度≥阈值 ∪ urgency≥阈值 ∪ 刺激命中场景关键词；同调用插段零新增 AI 调用
+      # Lightweight forward projection. It triggers when an event reaches the importance threshold, or
+      # urgency reaches its threshold, or a stimulus matches a scene keyword, and it adds a section to the
+      # existing call instead of adding an AI call.
       foresight:
-        # 前瞻总开关
+        # Master switch of forward projection.
         enabled: ${HOLOZYN_ACTOR_REALTIME_FORESIGHT_ENABLED:true}
-        # 事件重要度触发阈值
+        # Event importance trigger threshold.
         importance-threshold: ${HOLOZYN_ACTOR_REALTIME_FORESIGHT_IMPORTANCE_THRESHOLD:4}
-        # 紧急度触发阈值
+        # Urgency trigger threshold.
         urgency-threshold: ${HOLOZYN_ACTOR_REALTIME_FORESIGHT_URGENCY_THRESHOLD:2}
-        # 候选行动数上限（提示 AI 输出 ≤N 个候选）
+        # Candidate action ceiling, used to ask the AI for at most N candidates.
         max-candidates: ${HOLOZYN_ACTOR_REALTIME_FORESIGHT_MAX_CANDIDATES:3}
-        # 宏观输入注入开关（前瞻段注入宏观快照摘要[粮价/库存/民怨/议题/势力]）
+        # Whether the macro input is injected, which adds a macro snapshot summary of grain price, stock,
+        # public resentment, issues, and factions to the projection section.
         macro-inject-enabled: ${HOLOZYN_ACTOR_REALTIME_FORESIGHT_MACRO_INJECT_ENABLED:true}
-        # 前瞻段最大长度（字符，超长截断）
+        # Character ceiling of the projection section; longer text is truncated.
         section-max-length: ${HOLOZYN_ACTOR_REALTIME_FORESIGHT_SECTION_MAX_LENGTH:400}
-      # 决策 state delta：决策执行后落显式状态变更（幂等键=actor_plan.id）；打断恢复校验数据源
+      # Decision state delta: an explicit state change is persisted after a decision executes, keyed
+      # idempotently by actor_plan.id, and serves as the data source for interruption recovery checks.
       state-delta:
-        # delta 落库总开关
+        # Whether deltas are persisted.
         enabled: ${HOLOZYN_ACTOR_REALTIME_STATE_DELTA_ENABLED:true}
-        # delta 有效窗口（游戏分钟：超过视为「计划已过时效」；<=0 不设时效）
+        # Validity window of a delta in game minutes; beyond it the plan counts as stale, and a value at
+        # or below 0 sets no expiry.
         expire-game-minutes: ${HOLOZYN_ACTOR_REALTIME_STATE_DELTA_EXPIRE_GAME_MINUTES:120}
-      # 意图冲突检测 + 协商 + 资源占用 + ToM
+      # Intent conflict detection, negotiation, resource occupancy, and theory of mind.
       coordination:
-        # 冲突检测总开关（C 层确定性检测[目标地点/目标角色正忙 + 资源登记表]；高者先执行）
+        # Master switch of conflict detection, which deterministically checks a busy target place or
+        # character and the resource registry and lets the higher ranked intent execute first.
         conflict-detect-enabled: ${HOLOZYN_ACTOR_REALTIME_COORDINATION_CONFLICT_ENABLED:true}
-        # 冲突二次协商 AI 开关（预算内 LLM 协商；false/预算不足/失败→确定性兜底）
+        # Whether AI negotiates a conflict on the second pass, within budget. When the switch is off, the
+        # budget is exhausted, or the call fails, the deterministic path takes over.
         negotiate-ai-enabled: ${HOLOZYN_ACTOR_REALTIME_COORDINATION_NEGOTIATE_AI_ENABLED:true}
-        # 协商最大输出 token
+        # Maximum output tokens of a negotiation call.
         negotiate-max-tokens: ${HOLOZYN_ACTOR_REALTIME_COORDINATION_NEGOTIATE_MAX_TOKENS:200}
-        # 协商重试次数
+        # Negotiation retry count.
         negotiate-max-retry: ${HOLOZYN_ACTOR_REALTIME_COORDINATION_NEGOTIATE_MAX_RETRY:1}
-        # 资源占用登记开关（目标命中地点性资源时登记占用[到期自动失效/换目标自动释放]）
+        # Whether resource occupancy is registered when the target hits a place-bound resource; an
+        # occupancy expires automatically and is released when the target changes.
         occupancy-enabled: ${HOLOZYN_ACTOR_REALTIME_COORDINATION_OCCUPANCY_ENABLED:true}
-        # 资源占用时长上限（游戏分钟：封顶防长期占位）
+        # Occupancy duration ceiling in game minutes, which prevents long-term squatting.
         occupancy-max-game-minutes: ${HOLOZYN_ACTOR_REALTIME_COORDINATION_OCCUPANCY_MAX_GAME_MINUTES:120}
-        # 确定性兜底等待时长（游戏分钟：协商不可用时 loser 原地等待后重试）
+        # Deterministic fallback wait in game minutes: when negotiation is unavailable the loser waits in
+        # place and retries.
         fallback-wait-game-minutes: ${HOLOZYN_ACTOR_REALTIME_COORDINATION_FALLBACK_WAIT_GAME_MINUTES:20}
-        # ToM 深度参数注入总开关（按 OCEAN 宜人性×神经质注入）
+        # Whether theory of mind depth is injected, scaled by OCEAN agreeableness and neuroticism.
         tom-inject-enabled: ${HOLOZYN_ACTOR_REALTIME_COORDINATION_TOM_INJECT_ENABLED:true}
-    # ---- 角色扮演/无玩家群聊（NPC 间自主对话 + 说话意愿）----
+    # ---- Roleplay and playerless group chat: autonomous dialogue among NPCs with willingness to speak ----
     roleplay:
-      # 群聊发言欲望阈值（1~5 量表，低于该值视为「此刻不想接话」→ 本轮收束；开场轮不受拦阻）
+      # Group chat desire threshold on a scale of 1 to 5; below it a character does not want to take part
+      # at this moment, so the round wraps up, while the opening round is never blocked.
       group-desire-threshold: ${HOLOZYN_ACTOR_ROLEPLAY_GROUP_DESIRE_THRESHOLD:3}
-      # 无玩家群聊（同地点 NPC 自发对话）
+      # Model-facing group reply and scheduling window/budgets. Stored history and UI stay complete.
+      group-context:
+        history-max-turns: ${HOLOZYN_ACTOR_ROLEPLAY_GROUP_CONTEXT_HISTORY_MAX_TURNS:60}
+        history-max-chars: ${HOLOZYN_ACTOR_ROLEPLAY_GROUP_CONTEXT_HISTORY_MAX_CHARS:8000}
+        memory-max-chars: ${HOLOZYN_ACTOR_ROLEPLAY_GROUP_CONTEXT_MEMORY_MAX_CHARS:1500}
+        goal-max-chars: ${HOLOZYN_ACTOR_ROLEPLAY_GROUP_CONTEXT_GOAL_MAX_CHARS:800}
+        social-profile: ${HOLOZYN_ACTOR_ROLEPLAY_GROUP_CONTEXT_SOCIAL_PROFILE:group}
+      # Playerless group chat, where NPCs at the same place talk among themselves.
       autonomous-chat:
-        # 无玩家群聊轮总开关（世界事件后触发回应轮 + 平时概率闲聊）
+        # Master switch of playerless group chat rounds, which covers response rounds after world events
+        # plus casual chatter by probability.
         enabled: ${HOLOZYN_ACTOR_ROLEPLAY_AUTONOMOUS_CHAT_ENABLED:true}
-        # 概率闲聊触发概率（每游戏小时每地点）
+        # Probability of casual chatter per game hour per place.
         probability: ${HOLOZYN_ACTOR_ROLEPLAY_AUTONOMOUS_CHAT_PROBABILITY:0.35}
-        # 概率闲聊每日每地点上限（轮）
+        # Daily ceiling of casual chatter rounds per place.
         daily-cap-per-location: ${HOLOZYN_ACTOR_ROLEPLAY_AUTONOMOUS_CHAT_DAILY_CAP_PER_LOCATION:3}
-        # 单轮最大节拍数（超限自然收尾）
-        max-beats: ${HOLOZYN_ACTOR_ROLEPLAY_AUTONOMOUS_CHAT_MAX_BEATS:20}
-        # 一场闲聊的最少节拍数（此前不接受「自然收尾」判断：否则第 3 拍就散场）
+        # Maximum beats in one round; beyond it the conversation wraps up naturally.
+        max-beats: ${HOLOZYN_ACTOR_ROLEPLAY_AUTONOMOUS_CHAT_MAX_BEATS:12}
+        # Minimum beats in one conversation. Without it the natural wrap-up verdict arrives too early and
+        # everyone disperses by the third beat.
         min-beats: ${HOLOZYN_ACTOR_ROLEPLAY_AUTONOMOUS_CHAT_MIN_BEATS:4}
-        # 连续空拍容忍数（一拍没人接话只是冷场；连续 N 拍才判定冷场收束）
+        # Tolerated consecutive empty beats; a single beat nobody answers is only a lull, so the
+        # conversation wraps up after N empty beats in a row.
         empty-beat-tolerance: ${HOLOZYN_ACTOR_ROLEPLAY_AUTONOMOUS_CHAT_EMPTY_BEAT_TOLERANCE:2}
-        # 一场闲聊的目标在场人数（不足时招呼清醒角色过来凑一桌）
+        # Target number of people present for one conversation; when there are too few, awake characters
+        # are invited to join.
         target-participants: ${HOLOZYN_ACTOR_ROLEPLAY_AUTONOMOUS_CHAT_TARGET_PARTICIPANTS:4}
-        # 单场补足人数上限（不封顶会把整镇的人吸到一个会场）
+        # Invitation ceiling per conversation. Without a ceiling the whole town would be pulled into one
+        # venue.
         summon-max-per-episode: ${HOLOZYN_ACTOR_ROLEPLAY_AUTONOMOUS_CHAT_SUMMON_MAX_PER_EPISODE:2}
-        # 串门冷却（游戏小时：冷却内不再被其他地点搬走；0=不限）
+        # Visiting cooldown in game hours, during which a character is not pulled away by another place;
+        # 0 means no limit.
         summon-cooldown-hours: ${HOLOZYN_ACTOR_ROLEPLAY_AUTONOMOUS_CHAT_SUMMON_COOLDOWN_HOURS:6}
-        # 剧集收尾后保留会话线程（同一地点下次接着聊；false=退回一场一会话并归档）
+        # Whether the conversation thread is kept after an episode wraps up so that the same place
+        # continues next time. When false, each conversation starts a new thread and the old one is
+        # archived.
         keep-episode-thread: ${HOLOZYN_ACTOR_ROLEPLAY_AUTONOMOUS_CHAT_KEEP_EPISODE_THREAD:true}
-        # AI 退场/收尾编排的节拍间隔（AI 预算不足时用规则性离场兜底）
+        # Beat interval of AI staging for exits and wrap-up; when the AI budget is short, a rule-based
+        # exit takes over.
         orchestrate-interval: ${HOLOZYN_ACTOR_ROLEPLAY_AUTONOMOUS_CHAT_ORCHESTRATE_INTERVAL:3}
-        # 世界事件后触发回应轮（事件所在地点 NPC 内群触发一轮回应；统一由事件总线订阅者接线）
+        # Response rounds after a world event: NPCs at the place of the event speak one round among
+        # themselves, wired through a subscriber of the event bus.
         event-response-enabled: ${HOLOZYN_ACTOR_ROLEPLAY_AUTONOMOUS_CHAT_EVENT_RESPONSE_ENABLED:true}
-        # 事件回应轮最小事件重要度（低重要度琐事不扰动村民议论）
+        # Minimum event importance for a response round, so that trivia never stirs village talk.
         event-importance-threshold: ${HOLOZYN_ACTOR_ROLEPLAY_AUTONOMOUS_CHAT_EVENT_IMPORTANCE_THRESHOLD:2}
-        # 事件回应轮每日上限（全村每日「有人议论」场数封顶——成本护栏）
+        # Daily ceiling of response rounds across the village, a cost guard on how often anyone discusses
+        # an event.
         event-response-daily-cap: ${HOLOZYN_ACTOR_ROLEPLAY_AUTONOMOUS_CHAT_EVENT_RESPONSE_DAILY_CAP:40}
-        # 事件回应轮同地点最小间隔（游戏小时：把「事件→议论」摊平到全天；0=关闭间隔限制）
+        # Minimum interval in game hours between response rounds at the same place, which spreads event
+        # discussion across the day; 0 removes the interval limit.
         event-response-min-gap-game-hours: ${HOLOZYN_ACTOR_ROLEPLAY_AUTONOMOUS_CHAT_EVENT_RESPONSE_MIN_GAP_GAME_HOURS:1}
-    # 社交聚集行为：NPC 从独处地点自发流向社交中心，形成「聚集 → 闲聊 → 关系/信息扩散」正反馈
+      # Auto play, the player-facing counterpart of the playerless group chat: the player hands over a
+      # scenario and one character keeps the scene moving until the player stops it.
+      auto-play:
+        # Master switch; when false the start endpoint refuses instead of silently doing nothing.
+        enabled: ${HOLOZYN_ACTOR_ROLEPLAY_AUTO_PLAY_ENABLED:true}
+        # Pause between two beats in milliseconds, so the reader can follow and still reach the stop button.
+        interval-ms: ${HOLOZYN_ACTOR_ROLEPLAY_AUTO_PLAY_INTERVAL_MS:2000}
+        # Beats in one performance, a hard cost ceiling that ends the loop with a closing note.
+        max-turns: ${HOLOZYN_ACTOR_ROLEPLAY_AUTO_PLAY_MAX_TURNS:12}
+        # Wall-clock ceiling of one performance in milliseconds, for a model that answers slowly.
+        max-wall-ms: ${HOLOZYN_ACTOR_ROLEPLAY_AUTO_PLAY_MAX_WALL_MS:600000}
+    # Social gathering: NPCs drift from solitary places to social centres, forming the positive feedback
+    # loop of gathering, chatting, and relationship or information diffusion.
     social-gathering:
-      # 社交聚集候选注入总开关
+      # Master switch of social gathering candidate injection.
       enabled: ${HOLOZYN_ACTOR_SOCIAL_GATHERING_ENABLED:true}
-      # 社交中心地点关键词（地点名或地点类型命中任一即视为社交中心；通用世界观语义）
+      # Keywords of social centre places, matched against either the place name or the place type. The
+      # list is generic across worldviews.
       center-keywords: ${HOLOZYN_ACTOR_SOCIAL_GATHERING_CENTER_KEYWORDS:茶馆,茶楼,茶铺,集市,市集,村口,客栈,酒楼,酒馆,饭馆,饭店,广场,戏台,祠堂,凉亭,亭子,庙}
-      # 深夜窗口（深夜居民入睡不再四处串门）
+      # Deep night window, during which residents sleep and no longer visit one another.
       deep-night-start: ${HOLOZYN_ACTOR_SOCIAL_GATHERING_DEEP_NIGHT_START:23}
       deep-night-end: ${HOLOZYN_ACTOR_SOCIAL_GATHERING_DEEP_NIGHT_END:6}
-      # 每次决策注入的社交候选上限（社交项优先于常规空间行动占用槽位）
+      # Social candidate ceiling injected per decision; social items take slots ahead of ordinary spatial
+      # actions.
       max-candidates: ${HOLOZYN_ACTOR_SOCIAL_GATHERING_MAX_CANDIDATES:2}
-      # 社交候选倾向权重（作为「（倾向 x%）」情境描述供判定分布参考）
+      # Leaning weight of social candidates, expressed in the situation as a percentage leaning for the
+      # decision distribution to weigh.
       weight: ${HOLOZYN_ACTOR_SOCIAL_GATHERING_WEIGHT:0.3}
-    # ---- 统一调度壳（世界推进扫描 + 计划行动到期执行）----
+    # ---- Unified scheduling shell: world advance scan and due execution of planned actions ----
     scheduler:
-      # 世界推进扫描开关（false=停用定时扫描，仅手动 advance）
+      # Whether the world advance scan runs; false disables the scheduled scan and leaves manual advance.
       world-scan-enabled: ${HOLOZYN_ACTOR_SCHEDULER_WORLD_SCAN_ENABLED:true}
-      # 计划行动到期执行开关（false=停用定时执行，行动计划留待手动触发）
+      # Whether due planned actions execute on schedule; false disables execution and leaves actions for a
+      # manual trigger.
       action-execute-enabled: ${HOLOZYN_ACTOR_SCHEDULER_ACTION_EXECUTE_ENABLED:true}
-    # ---- 工作流世界观生成（定义解析 + 任务执行 + SSE）----
+    # ---- Workflow world generation: definition parsing, task execution, and SSE ----
     worldgen:
-      # 世界生成工作流总开关（false=真实执行器回退桩占位输出，链仍可空跑）
+      # Master switch of the world generation workflow. When false the real executor is replaced by a stub
+      # that emits placeholder output, so the chain can still run dry.
       enabled: ${HOLOZYN_ACTOR_WORLDGEN_ENABLED:true}
-      # 真实 AI 执行开关（false=Agent/脚本节点全部桩占位输出，供离线/无 AI 冒烟环境）
+      # Whether real AI executes. When false every agent and script node emits stub placeholder output,
+      # which suits offline and smoke environments without AI.
       ai-enabled: ${HOLOZYN_ACTOR_WORLDGEN_AI_ENABLED:true}
-      # 每维度 AI 输出最大 token（2026-09-29_05 适配：4096→8192 对齐 routing tool 档位，防复杂维度截断）
+      # Maximum AI output tokens per dimension, raised from 4096 to 8192 to match the tool routing tier and
+      # keep complex dimensions from being truncated.
       max-tokens: ${HOLOZYN_ACTOR_WORLDGEN_MAX_TOKENS:8192}
-      # Schema 校验失败定向重试次数（总尝试=首次+N 次修复重试）
+      # Targeted retries after a schema validation failure; the total attempts equal the first try plus N
+      # repair retries.
       schema-retry: ${HOLOZYN_ACTOR_WORLDGEN_SCHEMA_RETRY:2}
-      # 维度 Agent 采样温度
+      # Sampling temperature of the dimension agents.
       temperature: ${HOLOZYN_ACTOR_WORLDGEN_TEMPERATURE:0.7}
-      # 检查点文件落盘开关（Agent 产物写 data/worldgen/<project>/<task>/world/*.json）
+      # Whether checkpoint files are written, so that agent output lands in
+      # data/worldgen/<project>/<task>/world/*.json.
       checkpoint-enabled: ${HOLOZYN_ACTOR_WORLDGEN_CHECKPOINT_ENABLED:true}
-      # 并行维度生成并发上限（M5③ 前 3 维并行；0=串行回退）
+      # Concurrency ceiling of parallel dimension generation; the first three dimensions run in parallel,
+      # and 0 falls back to serial.
       parallelism: ${HOLOZYN_ACTOR_WORLDGEN_PARALLELISM:3}
-      # character 工作流角色阵容上限（M4 AI 阵容截断；冒烟可调小如 4~6 缩短链路）
+      # Cast ceiling of the character workflow; a smoke run may lower it to 4 to 6 to shorten the chain.
       roster-limit: ${HOLOZYN_ACTOR_WORLDGEN_ROSTER_LIMIT:20}
-      # story-plan 工作流角色摘要注入上限（M4 story-plan；按重要度排序截断防提示词膨胀）
+      # Ceiling of character summaries injected by the story plan workflow, ordered by importance and
+      # truncated to keep the prompt from inflating.
       story-character-limit: ${HOLOZYN_ACTOR_WORLDGEN_STORY_CHARACTER_LIMIT:12}

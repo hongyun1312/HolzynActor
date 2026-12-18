@@ -5,7 +5,7 @@ import com.holzyn.actor.domain.growth.persona.service.PersonaService;
 import com.holzyn.actor.domain.agent.brain.service.BrainProfileService;
 import com.holzyn.actor.domain.memory.service.AgentMemoryService;
 import com.holzyn.actor.domain.world.engine.entity.ActorWorldEngine;
-import com.holzyn.actor.shared.port.WorldEngineConfigPort;
+import com.holzyn.actor.shared.port.world.WorldEngineConfigPort;
 import com.holzyn.actor.domain.agent.runtime.BudgetGuard;
 import com.holzyn.actor.shared.util.RunModes;
 import com.holzyn.actor.domain.npc.goal.entity.ActorCharacterGoal;
@@ -16,12 +16,12 @@ import com.holzyn.actor.domain.npc.profile.service.NpcTypeResolver;
 import com.holzyn.actor.domain.memory.entity.ActorMemory;
 import com.holzyn.actor.domain.memory.repository.ActorMemoryRepository;
 import com.holzyn.actor.domain.project.entity.ActorProject;
-import com.holzyn.actor.shared.port.ProjectPort;
+import com.holzyn.actor.shared.port.project.ProjectPort;
 import com.holzyn.actor.shared.port.PromptCatalog;
 import com.holzyn.actor.shared.port.UsageMeter;
 import com.holzyn.actor.domain.world.service.WorldClockService;
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiChatResult;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
 import com.holzyn.actor.ai.spring.AiSpringChatGateway;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -54,10 +54,12 @@ import static org.mockito.Mockito.when;
 import com.holzyn.actor.domain.agent.thinking.service.PlanningService;
 
 /**
- * 思考规划组件（D2 F7，domain/agent/thinking 同包）单元测试。
- * <p>职责：验证——静态纯逻辑（parseGoals/parsePlan/mechanismPlan/seedOf）+ mock 流
- * （createGoal 手动 CRUD / ensurePlanDay 惰性补生成[机制回退] / generateGoal AI 生成[minimal 跳过·
- * 已有 active 跳过·预算门控] / goalsSummary / planSummary）。</p>
+ * Unit tests for the planning component of thinking, D2 F7, in the same package domain/agent/thinking.
+ *
+ * They cover the static pure logic (parseGoals, parsePlan, mechanismPlan and seedOf) together with the mocked flows:
+ * manual CRUD through createGoal, lazy generation through ensurePlanDay with the mechanism fallback, AI generation
+ * through generateGoal (skipped in minimal mode, skipped while an active goal exists, and gated by the budget), plus
+ * goalsSummary and planSummary.
  */
 class PlanningServiceTest {
 
@@ -66,7 +68,7 @@ class PlanningServiceTest {
     private ActorCharacterRepository characterRepository;
     private ActorCharacterRepository npcRepository;
     private WorldEngineConfigPort engineConfigPort;
-    private com.holzyn.actor.shared.port.ProjectPort projectPort;
+    private com.holzyn.actor.shared.port.project.ProjectPort projectPort;
     private BrainProfileService brainProfileService;
     private WorldClockService worldClockService;
     private PromptCatalog promptTemplateService;
@@ -76,8 +78,8 @@ class PlanningServiceTest {
     private BudgetGuard budgetGuard;
     private NpcTypeResolver npcTypeResolver;
     private com.holzyn.actor.domain.npc.action.repository.ActorActionLogRepository actionLogRepository;
-    /** D10：日计划投影到 actor_state.daily_plan_json 的写口（构造器注入） */
-    private com.holzyn.actor.shared.port.NpcActivityPort npcActivityPort;
+    /** D10: the write entry that projects the daily plan into actor_state.daily_plan_json (constructor injection). */
+    private com.holzyn.actor.shared.port.character.NpcActivityPort npcActivityPort;
     private PlanningService service;
 
     @BeforeEach
@@ -87,7 +89,7 @@ class PlanningServiceTest {
         characterRepository = Mockito.mock(ActorCharacterRepository.class);
         npcRepository = Mockito.mock(ActorCharacterRepository.class);
         engineConfigPort = Mockito.mock(WorldEngineConfigPort.class);
-        projectPort = Mockito.mock(com.holzyn.actor.shared.port.ProjectPort.class);
+        projectPort = Mockito.mock(com.holzyn.actor.shared.port.project.ProjectPort.class);
         brainProfileService = Mockito.mock(BrainProfileService.class);
         worldClockService = Mockito.mock(WorldClockService.class);
         promptTemplateService = Mockito.mock(PromptCatalog.class);
@@ -95,14 +97,16 @@ class PlanningServiceTest {
         usageLogService = Mockito.mock(UsageMeter.class);
         agentMemoryService = Mockito.mock(AgentMemoryService.class);
         budgetGuard = new BudgetGuard();
-        // O6 G1a：npc:{id} 不再编码类型——用真实 NpcTypeResolver（类型查 actor_profile.type，
-        // 查不到回退 special），夹具 character(3L) 默认 type=special、commonCharacter(...) 显式 type=common
+        // O6 G1a: npc:{id} no longer encodes the type, so the real NpcTypeResolver is used; it reads
+        // actor_profile.type and falls back to special, and the fixture character(3L) defaults to type=special while
+        // commonCharacter(...) sets type=common explicitly
         npcTypeResolver = new NpcTypeResolver(characterRepository);
         actionLogRepository = Mockito.mock(com.holzyn.actor.domain.npc.action.repository.ActorActionLogRepository.class);
-        npcActivityPort = Mockito.mock(com.holzyn.actor.shared.port.NpcActivityPort.class);
-        // G1a：档案读取唯一来源（@Autowired(required=false) 字段注入，单测手动回填 mock）
-        com.holzyn.actor.shared.port.PersonaPort personaService =
-                Mockito.mock(com.holzyn.actor.shared.port.PersonaPort.class);
+        npcActivityPort = Mockito.mock(com.holzyn.actor.shared.port.character.NpcActivityPort.class);
+        // G1a: the profile reader is the single source of the type, field-injected with @Autowired(required=false) and
+        // backfilled with a mock by hand in the tests
+        com.holzyn.actor.shared.port.growth.PersonaPort personaService =
+                Mockito.mock(com.holzyn.actor.shared.port.growth.PersonaPort.class);
         service = new PlanningService(
                 com.holzyn.actor.testsupport.ViewFixtures.goalPort(goalRepository),
                 com.holzyn.actor.testsupport.ViewFixtures.memoryQueryPort(memoryRepository, agentMemoryService),
@@ -113,45 +117,49 @@ class PlanningServiceTest {
                 new ObjectMapper(), com.holzyn.actor.testsupport.ViewFixtures.fixedRandomSource(),
                 npcActivityPort);
         ReflectionTestUtils.setField(service, "personaService", personaService);
-        //：行动日志读面已换契约 ActionLogPort（字段注入），仍走真实适配器包既有仓储桩
+        // the action log reading side moved to the ActionLogPort contract (field injection) and still runs
+        // through a real adapter wrapping the existing repository stub
         ReflectionTestUtils.setField(service, "actionLogPort",
                 com.holzyn.actor.testsupport.ViewFixtures.logPort(actionLogRepository));
     }
 
-    // ==================== 【你刚做过的事】段（D1③） ====================
+    // ==================== Recent-action section (D1 item 3) ====================
 
     /**
-     * 有行动记录 → 段里列出最近几条 + 反重复/反空话要求；角色间的内容因此不同。
-     * <p>这一段是「提示词层同质化」唯一低成本的可动点：常驻前缀 85% 逐字相同是缓存收益的来源，
-     * 不能删；能做的是把随角色变化的那一小段做得更具体。</p>
+     * With action records the section lists the most recent ones and demands avoiding repetition and empty talk, so the
+     * content differs between characters.
+     *
+     * The section is the only cheap lever against prompt-level homogenization: the resident prefix is 85 percent
+     * identical word for word, which is where the cache savings come from, so it cannot be removed; what can be done is
+     * to make the small character-specific part more concrete.
      */
     @Test
     void recentActionsSegmentListsRecentActionsWithAntiRepeatHint() {
-        com.holzyn.actor.shared.port.ActionLogPort logPort =
-                Mockito.mock(com.holzyn.actor.shared.port.ActionLogPort.class);
+        com.holzyn.actor.shared.port.character.ActionLogPort logPort =
+                Mockito.mock(com.holzyn.actor.shared.port.character.ActionLogPort.class);
         when(logPort.logsOfCharacter(3L)).thenReturn(List.of(
-                new com.holzyn.actor.shared.dto.ActionLogView(1L, 3L, null,
+                new com.holzyn.actor.shared.dto.character.ActionLogView(1L, 3L, null,
                         "去米行问今日粮价", null, null, "AI", null),
-                new com.holzyn.actor.shared.dto.ActionLogView(2L, 3L, null,
+                new com.holzyn.actor.shared.dto.character.ActionLogView(2L, 3L, null,
                         "在渡口替人搬了两筐鱼", null, null, "AI", null),
-                new com.holzyn.actor.shared.dto.ActionLogView(3L, 3L, null,
+                new com.holzyn.actor.shared.dto.character.ActionLogView(3L, 3L, null,
                         "回家补了半截篱笆", null, null, "AI", null)));
         ReflectionTestUtils.setField(service, "actionLogPort", logPort);
 
         String seg = service.recentActionsSegment(1L, "npc:3", 0);
 
-        assertTrue(seg.contains("【你刚做过的事】"), seg);
+        assertTrue(seg.contains("【What you just did】"), seg);
         assertTrue(seg.contains("去米行问今日粮价"), "要列出真实做过的具体事：" + seg);
         assertTrue(seg.contains("补了半截篱笆"), seg);
-        assertTrue(seg.contains("不要写") && seg.contains("稍候片刻"),
+        assertTrue(seg.contains("Do not write filler") && seg.contains("wait a moment"),
                 "必须带反空话的负面清单：" + seg);
     }
 
-    /** 无记录/端口缺失 → 空串（零阻断，提示词不多一段噪声）。 */
+    /** No records or no port yields an empty string, so nothing blocks and the prompt gains no noise section. */
     @Test
     void recentActionsSegmentEmptyWhenNoLogs() {
-        com.holzyn.actor.shared.port.ActionLogPort logPort =
-                Mockito.mock(com.holzyn.actor.shared.port.ActionLogPort.class);
+        com.holzyn.actor.shared.port.character.ActionLogPort logPort =
+                Mockito.mock(com.holzyn.actor.shared.port.character.ActionLogPort.class);
         when(logPort.logsOfCharacter(anyLong())).thenReturn(List.of());
         ReflectionTestUtils.setField(service, "actionLogPort", logPort);
 
@@ -160,9 +168,10 @@ class PlanningServiceTest {
         assertEquals("", service.recentActionsSegment(1L, "npc:3", 0));
     }
 
-    // ==================== 静态纯逻辑 ====================
+    // ==================== Static pure logic ====================
     /**
-     * parseGoals：数组/单对象/代码块包裹均能解析；非法/空返回空列表。
+     * parseGoals: arrays, single objects and code-block wrapped payloads all parse, while illegal or empty payloads
+     * yield an empty list.
      */
     @Test
     void parseGoalsReadsArrayObjectAndCodeFence() {
@@ -177,7 +186,8 @@ class PlanningServiceTest {
     }
 
     /**
-     * parsePlan：合法计划（date_game_day+items）解析；缺 items/非法返回 null。
+     * parsePlan: a legal plan carrying date_game_day and items parses, while a missing items array or an illegal
+     * payload yields null.
      */
     @Test
     void parsePlanReadsValidAndRejectsInvalid() {
@@ -198,10 +208,11 @@ class PlanningServiceTest {
     }
 
     /**
-     * mechanismPlan：确定性 5~8 条、小时升序、游戏日一致；同 seed+游戏日输出稳定（个体差异由 seed 微调）。
+     * mechanismPlan: exactly five to eight entries, ascending by hour and consistent in game day, and the same seed with
+     * the same game day produces the same output, with individual variation coming from the seed.
      *
-     * <p>R4b-B2：随机流改为入参（由容器随机源按 {@code seed*31+gameDay} 派生），
-     * 测试自行造同种子流——与生产 `planStream` 逐位同序列。</p>
+ * moved the random stream to a parameter, derived by the container random source from seed*31+gameDay, so
+     * the test builds a stream of the same seed itself and follows the production planStream bit for bit.
      */
     @Test
     void mechanismPlanIsDeterministicAndSorted() {
@@ -222,13 +233,15 @@ class PlanningServiceTest {
     }
 
     /**
-     * seedOf：统一引用 {@code npc:{id}} 用 id；历史双前缀/其他用 hash 稳定非零。
+     * seedOf: the unified reference npc:{id} uses the id directly, while the historic two-prefix forms and anything
+     * else go through a hash that stays stable and non-zero.
      */
     @Test
     void seedOfParsesRefs() {
         assertEquals(5, PlanningService.seedOf("npc:5"));
         assertEquals(7, PlanningService.seedOf("npc:7"));
-        // G1a：历史 special:/crowd: 前缀不再是合法身份引用（严格单前缀）→ 走 hash 兜底，不再取 id
+        // G1a: the historic special: and crowd: prefixes are no longer legal identity references, since only one
+        // prefix is allowed, so the hash fallback applies and the id is not taken
         assertNotEquals(5, PlanningService.seedOf("special:5"), "历史 special: 前缀不再取 id 作种子");
         assertNotEquals(7, PlanningService.seedOf("crowd:7"), "历史 crowd: 前缀不再取 id 作种子");
         assertTrue(PlanningService.seedOf("unknown-ref") > 0);
@@ -236,16 +249,18 @@ class PlanningServiceTest {
         assertEquals(1, PlanningService.seedOf(""));
     }
 
-    // ==================== mock 流：手动 CRUD ====================
+    // ==================== Mocked flows: manual CRUD ====================
 
     /**
-     * createGoal：项目存在时创建 active 目标；优先级钳制 1~5；空标题拒绝。
+     * createGoal: creates an active goal once the project exists, clamps the priority into 1 to 5 and rejects an empty
+     * title.
      */
     @Test
     void createGoalPersistsWithDefaults() {
         when(projectPort.projectOf(100L)).thenReturn(project(100L));
         when(projectPort.exists(100L)).thenReturn(true);
-        //：落库经契约 CharacterGoalPort（适配器 save 后读回主键，再按 id 取视图）
+        // persistence goes through the CharacterGoalPort contract, whose adapter saves and then reads the primary
+        // key back before fetching the view by id
         java.util.concurrent.atomic.AtomicReference<ActorCharacterGoal> saved =
                 new java.util.concurrent.atomic.AtomicReference<>();
         when(goalRepository.save(any())).thenAnswer(inv -> {
@@ -256,7 +271,7 @@ class PlanningServiceTest {
         });
         when(goalRepository.findById(51L)).thenAnswer(inv -> Optional.ofNullable(saved.get()));
 
-        com.holzyn.actor.shared.dto.CharacterGoalView g = service.createGoal(100L, "npc:3",
+        com.holzyn.actor.shared.dto.character.CharacterGoalView g = service.createGoal(100L, "npc:3",
                 "  修复与旧友的关系  ", "多年误会", 9);
         assertNotNull(g);
         assertEquals(Long.valueOf(100L), g.projectId());
@@ -271,7 +286,8 @@ class PlanningServiceTest {
     }
 
     /**
-     * updateGoal：状态/标题/优先级更新；非法状态拒绝；完成态刷新 finishedAt。
+     * updateGoal: updates the status, title and priority, rejects an illegal status and refreshes finishedAt on
+     * completion.
      */
     @Test
     void updateGoalAppliesFieldsAndValidatesStatus() {
@@ -286,12 +302,12 @@ class PlanningServiceTest {
         when(goalRepository.findById(1L)).thenReturn(Optional.of(g));
         when(goalRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
-        com.holzyn.actor.shared.dto.CharacterGoalView updated = service.updateGoal(1L, "done", "新标题", 4);
+        com.holzyn.actor.shared.dto.character.CharacterGoalView updated = service.updateGoal(1L, "done", "新标题", 4);
         assertEquals("done", updated.status());
         assertEquals("新标题", updated.title());
         assertEquals(4, updated.priority());
-        // 注：finished_at 由实体 @PreUpdate 生命周期回调填充，mock 环境不触发回调，
-        // 故此处不断言 finishedAt（真实 JPA save 时自动刷新）
+        // Note: finished_at is filled by the entity's @PreUpdate lifecycle callback, which the mocked environment never
+        // fires, so finishedAt is not asserted here; a real JPA save refreshes it automatically
         verify(goalRepository).save(g);
 
         assertThrows(BizException.class, () -> service.updateGoal(1L, "paused", null, null), "非法状态拒绝");
@@ -299,7 +315,7 @@ class PlanningServiceTest {
     }
 
     /**
-     * deleteGoal：软删（deleted=1）。
+     * deleteGoal: performs a soft delete by setting deleted=1.
      */
     @Test
     void deleteGoalSoftDeletes() {
@@ -315,18 +331,19 @@ class PlanningServiceTest {
         verify(goalRepository).save(g);
     }
 
-    // ==================== mock 流：日计划 ====================
+    // ==================== Mocked flows: daily plan ====================
 
     /**
-     * ensurePlanDay：当天已有计划 → null（不重复生成）；无计划 → 机制化生成并落记忆（kind=plan）。
+     * ensurePlanDay: an existing plan for the day yields null and nothing is generated again, while a missing plan is
+     * generated mechanically and written to memory with kind=plan.
      */
     @Test
     void ensurePlanDayGeneratesMechanismPlanWhenMissing() {
-        when(worldClockService.currentGameHour(100L)).thenReturn(50L); // 游戏日 2
+        when(worldClockService.currentGameHour(100L)).thenReturn(50L); // game day 2
         when(engineConfigPort.runModeOf(100L)).thenReturn(RunModes.STANDARD);
         when(memoryRepository.findByProjectIdAndCharacterRefAndTypeAndDeletedOrderByCreatedAtDesc(
                 100L, "npc:3", "plan", 0)).thenReturn(List.of());
-        budgetGuard.beginTick(100L, 0); // 无预算 → 机制计划
+        budgetGuard.beginTick(100L, 0); // no budget, so the mechanism plan is used
 
         String json = service.ensurePlanDay(100L, "npc:3", 50L);
         assertNotNull(json);
@@ -335,11 +352,12 @@ class PlanningServiceTest {
     }
 
     /**
-     * D10：日计划生成后必须同步投影到 {@code actor_state.daily_plan_json}。
+     * D10: once a daily plan is generated it must be projected into actor_state.daily_plan_json in the same step.
      *
-     * <p>该列过去只有读方（调试全息图/人格投射/普通型状态机）、没有写方，实测两轮世界 15/25
-     * 个角色<b>全为 NULL</b>——「角色有自己的日程」在页面上等于不存在。本用例锁住「写记忆流」
-     * 与「写运行态列」是同一次计划生成的两个落点，且内容逐字一致。</p>
+     * That column used to have readers only, namely the debug hologram, the personality projection and the ordinary-type
+     * state machine, and no writer at all, and two measured worlds left 15 and 25 characters entirely NULL, which made
+     * the idea of a character with its own schedule invisible on the page. This case locks down that writing the memory
+     * stream and writing the runtime column are two landings of one plan generation, with identical content.
      */
     @Test
     void planDayProjectsDailyPlanToRuntimeState() {
@@ -347,7 +365,7 @@ class PlanningServiceTest {
         when(engineConfigPort.runModeOf(100L)).thenReturn(RunModes.STANDARD);
         when(memoryRepository.findByProjectIdAndCharacterRefAndTypeAndDeletedOrderByCreatedAtDesc(
                 100L, "npc:3", "plan", 0)).thenReturn(List.of());
-        budgetGuard.beginTick(100L, 0); // 无预算 → 机制计划
+        budgetGuard.beginTick(100L, 0); // no budget, so the mechanism plan is used
 
         String json = service.ensurePlanDay(100L, "npc:3", 50L);
 
@@ -356,11 +374,11 @@ class PlanningServiceTest {
     }
 
     /**
-     * ensurePlanDay：当天已有计划 → 返回 null（双保险不重复生成）。
+     * ensurePlanDay: a plan already existing for the day yields null, a second safeguard against generating it twice.
      */
     @Test
     void ensurePlanDaySkipsWhenExists() {
-        when(worldClockService.currentGameHour(100L)).thenReturn(50L); // 游戏日 2
+        when(worldClockService.currentGameHour(100L)).thenReturn(50L); // game day 2
         ActorMemory m = new ActorMemory();
         m.setId(9L);
         m.setContent("{\"date_game_day\":2,\"items\":[{\"hour\":8,\"action\":\"劳作\"}]}");
@@ -371,10 +389,11 @@ class PlanningServiceTest {
         verify(agentMemoryService, never()).recordPlan(anyLong(), anyString(), anyString(), anyInt());
     }
 
-    // ==================== mock 流：目标 AI 生成 ====================
+    // ==================== Mocked flows: AI goal generation ====================
 
     /**
-     * generateGoal：minimal 模式跳过（系统自动能力降级），不调用 AI。
+     * generateGoal: minimal mode is skipped because the system degrades its automatic capability, so the AI is not
+     * called.
      */
     @Test
     void generateGoalSkipsInMinimalMode() {
@@ -384,7 +403,7 @@ class PlanningServiceTest {
     }
 
     /**
-     * generateGoal：已有 active 目标 → 不重复生成（0）。
+     * generateGoal: an active goal already exists, so nothing is generated a second time and the count stays 0.
      */
     @Test
     void generateGoalSkipsWhenActiveExists() {
@@ -396,7 +415,8 @@ class PlanningServiceTest {
     }
 
     /**
-     * generateGoal：无 active 目标 + 无外层预算窗口（手动路径）→ 自开预算窗口（ownsTick 模式）走 AI 生成。
+     * generateGoal: with no active goal and no outer budget window, as on the manual path, the call opens its own budget
+     * window in ownsTick mode and generates through the AI.
      */
     @Test
     void generateGoalSelfOpensBudgetWhenNoWindow() {
@@ -411,34 +431,37 @@ class PlanningServiceTest {
         String ai = "[{\"title\":\"修复与旧友的关系\",\"description\":\"多年误会\",\"priority\":5}]";
         when(aiChatGateway.chatCompletion(anyLong(), anyLong(), any(), any()))
                 .thenReturn(new AiChatResult(ai, "test-model", 10, 5, 15, 1L));
-        //：目标落库经契约端口（仓储 save 需回传实体，否则端口读主键 NPE）
+        // goals are persisted through the contract port, and the repository save must echo the entity back,
+        // otherwise reading the primary key through the port throws a NullPointerException
         when(goalRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
-        // 注意：未 beginTick（无外层窗口）——依赖自开窗口
+        // Note: beginTick is not called because there is no outer window, so the call relies on opening its own
 
         int created = service.generateGoal(100L, "npc:3", 50L);
         assertEquals(1, created, "手动路径自开预算窗口后正常 AI 生成");
         verify(goalRepository, times(1)).save(any(ActorCharacterGoal.class));
-        verify(usageLogService).record(Mockito.argThat((com.holzyn.actor.shared.dto.AiUsageRecord r) ->
+        verify(usageLogService).record(Mockito.argThat((com.holzyn.actor.shared.dto.ai.AiUsageRecord r) ->
                 r != null && "goal_gen".equals(r.scene())));
         verify(aiChatGateway, times(1)).chatCompletion(anyLong(), anyLong(), any(), any());
     }
 
     /**
-     * generateGoal：预算用尽（有窗口但剩余 0）→ 跳过（0），不调用 AI。
+     * generateGoal: the budget is spent, since a window exists with nothing left, so the call is skipped without calling
+     * the AI and the count stays 0.
      */
     @Test
     void generateGoalSkipsWhenBudgetExhausted() {
         when(engineConfigPort.runModeOf(100L)).thenReturn(RunModes.STANDARD);
         when(goalRepository.findByProjectIdAndAgentRefAndStatusAndDeletedOrderByCreatedAtDesc(
                 100L, "npc:3", "active", 0)).thenReturn(List.of());
-        budgetGuard.beginTick(100L, 0); // 有窗口但预算 0
+        budgetGuard.beginTick(100L, 0); // a window exists but its budget is 0
         assertEquals(0, service.generateGoal(100L, "npc:3", 50L));
         verify(aiChatGateway, never()).chatCompletion(anyLong(), anyLong(), any(), any());
     }
 
     /**
-     * ensurePlanDay：AI 模板输出 date_game_day=gameDay+1（展示日号），落库前归一化回 0 基查询口径
-     * （冒烟抓修 2026-08-24：口径不一致导致 planToday/planSummary 恒空）。
+     * ensurePlanDay: the AI template emits date_game_day=gameDay+1 as a display day number, and it is normalized back to
+ * the zero-based query convention before persistence; the smoke fix covers this inconsistency, which kept
+     * planToday and planSummary empty.
      */
     @Test
     void planDayNormalizesAiOutputGameDay() {
@@ -450,14 +473,14 @@ class PlanningServiceTest {
         when(characterRepository.findById(3L)).thenReturn(Optional.of(character(3L)));
         when(promptTemplateService.render(anyLong(), anyLong(), anyString(), any())).thenReturn("日计划 Prompt");
         when(promptTemplateService.systemMessage(anyLong(), anyLong(), anyString(), any())).thenReturn("system");
-        // AI 输出 date_game_day=3（模板占位 gameDay+1=3），当前游戏日=2
+        // The AI emits date_game_day=3, the template placeholder gameDay+1, while the current game day is 2
         String ai = "{\"date_game_day\":3,\"items\":[{\"hour\":8,\"action\":\"上午劳作\",\"state\":\"stop\"},"
                 + "{\"hour\":12,\"action\":\"午间小憩\",\"state\":\"rest\"}]}";
         when(aiChatGateway.chatCompletion(anyLong(), anyLong(), any(), any()))
                 .thenReturn(new AiChatResult(ai, "test-model", 10, 5, 15, 1L));
         budgetGuard.beginTick(100L, 5);
 
-        String json = service.ensurePlanDay(100L, "npc:3", 50L); // 游戏日 2
+        String json = service.ensurePlanDay(100L, "npc:3", 50L); // game day 2
         assertNotNull(json);
         assertTrue(json.contains("\"date_game_day\":2"), "AI 输出归一化回 0 基游戏日（2），实际=" + json);
         assertFalse(json.contains("\"date_game_day\":3"), "不应残留 AI 的 +1 日号");
@@ -465,11 +488,12 @@ class PlanningServiceTest {
         verify(agentMemoryService).recordPlan(eq(100L), eq("npc:3"), cap.capture(), anyInt());
     }
 
-    // ==================== 批5 世界与叙事：段1A+1C+2D+2E 前缀（2026-10-10） ====================
+    // ==================== Batch 5 of world and narration: the 1A, 1C, 2D and 2E prefix ====================
 
     /**
-     * 日计划生成（plan_day）前置 V2.0 memoryChainContext 前缀（段1A 世界观 + 段1C 角色卡 +
-     * 段2D 当前世界动态 + 段2E 当前状态）——AI 排今日计划时知道世界与自身处境。
+     * Daily plan generation (plan_day) is prefixed with the V2.0 memoryChainContext, covering section 1A the world view,
+     * section 1C the character card, section 2D the current world dynamics and section 2E the current state, so that the
+     * AI knows the world and its own situation while scheduling the day.
      */
     @Test
     void planDay_prependsMemoryChainContextPrefix() {
@@ -484,8 +508,8 @@ class PlanningServiceTest {
         com.holzyn.actor.domain.agent.context.AiContextInjector inj =
                 Mockito.mock(com.holzyn.actor.domain.agent.context.AiContextInjector.class);
         when(inj.memoryChainContext(eq(100L), eq("npc:3"), eq((2L * 24L + 8) * 3600L)))
-                .thenReturn("【世界观】青禾村志\n【我的身份与处境】沈砚秋\n"
-                        + "【当前世界动态】青禾村历 0420年 秋 · 天气晴\n【当前状态】\n- 需求：安闲");
+                .thenReturn("【World setting】青禾村志\n【Who you are】沈砚秋\n"
+                        + "【World now】青禾村历 0420年 秋 · 天气晴\n【Current state】\n- 需求：安闲");
         ReflectionTestUtils.setField(service, "aiContextInjector", inj);
         String ai = "{\"date_game_day\":3,\"items\":[{\"hour\":8,\"action\":\"上午劳作\",\"state\":\"stop\"}]}";
         when(aiChatGateway.chatCompletion(anyLong(), anyLong(), any(), any()))
@@ -496,20 +520,21 @@ class PlanningServiceTest {
         ArgumentCaptor<AiChatRequest> reqCaptor = ArgumentCaptor.forClass(AiChatRequest.class);
         verify(aiChatGateway).chatCompletion(anyLong(), anyLong(), Mockito.isNull(), reqCaptor.capture());
         String user = String.valueOf(reqCaptor.getValue().messages().get(1).content());
-        assertTrue(user.contains("【世界观】"), "应含段1A 世界观: " + user);
-        assertTrue(user.contains("【我的身份与处境】"), "应含段1C 角色卡: " + user);
-        assertTrue(user.contains("【当前世界动态】"), "应含段2D: " + user);
-        assertTrue(user.contains("【当前状态】"), "应含段2E: " + user);
+        assertTrue(user.contains("【World setting】"), "应含段1A 世界观: " + user);
+        assertTrue(user.contains("【Who you are】"), "应含段1C 角色卡: " + user);
+        assertTrue(user.contains("【World now】"), "应含段2D: " + user);
+        assertTrue(user.contains("【Current state】"), "应含段2E: " + user);
         assertTrue(user.contains("日计划 Prompt"), "模板 prompt 保留: " + user);
     }
 
     /**
-     * 计划中断重排（plan_replan）前置 memoryChainContext 前缀（段1A+1C+2D+2E）。
+     * Plan rescheduling after a disruption (plan_replan) is prefixed with the memoryChainContext, sections 1A, 1C, 2D and
+     * 2E.
      */
     @Test
     void replan_prependsMemoryChainContextPrefix() {
         when(engineConfigPort.runModeOf(100L)).thenReturn(RunModes.STANDARD);
-        // 当天已有计划（重排前提）
+        // The day already has a plan, which rescheduling requires
         ActorMemory oldPlan = new ActorMemory();
         oldPlan.setContent("{\"date_game_day\":2,\"items\":[{\"hour\":8,\"action\":\"上午劳作\",\"state\":\"stop\"}]}");
         when(memoryRepository.findByProjectIdAndCharacterRefAndTypeAndDeletedOrderByCreatedAtDesc(
@@ -522,26 +547,26 @@ class PlanningServiceTest {
         com.holzyn.actor.domain.agent.context.AiContextInjector inj =
                 Mockito.mock(com.holzyn.actor.domain.agent.context.AiContextInjector.class);
         when(inj.memoryChainContext(eq(100L), eq("npc:3"), eq((2L * 24L + 10) * 3600L)))
-                .thenReturn("【世界观】青禾村志\n【我的身份与处境】沈砚秋\n"
-                        + "【当前世界动态】青禾村历 0420年 秋 · 天气晴\n【当前状态】\n- 需求：安闲");
+                .thenReturn("【World setting】青禾村志\n【Who you are】沈砚秋\n"
+                        + "【World now】青禾村历 0420年 秋 · 天气晴\n【Current state】\n- 需求：安闲");
         ReflectionTestUtils.setField(service, "aiContextInjector", inj);
         String ai = "{\"date_game_day\":3,\"items\":[{\"hour\":10,\"action\":\"应对事件\",\"state\":\"stop\"}]}";
         when(aiChatGateway.chatCompletion(anyLong(), anyLong(), any(), any()))
                 .thenReturn(new AiChatResult(ai, "test-model", 10, 5, 15, 1L));
         budgetGuard.beginTick(100L, 5);
 
-        service.replanOnDisruption(100L, "npc:3", 58L, "突降暴雨冲垮村口石桥"); // 游戏日 2 当日 10 时
+        service.replanOnDisruption(100L, "npc:3", 58L, "突降暴雨冲垮村口石桥"); // game day 2, hour 10 of that day
         ArgumentCaptor<AiChatRequest> reqCaptor = ArgumentCaptor.forClass(AiChatRequest.class);
         verify(aiChatGateway).chatCompletion(anyLong(), anyLong(), Mockito.isNull(), reqCaptor.capture());
         String user = String.valueOf(reqCaptor.getValue().messages().get(1).content());
-        assertTrue(user.contains("【世界观】"), "应含段1A 世界观: " + user);
-        assertTrue(user.contains("【当前世界动态】"), "应含段2D: " + user);
-        assertTrue(user.contains("【当前状态】"), "应含段2E: " + user);
+        assertTrue(user.contains("【World setting】"), "应含段1A 世界观: " + user);
+        assertTrue(user.contains("【World now】"), "应含段2D: " + user);
+        assertTrue(user.contains("【Current state】"), "应含段2E: " + user);
         assertTrue(user.contains("重排 Prompt"), "模板 prompt 保留: " + user);
     }
 
     /**
-     * 目标生成（goal_gen）前置 memoryChainContext 前缀（段1A+1C+2D+2E）。
+     * Goal generation (goal_gen) is prefixed with the memoryChainContext, sections 1A, 1C, 2D and 2E.
      */
     @Test
     void generateGoal_prependsMemoryChainContextPrefix() {
@@ -556,8 +581,8 @@ class PlanningServiceTest {
         com.holzyn.actor.domain.agent.context.AiContextInjector inj =
                 Mockito.mock(com.holzyn.actor.domain.agent.context.AiContextInjector.class);
         when(inj.memoryChainContext(eq(100L), eq("npc:3"), eq(50L * 3600L)))
-                .thenReturn("【世界观】青禾村志\n【我的身份与处境】沈砚秋\n"
-                        + "【当前世界动态】青禾村历 0420年 秋 · 天气晴\n【当前状态】\n- 需求：安闲");
+                .thenReturn("【World setting】青禾村志\n【Who you are】沈砚秋\n"
+                        + "【World now】青禾村历 0420年 秋 · 天气晴\n【Current state】\n- 需求：安闲");
         ReflectionTestUtils.setField(service, "aiContextInjector", inj);
         String ai = "[{\"title\":\"修复与旧友的关系\",\"description\":\"多年误会\",\"priority\":5}]";
         when(aiChatGateway.chatCompletion(anyLong(), anyLong(), any(), any()))
@@ -567,17 +592,18 @@ class PlanningServiceTest {
         ArgumentCaptor<AiChatRequest> reqCaptor = ArgumentCaptor.forClass(AiChatRequest.class);
         verify(aiChatGateway).chatCompletion(anyLong(), anyLong(), Mockito.isNull(), reqCaptor.capture());
         String user = String.valueOf(reqCaptor.getValue().messages().get(1).content());
-        assertTrue(user.contains("【世界观】"), "应含段1A 世界观: " + user);
-        assertTrue(user.contains("【我的身份与处境】"), "应含段1C 角色卡: " + user);
-        assertTrue(user.contains("【当前世界动态】"), "应含段2D: " + user);
-        assertTrue(user.contains("【当前状态】"), "应含段2E: " + user);
+        assertTrue(user.contains("【World setting】"), "应含段1A 世界观: " + user);
+        assertTrue(user.contains("【Who you are】"), "应含段1C 角色卡: " + user);
+        assertTrue(user.contains("【World now】"), "应含段2D: " + user);
+        assertTrue(user.contains("【Current state】"), "应含段2E: " + user);
         assertTrue(user.contains("目标 Prompt"), "模板 prompt 保留: " + user);
     }
 
-    // ==================== mock 流：感知摘要 ====================
+    // ==================== Mocked flows: perception summary ====================
 
     /**
-     * goalsSummary：active 目标按优先级排序注入 top2；无目标/普通型（common）返回空串。
+     * goalsSummary: the active goals are sorted by priority and the top two are injected, while no goal or an ordinary
+     * common-type character yields an empty string.
      */
     @Test
     void goalsSummaryInjectsTopActiveGoals() {
@@ -591,21 +617,23 @@ class PlanningServiceTest {
         when(goalRepository.findByProjectIdAndAgentRefAndStatusAndDeletedOrderByCreatedAtDesc(
                 100L, "npc:3", "active", 0)).thenReturn(new java.util.ArrayList<>(List.of(low, high, mid)));
         String s = service.goalsSummary(100L, "npc:3");
-        assertTrue(s.startsWith("【当前目标】"));
+        assertTrue(s.startsWith("【Current goal】"));
         assertTrue(s.contains("高优先目标"), "高优先在前");
         assertTrue(s.contains("中优先目标"), "第二高优先入 top2");
         assertFalse(s.contains("低优先目标"), "仅注入 top2（最低优先被截断）");
-        // G1a：普通型（type=common）不参与目标表 → 空串（类型查 actor_profile.type，不再看引用前缀）
+        // G1a: an ordinary-type character (type=common) takes no part in the goal table and yields an empty string; the
+        // type is read from actor_profile.type rather than the reference prefix
         when(characterRepository.findById(9L)).thenReturn(Optional.of(commonCharacter(9L)));
         assertEquals("", service.goalsSummary(100L, "npc:9"), "普通型（common）无目标表返回空串");
     }
 
     /**
-     * planSummary：注入「当前时段 + 稍后预告」；无计划返回空串。
+     * planSummary: injects the current time slot together with a preview of what comes later, and yields an empty string
+     * when no plan exists.
      */
     @Test
     void planSummaryInjectsCurrentAndUpcoming() {
-        when(worldClockService.currentGameHour(100L)).thenReturn(50L); // 游戏日 2，当日 2 时
+        when(worldClockService.currentGameHour(100L)).thenReturn(50L); // game day 2, hour 2 of that day
         ActorMemory m = new ActorMemory();
         m.setId(9L);
         m.setContent("{\"date_game_day\":2,\"items\":[{\"hour\":6,\"action\":\"晨起出门\"},"
@@ -614,20 +642,20 @@ class PlanningServiceTest {
                 100L, "npc:3", "plan", 0)).thenReturn(List.of(m));
 
         String s = service.planSummary(100L, "npc:3", 50L);
-        assertTrue(s.startsWith("【今日计划】"));
-        assertTrue(s.contains("即将（6时）"), "2 时之前无当前条目，取第一条作「即将」");
-        assertTrue(s.contains("稍后（8时）"));
-        assertFalse(s.contains("稍后（6时）"), "「即将」已展示首条，稍后不再重复");
-        assertFalse(s.contains("稍后（12时）"), "仅预告 2 条后续");
+        assertTrue(s.startsWith("【Today's plan】"));
+        assertTrue(s.contains("next (6:00)"), "2 时之前无当前条目，取第一条作「即将」");
+        assertTrue(s.contains("later (8:00)"));
+        assertFalse(s.contains("later (6:00)"), "「即将」已展示首条，稍后不再重复");
+        assertFalse(s.contains("later (12:00)"), "仅预告 2 条后续");
 
         when(memoryRepository.findByProjectIdAndCharacterRefAndTypeAndDeletedOrderByCreatedAtDesc(
                 100L, "npc:3", "plan", 0)).thenReturn(List.of());
         assertEquals("", service.planSummary(100L, "npc:3", 50L), "无计划返回空串");
     }
 
-    // ==================== P0-3 目标状态机（生命周期扫描 + 卡住段） ====================
+    // ==================== P0-3 goal state machine (lifecycle sweep + stuck section) ====================
 
-    /** 连续 3 个游戏日无进展 → blocked（并写卡住原因）。 */
+    /** Three consecutive game days without progress mark the goal blocked and record the reason it is stuck. */
     @Test
     void sweepGoalLifecycle_blocksAfterStallDays() {
         ActorCharacterGoal g = goal(9L, "攒钱修屋顶");
@@ -644,7 +672,7 @@ class PlanningServiceTest {
         assertTrue(g.getBlockedReason().contains("3"), "原因应带天数: " + g.getBlockedReason());
     }
 
-    /** 未到阈值不动；超过放弃阈值直接 abandoned。 */
+    /** Below the threshold nothing moves, while going past the abandonment threshold marks the goal abandoned outright. */
     @Test
     void sweepGoalLifecycle_abandonsAfterAbandonDays() {
         ActorCharacterGoal fresh = goal(9L, "攒钱修屋顶");
@@ -663,7 +691,7 @@ class PlanningServiceTest {
         assertNotNull(stale.getBlockedReason());
     }
 
-    /** 近期行动命中目标标题（≥2 个二字片段）→ 有进展：blocked 恢复 active 并清空原因。 */
+    /** A recent action matching the goal title with at least two two-character fragments counts as progress, so a blocked goal returns to active and its reason is cleared. */
     @Test
     void sweepGoalLifecycle_restoresActiveWhenActionMentionsGoal() {
         ActorCharacterGoal g = goal(9L, "修屋顶");
@@ -686,7 +714,7 @@ class PlanningServiceTest {
         assertEquals(Long.valueOf(14L), g.getProgressGameDay(), "基准日应推到当天");
     }
 
-    /** 首次扫描到（基准日为空）→ 只记基准日，不做任何流转。 */
+    /** The first sweep sees an empty baseline date, so it only records the baseline and changes no state. */
     @Test
     void sweepGoalLifecycle_seedsProgressDayOnFirstSight() {
         ActorCharacterGoal g = goal(9L, "攒钱修屋顶");
@@ -700,7 +728,7 @@ class PlanningServiceTest {
         assertEquals(PlanningService.STATUS_ACTIVE, g.getStatus());
     }
 
-    /** 关键词命中判据：单个二字片段不算命中（防「去河边」推进「攒钱娶媳妇」）。 */
+    /** Keyword matching needs more than one two-character fragment, so a passing mention of the river bank cannot advance a goal of saving up to marry. */
     @Test
     void mentionsAnyRequiresTwoBigrams() {
         assertTrue(PlanningService.mentionsAny("上房修屋顶，换了两片瓦", "修屋顶"));
@@ -709,7 +737,7 @@ class PlanningServiceTest {
         assertFalse(PlanningService.mentionsAny("上房修屋顶", null));
     }
 
-    /** 卡住目标段：只列 blocked，带天数与「换个法子/认了」的二选一。 */
+    /** The stuck section lists blocked goals only, each with its day count and the either-or choice of trying another way or giving up. */
     @Test
     void stalledGoalsSegmentRendersBlockedGoalsOnly() {
         when(characterRepository.findById(3L)).thenReturn(Optional.of(character(3L)));
@@ -721,13 +749,13 @@ class PlanningServiceTest {
 
         String seg = service.stalledGoalsSegment(100L, "npc:3", 13L * 86400L);
 
-        assertTrue(seg.startsWith("【卡住的目标】"), seg);
+        assertTrue(seg.startsWith("【Stalled goals】"), seg);
         assertTrue(seg.contains("攒钱修屋顶"));
-        assertTrue(seg.contains("3 天没动过"), "应给出卡了多久: " + seg);
-        assertTrue(seg.contains("认了"), "应给出「换个法子/认了」的选择: " + seg);
+        assertTrue(seg.contains("has not moved for 3 days"), "应给出卡了多久: " + seg);
+        assertTrue(seg.contains("give it up"), "应给出「换个法子/认了」的选择: " + seg);
     }
 
-    /** 无卡住目标 → 空串（决策情境零变化）。 */
+    /** With no blocked goal the section is an empty string, so the decision situation is unchanged. */
     @Test
     void stalledGoalsSegmentEmptyWhenNone() {
         when(characterRepository.findById(3L)).thenReturn(Optional.of(character(3L)));
@@ -736,7 +764,7 @@ class PlanningServiceTest {
         assertEquals("", service.stalledGoalsSegment(100L, "npc:3", 13L * 86400L));
     }
 
-    /** 手动流转：blocked 是合法状态；改回 active 时清空卡住原因。 */
+    /** Manual transitions accept blocked as a legal status, and switching back to active clears the stuck reason. */
     @Test
     void updateGoalAcceptsBlockedAndClearsReasonOnReactivate() {
         ActorCharacterGoal g = goal(9L, "攒钱修屋顶");
@@ -753,10 +781,10 @@ class PlanningServiceTest {
         assertNull(g.getBlockedReason(), "恢复进行中应清空卡住原因");
     }
 
-    // ==================== 辅助 ====================
+    // ==================== Helpers ====================
 
-    private com.holzyn.actor.shared.dto.ProjectView project(Long id) {
-        return new com.holzyn.actor.shared.dto.ProjectView(id, 1L, null, null);
+    private com.holzyn.actor.shared.dto.project.ProjectView project(Long id) {
+        return new com.holzyn.actor.shared.dto.project.ProjectView(id, 1L, null, null);
     }
 
     private ActorCharacter character(Long id) {
@@ -768,7 +796,7 @@ class PlanningServiceTest {
         return c;
     }
 
-    /** 普通型 NPC 夹具（G1a：单主表下必须显式 setType("common")，实体默认值是 special） */
+    /** Fixture of an ordinary-type NPC; G1a requires setType("common") explicitly under the single main table, since the entity defaults to special. */
     private ActorCharacter commonCharacter(Long id) {
         ActorCharacter c = character(id);
         c.setType("common");
@@ -783,12 +811,12 @@ class PlanningServiceTest {
     }
 
     /**
-     * 让目标端口按 id 取回同一条实体（真实仓储语义：写面先 findById 再改）。
+     * Makes the goal port resolve the same entity by id, matching the real repository semantics where the write side
+     * calls findById first and then modifies the row.
      *
-     * <p> 起目标读写都走 {@code CharacterGoalPort}，适配器的 mark* 系列按 id 重查，
-     * 单测只桩「列表查询」的话写面会静默 no-op。</p>
-     *
-     * @param goals 目标实体（id 已设）
+ * Since both reading and writing goals go through the CharacterGoalPort, and the mark* methods of the adapter
+     * look the entity up again by id, so a unit test that only stubs the list query would see the write side silently
+     * turn into a no-op. The parameter is the goal entity, whose id is already set.
      */
     private void indexGoals(ActorCharacterGoal... goals) {
         for (ActorCharacterGoal g : goals) {

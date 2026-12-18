@@ -37,18 +37,16 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 市场配置校验（V1.2 I2，2026-11-08）。
+ * Validation of the market configuration.
  *
- * <p>本仓库没有任何 {@code @SpringBootTest}，yml 键名拼错不会被既有套件发现，
- * 只会在真实启动时炸（AGENTS §8.4.3）。本测试直载 yml、不启 Spring 上下文。</p>
+ * This repository has no test that loads the whole context, so a mistyped yml key is not discovered by the existing
+ * suites and only fails on a real start. This test loads the yml directly and starts no Spring context.
  *
- * <p>锁定内容：</p>
- * <ol>
- *   <li>市场段挂在 {@code holzyn.actor.market}（不是 {@code item.market}）；</li>
- *   <li>默认值与设计一致：货币 coin、基准价 10、中性库存 10、需求窗口 7 天；</li>
- *   <li>关键项可被 {@code HOLOZYN_ACTOR_MARKET_*} 覆盖；</li>
- *   <li>默认 <b>开启</b>，但真正生效还要求 {@code item.enabled=true}（端口装配）。</li>
- * </ol>
+ * The locked content is as follows. The market section hangs off the actor market key rather than under the item
+ * section. The defaults match the design: coin as the currency, a base price of 10, a neutral stock of 10, and a
+ * demand window of 7 days. The key entries can be overridden by the market environment variables. The section is
+ * enabled by default, but it only takes effect when the item domain is enabled, because the inventory port must be
+ * wired.
  */
 class MarketYamlTest {
 

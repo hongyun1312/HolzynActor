@@ -25,18 +25,18 @@ import com.holzyn.actor.domain.world.entity.PlayerItem;
 import com.holzyn.actor.domain.world.repository.PlayerAvatarRepository;
 import com.holzyn.actor.domain.world.repository.PlayerItemRepository;
 import com.holzyn.actor.domain.world.service.WorldClockService;
-import com.holzyn.actor.shared.dto.AvatarDraft;
-import com.holzyn.actor.shared.dto.AvatarView;
-import com.holzyn.actor.shared.dto.CharacterProfileView;
-import com.holzyn.actor.shared.dto.PlayerItemView;
-import com.holzyn.actor.shared.dto.WorldEventCommand;
-import com.holzyn.actor.shared.dto.WorldLocationView;
+import com.holzyn.actor.shared.dto.character.AvatarDraft;
+import com.holzyn.actor.shared.dto.character.AvatarView;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
+import com.holzyn.actor.shared.dto.item.PlayerItemView;
+import com.holzyn.actor.shared.dto.world.WorldEventCommand;
+import com.holzyn.actor.shared.dto.world.WorldLocationView;
 import com.holzyn.actor.shared.error.BizException;
-import com.holzyn.actor.shared.port.CharacterCommandPort;
+import com.holzyn.actor.shared.port.character.CharacterCommandPort;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
-import com.holzyn.actor.shared.port.LocationQueryPort;
-import com.holzyn.actor.shared.port.ProjectPort;
-import com.holzyn.actor.shared.port.WorldEventPublishPort;
+import com.holzyn.actor.shared.port.world.LocationQueryPort;
+import com.holzyn.actor.shared.port.project.ProjectPort;
+import com.holzyn.actor.shared.port.world.WorldEventPublishPort;
 import com.holzyn.actor.shared.util.WorldEventCommands;
 import com.holzyn.actor.support.tx.AfterCommit;
 import lombok.RequiredArgsConstructor;
@@ -124,9 +124,6 @@ public class PlayerAvatarService {
 
     /** 化身参数（心跳超时） */
     private final PlayerAvatarProperties properties;
-
-    /** 陪伴影子（跟随：你走到哪，跟着你的人也到哪） */
-    private final com.holzyn.actor.domain.world.companion.CompanionPresenceService companionPresence;
 
     /** JSON 序列化（事件载荷；与其它世界服务共用同一份实现口径） */
     private final ObjectMapper json;
@@ -298,11 +295,6 @@ public class PlayerAvatarService {
         row.setGameSecond(gameSecondOf(projectId));
         row.setUpdatedAt(now);
         avatars.save(row);
-        // 跟随：你走到哪，跟着你的人也到哪。放在同一个事务里，才会出现「你到了，她也在」，
-        // 而不是「你到了，她还站在上一站」——两段提交之间闪现的那一帧，感知是会读到的。
-        if (companionPresence != null && target.name() != null) {
-            companionPresence.followTo(projectId, target.name());
-        }
         log.info("[化身] 移动：project={} → {}（{}）", projectId, target.name(), target.id());
         return toView(row);
     }

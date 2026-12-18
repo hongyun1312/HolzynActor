@@ -18,7 +18,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 挂载 / 卸载状态机（V1.1.2-beta.1 M2）。
+ * 挂载 / 卸载状态机（V1.1.2-beta.1）。
  *
  * <p>这是"世界里到底能不能正常跑"的总闸。测试覆盖的是顺序与边界，而不是实现细节：</p>
  * <ol>

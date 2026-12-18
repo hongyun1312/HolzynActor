@@ -1,10 +1,10 @@
 package com.holzyn.actor.domain.agent.roleplay;
 
-import com.holzyn.actor.shared.port.MemoryPort;
+import com.holzyn.actor.shared.port.memory.MemoryPort;
 import com.holzyn.actor.domain.agent.learning.service.RelationDynamicsService;
-import com.holzyn.actor.shared.port.NpcStatePort;
-import com.holzyn.actor.shared.port.SandboxStatePort;
-import com.holzyn.actor.shared.port.WorldClockReadPort;
+import com.holzyn.actor.shared.port.character.NpcStatePort;
+import com.holzyn.actor.shared.port.map.SandboxStatePort;
+import com.holzyn.actor.shared.port.world.WorldClockReadPort;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -60,7 +60,7 @@ class SocialDenialServiceTest {
         // ② 好感 -2（npc:npc 方向）
         verify(relationDynamicsService).updateRelation(eq(1L), eq("npc:10"), eq("npc:11"),
                 eq(SocialDenialService.AFFINITY_DROP), anyString());
-        // ③ 情绪异步评估（R7：第 6 参由 null 改为本次拒绝的游戏秒，供情绪评估按时间窗取样）
+        // ③ 情绪异步评估（第 6 参由 null 改为本次拒绝的游戏秒，供情绪评估按时间窗取样）
         verify(npcStateService).evaluateEmotion(eq(1L), eq("npc:10"), eq("special"), eq("社交拒绝"),
                 anyString(), eq(1000L), eq(3));
         // ④ 沙盘想法（想法气泡走 SandboxStatePort.publishThought，来源串不变）

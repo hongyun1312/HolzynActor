@@ -18,7 +18,7 @@
 
 package com.holzyn.actor.shared.port;
 
-import com.holzyn.actor.shared.dto.AiUsageRecord;
+import com.holzyn.actor.shared.dto.ai.AiUsageRecord;
 import com.holzyn.actor.shared.contract.FrozenApi;
 
 /**

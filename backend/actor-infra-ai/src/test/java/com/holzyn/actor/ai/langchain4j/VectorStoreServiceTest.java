@@ -18,7 +18,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * VectorStoreService 单元测试（AI 接入层重构 M3，2026-09-05，方案 §9 M3 / §5.2，用户决策 Q3/Q6/Q9）。
+ * VectorStoreService 单元测试（AI 接入层重构，方案 §9 / §5.2，用户决策 Q3/Q6/Q9）。
  * <p>职责：验证向量库——①无文件懒加载空 store；②addChunks 原子落盘 + 重启新实例免重加载
  * （从文件反序列化）；③多项目隔离（各自文件）；④按 docId 替换（重新向量化不残留旧 chunk，用户决策 Q9）；
  * ⑤removeDoc 按元数据过滤删除（重启后文件加载态同样生效）；⑥损坏文件回退空 store + 可再写入覆盖；
@@ -158,7 +158,7 @@ class VectorStoreServiceTest {
         assertFalse(service.hasPersistedStore(1L));
     }
 
-    // ==================== M4：docId 索引（知识页四态判定） ====================
+    // ====================：docId 索引（知识页四态判定） ====================
 
     /**
      * docChunkCount/hasDoc：写入后按 docId 计数正确；未入库文档返回 0。

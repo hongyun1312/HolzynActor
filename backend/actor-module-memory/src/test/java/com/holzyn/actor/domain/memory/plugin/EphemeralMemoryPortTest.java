@@ -1,9 +1,9 @@
 package com.holzyn.actor.domain.memory.plugin;
 
-import com.holzyn.actor.shared.dto.ConsolidateCommand;
-import com.holzyn.actor.shared.dto.MemoryHit;
-import com.holzyn.actor.shared.dto.MemoryQuery;
-import com.holzyn.actor.shared.dto.MemoryWrite;
+import com.holzyn.actor.shared.dto.memory.ConsolidateCommand;
+import com.holzyn.actor.shared.dto.memory.MemoryHit;
+import com.holzyn.actor.shared.dto.memory.MemoryQuery;
+import com.holzyn.actor.shared.dto.memory.MemoryWrite;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -13,7 +13,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 进程内记忆实现的单元测试（B2 的第二实现）。
+ * 进程内记忆实现的单元测试（的第二实现）。
  *
  * <p>重点不是「像不像真记忆」，而是三条<b>契约语义</b>：</p>
  * <ol>

@@ -17,15 +17,14 @@
  */
 
 /**
- * 普通型人群页：单个普通 NPC 的关系生成/保存 + 全项目关系预览确认（features/crowd/composables）。
+ * Relation generation and saving for one ordinary NPC and for the whole project.
  *
- * <p>纯提取自 CrowdView.vue。关系写入 actor_character_relation（与角色拓扑共用），
- * 故读现有关系走 fetchCharacterRelations 按名过滤、全部关系入库走 batchSaveCharacterRelations。
- * 草稿数组由父级持有（CrowdRelationDialog 就地编辑行内字段，增删与保存走事件），
- * 「重建/追加」询问与 AI 调用留在本 composable。</p>
+ * Relations share actor_character_relation with the character topology. Draft rows are
+ * owned by the page; this composable keeps the rebuild/supplement prompts and AI calls.
  */
 import { ref, reactive } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { t } from '@/i18n'
 import {
   fetchCharacterRelations,
   generateCrowdRelations,
@@ -34,18 +33,15 @@ import {
   batchSaveCharacterRelations
 } from '@/shared/api'
 
-/**
- * @param {string|number} projectId 项目 ID
- * @returns 关系弹窗状态与动作
- */
+/** Relation dialog state and actions for one project. */
 export function useCrowdRelations(projectId) {
-  // ===== 关系 =====
+  // ===== Relations =====
   const relationDialog = reactive({
     visible: false,
     crowdId: null,
     crowdName: '',
-    existing: [], // 现有关系（来自拓扑图，按名过滤）
-    drafts: [], // 待保存草稿（AI 生成 + 手动新增）
+    existing: [], // existing relations, filtered by name
+    drafts: [], // saved drafts from AI and manual entries
     mode: 'supplement',
     generating: false,
     saving: false
@@ -53,12 +49,7 @@ export function useCrowdRelations(projectId) {
   const allRelPreview = reactive({ visible: false, items: [], mode: 'supplement', saving: false })
   const relationAllLoading = ref(false)
 
-  /**
-   * 打开单普通 NPC 关系管理对话框。
-   *
-   * @param {object} row 表格行（普通 NPC）
-   * @param {boolean} autoGenerate 是否自动发起 AI 生成（「生成」按钮）
-   */
+  /** Open relation management for one ordinary NPC. */
   async function openRelation(row, autoGenerate) {
     relationDialog.crowdId = row.id
     relationDialog.crowdName = row.name
@@ -70,14 +61,14 @@ export function useCrowdRelations(projectId) {
     if (autoGenerate) await runRelationAi()
   }
 
-  /** 加载该普通 NPC 的现有关系（从项目拓扑图数据按名称过滤；普通 NPC 关系以名称兜底存储）。 */
+  /** Load existing relations for this NPC, filtered by name. */
   async function loadRelationExisting(name) {
     try {
       const graph = await fetchCharacterRelations(projectId)
       relationDialog.existing = (graph.relations || [])
         .filter((r) => r.fromName === name || r.toName === name)
         .map((r) => ({
-          type: r.relationType || '未知关系',
+          type: r.relationType || t('crowd.messages.relations.unknownType'),
           from: r.fromName,
           to: r.toName,
           description: r.description || ''
@@ -87,7 +78,7 @@ export function useCrowdRelations(projectId) {
     }
   }
 
-  /** 手动新增关系草稿行（from 预填本 NPC，可改）。 */
+  /** Add a manual draft row prefilled with this NPC. */
   function addRelDraft() {
     relationDialog.drafts.push({
       _key: `d-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -99,25 +90,28 @@ export function useCrowdRelations(projectId) {
     })
   }
 
-  /** 删除一条草稿（弹窗 emit 的是行 _key）。 */
+  /** Remove a draft row by key. */
   function removeRelDraft(key) {
     relationDialog.drafts = relationDialog.drafts.filter((x) => x._key !== key)
   }
 
-  /** AI 为该普通 NPC 生成关系（scope=crowd，合并进草稿）。 */
+  /** Generate relations for this NPC and merge them into the drafts. */
   async function runRelationAi() {
     relationDialog.generating = true
     try {
-      // 已有关系时先让用户选「重建/追加」
+      // Ask rebuild or supplement when relations already exist.
       let mode = relationDialog.mode
       if (relationDialog.existing.length) {
         try {
           await ElMessageBox.confirm(
-            `「${relationDialog.crowdName}」已存在 ${relationDialog.existing.length} 条关系，请选择生成方式：\n「重建」将清空该 NPC 的相关关系后重新生成；\n「补充」保留已有关系，仅追加新识别到的。`,
-            '生成方式',
+            t('crowd.messages.relations.existingPrompt', {
+              name: relationDialog.crowdName,
+              count: relationDialog.existing.length
+            }),
+            t('crowd.messages.relations.modeTitle'),
             {
-              confirmButtonText: '重建并生成',
-              cancelButtonText: '补充生成',
+              confirmButtonText: t('crowd.messages.relations.rebuildAndGenerate'),
+              cancelButtonText: t('crowd.messages.relations.supplementAndGenerate'),
               type: 'warning',
               distinguishCancelAndClose: true
             }
@@ -125,16 +119,16 @@ export function useCrowdRelations(projectId) {
           mode = 'rebuild'
         } catch (action) {
           if (action === 'cancel') mode = 'supplement'
-          else return // 点右上角 X 关闭：取消整个操作
+          else return // Closing with X cancels the whole action.
         }
       }
       const drafts = await generateCrowdRelations(projectId, relationDialog.crowdId, mode)
       relationDialog.mode = mode
       if (!drafts.length) {
-        ElMessage.info('AI 未识别到该普通 NPC 的关系，可完善世界观与角色信息后重试')
+        ElMessage.info(t('crowd.messages.relations.noneForNpc'))
         return
       }
-      // 合并进草稿（去重：from|to|type）
+      // Merge into drafts, deduplicated by from|to|type.
       const seen = new Set(relationDialog.drafts.map((d) => `${d.from}|${d.to}|${d.relationType}`))
       for (const d of drafts) {
         const key = `${d.from}|${d.to}|${d.relationType}`
@@ -146,15 +140,15 @@ export function useCrowdRelations(projectId) {
           checked: true
         })
       }
-      ElMessage.success(`AI 生成 ${drafts.length} 条关系，已加入待保存草稿，请核对后保存`)
+      ElMessage.success(t('crowd.messages.relations.generatedDrafts', { count: drafts.length }))
     } catch (e) {
-      ElMessage.error(e.message || '关系生成失败')
+      ElMessage.error(e.message || t('crowd.messages.relations.generateFailed'))
     } finally {
       relationDialog.generating = false
     }
   }
 
-  /** 保存该普通 NPC 的关系草稿（batchSave，按 crowdId 重建/追加）。 */
+  /** Save this NPC's draft relations, rebuilding or supplementing by crowdId. */
   async function saveCrowdRelations() {
     const items = relationDialog.drafts
       .filter((d) => d.checked && d.from && String(d.from).trim() && d.to && String(d.to).trim())
@@ -165,22 +159,22 @@ export function useCrowdRelations(projectId) {
         description: d.description
       }))
     if (!items.length) {
-      ElMessage.warning('请至少勾选并填写一条完整的关系（A 与 B 均非空）')
+      ElMessage.warning(t('crowd.messages.relations.validation'))
       return
     }
     relationDialog.saving = true
     try {
       const res = await batchSaveCrowdRelations(projectId, relationDialog.crowdId, relationDialog.mode, items)
-      ElMessage.success(`已保存 ${res?.added ?? items.length} 条关系`)
+      ElMessage.success(t('crowd.messages.relations.saved', { count: res?.added ?? items.length }))
       relationDialog.visible = false
     } catch (e) {
-      ElMessage.error(e.message || '关系保存失败')
+      ElMessage.error(e.message || t('crowd.messages.relations.saveFailed'))
     } finally {
       relationDialog.saving = false
     }
   }
 
-  /** 为全部普通 NPC（全项目范围）生成关系：先选重建/追加 → AI 预览 → 确认入库。 */
+  /** Generate relations for all ordinary NPCs, then preview and confirm. */
   async function openAllRelations() {
     relationAllLoading.value = true
     try {
@@ -189,11 +183,11 @@ export function useCrowdRelations(projectId) {
       if ((graph.relations || []).length) {
         try {
           await ElMessageBox.confirm(
-            '项目已存在关系数据，请选择生成方式：\n「重建」将清空整个项目的关系表后重新生成；\n「补充」保留已有关系，仅追加新识别到的。',
-            '生成方式',
+            t('crowd.messages.relations.projectPrompt'),
+            t('crowd.messages.relations.modeTitle'),
             {
-              confirmButtonText: '重建并生成',
-              cancelButtonText: '补充生成',
+              confirmButtonText: t('crowd.messages.relations.rebuildAndGenerate'),
+              cancelButtonText: t('crowd.messages.relations.supplementAndGenerate'),
               type: 'warning',
               distinguishCancelAndClose: true
             }
@@ -201,25 +195,25 @@ export function useCrowdRelations(projectId) {
           mode = 'rebuild'
         } catch (action) {
           if (action === 'cancel') mode = 'supplement'
-          else return // 点右上角 X 关闭：取消整个操作
+          else return // Closing with X cancels the whole action.
         }
       }
       const drafts = await generateAllCrowdRelations(projectId, mode)
       allRelPreview.items = (drafts || []).map((d) => ({ ...d }))
       allRelPreview.mode = mode
       if (!allRelPreview.items.length) {
-        ElMessage.info('AI 未识别到任何关系，可先完善世界观与角色信息后重试')
+        ElMessage.info(t('crowd.messages.relations.noneForProject'))
       } else {
         allRelPreview.visible = true
       }
     } catch (e) {
-      ElMessage.error(e.message || '关系生成失败')
+      ElMessage.error(e.message || t('crowd.messages.relations.generateFailed'))
     } finally {
       relationAllLoading.value = false
     }
   }
 
-  /** 全部普通 NPC 关系预览确认入库（scope=project，mode 重建/追加）。 */
+  /** Store the confirmed project-wide relations. */
   async function confirmAllRelations(rows) {
     const items = (rows || []).map(({ from, to, relationType, description }) => ({
       from,
@@ -228,16 +222,16 @@ export function useCrowdRelations(projectId) {
       description
     }))
     if (!items.length) {
-      ElMessage.warning('请至少勾选一条关系')
+      ElMessage.warning(t('crowd.messages.relations.selectOne'))
       return
     }
     allRelPreview.saving = true
     try {
       const res = await batchSaveCharacterRelations(projectId, { mode: allRelPreview.mode, items })
-      ElMessage.success(`已入库 ${res?.added ?? items.length} 条关系（可在「角色关系拓扑」中查看）`)
+      ElMessage.success(t('crowd.messages.relations.stored', { count: res?.added ?? items.length }))
       allRelPreview.visible = false
     } catch (e) {
-      ElMessage.error(e.message || '入库失败')
+      ElMessage.error(e.message || t('crowd.messages.relations.storeFailed'))
     } finally {
       allRelPreview.saving = false
     }

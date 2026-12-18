@@ -18,10 +18,10 @@
 
 package com.holzyn.actor.domain.world.service;
 
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiChatResult;
-import com.holzyn.actor.shared.dto.AiUsageRecord;
-import com.holzyn.actor.shared.dto.PromptVars;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
+import com.holzyn.actor.shared.dto.ai.AiUsageRecord;
+import com.holzyn.actor.shared.dto.platform.PromptVars;
 import com.holzyn.actor.shared.port.AiGateway;
 import com.holzyn.actor.shared.port.PromptCatalog;
 import com.holzyn.actor.shared.port.TraceContextPort;
@@ -44,7 +44,7 @@ import java.util.Map;
  * 世界常识摘要服务（V2.0 段 1A 稳定世界观 · 300-500 字精炼常识）。
  * <p><b>背景</b>：{@code AiContextInjector.worldBrief} 此前把 {@code actor_world_setting}
  * 结构化字段直接拼接后硬截断 400 字符（实测停在「农业工具改」句中），世界观显示残缺
- * （2026-10-08 外网冒烟实测）。本服务改为<b>依最新世界观设定 AI 生成一份 300-500 字
+ * （外网冒烟实测）。本服务改为<b>依最新世界观设定 AI 生成一份 300-500 字
  * 精炼「世界常识」</b>——定位是该世界角色都知道的基础常识（世界格局/主要聚居地/
  * 势力与规则/日常文化风俗的精炼总览），不罗列全部设定、不做句子级截断。</p>
  * <p><b>生成/更新时机</b>（用户口径「初始化时或定期依最新世界观生成/更新」）：</p>
@@ -84,25 +84,21 @@ public class WorldCommonKnowledgeService {
     private final AiGateway aiChatGateway;
     private final TraceContextPort traceContextPort;
 
-    @Autowired(required = false)
+    @Autowired
     private UsageMeter usageLogService;
 
     /**
-     * 世界闸门（V1.1.2-beta.1 M4）：世界未挂载时定期扫描必须<b>零 DB 写入、零 AI 调用</b>（AC12）。
+ * 世界闸门（V1.1.2-beta.1）：世界未挂载时定期扫描必须<b>零 DB 写入、零 AI 调用</b>（AC12）。
      *
      * <p>本服务是这条纪律里最贵的一个：{@link #scanAndBackfillNow()} 会对"世界观变过"的项目
      * 直接调 chat 网关生成常识——未挂载时跑一趟就是在没有世界的情况下白烧 token。</p>
      */
-    @Autowired(required = false)
-    private com.holzyn.actor.shared.port.WorldGatePort worldGate;
+    @Autowired
+    private com.holzyn.actor.shared.port.project.WorldGatePort worldGate;
 
     /** 经世界闸门执行；未装配闸门（单测）时直接执行 */
     private void gated(String name, Runnable body) {
-        if (worldGate == null) {
-            body.run();
-        } else {
             worldGate.tryMaintenance(name, body);
-        }
     }
 
     /**
@@ -218,16 +214,14 @@ public class WorldCommonKnowledgeService {
         long t0 = System.currentTimeMillis();
         AiChatResult result = traceContextPort.traceAiCall("world_common_knowledge", null, () ->
                 aiChatGateway.chatCompletion(userId, projectId, null, req));
-        if (usageLogService != null) {
-            try {
-                usageLogService.record(new AiUsageRecord(userId, projectId, null,
-                        result.providerId(), result.model(), "world_common_knowledge",
-                        result.promptTokens(), result.completionTokens(),
-                        result.cacheHitTokens(), result.cacheMissTokens(),
-                        (int) (System.currentTimeMillis() - t0)));
-            } catch (Exception e) {
-                log.warn("[世界常识] 用量入账失败（忽略）: {}", e.getMessage());
-            }
+        try {
+            usageLogService.record(new AiUsageRecord(userId, projectId, null,
+                    result.providerId(), result.model(), "world_common_knowledge",
+                    result.promptTokens(), result.completionTokens(),
+                    result.cacheHitTokens(), result.cacheMissTokens(),
+                    (int) (System.currentTimeMillis() - t0)));
+        } catch (Exception e) {
+            log.warn("[世界常识] 用量入账失败（忽略）: {}", e.getMessage());
         }
         return sanitize(result.content());
     }
@@ -254,29 +248,15 @@ public class WorldCommonKnowledgeService {
         return s.length() > MAX_CHARS ? s.substring(0, MAX_CHARS) + "…" : s;
     }
 
-    /** 世界观全文（结构化分节 + 自由文本；空分段跳过）。 */
+    /**
+     * World setting text fed to the common-knowledge distillation.
+     *
+     * Uses the widest budget tier: the distilled paragraph is what most dialogue prompts eventually
+     * read, so anything dropped here is dropped for every character in the world.
+     */
     private static String worldSettingText(ActorWorldSetting ws) {
-        StringBuilder sb = new StringBuilder();
-        append(sb, "名称", ws.getName());
-        append(sb, "题材", ws.getGenre());
-        append(sb, "时代", ws.getEra());
-        append(sb, "地理", ws.getGeography());
-        append(sb, "势力", ws.getFactions());
-        append(sb, "规则", ws.getMagicSystem());
-        append(sb, "文化", ws.getCulture());
-        append(sb, "历史", ws.getHistory());
-        append(sb, "自由文本", ws.getFreeText());
-        return sb.toString();
-    }
-
-    private static void append(StringBuilder sb, String label, String content) {
-        if (blank(content)) {
-            return;
-        }
-        if (sb.length() > 0) {
-            sb.append("\n\n");
-        }
-        sb.append("【").append(label).append("】\n").append(content.trim());
+        return com.holzyn.actor.shared.util.WorldSettingDigest.render(
+                WorldSettingViews.of(ws), com.holzyn.actor.shared.util.WorldSettingDigest.Budget.FULL);
     }
 
     private static boolean blank(String s) {

@@ -30,16 +30,16 @@ import com.holzyn.actor.domain.growth.persona.PersonaSchema;
 import com.holzyn.actor.domain.growth.persona.PersonaSchemaValidator;
 import com.holzyn.actor.domain.growth.persona.service.PersonaService;
 import com.holzyn.actor.domain.growth.persona.PersonaValidationResult;
-import com.holzyn.actor.shared.dto.AbilityView;
-import com.holzyn.actor.shared.dto.SelfEfficacyEntryView;
-import com.holzyn.actor.shared.dto.SkillEntryView;
-import com.holzyn.actor.shared.dto.PersonaBootstrapView;
-import com.holzyn.actor.shared.dto.PersonaBriefView;
-import com.holzyn.actor.shared.dto.PersonaMetaView;
-import com.holzyn.actor.shared.dto.PersonaRevisionView;
-import com.holzyn.actor.shared.dto.PersonaValidationView;
-import com.holzyn.actor.shared.dto.PhysioDimsView;
-import com.holzyn.actor.shared.port.PersonaPort;
+import com.holzyn.actor.shared.dto.growth.AbilityView;
+import com.holzyn.actor.shared.dto.growth.SelfEfficacyEntryView;
+import com.holzyn.actor.shared.dto.growth.SkillEntryView;
+import com.holzyn.actor.shared.dto.growth.PersonaBootstrapView;
+import com.holzyn.actor.shared.dto.growth.PersonaBriefView;
+import com.holzyn.actor.shared.dto.growth.PersonaMetaView;
+import com.holzyn.actor.shared.dto.growth.PersonaRevisionView;
+import com.holzyn.actor.shared.dto.growth.PersonaValidationView;
+import com.holzyn.actor.shared.dto.character.PhysioDimsView;
+import com.holzyn.actor.shared.port.growth.PersonaPort;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
@@ -50,7 +50,7 @@ import java.util.List;
 import java.util.Optional;
 
 /**
- * 人格档案端口的过渡实现（落三条只读； 按 npc 的五条链路加宽；R7 随 growth 构件收口）。
+ * 人格档案端口的过渡实现（落三条只读； 按 npc 的五条链路加宽； 随 growth 构件收口）。
  *
  * <p><b>为什么所有写路径都在这里解析 JSON</b>：契约层不让 {@code PersonaProfile} 过界
  * （它带 Jackson 注解与可变 setter，且 {@code shared} 零第三方依赖）。所以「编辑 / 回滚」
@@ -294,6 +294,16 @@ public class PersonaPortAdapter implements PersonaPort {
             return PersonaBootstrapView.skipped();
         }
         PersonaProfile profile = service.completeMissingDims(projectId, characterId);
+        return summarize(profile);
+    }
+
+    @Override
+    public PersonaBootstrapView completeDims(long projectId, long characterId, List<String> dims) {
+        PersonaBootstrapService service = bootstrapProvider.getIfAvailable();
+        if (service == null) {
+            return PersonaBootstrapView.skipped();
+        }
+        PersonaProfile profile = service.completeDims(projectId, characterId, dims);
         return summarize(profile);
     }
 

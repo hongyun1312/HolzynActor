@@ -5,20 +5,20 @@ distributed under the License is distributed on an "AS IS" BASIS, * WITHOUT WARR
 express or implied. * See the License for the specific language governing permissions and * limitations under the
 License. * * SPDX-License-Identifier: Apache-2.0 */
 <!--
-  CompactStepper：紧凑分段步骤器（表现层组件，零业务逻辑）。
+  CompactStepper: compact segmented step indicator, presentation only.
 
-  <p><b>为什么不直接用 el-steps</b>：`el-steps` 即使去掉 description 仍要占 72px 以上
-  （圆点 + 标题 + 连接线纵向堆叠），`simple` 形态则是「灰色填充条 + 箭头分隔」（主题变量
-  `--el-fill-color-light` 铺底、padding 13px 8%），在玻璃卡片里既压不下来也不符合
-  「细线型分段器」的观感。首启向导与世界初始化页都需要「一行 20px 左右、细线连接、
-  品牌色标当前步」的同一规格，改造成本已大于这 40 行样式，故收敛成本组件（两页共用一份，
-  避免各写一套导致两处规格再次分叉）。</p>
+  Why not `el-steps`: it reserves at least 72px even without descriptions, and its
+  `simple` form is a filled bar with arrow separators, which neither compresses nor
+  reads as a thin segmented line inside glass cards. The first-run wizard and the
+  world initialization page need the same single-line spec, so both share this one
+  component instead of diverging into two copies.
 
-  <p><b>用途</b>：放在页头/卡片顶部一行内，例如
-  `① 连接模型 —— ② 我的形象`。标题过长时省略号截断，完整文案走 title 属性（原生悬停）。</p>
+  Usage: render inside a page header or card top row, for example
+  "1 Connect model - 2 My avatar". Long titles are ellipsized; the full text stays
+  in the native `title` attribute.
 -->
 <template>
-  <ol class="cstep" :aria-label="label">
+  <ol class="cstep" :aria-label="labelText">
     <li
       v-for="(item, i) in items"
       :key="item.key ?? i"
@@ -36,35 +36,40 @@ License. * * SPDX-License-Identifier: Apache-2.0 */
 </template>
 
 <script setup>
+import { computed } from 'vue'
+import { t } from '@/i18n'
+
 /**
- * 紧凑分段步骤器。
- * <p>状态：已完成（序号 &lt; active）/ 当前（序号 = active）/ 未开始（序号 &gt; active），
- * `error` 为真时当前步显示失败色。</p>
- * <p>可点击仅回退到已完成步骤或前进到任意步骤由父级决定（本组件只负责 emit），
- * 不自己改 active —— 步骤状态必须由页面唯一持有，避免两处状态打架。</p>
+ * Step state is derived from `active`: index below it is done, equal is current,
+ * above is upcoming. When `error` is true the current step renders the failure tone.
+ *
+ * The component never mutates `active`; clicks only emit `select`. Step state must
+ * have a single owner, otherwise the page and the indicator drift apart.
  */
 const props = defineProps({
-  /** 步骤项：[{ key, title, desc? }]，desc 仅作悬停提示，不渲染 */
+  /** Step items as `[{ key, title, desc? }]`; `desc` only feeds the hover tooltip */
   items: { type: Array, required: true },
-  /** 当前步骤索引（0 起） */
+  /** Zero-based index of the current step */
   active: { type: Number, default: 0 },
-  /** 是否允许点击切换（点击只 emit select，不改自身状态） */
+  /** Allow click selection; a click only emits `select` and never changes state */
   clickable: { type: Boolean, default: false },
-  /** 当前步是否失败（世界初始化失败时用） */
+  /** Render the current step as failed, used when world initialization breaks */
   error: { type: Boolean, default: false },
-  /** 无障碍标签 */
-  label: { type: String, default: '步骤' }
+  /** Accessible name for the ordered list; empty falls back to the generic label */
+  label: { type: String, default: '' }
 })
 
 const emit = defineEmits(['select'])
 
-/** 单步状态类名 */
+const labelText = computed(() => props.label || t('common.stepper.steps'))
+
+/** Class name for a single step */
 function stateClass(i) {
   if (i === props.active) return props.error ? 'is-error' : 'is-active'
   return i < props.active ? 'is-done' : 'is-todo'
 }
 
-/** 点击切换：当前步、不可点击时忽略 */
+/** Emit a step change; the current step and non-clickable mode are no-ops */
 function pick(i) {
   if (!props.clickable || i === props.active) return
   emit('select', i)
@@ -86,27 +91,27 @@ function pick(i) {
   align-items: center;
   gap: 6px;
   min-width: 0;
-  font-size: var(--density-font-sm, 0.82rem);
+  font-size: var(--fs-body);
   line-height: 1;
   color: var(--text-tertiary);
-  transition: color 0.2s;
+  transition: color var(--duration-control) var(--ease-standard);
 }
 .cstep__dot {
   flex: 0 0 auto;
   width: 18px;
   height: 18px;
-  border-radius: 50%;
+  border-radius: var(--radius-circle);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 12.5px;
+  font-size: var(--fs-body-sm);
   font-variant-numeric: tabular-nums;
   border: 1px solid var(--border-l2, rgba(255, 255, 255, 0.18));
   color: var(--text-tertiary);
   transition:
-    background 0.2s,
-    border-color 0.2s,
-    color 0.2s;
+    background var(--duration-control) var(--ease-standard),
+    border-color var(--duration-control) var(--ease-standard),
+    color var(--duration-control) var(--ease-standard);
 }
 .cstep__label {
   min-width: 0;
@@ -114,7 +119,7 @@ function pick(i) {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* 细线连接段：唯一的分隔手段（不画箭头，避免与品牌色抢视线） */
+/* Thin connecting segment: the only separator, no arrows competing with the accent */
 .cstep__line {
   flex: 0 0 auto;
   width: 26px;
@@ -122,7 +127,7 @@ function pick(i) {
   margin: 0 2px;
   background: var(--border-l2, rgba(255, 255, 255, 0.18));
 }
-/* 当前步：实心品牌色圆点 + 主文字色加粗 */
+/* Current step: solid accent dot plus bold primary text */
 .is-active .cstep__dot {
   background: var(--accent);
   border-color: var(--accent);
@@ -135,7 +140,7 @@ function pick(i) {
 .is-active .cstep__line {
   background: var(--accent-border);
 }
-/* 已完成：描边品牌色 + 数字保留（不换成勾，避免 HIcon 未知图标静默空白） */
+/* Done step: accent outline, keeps the number because HIcon renders blank on unknown names */
 .is-done .cstep__dot {
   border-color: var(--accent-border);
   color: var(--accent-text);
@@ -146,7 +151,7 @@ function pick(i) {
 .is-done .cstep__line {
   background: var(--accent-border);
 }
-/* 当前步失败 */
+/* Failed current step */
 .is-error .cstep__dot {
   background: var(--state-danger, #e5484d);
   border-color: var(--state-danger, #e5484d);
@@ -156,7 +161,7 @@ function pick(i) {
   color: var(--state-danger, #e5484d);
   font-weight: 600;
 }
-/* 可点击步：指针 + 悬停提亮（键盘用户不依赖它，页面另有按钮兜底） */
+/* Clickable step: pointer and hover lift; keyboard users rely on page buttons instead */
 .is-clickable {
   cursor: pointer;
 }
@@ -167,8 +172,8 @@ function pick(i) {
   border-color: var(--accent-border);
 }
 
-/* 手机竖屏：一行放不下 4 个中文标签时，只留当前步的文字，其余退化为序号圆点
-   （全塞进去只会被省略号切成「世…」「创…」，等于没有标签） */
+/* Narrow screens: hide the labels of inactive steps so the current one keeps its text.
+   Cramming every label in only yields ellipsized stubs such as "Wo..." and "Cr...". */
 @media (max-width: 560px) {
   .cstep {
     gap: 4px;

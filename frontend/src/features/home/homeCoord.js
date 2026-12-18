@@ -16,7 +16,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-// 新首页坐标工具（M4）
+// 新首页坐标工具
 // 职责：坐标域换算 + 2D 地图画布投影的纯函数（零依赖、可单测）。
 // 坐标域约定（对齐后端「位置移动与地图生成系统」）：
 //   - 地图坐标域（map）：[0, scene_size)，world-map 的 regions/placements/homes 原值；
@@ -88,9 +88,9 @@ export function radiusMeters(radius) {
 }
 
 /* ============================================================
-   2D 世界地图「内容自适应投影」（2026-10-14 修复）
+ 2D 世界地图「内容自适应投影」（修复）
    背景：地图原先固定把「整个场景 500×500 格」投影到画布 5%~95%，
-   而青禾村的实际内容只占中心约 260×415 格（= 场景的 52%×83% 里的
+   而村落的实际内容只占中心约 260×415 格（= 场景的 52%×83% 里的
    一小块，村落本体甚至只占 ±40 格）——于是：
    ① 所有区域/住所/角色被压在画布中段一小片区域里（实测截图：10 个
       区域名 + 12 个角色名 + 7 个住所全部叠在一起，完全不可读）；
@@ -124,17 +124,23 @@ function num(v) {
 export function computeContentBounds(src = {}) {
   const size = validSceneSize(src.sceneSize)
   const half = size / 2
-  let minX = Infinity; let maxX = -Infinity; let minZ = Infinity; let maxZ = -Infinity
+  let minX = Infinity
+  let maxX = -Infinity
+  let minZ = Infinity
+  let maxZ = -Infinity
 
   const grow = (x, z, pad = 0) => {
     if (x == null || z == null) return
-    minX = Math.min(minX, x - pad); maxX = Math.max(maxX, x + pad)
-    minZ = Math.min(minZ, z - pad); maxZ = Math.max(maxZ, z + pad)
+    minX = Math.min(minX, x - pad)
+    maxX = Math.max(maxX, x + pad)
+    minZ = Math.min(minZ, z - pad)
+    maxZ = Math.max(maxZ, z + pad)
   }
 
   // 区域圆：圆心 ± 半径（半径过小时给一个最小可视外扩）
   for (const r of src.regions || []) {
-    const cx = num(r?.centerX); const cz = num(r?.centerZ)
+    const cx = num(r?.centerX)
+    const cz = num(r?.centerZ)
     if (cx == null || cz == null) continue
     const rad = Math.max(Number(r?.radius) || 0, PAD_REGION_MIN)
     grow(cx, cz, rad)
@@ -156,8 +162,10 @@ export function computeContentBounds(src = {}) {
   if (!Number.isFinite(minX)) return null
   // 钳制到场景内（数据异常时不让视图飞出场景）
   return {
-    minX: Math.max(-half, minX), maxX: Math.min(half, maxX),
-    minZ: Math.max(-half, minZ), maxZ: Math.min(half, maxZ)
+    minX: Math.max(-half, minX),
+    maxX: Math.min(half, maxX),
+    minZ: Math.max(-half, minZ),
+    maxZ: Math.min(half, maxZ)
   }
 }
 
@@ -192,4 +200,3 @@ export function fitProjection(bounds, vbW, vbH, opts = {}) {
 
   return { scale, cx, cz, x0: vbW / 2 - cx * scale, z0: vbH / 2 - cz * scale }
 }
-

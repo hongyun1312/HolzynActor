@@ -16,10 +16,10 @@ import com.holzyn.actor.domain.npc.state.entity.ActorNpcState;
 import com.holzyn.actor.domain.npc.state.service.NpcStateService;
 import com.holzyn.actor.domain.world.entity.ActorWorldEntity;
 import com.holzyn.actor.domain.world.entity.ActorWorldMacroEvent;
-import com.holzyn.actor.shared.dto.WorldSettingView;
+import com.holzyn.actor.shared.dto.world.WorldSettingView;
 import com.holzyn.actor.domain.world.repository.ActorWorldEntityRepository;
 import com.holzyn.actor.domain.world.repository.ActorWorldMacroEventRepository;
-import com.holzyn.actor.shared.port.WorldSeedPort;
+import com.holzyn.actor.shared.port.worldgen.WorldSeedPort;
 import com.holzyn.actor.domain.world.service.WorldClockService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -37,27 +37,34 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
 
 /**
- * 统一 AI 上下文注入器单测（domain/agent/context，同包）。
- * <p>职责：① 世界观简报拼装（结构化字段 + 自由文本兜底 + 预算截断 + 无数据空串）；
- * ② 角色核心卡拼装（身份/档案分片/核心记忆/关键关系/当前状态 + 段边界预算装配[放不下整段省略+WARN]）；
- * ③ 组合注入 compose（【世界观】+【我的身份与处境】双段头）；④ enrichState（注入段 + 原 state）；
- * ⑤ 逐段降级零阻断（服务未装配/数据缺失/异常自动跳过该段，全空返回空串）。</p>
- * <p>背景：2026-10-07 统一上下文注入根治——AI 角色视角调用（对话/行动/决策/记忆/决策模型 判定）
- * 统一注入世界观简报（恒定）+ 角色核心卡（涉及即注入），杜绝「只有关系变化、无角色身份与世界观」。</p>
+ * Unit tests for the unified AI context injector, in the same package domain/agent/context.
+ *
+ * It covers the assembly of the worldview brief (structured fields, free text fallback, budget truncation and an empty
+ * string when there is no data), the assembly of the character core card (identity, persona slices, core memories, key
+ * relationships and current state, with section-boundary budget assembly that omits a whole section and logs a WARN
+ * when it does not fit), the combined injection of compose with both the worldview header and the identity and
+ * situation header, enrichState (the injected section plus the original state), and section-by-section degradation
+ * with zero blocking, where an unwired service, missing data or an exception simply skips that section and an
+ * all-empty result is an empty string.
+ *
+ * Background: the unified context injection fix of after which every AI call from the character viewpoint,
+ * whether dialogue, action, decision, memory or decision-model judgement, injects the worldview brief as a constant and
+ * the character core card whenever a character is involved, ruling out the case of relationship changes with no
+ * character identity and no worldview.
  */
 class AiContextInjectorTest {
 
     private ActorCharacterRepository characterRepository;
     private WorldSeedPort worldSettingRepository;
-    /**：人格读面走 P02 契约（原 {@code PersonaService} 具体类） */
-    private com.holzyn.actor.shared.port.PersonaPort personaService;
+    /** the persona read side goes through the P02 contract instead of the former PersonaService concrete class. */
+    private com.holzyn.actor.shared.port.growth.PersonaPort personaService;
     private CoreMemoryService coreMemoryService;
     private ActorCharacterRelationRepository relationRepository;
-    /**：状态读面走 P03 契约（原 {@code NpcStateService} 具体类） */
-    private com.holzyn.actor.shared.port.NpcStatePort npcStateService;
-    /** R2 起世界时间只读契约（{@code WorldClockService} 已 implements 该接口） */
-    private com.holzyn.actor.shared.port.WorldClockReadPort worldClockService;
-    private com.holzyn.actor.shared.port.ConversationPort conversationPort;
+    /** the state read side goes through the P03 contract instead of the former NpcStateService concrete class. */
+    private com.holzyn.actor.shared.port.character.NpcStatePort npcStateService;
+    /** The read-only world time contract; WorldClockService already implements this interface. */
+    private com.holzyn.actor.shared.port.world.WorldClockReadPort worldClockService;
+    private com.holzyn.actor.shared.port.dialogue.ConversationPort conversationPort;
     private ActorWorldEntityRepository worldEntityRepository;
     private ActorWorldMacroEventRepository macroEventRepository;
     private AiContextInjector injector;
@@ -70,22 +77,26 @@ class AiContextInjectorTest {
     void setUp() {
         characterRepository = Mockito.mock(ActorCharacterRepository.class);
         worldSettingRepository = Mockito.mock(WorldSeedPort.class);
-        personaService = Mockito.mock(com.holzyn.actor.shared.port.PersonaPort.class);
+        personaService = Mockito.mock(com.holzyn.actor.shared.port.growth.PersonaPort.class);
         coreMemoryService = Mockito.mock(CoreMemoryService.class);
         relationRepository = Mockito.mock(ActorCharacterRelationRepository.class);
-        npcStateService = Mockito.mock(com.holzyn.actor.shared.port.NpcStatePort.class);
-        worldClockService = Mockito.mock(com.holzyn.actor.shared.port.WorldClockReadPort.class);
-        conversationPort = Mockito.mock(com.holzyn.actor.shared.port.ConversationPort.class);
+        npcStateService = Mockito.mock(com.holzyn.actor.shared.port.character.NpcStatePort.class);
+        worldClockService = Mockito.mock(com.holzyn.actor.shared.port.world.WorldClockReadPort.class);
+        conversationPort = Mockito.mock(com.holzyn.actor.shared.port.dialogue.ConversationPort.class);
         worldEntityRepository = Mockito.mock(ActorWorldEntityRepository.class);
         macroEventRepository = Mockito.mock(ActorWorldMacroEventRepository.class);
         injector = new AiContextInjector(400, 300, 3);
-        // /B9 字段面：角色与关系走 P01 适配器（保留 findByProjectId/findById 打桩），
-        // 人格/状态/时钟直接打接口桩（方法名与迁移前一致）
+        // and field level: characters and relationships go through the P01 adapter, keeping the
+        // findByProjectId and findById stubs, while persona, state and clock are stubbed directly at the interface with
+        // the same method names as before the migration.
         com.holzyn.actor.shared.port.CharacterQueryPort queryPort =
                 com.holzyn.actor.testsupport.ViewFixtures.queryPort(characterRepository, relationRepository);
         Reflection.set(injector, "characterQueryPort", queryPort);
         Reflection.set(injector, "relationQueryPortHolder", queryPort);
         Reflection.set(injector, "worldSeedPort", worldSettingRepository);
+        // A @Value boolean defaults to false when the object is built by hand, which would send the world
+        // content back into the volatile tail; the production default is on.
+        Reflection.set(injector, "stablePrefixEnabled", true);
         Reflection.set(injector, "personaService", personaService);
         Reflection.set(injector, "coreMemoryService", coreMemoryPort());
         Reflection.set(injector, "npcStateService", npcStateService);
@@ -94,16 +105,17 @@ class AiContextInjectorTest {
         Reflection.set(injector, "worldLocalityPort",
                 new com.holzyn.actor.domain.world.service.WorldLocalityService(
                         worldEntityRepository, macroEventRepository));
+        com.holzyn.actor.testsupport.PortStubs.fill(injector);
     }
 
     /**
-     *：注入器的核心记忆字段已从 {@code CoreMemoryService} 改为 {@code MemoryQueryPort}，
-     * 用过渡适配器包住 mock——适配器 {@code coreSegmentOf} 就是转调 {@code renderCoreSegment}，
-     * 所以既有打桩继续生效，测的仍是生产语义。
+ * the core memory field of the injector changed from CoreMemoryService to MemoryQueryPort, with a
+     * transitional adapter wrapping the mock. The coreSegmentOf method of the adapter simply delegates to
+     * renderCoreSegment, so the existing stubs still apply and the tests still cover production semantics.
      *
-     * @return 记忆读端口（只接核心记忆段）
+     * Returns the memory read port, wired only for the core memory section.
      */
-    private com.holzyn.actor.shared.port.MemoryQueryPort coreMemoryPort() {
+    private com.holzyn.actor.shared.port.memory.MemoryQueryPort coreMemoryPort() {
         return new com.holzyn.actor.domain.memory.plugin.MemoryQueryPortAdapter(null, null, null, coreMemoryService);
     }
 
@@ -111,7 +123,7 @@ class AiContextInjectorTest {
         return world(null, null);
     }
 
-    /** 世界观设定视图（19 列全给；常识与生成时刻按用例传）。 */
+    /** A worldview settings view with all 19 columns filled; the common sense text and the generation instant come from the case. */
     private WorldSettingView world(String commonKnowledge, java.time.LocalDateTime commonKnowledgeAt) {
         return new WorldSettingView(null, 1L, 1, "青禾村志", "乡土奇幻", null, "架空古代",
                 "青禾村四面环山，村西有溪，村东为梯田。",
@@ -140,10 +152,10 @@ class AiContextInjectorTest {
     private void wireCharacter(long id) {
         when(characterRepository.findById(id)).thenReturn(Optional.of(character()));
         when(personaService.renderShardsForScene(id, "action_gen")).thenReturn(PERSONA_SHARDS);
-        // 2026-10-10 身份去重：renderCoreSegment 自带【核心记忆】段头（对齐真实格式），
-        // characterCard 不再重复拼接 → 断言段头只出现一次
+        // Identity deduplication of renderCoreSegment carries the core memory header itself, matching the
+        // real format, and characterCard no longer repeats it, so the header must appear exactly once.
         when(coreMemoryService.renderCoreSegment(eq(1L), anyString()))
-                .thenReturn("【核心记忆】我是青禾村村长，把村土平安看得比性命还重。");
+                .thenReturn("【Core memory】我是青禾村村长，把村土平安看得比性命还重。");
         ActorCharacterRelation r = new ActorCharacterRelation();
         r.setProjectId(1L);
         r.setFromRef("npc:" + id);
@@ -154,13 +166,14 @@ class AiContextInjectorTest {
         r.setTrust(80);
         r.setRelationState("friend");
         when(relationRepository.findByProjectId(1L)).thenReturn(List.of(r));
-        //：状态读面换成 P03 投影（字段对齐迁移前的 ActorNpcState：情绪/饥饿/口渴/精力/社交）
+        // the state read side is now the P03 projection, with fields matching the former ActorNpcState: mood,
+        // hunger, thirst, energy and social.
         when(npcStateService.innerStateOf(1L, "npc:" + id)).thenReturn(
-                new com.holzyn.actor.shared.dto.NpcInnerStateView(30, 85, 75, null, null, null,
+                new com.holzyn.actor.shared.dto.character.NpcInnerStateView(30, 85, 75, null, null, null,
                         "worried", null, null, null, null, null, null, null, null, 50));
     }
 
-    // ==================== 世界观简报 ====================
+    // ==================== Worldview brief ====================
 
     @Test
     void worldBrief_assemblesStructuredFields() {
@@ -169,13 +182,14 @@ class AiContextInjectorTest {
         String brief = injector.worldBrief(1L);
         assertTrue(brief.contains("青禾村志"));
         assertTrue(brief.contains("乡土奇幻"));
-        assertTrue(brief.contains("时代：架空古代"));
-        assertTrue(brief.contains("【地理】"));
-        assertTrue(brief.contains("【势力】"));
-        assertTrue(brief.contains("【规则】"));
-        assertTrue(brief.contains("【文化】"));
-        assertTrue(brief.contains("【历史】"));
-        assertTrue(brief.contains("补充：村口老槐树下"));
+        assertTrue(brief.contains("era: 架空古代"));
+        assertTrue(brief.contains("【Geography】"));
+        assertTrue(brief.contains("【Factions】"));
+        assertTrue(brief.contains("【Rules】"));
+        assertTrue(brief.contains("【Culture】"));
+        assertTrue(brief.contains("【History】"));
+        assertTrue(brief.contains("【Full world】"));
+        assertTrue(brief.contains("村口老槐树下埋着百年前的契约碑。"));
         assertTrue(brief.length() <= 400);
     }
 
@@ -202,9 +216,9 @@ class AiContextInjectorTest {
         assertTrue(brief.contains("只有自由文本的世界观设定"));
     }
 
-    // ==================== 世界常识摘要（V2.0 段 1A，2026-10-08 外网冒烟新增） ====================
+    // ==================== World common sense summary (V2.0 segment 1A, added by the external smoke run) ====================
 
-    /** 长常识（>400 字预算上限）——证明完整返回不截断。 */
+    /** Long common sense text, beyond the 400-character budget, to prove it is returned in full without truncation. */
     private static final String COMMON_KNOWLEDGE_400PLUS =
             "青禾村位于青岳山东麓的灵水走廊上，是大雍朝治下的一座灵秀村落。村中灵脉由青岳主峰"
                     + "发源，沿山势向村脚递减，灵气滋养着梯田与河谷；守脉堂的守脉人世代以自身精血供养灵脉，"
@@ -224,8 +238,12 @@ class AiContextInjectorTest {
         when(worldSettingRepository.latestSetting(1L))
                 .thenReturn(w);
         String brief = injector.worldBrief(1L);
-        // 完整返回常识：不被 400 字预算截断，且不含结构化拼装段头（【地理】等）
-        assertEquals(COMMON_KNOWLEDGE_400PLUS.trim(), brief);
+        // The common sense text is returned in full, not truncated by the 400-character budget, and the
+        // declarative head (identity plus era) still precedes it so the distilled paragraph cannot lose the
+        // world's age.
+        assertTrue(brief.endsWith(COMMON_KNOWLEDGE_400PLUS.trim()), "常识正文必须完整保留");
+        assertTrue(brief.startsWith("name: 青禾村志"), "身份行必须随常识简报送达");
+        assertTrue(brief.contains("era: 架空古代"), "时代必须随常识简报送达");
         assertTrue(brief.length() > 400);
         assertFalse(brief.contains("【地理】"));
         assertFalse(brief.contains("【势力】"));
@@ -239,12 +257,12 @@ class AiContextInjectorTest {
         when(worldSettingRepository.latestSetting(1L))
                 .thenReturn(w);
         String brief = injector.worldBrief(1L);
-        // 空白常识 → 回退结构化字段拼装（旧路径行为不变）
+        // Blank common sense falls back to assembling the structured fields, leaving the old path unchanged.
         assertTrue(brief.contains("青禾村志"));
-        assertTrue(brief.contains("【地理】"));
+        assertTrue(brief.contains("【Geography】"));
     }
 
-    // ==================== 角色核心卡 ====================
+    // ==================== Character core card ====================
 
     @Test
     void characterCard_assemblesAllSegments() {
@@ -255,19 +273,23 @@ class AiContextInjectorTest {
         assertTrue(card.contains("人族"));
         assertTrue(card.contains("村长"));
         assertTrue(card.contains("沈氏宗族"));
-        assertTrue(card.contains("42岁"));
-        assertTrue(card.contains("此刻正在：在祠堂核对账册"));
-        // D32 守护：行动摘要必须就地标明归属，否则模型会把它当对方说的话回读
-        assertTrue(card.contains("你自己在做的事，不是对方说的话"), "行动行必须带归属说明：" + card);
-        assertTrue(card.contains("沈砚秋")); // 档案分片
-        assertTrue(card.contains("【核心记忆】"));
-        assertTrue(card.contains("【关键关系】"));
+        assertTrue(card.contains("42 years old"));
+        assertTrue(card.contains("right now you are: 在祠堂核对账册"));
+        // D32 guard: an action summary must state whose action it is right there, otherwise the model reads it back as
+        // something the other party said.
+        assertTrue(card.contains("your own action, not something the other party said"), "行动行必须带归属说明：" + card);
+        assertTrue(card.contains("沈砚秋")); // Persona slices.
+        assertTrue(card.contains("【Core memory】"));
+        assertTrue(card.contains("【Key relations】"));
         assertTrue(card.contains("钱串子"));
-        assertTrue(card.contains("好感65"));
-        assertTrue(card.contains("【当前状态】"));
+        assertTrue(card.contains("affinity 65"));
+        assertTrue(card.contains("【Current state】"));
         assertTrue(card.contains("worried"));
-        assertTrue(card.contains("饿了"));
-        assertTrue(card.length() <= 300);
+        assertTrue(card.contains("hungry"));
+        // The card is a size guard, not an exact contract: English labels and the D32 ownership clause run
+        // longer than their Chinese counterparts at the same information density, so the ceiling moved from
+        // 300 to 360 characters (still the same order of magnitude, and cheaper in tokens than 300 CJK chars).
+        assertTrue(card.length() <= 360, "核心卡超出预算：" + card.length());
     }
 
     @Test
@@ -284,7 +306,8 @@ class AiContextInjectorTest {
 
     @Test
     void characterCard_injectsAllSegmentsWithoutBudget() {
-        // 2026-10-10 决策：不设字符预算硬边界——即使构造预算极小，所有段全量拼装（不再整段省略）
+        // Decision of there is no hard character budget boundary, so even with a tiny configured budget
+        // every section is assembled in full and no section is omitted.
         injector = new AiContextInjector(400, 60, 3);
         com.holzyn.actor.shared.port.CharacterQueryPort queryPort =
                 com.holzyn.actor.testsupport.ViewFixtures.queryPort(characterRepository, relationRepository);
@@ -296,57 +319,72 @@ class AiContextInjectorTest {
         wireCharacter(1L);
         String card = injector.characterCard(1L, "npc:1");
         assertTrue(card.contains("沈砚秋"));
-        assertTrue(card.contains("【核心记忆】"));
-        // 不设预算：关键关系段不再省略
-        assertTrue(card.contains("【关键关系】"));
+        assertTrue(card.contains("【Core memory】"));
+        // No budget: the key relationships section is no longer omitted.
+        assertTrue(card.contains("【Key relations】"));
         assertTrue(card.contains("钱串子"));
     }
 
-    /** 2026-10-10 身份去重：renderCoreSegment 自带【核心记忆】段头，characterCard 不得再拼（双段头根治）。 */
+    /** Identity deduplication of renderCoreSegment carries the core memory header itself, and characterCard must not repeat it, which removes the double header for good. */
     @Test
     void characterCard_coreSegmentHeaderNotDoubled() {
         wireCharacter(1L);
         String card = injector.characterCard(1L, "npc:1");
-        // 核心段头只出现一次（renderCoreSegment 自带），不得出现「【核心记忆】【核心记忆】」双头
-        assertEquals(1, countOccurrences(card, "【核心记忆】"),
-                "【核心记忆】段头不得重复（原「【核心记忆】」+ core 双头已根治）: " + card);
-        assertFalse(card.contains("【核心记忆】【核心记忆】"), "不得出现双段头: " + card);
+        // The core header appears exactly once, because renderCoreSegment supplies it, and the doubled core memory
+        // header must not occur.
+        assertEquals(1, countOccurrences(card, "【Core memory】"),
+                "【Core memory】段头不得重复（原「【核心记忆】」+ core 双头已根治）: " + card);
+        assertFalse(card.contains("【Core memory】【Core memory】"), "不得出现双段头: " + card);
     }
 
+    /**
+     * Every collaborator answers with its neutral value: no persona shards, no core memory, no relations and no state
+     * row. The identity section is then the only one left, because it comes from the character query port alone.
+     */
     @Test
-    void characterCard_skipsSegmentsWhenServicesMissing() {
+    void characterCard_keepsIdentityWhenOtherSegmentsAreEmpty() {
         wireCharacter(1L);
-        Reflection.set(injector, "personaService", null);
-        Reflection.set(injector, "coreMemoryService", null);
-        Reflection.set(injector, "relationQueryPortHolder", null);
-        Reflection.set(injector, "npcStateService", null);
+        when(relationRepository.findByProjectId(1L)).thenReturn(List.of());
+        Reflection.set(injector, "personaService",
+                com.holzyn.actor.testsupport.PortStubs.stub(com.holzyn.actor.shared.port.growth.PersonaPort.class));
+        Reflection.set(injector, "coreMemoryService",
+                com.holzyn.actor.testsupport.PortStubs.stub(com.holzyn.actor.shared.port.memory.MemoryQueryPort.class));
+        Reflection.set(injector, "npcStateService",
+                com.holzyn.actor.testsupport.PortStubs.stub(com.holzyn.actor.shared.port.character.NpcStatePort.class));
         String card = injector.characterCard(1L, "npc:1");
-        // 身份段仍在（只依赖 characterRepository）
+        // The identity section is still present, since it only depends on the character query port.
         assertTrue(card.contains("沈砚秋"));
-        assertFalse(card.contains("【关键关系】"));
-        assertFalse(card.contains("【当前状态】"));
+        assertFalse(card.contains("【Key relations】"));
+        assertFalse(card.contains("【Current state】"));
     }
 
-    // ==================== 组合注入 compose ====================
+    // ==================== Combined injection through compose ====================
 
     @Test
-    void compose_combinesWorldAndCardWithHeaders() {
+    void compose_combinesCardWithoutRepeatingTheWorld() {
         when(worldSettingRepository.latestSetting(1L))
                 .thenReturn(world());
         wireCharacter(1L);
         String composed = injector.compose(1L, "npc:1");
-        assertTrue(composed.startsWith("【世界观】"));
-        assertTrue(composed.contains("【我的身份与处境】"));
+        // The world setting is delivered once, by the stable prefix; composing it here as well
+        // would pay for the same text twice in every request.
+        assertFalse(composed.contains("【World setting】"));
+        assertTrue(composed.contains("【Who you are】"));
         assertTrue(composed.contains("沈砚秋"));
     }
 
     @Test
-    void compose_worldOnlyWhenRefBlank() {
+    void compose_isEmptyWithoutCharacterWhenWorldIsInThePrefix() {
         when(worldSettingRepository.latestSetting(1L))
                 .thenReturn(world());
-        String composed = injector.compose(1L, null);
-        assertTrue(composed.startsWith("【世界观】"));
-        assertFalse(composed.contains("【我的身份与处境】"));
+        assertEquals("", injector.compose(1L, null));
+    }
+
+    @Test
+    void compose_keepsWorldInlineWhenThePrefixHasNothing() {
+        when(worldSettingRepository.latestSetting(1L))
+                .thenReturn(null);
+        assertEquals("", injector.compose(1L, null));
     }
 
     @Test
@@ -357,7 +395,7 @@ class AiContextInjectorTest {
         assertEquals("", injector.compose(1L, "npc:1"));
     }
 
-    // ==================== enrichState（决策模型 判定用） ====================
+    // ==================== enrichState (used by the decision model judgement) ====================
 
     @Test
     void enrichState_prependsContextToState() {
@@ -365,11 +403,10 @@ class AiContextInjectorTest {
                 .thenReturn(world());
         wireCharacter(1L);
         String enriched = injector.enrichState(1L, "npc:1", "npc:1 与 npc:2 的关系从「stranger」变为「acquaintance」");
-        assertTrue(enriched.startsWith("【世界观】"));
-        assertTrue(enriched.contains("【我的身份与处境】"));
+        assertTrue(enriched.startsWith("【Who you are】"));
         assertTrue(enriched.contains("沈砚秋"));
         assertTrue(enriched.contains("关系从「stranger」变为「acquaintance」"));
-        assertTrue(enriched.indexOf("【世界观】") < enriched.indexOf("关系从"));
+        assertTrue(enriched.indexOf("【Who you are】") < enriched.indexOf("关系从"));
     }
 
     @Test
@@ -385,11 +422,13 @@ class AiContextInjectorTest {
     void enrichState_handlesBlankState() {
         when(worldSettingRepository.latestSetting(1L))
                 .thenReturn(world());
+        // No character ref and no inline world: the world lives in the stable prefix, so there is
+        // nothing left to prepend here.
         String enriched = injector.enrichState(1L, null, "");
-        assertTrue(enriched.startsWith("【世界观】"));
+        assertEquals("", enriched);
     }
 
-    // ==================== V2.0 判定输入装配 decisionInput（2026-10-08 规范化重构批1） ====================
+    // ==================== V2.0 judgement input assembly through decisionInput (normalisation batch 1) ====================
 
     @Test
     void decisionInput_assemblesSegments123() {
@@ -399,21 +438,21 @@ class AiContextInjectorTest {
         when(worldClockService.currentEngineGameSecond(1L)).thenReturn(0L);
         when(worldClockService.gameTimeTextOf(1L, 0L)).thenReturn("世界历 0001年01月01日 00时00分");
         String input = injector.decisionInput(1L, "npc:1", "npc:1 与 npc:2 的关系从「stranger」变为「acquaintance」");
-        // 段 1 前缀：世界观 + 系统指令 + 角色身份
-        assertTrue(input.contains("【世界观】"));
-        assertTrue(input.contains("【系统指令】"));
+        // Segment 1 prefix: worldview, system instructions and character identity.
+        assertTrue(input.contains("【World setting】"));
+        assertTrue(input.contains("【Instructions】"));
         assertTrue(input.contains(AiContextInjector.SEG_1B_DECISION_INSTRUCTION));
-        assertTrue(input.contains("【角色身份】"));
+        assertTrue(input.contains("【Character card】"));
         assertTrue(input.contains("沈砚秋"));
-        // 段 2 动态切片：世界动态 + 本轮输入
-        assertTrue(input.contains("【当前世界动态】"));
-        assertTrue(input.contains("【本次情境】"));
+        // Segment 2 dynamic slice: world dynamics plus this round's input.
+        assertTrue(input.contains("【World now】"));
+        assertTrue(input.contains("【This situation】"));
         assertTrue(input.contains("关系从「stranger」变为「acquaintance」"));
-        // 段 3 Post-History：护栏 + 输出契约在历史之后
-        assertTrue(input.contains("【行为护栏】"));
-        assertTrue(input.contains("【输出契约】"));
-        assertTrue(input.indexOf("【行为护栏】") > input.indexOf("关系从"));
-        assertTrue(input.indexOf("【输出契约】") > input.indexOf("【行为护栏】"));
+        // Segment 3 post-history: the guardrails and the output contract come after the history.
+        assertTrue(input.contains("【Guardrails】"));
+        assertTrue(input.contains("【Output contract】"));
+        assertTrue(input.indexOf("【Guardrails】") > input.indexOf("关系从"));
+        assertTrue(input.indexOf("【Output contract】") > input.indexOf("【Guardrails】"));
     }
 
     @Test
@@ -422,35 +461,36 @@ class AiContextInjectorTest {
                 .thenReturn(null);
         when(characterRepository.findById(1L)).thenReturn(Optional.empty());
         String input = injector.decisionInput(1L, "npc:1", "原判定文本");
-        // 数据缺失 → 世界观/角色身份段省略，但系统指令+行为护栏+输出契约纪律段保留
-        assertFalse(input.contains("【世界观】"));
-        assertFalse(input.contains("【角色身份】"));
-        assertTrue(input.contains("【系统指令】"));
-        assertTrue(input.contains("【本次情境】"));
+        // Missing data omits the worldview and character identity sections, but the system instructions, behaviour
+        // guardrails and output contract discipline sections remain.
+        assertFalse(input.contains("【World setting】"));
+        assertFalse(input.contains("【Character card】"));
+        assertTrue(input.contains("【Instructions】"));
+        assertTrue(input.contains("【This situation】"));
         assertTrue(input.contains("原判定文本"));
-        assertTrue(input.contains("【行为护栏】"));
-        assertTrue(input.contains("【输出契约】"));
+        assertTrue(input.contains("【Guardrails】"));
+        assertTrue(input.contains("【Output contract】"));
     }
 
     @Test
     void decisionInput_handlesBlankStateAndRef() {
         when(worldSettingRepository.latestSetting(1L))
                 .thenReturn(world());
-        // characterRef 空 → 仅世界观 + 纪律段，无角色身份
+        // An empty characterRef leaves only the worldview and the discipline sections, with no character identity.
         String input = injector.decisionInput(1L, null, "情境");
-        assertTrue(input.contains("【世界观】"));
-        assertFalse(input.contains("【角色身份】"));
+        assertTrue(input.contains("【World setting】"));
+        assertFalse(input.contains("【Character card】"));
         assertTrue(input.contains("情境"));
     }
 
-    // ==================== V2.0 段 2D 当前世界动态 worldDynamicsLine（2026-10-08） ====================
+    // ==================== V2.0 segment 2D, current world dynamics through worldDynamicsLine ====================
 
     @Test
     void worldDynamicsLine_assemblesTimeSeasonWeather() {
         when(worldClockService.currentEngineGameSecond(1L)).thenReturn(0L);
         when(worldClockService.gameTimeTextOf(1L, 0L)).thenReturn("世界历 0001年01月01日 00时00分");
-        com.holzyn.actor.shared.port.WorldPerceptionPort env =
-                Mockito.mock(com.holzyn.actor.shared.port.WorldPerceptionPort.class);
+        com.holzyn.actor.shared.port.world.WorldPerceptionPort env =
+                Mockito.mock(com.holzyn.actor.shared.port.world.WorldPerceptionPort.class);
         when(env.weatherOf(eq(1L), any())).thenReturn("晴");
         Reflection.set(injector, "worldPerceptionPort", env);
         String line = injector.worldDynamicsLine(1L);
@@ -481,14 +521,14 @@ class AiContextInjectorTest {
         assertFalse(line.contains("天气"));
     }
 
-    // ==================== V2.0 世界视角前缀 worldDynamicsPrefix（2026-10-10 批 6 收口） ====================
+    // ==================== V2.0 world viewpoint prefix through worldDynamicsPrefix (wrapped up in batch 6) ====================
 
     @Test
     void worldDynamicsPrefix_labelsSegment2D() {
         when(worldClockService.currentEngineGameSecond(1L)).thenReturn(0L);
         when(worldClockService.gameTimeTextOf(1L, 0L)).thenReturn("世界历 0001年01月01日 00时00分");
         String prefix = injector.worldDynamicsPrefix(1L);
-        assertTrue(prefix.startsWith("【当前世界动态】"));
+        assertTrue(prefix.startsWith("【World now】"));
         assertTrue(prefix.contains("世界历 0001年01月01日"));
     }
 
@@ -498,37 +538,40 @@ class AiContextInjectorTest {
         assertEquals("", injector.worldDynamicsPrefix(1L));
     }
 
-    // ==================== V2.0 世界视角前缀 worldContextPrefix（2026-10-10 批6 收口） ====================
-    // 用户指示：世界视角 prompt 至少注入【世界观】与（有行动者时）角色身份——
-    // worldContextPrefix = 段1A【世界观】+ 段1C【我的身份与处境】(有 ref) + 段2D【当前世界动态】
+    // ==================== V2.0 world viewpoint prefix through worldContextPrefix (wrapped up in batch 6) ====================
+    // Per the user instruction, a world-viewpoint prompt injects at least the worldview and, when there is an actor, the
+    // character identity: worldContextPrefix is segment 1A worldview plus segment 1C identity and situation when a
+    // reference exists plus segment 2D current world dynamics.
 
     @Test
     void worldContextPrefix_assemblesWorldCardAndDynamics() {
+        Reflection.set(injector, "stablePrefixEnabled", false);
         when(worldSettingRepository.latestSetting(1L))
                 .thenReturn(world());
         wireCharacter(1L);
         when(worldClockService.currentEngineGameSecond(1L)).thenReturn(0L);
         when(worldClockService.gameTimeTextOf(1L, 0L)).thenReturn("世界历 0001年01月01日 00时00分");
         String prefix = injector.worldContextPrefix(1L, "npc:1");
-        assertTrue(prefix.startsWith("【世界观】"), "应前置段1A 世界观: " + prefix);
-        assertTrue(prefix.contains("【我的身份与处境】"), "应含段1C 角色身份: " + prefix);
+        assertTrue(prefix.startsWith("【World setting】"), "应前置段1A 世界观: " + prefix);
+        assertTrue(prefix.contains("【Who you are】"), "应含段1C 角色身份: " + prefix);
         assertTrue(prefix.contains("沈砚秋"), "应含角色名: " + prefix);
-        assertTrue(prefix.contains("【当前世界动态】"), "应含段2D: " + prefix);
-        assertTrue(prefix.indexOf("【世界观】") < prefix.indexOf("【我的身份与处境】")
-                && prefix.indexOf("【我的身份与处境】") < prefix.indexOf("【当前世界动态】"),
+        assertTrue(prefix.contains("【World now】"), "应含段2D: " + prefix);
+        assertTrue(prefix.indexOf("【World setting】") < prefix.indexOf("【Who you are】")
+                && prefix.indexOf("【Who you are】") < prefix.indexOf("【World now】"),
                 "段序应为 1A → 1C → 2D: " + prefix);
     }
 
     @Test
     void worldContextPrefix_worldAndDynamicsOnlyWhenRefBlank() {
+        Reflection.set(injector, "stablePrefixEnabled", false);
         when(worldSettingRepository.latestSetting(1L))
                 .thenReturn(world());
         when(worldClockService.currentEngineGameSecond(1L)).thenReturn(0L);
         when(worldClockService.gameTimeTextOf(1L, 0L)).thenReturn("世界历 0001年01月01日 00时00分");
         String prefix = injector.worldContextPrefix(1L, null);
-        assertTrue(prefix.startsWith("【世界观】"), "应前置段1A 世界观: " + prefix);
-        assertFalse(prefix.contains("【我的身份与处境】"), "无角色引用 → 不注入段1C: " + prefix);
-        assertTrue(prefix.contains("【当前世界动态】"), "应含段2D: " + prefix);
+        assertTrue(prefix.startsWith("【World setting】"), "应前置段1A 世界观: " + prefix);
+        assertFalse(prefix.contains("【Who you are】"), "无角色引用 → 不注入段1C: " + prefix);
+        assertTrue(prefix.contains("【World now】"), "应含段2D: " + prefix);
     }
 
     @Test
@@ -540,14 +583,14 @@ class AiContextInjectorTest {
         assertEquals("", injector.worldContextPrefix(1L, "npc:1"));
     }
 
-    // ==================== V2.0 决策与感知：段2E currentStateSegment + 段2D/2E decisionStatePrefix（2026-10-08 批 3） ====================
+    // ==================== V2.0 decision and perception: segment 2E currentStateSegment and the 2D plus 2E decisionStatePrefix (batch 3) ====================
 
     @Test
     void currentStateSegment_delegatesStateService() {
         when(npcStateService.stateSegment(1L, "npc:1", 123L))
-                .thenReturn("【当前状态】\n- 需求：饥饿 68/100（略饿）");
+                .thenReturn("【Current state】\n- 需求：饥饿 68/100（略饿）");
         String seg = injector.currentStateSegment(1L, "npc:1", 123L);
-        assertTrue(seg.contains("【当前状态】"));
+        assertTrue(seg.contains("【Current state】"));
         assertTrue(seg.contains("饥饿 68/100"));
     }
 
@@ -568,16 +611,16 @@ class AiContextInjectorTest {
         when(worldClockService.currentEngineGameSecond(1L)).thenReturn(0L);
         when(worldClockService.gameTimeTextOf(1L, 0L)).thenReturn("世界历 0001年01月01日 00时00分");
         when(npcStateService.stateSegment(1L, "npc:1", 0L))
-                .thenReturn("【当前状态】\n- 需求：饥饿 68/100（略饿）\n- 情绪：担忧（强度 42）");
+                .thenReturn("【Current state】\n- 需求：饥饿 68/100（略饿）\n- 情绪：担忧（强度 42）");
         String prefix = injector.decisionStatePrefix(1L, "npc:1", 0L);
-        // 段2D 当前世界动态（带段头）
-        assertTrue(prefix.contains("【当前世界动态】"), "应含段2D段头: " + prefix);
+        // Segment 2D current world dynamics, including its header.
+        assertTrue(prefix.contains("【World now】"), "应含段2D段头: " + prefix);
         assertTrue(prefix.contains("世界历 0001年01月01日"));
-        // 段2E 当前状态（stateSegment 自带段头）
-        assertTrue(prefix.contains("【当前状态】"), "应含段2E段头: " + prefix);
+        // Segment 2E current state; stateSegment supplies its own header.
+        assertTrue(prefix.contains("【Current state】"), "应含段2E段头: " + prefix);
         assertTrue(prefix.contains("饥饿 68/100"));
-        // 顺序：段2D 在前、段2E 在后
-        assertTrue(prefix.indexOf("【当前世界动态】") < prefix.indexOf("【当前状态】"),
+        // Order: segment 2D first and segment 2E after it.
+        assertTrue(prefix.indexOf("【World now】") < prefix.indexOf("【Current state】"),
                 "段2D 应在段2E 前");
     }
 
@@ -594,16 +637,16 @@ class AiContextInjectorTest {
         when(worldClockService.gameTimeTextOf(1L, 0L)).thenReturn("世界历 0001年01月01日 00时00分");
         when(npcStateService.stateSegment(1L, "npc:1", 0L)).thenReturn("");
         String prefix = injector.decisionStatePrefix(1L, "npc:1", 0L);
-        assertTrue(prefix.contains("【当前世界动态】"), "状态空 → 仅保留段2D");
-        assertFalse(prefix.contains("【当前状态】"));
+        assertTrue(prefix.contains("【World now】"), "状态空 → 仅保留段2D");
+        assertFalse(prefix.contains("【Current state】"));
     }
 
-    // ==================== P0-1 段2F【所处之地】（世界状态进入行动决策） ====================
+    // ==================== P0-1 segment 2F, the place the character is in, bringing world state into action decisions ====================
 
-    /** 段2F 四行装配：地点现状 + 地点刚变 + 其它实体近变（排除自己）+ 宏观大动静。 */
+    /** Segment 2F assembly in four lines: the current state of the place, its recent change, recent changes of other entities excluding the character itself, and macro-scale disturbances. */
     @Test
     void localitySegment_assemblesLocationChangesAndMacroEvent() {
-        long gs = 10L * 86400L; // 第 10 游戏日
+        long gs = 10L * 86400L; // Game day 10.
         ActorCharacter self = new ActorCharacter();
         self.setId(3L);
         self.setName("老吴");
@@ -631,7 +674,7 @@ class AiContextInjectorTest {
 
         String seg = injector.localitySegment(1L, "npc:3", gs);
 
-        assertTrue(seg.startsWith("【所处之地】河埠头"), "段头应带地点名: " + seg);
+        assertTrue(seg.startsWith("【Where you are】河埠头"), "段头应带地点名: " + seg);
         assertTrue(seg.contains("这里眼下"), "应含地点现状: " + seg);
         assertTrue(seg.contains("石阶比往年早半个月露出水线"));
         assertTrue(seg.contains("刚刚的变化"), "应含地点近期变化: " + seg);
@@ -644,15 +687,15 @@ class AiContextInjectorTest {
         assertTrue(seg.contains("你自己掂量"), "有当场的动静时应给行动提示: " + seg);
     }
 
-    /** 未装配实体仓库 → 空串（单测直接 new 构造，零阻断）。 */
+    /** Without the entity repository wired up the result is empty; this unit test constructs the service directly and nothing is blocked. */
     @Test
     void localitySegment_emptyWhenRepositoryMissing() {
         assertEquals("", injector.localitySegment(1L, "npc:3", 0L));
     }
 
     /**
-     * P0 复验缺陷（新-1）：同一条事件同时刷了地点与人物 → 「四下里的动静」不得把
-     * 「刚刚的变化」再说一遍（按 provenance+provenanceRef 判同源）。
+     * P0 re-verification defect, new-1: one event refreshed both the location and the character, so the surrounding
+     * noise line must not repeat the recent change; provenance and provenanceRef decide whether the source is the same.
      */
     @Test
     void localitySegment_dedupesSideChangeFromSameEventSource() {
@@ -686,7 +729,8 @@ class AiContextInjectorTest {
     }
 
     /**
-     * P0 复验缺陷（新-1 兜底）：来源不同但变化文本同一句（不同实体被同一描述刷过）→ 也只说一遍。
+     * P0 re-verification defect, the new-1 fallback: the sources differ but the change text is the same sentence,
+     * because different entities were refreshed by one description, and it must still be said only once.
      */
     @Test
     void localitySegment_dedupesSideChangeWithSameText() {
@@ -714,9 +758,9 @@ class AiContextInjectorTest {
     }
 
     /**
-     * 计数辅助（断言「同一件事只说一遍」）。
+     * Counting helper used to assert that one thing is said only once.
      */
-    /** 无地点/无实体/无宏观事件 → 空串（不产出只有段头的空壳段）。 */
+    /** With no location, no entity and no macro event the result is empty, so no hollow section with only a header is produced. */
     @Test
     void localitySegment_emptyWhenNoData() {
         when(characterRepository.findById(3L)).thenReturn(Optional.of(new ActorCharacter()));
@@ -729,7 +773,7 @@ class AiContextInjectorTest {
         assertEquals("", injector.localitySegment(1L, "npc:3", 10L * 86400L));
     }
 
-    /** 精确键未命中 → 按显示名在地点域兜底匹配（键命名不统一时不至于整段丢失）。 */
+    /** When the exact key misses, the location domain falls back to matching by display name, so inconsistent key naming does not lose the whole section. */
     @Test
     void localitySegment_fallsBackToNameMatchWhenKeyMisses() {
         ActorCharacter self = new ActorCharacter();
@@ -744,13 +788,14 @@ class AiContextInjectorTest {
 
         String seg = injector.localitySegment(1L, "npc:3", 10L * 86400L);
 
-        assertTrue(seg.startsWith("【所处之地】蚕桑地"), "兜底匹配应带上地点名: " + seg);
+        assertTrue(seg.startsWith("【Where you are】蚕桑地"), "兜底匹配应带上地点名: " + seg);
         assertTrue(seg.contains("桑叶打卷发黄"), "兜底匹配应带出地点现状: " + seg);
-        // 只有背景、没有「当场的动静」→ 不加行动提示（避免每轮催角色找事做）
+        // With background only and no on-the-spot commotion, no action hint is added, which avoids nudging the
+        // character to find something to do every round.
         assertFalse(seg.contains("你自己掂量"), "纯背景不应加行动提示: " + seg);
     }
 
-    /** 快判单行版：地点有近期变化时只给这一行（≤80 字，不带段头）。 */
+    /** The single-line quick form: when the location changed recently only this line is given, at most 80 characters and without a section header. */
     @Test
     void localityHint_prefersLocationRecentChange() {
         ActorCharacter self = new ActorCharacter();
@@ -766,17 +811,17 @@ class AiContextInjectorTest {
 
         assertTrue(hint.startsWith("此地刚有变化："), "单行版应有前缀: " + hint);
         assertTrue(hint.contains("竹篮"));
-        assertFalse(hint.contains("【所处之地】"), "单行版不带段头: " + hint);
+        assertFalse(hint.contains("【Where you are】"), "单行版不带段头: " + hint);
         assertTrue(hint.length() <= 80, "单行版须控制在 80 字内: " + hint.length());
     }
 
-    /** decisionStatePrefix 末位追加 段2F（段2D → 段2E → 段2F 顺序）。 */
+    /** decisionStatePrefix appends segment 2F last, in the order 2D then 2E then 2F. */
     @Test
     void decisionStatePrefix_appendsSegment2F() {
         when(worldClockService.currentEngineGameSecond(1L)).thenReturn(10L * 86400L);
         when(worldClockService.gameTimeTextOf(1L, 240L)).thenReturn("世界历 0001年01月10日 00时00分");
         when(npcStateService.stateSegment(1L, "npc:3", 10L * 86400L))
-                .thenReturn("【当前状态】\n- 需求：饥饿 68/100（略饿）");
+                .thenReturn("【Current state】\n- 需求：饥饿 68/100（略饿）");
         ActorCharacter self = new ActorCharacter();
         self.setId(3L);
         self.setLocation("米行");
@@ -787,8 +832,8 @@ class AiContextInjectorTest {
 
         String prefix = injector.decisionStatePrefix(1L, "npc:3", 10L * 86400L);
 
-        assertTrue(prefix.contains("【所处之地】米行"), "应含段2F: " + prefix);
-        assertTrue(prefix.indexOf("【当前状态】") < prefix.indexOf("【所处之地】"), "段2F 应在段2E 之后");
+        assertTrue(prefix.contains("【Where you are】米行"), "应含段2F: " + prefix);
+        assertTrue(prefix.indexOf("【Current state】") < prefix.indexOf("【Where you are】"), "段2F 应在段2E 之后");
     }
 
     private static ActorWorldEntity entity(String key, String type, String name, String state, String change) {
@@ -803,36 +848,38 @@ class AiContextInjectorTest {
         return e;
     }
 
-    // ==================== V2.0 记忆与反思链：段1A+1C+2D+2E memoryChainContext（2026-10-10 批 4） ====================
+    // ==================== V2.0 memory and reflection chain: segments 1A, 1C, 2D and 2E through memoryChainContext (batch 4) ====================
 
     @Test
     void memoryChainContext_assemblesComposeAndStatePrefix() {
-        // compose（段1A 世界观 + 段1C 角色卡）
+        Reflection.set(injector, "stablePrefixEnabled", false);
+        // compose, that is segment 1A worldview plus segment 1C character card.
         when(worldSettingRepository.latestSetting(1L))
                 .thenReturn(world());
         wireCharacter(1L);
-        // decisionStatePrefix（段2D + 段2E）
+        // decisionStatePrefix, that is segment 2D plus segment 2E.
         when(worldClockService.currentEngineGameSecond(1L)).thenReturn(0L);
         when(worldClockService.gameTimeTextOf(1L, 0L)).thenReturn("世界历 0001年01月01日 00时00分");
         when(npcStateService.stateSegment(1L, "npc:1", 123L))
-                .thenReturn("【当前状态】\n- 需求：饥饿 68/100（略饿）\n- 情绪：担忧（强度 42）");
+                .thenReturn("【Current state】\n- 需求：饥饿 68/100（略饿）\n- 情绪：担忧（强度 42）");
         String ctx = injector.memoryChainContext(1L, "npc:1", 123L);
-        // 段1A 世界观
-        assertTrue(ctx.contains("【世界观】"), "应含段1A世界观: " + ctx);
+        // Segment 1A worldview.
+        assertTrue(ctx.contains("【World setting】"), "应含段1A世界观: " + ctx);
         assertTrue(ctx.contains("青禾村志"));
-        // 段1C 角色核心卡（compose 的【我的身份与处境】段头）
-        assertTrue(ctx.contains("【我的身份与处境】"), "应含段1C角色卡: " + ctx);
+        // Segment 1C character core card, under the identity and situation header produced by compose.
+        assertTrue(ctx.contains("【Who you are】"), "应含段1C角色卡: " + ctx);
         assertTrue(ctx.contains("沈砚秋"));
-        // 段2D 当前世界动态
-        assertTrue(ctx.contains("【当前世界动态】"), "应含段2D段头: " + ctx);
-        // 段2E 当前状态
-        assertTrue(ctx.contains("【当前状态】"), "应含段2E段头: " + ctx);
+        // Segment 2D current world dynamics.
+        assertTrue(ctx.contains("【World now】"), "应含段2D段头: " + ctx);
+        // Segment 2E current state.
+        assertTrue(ctx.contains("【Current state】"), "应含段2E段头: " + ctx);
         assertTrue(ctx.contains("饥饿 68/100"));
-        // 顺序：段1（世界观/身份处境）在前、段2D 在段2E 前（段2E 用其唯一内容标记，
-        // 避免与段1C 角色卡内的精简状态位「【当前状态】情绪：worried」混淆）
-        assertTrue(ctx.indexOf("【世界观】") < ctx.indexOf("【我的身份与处境】")
-                && ctx.indexOf("【我的身份与处境】") < ctx.indexOf("【当前世界动态】")
-                && ctx.indexOf("【当前世界动态】") < ctx.indexOf("饥饿 68/100"),
+        // Order: segment 1, the worldview and the identity situation, comes first, and segment 2D comes before 2E.
+        // Segment 2E is recognised by its unique content marker, which keeps it from being confused with the condensed
+        // state line inside the segment 1C character card.
+        assertTrue(ctx.indexOf("【World setting】") < ctx.indexOf("【Who you are】")
+                && ctx.indexOf("【Who you are】") < ctx.indexOf("【World now】")
+                && ctx.indexOf("【World now】") < ctx.indexOf("饥饿 68/100"),
                 "段位顺序应 1A→1C→2D→2E: " + ctx);
     }
 
@@ -847,51 +894,58 @@ class AiContextInjectorTest {
 
     @Test
     void memoryChainContext_keepsComposeWhenDynamicsAndStateMissing() {
+        Reflection.set(injector, "stablePrefixEnabled", false);
         when(worldSettingRepository.latestSetting(1L))
                 .thenReturn(world());
         wireCharacter(1L);
         Reflection.set(injector, "worldClockService", null);
         Reflection.set(injector, "npcStateService", null);
         String ctx = injector.memoryChainContext(1L, "npc:1", 0L);
-        assertTrue(ctx.contains("【世界观】"), "段2D/2E 缺失 → 仍保留段1A+1C: " + ctx);
-        assertTrue(ctx.contains("【我的身份与处境】"));
-        assertFalse(ctx.contains("【当前世界动态】"));
-        assertFalse(ctx.contains("【当前状态】"));
+        assertTrue(ctx.contains("【World setting】"), "段2D/2E 缺失 → 仍保留段1A+1C: " + ctx);
+        assertTrue(ctx.contains("【Who you are】"));
+        assertFalse(ctx.contains("【World now】"));
+        assertFalse(ctx.contains("【Current state】"));
     }
 
-    // ==================== V2.0 对话链：段 3I 护栏 + 段 2F few-shot（2026-10-08 批 2） ====================
+    // ==================== V2.0 dialogue chain: segment 3I guardrails plus segment 2F few-shot (batch 2) ====================
 
     @Test
     void dialogueGuardRail_containsFirstPersonAndNoProxyRules() {
         String rail = AiContextInjector.dialogueGuardRail("沈砚秋");
         assertTrue(rail.contains("沈砚秋"));
-        assertTrue(rail.contains("第一人称"));
-        assertTrue(rail.contains("不替其他角色"));
-        assertTrue(rail.contains("只回复这一轮"));
-        assertTrue(rail.contains("不要跳出角色"));
-        // 认知边界（V1.1 修 P0-1：硬事实漂移，如把「手机」当成见过的旧物）
-        assertTrue(rail.contains("这个时代为限"));
-        assertTrue(rail.contains("没见过也没听过"));
+        assertTrue(rail.contains("first person"));
+        assertTrue(rail.contains("Do not speak for other characters"));
+        assertTrue(rail.contains("this one turn only"));
+        assertTrue(rail.contains("never break character"));
+        // Cognitive boundary, a V1.1 P0-1 fix for hard fact drift, such as treating a mobile phone as an old object
+        // the character has seen.
+        assertTrue(rail.contains("this world and this age"));
+        assertTrue(rail.contains("never seen or heard of"));
+        // speech hygiene: the hang-up of every dialogue surface is a numbered turn or a
+        // recycled sentence, so the guard carries the counters on top of the first-person rules.
+        assertTrue(rail.contains("Never number your turns"), "护栏应禁止轮次编号");
+        assertTrue(rail.contains("At most one dialect word"), "护栏应给方言设配额");
+        assertTrue(rail.contains("Do not reuse a sentence"), "护栏应禁止复用旧句");
     }
 
-    /** 角色发言消息（含群聊契约 rawStream：动作 + 情绪）。 */
-    private com.holzyn.actor.shared.dto.ConversationTurnView assistantMsg(Long id, Long characterId,
+    /** A character speech message, including the group chat contract rawStream with action and mood. */
+    private com.holzyn.actor.shared.dto.dialogue.ConversationTurnView assistantMsg(Long id, Long characterId,
                                                                           String content, String raw) {
-        return new com.holzyn.actor.shared.dto.ConversationTurnView(id, 7L, characterId, "assistant", "text",
+        return new com.holzyn.actor.shared.dto.dialogue.ConversationTurnView(id, 7L, characterId, "assistant", "text",
                 content, raw, "done", java.time.LocalDateTime.now());
     }
 
-    private com.holzyn.actor.shared.dto.ConversationTurnView userMsg(Long id, String content) {
-        return new com.holzyn.actor.shared.dto.ConversationTurnView(id, 7L, null, "user", "text",
+    private com.holzyn.actor.shared.dto.dialogue.ConversationTurnView userMsg(Long id, String content) {
+        return new com.holzyn.actor.shared.dto.dialogue.ConversationTurnView(id, 7L, null, "user", "text",
                 content, null, "done", java.time.LocalDateTime.now());
     }
 
-    /** few-shot 通用打桩：角色 1 有一个会话（conv=7），历史含对方发言 + 本人发言（带动作/情绪）。 */
+    /** General few-shot stub: character 1 has one conversation, conv=7, whose history holds the other party's lines and its own lines with action and mood. */
     private void stubFewShotHistory() {
-        com.holzyn.actor.shared.dto.ConversationMemberView mem =
-                new com.holzyn.actor.shared.dto.ConversationMemberView(11L, 7L, 1L, "special", null, null);
+        com.holzyn.actor.shared.dto.dialogue.ConversationMemberView mem =
+                new com.holzyn.actor.shared.dto.dialogue.ConversationMemberView(11L, 7L, 1L, "special", null, null);
         when(conversationPort.membersOfCharacter(1L)).thenReturn(List.of(mem));
-        when(conversationPort.conversationOf(7L)).thenReturn(new com.holzyn.actor.shared.dto.ConversationView(
+        when(conversationPort.conversationOf(7L)).thenReturn(new com.holzyn.actor.shared.dto.dialogue.ConversationView(
                 7L, 1L, 1L, "group", null, null, null, null, 0, null, "active", null, null, null,
                 java.time.LocalDateTime.of(2026, 10, 8, 10, 0)));
         when(characterRepository.findById(1L)).thenReturn(Optional.of(character()));
@@ -903,7 +957,7 @@ class AiContextInjectorTest {
                                 + "\"emotion_update\":{\"emotion\":\"平淡\",\"intensity\":2},\"internal_thought\":\"\"}")));
     }
 
-    /** 对家角色（few-shot 前文归属者）。 */
+    /** The other party character, to whom the earlier few-shot lines belong. */
     private ActorCharacter partner() {
         ActorCharacter ch = new ActorCharacter();
         ch.setId(2L);
@@ -916,30 +970,51 @@ class AiContextInjectorTest {
     void dialogueFewShot_extractsRecentRealDialoguesWithActionEmotion() {
         stubFewShotHistory();
         String shot = injector.dialogueFewShot(1L, "npc:1");
-        assertTrue(shot.contains("【示例对话】"), "应含示例段头");
+        assertTrue(shot.contains("【Sample exchange】"), "应含示例段头");
         assertTrue(shot.contains("钱串子"), "应含对方名（前文归属者）");
         assertTrue(shot.contains("今天这雨下得没完没了"), "应含对方前文");
         assertTrue(shot.contains("沈砚秋"), "应含本人名");
         assertTrue(shot.contains("把祠堂账目理一理"), "应含本人真实发言");
-        assertTrue(shot.contains("动作：端起茶碗抿了一口"), "应从 rawStream 提取动作");
-        assertTrue(shot.contains("情绪：平淡"), "应从 rawStream 提取情绪");
+        assertTrue(shot.contains("action: 端起茶碗抿了一口"), "应从 rawStream 提取动作");
+        assertTrue(shot.contains("feeling: 平淡"), "应从 rawStream 提取情绪");
+    }
+
+    @Test
+    void dialogueFewShot_skipsNumberedSample() {
+        // A numbered turn in the sample teaches the next conversation to number itself, so it never
+        // enters the few-shot set; with nothing left the preset template takes over.
+        com.holzyn.actor.shared.dto.dialogue.ConversationMemberView mem =
+                new com.holzyn.actor.shared.dto.dialogue.ConversationMemberView(11L, 7L, 1L, "special", null, null);
+        when(conversationPort.membersOfCharacter(1L)).thenReturn(List.of(mem));
+        when(conversationPort.conversationOf(7L)).thenReturn(new com.holzyn.actor.shared.dto.dialogue.ConversationView(
+                7L, 1L, 1L, "group", null, null, null, null, 0, null, "active", null, null, null,
+                java.time.LocalDateTime.of(2026, 10, 8, 10, 0)));
+        when(characterRepository.findById(1L)).thenReturn(Optional.of(character()));
+        when(characterRepository.findById(2L)).thenReturn(Optional.of(partner()));
+        when(conversationPort.turnsOf(7L)).thenReturn(List.of(
+                assistantMsg(1L, 2L, "你今天怎么又来了？", null),
+                assistantMsg(2L, 1L, "第三回了，你这摊子再空一上午，家里要断炊。", null)));
+        String shot = injector.dialogueFewShot(1L, "npc:1");
+        assertFalse(shot.contains("第三回了"), "带轮次编号的旧台词不得当范例");
+        assertTrue(shot.contains("voice samples"), "过滤后应回退模板示例");
     }
 
     @Test
     void dialogueFewShot_skipsMessageWithoutPreceding_fallsBackToTemplate() {
-        // 历史只有本人开场第一句（无对方前文）→ 无可抽真实示例 → 模板预置示例兜底
-        com.holzyn.actor.shared.dto.ConversationMemberView mem =
-                new com.holzyn.actor.shared.dto.ConversationMemberView(11L, 7L, 1L, "special", null, null);
+        // The history holds only the character's own opening line, with no earlier line from the other party, so no
+        // real example can be extracted and the preset template example serves as the fallback.
+        com.holzyn.actor.shared.dto.dialogue.ConversationMemberView mem =
+                new com.holzyn.actor.shared.dto.dialogue.ConversationMemberView(11L, 7L, 1L, "special", null, null);
         when(conversationPort.membersOfCharacter(1L)).thenReturn(List.of(mem));
-        when(conversationPort.conversationOf(7L)).thenReturn(new com.holzyn.actor.shared.dto.ConversationView(
+        when(conversationPort.conversationOf(7L)).thenReturn(new com.holzyn.actor.shared.dto.dialogue.ConversationView(
                 7L, 1L, 1L, "group", null, null, null, null, 0, null, "active", null, null, null, null));
         when(characterRepository.findById(1L)).thenReturn(Optional.of(character()));
         when(conversationPort.turnsOf(7L)).thenReturn(List.of(
                 assistantMsg(1L, 1L, "（开场自说自话，没有前文）", null)));
         String shot = injector.dialogueFewShot(1L, "npc:1");
-        assertTrue(shot.contains("【示例对话】"));
+        assertTrue(shot.contains("【Sample exchange】"));
         assertFalse(shot.contains("开场自说自话"), "无前文的发言不应作为真实示例（只有有来有往才算示例）");
-        assertTrue(shot.contains("模板") || shot.contains("说话方式范例"), "应回退模板预置示例");
+        assertTrue(shot.contains("voice samples"), "应回退模板预置示例");
     }
 
     @Test
@@ -947,18 +1022,18 @@ class AiContextInjectorTest {
         when(conversationPort.membersOfCharacter(1L)).thenReturn(List.of());
         when(characterRepository.findById(1L)).thenReturn(Optional.of(character()));
         String shot = injector.dialogueFewShot(1L, "npc:1");
-        assertTrue(shot.contains("【示例对话】"));
+        assertTrue(shot.contains("【Sample exchange】"));
         assertTrue(shot.contains("沈砚秋"), "模板兜底应含角色名");
     }
 
     @Test
-    void dialogueFewShot_returnsEmptyWhenReposMissing() {
-        Reflection.set(injector, "conversationPort", null);
-        assertEquals("", injector.dialogueFewShot(1L, "npc:1"));
+    void dialogueFewShot_blankRefReturnsEmpty() {
         assertEquals("", injector.dialogueFewShot(1L, null));
+        assertEquals("", injector.dialogueFewShot(1L, " "));
+        assertEquals("", injector.dialogueFewShot(null, "npc:1"));
     }
 
-    /** 反射设置私有字段（同包测试辅助，对齐既有测试风格）。 */
+    /** Sets a private field through reflection, a same-package test helper consistent with the existing test style. */
     private static final class Reflection {
         static void set(Object target, String field, Object value) {
             try {
@@ -971,7 +1046,7 @@ class AiContextInjectorTest {
         }
     }
 
-    /** 统计子串出现次数（2026-10-10 身份去重断言辅助）。 */
+    /** Counts substring occurrences, a helper for the identity deduplication assertions of. */
     private static int countOccurrences(String text, String token) {
         int count = 0;
         int idx = 0;

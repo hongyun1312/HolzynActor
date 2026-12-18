@@ -21,22 +21,22 @@ package com.holzyn.actor.domain.growth.attention;
 import com.holzyn.actor.domain.growth.config.GrowthProperties;
 import com.holzyn.actor.domain.growth.lod.BrainTierService;
 import com.holzyn.actor.domain.growth.stage.GrowthStage;
-import com.holzyn.actor.shared.port.WorkingMemoryPort;
-import com.holzyn.actor.shared.dto.ChoiceVerdictView;
-import com.holzyn.actor.shared.dto.DecisionSubjectView;
-import com.holzyn.actor.shared.dto.NpcDiagnosticView;
-import com.holzyn.actor.shared.dto.NpcStateDiagnosticView;
-import com.holzyn.actor.shared.dto.ScoreVerdictView;
-import com.holzyn.actor.shared.dto.SubjectChoiceVerdictView;
-import com.holzyn.actor.shared.dto.SubjectScoreVerdictView;
-import com.holzyn.actor.shared.port.DecisionGatePort;
-import com.holzyn.actor.shared.port.NpcDiagnosticsPort;
-import com.holzyn.actor.shared.port.StimulusPort;
-import com.holzyn.actor.shared.dto.WorldEventQuery;
-import com.holzyn.actor.shared.dto.WorldEventView;
-import com.holzyn.actor.shared.port.WorldClockReadPort;
-import com.holzyn.actor.shared.port.WorldEventListener;
-import com.holzyn.actor.shared.port.WorldEventQueryPort;
+import com.holzyn.actor.shared.port.memory.WorkingMemoryPort;
+import com.holzyn.actor.shared.dto.decision.ChoiceVerdictView;
+import com.holzyn.actor.shared.dto.decision.DecisionSubjectView;
+import com.holzyn.actor.shared.dto.character.NpcDiagnosticView;
+import com.holzyn.actor.shared.dto.character.NpcStateDiagnosticView;
+import com.holzyn.actor.shared.dto.decision.ScoreVerdictView;
+import com.holzyn.actor.shared.dto.decision.SubjectChoiceVerdictView;
+import com.holzyn.actor.shared.dto.decision.SubjectScoreVerdictView;
+import com.holzyn.actor.shared.port.decision.DecisionGatePort;
+import com.holzyn.actor.shared.port.character.NpcDiagnosticsPort;
+import com.holzyn.actor.shared.port.agent.StimulusPort;
+import com.holzyn.actor.shared.dto.world.WorldEventQuery;
+import com.holzyn.actor.shared.dto.world.WorldEventView;
+import com.holzyn.actor.shared.port.world.WorldClockReadPort;
+import com.holzyn.actor.shared.port.world.WorldEventListener;
+import com.holzyn.actor.shared.port.world.WorldEventQueryPort;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -315,7 +315,7 @@ public class CognitiveAttentionService implements AttentionLevelProvider, WorldE
     // ==================== 依赖（字段注入，构造器不变——治理纪律） ====================
 
     /** 决策模型 判定门 */
-    @Autowired(required = false)
+    @Autowired
     private DecisionGatePort decisionGate;
 
     /** 认知 LOD（语义通道消费方；null=未装配跳过） */
@@ -323,23 +323,31 @@ public class CognitiveAttentionService implements AttentionLevelProvider, WorldE
     private BrainTierService brainTierService;
 
     /** 角色档案只读面（全 NPC 名单/名称/位置/当前行动； 起不再直连实体仓储） */
-    @Autowired(required = false)
+    @Autowired
     private NpcDiagnosticsPort npcDiagnosticsPort;
 
-    /** 世界时钟（游戏时刻文本；null=未知） */
-    @Autowired(required = false)
+    /**
+     * 世界时钟（游戏时刻文本）。
+     */
+    @Autowired
     private WorldClockReadPort worldClockService;
 
-    /** 世界事件查询端口（近期见闻注入情境；null=无） */
-    @Autowired(required = false)
+    /**
+     * 世界事件查询端口（近期见闻注入情境）。
+     */
+    @Autowired
     private WorldEventQueryPort worldEventQueryPort;
 
-    /** 实时决策打断（微决策刺激投递面；null=跳过打断） */
-    @Autowired(required = false)
+    /**
+     * 实时决策打断（微决策刺激投递面）。
+     */
+    @Autowired
     private StimulusPort stimulusPort;
 
-    /** L1 工作记忆（低频记忆轨迹；null=跳过记忆写入） */
-    @Autowired(required = false)
+    /**
+     * L1 工作记忆（低频记忆轨迹）。
+     */
+    @Autowired
     private WorkingMemoryPort workingMemory;
 
     /** 生命周期配置（注意力/微决策开关与参数） */
@@ -354,7 +362,7 @@ public class CognitiveAttentionService implements AttentionLevelProvider, WorldE
     private com.holzyn.actor.domain.growth.lod.CameraDistanceProvider cameraDistanceProvider;
 
     /**
-     * 确定性随机源（R4b-B2；施工图 §4.6 / P150）。
+ * 确定性随机源（施工图 §4.6 / P150）。
      *
      * <p><b>为什么用 setter 而不是 {@code @Autowired} 字段</b>：R03 禁的是「带 {@code @Autowired}
      * 的字段」，setter 注入不在判定面内，语义等同而冻结库不增长（同 {@code OrdinaryNpcService}
@@ -366,7 +374,7 @@ public class CognitiveAttentionService implements AttentionLevelProvider, WorldE
     private com.holzyn.actor.shared.kernel.DeterministicRandom deterministicRandom;
 
     /**
-     * 注入确定性随机源（R4b-B2）。
+ * 注入确定性随机源。
      *
      * @param deterministicRandom 随机源
      */
@@ -405,7 +413,7 @@ public class CognitiveAttentionService implements AttentionLevelProvider, WorldE
      * （「此事与我有关」，≥ {@code event-relevance-memory-level}）。
      * 只评估 importance≥2 的事件（琐碎日常不值得注意力评估）；在场名单按事件可见性推导
      * （见 {@link #presentCharacters}），2 人偶遇只评估双方当事人，无关 NPC 零评估。
-     * <p><b>调用风暴抓修（2026-10-07 实测）</b>：<b>跳过 kind=relation 事件</b>——
+ * <p><b>调用风暴抓修（实测）</b>：<b>跳过 kind=relation 事件</b>——
      * relation 事件是关系更新后的<b>派生记录</b>（内容=「好感 X→Y（Δ1）…共同经历事件…」，
      * 单次群聊收尾可产生 500+ 条），其「共同经历」语义已由发布链本身（relation_delta 评估 +
      * 好感更新）表达；再对每一条做全 NPC 相关度评估 = 重复评估同一事件的放大器，
@@ -440,7 +448,7 @@ public class CognitiveAttentionService implements AttentionLevelProvider, WorldE
         if (event.getImportance() == null || event.getImportance() < 2) {
             return; // 琐碎事件不值得注意力评估
         }
-        if (decisionGate == null || !decisionGate.enabled(DecisionGatePort.SCENE_ATTENTION)) {
+        if (!decisionGate.enabled(DecisionGatePort.SCENE_ATTENTION)) {
             return; // attention 场景未启用 → 零成本跳过
         }
         executor.submit(() -> {
@@ -473,16 +481,14 @@ public class CognitiveAttentionService implements AttentionLevelProvider, WorldE
         // ② 注意力批量（attention 场景 score）+ 微决策批量（micro_decision 场景 choice）
         Map<String, ScoreVerdictView> attention = new LinkedHashMap<>();
         Map<String, ChoiceVerdictView> micro = new LinkedHashMap<>();
-        if (decisionGate != null) {
-            for (SubjectScoreVerdictView verdict : decisionGate.judgeAttention(projectId, subjects)) {
-                if (verdict != null && verdict.subject() != null && verdict.verdict() != null) {
-                    attention.put(verdict.subject(), verdict.verdict());
-                }
+        for (SubjectScoreVerdictView verdict : decisionGate.judgeAttention(projectId, subjects)) {
+            if (verdict != null && verdict.subject() != null && verdict.verdict() != null) {
+                attention.put(verdict.subject(), verdict.verdict());
             }
-            for (SubjectChoiceVerdictView verdict : decisionGate.judgeMicroIntent(projectId, subjects)) {
-                if (verdict != null && verdict.subject() != null && verdict.verdict() != null) {
-                    micro.put(verdict.subject(), verdict.verdict());
-                }
+        }
+        for (SubjectChoiceVerdictView verdict : decisionGate.judgeMicroIntent(projectId, subjects)) {
+            if (verdict != null && verdict.subject() != null && verdict.verdict() != null) {
+                micro.put(verdict.subject(), verdict.verdict());
             }
         }
         // ③ 消费结果（逐 NPC）
@@ -569,12 +575,10 @@ public class CognitiveAttentionService implements AttentionLevelProvider, WorldE
         }
         String relevanceEventText = truncate(eventText, 100);
         Map<String, ScoreVerdictView> results = new LinkedHashMap<>();
-        if (decisionGate != null) {
-            for (SubjectScoreVerdictView verdict : decisionGate.judgeEventRelevance(projectId, subjects,
-                    relevanceEventText)) {
-                if (verdict != null && verdict.subject() != null && verdict.verdict() != null) {
-                    results.put(verdict.subject(), verdict.verdict());
-                }
+        for (SubjectScoreVerdictView verdict : decisionGate.judgeEventRelevance(projectId, subjects,
+                relevanceEventText)) {
+            if (verdict != null && verdict.subject() != null && verdict.verdict() != null) {
+                results.put(verdict.subject(), verdict.verdict());
             }
         }
         int promoteLevel = attentionConfig() == null ? 3 : attentionConfig().getEventRelevancePromoteLevel();
@@ -586,7 +590,7 @@ public class CognitiveAttentionService implements AttentionLevelProvider, WorldE
             if (so == null || !so.adopted() || so.level() == null) {
                 continue;
             }
-            if (so.level() >= memoryLevel && workingMemory != null) {
+            if (so.level() >= memoryLevel ) {
                 try {
                     workingMemory.writePerception(projectId, npcRef,
                             "听说了这件事：「" + truncate(eventText, 60) + "」，与我有关，记在心里", 2);
@@ -606,7 +610,7 @@ public class CognitiveAttentionService implements AttentionLevelProvider, WorldE
     }
 
     /**
-     * 注意力概率门控的抽样（R4b-B2）。
+ * 注意力概率门控的抽样。
      *
      * <p>颗粒度按「角色 + 游戏秒 + 用途」而不是按调用次数：同一角色在同一游戏秒的微决策只会跑一次，
      * 按秒派生已足够独立；若改成「每调用一次推进一步」，随机源又会被调用顺序污染。</p>
@@ -634,9 +638,6 @@ public class CognitiveAttentionService implements AttentionLevelProvider, WorldE
     /** 微决策「非继续」意向处理：低频记忆轨迹（概率门控），返回写入条数。 */
     private int handleMicroIntent(Long projectId, NpcDiagnosticView ch, String intent, Long gameSecond) {
         String npcRef = com.holzyn.actor.shared.util.NpcRefs.of(ch.characterId());
-        if (workingMemory == null) {
-            return 0;
-        }
         double p = attentionConfig() == null ? 0.3 : attentionConfig().getMemoryWriteProbability();
         if (rollAttention("growth.attention.memory", projectId, ch, gameSecond) >= p) {
             return 0;
@@ -653,9 +654,6 @@ public class CognitiveAttentionService implements AttentionLevelProvider, WorldE
 
     /** 微决策主动意向打断（极低概率）：意向=搭话/起身活动时按打断概率触发即时决策（MENTAL_URGE）。 */
     private int maybeInterrupt(Long projectId, NpcDiagnosticView ch, String intent, Long gameSecond) {
-        if (stimulusPort == null) {
-            return 0;
-        }
         double p = attentionConfig() == null ? 0.05 : attentionConfig().getInterruptProbability();
         if (rollAttention("growth.attention.interrupt", projectId, ch, gameSecond) >= p) {
             return 0;
@@ -698,9 +696,6 @@ public class CognitiveAttentionService implements AttentionLevelProvider, WorldE
 
     /** 存活角色名单（排除 DECEASED；软删已在投影侧过滤）。 */
     private List<NpcDiagnosticView> aliveCharacters(Long projectId) {
-        if (npcDiagnosticsPort == null) {
-            return List.of();
-        }
         List<NpcDiagnosticView> out = new ArrayList<>();
         for (NpcDiagnosticView ch : npcDiagnosticsPort.charactersOfProject(projectId)) {
             if (ch == null || ch.characterId() == null) {
@@ -785,7 +780,7 @@ public class CognitiveAttentionService implements AttentionLevelProvider, WorldE
         if (ch.location() != null && !ch.location().isBlank()) {
             sb.append("，在").append(truncate(ch.location().trim(), 30));
         }
-        if (worldClockService != null && gameSecond != null) {
+        if (gameSecond != null) {
             try {
                 Long h = gameSecond / 3600L;
                 sb.append("，游戏时刻约 ").append(Math.floorMod(h, 24L)).append(" 点");
@@ -794,12 +789,10 @@ public class CognitiveAttentionService implements AttentionLevelProvider, WorldE
             }
         }
         NpcStateDiagnosticView st = null;
-        if (npcDiagnosticsPort != null) {
-            try {
-                st = npcDiagnosticsPort.stateOf(projectId, com.holzyn.actor.shared.util.NpcRefs.of(ch.characterId()));
-            } catch (Exception ignored) {
-                // 状态读取失败按未知
-            }
+        try {
+            st = npcDiagnosticsPort.stateOf(projectId, com.holzyn.actor.shared.util.NpcRefs.of(ch.characterId()));
+        } catch (Exception ignored) {
+            // 状态读取失败按未知
         }
         if (st != null) {
             List<String> flags = new ArrayList<>();
@@ -820,7 +813,7 @@ public class CognitiveAttentionService implements AttentionLevelProvider, WorldE
             }
         }
         // 在场者（同地点活人，除自己；最多 3 个）
-        if (npcDiagnosticsPort != null && ch.location() != null) {
+        if (ch.location() != null) {
             List<String> present = new ArrayList<>();
             for (NpcDiagnosticView other : npcDiagnosticsPort.charactersOfProject(projectId)) {
                 if (other == null || other.characterId() == null
@@ -852,9 +845,6 @@ public class CognitiveAttentionService implements AttentionLevelProvider, WorldE
 
     /** 最近事件摘要（项目最近一条 importance≥2 的事件文本；无返回 null）。 */
     private String recentEventText(Long projectId) {
-        if (worldEventQueryPort == null) {
-            return null;
-        }
         try {
             for (WorldEventView e : worldEventQueryPort.query(projectId, WorldEventQuery.recent(50))) {
                 if (e == null || e.getContent() == null || e.getContent().isBlank()) {
@@ -876,12 +866,10 @@ public class CognitiveAttentionService implements AttentionLevelProvider, WorldE
         if (gameSecond != null) {
             return gameSecond;
         }
-        if (worldClockService != null) {
-            try {
-                return worldClockService.currentEngineGameSecond(projectId);
-            } catch (Exception ignored) {
-                // 时钟读取失败按未知
-            }
+        try {
+            return worldClockService.currentEngineGameSecond(projectId);
+        } catch (Exception ignored) {
+            // 时钟读取失败按未知
         }
         return null;
     }
@@ -899,8 +887,7 @@ public class CognitiveAttentionService implements AttentionLevelProvider, WorldE
             return false;
         }
         // 两场景全关时也跳过（无判定可做）
-        return decisionGate != null
-                && (decisionGate.enabled(DecisionGatePort.SCENE_ATTENTION)
+        return  (decisionGate.enabled(DecisionGatePort.SCENE_ATTENTION)
                 || decisionGate.enabled(DecisionGatePort.SCENE_MICRO_DECISION));
     }
 

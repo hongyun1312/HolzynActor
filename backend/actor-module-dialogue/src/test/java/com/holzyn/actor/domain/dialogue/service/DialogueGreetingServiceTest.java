@@ -1,7 +1,7 @@
 package com.holzyn.actor.domain.dialogue.service;
 
 import com.holzyn.actor.shared.error.AiCallException;
-import com.holzyn.actor.shared.dto.AiChatResult;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
 import com.holzyn.actor.shared.port.AiGateway;
 import com.holzyn.actor.domain.dialogue.entity.ActorDialogueMessage;
 import com.holzyn.actor.domain.dialogue.entity.ActorDialogueSession;
@@ -74,7 +74,7 @@ class DialogueGreetingServiceTest {
         when(messageService.listEntities(1L, 7L)).thenReturn(List.of());
         when(characterQueryPort.nameOf(1L)).thenReturn("沈守拙");
         when(relationService.playerNameOf(1L)).thenReturn("阿岚");
-        when(assembler.stableSystem(eq(1L), eq("npc:1"), eq("沈守拙"), eq("阿岚"))).thenReturn("【世界观】...");
+        when(assembler.stableSystem(eq(1L), eq("npc:1"), eq("沈守拙"), eq("阿岚"))).thenReturn("【World setting】...");
         when(assembler.greetingPrompt(eq(1L), any(), eq("沈守拙"), eq("阿岚"))).thenReturn("【场景】...");
         when(aiChatGateway.chatCompletion(eq(1L), eq(1L), eq(null), any()))
                 .thenReturn(new AiChatResult("这位客官，可是远道而来？", "qwen", 10, 8, 18, 1L));
@@ -122,7 +122,7 @@ class DialogueGreetingServiceTest {
     @Test
     void generateGroupSessionSkipped() {
         ActorDialogueSession s = session();
-        s.setCharacterRef(null); // 群聊开场 M5
+        s.setCharacterRef(null); // 群聊开场
         when(sessionService.require(1L, 7L)).thenReturn(s);
         assertNull(service.generate(1L, 1L, 7L));
     }

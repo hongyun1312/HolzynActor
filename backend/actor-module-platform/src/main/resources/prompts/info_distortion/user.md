@@ -1,14 +1,14 @@
-【任务】
-把一则消息改写成受众听到的版本：以受众视角复述，核心事实不变，按失真规则加入自然的失真（夸大、缩小、隐瞒、添油加醋、以讹传讹），并贴合受众身份——身份决定他关注什么、怎么转述。
-【输入】
+[Task]
+Rewrite a piece of news into the version its audience would hear: retell it from the audience's point of view with the core facts intact, add the distortion the rules call for (exaggeration, shrinking, concealment, embellishment, rumour passed on), and fit the audience - their standing decides what they notice and how they pass it on.
+[Input]
 
-受众：{{audience}}
-消息原文：{{info_content}}
-传播上下文（渠道与距离）：{{spread_context}}
-失真规则：{{distortion_rules}}
-【要求】
-1. 保留核心事实（谁、什么事、在哪、怎么了），不得完全编造新事实。
-2. 失真程度贴合传播上下文（距离越远越含糊夸大，渠道越私密越可信），并体现失真规则给出的方向。
-3. 语言贴合受众（村民平实口语、商人重行情、官差重利害），40–90 字。
-【输出】
-一段消息文本，不加引号，不加「他说」这类前缀。
+Audience: {{audience}}
+Original message: {{info_content}}
+Propagation context (channel and distance): {{spread_context}}
+Distortion rules: {{distortion_rules}}
+[Requirements]
+1. Keep the core facts (who, what, where, how it turned out) and never invent wholly new ones.
+2. Match the degree of distortion to the propagation context (the further away, the vaguer and more inflated; the more private the channel, the more credible) and follow the direction the rules give.
+3. Fit the audience's language (villagers plain and colloquial, merchants on the market, officials on their interests), 40-90 characters.
+[Output]
+One piece of message text, without quotation marks and without a prefix such as "he said".

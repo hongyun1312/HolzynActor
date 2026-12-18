@@ -31,19 +31,26 @@ import java.awt.Desktop.Action;
 import java.net.URI;
 
 /**
- * 打包桌面模式：启动完成后在默认浏览器自动打开本地 Web 界面（2026-10-10 桌面端封装）。
- * <p>背景：桌面封装（jpackage）把应用打成无控制台/可随装随跑的 exe，启动后是一个
- * {@code http://127.0.0.1:18080} 本地服务进程——没有「启动成功」的可见反馈，用户会不知所措。
- * 本组件在上下文就绪后自动用默认浏览器打开该地址，作为桌面应用的「启动可见反馈」。</p>
- * <p>装配条件（三选一即可关闭）：</p>
- * <ul>
- *   <li>仅打包桌面模式装配：{@code -Dholzyn.actor.packaged=true}（jpackage --java-options 注入，
- *       与 DataDirResolver.isPackaged 同源）；开发/服务器模式不装配、零影响；</li>
- *   <li>{@code holzyn.actor.packaged.auto-open}（默认 true）设为 false 关闭；</li>
- *   <li>启动参数带 {@code --no-open} 关闭（排障/无人值守场景）。</li>
- * </ul>
- * <p>失败静默降级（仅 WARN）不阻断启动；浏览器未装/headless 环境给出可手动访问的地址提示。</p>
- * <p>实现对齐 {@code DemoWorldSeeder} 思路：ApplicationRunner + 失败不阻断启动。</p>
+ * Packaged desktop mode: opens the local web UI in the default browser once startup
+ * completes (desktop packaging).
+ *
+ * Background: jpackage turns the application into a console-less executable that starts a
+ * local service on http://127.0.0.1:18080 and gives no visible sign of a successful start,
+ * which leaves users unsure whether anything happened. This component opens that address
+ * in the default browser as soon as the context is ready and thereby supplies the start-up
+ * feedback a desktop application needs.
+ *
+ * The component is registered only in packaged desktop mode, selected by
+ * -Dholzyn.actor.packaged=true (injected through jpackage --java-options and sharing its
+ * source with DataDirResolver.isPackaged), so development and server modes leave it
+ * unregistered and unaffected. Opening can be disabled with the property
+ * holzyn.actor.packaged.auto-open (default true) set to false, or by passing --no-open on
+ * the command line for troubleshooting and unattended runs.
+ *
+ * Failures degrade silently with a WARN and never block startup; when no browser is
+ * installed or the environment is headless, the log prints the address to open manually.
+ * The implementation follows the DemoWorldSeeder pattern: an ApplicationRunner whose
+ * failure does not abort startup.
  */
 @Component
 @ConditionalOnProperty(name = "holzyn.actor.packaged", havingValue = "true")
@@ -51,7 +58,7 @@ public class DesktopAutoOpen implements ApplicationRunner {
 
     private static final Logger log = LoggerFactory.getLogger(DesktopAutoOpen.class);
 
-    /** 关闭参数（启动参数 {@code --no-open} 或 {@code no-open} 任一命中即跳过打开） */
+    /** Opt-out argument: either --no-open or no-open skips opening the browser. */
     static final String DISABLE_ARG = "no-open";
 
     @Value("${server.port:18080}")
@@ -75,12 +82,8 @@ public class DesktopAutoOpen implements ApplicationRunner {
     }
 
     /**
-     * 启动参数是否命中（同时兼容 {@code --name} 选项与裸 {@code name} 非选项参数）。
-     *
-     * @param args Spring 启动参数
-     * @param name 参数名（不含 {@code --} 前缀）
-     *
-     * @return 命中返回 true
+     * Checks whether the start-up arguments carry the given flag, accepting both the
+     * --name option form and the bare name non-option form.
      */
     static boolean containsArg(ApplicationArguments args, String name) {
         if (args == null) {
@@ -100,12 +103,9 @@ public class DesktopAutoOpen implements ApplicationRunner {
     }
 
     /**
-     * 用默认浏览器打开地址（跨平台）：java.awt.Desktop 优先，Windows 兜底 rundll32、
-     * macOS 兜底 open、Linux 兜底 xdg-open。
-     *
-     * @param url 要打开的地址
-     *
-     * @throws Exception 打开失败（调用方已降级为 WARN）
+     * Opens the address in the default browser using a cross-platform fallback chain:
+     * java.awt.Desktop first, then rundll32 on Windows, open on macOS, and xdg-open on
+     * Linux. Failures propagate to the caller, which downgrades them to a WARN.
      */
     static void openBrowser(String url) throws Exception {
         if (Desktop.isDesktopSupported()) {

@@ -21,7 +21,7 @@ package com.holzyn.actor.domain.ops.usage;
 import com.holzyn.actor.domain.debug.service.AiCallTrace;
 import com.holzyn.actor.domain.ops.usage.TestUsageLog;
 import com.holzyn.actor.domain.ops.usage.TestUsageLogRepository;
-import com.holzyn.actor.shared.port.WorldRuntimePort;
+import com.holzyn.actor.shared.port.world.WorldRuntimePort;
 import jakarta.annotation.PostConstruct;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -46,7 +46,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  * <h2>开关与隔离</h2>
  * <ul>
  * 默认 <b>false</b>）：关闭时本服务完全惰性——不建线程、不查库、不落一行；</li>
- * 默认空）：轮次标签（如 {@code R3-20260927}）。空标签会写成 {@code UNLABELED}，
+ * 默认空）：轮次标签（如 {@code }）。空标签会写成 {@code UNLABELED}，
  * 以便报告脚本按标签过滤时不会把「没标签的数据」误算进某一轮。</li>
  * </ul>
  * <h2>为什么这样接（三个不可让步的约束）</h2>
@@ -82,7 +82,7 @@ public class TestUsageLogService {
     private final TestUsageLogRepository repository;
 
     /** 世界时钟仓库（只读游戏秒；单元测试可不注入） */
-    @Autowired(required = false)
+    @Autowired
     private WorldRuntimePort worldRuntimePort;
 
     /** 异步写入线程池（虚拟线程；写入永不阻塞 AI 主流程） */
@@ -233,7 +233,7 @@ public class TestUsageLogService {
      * @return 游戏秒；未知 = -1
      */
     private long currentGameSecond(Long projectId) {
-        if (worldRuntimePort == null || projectId == null) {
+        if (projectId == null) {
             return -1L;
         }
         try {

@@ -1,3 +1,21 @@
+/*
+ * Copyright (c) 2026 HONGYUN
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
 package com.holzyn.actor.domain.worldmap.service;
 
 import com.holzyn.actor.domain.worldmap.config.WorldMapProperties;
@@ -5,8 +23,8 @@ import com.holzyn.actor.domain.worldmap.model.MapCharacter;
 import com.holzyn.actor.domain.worldmap.model.WorldMapHome;
 import com.holzyn.actor.domain.worldmap.model.WorldMapLayout;
 import com.holzyn.actor.domain.worldmap.model.WorldMapRegion;
-import com.holzyn.actor.shared.dto.CharacterRelationView;
-import com.holzyn.actor.shared.dto.WorldLocationView;
+import com.holzyn.actor.shared.dto.world.WorldLocationView;
+import com.holzyn.actor.shared.view.ContentLanguage;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
@@ -20,9 +38,11 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * WorldMapMechanismGenerator 单元测试（位置移动与地图生成系统 M1，V1.3 第六层：纯静态构造断言）。
- * <p>职责：机制兜底满足「现实聚落分布规律」（核心居中/民居环带/生产外围/村口地标）、
- * 同居共宅分组（亲密关系同住）、确定性（同 seed 同布局）、空间合法（界内/不重叠/住所不落路）。</p>
+ * Mechanism fallback generator: settlement shape, one dwelling per person, determinism, spatial rules.
+ *
+ * The shape assertions are the user-facing ones: the public core sits nearer the centre than production land
+ * and the village gate sits at the edge. The dwelling assertion is the one that changed: the world has no
+ * household structure, so every character gets a dwelling of their own and no two characters share one.
  */
 class WorldMapMechanismGeneratorTest {
 
@@ -32,9 +52,9 @@ class WorldMapMechanismGeneratorTest {
     private final int sceneSize = 500;
 
     /**
-     * 地点视图夹具（P11 契约）：生成器读 id/name/type/intro 四项。
+     * Location view fixture (P11 contract): the generator reads id, name, type and intro.
      *
-     * <p>B6 之前造的是 {@code ActorWorldLocation} 实体（本模块看不到 world 的实体）。</p>
+ * Before this built an {@code ActorWorldLocation} entity, which this module cannot see.
      */
     private WorldLocationView loc(long id, String name, String type) {
         return new WorldLocationView(id, name, type, name + "的简介：此处风物清嘉，人来人往。",
@@ -78,14 +98,10 @@ class WorldMapMechanismGeneratorTest {
         return list;
     }
 
-    private CharacterRelationView rel(String a, String b, String type) {
-        return new CharacterRelationView(null, null, a, b, null, null, type, null, null, null, null, null);
-    }
-
     @Test
     void generatesRealisticVillageLayout() {
         WorldMapLayout layout = generator.generate(villageLocations(), villageCharacters(),
-                List.of(), sceneSize, 42L, "village", props, List.of());
+                sceneSize, 42L, "village", props, List.of());
         assertEquals("mechanism", layout.getSource());
         assertFalse(layout.getRegions().isEmpty(), "应有区域");
         // ① 坐标界内 + 半径合法
@@ -120,36 +136,35 @@ class WorldMapMechanismGeneratorTest {
     }
 
     @Test
-    void cohabitationGroupingSharesOneHome() {
-        List<CharacterRelationView> relations = List.of(rel("npc:1", "npc:2", "夫妻"));
-        WorldMapLayout layout = generator.generate(villageLocations(), villageCharacters(),
-                relations, sceneSize, 42L, "village", props, List.of());
-        // 5 人 = 1 户夫妻 + 3 独居 = 4 间住所
-        assertEquals(4, layout.getHomes().size(), "夫妻同住应只生成一间（5 人 → 4 间）");
-        // 每角色恰在一间住所
+    void everyCharacterGetsADwellingOfTheirOwn() {
+        List<MapCharacter> characters = villageCharacters();
+        WorldMapLayout layout = generator.generate(villageLocations(), characters,
+                sceneSize, 42L, "village", props, List.of());
+        assertEquals(characters.size(), layout.getHomes().size(), "一人一屋：5 人应有 5 间住所");
         Set<String> covered = new HashSet<>();
         for (WorldMapHome h : layout.getHomes()) {
-            for (var m : h.getMembers()) {
-                assertTrue(covered.add(m.getCharacterRef()), "角色重复入住：" + m.getCharacterRef());
-            }
+            assertEquals(1, h.getMembers().size(), "住所只应住一人：" + h.getName());
+            assertEquals(1, h.getMembers().stream().filter(m -> m.isOwner()).count(),
+                    "一间住所恰一个户主：" + h.getName());
+            String ref = h.getMembers().get(0).getCharacterRef();
+            assertTrue(covered.add(ref), "角色重复入住：" + ref);
+            assertNotNull(h.getName());
+            assertFalse(h.getName().isBlank(), "住所应有名字");
         }
-        assertEquals(5, covered.size(), "全部角色应有住所");
-        // 夫妻同住一间且恰一个户主
-        WorldMapHome coupleHome = layout.getHomes().stream()
-                .filter(h -> h.getMembers().size() == 2).findFirst().orElse(null);
-        assertNotNull(coupleHome, "应存在夫妻同住的住所");
-        long owners = coupleHome.getMembers().stream().filter(m -> m.isOwner()).count();
-        assertEquals(1, owners, "一间住所恰一个户主");
-        Set<String> names = new HashSet<>();
-        coupleHome.getMembers().forEach(m -> names.add(m.getCharacterRef()));
-        assertTrue(names.contains("npc:1") && names.contains("npc:2"), "夫妻应同住一间");
-        assertTrue(coupleHome.getName().contains("沈"), "家名应以户主姓氏开头：" + coupleHome.getName());
+        assertEquals(characters.size(), covered.size(), "全部角色应有住所");
+        // 名字取自居住者：特殊角色是「姓氏 + 家大宅」，普通角色是「姓名 + 家」
+        WorldMapHome specialHome = layout.getHomes().stream()
+                .filter(h -> "npc:1".equals(h.getMembers().get(0).getCharacterRef())).findFirst().orElseThrow();
+        assertTrue(specialHome.getName().contains("沈"), "家名应以居住者姓氏开头：" + specialHome.getName());
+        WorldMapHome commonHome = layout.getHomes().stream()
+                .filter(h -> "npc:4".equals(h.getMembers().get(0).getCharacterRef())).findFirst().orElseThrow();
+        assertTrue(commonHome.getName().startsWith("王阿婆"), "普通居民的家名应取自本人：" + commonHome.getName());
     }
 
     @Test
     void homesAvoidRoadsAndAreSeparated() {
         WorldMapLayout layout = generator.generate(villageLocations(), villageCharacters(),
-                List.of(), sceneSize, 7L, "village", props, List.of());
+                sceneSize, 7L, "village", props, List.of());
         for (WorldMapHome h : layout.getHomes()) {
             // 不落任何道路
             for (var road : layout.getRoads()) {
@@ -173,9 +188,9 @@ class WorldMapMechanismGeneratorTest {
     @Test
     void deterministicSameSeed() {
         WorldMapLayout a = generator.generate(villageLocations(), villageCharacters(),
-                List.of(), sceneSize, 99L, "village", props, List.of());
+                sceneSize, 99L, "village", props, List.of());
         WorldMapLayout b = generator.generate(villageLocations(), villageCharacters(),
-                List.of(), sceneSize, 99L, "village", props, List.of());
+                sceneSize, 99L, "village", props, List.of());
         assertEquals(a.getRegions().size(), b.getRegions().size());
         for (int i = 0; i < a.getRegions().size(); i++) {
             assertEquals(a.getRegions().get(i).getCenterX(), b.getRegions().get(i).getCenterX(), 1e-6);
@@ -183,6 +198,28 @@ class WorldMapMechanismGeneratorTest {
         }
         assertEquals(a.getHomes().size(), b.getHomes().size());
     }
+
+    @Test
+    void englishWorldGetsEnglishDisplayNames() {
+        WorldMapLayout layout = generator.generate(villageLocations(), villageCharacters(),
+                sceneSize, 42L, "village", props, List.of(), ContentLanguage.EN_US);
+        assertEquals("World map (generated by rules)", layout.getMapName());
+        assertTrue(layout.getRoads().stream().anyMatch(road -> "Main street".equals(road.getName())),
+                "主街应改为英文");
+        // The region sentence is a phrase glued to the location intro, so only the phrase before the
+        // separator is asserted: the intro itself is world content and stays in the world language.
+        for (WorldMapRegion r : layout.getRegions()) {
+            String desc = r.getRegionDesc();
+            int sep = desc.indexOf(", ");
+            assertTrue(sep > 0, "英文描述应以半角逗号分隔前缀与正文：" + desc);
+            assertFalse(CJK.matcher(desc.substring(0, sep)).find(), "区域前缀不应含中文：" + desc);
+        }
+        assertTrue(layout.getPlacements().stream().noneMatch(p -> p.getName().endsWith("民居")),
+                "建筑名不应带中文后缀");
+    }
+
+    /** Han characters: the region phrase must be pure English in an English world. */
+    private static final java.util.regex.Pattern CJK = java.util.regex.Pattern.compile("[\\u4e00-\\u9fff]");
 
     private double distToCenter(List<WorldMapRegion> regions, double cx, double cz, String name) {
         for (WorldMapRegion r : regions) {

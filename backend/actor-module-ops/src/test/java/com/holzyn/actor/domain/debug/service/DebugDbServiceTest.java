@@ -11,7 +11,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * DebugDbService 白名单/敏感列逻辑单元测试（2026-08-20 调试前端 DB 浏览）。
+ * DebugDbService 白名单/敏感列逻辑单元测试（调试前端 DB 浏览）。
  * <p>职责：验证——非白名单表被拒（只读安全边界）、敏感列（api_key/embedding 等）被剔除。</p>
  * <p>说明：只测纯静态逻辑（不依赖数据库）；SQL 构造与元数据读取在运行时冒烟验证。</p>
  */
@@ -49,8 +49,8 @@ class DebugDbServiceTest {
     }
 
     /**
-     * C1（2026-08-21）：新表/补表白名单同步——actor_profile_brain（脑力配置，原 actor_agent_profile，九模块重构 2026-09-19）与
-     * actor_world_engine（世界引擎配置，B3 遗留缺表）均可在调试 DB 浏览（校验放行，不因白名单被拒）。
+ * C1：新表/补表白名单同步——actor_profile_brain（脑力配置，原 actor_agent_profile，九模块重构）与
+ * actor_world_engine（世界引擎配置， 遗留缺表）均可在调试 DB 浏览（校验放行，不因白名单被拒）。
      */
     @Test
     void c1NewTablesInWhitelist() {
@@ -68,7 +68,7 @@ class DebugDbServiceTest {
     }
 
     /**
-     * D2（2026-08-24）：新表白名单同步——actor_goal（F7 目标系统表，原 actor_character_goal，九模块重构 2026-09-19）可在调试 DB 浏览。
+ * D2：新表白名单同步——actor_goal（F7 目标系统表，原 actor_character_goal，九模块重构）可在调试 DB 浏览。
      */
     @Test
     void d2NewTablesInWhitelist() {
@@ -86,7 +86,7 @@ class DebugDbServiceTest {
     }
 
     /**
-     * M1（工作流世界观生成）：引擎骨架三表（actor_worldgen_workflow/task/node_attempt）可在调试 DB 浏览。
+ * （工作流世界观生成）：引擎骨架三表（actor_worldgen_workflow/task/node_attempt）可在调试 DB 浏览。
      */
     @Test
     void m1WorldgenTablesInWhitelist() {
@@ -105,7 +105,7 @@ class DebugDbServiceTest {
     }
 
     /**
-     * M4（NPC 状态模块）：状态历史快照表（actor_state_history）+ 全局调参覆盖表（actor_setting）
+ * （NPC 状态模块）：状态历史快照表（actor_state_history）+ 全局调参覆盖表（actor_setting）
      * 可在调试 DB 浏览（白名单同步确认，曲线数据源/覆盖表调试可见）。
      */
     @Test
@@ -124,7 +124,7 @@ class DebugDbServiceTest {
     }
 
     /**
-     * M2（实时行为决策系统 打断与恢复）：被打断任务记录表（actor_interrupt_record）
+ * （实时行为决策系统 打断与恢复）：被打断任务记录表（actor_interrupt_record）
      * 可在调试 DB 浏览（白名单同步确认，打断恢复链路调试可见）。
      */
     @Test
@@ -142,7 +142,7 @@ class DebugDbServiceTest {
     }
 
     /**
-     * M4（世界演化与游戏时间系统 每日世界帧体系）：三张新表（actor_world_frame / actor_info_packet /
+ * （世界演化与游戏时间系统 每日世界帧体系）：三张新表（actor_world_frame / actor_info_packet /
      * actor_info_diffusion）可在调试 DB 浏览（白名单同步确认，帧/信息包/扩散状态调试可见）。
      */
     @Test
@@ -185,7 +185,7 @@ class DebugDbServiceTest {
     }
 
     /**
-     * 表名必须补上真实 schema（2026-11-21 P6 冒烟实测回归）。
+ * 表名必须补上真实 schema（P6 冒烟实测回归）。
      *
      * <p><b>失败现场</b>：Flyway 把业务表建在 {@code act}，JdbcTemplate 默认 schema 是 {@code PUBLIC}；
      * 旧实现直接拼 {@code SELECT COUNT(*) FROM actor_event} → {@code bad SQL grammar}，
@@ -231,7 +231,7 @@ class DebugDbServiceTest {
     }
 
     /**
-     * 宏观社会演化系统 M1/M2（2026-09-15）：宏观三表（actor_world_macro_snapshot /
+ * 宏观社会演化系统 /：宏观三表（actor_world_macro_snapshot /
      * actor_world_macro_event / actor_world_macro_delta）可在调试 DB 浏览（白名单同步确认，
      * 宏观快照/事件/入账流水调试可见）。
      */
@@ -252,7 +252,7 @@ class DebugDbServiceTest {
     }
 
     /**
-     * 项目级 AI 助手（2026-10-12 M5 收尾）：助手三表（actor_assistant_session / actor_assistant_message /
+ * 项目级 AI 助手（收尾）：助手三表（actor_assistant_session / actor_assistant_message /
      * actor_assistant_intervention）可在调试 DB 浏览（白名单同步确认，会话/消息/干预留痕调试可见）。
      */
     @Test
@@ -272,9 +272,9 @@ class DebugDbServiceTest {
     }
 
     /**
-     * 对谈模式（2026-10-12 M1 对谈地基 + 2026-10-13 M4/M5）：对谈六表（actor_talk_session /
+ * 对谈模式（对谈地基 +）：对谈六表（actor_talk_session /
      * actor_talk_message / actor_talk_player_profile / actor_talk_player_relation /
-     * actor_talk_worldbook[M4] / actor_talk_group_member[M5]）可在调试 DB 浏览
+ * actor_talk_worldbook[] / actor_talk_group_member[]）可在调试 DB 浏览
      * （白名单同步确认，会话/消息/玩家档案/玩家-角色关系/世界书/群聊成员调试可见）。
      */
     @Test

@@ -2,9 +2,9 @@ package com.holzyn.actor.domain.agent.event;
 
 import com.holzyn.actor.domain.npc.profile.entity.ActorCharacter;
 import com.holzyn.actor.domain.npc.profile.repository.ActorCharacterRepository;
-import com.holzyn.actor.shared.dto.ConversationMemberView;
-import com.holzyn.actor.shared.dto.ConversationView;
-import com.holzyn.actor.shared.port.ConversationPort;
+import com.holzyn.actor.shared.dto.dialogue.ConversationMemberView;
+import com.holzyn.actor.shared.dto.dialogue.ConversationView;
+import com.holzyn.actor.shared.port.dialogue.ConversationPort;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
@@ -19,13 +19,16 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.Mockito.when;
 
 /**
- * EventRoutingService（D3 F10 事件按地点/角色路由）单元测试。
- * <p>职责：验证路由匹配规则——① 角色路由（character_ids → 含该角色会话）；② 地点路由
- * （会话所在地 location_id 或任一成员所在地 location_id = 事件地点）；③ 地点名兜底；
- * ④ 无匹配返回 null（仅广播不注入，修 C-8）。</p>
- * <p><b></b>：被测类不再持有会话/成员实体与仓储，改由 P125
- * {@code ConversationPort} 读写；夹具随之从实体换成契约投影，断言目标也从「会话实体」
- * 收成「会话 ID」（调用方本来只用这一个值）。</p>
+ * Unit tests for EventRoutingService, which routes events by location and character (D3 F10).
+ *
+ * It verifies the routing rules: character routing (character_ids to the conversations containing that character),
+ * location routing (the conversation location_id or the location_id of any member equals the event location), the
+ * location name fallback, and null when nothing matches, meaning broadcast only and no injection, which fixes C-8.
+ *
+ * On the one hundred and forty-ninth migration, the class under test no longer holds conversation and member
+ * entities or their repositories and instead reads and writes through the P125 ConversationPort. The fixtures changed
+ * from entities to contract views, and the assertion target shrank from the conversation entity to the conversation ID,
+ * which is the only value the caller ever uses.
  */
 class EventRoutingServiceTest {
 
@@ -37,7 +40,7 @@ class EventRoutingServiceTest {
     void setUp() {
         conversationPort = Mockito.mock(ConversationPort.class);
         characterRepository = Mockito.mock(ActorCharacterRepository.class);
-        //：角色只经 CharacterQueryPort 读——真适配器包住 mock 仓储
+        // characters are read only through CharacterQueryPort, with the real adapter wrapping a mock repository.
         service = new EventRoutingService(conversationPort,
                 com.holzyn.actor.testsupport.ViewFixtures.queryPort(characterRepository, null));
     }
@@ -51,7 +54,7 @@ class EventRoutingServiceTest {
         return new ConversationMemberView(characterId, convId, characterId, type, null, null);
     }
 
-    /** 地点路由：会话所在地 location_id = 事件地点 → 命中 */
+    /** Location routing: the conversation location_id equals the event location, so it matches. */
     @Test
     void routeByConversationLocationId() {
         ConversationView chengXi = conv(10L, 2L, "城西酒馆", LocalDateTime.now());
@@ -64,7 +67,7 @@ class EventRoutingServiceTest {
         assertEquals(10L, target, "事件地点=城西（2），应路由到城西会话而非更新的城东会话");
     }
 
-    /** 地点路由：会话成员当前所在地 location_id = 事件地点（角色在场）→ 命中 */
+    /** Location routing: the current location_id of a conversation member equals the event location, so the character is present and it matches. */
     @Test
     void routeByMemberLocation() {
         ConversationView convA = conv(10L, 1L, "妖灵会馆", LocalDateTime.now());
@@ -74,7 +77,7 @@ class EventRoutingServiceTest {
         when(conversationPort.activeMembersOf(11L)).thenReturn(List.of(member(11L, "special", 6L)));
         ActorCharacter ch = new ActorCharacter();
         ch.setId(5L);
-        ch.setLocationId(2L); // 成员 5 当前在城西（2）
+        ch.setLocationId(2L); // Member 5 is currently in the west of the town, location 2.
         when(characterRepository.findById(5L)).thenReturn(Optional.of(ch));
         when(characterRepository.findById(6L)).thenReturn(Optional.of(new ActorCharacter()));
 
@@ -83,7 +86,7 @@ class EventRoutingServiceTest {
         assertEquals(10L, target, "事件地点=城西（2），会话 A 成员在场 → 路由到 A");
     }
 
-    /** 角色路由：事件带当事人 character_ids → 命中含该角色的会话（优先于地点） */
+    /** Character routing: the event carries character_ids, so the conversations containing that character match, ahead of location. */
     @Test
     void routeByCharacterIds() {
         ConversationView convA = conv(10L, null, null, LocalDateTime.now());
@@ -95,7 +98,7 @@ class EventRoutingServiceTest {
         assertEquals(10L, target);
     }
 
-    /** 普通型（common）成员：按 actor_profile 当前位置参与地点路由（G1a 单表，不再按 member_type 分表取行） */
+    /** Ordinary members take part in location routing through their current position in actor_profile; since the G1a single table no row is looked up per member_type. */
     @Test
     void routeByCrowdMemberLocation() {
         ConversationView convA = conv(10L, null, null, LocalDateTime.now());
@@ -112,7 +115,7 @@ class EventRoutingServiceTest {
         assertEquals(10L, target);
     }
 
-    /** 地点名兜底：无 location_id 但地点名匹配会话所在地名称 */
+    /** Location name fallback: there is no location_id, but the location name matches the name of the conversation location. */
     @Test
     void routeByNameFallback() {
         ConversationView convA = conv(10L, null, "城西酒馆", LocalDateTime.now());
@@ -123,7 +126,7 @@ class EventRoutingServiceTest {
         assertEquals(10L, target);
     }
 
-    /** 无匹配（地点不在任何会话/成员处）→ null（仅广播不注入） */
+    /** No match, because the location belongs to no conversation or member, so the result is null: broadcast only, no injection. */
     @Test
     void routeNoneReturnsNull() {
         ConversationView convA = conv(10L, 1L, "妖灵会馆", LocalDateTime.now());
@@ -138,14 +141,14 @@ class EventRoutingServiceTest {
         assertNull(service.findTarget(1L, null, 1L, "城西酒馆", null));
     }
 
-    /** 空会话列表 → null */
+    /** An empty conversation list yields null. */
     @Test
     void routeNoConversationsReturnsNull() {
         when(conversationPort.conversationsOfProjectAndUser(1L, 1L)).thenReturn(List.of());
         assertNull(service.findTarget(1L, 1L, 2L, "城西酒馆", null));
     }
 
-    /** 排除源会话：源会话刚刷新 lastMessageAt 排最前，路由须跳过它命中下一个同地点会话（D3 F10 冒烟抓修） */
+    /** Source conversation exclusion: the source conversation just refreshed lastMessageAt and sorts first, so routing must skip it and match the next conversation at the same location, a fix from the D3 F10 smoke run. */
     @Test
     void routeSkipsExcludedSourceConversation() {
         ConversationView source = conv(10L, 2L, "城西酒馆", LocalDateTime.now().plusMinutes(5));
@@ -156,7 +159,8 @@ class EventRoutingServiceTest {
         assertNotNull(target);
         assertEquals(11L, target, "应排除源会话（10）命中同地点的其他在场会话（11）");
 
-        // 不排除时仍命中源会话（引擎跨日路径无源会话概念，保留该行为）
+        // Without exclusion the source conversation still matches; the cross-day path of the engine has no notion of a
+        // source conversation, so that behaviour is kept.
         Long noExclude = service.findTarget(1L, 1L, 2L, "城西酒馆", null);
         assertNotNull(noExclude);
         assertEquals(10L, noExclude);

@@ -20,14 +20,14 @@ package com.holzyn.actor.domain.combat.service;
 
 import com.holzyn.actor.domain.combat.model.CombatRequest;
 import com.holzyn.actor.domain.combat.model.CombatResult;
-import com.holzyn.actor.shared.dto.DurabilityChange;
-import com.holzyn.actor.shared.dto.ItemView;
-import com.holzyn.actor.shared.dto.MemoryWrite;
-import com.holzyn.actor.shared.dto.WearPolicyView;
-import com.holzyn.actor.shared.port.EquipmentPort;
-import com.holzyn.actor.shared.port.InventoryPort;
-import com.holzyn.actor.shared.port.ItemPolicyPort;
-import com.holzyn.actor.shared.port.MemoryPort;
+import com.holzyn.actor.shared.dto.item.DurabilityChange;
+import com.holzyn.actor.shared.dto.item.ItemView;
+import com.holzyn.actor.shared.dto.memory.MemoryWrite;
+import com.holzyn.actor.shared.dto.item.WearPolicyView;
+import com.holzyn.actor.shared.port.item.EquipmentPort;
+import com.holzyn.actor.shared.port.item.InventoryPort;
+import com.holzyn.actor.shared.port.item.ItemPolicyPort;
+import com.holzyn.actor.shared.port.memory.MemoryPort;
 import com.holzyn.actor.domain.npc.profile.entity.ActorCharacter;
 import com.holzyn.actor.domain.npc.profile.repository.ActorCharacterRepository;
 import com.holzyn.actor.domain.npc.state.entity.ActorNpcState;
@@ -257,7 +257,7 @@ class CombatServiceTest {
         when(equipmentService.enabled()).thenReturn(true);
         when(equipmentService.handOf(1L, "npc:1")).thenReturn(Optional.empty());
         when(equipmentService.equipmentOf(1L, "npc:2")).thenReturn(List.of(
-                new com.holzyn.actor.shared.dto.EquipmentView(
+                new com.holzyn.actor.shared.dto.item.EquipmentView(
                         "body", "粗布衣", "粗布衣", "cloth", 1, 100, 100, 0L)));
 
         CombatResult result = service.strike(request());
@@ -285,7 +285,7 @@ class CombatServiceTest {
         when(equipmentService.enabled()).thenReturn(true);
         when(equipmentService.handOf(1L, "npc:1")).thenReturn(Optional.empty());
         when(equipmentService.equipmentOf(1L, "npc:2")).thenReturn(List.of(
-                new com.holzyn.actor.shared.dto.EquipmentView(
+                new com.holzyn.actor.shared.dto.item.EquipmentView(
                         "body", "粗布衣", "粗布衣", "cloth", 1, 100, 20, 0L)));
 
         CombatResult result = service.strike(request());

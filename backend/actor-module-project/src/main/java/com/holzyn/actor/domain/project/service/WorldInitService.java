@@ -18,32 +18,31 @@
 
 package com.holzyn.actor.domain.project.service;
 
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiChatResult;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
 import com.holzyn.actor.shared.port.AiGateway;
 import com.holzyn.actor.shared.error.BizException;
 import com.holzyn.actor.shared.util.JsonUtil;
-import com.holzyn.actor.shared.dto.FieldDictSummary;
-import com.holzyn.actor.shared.dto.OrdinaryNpcDraft;
-import com.holzyn.actor.shared.dto.RelationGenerationSummary;
-import com.holzyn.actor.shared.port.CharacterCommandPort;
+import com.holzyn.actor.shared.dto.character.FieldDictSummary;
+import com.holzyn.actor.shared.dto.character.OrdinaryNpcDraft;
+import com.holzyn.actor.shared.dto.character.RelationConsistencySummary;
+import com.holzyn.actor.shared.dto.character.RelationGenerationSummary;
+import com.holzyn.actor.shared.port.character.CharacterCommandPort;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
-import com.holzyn.actor.shared.port.CrowdProgressListener;
-import com.holzyn.actor.shared.port.CrowdProvisionPort;
-import com.holzyn.actor.shared.port.RelationProvisionPort;
-import com.holzyn.actor.shared.dto.AiUsageRecord;
-import com.holzyn.actor.shared.dto.PromptVars;
-import com.holzyn.actor.shared.port.KnowledgeIngestPort;
+import com.holzyn.actor.shared.port.character.NpcProvisionPort;
+import com.holzyn.actor.shared.dto.ai.AiUsageRecord;
+import com.holzyn.actor.shared.dto.platform.PromptVars;
+import com.holzyn.actor.shared.port.memory.KnowledgeIngestPort;
 import com.holzyn.actor.shared.port.PromptCatalog;
 import com.holzyn.actor.shared.port.TraceContextPort;
 import com.holzyn.actor.shared.port.UsageMeter;
 import com.holzyn.actor.domain.project.model.WorldInitStep;
 import com.holzyn.actor.domain.project.vo.WorldInitResultVO;
-import com.holzyn.actor.shared.dto.WorldLocationCommand;
-import com.holzyn.actor.shared.dto.WorldLocationView;
-import com.holzyn.actor.shared.dto.WorldSettingView;
-import com.holzyn.actor.shared.port.WorldSeedPort;
-import com.holzyn.actor.shared.port.WorldRuntimePort;
+import com.holzyn.actor.shared.dto.world.WorldLocationCommand;
+import com.holzyn.actor.shared.dto.world.WorldLocationView;
+import com.holzyn.actor.shared.dto.world.WorldSettingView;
+import com.holzyn.actor.shared.port.worldgen.WorldSeedPort;
+import com.holzyn.actor.shared.port.world.WorldRuntimePort;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -60,13 +59,14 @@ import java.util.Set;
  * 世界初始化工作流服务（新建项目解析重构配套）。
  * <p>职责：按 {@link WorldInitStep} 定义的固定顺序逐步初始化一个已落库的世界（全部程序运行同时输出后端终端日志 + 工作流回调日志）：
  * ① 根据世界观地理设定生成结构化地点（复用地点 AI 提取 + 全量/合并入库）；
- * ② 按世界观设定由 AI 生成核心角色阵容（复用 character 工作流；角色卡的前置，缺了必卡角色卡）；
+ * ② 按世界观设定由 AI 生成核心角色阵容与彼此的关系网（复用 character 工作流；角色卡的前置，缺了必卡角色卡）；
  * ③ 生成角色结构化角色卡及其 Prompt（复用角色卡生成，默认跳过已生成 / 重建时全量）；
- * ④ 生成普通型 NPC 字段字典，再生成 5 个普通 NPC（复用字段字典拟定保存 + 居民生成入库）；
- * ⑤ 生成全局关系拓扑（复用关系生成预览 + 批量入库）；
- * ⑥ 生成世界地图 + 角色住所（AI 地图生成 + 同居共宅分组，机制兜底）；
- * ⑦ 根据世界观信息（历史脉络/时代背景）由 AI 推断当前世界历时间点并设置（不从零开始）；
- * ⑧ 将知识库中的世界观文件尝试向量化。</p>
+ * ④ 生成普通型 NPC 字段字典，再按关系网空位补生成普通居民（复用字段字典拟定保存 + 居民生成入库）；
+ * ⑤ 落关系边并按关系目录校验整张拓扑（复用关系网设计 + 一致性修正）；
+ * ⑥ 生成世界地图 + 角色住所（AI 地图生成 + 按人分配住所，机制兜底）；
+ * ⑦ 补齐成长档案并建立基因档案（不新建婚姻与亲子边）；
+ * ⑧ 根据世界观信息（历史脉络/时代背景）由 AI 推断当前世界历时间点并设置（不从零开始）；
+ * ⑨ 将知识库中的世界观文件尝试向量化。</p>
  * <p>执行策略：全自动一次跑完；任一步骤失败不阻断后续（记录日志后跳过继续）。
  * rebuild=false 时对已生成数据采取幂等跳过（地点合并新增/角色卡补缺/字段字典与居民已存在则跳过/关系补充模式/已向量化跳过）；
  * rebuild=true 时全量重建（地点整表替换/角色卡全量重生成/字段字典与居民重建/关系重建模式/世界时间覆盖/向量化重跑）。</p>
@@ -76,43 +76,72 @@ import java.util.Set;
 @RequiredArgsConstructor
 public class WorldInitService {
 
-    /** 初始化生成的普通型 NPC 数量（默认 5 个；调用方可按世界规模覆盖） */
-    static final int INIT_NPC_COUNT = 5;
+    /**
+     * Lower bound on residents.
+     *
+     * Resident generation is a required step whose completion test is "resident rows > 0" (see
+     * {@code WorldInitStatusService#liveSatisfied}). Allowing zero would make that step unsatisfiable forever
+     * and leave the world stuck at "not initialised" with nothing on screen explaining why, so the floor is
+     * one person rather than "zero means skip".
+     */
+    public static final int MIN_NPC_COUNT = 1;
 
-    /** 核心角色默认人数（未显式指定时按 6 位生成：1 位主角 + 5 位重要配角） */
+    /** Cast size when the caller does not name one: one lead plus five supporting characters. */
     static final int INIT_CAST_COUNT = 6;
 
-    /** 核心角色人数上限（一次初始化最多造这么多主角级角色，防止误填烧掉过多 AI 额度） */
+    /** Upper bound on cast size; one initialisation should not burn quota on a mistyped number. */
     static final int MAX_CAST_COUNT = 20;
 
-    /** 普通居民人数上限 */
+    /** Upper bound on residents. */
     static final int MAX_NPC_COUNT = 40;
 
     /**
-     * 单次初始化的运行参数（世界规模）。
+     * Run parameters of one initialisation (world scale).
      *
-     * <p>为什么单独收成一个 record 而不是给每个方法加两个 int：核心角色与普通居民人数会同时穿过
-     * {@link #runInit} / {@link #runStep} / {@link #executeStep} 三层，逐个加参会让签名越来越长，
-     * 且后续再想加「是否生成地图」这类开关时又要全链路改一遍。收成参数对象后，新增开关只改这一处。</p>
+     * A parameter object rather than two extra ints per method: both counts travel through
+     * {@link #runInit}, {@link #runStep} and {@link #executeStep}, so per-method arguments grow the
+     * signatures three times over, and the next switch ("generate a map at all") would repeat the exercise.
+     * Collecting them here keeps every later switch to one edit.
      *
-     * @param castCount 核心角色目标人数（&lt;=0 或越界时回落到默认值，上限 {@link #MAX_CAST_COUNT}）
+     * @param castCount target cast size; 0 or less falls back to {@link #INIT_CAST_COUNT}, values above
+     *                  {@link #MAX_CAST_COUNT} are clamped
      *
-     * @param npcCount 普通居民目标人数（&lt;0 时回落到默认值，上限 {@link #MAX_NPC_COUNT}）
+     * @param npcCount target resident count; negative means "not provided" and follows the cast size, so a
+     *                 world of N core characters starts with N residents. Explicit values are clamped into
+     *                 [{@link #MIN_NPC_COUNT}, {@link #MAX_NPC_COUNT}].
      */
     public record InitRunOptions(int castCount, int npcCount) {
 
-        /** 默认规模（与历史行为一致：普通居民 5 人，核心角色由本版起可控） */
-        public static final InitRunOptions DEFAULT = new InitRunOptions(INIT_CAST_COUNT, INIT_NPC_COUNT);
+        /** Default scale: cast size {@link #INIT_CAST_COUNT} and the same number of residents. */
+        public static final InitRunOptions DEFAULT = new InitRunOptions(INIT_CAST_COUNT, -1);
 
         /**
-         * 规整人数区间。
+         * Normalises both counts.
          *
-         * <p>容错放在构造器而不是调用方：API 层、命令行、内部重试三条入口都可能传 0 / 负数 /
-         * 超大值，逐个入口校验迟早漏一个，最终表现为「AI 生成 0 个角色」或「一次生成 500 个」。</p>
+         * Validation lives in the constructor because three entry points (interface, command line, internal
+         * retry) can each pass 0, a negative number or an absurd one, and checking at every call site
+         * eventually misses one: the symptom is "AI generated no characters" or "it generated 500 at once".
+         *
+         * The two counts read differently on zero. Cast zero means "not specified". Resident zero is a
+         * caller explicitly asking for no residents, which leaves the required resident step unsatisfiable,
+         * so it lands on the floor of one. A negative resident count means "not specified" and follows the
+         * cast size, because a world with eight core characters and five residents reads as under-populated
+         * once the relation web leaves open slots for about that many people.
          */
         public InitRunOptions {
             castCount = castCount <= 0 ? INIT_CAST_COUNT : Math.min(castCount, MAX_CAST_COUNT);
-            npcCount = npcCount < 0 ? INIT_NPC_COUNT : Math.min(npcCount, MAX_NPC_COUNT);
+            npcCount = npcCount < 0 ? clampNpcCount(castCount) : clampNpcCount(npcCount);
+        }
+
+        /**
+         * Clamps a resident count into the allowed range.
+         *
+         * @param npcCount target count
+         *
+         * @return the count inside [{@link #MIN_NPC_COUNT}, {@link #MAX_NPC_COUNT}]
+         */
+        public static int clampNpcCount(int npcCount) {
+            return Math.max(MIN_NPC_COUNT, Math.min(npcCount, MAX_NPC_COUNT));
         }
     }
 
@@ -168,13 +197,60 @@ public class WorldInitService {
     private static final int HISTORY_MAX = 8000;
 
     /**
-     * 角色卡生成与建档计数（入边批次：原直连 {@code CharacterCardService} / {@code CharacterService}）。
+     * 起始历法的确定性偏移上限（游戏日）。
+     *
+     * <p>AI 推断本身不稳定：同一份设定可能给出同一天，换模型又可能给出完全不同的粒度。
+     * 用世界身份算一个 ±45 天的偏移，把「新世界的起始历法必须彼此不同」变成可测的确定事实
+     * （45 天约一个半月，只挪月日、不动年代判断）。</p>
+     */
+    static final int MAX_START_OFFSET_DAYS = 45;
+
+    /** 地点提取输入上限（世界观多分节拼装后的总长；超出只截尾，不截地理） */
+    static final int LOCATION_SOURCE_MAX = 8000;
+
+    /** 按角色档案补地点时，单个世界最多补这么多条（防一次初始化把地点表刷爆） */
+    static final int MAX_RECONCILED_LOCATIONS = 12;
+
+    /** 单个角色档案里最多取这么多个场所 */
+    static final int MAX_VENUES_PER_CHARACTER = 6;
+
+    /** 角色档案里可能出现「在哪讨生活」的锚点行 */
+    private static final String[] VENUE_ANCHORS = {"身份：", "身份:", "出身：", "出身:", "职业：", "职业:"};
+
+    /**
+     * 场所后缀（场所名词形的右半部分）。
+     *
+     * <p>只收「字号+行业后缀」这种固定构词，不做通用名词抽取——这条规则要的是精确，
+     * 不是召回：漏一个不影响世界运行，误补一条脏地点会让地图与在场判定一起变脏。</p>
+     */
+    private static final String[] VENUE_SUFFIXES = {
+            "药铺", "药堂", "医馆", "铁匠铺", "木匠铺", "铺子", "米行", "粮行", "茶楼", "茶馆",
+            "酒肆", "酒铺", "客栈", "当铺", "布庄", "绸缎庄", "油坊", "磨坊", "染坊", "酒坊",
+            "豆腐坊", "作坊", "工坊", "书院", "学堂", "衙门", "粮仓", "渡口", "码头", "船坞"
+    };
+
+    /** 字号最多取这么多个字（再长就不是字号，是句子） */
+    private static final int VENUE_PREFIX_MAX = 3;
+
+    /** 字号向左的停止字（行政/方位/虚词：出现即说明左边不再是字号的一部分） */
+    private static final String VENUE_PREFIX_BOUNDARY =
+            "镇村县城市街巷路府州郡省国在到往去回从向离的了和与及、，。：；！？（）()【】「」 ";
+
+    /**
+     * 前缀里的句子成分（动词/虚词/代词）：是最左一个「不是字号」的字。
+     *
+     * <p>与 {@link #VENUE_PREFIX_BOUNDARY} 的分工：边界字决定「往回取到哪儿停」，
+     * 这张表决定「取回来的三字里哪一段不是字号」。实测「出身：家里是开豆腐坊的」按边界字
+     * 一路回退到行首，取到「家是开」——三个字都不在边界表里，但整段是句子。</p>
+     */
+    private static final String VENUE_PREFIX_STOP = "是有开了在的和与及就也都很挺他她它我你您";
+
+    /**
+ * 角色卡生成与建档计数（入边批次：原直连 {@code CharacterCardService} / {@code CharacterService}）。
      */
     private final CharacterCommandPort characterProvisionPort;
-    /** 关系拓扑供给端口（原直连 {@code CharacterRelationService}）。 */
-    private final RelationProvisionPort relationProvisionPort;
-    /** 普通居民供给端口（原直连 {@code OrdinaryNpcService}）。 */
-    private final CrowdProvisionPort crowdProvisionPort;
+    /** NPC 播种端口（字段字典 / 居民草稿与入库 / 关系拓扑，四步同一入口）。 */
+    private final NpcProvisionPort npcProvisionPort;
     private final WorldRuntimePort worldRuntimePort;
     /** 知识库写入端口（P128；：世界设定同步 / 人物卡同步 / 原始文档 / 向量化四件事）。 */
     private final KnowledgeIngestPort knowledgeIngestPort;
@@ -188,11 +264,11 @@ public class WorldInitService {
     private final UsageMeter usageMeter;
     /** AI 追踪（P25；：替代 AiCallContext 静态调用）。 */
     private final TraceContextPort traceContextPort;
-    private final com.holzyn.actor.shared.port.WorldSettingPort worldSettingPort;
+    private final com.holzyn.actor.shared.port.world.WorldSettingPort worldSettingPort;
     private final ObjectMapper objectMapper;
 
-    /** 地图生成端口（M1：AI 地图生成 + 住所；初始化第 5 步调用，机制兜底不阻断） */
-    private final com.holzyn.actor.shared.port.MapGenerationPort worldMapGenerationService;
+    /** 地图生成端口（AI 地图生成 + 住所；初始化第 5 步调用，机制兜底不阻断） */
+    private final com.holzyn.actor.shared.port.map.MapGenerationPort worldMapGenerationService;
 
     /**
      * 角色阵容生成端口（初始化第 ② 步「生成角色」复用它现成的 character 工作流）。
@@ -206,17 +282,15 @@ public class WorldInitService {
      *
      * <p>未装配（{@code getIfAvailable() == null}）时该步退化为「按现有角色数判定」，其余步骤照常。</p>
      */
-    private final org.springframework.beans.factory.ObjectProvider<com.holzyn.actor.shared.port.WorldGenCastPort>
+    private final org.springframework.beans.factory.ObjectProvider<com.holzyn.actor.shared.port.worldgen.WorldGenCastPort>
             worldGenCastPortProvider;
 
     /**
-     * 真实地图管线（S1–S5，写 actor_world_map / actor_map_feature / actor_npc_routine）。
-     *
-     * <p>字段注入（{@code required=false}）而不是构造器参数：AGENTS §8.1.2 禁止改既有构造器签名。
-     * 未装配时初始化照常完成，只是不会自动产出真实地图（退化为「页面点生成地图」的旧行为）。</p>
+     * 真实地图管线（S1–S5，写 actor_world_map / actor_map_feature / actor_npc_routine）。字段注入（{@code
+     * required=false}）而不是构造器参数：AGENTS §8.1.2 禁止改既有构造器签名。
      */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.holzyn.actor.shared.port.MapGenerationPort mapGenOrchestrator;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.holzyn.actor.shared.port.map.MapGenerationPort mapGenOrchestrator;
 
     /**
      * 开局供给（V1.2 M×I 对接）：初始化末尾给新世界的角色发随身家伙、给地点铺货。
@@ -226,18 +300,15 @@ public class WorldInitService {
      * 只挂打开时，整世界第一次跑起来时所有人都是赤手空拳，直到用户关掉再打开一次才补上。
      * 供给本身按 {@code provision:{holder}:{item}:{bag|worn}} 幂等，重复调用是 no-op。</p>
      */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.holzyn.actor.shared.port.ItemProvisionPort itemProvisionPort;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.holzyn.actor.shared.port.item.ItemProvisionPort itemProvisionPort;
 
     /**
-     * 开局家族与基因建档（第 ⑤ 步）。
-     *
-     * <p>字段注入（{@code required=false}）而不是构造器参数：本类构造器由
-     * {@code @RequiredArgsConstructor} 生成，AGENTS 8.1.2 禁止改既有构造器签名
-     * （会打断既有测试的构造点）。未装配时第 ⑤ 步直接跳过，不影响其余步骤。</p>
+     * 开局家族与基因建档（第 ⑤ 步）。字段注入（{@code required=false}）而不是构造器参数：本类构造器由 {@code @RequiredArgsConstructor} 生成，AGENTS 8.1.2
+     * 禁止改既有构造器签名 （会打断既有测试的构造点）。
      */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.holzyn.actor.shared.port.GrowthLineagePort growthLineagePort;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.holzyn.actor.shared.port.growth.GrowthLineagePort growthLineagePort;
 
     /**
      * 初始化状态服务（步骤状态行 + 完成度判定 + 严格顺序门禁的数据源）。
@@ -251,6 +322,25 @@ public class WorldInitService {
     private WorldInitStatusService worldInitStatusService;
 
     /**
+     * 世界记忆端口（编年史的「世界诞生」锚点）。
+     *
+     * <p><b>为什么初始化路径也要补这一条</b>：编年史的另外两条通路都不覆盖「第一天」——
+     * 每日批量提炼要等游戏日 01:00，即时提炼只吃重要度达阈值的世界事件。于是世界从上午开局、
+     * 连续跑 8 小时（08:00→16:10、194 条时间线记录），编年史仍然是 0 条：用户点开「编年史」
+     * 看到的是空白，等于「这个世界没有历史」。世界诞生是世界史的第一条事实，它与后续条目
+     * 是否提炼无关，属于静态锚点，必须在这里写。</p>
+     *
+     * <p><b>为什么是 {@link org.springframework.beans.factory.ObjectProvider} 构造器参数</b>：
+     * 与本类的 {@code worldGenCastPortProvider} 同因——字段注入会被 R03（禁止 {@code @Autowired}
+     * 字段）记成新增违规，而「世界记忆」实现由 world 模块的插件配置提供，直接注入实现类型会在
+     * 纯 project 装配（单测、未挂世界）下起不来。{@code ObjectProvider} 构造期只登记提供者，
+     * 解析不到就跳过（初始化其余步骤照常）。</p>
+     */
+    private final org.springframework.beans.factory.ObjectProvider<com.holzyn.actor.shared.port.world.WorldMemoryPort>
+            worldMemoryPortProvider;
+
+
+    /**
      * 角色阵容生成端口的延迟解析入口（与构造器参数配套，见字段注释）。
      *
      * <p>每次调用都走 {@code getIfAvailable()}：插件未装配时返回 {@code null}，
@@ -258,15 +348,15 @@ public class WorldInitService {
      *
      * @return 端口实现；未装配返回 {@code null}
      */
-    private com.holzyn.actor.shared.port.WorldGenCastPort worldGenCastPort() {
+    private com.holzyn.actor.shared.port.worldgen.WorldGenCastPort worldGenCastPort() {
         return worldGenCastPortProvider == null ? null : worldGenCastPortProvider.getIfAvailable();
     }
 
     /**
-     * 玩家同构（V1.2 M0 §4.4.3 / R4）：初始化末尾幂等创建 {@code controller='player'} 的
+ * 玩家同构（V1.2 §4.4.3）：初始化末尾幂等创建 {@code controller='player'} 的
      * {@code actor_profile} 行。
      *
-     * <p><b> 入边批次</b>：原为 {@code @Autowired(required=false)} 字段直连
+ * <p><b> 入边批次</b>：原为 {@code @Autowired(required=false)} 字段直连
      * {@code PlayerCharacterService}（npc 实体），现改走 {@link CharacterCommandPort#ensurePlayerCharacter}——
      * 端口在「开关关闭/未装配/建行失败」时同样返回 {@code null}，语义不变；
      * 顺带把这一个 {@code @Autowired} 字段从 ArchUnit 冻结台账里消掉（构造注入，不再记违规）。</p>
@@ -318,42 +408,122 @@ public class WorldInitService {
      */
     public WorldInitResultVO runInit(Long userId, Long projectId, boolean rebuild, WorkflowLog wf,
                                      InitRunOptions options) {
+        try (com.holzyn.actor.shared.i18n.RequestLanguage.Scope ignored =
+                     com.holzyn.actor.shared.i18n.RequestLanguage.scope(worldLanguage(projectId))) {
+            return runInitScoped(userId, projectId, rebuild, wf, options);
+        }
+    }
+
+    private WorldInitResultVO runInitScoped(Long userId, Long projectId, boolean rebuild, WorkflowLog wf,
+                                            InitRunOptions options) {
         long taskStart = System.currentTimeMillis();
         InitRunOptions opts = options == null ? InitRunOptions.DEFAULT : options;
-        info(wf, "[世界初始化] 任务开始：项目=" + projectId + "，模式=" + (rebuild ? "全量重建" : "跳过已生成（幂等）")
-                + "，规模=核心角色 " + opts.castCount() + " 位 / 普通居民 " + opts.npcCount() + " 位");
+        info(wf, text("[世界初始化] 任务开始：项目=" + projectId + "，模式="
+                + (rebuild ? "全量重建" : "跳过已生成（幂等）")
+                + "，规模=核心角色 " + opts.castCount() + " 位 / 普通居民 " + opts.npcCount() + " 位",
+                "[World init] Task started: world=" + projectId + ", mode="
+                        + (rebuild ? "full rebuild" : "skip what exists")
+                        + ", scale=" + opts.castCount() + " core characters / " + opts.npcCount() + " residents"));
         RunAccumulator acc = new RunAccumulator();
         boolean aborted = false;
         for (WorldInitStep step : WorldInitStep.values()) {
             if (aborted) {
-                info(wf, "[世界初始化] 已中止，跳过第 " + step.index() + " 步「" + step.label()
-                        + "」（前置必需步骤未完成，严格顺序不允许继续）");
+                info(wf, text("[世界初始化] 已中止，跳过第 " + step.index() + " 步「" + label(step)
+                                + "」（前置必需步骤未完成，严格顺序不允许继续）",
+                        "[World init] Aborted, skipping step " + step.index() + " \"" + label(step)
+                                + "\": an earlier required step did not finish and the order is strict"));
                 continue;
             }
             if (!rebuild && satisfied(projectId, step)) {
-                info(wf, "[世界初始化] 第 " + step.index() + " 步「" + step.label()
-                        + "」数据已存在，跳过（需要重做请切「全量重建」）");
+                // A skipped step still has to appear in the result: the relation count is read back
+                // from the table, otherwise an idempotent rerun reports zero relations for a world
+                // that has them.
+                if (step == WorldInitStep.RELATIONS) {
+                    acc.relations = worldInitStatusService == null
+                            ? 0 : worldInitStatusService.relationRowCount(projectId);
+                }
+                info(wf, text("[世界初始化] 第 " + step.index() + " 步「" + label(step)
+                                + "」数据已存在，跳过（需要重做请切「全量重建」）",
+                        "[World init] Step " + step.index() + " \"" + label(step)
+                                + "\" already has data, skipped (switch to a full rebuild to redo it)"));
                 continue;
             }
-            stage(wf, step.label(), step.index(), WorldInitStep.total());
+            stage(wf, label(step), step.index(), WorldInitStep.total());
             StepOutcome outcome = executeStep(userId, projectId, step, rebuild, wf, acc, opts);
             if (!outcome.ok() && step.required()) {
                 aborted = true;
-                info(wf, "[世界初始化] 第 " + step.index() + " 步「" + step.label()
-                        + "」是必需步骤且执行失败：后续步骤不再执行（修复后可从本步继续）");
+                info(wf, text("[世界初始化] 第 " + step.index() + " 步「" + label(step)
+                                + "」是必需步骤且执行失败：后续步骤不再执行（修复后可从本步继续）",
+                        "[World init] Step " + step.index() + " \"" + label(step)
+                                + "\" is required and failed: later steps are not run (fix it and continue"
+                                + " from this step)"));
             }
         }
         if (!aborted) {
             ensurePlayerCharacter(projectId, userId, wf);
             provisionOpeningItems(projectId, wf);
+            recordWorldBirth(projectId, acc, wf);
         }
-        info(wf, "[世界初始化] 任务结束：耗时 " + (System.currentTimeMillis() - taskStart) + "ms，" + acc.summary());
+        info(wf, text("[世界初始化] 任务结束：耗时 " + (System.currentTimeMillis() - taskStart) + "ms，" + acc.summary(),
+                "[World init] Task finished in " + (System.currentTimeMillis() - taskStart) + " ms; "
+                        + acc.summary()));
         return new WorldInitResultVO(projectId, acc.locations, acc.cast, acc.cards, acc.npcs, acc.relations,
-                acc.gameTimeText == null ? "未设置" : acc.gameTimeText, acc.vectorized);
+                acc.gameTimeText == null ? text("未设置", "not set") : acc.gameTimeText, acc.vectorized);
     }
 
     /**
-     * 初始化末尾确保玩家角色存在（V1.2 M0；失败不阻断世界初始化）。
+     * Text for the init console in the language in scope.
+     *
+     * <p>The scope is the world's own content language, published by the entry points below, so every
+     * line of a world's initialisation console reads in that world's language instead of Chinese
+     * inside an English interface.</p>
+     *
+     * @param chinese text for Chinese worlds
+     *
+     * @param english text for English worlds
+     *
+     * @return the matching text
+     */
+    private static String text(String chinese, String english) {
+        return com.holzyn.actor.shared.i18n.LocalizedText.current(chinese, english);
+    }
+
+    /**
+     * Step label in the language in scope.
+     *
+     * @param step step definition
+     *
+     * @return the Localised label
+     */
+    private static String label(WorldInitStep step) {
+        return step.label(com.holzyn.actor.shared.i18n.RequestLanguage.resolve(
+                com.holzyn.actor.shared.view.ContentLanguage.DEFAULT));
+    }
+
+    /**
+     * Content language of the world being initialised.
+     *
+     * <p>Falls back to whatever language is already in scope, then to the default: a missing setting
+     * must never stop an initialisation, only render it in the fallback language.</p>
+     *
+     * @param projectId world being initialised, may be null
+     *
+     * @return the language to render this run in
+     */
+    private com.holzyn.actor.shared.view.ContentLanguage worldLanguage(Long projectId) {
+        if (projectId == null || worldSettingPort == null) {
+            return com.holzyn.actor.shared.i18n.RequestLanguage.resolve(null);
+        }
+        try {
+            com.holzyn.actor.shared.view.ContentLanguage language = worldSettingPort.contentLanguage(projectId);
+            return language == null ? com.holzyn.actor.shared.i18n.RequestLanguage.resolve(null) : language;
+        } catch (RuntimeException e) {
+            return com.holzyn.actor.shared.i18n.RequestLanguage.resolve(null);
+        }
+    }
+
+    /**
+ * 初始化末尾确保玩家角色存在（V1.2；失败不阻断世界初始化）。
      *
      * @param projectId 项目 ID
      *
@@ -370,12 +540,129 @@ public class WorldInitService {
             if (playerId != null) {
                 var player = characterRepository.profileOf(playerId);
                 String name = player == null ? ("npc:" + playerId) : player.name();
-                info(wf, "[世界初始化] 玩家角色就绪：" + name + "（npc:" + playerId + "）");
+                info(wf, text("[世界初始化] 玩家角色就绪：" + name + "（npc:" + playerId + "）",
+                        "[World init] Player character ready: " + name + " (npc:" + playerId + ")"));
+                assignPlayerStartingPlace(projectId, playerId, wf);
             }
         } catch (Exception e) {
             log.warn("[世界初始化] 玩家角色创建失败（不影响世界初始化，下次对话入口重试）: project={} : {}",
                     projectId, e.getMessage());
-            info(wf, "[世界初始化] 玩家角色创建失败（可继续，进入对话时会重试）：" + e.getMessage());
+            info(wf, text("[世界初始化] 玩家角色创建失败（可继续，进入对话时会重试）：" + e.getMessage(),
+                    "[World init] Player character creation failed (continuing; the dialogue entry retries): "
+                            + e.getMessage()));
+        }
+    }
+
+    /**
+     * 给玩家角色一个真实存在的落脚点（地点表里的地标，已有地点则不改）。
+     *
+     * <p><b>为什么必须有这一步</b>：玩家角色行是「人」，但没有 location 时，所有按地点联动的
+     * 能力（在场感知、同地点对话、直播状态行、地图落位）都只能退化成占位文案——实测直播里
+     * 出现了一个世界里根本不存在的「驻地」。初始化末尾地点表已经稳定，这里把它落到最重要的
+     * 那处地点（同重要度取排序靠前者，即地标/镇口一类），玩家一进世界就站在某个真实的去处。</p>
+     *
+     * @param projectId 项目 ID
+     *
+     * @param playerId  玩家角色 ID
+     *
+     * @param wf        工作流日志（可空）
+     */
+    private void assignPlayerStartingPlace(Long projectId, Long playerId, WorkflowLog wf) {
+        try {
+            List<WorldLocationView> locations = worldSeedPort.locationsOf(projectId);
+            WorldLocationView entry = null;
+            for (WorldLocationView location : locations) {
+                if (location == null || location.id() == null) {
+                    continue;
+                }
+                if (entry == null
+                        || (location.importance() == null ? 0 : location.importance())
+                        > (entry.importance() == null ? 0 : entry.importance())
+                        || ((location.importance() == null ? 0 : location.importance())
+                        == (entry.importance() == null ? 0 : entry.importance())
+                        && (location.sortOrder() == null ? 0 : location.sortOrder())
+                        < (entry.sortOrder() == null ? 0 : entry.sortOrder()))) {
+                    entry = location;
+                }
+            }
+            if (entry == null) {
+                return;
+            }
+            // 名字和 ID 一起写：只写 ID 时 `actor_character.location` 仍是空串，读的人
+            // （直播状态行/角色卡/世界日志）拼「位于 X」就拼不出来，玩家明明站在石桥却显示「还没落脚」。
+            var before = characterRepository.profileOf(playerId);
+            boolean located = before != null
+                    && ((before.locationId() != null)
+                    || (before.location() != null && !before.location().isBlank()));
+            if (!located) {
+                characterProvisionPort.applyWhereabouts(playerId, entry.name(), entry.id(),
+                        before == null ? null : before.currentActivity());
+            }
+            info(wf, text("[世界初始化] 玩家落脚点：" + entry.name() + "（世界地标）",
+                    "[World init] Player starts at " + entry.name() + " (a landmark of this world)"));
+        } catch (Exception e) {
+            log.warn("[世界初始化] 玩家落脚点写入失败（不影响初始化）: project={} : {}", projectId, e.getMessage());
+        }
+    }
+
+    /**
+     * 初始化末尾写入「世界诞生」编年史条目（幂等；失败不阻断世界初始化）。
+     *
+     * <p>编年史是给玩家读的世界史，第一条必须是「这个世界从哪儿开始」——世界名、时代、
+     * 有几处去处、住着多少人。它不依赖任何 AI 提炼：像「世界诞生」这种事实不需要模型总结。</p>
+     *
+     * @param projectId 项目 ID
+     *
+     * @param acc       本次初始化累加器（规模信息）
+     *
+     * @param wf        工作流日志（可空）
+     */
+    private void recordWorldBirth(Long projectId, RunAccumulator acc, WorkflowLog wf) {
+        com.holzyn.actor.shared.port.world.WorldMemoryPort worldMemoryPort =
+                worldMemoryPortProvider == null ? null : worldMemoryPortProvider.getIfAvailable();
+        if (worldMemoryPort == null) {
+            return;
+        }
+        try {
+            WorldSettingView setting = worldSeedPort.latestSetting(projectId);
+            boolean english = com.holzyn.actor.shared.i18n.LocalizedText.isEnglish(
+                    com.holzyn.actor.shared.i18n.RequestLanguage.current());
+            String worldName = setting == null || setting.getName() == null || setting.getName().isBlank()
+                    ? text("这个世界", "this world") : setting.getName().trim();
+            String era = setting == null || setting.getEra() == null || setting.getEra().isBlank()
+                    ? "" : setting.getEra().trim() + (english ? ". " : "，");
+            int locations = worldSeedPort.locationsOf(projectId).size();
+            StringBuilder content = new StringBuilder();
+            if (english) {
+                content.append(era).append("The story of ").append(worldName).append(" begins here.");
+                content.append(" The town now holds ").append(locations).append(" places");
+                if (acc != null && acc.cast > 0) {
+                    content.append(", ").append(acc.cast).append(" named characters");
+                }
+                if (acc != null && acc.npcs > 0) {
+                    content.append(" and ").append(acc.npcs).append(" ordinary residents");
+                }
+                content.append(".");
+            } else {
+                content.append(era).append("「").append(worldName).append("」的故事从这里开始。");
+                content.append("此时镇上有 ").append(locations).append(" 处去处");
+                if (acc != null && acc.cast > 0) {
+                    content.append("，").append(acc.cast).append(" 位有名有姓的人物");
+                }
+                if (acc != null && acc.npcs > 0) {
+                    content.append("，另有 ").append(acc.npcs).append(" 位寻常居民");
+                }
+                content.append("。");
+            }
+            boolean wrote = worldMemoryPort.recordWorldGenChronicle(projectId,
+                    text("世界诞生 · ", "The world begins · ") + worldName, content.toString());
+            if (wrote) {
+                log.info("[世界初始化] 已写入世界诞生编年史：project={} name={}", projectId, worldName);
+                info(wf, text("[世界初始化] 已写入编年史首条「世界诞生 · " + worldName + "」",
+                        "[World init] First chronicle entry written: \"The world begins · " + worldName + "\""));
+            }
+        } catch (Exception e) {
+            log.warn("[世界初始化] 世界诞生编年史写入失败（不影响初始化）: project={} : {}", projectId, e.getMessage());
         }
     }
 
@@ -390,23 +677,45 @@ public class WorldInitService {
      * @param wf        工作流日志（可空）
      */
     private void provisionOpeningItems(Long projectId, WorkflowLog wf) {
-        if (itemProvisionPort == null) {
-            return;
-        }
         try {
-            com.holzyn.actor.shared.dto.ProvisionReportView report =
+            // The seeded catalogue names its currency after copper cash; this is the one moment the
+            // world's own age is known and the catalogue row can be relabelled for it.
+            itemProvisionPort.relabelCurrency(projectId, eraLevelOf(projectId));
+            com.holzyn.actor.shared.dto.project.ProvisionReportView report =
                     itemProvisionPort.provision(projectId, 0L);
             if (report == null || report.noop()) {
                 return;
             }
-            String line = "[世界初始化] 开局供给：角色 " + report.characters() + " 位 / 地点 "
-                    + report.locations() + " 处 / 发放 " + report.grants() + " 笔 / 上身 "
-                    + report.worn() + " 件";
+            String line = text("[世界初始化] 开局供给：角色 " + report.characters() + " 位 / 地点 "
+                            + report.locations() + " 处 / 发放 " + report.grants() + " 笔 / 上身 "
+                            + report.worn() + " 件",
+                    "[World init] Opening provisions: " + report.characters() + " characters / "
+                            + report.locations() + " places / " + report.grants() + " grants / "
+                            + report.worn() + " worn");
             log.info("{}", line);
             info(wf, line);
         } catch (Exception e) {
             log.warn("[世界初始化] 开局供给失败（不影响世界初始化，下次打开世界会补）: project={} : {}",
                     projectId, e.getMessage());
+        }
+    }
+
+    /**
+     * 世界声明的时代档（读世界设定摘要里的 {@code tech_level}；读不到返回空串）。
+     *
+     * @param projectId 项目 ID
+     *
+     * @return 时代档（premodern / industrial / modern / future / fantasy），未知为空串
+     */
+    private String eraLevelOf(Long projectId) {
+        try {
+            WorldSettingView setting = projectId == null ? null : worldSeedPort.latestSetting(projectId);
+            String text = com.holzyn.actor.shared.util.WorldSettingDigest.render(
+                    setting, com.holzyn.actor.shared.util.WorldSettingDigest.Budget.SCENE);
+            return com.holzyn.actor.shared.util.WorldProfile.levelOf(text);
+        } catch (RuntimeException e) {
+            log.debug("[世界初始化] 读取时代档失败：{}", e.getMessage());
+            return "";
         }
     }
 
@@ -458,25 +767,66 @@ public class WorldInitService {
      */
     public WorldInitResultVO runStep(Long userId, Long projectId, String stepCode, boolean rebuild, WorkflowLog wf,
                                      InitRunOptions options) {
+        try (com.holzyn.actor.shared.i18n.RequestLanguage.Scope ignored =
+                     com.holzyn.actor.shared.i18n.RequestLanguage.scope(worldLanguage(projectId))) {
+            return runStepScoped(userId, projectId, stepCode, rebuild, wf, options);
+        }
+    }
+
+    private WorldInitResultVO runStepScoped(Long userId, Long projectId, String stepCode, boolean rebuild,
+                                            WorkflowLog wf, InitRunOptions options) {
         WorldInitStep step = WorldInitStep.of(stepCode)
-                .orElseThrow(() -> new BizException(400, "未知的初始化步骤：" + stepCode));
+                .orElseThrow(() -> new BizException(400, text("未知的初始化步骤：", "Unknown initialisation step: ")
+                        + stepCode));
         // 同一世界同一时刻只允许一个初始化步骤在执行：刷新页面会让前端重新发起当前步骤，
         // 若不拦，同一个 AI 步骤会被跑两遍（既烧钱又可能写重）。前端收到 409 后改为轮询等它结束。
         if (isInitRunning(projectId)) {
-            throw new BizException(409, "「" + step.label()
-                    + "」这一步正在执行中（可能由上一个页面发起），请等待它结束后刷新状态");
+            throw new BizException(409, text("「" + label(step)
+                            + "」这一步正在执行中（可能由上一个页面发起），请等待它结束后刷新状态",
+                    "Step \"" + label(step) + "\" is already running (the previous page may have started it);"
+                            + " wait for it to finish and refresh"));
         }
         ensurePreviousRequiredSatisfied(projectId, step);
         RunAccumulator acc = new RunAccumulator();
-        stage(wf, step.label(), step.index(), WorldInitStep.total());
+        stage(wf, label(step), step.index(), WorldInitStep.total());
         StepOutcome outcome = executeStep(userId, projectId, step, rebuild, wf, acc,
                 options == null ? InitRunOptions.DEFAULT : options);
         if (!outcome.ok()) {
-            throw new BizException(400, "第 " + step.index() + " 步「" + step.label() + "」执行失败："
-                    + outcome.message());
+            throw new BizException(400, text("第 " + step.index() + " 步「" + label(step) + "」执行失败：",
+                    "Step " + step.index() + " \"" + label(step) + "\" failed: ") + outcome.message());
         }
+        finalizeIfComplete(userId, projectId, acc, wf);
         return new WorldInitResultVO(projectId, acc.locations, acc.cast, acc.cards, acc.npcs, acc.relations,
-                acc.gameTimeText == null ? "未设置" : acc.gameTimeText, acc.vectorized);
+                acc.gameTimeText == null ? text("未设置", "not set") : acc.gameTimeText, acc.vectorized);
+    }
+
+    /**
+     * Runs the closing steps once the wizard reports the world complete.
+     *
+     * The step-by-step endpoint used to stop after the last step, so a world built through the wizard
+     * never got a player character, an opening kit or its first chronicle entry - and its currency row
+     * stayed named after copper cash. Every closing step is idempotent, so re-running on later steps
+     * costs a few reads and changes nothing.
+     *
+     * @param userId    player whose character is ensured
+     * @param projectId world being initialised
+     * @param acc       counters of the step just run, used for the chronicle wording
+     * @param wf        workflow log, may be null
+     */
+    private void finalizeIfComplete(Long userId, Long projectId, RunAccumulator acc, WorkflowLog wf) {
+        if (worldInitStatusService == null) {
+            return;
+        }
+        try {
+            if (!worldInitStatusService.refreshStatus(projectId).complete()) {
+                return;
+            }
+            ensurePlayerCharacter(projectId, userId, wf);
+            provisionOpeningItems(projectId, wf);
+            recordWorldBirth(projectId, acc, wf);
+        } catch (RuntimeException e) {
+            log.warn("[世界初始化] 收尾步骤失败（不影响已完成的步骤）: project={} : {}", projectId, e.getMessage());
+        }
     }
 
     /**
@@ -585,26 +935,42 @@ public class WorldInitService {
                 case WORLDVIEW: {
                     ok = liveSatisfied(projectId, step);
                     count = ok ? 1 : 0;
-                    message = ok ? "世界观设定已就绪（名称与分节内容完整）"
-                            : "世界观设定不完整：请至少填写名称与 3 个分节（地理/势力/规则/文化/历史/补充）";
+                    message = ok
+                            ? text("世界观设定已就绪（名称与分节内容完整）",
+                            "World setting is ready (name and sections are complete)")
+                            : text("世界观设定不完整：请至少填写名称与 3 个分节（地理/势力/规则/文化/历史/补充）",
+                            "World setting is incomplete: fill in at least the name and three sections"
+                                    + " (geography, factions, rules, culture, history, notes)");
                     break;
                 }
                 case LOCATIONS: {
-                    int n = initLocations(userId, projectId, rebuild, wf);
-                    acc.locations = n;
-                    count = n;
-                    ok = n > 0 || liveSatisfied(projectId, step);
-                    message = ok ? "已生成世界观地点 " + n + " 个"
-                            : "未生成任何地点：请先补全世界观「地理设定」（为空或 AI 未返回有效结果）";
+                    LocationsOutcome locations = initLocations(userId, projectId, rebuild, wf);
+                    acc.locations = locations.saved();
+                    StepOutcome placed = describeLocationsStep(locations, liveSatisfied(projectId, step));
+                    count = placed.count();
+                    ok = placed.ok();
+                    message = placed.message();
                     break;
                 }
                 case CAST: {
                     int n = initCastCharacters(userId, projectId, rebuild, wf, options.castCount());
                     acc.cast = n;
+                    // 角色落库后补齐「角色档案点名的场所」：地点步只读世界观分节，而角色档案里
+                    // 常写着店铺/作坊/医馆（「身份：陈家药铺掌柜」），这些去处不在地点表里时，
+                    // 角色回自家铺子会连续失败（TARGET_NOT_FOUND）。
+                    acc.reconciledLocations = reconcileCastLocations(projectId, wf);
                     count = n;
                     ok = n > 0 || liveSatisfied(projectId, step);
-                    message = ok ? "已生成核心角色 " + n + " 位"
-                            : "未能生成角色：请确认已配置文本模型、且世界观设定已保存（第 1 步）";
+                    message = ok
+                            ? text("已生成核心角色 " + n + " 位"
+                                    + (acc.reconciledLocations > 0
+                                    ? "（按档案补齐地点 " + acc.reconciledLocations + " 处）" : ""),
+                            "Designed " + n + " core characters"
+                                    + (acc.reconciledLocations > 0
+                                    ? " (" + acc.reconciledLocations + " places added from their archives)" : ""))
+                            : text("未能生成角色：请确认已配置文本模型、且世界观设定已保存（第 1 步）",
+                            "No character was designed: check that a text model is configured and that the"
+                                    + " world setting is saved (step 1)");
                     break;
                 }
                 case CHARACTERS: {
@@ -615,8 +981,12 @@ public class WorldInitService {
                     // 把「部分建档」当成失败会因一次上游抖动而中止整个初始化，代价太大。
                     boolean complete = liveSatisfied(projectId, step);
                     ok = n > 0 || complete;
-                    message = complete ? "已生成角色卡 " + n + " 张（全部角色均已建档）"
-                            : "已建档 " + n + " 位，仍有角色缺档案（重试本步只补缺的）";
+                    message = complete
+                            ? text("已生成角色卡 " + n + " 张（全部角色均已建档）",
+                            "Generated " + n + " character cards (every character now has a profile)")
+                            : text("已建档 " + n + " 位，仍有角色缺档案（重试本步只补缺的）",
+                            "Archived " + n + " characters; some still have no profile (retrying fills only"
+                                    + " the missing ones)");
                     break;
                 }
                 case NPCS: {
@@ -624,8 +994,11 @@ public class WorldInitService {
                     acc.npcs = n;
                     count = n;
                     ok = n > 0 || liveSatisfied(projectId, step);
-                    message = ok ? "已生成普通 NPC " + n + " 个"
-                            : "未生成普通 NPC：字段字典或居民生成失败（需要先有地点与角色卡）";
+                    message = ok
+                            ? text("已生成普通 NPC " + n + " 个", "Generated " + n + " residents")
+                            : text("未生成普通 NPC：字段字典或居民生成失败（需要先有地点与角色卡）",
+                            "No resident was generated: the field dictionary or the resident run failed"
+                                    + " (places and character cards are required first)");
                     break;
                 }
                 case RELATIONS: {
@@ -633,19 +1006,26 @@ public class WorldInitService {
                     acc.relations = n;
                     count = n;
                     ok = n > 0 || liveSatisfied(projectId, step);
-                    message = ok ? "已生成关系 " + n + " 条"
-                            : "未生成任何关系：AI 未返回有效关系草稿（需要先有角色卡）";
+                    message = ok
+                            ? text("已生成关系 " + n + " 条", "Wrote " + n + " relations")
+                            : text("未生成任何关系：AI 未返回有效关系草稿（需要先有角色卡）",
+                            "No relation was written: the model returned no usable draft (character cards"
+                                    + " are required first)");
                     break;
                 }
                 case FAMILY: {
-                    com.holzyn.actor.shared.dto.FamilyGenesisView family =
+                    com.holzyn.actor.shared.dto.growth.FamilyGenesisView family =
                             initFamilyGenesis(userId, projectId, wf);
                     acc.family = family;
-                    count = family == null ? 0 : family.families();
+                    count = family == null ? 0 : family.genomes();
                     ok = true;
-                    message = family == null ? "家族与基因步骤已跳过（服务未装配）"
-                            : "家族 " + family.families() + " 簇（婚姻 " + family.marriages()
-                            + " 条 / 亲子 " + family.parentEdges() + " 条 / 基因 " + family.genomes() + " 份）";
+                    message = family == null
+                            ? text("家族与基因步骤已跳过（服务未装配）",
+                            "Family and genes step skipped (the service is not wired)")
+                            : text("基因建档 " + family.genomes() + " 份（补档案 " + family.profilesFixed()
+                                    + " 人；不落婚姻与亲子边）",
+                            "Stored " + family.genomes() + " genomes (filled " + family.profilesFixed()
+                                    + " archives; no marriage or parentage edge is created)");
                     break;
                 }
                 case WORLD_MAP: {
@@ -653,32 +1033,46 @@ public class WorldInitService {
                     acc.map = map;
                     count = map[0];
                     ok = true;
-                    message = "世界地图 " + map[0] + " 个区域 / " + map[1] + " 间住所（"
-                            + map[2] + " 人入住，" + (map[3] == 1 ? "AI" : "机制") + "）";
+                    message = text("世界地图 " + map[0] + " 个区域 / " + map[1] + " 间住所（"
+                                    + map[2] + " 人入住，" + (map[3] == 1 ? "AI" : "机制") + "）",
+                            "World map: " + map[0] + " regions, " + map[1] + " homes (" + map[2]
+                                    + " occupied, " + (map[3] == 1 ? "AI" : "mechanical") + ")");
                     break;
                 }
                 case WORLD_TIME: {
                     WorldTimeOutcome outcome = initWorldTime(userId, projectId, wf);
-                    acc.gameTimeText = outcome.text();
-                    count = "未设置".equals(outcome.text()) ? 0 : 1;
+                    boolean unset = WorldTimeOutcome.UNSET.equals(outcome.text());
+                    acc.gameTimeText = unset ? null : outcome.text();
+                    count = unset ? 0 : 1;
                     ok = count > 0 || liveSatisfied(projectId, step);
                     if (!ok) {
-                        message = "世界时间未能写入（AI 推断与兜底起点都失败）：请在设置页手动校准世界时间后重试";
+                        message = text("世界时间未能写入（AI 推断与兜底起点都失败）：请在设置页手动校准世界时间后重试",
+                                "World time could not be written (both the inference and the fallback start"
+                                        + " point failed): set it manually on the settings page and retry");
                     } else if (outcome.estimated()) {
-                        message = "世界时间已用兜底起点 " + outcome.text() + "（AI 推断未成功，可在设置页重新校准）";
+                        message = text("世界时间已用兜底起点 " + outcome.text() + "（AI 推断未成功，可在设置页重新校准）",
+                                "World time set to the fallback start " + outcome.text() + " (the inference did"
+                                        + " not succeed; it can be recalibrated on the settings page)");
                     } else {
-                        message = "世界时间已设置为 " + outcome.text();
+                        message = text("世界时间已设置为 " + outcome.text(),
+                                "World time set to " + outcome.text());
                     }
                     break;
                 }
                 case MACRO: {
-                    // 世界程度门禁：休闲/轻度档不生成宏观模板——"不该有的内容一次都不出现"，
-                    // 所以这里不是失败而是"按档位跳过"，跳过不算未完成（WorldInitStep.MACRO 本就是可选步）。
+                    // 世界模式门禁：日常世界不生成宏观模板——"不该有的内容一次都不出现"，
+                    // 所以这里不是失败而是"按模式跳过"，跳过不算未完成（WorldInitStep.MACRO 本就是可选步）。
+                    // 界面侧该步在日常世界直接不展示（WorldInitStep.visibleIn），这里保留跳过分支
+                    // 是为了兼容直接调接口与旧向导。
                     if (worldSettingPort != null && worldSettingPort.macroTemplateSkipped(projectId)) {
-                        String toneLabel = worldSettingPort.worldTone(projectId).label();
-                        String skipMsg = "该档位不生成宏观模板（世界程度：" + toneLabel + "），已按设定跳过";
-                        info(wf, "[世界初始化] 第 " + step.index() + " 步「" + step.label()
-                                + "」已跳过：" + skipMsg);
+                        String modeLabel = worldSettingPort.worldMode(projectId).label();
+                        String skipMsg = text("该模式不生成宏观模板（世界模式：" + modeLabel + "），已按设定跳过",
+                                "This world mode has no macro template (mode: " + modeLabel
+                                        + "), skipped as designed");
+                        info(wf, text("[世界初始化] 第 " + step.index() + " 步「" + label(step)
+                                        + "」已跳过：" + skipMsg,
+                                "[World init] Step " + step.index() + " \"" + label(step)
+                                        + "\" skipped: " + skipMsg));
                         // 直接落 SKIPPED 而不是 DONE：向导里要显示"跳过"而不是"完成"，
                         // 但它不是失败，也不影响"世界已初始化完成"的判定（可选步）。
                         if (state != null) {
@@ -689,13 +1083,18 @@ public class WorldInitService {
                     boolean done = false;
                     if (worldSettingPort != null) {
                         worldSettingPort.ensureMacroState(projectId);
-                        info(wf, "[世界初始化] 宏观社会模板已推导落位（"
-                                + worldSettingPort.macroTemplateName(projectId) + "）");
+                        info(wf, text("[世界初始化] 宏观社会模板已推导落位（"
+                                        + worldSettingPort.macroTemplateName(projectId) + "）",
+                                "[World init] Macro social template derived ("
+                                        + worldSettingPort.macroTemplateName(projectId) + ")"));
                         done = true;
                     }
                     count = done ? 1 : 0;
                     ok = true;
-                    message = done ? "宏观社会模板已落位" : "宏观模板服务未装配，已跳过";
+                    message = done
+                            ? text("宏观社会模板已落位", "Macro social template is in place")
+                            : text("宏观模板服务未装配，已跳过",
+                            "Macro template service is not wired, skipped");
                     break;
                 }
                 case KNOWLEDGE: {
@@ -703,11 +1102,14 @@ public class WorldInitService {
                     try {
                         synced = knowledgeIngestPort.syncWorldSetting(userId, projectId);
                         if (synced > 0) {
-                            info(wf, "[世界初始化-知识同步] 世界设定已同步为项目级知识文档 " + synced + " 份");
+                            info(wf, text("[世界初始化-知识同步] 世界设定已同步为项目级知识文档 " + synced + " 份",
+                                    "[World init · knowledge] World setting synced into " + synced
+                                            + " project knowledge documents"));
                         }
                     } catch (Exception e) {
                         log.warn("[世界初始化-知识同步] 失败（跳过继续）：{}", e.getMessage());
-                        info(wf, "[世界初始化-知识同步] 失败（跳过继续）：" + e.getMessage());
+                        info(wf, text("[世界初始化-知识同步] 失败（跳过继续）：" + e.getMessage(),
+                                "[World init · knowledge] Sync failed (skipped): " + e.getMessage()));
                     }
                     acc.knowledgeSynced = synced;
                     int vectorized = initKnowledgeVectorize(userId, projectId, wf);
@@ -716,49 +1118,121 @@ public class WorldInitService {
                     try {
                         cardCount = knowledgeIngestPort.syncAllCharacterCards(userId, projectId);
                         if (cardCount > 0) {
-                            info(wf, "[世界初始化-知识卡] 人物知识卡已同步 " + cardCount + " 张");
+                            info(wf, text("[世界初始化-知识卡] 人物知识卡已同步 " + cardCount + " 张",
+                                    "[World init · knowledge] Synced " + cardCount + " character cards"));
                         }
                     } catch (Exception e) {
                         log.warn("[世界初始化-知识卡] 失败（跳过继续）：{}", e.getMessage());
-                        info(wf, "[世界初始化-知识卡] 失败（跳过继续）：" + e.getMessage());
+                        info(wf, text("[世界初始化-知识卡] 失败（跳过继续）：" + e.getMessage(),
+                                "[World init · knowledge] Character card sync failed (skipped): "
+                                        + e.getMessage()));
                     }
                     acc.knowledgeCards = cardCount;
                     count = Math.max(vectorized, cardCount);
                     ok = true;
-                    message = "知识文档 " + synced + " 份 / 向量化 " + vectorized + " 条 / 人物知识卡 "
-                            + cardCount + " 张" + (vectorized == 0 ? "（未配置向量服务时属正常降级）" : "");
+                    message = text("知识文档 " + synced + " 份 / 向量化 " + vectorized + " 条 / 人物知识卡 "
+                                    + cardCount + " 张" + (vectorized == 0 ? "（未配置向量服务时属正常降级）" : ""),
+                            "Knowledge documents " + synced + " / vectorised " + vectorized
+                                    + " / character cards " + cardCount
+                                    + (vectorized == 0
+                                    ? " (a normal degradation when no embedding model is configured)" : ""));
                     break;
                 }
                 default: {
                     ok = false;
-                    message = "未实现的初始化步骤：" + step.code();
+                    message = text("未实现的初始化步骤：", "Initialisation step not implemented: ") + step.code();
                     break;
                 }
             }
         } catch (Exception e) {
-            log.warn("[世界初始化] 第 {} 步「{}」执行异常：{}", step.index(), step.label(), e.getMessage());
+            log.warn("[世界初始化] 第 {} 步「{}」执行异常：{}", step.index(), label(step), e.getMessage());
             ok = false;
             count = 0;
-            message = "执行异常：" + (e.getMessage() == null ? e.toString() : e.getMessage());
+            message = text("执行异常：", "Execution failed: ")
+                    + (e.getMessage() == null ? e.toString() : e.getMessage());
+        } finally {
+            // Released before the status bookkeeping on purpose: branches inside the switch return early
+            // (a daily world skips the macro step), and a leaked entry answers 409 to every later step
+            // until the stale timeout expires.
+            RUNNING_PROJECTS.remove(projectId);
         }
         long cost = System.currentTimeMillis() - startAt;
         if (state != null) {
             if (ok) {
-                state.markDone(projectId, step, count, message + "（" + cost + "ms）");
+                state.markDone(projectId, step, count, message + text("（" + cost + "ms）", " (" + cost + " ms)"));
             } else {
                 state.markFailed(projectId, step, message);
             }
         }
-        RUNNING_PROJECTS.remove(projectId);
         log.info("[世界初始化] 第 {}/{} 步「{}」{}：{}（{}ms）", step.index(), WorldInitStep.total(),
-                step.label(), ok ? "完成" : "失败", message, cost);
-        info(wf, "[世界初始化] 第 " + step.index() + "/" + WorldInitStep.total() + " 步「" + step.label()
-                + "」" + (ok ? "完成" : "失败") + "：" + message);
+                label(step), ok ? text("完成", "done") : text("失败", "failed"), message, cost);
+        info(wf, text("[世界初始化] 第 " + step.index() + "/" + WorldInitStep.total() + " 步「" + label(step)
+                        + "」" + (ok ? "完成" : "失败") + "：" + message,
+                "[World init] Step " + step.index() + "/" + WorldInitStep.total() + " \"" + label(step)
+                        + "\" " + (ok ? "done" : "failed") + ": " + message));
         return new StepOutcome(ok, count, message);
     }
 
     /** 单步执行结果（ok=是否成功；count=产出条数；message=面向用户的结论） */
-    private record StepOutcome(boolean ok, int count, String message) {
+    record StepOutcome(boolean ok, int count, String message) {
+    }
+
+    /**
+     * Outcome of the places step.
+     *
+     * <p>{@code failure} is non-null only when the extraction itself failed, which is what separates
+     * "the model returned garbage" from "this world genuinely has no places". The first must be
+     * retried; the second only needs the user to write a geography section.</p>
+     *
+     * @param saved number of places written
+     *
+     * @param failure reason the extraction failed, or null when it did not fail
+     */
+    record LocationsOutcome(int saved, String failure) {
+    }
+
+    /**
+     * Outcome of a places extraction, visible to the step test.
+     *
+     * @param saved places written
+     *
+     * @param failure reason the extraction failed, or null
+     *
+     * @return the outcome
+     */
+    static LocationsOutcome locationsExtracted(int saved, String failure) {
+        return new LocationsOutcome(saved, failure);
+    }
+
+    /**
+     * Verdict and message of the places step.
+     *
+     * <p>A failed extraction is a failure even when the world already has places from an earlier run:
+     * the step produced nothing this time, and reporting it as done is how the original defect let a
+     * broken run look healthy.</p>
+     *
+     * @param locations outcome of the extraction
+     *
+     * @param liveSatisfied whether the world already holds places
+     *
+     * @return the step verdict and its user-facing message
+     */
+    static StepOutcome describeLocationsStep(LocationsOutcome locations, boolean liveSatisfied) {
+        LocationsOutcome outcome = locations == null ? new LocationsOutcome(0, null) : locations;
+        if (outcome.failure() != null) {
+            return new StepOutcome(false, outcome.saved(), text(
+                    "地点提取失败（本步未产出，可重试本步）：" + outcome.failure(),
+                    "Place extraction failed; this step produced nothing and can be retried: "
+                            + outcome.failure()));
+        }
+        boolean ok = outcome.saved() > 0 || liveSatisfied;
+        String message = ok
+                ? text("已生成世界观地点 " + outcome.saved() + " 个",
+                "Generated " + outcome.saved() + " world places")
+                : text("未生成任何地点：请先补全世界观「地理设定」（为空或 AI 未返回有效结果）",
+                "No place was generated: fill in the geography section first (it is empty, or the model"
+                        + " returned nothing usable)");
+        return new StepOutcome(ok, outcome.saved(), message);
     }
 
     /**
@@ -775,6 +1249,9 @@ public class WorldInitService {
         /** 本次由 AI 生成的核心角色数（第 ③ 步；已有角色时为 0） */
         int cast;
 
+        /** 本次按角色档案补齐的地点条数（第 ③ 步尾巴；无缺口为 0） */
+        int reconciledLocations;
+
         /** 本次生成角色卡数 */
         int cards;
 
@@ -785,7 +1262,7 @@ public class WorldInitService {
         int relations;
 
         /** 家族与基因结果（未执行为 null） */
-        com.holzyn.actor.shared.dto.FamilyGenesisView family;
+        com.holzyn.actor.shared.dto.growth.FamilyGenesisView family;
 
         /** 世界地图结果 [区域, 住所, 入住, 是否AI] */
         int[] map;
@@ -805,11 +1282,22 @@ public class WorldInitService {
         /** 汇总文本（与原「任务结束」日志同格式，便于老日志检索） */
         String summary() {
             int[] m = map == null ? new int[]{0, 0, 0, 0} : map;
-            String familyText = family == null ? "0 簇（婚姻 0 条 / 亲子 0 条 / 基因 0 份）"
-                    : family.families() + " 簇（婚姻 " + family.marriages() + " 条 / 亲子 "
-                    + family.parentEdges() + " 条 / 基因 " + family.genomes() + " 份）";
+            boolean english = com.holzyn.actor.shared.i18n.LocalizedText.isEnglish(
+                    com.holzyn.actor.shared.i18n.RequestLanguage.current());
+            if (english) {
+                String familyText = family == null ? "genes 0 (archives filled 0)"
+                        : "genes " + family.genomes() + " (archives filled " + family.profilesFixed() + ")";
+                return "places " + locations + " / core characters " + cast + " / cards " + cards
+                        + " / residents " + npcs + " / relations " + relations + " / family and genes "
+                        + familyText + " / map " + m[0] + " regions, " + m[1] + " homes (" + m[2]
+                        + " occupied, " + (m[3] == 1 ? "AI" : "mechanical") + ") / world time "
+                        + (gameTimeText == null ? "not set" : gameTimeText) + " / knowledge cards "
+                        + knowledgeCards + " / vectorised " + vectorized;
+            }
+            String familyText = family == null ? "基因 0 份（补档 0 人）"
+                    : "基因 " + family.genomes() + " 份（补档 " + family.profilesFixed() + " 人）";
             return "地点 " + locations + " 个 / 核心角色 " + cast + " 位 / 角色卡 " + cards + " 张 / 普通 NPC " + npcs + " 个 / 关系 "
-                    + relations + " 条 / 家族 " + familyText + " / 世界地图 " + m[0] + " 个区域·" + m[1]
+                    + relations + " 条 / 家族与基因 " + familyText + " / 世界地图 " + m[0] + " 个区域·" + m[1]
                     + " 间住所（" + m[2] + " 人入住，" + (m[3] == 1 ? "AI" : "机制") + "） / 世界时间 "
                     + (gameTimeText == null ? "未设置" : gameTimeText) + " / 知识卡 " + knowledgeCards
                     + " 张 / 向量化 " + vectorized + " 条";
@@ -831,8 +1319,13 @@ public class WorldInitService {
     // ==================== ① 世界观地点 ====================
 
     /**
-     * 第 1 步：根据地理设定 AI 生成结构化地点并入库。
+     * 第 1 步：根据世界观设定 AI 生成结构化地点并入库。
      * 无地理设定 → 跳过；rebuild 或原无地点 → 整表替换；否则按名称合并追加（幂等）。
+     *
+     * <p><b>为什么输入是「世界观设定」而不是只有「地理设定」</b>：场所不总是写在地理分节里。
+     * 实测世界里「开药铺的陈家」写在<b>势力</b>分节、药铺名字写进角色档案，地理分节只提到
+     * 「北岸是桑田和老街，南岸是渡口、米行与祠堂」——只喂地理，AI 就只吐出这 9 处，
+     * 「陈家药铺」永远不存在，角色回自家铺子只能失败（同一件事连失败五次）。</p>
      *
      * @param userId 归属用户 ID
      *
@@ -844,32 +1337,44 @@ public class WorldInitService {
      *
      * @return 本次入库地点数
      */
-    private int initLocations(Long userId, Long projectId, boolean rebuild, WorkflowLog wf) {
-        String geography = java.util.Optional.ofNullable(worldSeedPort.latestSetting(projectId))
-                .map(WorldSettingView::getGeography).orElse("");
+    private LocationsOutcome initLocations(Long userId, Long projectId, boolean rebuild, WorkflowLog wf) {
+        WorldSettingView setting = worldSeedPort.latestSetting(projectId);
+        String geography = setting == null ? "" : setting.getGeography();
         if (geography == null || geography.isBlank()) {
             log.warn("[世界初始化-地点] 项目 {} 暂无地理设定，跳过地点生成", projectId);
-            info(wf, "[世界初始化-地点] 当前项目暂无「地理设定」，跳过地点生成");
-            return 0;
+            info(wf, text("[世界初始化-地点] 当前项目暂无「地理设定」，跳过地点生成",
+                    "[World init · places] The world has no geography section yet, place generation skipped"));
+            return new LocationsOutcome(0, null);
         }
+        String source = locationSourceText(setting);
         try {
-            info(wf, "[世界初始化-地点] 从「地理设定」提取地点（输入 " + geography.length() + " 字，AI 提取中）…");
+            info(wf, text("[世界初始化-地点] 从「世界观设定」提取地点（地理 " + geography.length()
+                            + " 字 / 合计输入 " + source.length() + " 字，AI 提取中）…",
+                    "[World init · places] Extracting places from the world setting (geography "
+                            + geography.length() + " chars / total input " + source.length()
+                            + " chars, model running)…"));
             long startAt = System.currentTimeMillis();
-            List<WorldLocationView> extracted = worldSeedPort.extractLocationsFromGeography(userId, geography);
+            List<WorldLocationView> extracted = worldSeedPort.extractLocationsFromGeography(userId, source);
             java.util.List<String> extractedNames = new ArrayList<>();
             for (WorldLocationView v : extracted) {
                 if (v != null && v.name() != null && !v.name().isBlank()) {
                     extractedNames.add(v.name());
                 }
             }
-            info(wf, "[世界初始化-地点] AI 返回候选地点 " + extracted.size() + " 个（耗时 "
-                    + elapsedText(startAt) + "）"
-                    + (extractedNames.isEmpty() ? "" : "：" + joinNames(extractedNames, 12)));
+            info(wf, text("[世界初始化-地点] AI 返回候选地点 " + extracted.size() + " 个（耗时 "
+                            + elapsedText(startAt) + "）"
+                            + (extractedNames.isEmpty() ? "" : "：" + joinNames(extractedNames, 12)),
+                    "[World init · places] The model returned " + extracted.size() + " candidate places ("
+                            + elapsedText(startAt) + ")"
+                            + (extractedNames.isEmpty() ? "" : ": " + joinNames(extractedNames, 12))));
             List<WorldLocationView> existing = worldSeedPort.locationsOf(projectId);
             List<WorldLocationCommand> toSave;
             if (existing.isEmpty() || rebuild) {
                 toSave = toLocationCommands(projectId, extracted);
-                info(wf, "[世界初始化-地点] AI 提取 " + extracted.size() + " 个地点，" + (rebuild ? "全量重建" : "首次生成") + " 入库");
+                info(wf, text("[世界初始化-地点] AI 提取 " + extracted.size() + " 个地点，"
+                                + (rebuild ? "全量重建" : "首次生成") + "入库",
+                        "[World init · places] " + extracted.size() + " places extracted, storing them with a "
+                                + (rebuild ? "full rebuild" : "first-time write")));
             } else {
                 // 幂等：合并去重（保留已有 + 追加新名称）
                 List<WorldLocationCommand> merged = new ArrayList<>();
@@ -891,21 +1396,32 @@ public class WorldInitService {
                     addedNames.add(d.name());
                 }
                 toSave = merged;
-                info(wf, "[世界初始化-地点] AI 提取 " + extracted.size() + " 个地点，合并新增 " + added + " 个（其余已存在）"
-                        + (addedNames.isEmpty() ? "" : "：" + joinNames(addedNames, 10)));
+                info(wf, text("[世界初始化-地点] AI 提取 " + extracted.size() + " 个地点，合并新增 " + added
+                                + " 个（其余已存在）"
+                                + (addedNames.isEmpty() ? "" : "：" + joinNames(addedNames, 10)),
+                        "[World init · places] " + extracted.size() + " places extracted, " + added
+                                + " of them new (the rest already exist)"
+                                + (addedNames.isEmpty() ? "" : ": " + joinNames(addedNames, 10))));
             }
             if (toSave.isEmpty()) {
-                info(wf, "[世界初始化-地点] 未识别到明确地点（AI 返回空），跳过入库");
-                return 0;
+                info(wf, text("[世界初始化-地点] 未识别到明确地点（AI 返回空），跳过入库",
+                        "[World init · places] No explicit place was recognised (the model returned nothing),"
+                                + " nothing stored"));
+                return new LocationsOutcome(0, null);
             }
             worldSeedPort.replaceLocations(projectId, toSave);
-            info(wf, "[世界初始化-地点] 完成：入库地点 " + toSave.size() + " 个（已耗时 " + elapsedText(startAt) + "）");
-            progress(wf, "地点", toSave.size(), toSave.size());
-            return toSave.size();
+            info(wf, text("[世界初始化-地点] 完成：入库地点 " + toSave.size() + " 个（已耗时 "
+                            + elapsedText(startAt) + "）",
+                    "[World init · places] Done: stored " + toSave.size() + " places ("
+                            + elapsedText(startAt) + ")"));
+            progress(wf, text("地点", "places"), toSave.size(), toSave.size());
+            return new LocationsOutcome(toSave.size(), null);
         } catch (Exception e) {
-            log.warn("[世界初始化-地点] 失败（跳过继续）：{}", e.getMessage());
-            info(wf, "[世界初始化-地点] 失败（跳过继续）：" + e.getMessage());
-            return 0;
+            log.warn("[世界初始化-地点] 提取失败（本步未产出，可重试）：{}", e.getMessage());
+            info(wf, text("[世界初始化-地点] 提取失败（本步未产出，可重试本步）：" + e.getMessage(),
+                    "[World init · places] Extraction failed; this step produced nothing and can be retried: "
+                            + e.getMessage()));
+            return new LocationsOutcome(0, e.getMessage());
         }
     }
 
@@ -940,6 +1456,231 @@ public class WorldInitService {
 
     // ==================== ② 角色卡 ====================
 
+    /**
+     * 世界观设定 → 地点提取输入文本（按「地理优先、其余分节补充」拼装，总长受 {@link #LOCATION_SOURCE_MAX} 约束）。
+     *
+     * <p>分节用方括号标注，模型因此知道每段是什么，而不是把「势力」「历史」当地理描写读。
+     * 拼接顺序即重要性：地理设定永远在最前（它是地点密度最高的一段），后面依次补势力、规矩、
+     * 风土、历史、常识、自由设定——总长超限时后面的分节被截断，而不是把地理截掉。</p>
+     *
+     * @param setting 世界观设定（可空）
+     *
+     * @return 提取输入文本（地理为空时返回空串）
+     */
+    static String locationSourceText(WorldSettingView setting) {
+        if (setting == null) {
+            return "";
+        }
+        // The shared digest carries every section, not just geography: venue names live in the
+        // factions and history sections as often as in geography, and the era profile decides which
+        // kinds of place can exist at all.
+        StringBuilder sb = new StringBuilder(com.holzyn.actor.shared.util.WorldSettingDigest.render(
+                setting, com.holzyn.actor.shared.util.WorldSettingDigest.Budget.FULL));
+        String common = setting.getCommonKnowledge();
+        if (common != null && !common.isBlank()) {
+            sb.append("\n\n【Local knowledge】\n").append(common.trim());
+        }
+        String text = sb.toString().trim();
+        return text.length() <= LOCATION_SOURCE_MAX ? text : text.substring(0, LOCATION_SOURCE_MAX);
+    }
+
+    /**
+     * 按角色档案补齐地点表（确定性，零 AI）：档案里写成「身份：陈家药铺掌柜」这类场所，
+     * 地点表里没有就补一条。
+     *
+     * <p><b>为什么这条必须存在</b>：地点提取只读世界观文本，而「人物在哪儿讨生活」写在角色档案里。
+     * 两者对不上时，世界不会报错——它只会让角色每次回自家铺子都失败（实测同一角色 5 次
+     * {@code TARGET_NOT_FOUND}），玩家看到的是「这个人连自己家都找不到」。</p>
+     *
+     * <p><b>为什么是确定性规则而不是再调一次 AI</b>：这一步的判据是「档案里点名了、表里没有」，
+     * 是纯文本比对，用 AI 反而引入不确定；只认档案的「身份/出身/职业」锚点行，避免把动作描写里
+     * 的「他走进铺子」也当成地名。</p>
+     *
+     * @param projectId 项目 ID
+     *
+     * @param wf        工作流日志（可空）
+     *
+     * @return 本次补入的地点条数
+     */
+    private int reconcileCastLocations(Long projectId, WorkflowLog wf) {
+        if (worldSeedPort == null || characterRepository == null) {
+            return 0;
+        }
+        try {
+            List<WorldLocationView> existing = worldSeedPort.locationsOf(projectId);
+            Set<String> known = new LinkedHashSet<>();
+            int maxSort = 0;
+            for (WorldLocationView location : existing) {
+                if (location == null || location.name() == null) {
+                    continue;
+                }
+                known.add(norm(location.name()));
+                maxSort = Math.max(maxSort, location.sortOrder() == null ? 0 : location.sortOrder());
+            }
+            Set<String> added = new LinkedHashSet<>();
+            for (com.holzyn.actor.shared.dto.character.CharacterProfileView profile
+                    : characterRepository.profilesOfProject(projectId)) {
+                if (profile == null || profile.detail() == null || profile.detail().isBlank()) {
+                    continue;
+                }
+                for (String venue : venueNamesOf(profile.detail())) {
+                    if (added.size() >= MAX_RECONCILED_LOCATIONS || covered(known, venue)) {
+                        continue;
+                    }
+                    worldSeedPort.appendLocation(new WorldLocationCommand(projectId, venue,
+                            venueTypeOf(venue), null, 3, ++maxSort));
+                    added.add(venue);
+                }
+            }
+            if (added.isEmpty()) {
+                return 0;
+            }
+            info(wf, text("[世界初始化-地点] 按角色档案补齐地点 " + added.size() + " 处：" + joinNames(added, 10),
+                    "[World init · places] Added " + added.size() + " places named by character archives: "
+                            + joinNames(added, 10)));
+            log.info("[世界初始化-地点] 按角色档案补齐 {} 处：{}", added.size(), added);
+            return added.size();
+        } catch (Exception e) {
+            log.warn("[世界初始化-地点] 按角色档案补齐失败（跳过继续）：{}", e.getMessage());
+            return 0;
+        }
+    }
+
+    /** 地点表里是否已有这个场所（精确或包含即算覆盖：表里「石桥」够用，不必再补「石桥码头」）。 */
+    private static boolean covered(Set<String> known, String venue) {
+        for (String name : known) {
+            if (name.isEmpty()) {
+                continue;
+            }
+            if (name.equals(venue) || venue.contains(name) || name.contains(venue)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 从角色档案文本里抽出「点名的场所」。
+     *
+     * <p>只看锚点行（{@code 身份：} / {@code 出身：} / {@code 职业：}）——这几行的值都是名词短语，
+     * 抽取噪声最小；动作描写行（「他走进铺子」「回药柜前」）不参与，避免把动词短语当地名。</p>
+     *
+     * <p><b>为什么按后缀反向取字号</b>：中文场所名是「字号 + 行业后缀」（陈家药铺 / 孙记米行），
+     * 后缀固定、字号 2–3 字。正向正则会把前面的修饰语一起吞进来（「渡口镇陈家药铺」会取出
+     * 「镇陈家药铺」）；反向从后缀往前取，遇边界字（镇/村/街/的/了/，…）即停，得到的才是字号。</p>
+     *
+     * @param detail 角色深度档案（可空）
+     *
+     * @return 场所名（保持出现顺序、已去重）
+     */
+    static Set<String> venueNamesOf(String detail) {
+        Set<String> out = new LinkedHashSet<>();
+        if (detail == null || detail.isBlank()) {
+            return out;
+        }
+        for (String line : detail.split("\\r?\\n")) {
+            String value = anchorValue(line);
+            if (value == null || value.isBlank()) {
+                continue;
+            }
+            for (String suffix : VENUE_SUFFIXES) {
+                int from = 0;
+                while (out.size() < MAX_VENUES_PER_CHARACTER) {
+                    int at = value.indexOf(suffix, from);
+                    if (at < 0) {
+                        break;
+                    }
+                    from = at + suffix.length();
+                    String name = venueNameAt(value, at, suffix);
+                    if (name != null) {
+                        out.add(name);
+                    }
+                }
+            }
+        }
+        return out;
+    }
+
+    /**
+     * 从「后缀出现位置」往回取出字号，拼成一个场所名。
+     *
+     * <p><b>为什么要再切一次虚词</b>：锚点行常常是句子而不是名词短语——实测档案写
+     * 「出身：家里是开豆腐坊的」，按后缀回退三字取到「家是开」，拼出「家是开豆腐坊」这条
+     * 根本不存在的地名。边界字表只能处理「镇/街/的」这类分隔符，处理不了「是/有/开」这种
+     * 句子成分；所以取到前缀后再按虚词切掉一次，剩下的仍不足两字就判定「这不是字号」。</p>
+     *
+     * @param text 锚点行的值
+     *
+     * @param suffixAt 后缀在 {@code text} 中的起始下标
+     *
+     * @param suffix 场所后缀
+     *
+     * @return 场所名；字号不足（少于 2 字）或为纯虚词时返回 null
+     */
+    private static String venueNameAt(String text, int suffixAt, String suffix) {
+        int start = suffixAt;
+        while (start > 0 && suffixAt - start < VENUE_PREFIX_MAX
+                && VENUE_PREFIX_BOUNDARY.indexOf(text.charAt(start - 1)) < 0) {
+            start--;
+        }
+        String prefix = text.substring(start, suffixAt);
+        // 句子里最后一个虚词之后才是字号（「家里是开豆腐坊」→「」；「镇上陈家开的药铺」→「」）
+        int cut = -1;
+        for (int i = 0; i < prefix.length(); i++) {
+            if (VENUE_PREFIX_STOP.indexOf(prefix.charAt(i)) >= 0) {
+                cut = i;
+            }
+        }
+        if (cut >= 0) {
+            prefix = prefix.substring(cut + 1);
+        }
+        if (prefix.length() < 2) {
+            return null;
+        }
+        return prefix + suffix;
+    }
+
+    /** 锚点行的值（`身份：xxx` / `身份: xxx`）；非锚点行返回 null。 */
+    private static String anchorValue(String line) {
+        if (line == null) {
+            return null;
+        }
+        String text = line.trim();
+        for (String anchor : VENUE_ANCHORS) {
+            int at = text.indexOf(anchor);
+            if (at >= 0 && at <= 6) { // 锚点必须在行首附近（允许「- 身份：」这类列表前缀）
+                String value = text.substring(at + anchor.length()).trim();
+                if (!value.isEmpty()) {
+                    return value;
+                }
+            }
+        }
+        return null;
+    }
+
+    /** 场所名 → 地点类型（只做粗分类：名字后缀已经说明它是什么，不必再细分）。 */
+    static String venueTypeOf(String venue) {
+        if (venue == null) {
+            return "场所";
+        }
+        if (venue.endsWith("渡口") || venue.endsWith("码头") || venue.endsWith("船坞")) {
+            return "港口";
+        }
+        if (venue.endsWith("祠堂")) {
+            return "宗祠";
+        }
+        if (venue.endsWith("书院") || venue.endsWith("学堂")) {
+            return "书院";
+        }
+        if (venue.endsWith("衙门")) {
+            return "官署";
+        }
+        if (venue.endsWith("粮仓") || venue.endsWith("仓")) {
+            return "仓储";
+        }
+        return "商业场所";
+    }
+
     // ==================== ③ 生成角色（角色卡的前置） ====================
 
     /**
@@ -969,39 +1710,54 @@ public class WorldInitService {
         int before = countSpecialCharacters(projectId);
         java.util.Set<String> namesBefore = characterNames(projectId);
         if (before > 0 && !rebuild) {
-            info(wf, "[世界初始化-生成角色] 项目内已有角色 " + before + " 位，跳过生成（需要重造请切「全量重建」）");
+            info(wf, text("[世界初始化-生成角色] 项目内已有角色 " + before + " 位，跳过生成（需要重造请切「全量重建」）",
+                    "[World init · cast] The world already has " + before + " characters, generation skipped"
+                            + " (switch to a full rebuild to redo it)"));
             return 0;
         }
-        com.holzyn.actor.shared.port.WorldGenCastPort castPort = worldGenCastPort();
+        com.holzyn.actor.shared.port.worldgen.WorldGenCastPort castPort = worldGenCastPort();
         if (castPort == null) {
-            info(wf, "[世界初始化-生成角色] 工作流服务未装配，跳过生成（已有角色 " + before + " 位）");
+            info(wf, text("[世界初始化-生成角色] 工作流服务未装配，跳过生成（已有角色 " + before + " 位）",
+                    "[World init · cast] The workflow service is not wired, generation skipped ("
+                            + before + " characters exist)"));
             return 0;
         }
         int settingChars = worldSettingChars(projectId);
-        info(wf, "[世界初始化-生成角色] 目标阵容 " + target + " 位（主角 + 重要配角）；世界观输入 "
-                + settingChars + " 字");
-        info(wf, "[世界初始化-生成角色] 阶段一：AI 设计角色阵容（名字/社会定位/重要度/种族/归属）…");
+        info(wf, text("[世界初始化-生成角色] 目标阵容 " + target + " 位（主角 + 重要配角）；世界观输入 "
+                        + settingChars + " 字",
+                "[World init · cast] Target cast: " + target + " (protagonist plus major supporting roles);"
+                        + " world setting input " + settingChars + " chars"));
+        info(wf, text("[世界初始化-生成角色] 阶段一：AI 设计角色阵容（名字/社会定位/重要度/种族/归属）…",
+                "[World init · cast] Stage one: the model designs the cast (name, social role, importance,"
+                        + " people, affiliation)…"));
         Long taskId;
         try {
             taskId = castPort.startCharacterCast(projectId, true, target);
         } catch (Exception e) {
             log.warn("[世界初始化-生成角色] 工作流任务创建失败（跳过继续）：{}", e.getMessage());
-            info(wf, "[世界初始化-生成角色] 工作流任务创建失败（跳过继续）：" + e.getMessage());
+            info(wf, text("[世界初始化-生成角色] 工作流任务创建失败（跳过继续）：" + e.getMessage(),
+                    "[World init · cast] Could not create the workflow task (skipped): " + e.getMessage()));
             return 0;
         }
         if (taskId == null) {
-            info(wf, "[世界初始化-生成角色] 工作流任务未返回 ID，跳过生成");
+            info(wf, text("[世界初始化-生成角色] 工作流任务未返回 ID，跳过生成",
+                    "[World init · cast] The workflow task returned no id, generation skipped"));
             return 0;
         }
-        info(wf, "[世界初始化-生成角色] 工作流任务 #" + taskId + " 已创建（阵容设计 → 逐角色深度档案 → 落库）");
+        info(wf, text("[世界初始化-生成角色] 工作流任务 #" + taskId + " 已创建（阵容设计 → 逐角色深度档案 → 落库）",
+                "[World init · cast] Workflow task #" + taskId + " created (cast design, depth archive per"
+                        + " character, then persistence)"));
         boolean ok = awaitCastTask(castPort, taskId, wf);
         int after = countSpecialCharacters(projectId);
         int created = Math.max(0, after - before);
         java.util.Set<String> added = characterNames(projectId);
         added.removeAll(namesBefore);
-        info(wf, "[世界初始化-生成角色] " + (ok ? "完成" : "未成功")
-                + "：新增角色 " + created + " 位（现共 " + after + " 位）"
-                + (added.isEmpty() ? "" : "：" + joinNames(added, 12)));
+        info(wf, text("[世界初始化-生成角色] " + (ok ? "完成" : "未成功")
+                        + "：新增角色 " + created + " 位（现共 " + after + " 位）"
+                        + (added.isEmpty() ? "" : "：" + joinNames(added, 12)),
+                "[World init · cast] " + (ok ? "Done" : "Did not succeed")
+                        + ": " + created + " characters added (" + after + " in total)"
+                        + (added.isEmpty() ? "" : ": " + joinNames(added, 12))));
         return created;
     }
 
@@ -1009,7 +1765,7 @@ public class WorldInitService {
     private java.util.Set<String> characterNames(Long projectId) {
         java.util.Set<String> names = new java.util.LinkedHashSet<>();
         try {
-            for (com.holzyn.actor.shared.dto.CharacterProfileView p
+            for (com.holzyn.actor.shared.dto.character.CharacterProfileView p
                     : characterRepository.profilesOfProject(projectId)) {
                 if (p != null && p.name() != null && !p.name().isBlank()) {
                     names.add(p.name());
@@ -1021,12 +1777,14 @@ public class WorldInitService {
         return names;
     }
 
-    /** 名字集合拼成「A、B、C…（共 N 位）」；超过上限只列前若干个 */
+    /** Names joined with the separator of the language in scope; long lists keep the total. */
     private static String joinNames(java.util.Collection<String> names, int limit) {
         java.util.List<String> list = new ArrayList<>(names);
         int show = Math.min(limit, list.size());
-        String joined = String.join("、", list.subList(0, show));
-        return show < list.size() ? joined + "…（共 " + list.size() + " 位）" : joined;
+        String joined = String.join(text("、", ", "), list.subList(0, show));
+        return show < list.size()
+                ? joined + text("…（共 " + list.size() + " 位）", "… (" + list.size() + " in total)")
+                : joined;
     }
 
     /** 世界观设定总字数（日志里的「输入规模」，让用户能判断 AI 读到的是不是完整设定） */
@@ -1063,12 +1821,12 @@ public class WorldInitService {
      *
      * @return true=任务成功结束
      */
-    private boolean awaitCastTask(com.holzyn.actor.shared.port.WorldGenCastPort castPort,
+    private boolean awaitCastTask(com.holzyn.actor.shared.port.worldgen.WorldGenCastPort castPort,
                                   Long taskId, WorkflowLog wf) {
         int lastDone = -1;
         long startAt = System.currentTimeMillis();
         for (int tick = 0; tick < CAST_WAIT_SECONDS / 2; tick++) {
-            com.holzyn.actor.shared.dto.CastProgress progress = null;
+            com.holzyn.actor.shared.dto.worldgen.CastProgress progress = null;
             try {
                 progress = castPort.progressOf(taskId);
             } catch (Exception e) {
@@ -1078,27 +1836,38 @@ public class WorldInitService {
             if (progress != null) {
                 if (progress.succeededNodes() != lastDone && progress.lastSucceededLabel() != null) {
                     lastDone = progress.succeededNodes();
-                    info(wf, "[世界初始化-生成角色] 节点 " + progress.succeededNodes() + "/"
-                            + progress.totalNodes() + "「" + progress.lastSucceededLabel() + "」完成（已耗时 "
-                            + elapsedText(startAt) + "）");
-                    progress(wf, "核心角色", progress.succeededNodes(), progress.totalNodes());
+                    info(wf, text("[世界初始化-生成角色] 节点 " + progress.succeededNodes() + "/"
+                                    + progress.totalNodes() + "「" + progress.lastSucceededLabel() + "」完成（已耗时 "
+                                    + elapsedText(startAt) + "）",
+                            "[World init · cast] Node " + progress.succeededNodes() + "/"
+                                    + progress.totalNodes() + " \"" + progress.lastSucceededLabel()
+                                    + "\" done (" + elapsedText(startAt) + ")"));
+                    progress(wf, text("核心角色", "core characters"), progress.succeededNodes(),
+                            progress.totalNodes());
                 }
                 if ("succeeded".equals(progress.status())) {
-                    info(wf, "[世界初始化-生成角色] 工作流全部节点完成，耗时 " + elapsedText(startAt));
+                    info(wf, text("[世界初始化-生成角色] 工作流全部节点完成，耗时 " + elapsedText(startAt),
+                            "[World init · cast] Every workflow node finished in " + elapsedText(startAt)));
                     return true;
                 }
                 if ("failed".equals(progress.status()) || "canceled".equals(progress.status())) {
-                    info(wf, "[世界初始化-生成角色] 工作流任务 #" + taskId + " 结束状态：" + progress.status()
-                            + "（已耗时 " + elapsedText(startAt) + "）");
+                    info(wf, text("[世界初始化-生成角色] 工作流任务 #" + taskId + " 结束状态：" + progress.status()
+                                    + "（已耗时 " + elapsedText(startAt) + "）",
+                            "[World init · cast] Workflow task #" + taskId + " ended as " + progress.status()
+                                    + " (" + elapsedText(startAt) + ")"));
                     return false;
                 }
             }
             // 每 30 秒报一次「还在跑」，避免长时间无输出被误读成卡死（角色深度生成按人串行，耗时可达数分钟）
             if (tick > 0 && tick % 15 == 0) {
-                info(wf, "[世界初始化-生成角色] 仍在执行：已等待 " + elapsedText(startAt)
-                        + (progress == null || progress.lastSucceededLabel() == null
-                        ? "（尚未有节点完成）"
-                        : "，最后完成节点「" + progress.lastSucceededLabel() + "」"));
+                info(wf, text("[世界初始化-生成角色] 仍在执行：已等待 " + elapsedText(startAt)
+                                + (progress == null || progress.lastSucceededLabel() == null
+                                ? "（尚未有节点完成）"
+                                : "，最后完成节点「" + progress.lastSucceededLabel() + "」"),
+                        "[World init · cast] Still running after " + elapsedText(startAt)
+                                + (progress == null || progress.lastSucceededLabel() == null
+                                ? " (no node finished yet)"
+                                : "; last finished node \"" + progress.lastSucceededLabel() + "\"")));
             }
             try {
                 Thread.sleep(2000L);
@@ -1107,7 +1876,9 @@ public class WorldInitService {
                 return false;
             }
         }
-        info(wf, "[世界初始化-生成角色] 等待超时（" + CAST_WAIT_SECONDS + " 秒），任务可能仍在后台执行");
+        info(wf, text("[世界初始化-生成角色] 等待超时（" + CAST_WAIT_SECONDS + " 秒），任务可能仍在后台执行",
+                "[World init · cast] Waited " + CAST_WAIT_SECONDS + " seconds and gave up waiting; the task may"
+                        + " still be running in the background"));
         return false;
     }
 
@@ -1136,56 +1907,83 @@ public class WorldInitService {
      * @return 本次新生成角色卡数
      */
     private int initCharacterCards(Long userId, Long projectId, boolean rebuild, WorkflowLog wf) {
-        List<com.holzyn.actor.shared.dto.CharacterProfileView> chars = characterRepository.profilesOfProject(projectId);
+        // Cast characters only: ordinary residents arrive in the next step and are archived by the
+        // resident pipeline. Counting them here made this step's verdict drift after it had passed.
+        List<com.holzyn.actor.shared.dto.character.CharacterProfileView> chars =
+                characterRepository.profilesOfProject(projectId, null,
+                        com.holzyn.actor.shared.util.NpcRefs.TYPE_SPECIAL);
+        // The player avatar is typed special but is not a cast card: it has no archive and is created
+        // on demand, so counting it here would report a permanent gap.
+        chars = chars.stream().filter(c -> c != null && !c.player()).toList();
         if (chars.isEmpty()) {
-            info(wf, "[世界初始化-角色卡] 当前项目暂无角色，跳过角色卡生成");
+            info(wf, text("[世界初始化-角色卡] 当前项目暂无角色，跳过角色卡生成",
+                    "[World init · cards] The world has no character yet, card generation skipped"));
             return 0;
         }
         try {
             java.util.List<String> missingNames = new ArrayList<>();
             int archived = 0;
-            for (com.holzyn.actor.shared.dto.CharacterProfileView c : chars) {
+            for (com.holzyn.actor.shared.dto.character.CharacterProfileView c : chars) {
                 if (c == null) {
                     continue;
                 }
                 if (c.personaJson() != null && !c.personaJson().isBlank()) {
                     archived++;
                 } else if (c.name() != null) {
-                    // 只列缺档的名字：把 12 个名字挂在「缺档 7 位」后面，读起来像 12 位都缺
+                    // Names only, for the same reason as below: a bare count hides which ones are open.
                     missingNames.add(c.name());
                 }
             }
-            info(wf, "[世界初始化-角色卡] 角色 " + chars.size() + " 位：已有档案 " + archived
-                    + " 位 / 缺档 " + missingNames.size() + " 位"
-                    + (missingNames.isEmpty() ? "" : "（" + joinNames(missingNames, 12) + "）"));
-            info(wf, "[世界初始化-角色卡] 开始逐角色生成 11 维角色卡（"
-                    + (rebuild ? "全量重新生成" : "仅补生成未建档的") + "，每位一次 AI 调用）…");
+            info(wf, text("[世界初始化-角色卡] 角色 " + chars.size() + " 位：已有档案 " + archived
+                            + " 位 / 缺档 " + missingNames.size() + " 位"
+                            + (missingNames.isEmpty() ? "" : "（" + joinNames(missingNames, 12) + "）"),
+                    "[World init · cards] " + chars.size() + " characters: " + archived + " archived / "
+                            + missingNames.size() + " missing"
+                            + (missingNames.isEmpty() ? "" : " (" + joinNames(missingNames, 12) + ")")));
+            info(wf, text("[世界初始化-角色卡] 开始逐角色生成 11 维角色卡（"
+                            + (rebuild ? "全量重新生成" : "仅补生成未建档的") + "，每位一次 AI 调用）…",
+                    "[World init · cards] Building the eleven-dimension card per character ("
+                            + (rebuild ? "full regeneration" : "only the missing ones")
+                            + ", one model call each)…"));
             long startAt = System.currentTimeMillis();
-            com.holzyn.actor.shared.dto.CardGenerationSummary card = characterProvisionPort.generateCards(projectId, rebuild);
-            // 重算一次：建档的判定口径是「角色行上的 persona_json」，所以「世界里有几张档案」只能回查
+            com.holzyn.actor.shared.dto.character.CardGenerationSummary card = characterProvisionPort.generateCards(projectId, rebuild);
+            // Recount: the archive is judged on the character row's persona_json, so the only way to
+            // know how many archives exist is to read the rows back.
             int archivedAfter = 0;
-            for (com.holzyn.actor.shared.dto.CharacterProfileView c : characterRepository.profilesOfProject(projectId)) {
-                if (c != null && c.personaJson() != null && !c.personaJson().isBlank()) {
+            for (com.holzyn.actor.shared.dto.character.CharacterProfileView c
+                    : characterRepository.profilesOfProject(projectId, null,
+                    com.holzyn.actor.shared.util.NpcRefs.TYPE_SPECIAL)) {
+                if (c != null && !c.player() && c.personaJson() != null && !c.personaJson().isBlank()) {
                     archivedAfter++;
                 }
             }
-            info(wf, "[世界初始化-角色卡] 完成：本轮新生成 " + card.generated() + " 张"
-                    + (card.skipped() > 0 ? "（已有档案跳过 " + card.skipped() + " 张）" : "")
-                    + "，世界内共 " + archivedAfter + "/" + chars.size() + " 位有档案（耗时 " + elapsedText(startAt) + "）");
+            info(wf, text("[世界初始化-角色卡] 完成：本轮新生成 " + card.generated() + " 张"
+                            + (card.skipped() > 0 ? "（已有档案跳过 " + card.skipped() + " 张）" : "")
+                            + "，世界内共 " + archivedAfter + "/" + chars.size() + " 位有档案（耗时 "
+                            + elapsedText(startAt) + "）",
+                    "[World init · cards] Done: " + card.generated() + " new cards"
+                            + (card.skipped() > 0 ? " (" + card.skipped() + " skipped, already archived)" : "")
+                            + ", " + archivedAfter + "/" + chars.size() + " characters archived ("
+                            + elapsedText(startAt) + ")"));
             if (card.generated() == 0 && card.skipped() == 0) {
-                info(wf, "[世界初始化-角色卡] 未生成任何角色卡：请确认角色列表不为空、且已配置文本模型");
+                info(wf, text("[世界初始化-角色卡] 未生成任何角色卡：请确认角色列表不为空、且已配置文本模型",
+                        "[World init · cards] No card was generated: check that the cast is not empty and that"
+                                + " a text model is configured"));
             }
             if (archivedAfter < chars.size()) {
-                info(wf, "[世界初始化-角色卡] 仍有 " + (chars.size() - archivedAfter)
-                        + " 位角色缺档案：本步不通过，可重试（只补缺的，不会重复生成）");
+                info(wf, text("[世界初始化-角色卡] 仍有 " + (chars.size() - archivedAfter)
+                                + " 位角色缺档案：本步不通过，可重试（只补缺的，不会重复生成）",
+                        "[World init · cards] " + (chars.size() - archivedAfter) + " characters still have no"
+                                + " archive, so this step does not pass; a retry fills only the missing ones"));
             }
-            progress(wf, "角色卡", archivedAfter, chars.size());
+            progress(wf, text("角色卡", "character cards"), archivedAfter, chars.size());
             // 产出数按「世界里有几张档案」算，而不是「这一轮新写了几张」：
             // 角色阵容工作流落库时可能已经建过档案，重跑时新生成 0 张并不代表世界里没有档案
             return archivedAfter;
         } catch (Exception e) {
             log.warn("[世界初始化-角色卡] 失败（跳过继续）：{}", e.getMessage());
-            info(wf, "[世界初始化-角色卡] 失败（跳过继续）：" + e.getMessage());
+            info(wf, text("[世界初始化-角色卡] 失败（跳过继续）：" + e.getMessage(),
+                    "[World init · cards] Failed (skipped, continuing): " + e.getMessage()));
             return 0;
         }
     }
@@ -1193,79 +1991,101 @@ public class WorldInitService {
     // ==================== ③ 字段字典 + 5 个普通 NPC ====================
 
     /**
-     * 第 3 步：生成普通型 NPC 字段字典，再生成 5 个普通 NPC（复用现有逻辑）。
-     * 字段字典已存在且非重建 → 跳过拟定；居民生成需字段字典（种族+归属）与世界观。
+     * Resident step: build the field dictionary, then fill the residents.
      *
-     * @param userId 归属用户 ID
+     * An existing dictionary is reused unless the run rebuilds; resident generation needs it (race and
+     * affiliation) plus the worldview.
      *
-     * @param projectId 项目 ID
+     * @param userId owner of the AI usage
      *
-     * @param rebuild 是否全量重建
+     * @param projectId project id
      *
-     * @param wf 日志回调
+     * @param rebuild whether to rebuild from scratch
      *
-     * @param npcCount 目标普通居民人数（&lt;0 回落默认值，0 表示本次不生成）
+     * @param wf log sink
      *
-     * @return 本次入库普通 NPC 数
+     * @param npcCount target resident count, already normalised by the caller
+     *
+     * @return residents written in this run
      */
     private int initFieldDictAndNpcs(Long userId, Long projectId, boolean rebuild, WorkflowLog wf, int npcCount) {
-        int target = npcCount < 0 ? INIT_NPC_COUNT : Math.min(npcCount, MAX_NPC_COUNT);
-        if (target == 0) {
-            info(wf, "[世界初始化-普通NPC] 本次世界规模未包含普通居民（人数 = 0），跳过生成");
-            return 0;
-        }
+        int target = InitRunOptions.clampNpcCount(npcCount);
         try {
-            boolean hasDict = crowdProvisionPort.hasFieldDict(projectId);
+            boolean hasDict = npcProvisionPort.hasFieldDict(projectId);
             if (hasDict && !rebuild) {
-                info(wf, "[世界初始化-字段字典] 字段字典已存在，跳过拟定");
+                info(wf, text("[世界初始化-字段字典] 字段字典已存在，跳过拟定",
+                        "[World init · taxonomy] The field dictionary already exists, drafting skipped"));
             } else {
-                info(wf, "[世界初始化-字段字典] AI 依据世界观拟定标准字段数据（种族/归属/职业）…");
-                FieldDictSummary dict = crowdProvisionPort.generateAndSaveFieldDict(projectId);
-                info(wf, "[世界初始化-字段字典] 完成：race=" + dict.raceCount()
-                        + " / affiliation=" + dict.affiliationCount()
-                        + " / occupation=" + dict.occupationCount()
-                        + "，主分类=" + dict.primaryField() + "，次分类=" + dict.secondaryField());
+                info(wf, text("[世界初始化-字段字典] AI 依据世界观拟定标准字段数据（种族/归属/职业）…",
+                        "[World init · taxonomy] The model drafts the standard field data from the world"
+                                + " setting (people / affiliation / occupation)…"));
+                FieldDictSummary dict = npcProvisionPort.generateAndSaveFieldDict(projectId);
+                info(wf, text("[世界初始化-字段字典] 完成：race=" + dict.raceCount()
+                                + " / affiliation=" + dict.affiliationCount()
+                                + " / occupation=" + dict.occupationCount()
+                                + "，主分类=" + dict.primaryField() + "，次分类=" + dict.secondaryField(),
+                        "[World init · taxonomy] Done: race=" + dict.raceCount()
+                                + " / affiliation=" + dict.affiliationCount()
+                                + " / occupation=" + dict.occupationCount()
+                                + ", primary=" + dict.primaryField() + ", secondary="
+                                + dict.secondaryField()));
             }
         } catch (Exception e) {
             log.warn("[世界初始化-字段字典] 失败（跳过继续）：{}", e.getMessage());
-            info(wf, "[世界初始化-字段字典] 失败（跳过继续）：" + e.getMessage());
+            info(wf, text("[世界初始化-字段字典] 失败（跳过继续）：" + e.getMessage(),
+                    "[World init · taxonomy] Failed (skipped, continuing): " + e.getMessage()));
         }
 
         // 生成普通居民（依赖字段字典，失败不阻断）
         long startAt = System.currentTimeMillis();
         try {
-            info(wf, "[世界初始化-普通NPC] 目标 " + target + " 位普通居民，开始 AI 生成（分批执行，每批逐条落库校验）…");
-            List<OrdinaryNpcDraft> drafts = crowdProvisionPort.generateDrafts(projectId, target,
-                    new CrowdProgressListener() {
+            info(wf, text("[世界初始化-普通NPC] 目标 " + target + " 位普通居民，开始 AI 生成（分批执行，每批逐条落库校验）…",
+                    "[World init · residents] Target " + target + " residents; generation starts in batches,"
+                            + " each row validated as it is stored…"));
+            List<OrdinaryNpcDraft> drafts = npcProvisionPort.generateDrafts(projectId, target,
+                    new NpcProvisionPort.ProgressListener() {
                         @Override
                         public void onStart(int total, int batchSize) {
-                            info(wf, "[世界初始化-普通NPC] 生成开始：目标 " + total + " 个，每批 " + batchSize + " 个");
+                            info(wf, text("[世界初始化-普通NPC] 生成开始：目标 " + total + " 个，每批 "
+                                            + batchSize + " 个",
+                                    "[World init · residents] Generation started: " + total + " target, "
+                                            + batchSize + " per batch"));
                         }
 
                         @Override
                         public void onDraft(OrdinaryNpcDraft d, int index) {
-                            info(wf, "[世界初始化-普通NPC] 已生成 #" + index + "：" + d.name()
-                                    + "（" + (d.race() == null ? "" : d.race()) + " / "
-                                    + (d.affiliation() == null ? "" : d.affiliation()) + "）");
-                            progress(wf, "普通居民", index, target);
+                            info(wf, text("[世界初始化-普通NPC] 已生成 #" + index + "：" + d.name()
+                                            + "（" + (d.race() == null ? "" : d.race()) + " / "
+                                            + (d.affiliation() == null ? "" : d.affiliation()) + "）",
+                                    "[World init · residents] Generated #" + index + ": " + d.name()
+                                            + " (" + (d.race() == null ? "" : d.race()) + " / "
+                                            + (d.affiliation() == null ? "" : d.affiliation()) + ")"));
+                            progress(wf, text("普通居民", "residents"), index, target);
                         }
 
                         @Override
                         public void onDone(int total, int generated, int failedBatches) {
-                            info(wf, "[世界初始化-普通NPC] 生成结束：共 " + generated + " 个（失败批次 "
-                                    + failedBatches + "，耗时 " + elapsedText(startAt) + "）");
+                            info(wf, text("[世界初始化-普通NPC] 生成结束：共 " + generated + " 个（失败批次 "
+                                            + failedBatches + "，耗时 " + elapsedText(startAt) + "）",
+                                    "[World init · residents] Generation finished: " + generated
+                                            + " produced (" + failedBatches + " failed batches, "
+                                            + elapsedText(startAt) + ")"));
                         }
                     });
             if (drafts.isEmpty()) {
-                info(wf, "[世界初始化-普通NPC] 未生成到有效居民，跳过入库");
+                info(wf, text("[世界初始化-普通NPC] 未生成到有效居民，跳过入库",
+                        "[World init · residents] No usable resident came back, nothing stored"));
                 return 0;
             }
-            int saved = crowdProvisionPort.saveDrafts(projectId, drafts);
-            info(wf, "[世界初始化-普通NPC] 完成：普通 NPC 已入库 " + saved + " 个（草稿 " + drafts.size() + " 个）");
+            int saved = npcProvisionPort.saveDrafts(projectId, drafts);
+            info(wf, text("[世界初始化-普通NPC] 完成：普通 NPC 已入库 " + saved + " 个（草稿 " + drafts.size() + " 个）",
+                    "[World init · residents] Done: " + saved + " residents stored (" + drafts.size()
+                            + " drafts)"));
             return saved;
         } catch (Exception e) {
             log.warn("[世界初始化-普通NPC] 失败（跳过继续）：{}", e.getMessage());
-            info(wf, "[世界初始化-普通NPC] 失败（跳过继续）：" + e.getMessage());
+            info(wf, text("[世界初始化-普通NPC] 失败（跳过继续）：" + e.getMessage(),
+                    "[World init · residents] Failed (skipped, continuing): " + e.getMessage()));
             return 0;
         }
     }
@@ -1287,43 +2107,79 @@ public class WorldInitService {
      * @return 本次写入关系数
      */
     private int initRelations(Long userId, Long projectId, boolean rebuild, WorkflowLog wf) {
+        RelationConsistencySummary consistency = reconcileRelations(projectId, wf);
+        if (consistency.designed()) {
+            info(wf, text("[世界初始化-关系] 关系网落边与一致性校验完成：核心角色间 " + consistency.castEdges()
+                            + " 条边 / " + consistency.slots() + " 个槽位，写入 " + consistency.written()
+                            + " 行；修正（删除 " + consistency.removed() + " / 降级 " + consistency.retyped()
+                            + " / 改龄 " + consistency.agesAdjusted() + "），现存 " + consistency.rows()
+                            + " 行，遗留违规 " + consistency.violations() + " 条",
+                    "[World init · relations] Relation web written and validated: " + consistency.castEdges()
+                            + " edges / " + consistency.slots() + " slots among core characters, "
+                            + consistency.written() + " rows written; fixes (removed " + consistency.removed()
+                            + " / retyped " + consistency.retyped() + " / age adjusted "
+                            + consistency.agesAdjusted() + "), " + consistency.rows() + " rows exist, "
+                            + consistency.violations() + " violations remain"));
+            for (String note : consistency.notes()) {
+                info(wf, text("[世界初始化-关系] 遗留：", "[World init · relations] Remaining: ") + note);
+            }
+            return consistency.rows();
+        }
         try {
-            info(wf, "[世界初始化-关系] 开始 AI 生成全局关系拓扑（范围=全部角色，" + (rebuild ? "重建" : "补充") + "模式）…");
-            RelationGenerationSummary result = relationProvisionPort.generateProjectRelations(projectId, rebuild);
+            info(wf, text("[世界初始化-关系] 该项目没有关系网（旧世界，或关系网步骤未产出），"
+                            + "改按 AI 识别全局关系拓扑（范围=全部角色，" + (rebuild ? "重建" : "补充") + "模式）…",
+                    "[World init · relations] This world has no relation web (it is older, or that step"
+                            + " produced nothing), so the model infers the whole topology instead (over every"
+                            + " character, " + (rebuild ? "rebuild" : "append") + " mode)…"));
+            RelationGenerationSummary result = npcProvisionPort.generateProjectRelations(projectId, rebuild);
             if (result.recognized() == 0) {
-                info(wf, "[世界初始化-关系] AI 未识别到角色关系（可能角色过少），跳过入库");
+                info(wf, text("[世界初始化-关系] AI 未识别到角色关系（可能角色过少），跳过入库",
+                        "[World init · relations] The model recognised no relation (there may be too few"
+                                + " characters), nothing stored"));
                 return 0;
             }
-            info(wf, "[世界初始化-关系] 完成：识别 " + result.recognized() + " 条，入库 " + result.added() + " 条");
+            info(wf, text("[世界初始化-关系] 完成：识别 " + result.recognized() + " 条，入库 "
+                            + result.added() + " 条",
+                    "[World init · relations] Done: " + result.recognized() + " recognised, " + result.added()
+                            + " stored"));
             return result.added();
         } catch (Exception e) {
             log.warn("[世界初始化-关系] 失败（跳过继续）：{}", e.getMessage());
-            info(wf, "[世界初始化-关系] 失败（跳过继续）：" + e.getMessage());
+            info(wf, text("[世界初始化-关系] 失败（跳过继续）：" + e.getMessage(),
+                    "[World init · relations] Failed (skipped, continuing): " + e.getMessage()));
             return 0;
         }
     }
 
-    // ==================== ⑤ 开局家族与基因建档 ====================
-
     /**
-     * 第 5 步：开局家族与基因建档（G4 遗传婚育谱系）。
+     * 第 6 步的落边与校验：关系网设计的边先落表，再按关系目录校正整张拓扑。
      *
-     * <p>做四件事（都在 {@code FamilyGenesisService.ensure} 里，幂等可重入）：
-     * ① 补齐每个角色的 {@code gender/age/birth_game_second/stage}（缺这一步婚配永远不会发生，
-     * 因为婚龄判定把 null 当 0 岁）；② 按姓氏 +「同族」关系聚成家族簇并分三代；
-     * ③ 落婚姻边与亲子边；④ 给每个角色建基因档案（有父母的按孟德尔重组，创始人按 OCEAN 反推）。</p>
+     * <p>为什么先落边再校验：边在关系网 JSON 里，不先落表就校验的是一张缺了设计的关系表，
+     * 报告出来的「零违规」并不成立。落边幂等（按 {@code (from,to,type)} upsert），重复执行不叠加行。</p>
      *
-     * <p>位置讲究：排在「关系拓扑」之后（要读同族/合作关系做聚类）、「世界地图+住所」之前
-     * （住所分配能看见家庭结构，同族才可能同宅）。失败不阻断后续步骤。</p>
-     *
-     * @param userId 归属用户 ID（AI 精修用量归属）
+     * <p>读不到关系网（旧世界，或库不可读）时返回空结果，调用方按「没有设计」处理并退回 AI 识别；
+     * 一旦确认有关系网，校验失败只会记一条违规，不会把设计换成一版 AI 猜出来的拓扑。</p>
      *
      * @param projectId 项目 ID
      *
      * @param wf 日志回调
      *
-     * @return 建档结果（未装配服务/失败时返回空结果）
+     * @return 校验结果（未设计关系网或失败时为 {@link RelationConsistencySummary#NONE}）
      */
+    private RelationConsistencySummary reconcileRelations(Long projectId, WorkflowLog wf) {
+        try {
+            return npcProvisionPort.reconcileRelations(projectId);
+        } catch (Exception e) {
+            log.warn("[世界初始化-关系] 关系网落边/校验失败（回退到 AI 识别）：{}", e.getMessage());
+            info(wf, text("[世界初始化-关系] 关系网落边/校验失败（回退到 AI 识别）：" + e.getMessage(),
+                    "[World init · relations] Writing or validating the relation web failed, falling back to"
+                            + " model inference: " + e.getMessage()));
+            return RelationConsistencySummary.NONE;
+        }
+    }
+
+    // ==================== ⑤ 开局家族与基因建档 ====================
+
     /**
      * 当前引擎游戏秒（只读；无时钟行返回 null）。
      *
@@ -1339,51 +2195,78 @@ public class WorldInitService {
         return clock == null ? null : clock.engineGameSecond();
     }
 
-    private com.holzyn.actor.shared.dto.FamilyGenesisView initFamilyGenesis(
+    /**
+     * Family step: growth profiles and genome rows only.
+     *
+     * Kinship edges are skipped on purpose. The relation web and the resident fill step already wrote every
+     * kinship edge, and the relation step validated the caps those edges have to respect; building families by
+     * surname here would add edges after that check, and the world would start with relations the validator
+     * never saw.
+     *
+     * @param userId owner of the AI usage
+     *
+     * @param projectId project id
+     *
+     * @param wf log sink
+     *
+     * @return counters, empty when the provider is absent or the pass failed
+     */
+    private com.holzyn.actor.shared.dto.growth.FamilyGenesisView initFamilyGenesis(
             Long userId, Long projectId, WorkflowLog wf) {
-        if (growthLineagePort == null) {
-            info(wf, "[世界初始化-家族] 未装配家庭建档服务，跳过");
-            return com.holzyn.actor.shared.dto.FamilyGenesisView.EMPTY;
-        }
         try {
-            info(wf, "[世界初始化-家族] 补齐成长档案 → 建立家族谱系 → 基因建档…");
-            var r = growthLineagePort.ensureFamily(userId, projectId, currentGameSecond(projectId));
-            info(wf, "[世界初始化-家族] 完成：补档案 " + r.profilesFixed() + " 人 / 家族 " + r.families()
-                    + " 簇 / 婚姻边 " + r.marriages() + " 条 / 亲子边 " + r.parentEdges()
-                    + " 条 / 基因档案 " + r.genomes() + " 份");
+            info(wf, text("[世界初始化-家族] 补齐成长档案 → 基因建档（不落婚姻与亲子边）…",
+                    "[World init · family] Filling growth archives, then genome records (no marriage or"
+                            + " parentage edge)…"));
+            var r = growthLineagePort.ensureFamilyArchive(userId, projectId, currentGameSecond(projectId));
+            info(wf, text("[世界初始化-家族] 完成：补档案 " + r.profilesFixed() + " 人 / 基因档案 "
+                            + r.genomes() + " 份；婚姻与亲子边由关系网与补位步骤负责，本步不写",
+                    "[World init · family] Done: " + r.profilesFixed() + " archives filled / " + r.genomes()
+                            + " genomes stored; marriage and parentage edges belong to the relation web and"
+                            + " the resident step, nothing is written here"));
             return r;
         } catch (Exception e) {
             log.warn("[世界初始化-家族] 失败（跳过继续）：{}", e.getMessage());
-            info(wf, "[世界初始化-家族] 失败（跳过继续）：" + e.getMessage());
-            return com.holzyn.actor.shared.dto.FamilyGenesisView.EMPTY;
+            info(wf, text("[世界初始化-家族] 失败（跳过继续）：" + e.getMessage(),
+                    "[World init · family] Failed (skipped, continuing): " + e.getMessage()));
+            return com.holzyn.actor.shared.dto.growth.FamilyGenesisView.EMPTY;
         }
     }
 
-    // ==================== ⑥ 世界地图 + 住所（同居共宅） ====================
+    // ==================== ⑥ 世界地图 + 住所（按人分配） ====================
 
     /**
-     * 第 5 步：生成世界地图 + 角色住所（AI 主通道 + 机制兜底，静默不发布事件；失败不阻断后续）。
-     * 依赖前 4 步（地点/角色卡/普通 NPC/关系）就绪——住所归属需要角色与亲密关系（同居分组）。
+     * Map step: world map regions plus one dwelling per character (AI first, mechanism fallback, no events,
+     * failures do not block later steps).
      *
-     * @param userId 归属用户 ID（AI 用量归属）
+     * Needs the first four steps: dwellings are placed against places and the character roster. The step no
+     * longer groups characters into households, so it needs no relation input.
      *
-     * @param projectId 项目 ID
+     * @param userId owner of the AI usage
      *
-     * @param wf 日志回调
+     * @param projectId project id
+     *
+     * @param wf log sink
      *
      * @return [区域数, 住所数, 入住角色数, 是否 AI（1/0）]；无地点时全 0
      */
     private int[] initWorldMap(Long userId, Long projectId, WorkflowLog wf) {
         try {
-            info(wf, "[世界初始化-地图] 开始生成世界地图与角色住所（AI 主通道 + 机制兜底）…");
+            info(wf, text("[世界初始化-地图] 开始生成世界地图与角色住所（AI 主通道 + 机制兜底）…",
+                    "[World init · map] Generating the world map and a dwelling per character (model first,"
+                            + " mechanical fallback)…"));
             var vo = worldMapGenerationService.generateForInit(userId, projectId);
             if ("skipped".equals(vo.source())) {
-                info(wf, "[世界初始化-地图] " + vo.message());
+                info(wf, text("[世界初始化-地图] ", "[World init · map] ") + vo.message());
                 return new int[]{0, 0, 0, 0};
             }
-            info(wf, "[世界初始化-地图] 完成：来源=" + ("ai".equals(vo.source()) ? "AI" : "机制")
-                    + "，区域 " + vo.regionCount() + " 个 / 道路 " + vo.roadCount() + " 条 / 摆放 "
-                    + vo.placementCount() + " 个 / 住所 " + vo.homeCount() + " 间（" + vo.memberCount() + " 人入住）");
+            info(wf, text("[世界初始化-地图] 完成：来源=" + ("ai".equals(vo.source()) ? "AI" : "机制")
+                            + "，区域 " + vo.regionCount() + " 个 / 道路 " + vo.roadCount() + " 条 / 摆放 "
+                            + vo.placementCount() + " 个 / 住所 " + vo.homeCount() + " 间（" + vo.memberCount()
+                            + " 人入住）",
+                    "[World init · map] Done: source=" + ("ai".equals(vo.source()) ? "AI" : "mechanical")
+                            + ", " + vo.regionCount() + " regions / " + vo.roadCount() + " roads / "
+                            + vo.placementCount() + " placements / " + vo.homeCount() + " homes ("
+                            + vo.memberCount() + " people housed)"));
             // 语义大纲落库 ≠ 真实地图落库：本步只产出「区域/道路/摆放/住所」的语义账本，
             // 真正的地形·路网·建筑·日程（S1–S5，写 actor_world_map / actor_map_feature /
             // actor_map_road / actor_npc_routine）过去只在页面点「生成地图」时才会跑。
@@ -1395,7 +2278,8 @@ public class WorldInitService {
                     "ai".equals(vo.source()) ? 1 : 0};
         } catch (Exception e) {
             log.warn("[世界初始化-地图] 失败（跳过继续）：{}", e.getMessage());
-            info(wf, "[世界初始化-地图] 失败（跳过继续）：" + e.getMessage());
+            info(wf, text("[世界初始化-地图] 失败（跳过继续）：" + e.getMessage(),
+                    "[World init · map] Failed (skipped, continuing): " + e.getMessage()));
             return new int[]{0, 0, 0, 0};
         }
     }
@@ -1416,20 +2300,23 @@ public class WorldInitService {
      * @param wf 日志回调
      */
     private void kickOffRealMap(Long projectId, WorkflowLog wf) {
-        if (mapGenOrchestrator == null) {
-            return;
-        }
         try {
             if (mapGenOrchestrator.hasMap(projectId)) {
-                info(wf, "[世界初始化-地图] 已存在真实地图，跳过后台生成");
+                info(wf, text("[世界初始化-地图] 已存在真实地图，跳过后台生成",
+                        "[World init · map] A real map already exists, background generation skipped"));
                 return;
             }
             Long mapId = mapGenOrchestrator.generate(projectId, null);
-            info(wf, "[世界初始化-地图] 已后台启动真实地图生成（mapId=" + mapId
-                    + "，S1–S5，约数分钟）；完成前角色坐标为空、空间审计会回退沙盘，属预期中间态");
+            info(wf, text("[世界初始化-地图] 已后台启动真实地图生成（mapId=" + mapId
+                            + "，S1–S5，约数分钟）；完成前角色坐标为空、空间审计会回退沙盘，属预期中间态",
+                    "[World init · map] Real map generation started in the background (mapId=" + mapId
+                            + ", stages S1 to S5, a few minutes); until it finishes character positions are"
+                            + " empty and the space audit falls back to the sandbox, which is expected"));
         } catch (Exception e) {
             log.warn("[世界初始化-地图] 后台启动真实地图失败（不影响初始化）：{}", e.getMessage());
-            info(wf, "[世界初始化-地图] 后台启动真实地图失败（不影响初始化）：" + e.getMessage());
+            info(wf, text("[世界初始化-地图] 后台启动真实地图失败（不影响初始化）：" + e.getMessage(),
+                    "[World init · map] Could not start real map generation (the init continues): "
+                            + e.getMessage()));
         }
     }
 
@@ -1455,7 +2342,8 @@ public class WorldInitService {
     private WorldTimeOutcome initWorldTime(Long userId, Long projectId, WorkflowLog wf) {
         WorldSettingView ws = worldSeedPort.latestSetting(projectId);
         if (ws == null) {
-            info(wf, "[世界初始化-时间] 当前项目无世界观设定，跳过世界时间设置");
+            info(wf, text("[世界初始化-时间] 当前项目无世界观设定，跳过世界时间设置",
+                    "[World init · time] The world has no setting yet, world time stays unset"));
             return WorldTimeOutcome.unset();
         }
         // 已经锚定过就不再推断：世界历起点是世界的「原点」，重跑初始化不该把它拨到另一个年代
@@ -1464,7 +2352,9 @@ public class WorldInitService {
         if (existing != null && existing.engineGameSecond() != null && existing.engineGameSecond() > 0) {
             String text = existing.gameTimeText() == null ? "" : existing.gameTimeText();
             log.info("[世界时间推断] 世界时间已存在（{}），跳过推断：项目={}", text, projectId);
-            info(wf, "[世界初始化-时间] 世界时间已设置为 " + text + "，跳过重新推断（需要调整请在设置页校准）");
+            info(wf, text("[世界初始化-时间] 世界时间已设置为 " + text + "，跳过重新推断（需要调整请在设置页校准）",
+                    "[World init · time] World time is already set to " + text + ", inference skipped"
+                            + " (recalibrate on the settings page to change it)"));
             return new WorldTimeOutcome(text, false);
         }
         long start = System.currentTimeMillis();
@@ -1476,7 +2366,8 @@ public class WorldInitService {
                         ? (ws.getFreeText() == null ? "" : ws.getFreeText()) : ws.getHistory();
                 Map<String, Object> ph = Map.of(
                         "world_name", nvl(ws.getName()),
-                        "genre", nvl(ws.getGenre()),
+                        "genre", nvl(com.holzyn.actor.shared.view.WorldCategory.labelOf(ws.genre(),
+                                ws.language())),
                         "era", nvl(ws.getEra()),
                         "history", truncate(history, HISTORY_MAX));
                 String prompt = promptCatalog.render(userId, projectId, PromptCatalog.CODE_WORLD_TIME_INFER,
@@ -1491,7 +2382,9 @@ public class WorldInitService {
                         result.model(), "world_time_infer", result.promptTokens(), result.completionTokens(),
                         result.cacheHitTokens(), result.cacheMissTokens(),
                         (int) (System.currentTimeMillis() - start)));
-                int[] t = parseWorldTime(result.content());
+                int[] inferred = parseWorldTime(result.content());
+                int offsetDays = startOffsetDays(projectId, ws.getName());
+                int[] t = shiftCalendar(inferred, offsetDays);
                 long gameSecond = com.holzyn.actor.shared.util.WorldTimeText.calendarToGameSecond(
                         t[0], t[1], t[2], t[3], t[4], t[5]);
                 // 设置世界起点 = 推断时间（时间口径统一）：世界时间权威 = 引擎推进位置，
@@ -1499,11 +2392,18 @@ public class WorldInitService {
                 // 世界实际从 0001年01月01日 00时00分 起跑而时钟显示推断时间，AI 提示词时间感 / 昼夜
                 // 光照 / 深夜晚判定与玩家可见时钟互不一致（双时间源缺陷的起点）。
                 worldRuntimePort.alignTo(projectId, gameSecond);
-                String text = formatWorldTimeText(t);
-                log.info("[世界时间推断] 第 {} 次成功：耗时 {}ms，gameSecond={}，当前世界时间={}",
-                        attempt, System.currentTimeMillis() - start, gameSecond, text);
-                info(wf, "[世界初始化-时间] 完成：AI 依据世界观推断当前世界时间 = " + text
-                        + "（世界起点已设为该时刻：引擎推进位置与时钟同步，不再从零开始计算）");
+                String text = formatWorldTimeText(t, englishNow());
+                log.info("[世界时间推断] 第 {} 次成功：耗时 {}ms，gameSecond={}，当前世界时间={}（起始日期确定性偏移 {} 天）",
+                        attempt, System.currentTimeMillis() - start, gameSecond, text, offsetDays);
+                info(wf, text("[世界初始化-时间] 完成：AI 依据世界观推断当前世界时间 = " + text
+                                + "（世界起点已设为该时刻：引擎推进位置与时钟同步，不再从零开始计算；"
+                                + "日期已按世界身份做 ±" + MAX_START_OFFSET_DAYS + " 天内的确定性微调，"
+                                + "保证不同世界的起始历法不会重合）",
+                        "[World init · time] Done: the model inferred the current world date as " + text
+                                + " (the world starts there, so the engine position and the clock agree and"
+                                + " the calendar no longer begins at year one; the date carries a deterministic"
+                                + " offset of up to " + MAX_START_OFFSET_DAYS + " days derived from the world's"
+                                + " identity, so two worlds never share a starting date)"));
                 return new WorldTimeOutcome(text, false);
             } catch (Exception e) {
                 lastError = e;
@@ -1538,23 +2438,75 @@ public class WorldInitService {
      */
     private WorldTimeOutcome fallbackWorldTime(Long projectId, WorldSettingView ws, WorkflowLog wf,
                                                Exception cause) {
-        int[] t = guessWorldTime(ws);
-        String text = formatWorldTimeText(t);
-        String reason = cause == null ? "未知原因" : describe(cause);
+        int offsetDays = startOffsetDays(projectId, ws.getName());
+        int[] t = shiftCalendar(guessWorldTime(ws), offsetDays);
+        String text = formatWorldTimeText(t, englishNow());
+        String reason = cause == null ? text("未知原因", "unknown reason") : describe(cause);
         try {
             long gameSecond = com.holzyn.actor.shared.util.WorldTimeText.calendarToGameSecond(
                     t[0], t[1], t[2], t[3], t[4], t[5]);
             worldRuntimePort.alignTo(projectId, gameSecond);
         } catch (Exception e) {
             log.warn("[世界时间推断] 兜底起点写入失败：{}（原因：{}）", describe(e), reason);
-            info(wf, "[世界初始化-时间] 世界时间未能写入：" + describe(e)
-                    + "（可在设置页手动校准世界时间后继续）");
+            info(wf, text("[世界初始化-时间] 世界时间未能写入：" + describe(e)
+                            + "（可在设置页手动校准世界时间后继续）",
+                    "[World init · time] World time could not be written: " + describe(e)
+                            + " (set it manually on the settings page and continue)"));
             return WorldTimeOutcome.unset();
         }
-        log.warn("[世界时间推断] AI 推断失败，已用兜底起点 {}（原因：{}）", text, reason);
-        info(wf, "[世界初始化-时间] AI 推断失败，已用兜底起点 " + text
-                + "（取自世界观年代文本或世界历元年；可在设置页重新校准）");
+        log.warn("[世界时间推断] AI 推断失败，已用兜底起点 {}（起始偏移 {} 天，原因：{}）", text, offsetDays, reason);
+        info(wf, text("[世界初始化-时间] AI 推断失败，已用兜底起点 " + text
+                        + "（取自世界观年代文本或世界历元年；可在设置页重新校准）",
+                "[World init · time] The inference failed, so the fallback start " + text + " is used (taken"
+                        + " from the era text of the setting or from year one of the world calendar; it can"
+                        + " be recalibrated on the settings page)"));
         return new WorldTimeOutcome(text, true);
+    }
+
+    /**
+     * 起始历法的确定性偏移天数（同一世界永远同值，不同世界几乎必然不同）。
+     *
+     * <p>只用「项目 ID + 世界观名」做种子：项目 ID 单调递增，保证连续新建的同类世界落在不同日期；
+     * 世界观名让同一年代的不同世界也不会重叠。符号由种子奇偶决定，量级由模运算给出，
+     * 因此取值落在 {@code [-MAX_START_OFFSET_DAYS, +MAX_START_OFFSET_DAYS]}，可复现、可单测。</p>
+     *
+     * @param projectId 项目 ID
+     *
+     * @param worldName 世界观名（可空）
+     *
+     * @return 偏移天数（正负均可，0 也合法）
+     */
+    static int startOffsetDays(long projectId, String worldName) {
+        long seed = projectId * 1_000_003L + (worldName == null ? 0 : worldName.hashCode());
+        int magnitude = (int) Math.floorMod(seed, (long) MAX_START_OFFSET_DAYS + 1);
+        return (seed & 1L) == 0L ? magnitude : -magnitude;
+    }
+
+    /**
+     * 把起始历法按天平移（月/日随时，年只在跨年时顺延，见 {@link #MAX_START_OFFSET_DAYS}）。
+     *
+     * <p>按时分秒原样保留的原因：偏移只解决「不同世界别落在同一天」，不该顺手改掉 AI 判断的
+     * 昼夜时刻（开局撞深夜会被夜间作息判定吃掉半个白天）。</p>
+     *
+     * @param t          长度为 6 的数组 [年, 月, 日, 时, 分, 秒]
+     *
+     * @param offsetDays 偏移天数（正=向后，负=向前）
+     *
+     * @return 平移后的新数组（不修改入参）
+     */
+    static int[] shiftCalendar(int[] t, int offsetDays) {
+        if (offsetDays == 0) {
+            return new int[]{t[0], t[1], t[2], t[3], t[4], t[5]};
+        }
+        long dayIndex = (long) (t[0] - 1) * 360L + (long) (t[1] - 1) * 30L + (t[2] - 1) + offsetDays;
+        // 世界历没有第 0 年：向前平移越过元年时停在元年元旦，而不是产出非法日期
+        dayIndex = Math.max(0L, dayIndex);
+        return new int[]{
+                (int) (dayIndex / 360L + 1),
+                (int) (dayIndex % 360L / 30L + 1),
+                (int) (dayIndex % 30L + 1),
+                t[3], t[4], t[5]
+        };
     }
 
     /**
@@ -1683,6 +2635,25 @@ public class WorldInitService {
 
     /** 世界时间文本（供步骤摘要与日志统一格式） */
     private static String formatWorldTimeText(int[] t) {
+        return formatWorldTimeText(t, false);
+    }
+
+    /**
+     * World date text in the given language (used by the init summary and its log line).
+     *
+     * <p>The Chinese branch keeps the spaced form it has always used; the English one follows the
+     * {@code year 1347, month 7, day 19, 06:00} shape of the rest of the English surface.</p>
+     *
+     * @param t year, month, day, hour, minute
+     *
+     * @param english true to render in English
+     *
+     * @return date text
+     */
+    static String formatWorldTimeText(int[] t, boolean english) {
+        if (english) {
+            return String.format("year %d, month %d, day %d, %02d:%02d", t[0], t[1], t[2], t[3], t[4]);
+        }
         return String.format("%d 年 %d 月 %d 日 %02d 时 %02d 分", t[0], t[1], t[2], t[3], t[4]);
     }
 
@@ -1719,9 +2690,12 @@ public class WorldInitService {
      */
     private record WorldTimeOutcome(String text, boolean estimated) {
 
+        /** Sentinel used when even the fallback start point could not be written. */
+        static final String UNSET = "未设置";
+
         /** 兜底也失败时的统一表示 */
         static WorldTimeOutcome unset() {
-            return new WorldTimeOutcome("未设置", true);
+            return new WorldTimeOutcome(UNSET, true);
         }
     }
 
@@ -1774,14 +2748,19 @@ public class WorldInitService {
      */
     private int initKnowledgeVectorize(Long userId, Long projectId, WorkflowLog wf) {
         try {
-            info(wf, "[世界初始化-向量化] 开始尝试向量化知识库文档…");
+            info(wf, text("[世界初始化-向量化] 开始尝试向量化知识库文档…",
+                    "[World init · vectors] Vectorising the knowledge documents…"));
             int done = knowledgeIngestPort.vectorizeAll(projectId);
-            info(wf, "[世界初始化-向量化] 完成：" + done + " 条文档已向量化"
-                    + (done == 0 ? "（无文档或已全部向量化/未配置 embedding）" : ""));
+            info(wf, text("[世界初始化-向量化] 完成：" + done + " 条文档已向量化"
+                            + (done == 0 ? "（无文档或已全部向量化/未配置 embedding）" : ""),
+                    "[World init · vectors] Done: " + done + " documents vectorised"
+                            + (done == 0 ? " (no documents, all already vectorised, or no embedding model"
+                            + " configured)" : "")));
             return done;
         } catch (Exception e) {
             log.warn("[世界初始化-向量化] 失败（跳过继续）：{}", e.getMessage());
-            info(wf, "[世界初始化-向量化] 失败（跳过继续）：" + e.getMessage());
+            info(wf, text("[世界初始化-向量化] 失败（跳过继续）：" + e.getMessage(),
+                    "[World init · vectors] Failed (skipped, continuing): " + e.getMessage()));
             return 0;
         }
     }
@@ -1825,15 +2804,37 @@ public class WorldInitService {
 
     /** 耗时文本（秒 / 分秒），用于日志里的「已耗时」。 */
     private static String elapsedText(long startAt) {
-        long ms = System.currentTimeMillis() - startAt;
+        return elapsedTextOf(System.currentTimeMillis() - startAt);
+    }
+
+    /**
+     * Elapsed time text for the init log, in the request language.
+     *
+     * <p>The unit words are part of the sentence the reader sees, so an English run must not print
+     * {@code 1 分 54 秒} in the middle of an English line.</p>
+     *
+     * @param ms elapsed milliseconds
+     *
+     * @return elapsed text
+     */
+    static String elapsedTextOf(long ms) {
         if (ms < 1000L) {
             return ms + "ms";
         }
         long seconds = ms / 1000L;
+        if (englishNow()) {
+            return seconds < 60L ? seconds + "s" : (seconds / 60L) + "m " + (seconds % 60L) + "s";
+        }
         if (seconds < 60L) {
             return seconds + " 秒";
         }
         return (seconds / 60L) + " 分 " + (seconds % 60L) + " 秒";
+    }
+
+    /** Whether the current request renders in English. */
+    private static boolean englishNow() {
+        return com.holzyn.actor.shared.i18n.LocalizedText.isEnglish(
+                com.holzyn.actor.shared.i18n.RequestLanguage.current());
     }
 
     /** null 安全取字符串。 */

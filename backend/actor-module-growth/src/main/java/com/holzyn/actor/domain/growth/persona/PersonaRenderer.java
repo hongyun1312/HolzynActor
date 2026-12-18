@@ -156,7 +156,7 @@ public class PersonaRenderer {
                 continue;
             }
             String title = TITLE_L + PersonaSchema.SHARD_TITLES.get(shard) + TITLE_R;
-            // 全量注入：不设字符预算（2026-10-10 决策：移除字数硬边界，确保角色信息完整进 AI 请求；
+            // 全量注入：不设字符预算（决策：移除字数硬边界，确保角色信息完整进 AI 请求；
             // 空行照旧跳过零噪音）
             List<String> lines = nonBlank(shardLines(profile, c, shard));
             if (!lines.isEmpty()) {
@@ -1102,27 +1102,52 @@ public class PersonaRenderer {
         return parts.isEmpty() ? null : String.join(LIST_SEP, parts);
     }
 
-    /** 财产文本（房/田/粮/钱/传家物）。 */
+    /** 财产文本（房/田/粮/钱/传家物）；田粮钱优先读带单位的新字段，旧档三字段仅在缺新值时兜底。 */
     private static String propertyText(PersonaDims.Property pr) {
         if (pr == null) {
             return null;
         }
         List<String> parts = new ArrayList<>();
         addIfNotBlank(parts, pr.getHouse());
-        if (pr.getLandMu() != null) {
-            parts.add("水田 " + num(pr.getLandMu()) + " 亩");
+        String land = amount(pr.getLand(), pr.getLandUnit(), pr.getLandMu(), "亩");
+        if (land != null) {
+            parts.add("田产 " + land);
         }
-        if (pr.getGrainShi() != null) {
-            parts.add("存粮 " + num(pr.getGrainShi()) + " 石");
+        String stores = amount(pr.getStores(), pr.getStoresUnit(), pr.getGrainShi(), "石");
+        if (stores != null) {
+            parts.add("存粮 " + stores);
         }
-        if (pr.getMoneyGuan() != null) {
-            parts.add("铜钱 " + num(pr.getMoneyGuan()) + " 贯");
+        String cash = amount(pr.getCash(), pr.getCashUnit(), pr.getMoneyGuan(), "贯");
+        if (cash != null) {
+            parts.add("现钱 " + cash);
         }
         if (pr.getHeirlooms() != null) {
             parts.addAll(pr.getHeirlooms());
         }
         addIfNotBlank(parts, pr.getNotes());
         return join(parts);
+    }
+
+    /**
+     * 一处财产的「数量 × 单位」文本。
+     *
+     * 单位必须跟着世界走：现代世界的「12 贯」是时代错位，读起来比缺字段更糟；旧档没有单位字段，
+     * 才退回历史单位名。
+     *
+     * @param value      新字段数量
+     * @param unit       新字段单位词（可空）
+     * @param legacy     旧档数量
+     * @param legacyUnit 旧档单位词
+     * @return 文本；两个数量都为空时返回 null
+     */
+    private static String amount(Double value, String unit, Double legacy, String legacyUnit) {
+        if (value != null) {
+            return num(value) + (unit == null || unit.isBlank() ? "" : " " + unit.trim());
+        }
+        if (legacy != null) {
+            return num(legacy) + " " + legacyUnit;
+        }
+        return null;
     }
 
     /** 声望文本（分级；值为数值时保留两位小数；{@code notes} 作为补充说明并入行尾）。 */

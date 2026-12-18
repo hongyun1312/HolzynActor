@@ -62,7 +62,7 @@ public class ActorWorldFactKnowledge {
     @Column(name = "knower_identity_code", nullable = false, length = 64)
     private String knowerRef;
 
-    /** 获知游戏秒（可空：M0 的 learn 不带时间，M4 广播时补） */
+    /** 获知游戏秒（可空： 的 learn 不带时间， 广播时补） */
     @Column(name = "learned_game_second")
     private Long learnedGameSecond;
 
@@ -87,11 +87,11 @@ public class ActorWorldFactKnowledge {
     private LocalDateTime createdAt;
 
     /** 插入前回调。 */
-    /** 世界时间轴（游戏秒）：R5 起由 {@code WorldTimeListener} 统一填充，读不到时钟写 0 并告警。 */
+    /** 世界时间轴（游戏秒）： 起由 {@code WorldTimeListener} 统一填充，读不到时钟写 0 并告警。 */
     @Column(name = "game_second")
     private Long gameSecond;
 
-    /** 乐观锁版本号（R5 标准列）：JPA {@code @Version} 维护，每次更新 +1。 */
+    /** 乐观锁版本号（标准列）：JPA {@code @Version} 维护，每次更新 +1。 */
     @Version
     @Column(name = "row_version", nullable = false)
     private long rowVersion;

@@ -29,14 +29,13 @@ import com.holzyn.actor.domain.npc.plugin.CharacterQueryPortAdapter;
 import com.holzyn.actor.domain.npc.plugin.CharacterSeedPortAdapter;
 import com.holzyn.actor.domain.npc.plugin.CombatPortAdapter;
 import com.holzyn.actor.domain.npc.plugin.CrowdDrivePortAdapter;
-import com.holzyn.actor.domain.npc.plugin.CrowdProvisionPortAdapter;
 import com.holzyn.actor.domain.npc.plugin.CrowdRuntimePortAdapter;
 import com.holzyn.actor.domain.npc.plugin.InterruptRecordPortAdapter;
 import com.holzyn.actor.domain.npc.plugin.NpcActivityPortAdapter;
 import com.holzyn.actor.domain.npc.plugin.NpcDiagnosticsPortAdapter;
+import com.holzyn.actor.domain.npc.plugin.NpcProvisionAdapter;
 import com.holzyn.actor.domain.npc.plugin.NpcStatePortAdapter;
 import com.holzyn.actor.domain.npc.plugin.PhysioPortAdapter;
-import com.holzyn.actor.domain.npc.plugin.RelationProvisionPortAdapter;
 
 import com.holzyn.actor.domain.combat.service.CombatService;
 import com.holzyn.actor.domain.crowd.repository.ActorCrowdRuntimeRepository;
@@ -54,52 +53,42 @@ import com.holzyn.actor.domain.npc.relation.repository.ActorCharacterRelationRep
 import com.holzyn.actor.domain.npc.state.repository.ActorNpcStateRepository;
 import com.holzyn.actor.domain.npc.state.service.NpcActivityStateService;
 import com.holzyn.actor.domain.npc.state.service.NpcStateService;
-import com.holzyn.actor.shared.port.ActionLogPort;
-import com.holzyn.actor.shared.port.ActionPlanCommandPort;
-import com.holzyn.actor.shared.port.ActionPlanPort;
-import com.holzyn.actor.shared.port.CharacterCommandPort;
-import com.holzyn.actor.shared.port.CharacterEdgePort;
-import com.holzyn.actor.shared.port.CharacterGoalPort;
+import com.holzyn.actor.shared.port.character.ActionLogPort;
+import com.holzyn.actor.shared.port.character.ActionPlanCommandPort;
+import com.holzyn.actor.shared.port.agent.ActionPlanPort;
+import com.holzyn.actor.shared.port.character.CharacterCommandPort;
+import com.holzyn.actor.shared.port.character.CharacterEdgePort;
+import com.holzyn.actor.shared.port.character.CharacterGoalPort;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
-import com.holzyn.actor.shared.port.CombatPort;
-import com.holzyn.actor.shared.port.NpcActivityPort;
-import com.holzyn.actor.shared.port.NpcDiagnosticsPort;
-import com.holzyn.actor.shared.port.NpcStatePort;
-import com.holzyn.actor.shared.port.PhysioPort;
+import com.holzyn.actor.shared.port.character.CombatPort;
+import com.holzyn.actor.shared.port.character.NpcActivityPort;
+import com.holzyn.actor.shared.port.character.NpcDiagnosticsPort;
+import com.holzyn.actor.shared.port.character.NpcStatePort;
+import com.holzyn.actor.shared.port.character.PhysioPort;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 /**
- * npc 侧三个只读端口的过渡装配。
+ * Transitional assembly of the npc side read-only ports.
  *
- * <p><b>为什么三个 {@code @Bean} 放在一起</b>：它们都由 npc 构件最终提供，且互相之间有隐含的
- * 「同一批表」关系（角色/目标/关系/生理）。分成三个配置类只会让「npc 插件提供哪些端口」
- * 这件事在装配层散成三处。</p>
+ * The beans live together because the npc artifact ultimately provides all of them and they implicitly share the same
+ * tables for characters, goals, relations, and physiology. Splitting them into three configuration classes would scatter
+ * the answer to which ports the npc plugin provides.
  *
- * <p><b>{@code NpcTypeResolver} / {@code PhysioNeedService} 走 {@link ObjectProvider}</b>：
- * 两者都是「可缺省能力」（解析器依赖缓存、生理服务依赖身体表），缺了要退化成
- * 「按特殊型处理 / 一律不危险」，而不是让整个记忆插件起不来。
- * {@code @Bean} 方法的位置参数是必需依赖，所以只能用 ObjectProvider 取。</p>
+ * NpcTypeResolver and PhysioNeedService are resolved through ObjectProviders because both are optional capabilities: the
+ * resolver depends on a cache and the physiology service depends on the body table. When they are missing the port
+ * degrades to treating every character as a special one and reporting no danger, rather than preventing the memory
+ * plugin from starting. Positional parameters of a @Bean method are required dependencies, which is why ObjectProvider
+ * is used.
  */
 @Configuration
 public class NpcPortConfiguration {
 
     /**
-     * 角色只读查询端口。
-     *
-     * @param characterRepository 角色仓储
-     *
-     * @param agentProfileRepository 代理档案仓储
-     *
-     * @param goalRepository 长期目标仓储
-     *
-     * @param relationRepository 关系仓储
-     *
-     * @param npcTypeResolverProvider NPC 类型解析器（可能不存在）
-     *
-     * @return 端口实现
+     * Read-only character query port, backed by the character repository, the agent profile repository, the long-term
+     * goal repository, the relation repository, and the optional NPC type resolver and character service.
      */
     @Bean
     @ConditionalOnMissingBean(CharacterQueryPort.class)
@@ -115,16 +104,10 @@ public class NpcPortConfiguration {
     }
 
     /**
-     * 行动计划端口（写面： {@code schedule.plan} 效果收口）。
+ * Action plan port, covering the write side that settles the schedule.plan effect introduced.
      *
-     * <p>行动运行时走 {@link ObjectProvider}：它与裁决链成环（见适配器注释），
-     * 由适配器在调用时惰性取用。</p>
-     *
-     * @param planRepository 行动计划仓储
-     *
-     * @param agentRuntimeProvider 行动运行时（可能不存在）
-     *
-     * @return 端口实现
+     * The agent runtime is resolved through an ObjectProvider because it forms a cycle with the adjudication chain, as
+     * the adapter explains, so the adapter obtains it lazily at call time.
      */
     @Bean
     @ConditionalOnMissingBean(ActionPlanPort.class)
@@ -135,13 +118,7 @@ public class NpcPortConfiguration {
     }
 
     /**
-     * 生理危险判定端口。
-     *
-     * @param physioNeedServiceProvider 生理需求服务（可能不存在）
-     *
-     * @param characterRepository 角色仓储
-     *
-     * @return 端口实现
+     * Physiological danger port, backed by the optional physiological need service and the character repository.
      */
     @Bean
     @ConditionalOnMissingBean(PhysioPort.class)
@@ -151,32 +128,20 @@ public class NpcPortConfiguration {
     }
 
     /**
-     * 角色落库端口（worldgen 生成角色的写入面）。
-     *
-     * @param characterRepository 角色档案仓储
-     *
-     * @return 端口实现
+ * Character persistence port, which is the write side used by worldgen when it creates characters.
      */
     @Bean
-    @ConditionalOnMissingBean(com.holzyn.actor.shared.port.CharacterSeedPort.class)
-    public com.holzyn.actor.shared.port.CharacterSeedPort characterSeedPort(
+    @ConditionalOnMissingBean(com.holzyn.actor.shared.port.character.CharacterSeedPort.class)
+    public com.holzyn.actor.shared.port.character.CharacterSeedPort characterSeedPort(
             ActorCharacterRepository characterRepository) {
         return new CharacterSeedPortAdapter(characterRepository);
     }
 
     /**
-     * 角色状态端口（world 侧状态读写收口）。
+ * Character state port, which collects the state reads and writes of the world side.
      *
-     * <p>两个服务都走 {@link ObjectProvider}——它们挂在决策策略链上，直接构造注入会与
-     * world 服务接成启动期 Bean 环（见适配器类注释）。</p>
-     *
-     * @param stateServiceProvider 状态服务（可能不存在）
-     *
-     * @param activityStateServiceProvider 活动状态服务（可能不存在）
-     *
-     * @param statePropertiesProvider 状态配置（可能不存在；只为读事件重要度阈值）
-     *
-     * @return 端口实现
+     * Both services are resolved through ObjectProviders because they hang on the decision strategy chain, and
+     * constructor injection would form a startup bean cycle with the world services, as the adapter class explains.
      */
     @Bean
     @ConditionalOnMissingBean(NpcStatePort.class)
@@ -190,11 +155,7 @@ public class NpcPortConfiguration {
     }
 
     /**
-     * 角色种子目标写入端口（growth 档案 ⑤ 维 → 目标表）。
-     *
-     * @param goalRepository 目标行仓储
-     *
-     * @return 端口实现
+ * Seed goal write port, which maps the five profile dimensions of growth onto the goal table.
      */
     @Bean
     @ConditionalOnMissingBean(CharacterGoalPort.class)
@@ -203,16 +164,10 @@ public class NpcPortConfiguration {
     }
 
     /**
-     * 角色关系边写入端口（growth 的建边/升级/终止）。
+ * Character relation edge write port, covering creation, upgrade, and termination of edges in growth.
      *
-     * <p>两个仓储都是普通构造注入：关系表与档案表都不挂在任何开关后面，也不回跳成长域，
-     * 不存在 Bean 环。</p>
-     *
-     * @param relationRepository 关系行仓储
-     *
-     * @param characterRepository 角色档案仓储（补姓名快照）
-     *
-     * @return 端口实现
+     * Both repositories use plain constructor injection because neither the relation table nor the profile table sits
+     * behind a switch and neither points back into the growth domain, so no bean cycle exists.
      */
     @Bean
     @ConditionalOnMissingBean(CharacterEdgePort.class)
@@ -222,29 +177,21 @@ public class NpcPortConfiguration {
     }
 
     /**
-     * 角色写入端口（对话回写的玩家角色行；扩 project 的建档与角色卡两条写入面）。
+ * Character write port, which covers the player character rows written back by dialogue and the profile
+ * creation and character card write sides of project.
      *
-     * <p>玩家角色服务走 {@link ObjectProvider}：它挂在 world-loop 开关后面，开关关着时不存在，
-     * 适配器据此返回 null（调用方按「事件不含玩家」继续）。另外两个门面（建档 / 角色卡）是普通
-     * 构造注入——它们无开关、无环。</p>
+     * The player character service is resolved through an ObjectProvider because it sits behind the world-loop switch and
+     * does not exist while that switch is off; the adapter then returns null and the caller continues as if the event
+     * contained no player. The other two facades use plain constructor injection because they have no switch and no
+     * cycle.
      *
-     * <p><b> 更正（2026-11-17）：角色卡门面并非「无环」。</b>契约化后实测出现真实 Bean 环
-     * {@code personaService → characterCommandPort → characterCardService → personaPort → personaService}
-     * ——{@code PersonaService}（growth）经本端口回写角色档案，而 {@code CharacterCardService}（npc）
-     * 又要读人格档案。构造器注入无法用代理绕过，只能在注入点声明 {@code @Lazy} 让 Spring 注入代理，
-     * 把「建 Bean」与「用 Bean」解耦。不加则整个上下文起不来（实测
-     * {@code ApplicationContextSmokeTest} 报 {@code Requested bean is currently in creation}）。
-     * 口径对齐 AGENTS §8.1.5：跨模块回指一律 {@code @Lazy}。</p>
-     *
-     * @param playerCharacterServiceProvider 玩家角色服务（可能不存在）
-     *
-     * @param characterRepository 角色档案仓储（启动期位置补齐）
-     *
-     * @param characterService 角色建档门面
-     *
-     * @param characterCardService 角色卡生成门面（{@code @Lazy}，理由见方法说明）
-     *
-     * @return 端口实现
+ * Correction: the character card facade is not cycle-free after all. Once the contracts
+     * were in place, a real bean cycle appeared through personaService, characterCommandPort, characterCardService, and
+     * personaPort back to personaService, because PersonaService in growth writes the character profile back through this
+     * port while CharacterCardService in npc reads the persona profile. Constructor injection cannot break that with a
+     * proxy, so @Lazy is declared at the injection point to let Spring inject a proxy and decouple creating a bean from
+     * using it. Without it the whole context fails to start, and ApplicationContextSmokeTest reported that the requested
+     * bean is currently in creation. This follows AGENTS section 8.1.5: every cross-module back reference uses @Lazy.
      */
     @Bean
     @ConditionalOnMissingBean(CharacterCommandPort.class)
@@ -259,11 +206,7 @@ public class NpcPortConfiguration {
     }
 
     /**
-     * 行动计划写入端口（效果结算的 {@code effects_json} 回写）。
-     *
-     * @param planRepository 行动计划仓储
-     *
-     * @return 端口实现
+ * Action plan write port, which writes effects_json back during effect settlement.
      */
     @Bean
     @ConditionalOnMissingBean(ActionPlanCommandPort.class)
@@ -272,11 +215,7 @@ public class NpcPortConfiguration {
     }
 
     /**
-     * 行动日志只读端口（世界时间线）。
-     *
-     * @param logRepository 行动日志仓储
-     *
-     * @return 端口实现
+ * Read-only action log port, which serves the world timeline.
      */
     @Bean
     @ConditionalOnMissingBean(ActionLogPort.class)
@@ -285,42 +224,32 @@ public class NpcPortConfiguration {
     }
 
     /**
-     * 智能体脑力配置端口（agent 侧决策准入与反思节奏收口）。
-     *
-     * @param profileRepository 脑力配置行仓储
-     *
-     * @return 端口实现
+ * Agent brain configuration port, which collects decision admission and reflection pacing on the
+     * agent side.
      */
     @Bean
-    @ConditionalOnMissingBean(com.holzyn.actor.shared.port.AgentProfilePort.class)
-    public com.holzyn.actor.shared.port.AgentProfilePort agentProfilePort(
+    @ConditionalOnMissingBean(com.holzyn.actor.shared.port.character.AgentProfilePort.class)
+    public com.holzyn.actor.shared.port.character.AgentProfilePort agentProfilePort(
             ActorAgentProfileRepository profileRepository) {
         return new AgentProfilePortAdapter(profileRepository);
     }
 
     /**
-     * 打断记录端口（agent 侧打断快照存取收口）。
-     *
-     * @param interruptRepository 打断记录仓储
-     *
-     * @return 端口实现
+ * Interrupt record port, which collects storing and reading interrupt snapshots on the agent
+     * side.
      */
     @Bean
-    @ConditionalOnMissingBean(com.holzyn.actor.shared.port.InterruptRecordPort.class)
-    public com.holzyn.actor.shared.port.InterruptRecordPort interruptRecordPort(
+    @ConditionalOnMissingBean(com.holzyn.actor.shared.port.character.InterruptRecordPort.class)
+    public com.holzyn.actor.shared.port.character.InterruptRecordPort interruptRecordPort(
             ActorInterruptRecordRepository interruptRepository) {
         return new InterruptRecordPortAdapter(interruptRepository);
     }
 
     /**
-     * 战斗结算端口（世界 {@code combat.strike} 的唯一入口）。
+ * Combat resolution port, the single entry point of combat.strike in the world.
      *
-     * <p>服务走 {@link ObjectProvider}：战斗域可能整体未装配（无装备/损耗配置），
-     * 适配器据此返回 {@code enabled()=false}，世界侧走「降级跳过」。</p>
-     *
-     * @param combatServiceProvider 战斗服务（可能不存在）
-     *
-     * @return 端口实现
+     * The service is resolved through a provider because the combat domain may be entirely absent when no equipment or
+     * wear configuration exists; the adapter then reports enabled() as false and the world side skips it.
      */
     @Bean
     @ConditionalOnMissingBean(CombatPort.class)
@@ -329,42 +258,26 @@ public class NpcPortConfiguration {
     }
 
     /**
-     * 普通居民供给端口（project 世界初始化第 ③ 步入边收口）。
-     *
-     * @param ordinaryNpcService 普通居民服务
-     *
-     * @return 端口实现
+     * NPC population provisioning port, which collects the seeding steps of world initialization that live in the npc
+     * module: field dictionary, resident drafts and rows, relation topology.
      */
     @Bean
-    @ConditionalOnMissingBean(com.holzyn.actor.shared.port.CrowdProvisionPort.class)
-    public com.holzyn.actor.shared.port.CrowdProvisionPort crowdProvisionPort(
-            com.holzyn.actor.domain.crowd.service.OrdinaryNpcService ordinaryNpcService) {
-        return new CrowdProvisionPortAdapter(ordinaryNpcService);
+    @ConditionalOnMissingBean(com.holzyn.actor.shared.port.character.NpcProvisionPort.class)
+    public com.holzyn.actor.shared.port.character.NpcProvisionPort npcProvisionPort(
+            com.holzyn.actor.domain.crowd.service.OrdinaryNpcService ordinaryNpcService,
+            com.holzyn.actor.domain.character.service.CharacterRelationService relationService,
+            com.holzyn.actor.domain.character.service.RelationConsistencyService consistencyService) {
+        return new NpcProvisionAdapter(ordinaryNpcService,
+                relationService, consistencyService);
     }
 
     /**
-     * 关系拓扑供给端口（project 世界初始化第 ④ 步入边收口）。
+ * Activity state semantics port, the single decision from action text through activity state to
+     * movement state in the sandbox.
      *
-     * @param relationService 角色关系服务
-     *
-     * @return 端口实现
-     */
-    @Bean
-    @ConditionalOnMissingBean(com.holzyn.actor.shared.port.RelationProvisionPort.class)
-    public com.holzyn.actor.shared.port.RelationProvisionPort relationProvisionPort(
-            com.holzyn.actor.domain.character.service.CharacterRelationService relationService) {
-        return new RelationProvisionPortAdapter(relationService);
-    }
-
-    /**
-     * 活动状态语义端口（沙盘的「行动文本 → 活动状态 → 移动状态」唯一判定）。
-     *
-     * <p>服务走 {@link ObjectProvider}：地图侧（布局/生成/移动）不该因为「沙盘状态同步」
-     * 起不来；适配器在服务缺席时返回空快照，两张静态映射表仍可用。</p>
-     *
-     * @param activityStateServiceProvider 活动状态服务（可能不存在）
-     *
-     * @return 端口实现
+     * The service is resolved through a provider because the map side, which covers layout, generation, and movement,
+     * should not fail to start merely because sandbox state synchronisation is missing. When the service is absent the
+     * adapter returns an empty snapshot and the two static mapping tables remain usable.
      */
     @Bean
     @ConditionalOnMissingBean(NpcActivityPort.class)
@@ -374,20 +287,15 @@ public class NpcPortConfiguration {
     }
 
     /**
-     * 人群驱动判定端口（agent 入边批次；P113）。
+ * Crowd drive decision port (inbound batch, P113).
      *
-     * <p>四条 drive 与人群 AI 门控都挂在 {@code NpcStateService} 上，走 {@link ObjectProvider}
-     * 是因为它与 agent 的判定链成环（判定链要问 drive，drive 又发事件回到 agent）。</p>
-     *
-     * @param stateServiceProvider npc 运行态服务（可能不存在）
-     *
-     * @param characterRepository 角色仓储（drive 的入参是实体）
-     *
-     * @return 端口实现
+     * The four drives and the crowd AI gate all hang on NpcStateService, which is resolved through a provider because it
+     * forms a cycle with the adjudication chain of agent: the chain asks for drives, and drives emit events back into
+     * agent.
      */
     @Bean
-    @ConditionalOnMissingBean(com.holzyn.actor.shared.port.CrowdDrivePort.class)
-    public com.holzyn.actor.shared.port.CrowdDrivePort crowdDrivePort(
+    @ConditionalOnMissingBean(com.holzyn.actor.shared.port.character.CrowdDrivePort.class)
+    public com.holzyn.actor.shared.port.character.CrowdDrivePort crowdDrivePort(
             ObjectProvider<NpcStateService> stateServiceProvider,
             ActorCharacterRepository characterRepository,
             com.holzyn.actor.shared.kernel.DeterministicRandom deterministicRandom) {
@@ -395,20 +303,12 @@ public class NpcPortConfiguration {
     }
 
     /**
-     * NPC 诊断只读端口（入边批次：ops 的调试/开发/评估/可观测五个包的入边收口）。
+ * Read-only NPC diagnostics port (inbound batch), which collects the inbound edges of the debug,
+     * development, evaluation, observability, and ops packages.
      *
-     * <p>六个仓储都是普通构造注入：本端口只读，不挂在任何开关或策略链后面，
-     * 不存在「能力可缺省」的情形——缺一个仓储，调试台就该起不来（那说明装配本身错了）。</p>
-     *
-     * @param characterRepository 角色档案仓储
-     *
-     * @param stateRepository 角色运行态仓储
-     *
-     * @param goalRepository 角色目标仓储
-     *
-     * @param agentProfileRepository 脑力档案仓储
-     *
-     * @return 端口实现
+     * All repositories use plain constructor injection because this port is read-only and sits behind no switch or
+     * strategy chain, so no capability is optional: a missing repository means the debug console should not start,
+     * because that indicates the assembly itself is wrong.
      */
     @Bean
     @ConditionalOnMissingBean(NpcDiagnosticsPort.class)
@@ -421,18 +321,16 @@ public class NpcPortConfiguration {
     }
 
     /**
-     * 人群调度运行时端口（入边批次：dialogue 的上下文环境摘要 + ops 的总览开关）。
+ * Crowd scheduling runtime port (inbound batch), used by the dialogue context summary and the ops
+     * overview switch.
      *
-     * <p>只持有一个仓储，普通构造注入：{@code actor_crowd_runtime} 是「项目一行」的表，
-     * 没有开关、也不会缺席（缺了就是一个还没初始化人群调度的项目，适配器返回 false/空串）。</p>
-     *
-     * @param crowdRuntimeRepository 人群运行时仓储
-     *
-     * @return 端口实现
+     * It holds one repository through plain constructor injection because actor_crowd_runtime is a one-row-per-project
+     * table with no switch, and it can never be absent: a missing row means the project has not initialized crowd
+     * scheduling yet, and the adapter then returns false or an empty string.
      */
     @Bean
-    @ConditionalOnMissingBean(com.holzyn.actor.shared.port.CrowdRuntimePort.class)
-    public com.holzyn.actor.shared.port.CrowdRuntimePort crowdRuntimePort(
+    @ConditionalOnMissingBean(com.holzyn.actor.shared.port.character.CrowdRuntimePort.class)
+    public com.holzyn.actor.shared.port.character.CrowdRuntimePort crowdRuntimePort(
             ActorCrowdRuntimeRepository crowdRuntimeRepository,
             ObjectProvider<com.holzyn.actor.domain.crowd.service.OrdinaryNpcService>
                     ordinaryNpcServiceProvider) {

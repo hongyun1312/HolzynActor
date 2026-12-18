@@ -32,11 +32,14 @@ import jakarta.validation.constraints.Size;
  * @param summary 项目概要（可选）
  *
  * @param coverUrl 封面图 URL（可选）
+ *
+ * @param worldMode 世界模式（daily/normal；仅创建时生效，缺省 normal；创建后不可更改）
  */
 public record ProjectDTO(
         @NotBlank(message = "项目名称不能为空") @Size(max = 100, message = "项目名称最长 100 字符") String name,
         @Size(max = 50, message = "项目编码最长 50 字符") String code,
         String summary,
-        String coverUrl
+        String coverUrl,
+        String worldMode
 ) {
 }

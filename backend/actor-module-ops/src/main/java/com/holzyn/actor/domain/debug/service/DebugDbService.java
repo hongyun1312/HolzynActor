@@ -54,7 +54,6 @@ public class DebugDbService {
             "actor_project",
             // 九模块规范化重构 表名按九模块后缀规范化（actor_character→actor_profile 等）
             "actor_profile",
-            "actor_profile_card",
             "actor_relation",
             "actor_memory",
             "actor_event",
@@ -62,7 +61,6 @@ public class DebugDbService {
             "actor_dialogue",
             "actor_dialogue_member",
             "actor_dialogue_config",
-            "actor_profile_ordinary",
             "actor_field_dict",
             "actor_crowd_runtime",
             "actor_plan",
@@ -79,7 +77,7 @@ public class DebugDbService {
             "actor_evolution",
             "actor_evolution_turn",
             "actor_evolution_participant",
-            // ：补 B3 遗留缺表 actor_world_engine + 档案模块脑力配置表（原 actor_agent_profile）
+            // 补 遗留缺表 actor_world_engine + 档案模块脑力配置表（原 actor_agent_profile）
             "actor_world_engine",
             "actor_profile_brain",
             // ： 目标系统表（原 actor_character_goal，调试浏览器可见）
@@ -92,7 +90,7 @@ public class DebugDbService {
             "actor_memory_working",
             "actor_memory_core",
             "actor_memory_archive",
-            // P1-7（2026-11-09）：事件冷存储表（热表滚动淘汰前归档；调试浏览器可见，取证用）
+            // P1-7：事件冷存储表（热表滚动淘汰前归档；调试浏览器可见，取证用）
             "actor_event_archive",
             // S1（世界沙盘，）：沙盘场景/资产/状态 三表 + S3 摆放表（调试浏览器可见）
             "actor_sandbox_scene",
@@ -120,20 +118,20 @@ public class DebugDbService {
             "actor_world_macro_snapshot",
             "actor_world_macro_event",
             "actor_world_macro_delta",
-            // 项目级 AI 助手（M1~M5）：会话/消息/干预留痕三表（调试浏览器可见）
+            // 项目级 AI 助手（~）：会话/消息/干预留痕三表（调试浏览器可见）
             "actor_assistant_session",
             "actor_assistant_message",
             "actor_assistant_intervention",
-            // 对谈模式（M1 对谈地基）：会话/消息/玩家档案/玩家-角色关系四表（调试浏览器可见）
-            // 表名 actor_talk_*（设计偏差 2026-10-12：设计稿拟 actor_dialogue_*，但既有
+            // 对谈模式（对谈地基）：会话/消息/玩家档案/玩家-角色关系四表（调试浏览器可见）
+            // 表名 actor_talk_*（设计偏差 设计稿拟 actor_dialogue_*，但既有
             // 「对话」模块已占用 actor_dialogue / actor_dialogue_message 等表，故改用 talk 前缀区分）
             "actor_talk_session",
             "actor_talk_message",
             "actor_talk_player_profile",
             "actor_talk_player_relation",
-            // 对谈模式（M4 记忆/世界书等价物，2026-10-13）：会话级世界书条目表（调试浏览器可见）
+            // 对谈模式（记忆/世界书等价物）：会话级世界书条目表（调试浏览器可见）
             "actor_talk_worldbook",
-            // 对谈模式（M5 群聊，2026-10-13）：群聊成员表（场景化成员：在场 present + 拉人 manual，调试浏览器可见）
+            // 对谈模式（群聊）：群聊成员表（场景化成员：在场 present + 拉人 manual，调试浏览器可见）
             "actor_talk_group_member",
             // 决策台账（：AI/兜底/缺失可追溯；此前只能在聚合接口看 bySource，无法核对单条）
             "actor_decision_log",
@@ -268,12 +266,18 @@ public class DebugDbService {
                                       int page, int size, String keyword) {
         String safeTable = requireWhitelist(whitelist, table);
         // 表名必须带上真实 schema：Flyway 把业务表建在 act/wld/sys 里，裸表名在默认 schema
-        // （PUBLIC）下解析不到，SELECT COUNT(*) 直接 "bad SQL grammar"——2026-11-21 P6 实测
+        // （PUBLIC）下解析不到，SELECT COUNT(*) 直接 "bad SQL grammar"—— P6 实测
         // 整个调试数据页（/api/debug/db/*）因此在 schema 化之后 500。
         String fromTable = qualified(jdbc, safeTable);
         // 列信息必须按物理表名取：世界库的物理表是短名（action_log），按逻辑名（actor_action_log）
         // 去问元数据会拿到空列清单，后续 SELECT 又变 bad SQL grammar。
         List<String> cols = safeColumns(jdbc, fromTable);
+        if (cols.isEmpty()) {
+            // 白名单里有、这个库里没有（旧库残留 / 白名单与所连库不同步）：到此为止。
+            // 继续往下走会拼出 `SELECT  FROM ...`——报的是 SQL 语法错，用户看到 500，
+            // 真正的结论（这张表不存在）反而被埋掉。实测开发者数据页两个 500 就是这么来的。
+            throw new BizException(400, "表不存在或不可浏览：" + safeTable);
+        }
         int pageNo = Math.max(1, page);
         int pageSize = Math.min(Math.max(1, size), MAX_SIZE);
         String kw = keyword == null || keyword.isBlank() ? null : keyword.trim();
@@ -332,7 +336,7 @@ public class DebugDbService {
      *
      * <p><b>为什么要补</b>：本项目 Flyway 把业务表建在 {@code act} / {@code wld} / {@code sys} 三个 schema 下，
      * 而 JdbcTemplate 连接的默认 schema 是 {@code PUBLIC}。裸表名只靠「表存在」是查不动的——
-     * 2026-11-21 P6 验收时 {@code /api/debug/db/actor_event} 直接 500（{@code SELECT COUNT(*) FROM actor_event}
+ * P6 验收时 {@code /api/debug/db/actor_event} 直接 500（{@code SELECT COUNT(*) FROM actor_event}
      * → bad SQL grammar），整个调试数据页在 schema 化之后失效。表在哪个 schema 由库自己回答，
      * 不在代码里写死（目录库/世界库/镜像库的表分布不同）。</p>
      *
@@ -351,7 +355,7 @@ public class DebugDbService {
         if (schema != null && !schema.isBlank()) {
             return schema + "." + bare;
         }
-        // 世界库自 R5 起为 act/wld/soc... 多 schema，物理表名是去前缀的短名
+        // 世界库自 起为 act/wld/soc... 多 schema，物理表名是去前缀的短名
         // （逻辑名 actor_action_log ↔ 物理名 act.action_log）：按原表名解析不到时再试短名。
         if (bare.startsWith("actor_")) {
             String shortName = bare.substring("actor_".length());

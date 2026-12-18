@@ -21,11 +21,11 @@ package com.holzyn.actor.domain.agent.plugin;
 import com.holzyn.actor.domain.knowledge.service.CharacterKnowledgeCardSyncService;
 import com.holzyn.actor.domain.knowledge.service.KnowledgeService;
 import com.holzyn.actor.domain.knowledge.service.WorldKnowledgeSyncService;
-import com.holzyn.actor.shared.port.KnowledgeIngestPort;
+import com.holzyn.actor.shared.port.memory.KnowledgeIngestPort;
 import org.springframework.beans.factory.ObjectProvider;
 
 /**
- * 知识库写入的过渡实现（/ P128；R7 随 knowledge 构件收口）。
+ * 知识库写入的过渡实现（P128； 随 knowledge 构件收口）。
  *
  * <p><b>为什么三个依赖全走 {@link ObjectProvider}</b>：知识库是可选能力（无向量化环境、
  * 裁剪装配的单测里都可能缺席）。缺席时端口退化为「写 0 条」，而不是让建世界流程装配失败——

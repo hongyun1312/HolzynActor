@@ -7,10 +7,12 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /**
- * ActorEventFields G1b 收敛测试（O6 轨道 G1b：对外契约值 crowd→common）。
- * <p>职责：验证事件总线白名单同时接受 {@code common}（新写入契约值）与 {@code crowd}（历史值），
- * 归一化不把两者错归为 event/manual——这是"居民活动"时间轴档位与沙盘渲染不静默错档的底线。</p>
- * <p>所属模块：common（测试）。</p>
+ * Convergence test of the actor event field contract, where the external value changed from crowd to common.
+ * It verifies that the event bus allow list accepts both common, the value written by new code, and crowd, the
+ * historical value, and that normalisation does not misclassify either as event or manual. That is the baseline
+ * that keeps the resident activity timeline band and the sandbox rendering from silently landing in the wrong
+ * band.
+ * The class belongs to the common test module.
  */
 class ActorEventFieldsG1bTest {
 

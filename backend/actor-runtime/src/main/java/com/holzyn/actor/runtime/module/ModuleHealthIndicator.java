@@ -23,7 +23,7 @@ import org.springframework.boot.health.contributor.HealthIndicator;
 import org.springframework.stereotype.Component;
 
 /**
- * 容器健康指示器（R4a；施工图 §5.4 第 7 步）。
+ * 容器健康指示器（施工图 §5.4 第 7 步）。
  *
  * <p><b>它回答「容器自己好不好」，不回答「世界好不好」</b>：世界是否推进、AI 是否可用分别是
  * 业务与网关的健康项。把三件事混进一个 indicator，会让 {@code /actuator/health} 变成

@@ -18,13 +18,14 @@
 
 package com.holzyn.actor.shared.port;
 
-import com.holzyn.actor.shared.dto.CharacterBrainView;
-import com.holzyn.actor.shared.dto.CharacterGoalView;
-import com.holzyn.actor.shared.dto.CharacterProfileView;
-import com.holzyn.actor.shared.dto.CharacterRefView;
-import com.holzyn.actor.shared.dto.CharacterRelationView;
-import com.holzyn.actor.shared.dto.CharacterView;
+import com.holzyn.actor.shared.dto.character.CharacterBrainView;
+import com.holzyn.actor.shared.dto.character.CharacterGoalView;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
+import com.holzyn.actor.shared.dto.character.CharacterRefView;
+import com.holzyn.actor.shared.dto.character.CharacterRelationView;
+import com.holzyn.actor.shared.dto.character.CharacterView;
 
+import com.holzyn.actor.shared.port.character.CharacterCommandPort;
 import java.util.List;
 import com.holzyn.actor.shared.contract.FrozenApi;
 

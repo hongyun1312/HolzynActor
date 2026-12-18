@@ -19,10 +19,10 @@
 package com.holzyn.actor.domain.memory.plugin;
 
 import com.holzyn.actor.domain.memory.service.MemoryWorkingService;
-import com.holzyn.actor.shared.port.WorkingMemoryPort;
+import com.holzyn.actor.shared.port.memory.WorkingMemoryPort;
 
 /**
- * {@link WorkingMemoryPort} 的过渡实现（P118， 新增；R7 随 memory 构件收口）。
+ * {@link WorkingMemoryPort} 的过渡实现（P118， 新增； 随 memory 构件收口）。
  *
  * <p><b>为什么只转一个方法</b>：growth 的两处调用（注意力打分采纳、意外判定采纳）
  * 用的是「写一条感知」这一个动作。工作记忆服务的其余能力（draft/task/context 三类条目、

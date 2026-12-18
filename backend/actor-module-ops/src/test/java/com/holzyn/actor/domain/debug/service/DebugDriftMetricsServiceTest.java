@@ -1,10 +1,10 @@
 package com.holzyn.actor.domain.debug.service;
 
-import com.holzyn.actor.shared.dto.MemoryEvidenceView;
-import com.holzyn.actor.shared.dto.NpcDiagnosticView;
-import com.holzyn.actor.shared.dto.NpcGoalDiagnosticView;
-import com.holzyn.actor.shared.port.MemoryInspectionPort;
-import com.holzyn.actor.shared.port.NpcDiagnosticsPort;
+import com.holzyn.actor.shared.dto.memory.MemoryEvidenceView;
+import com.holzyn.actor.shared.dto.character.NpcDiagnosticView;
+import com.holzyn.actor.shared.dto.character.NpcGoalDiagnosticView;
+import com.holzyn.actor.shared.port.memory.MemoryInspectionPort;
+import com.holzyn.actor.shared.port.character.NpcDiagnosticsPort;
 import com.holzyn.actor.domain.debug.entity.ActorAiCallLog;
 import com.holzyn.actor.domain.debug.repository.ActorAiCallLogRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -24,11 +24,11 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * DebugDriftMetricsService（D5 F19 决策链路可视化 · 漂移度量视图[R4]）单元测试（与实现同包，
+ * DebugDriftMetricsService（D5 F19 决策链路可视化 · 漂移度量视图[]）单元测试（与实现同包，
  * domain/debug/service）。
  * <p>职责：验证——目标一致率（actor_character_goal 状态分布 + done/全部）、矛盾率（kind=reflection
  * 含矛盾关键词条数占比，中文/英文关键词命中）、Token 成本（窗口内调用次数/token/耗时聚合 +
- * 按日趋势 + 按角色排行 + 项目/角色过滤）、M5 记忆治理健康度（memoryHealth 块委托
+ * 按日趋势 + 按角色排行 + 项目/角色过滤）、 记忆治理健康度（memoryHealth 块委托
  * MemoryHealthService.health，角色维度 special:{id} 透传）。</p>
  * <p>说明：不依赖数据库（Mockito mock 仓库）；token 查询走 findByCreatedAtGreaterThanEqual 后
  * 内存按项目/角色过滤。</p>
@@ -47,7 +47,7 @@ class DebugDriftMetricsServiceTest {
         aiCallLogRepository = Mockito.mock(ActorAiCallLogRepository.class);
         service = new DebugDriftMetricsService(aiCallLogRepository, npcDiagnosticsPort,
                 memoryInspectionPort, new ObjectMapper());
-        // M5 记忆治理健康度默认空（既有用例不断言该块）
+        // 记忆治理健康度默认空（既有用例不断言该块）
         when(memoryInspectionPort.healthJson(anyLong(), nullable(Long.class)))
                 .thenReturn("{\"archive\":{\"total\":0,\"byReason\":{},\"bySourceTable\":{},\"restored\":0}}");
     }
@@ -213,7 +213,7 @@ class DebugDriftMetricsServiceTest {
                 null, null, null, null, null, null, null, null, null, null, null, null, null, null, 0);
     }
 
-    // ==================== M5 记忆治理健康度（§11.3） ====================
+    // ==================== 记忆治理健康度（§11.3） ====================
 
     /**
      * 漂移度量含 memoryHealth 块：项目维度委托 P143 的 healthJson(projectId, null)。

@@ -20,7 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 世界清单读写与兼容性校验（V1.1.2-beta.1 M1）。
+ * 世界清单读写与兼容性校验（V1.1.2-beta.1）。
  *
  * <p>这些断言对应四类真实事故：</p>
  * <ol>

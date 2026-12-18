@@ -35,7 +35,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * prompts/
  *   &lt;code&gt;/user.md      Prompt 正文（支持 {{占位符}}）
  *   &lt;code&gt;/system.md    系统提示词（可缺省）
- *   &lt;code&gt;/&lt;part&gt;.md    附加段落（可选，如 companion_chat/checkpoint.md）
+ *   &lt;code&gt;/&lt;part&gt;.md    附加段落（可选，如 dialog/extra.md）
  * </pre>
  * <p><b>失败口径</b>：资源缺失直接抛异常（内置模板缺失属于部署错误，必须在启动自检或首次渲染时炸出来，
  * 不允许静默降级成空模板——空模板会让模型自由发挥，比报错更难查）。</p>
@@ -77,8 +77,8 @@ public final class PromptResources {
     /**
      * 读目录下的附加段落（{@code prompts/<code>/<part>.md}）。
      *
-     * <p>一个场景不只有"正文 + 系统提示词"两段时，多出来的固定文本放这里（如压缩摘要的引导语
-     * {@code companion_chat/checkpoint.md}）。仍然是一个 Prompt 一个目录，只是段数可扩展。</p>
+     * <p>一个场景不只有"正文 + 系统提示词"两段时，多出来的固定文本放这里。仍然是一个 Prompt 一个目录，
+     * 只是段数可扩展。</p>
      *
      * @param code 模板编码（= 目录名）
      *

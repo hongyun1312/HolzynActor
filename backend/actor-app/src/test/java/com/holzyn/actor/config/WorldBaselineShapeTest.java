@@ -22,27 +22,29 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * R5 世界库基线的形状验收（10 schema / 2,106 列 / 注释 / identity_code / 布尔 / game_second）。
+ * Shape acceptance of the world database baseline: 10 schemas, 2,169 columns, comments, identity codes, booleans,
+ * and game seconds.
  *
- * <p>为什么这些数字要写成断言而不是留在文档里：基线是<b>生成</b>的（{@code gen-r5-baseline.mjs}），
- * 一旦有人手改一份、或规则文件被改坏，症状不是编译失败，而是某个世界打开后某张表少一列、
- * 或某张表没有注释（前端字段说明空白）。这些数字是生成器契约的外部表征，掉了就说明生成器坏了。</p>
+ * The numbers are asserted rather than documented because the baseline is generated. If someone hand-edits one file
+ * or the rules break, the symptom is not a build failure but a missing column in one table after a world opens, or a
+ * table without comments, which leaves the front-end field descriptions blank. These numbers are the external
+ * expression of the generator contract, and a loss means the generator is broken.
  *
- * <p>所属模块：test/config（系统底层 schema 治理）</p>
+ * The class belongs to the schema governance tests of the config test module.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class WorldBaselineShapeTest {
 
     private static final String DB = "r5_baseline_shape";
 
-    /** 世界库的 10 个 schema（顺序与 WorldSchemas.ALL 一致） */
+    /** The 10 schemas of the world database, in the same order as the production schema list. */
     private static final List<String> SCHEMAS = List.of(
             "act", "eco", "mnd", "ops", "per", "sct", "soc", "spc", "sys", "wld");
 
-    /** 允许保留 {@code *_ref} 形态的列（指向聚合/出处/facility 等非身份标识，见 column-rules.yaml） */
+    /** Columns allowed to keep the reference suffix, which point at aggregates, origins, or facilities rather than at an identity. */
     private static final Set<String> ALLOWED_REFS = Set.of(
             "provenance_ref", "aggregate_ref", "source_ref", "place_ref", "owner_home_ref", "facility_ref",
-            // sys.project.project_uid 之类不含 ref 的不受影响；这里只列 *_ref 白名单
+            // Columns without the suffix are unaffected, so only the reference columns are listed here.
             "external_ref");
 
     private static String url() {
@@ -85,11 +87,11 @@ class WorldBaselineShapeTest {
     }
 
     @Test
-    @DisplayName("表：146 张，分布在全部 10 个 schema，且没有表名带 actor_ 前缀")
+    @DisplayName("表：140 张，分布在全部 10 个 schema，且没有表名带 actor_ 前缀")
     void tableCountAndSchemas() throws SQLException {
-        assertEquals(146, scalar("select count(*) from information_schema.tables "
+        assertEquals(140, scalar("select count(*) from information_schema.tables "
                 + "where lower(table_schema) in (" + schemaIn() + ") and lower(table_name) not like 'flyway%'"),
-                "世界库应为 146 张表（136 张旧结构 + 生活记忆 10 张 life_*）");
+                "世界库应为 140 张表（10 个 schema 的基线合计，陪伴影子表已随 V2 下线）");
         assertEquals(10, scalar("select count(distinct table_schema) from information_schema.tables "
                 + "where lower(table_schema) in (" + schemaIn() + ")"),
                 "每个 schema 都必须至少有一张表（漏建 schema 会让该域整片查询 500）");
@@ -100,13 +102,12 @@ class WorldBaselineShapeTest {
     }
 
     @Test
-    @DisplayName("列：2,323 列；每张表都有注释（前端字段说明不能空白）")
+    @DisplayName("列：2,241 列；每张表都有注释（前端字段说明不能空白）")
     void columnCountAndComments() throws SQLException {
-        // 排除各 schema 的 flyway_history_*（10 张 × 10 列 = 100 列，不是业务列）
-        assertEquals(2323, scalar("select count(*) from information_schema.columns "
+        // The per schema Flyway history tables are excluded, since their 10 columns each are not business columns.
+        assertEquals(2241, scalar("select count(*) from information_schema.columns "
                 + "where lower(table_schema) in (" + schemaIn() + ") and lower(table_name) not like 'flyway%'"),
-                "世界库应为 2,323 列（2,166 旧结构 + 生活记忆 10 张表的 154 列 + V2016 缓存 token 账本 2 列"
-                        + " + V2018 时钟锚点 1 列）");
+                "世界库应为 2,241 列（2,256 列减去 V2 下线的陪伴影子表 15 列）");
 
         List<String> noComment = rows("select table_schema || '.' || table_name from information_schema.tables "
                 + "where lower(table_schema) in (" + schemaIn() + ") and lower(table_name) not like 'flyway%' "
@@ -115,12 +116,12 @@ class WorldBaselineShapeTest {
     }
 
     @Test
-    @DisplayName("身份收敛：72 个 *identity_code 列；除白名单外不得再有 *_ref 形态的身份列")
+    @DisplayName("身份收敛：60 个 *identity_code 列；除白名单外不得再有 *_ref 形态的身份列")
     void identityCodeAdopted() throws SQLException {
-        assertEquals(72, scalar("select count(*) from information_schema.columns "
+        assertEquals(60, scalar("select count(*) from information_schema.columns "
                 + "where lower(table_schema) in (" + schemaIn() + ") "
                 + "and lower(column_name) like '%identity\\_code' escape '\\'"),
-                "应为 72 个 identity_code / *_identity_code 列（60 旧结构 + 生活记忆的 12 个）");
+                "应为 60 个 identity_code / *_identity_code 列（life_* 的 12 个已随 V2011 下线）");
 
         List<String> strayRefs = new ArrayList<>();
         for (String col : rows("select distinct lower(column_name) from information_schema.columns "
@@ -134,13 +135,13 @@ class WorldBaselineShapeTest {
     }
 
     @Test
-    @DisplayName("布尔：55 个布尔语义列一律 BOOLEAN（50 列旧结构 + 生活记忆 4 列 + 时钟锚点 1 列）")
+    @DisplayName("布尔：52 个布尔语义列一律 BOOLEAN")
     void booleanColumnsAreBoolean() throws SQLException {
-        assertEquals(55, scalar("select count(*) from information_schema.columns "
+        assertEquals(52, scalar("select count(*) from information_schema.columns "
                 + "where lower(table_schema) in (" + schemaIn() + ") and lower(table_name) not like 'flyway%' "
                 + "and data_type = 'BOOLEAN'"),
-                "应为 55 个 BOOLEAN 列（排除 flyway_history_* 的 success 列）");
-        // 反证：名为 is_/has_/can_ 的列不应还是整数
+                "应为 52 个 BOOLEAN 列（排除 flyway_history_* 的 success 列；陪伴影子表的两列已随 V2 下线）");
+        // Counter-check: a column named with a boolean prefix such as is, has, or can must no longer be an integer.
         List<String> fakeBooleans = rows("select table_schema || '.' || table_name || '.' || column_name "
                 + "from information_schema.columns where lower(table_schema) in (" + schemaIn() + ") "
                 + "and data_type in ('INTEGER','BIGINT','SMALLINT','TINYINT') "
@@ -150,12 +151,12 @@ class WorldBaselineShapeTest {
     }
 
     @Test
-    @DisplayName("时间：140 张表带 game_second（其余表按设计不带）")
+    @DisplayName("时间：134 张表带 game_second（其余表按设计不带）")
     void gameSecondCoverage() throws SQLException {
-        assertEquals(140, scalar("select count(distinct table_schema || '.' || table_name) from information_schema.columns "
+        assertEquals(134, scalar("select count(distinct table_schema || '.' || table_name) from information_schema.columns "
                 + "where lower(table_schema) in (" + schemaIn() + ") and lower(column_name) = 'game_second'"),
-                "应为 140 张表带 game_second（130 旧结构 + 生活记忆的 10 张）");
-        // 审计列成对出现：有 game_second 的表必须有 row_version
+                "应为 134 张表带 game_second（陪伴影子表已随 V2 下线）");
+        // Audit columns come in pairs: a table with a game second column must also carry a row version column.
         List<String> missingRowVersion = rows(
                 "select t.table_schema || '.' || t.table_name from information_schema.tables t "
                         + "where lower(t.table_schema) in (" + schemaIn() + ") and lower(t.table_name) not like 'flyway%' "

@@ -19,7 +19,7 @@
 package com.holzyn.actor.domain.agent.plugin;
 
 import com.holzyn.actor.domain.agent.runtime.AiIntensityGate;
-import com.holzyn.actor.shared.port.AiIntensityPort;
+import com.holzyn.actor.shared.port.ai.AiIntensityPort;
 
 /**
  * {@link AiIntensityPort} 的过渡实现：转发到 legacy 的 {@code AiIntensityGate}。

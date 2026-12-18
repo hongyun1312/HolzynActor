@@ -1,7 +1,7 @@
 package com.holzyn.actor.domain.assistant.service;
 
 import com.holzyn.actor.domain.assistant.config.AssistantProperties;
-import com.holzyn.actor.shared.port.DocsRagPort;
+import com.holzyn.actor.shared.port.platform.DocsRagPort;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;

@@ -18,90 +18,163 @@
 
 package com.holzyn.actor.domain.agent.roleplay;
 
-import com.holzyn.actor.shared.port.ProjectPort;
-import com.holzyn.actor.shared.dto.CharacterProfileView;
+import com.holzyn.actor.shared.port.project.ProjectPort;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
+import com.holzyn.actor.shared.dto.dialogue.ConversationTurnView;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 
 /**
- * 角色扮演上下文服务（B5 普通 NPC 参与通道立基，domain/agent/roleplay）。
- * <p>职责：为对话侧（单聊/群聊）解析「以角色为视角」的 system_prompt 与名称——<b>成员类型化</b>
- * （方案 A，闭环评估 §7.4）：</p>
- * <ul>
- * <li><b>special（特殊型）</b>：取该角色 {@code actor_profile.persona_json} 的 11 维档案<b>分片渲染</b>
- * ；</li>
- * <li><b>common（普通居民，历史值 crowd）</b>：用<b>居民档案渲染</b>——姓名/性别/种族/次级种族/年龄/归属/
- * 职业/所在地/角色详情 + 世界观片段（项目概要节选），让居民以「本人身份」自然对话
- * （修 L-09 普通 NPC 只是背景字符串）。</li>
- * </ul>
- * <p>世界观片段：取项目概要 summary 前 {@link #WORLD_SNIPPET} 字（无概要则省略），
- * 防止居民 OOC 的同时不喧宾夺主。</p>
+ * Character-side prompt resolution for single and group dialogue.
+ *
+ * Special characters render the 11-dimension persona shards out of {@code actor_profile.persona_json};
+ * ordinary residents render profile columns, the same shards and a world excerpt, so a resident speaks
+ * as a person rather than as scenery. The excerpt is capped at {@link #WORLD_SNIPPET} characters: enough
+ * to keep the character in-world, short enough not to dominate the prompt.
  */
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class RoleplayContextService {
 
-    /** 世界观片段长度（字符，取自项目概要前 N 字） */
+    /** Length cap of the world excerpt taken from the project summary. */
     static final int WORLD_SNIPPET = 200;
 
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.holzyn.actor.shared.port.PersonaPort personaService;
-    /** 角色主表仓库（两个同类型字段合并为一个契约端口——同一张 {@code actor_profile}） */
+    /**
+     * Persona scene code for resident dialogue.
+     *
+     * Shares the shard renderer with {@code dialog_system} minus the appearance shard: residents have
+     * no appearance dimension, and an empty shard both wastes tokens and leaves a dangling heading.
+     */
+    static final String SCENE_CROWD_DIALOG = "crowd_dialog_system";
+
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.holzyn.actor.shared.port.growth.PersonaPort personaService;
+    /** Character repository; both historical fields pointed at the same {@code actor_profile} table. */
     private final com.holzyn.actor.shared.port.CharacterQueryPort characterQueryPort;
     private final ProjectPort projectPort;
 
     /**
-     * 解析成员的角色 system_prompt（成员类型化渲染）。
+     * Resolve the character system prompt for a dialogue member.
      *
-     * @param projectId 项目 ID（世界观片段来源）
+     * @param projectId project id (source of the world excerpt)
      *
-     * @param memberType 成员类型（{@code common}/历史 {@code crowd} → 居民档案渲染；{@code special} → 11 维档案分片）
+     * @param memberType {@code common} (historical {@code crowd}) renders the resident profile,
+     *                   {@code special} renders the 11-dimension persona shards
      *
-     * @param memberId 成员对象 ID
+     * @param memberId member object id
      *
-     * @return 角色 system_prompt（解析失败降级通用世界观提示）
+     * @return character system prompt; a generic world prompt when the member cannot be resolved
      */
     public String resolveCharacterPrompt(Long projectId, String memberType, Long memberId) {
+        return resolveCharacterPrompt(projectId, memberType, memberId, 0L, List.of());
+    }
+
+    /**
+     * Group-scene character prompt with the per-day catchphrase quota and used-phrase hiding.
+     *
+     * @param projectId project id
+     * @param memberType member type
+     * @param memberId member id
+     * @param gameDay current game day for deterministic selection
+     * @param sceneTurns current scene turns used to detect an already-spoken catchphrase
+     * @return character prompt
+     */
+    public String resolveCharacterPrompt(Long projectId, String memberType, Long memberId,
+                                         long gameDay, List<ConversationTurnView> sceneTurns) {
         if (memberId == null) {
             return fallback();
         }
-        // ：npc:{id} 不再编码类型，且 member_type 库内已统一写 common（历史行可能仍是 crowd）；
-        // 因此一律经 NpcRefs.normalizeType 归一后判定，避免"普通居民被当特殊角色渲染"。
+        // npc:{id} carries no type and member_type is stored as common, though old rows may still say
+        // crowd; normalize before branching so a resident is never rendered as a special character.
         if (com.holzyn.actor.shared.util.NpcRefs.isCommonType(memberType)) {
             CharacterProfileView npc = characterQueryPort.profileOf(memberId);
             if (npc == null) {
                 return fallback();
             }
-            return renderCrowdPrompt(npc, worldSnippet(projectId));
+            // Residents carry the same 11-dimension profile as special characters; ignoring its shards
+            // (voice, persona, history) flattened most group-chat speakers into the fallback range.
+            // A blank profile (never built, or build failed) degrades to the structural version.
+            String personaShards = personaService.renderShardsForScene(memberId, SCENE_CROWD_DIALOG);
+            return applyCatchphraseQuota(renderCrowdPrompt(npc, worldSnippet(projectId), personaShards),
+                    memberId, gameDay, sceneTurns);
         }
-        // ：角色卡 system_prompt 已废弃（角色卡表物理删除）——改为按"单聊场景"分片渲染 11 维档案；
-        // 空档案回退既有兜底文本（数据缺失兜底，不是兼容层）。
-        String personaShards = personaService == null ? "" : personaService.renderShardsForScene(memberId, "dialog_system");
+        // The character-card system_prompt column is gone; render the 11-dimension shards for the
+        // single-chat scene instead. A blank profile falls back to the generic text (missing data,
+        // not a compatibility layer).
+        String personaShards = personaService.renderShardsForScene(memberId, "dialog_system");
         if (personaShards == null || personaShards.isBlank()) {
             return fallback();
         }
-        // Prompt 工程规范 §1：system 以「你是{name}，绝不能跳出角色」角色锚定开场（SYSTEM 层），
-        // 再跟 11 维档案分片（ROLE_PROFILE 层）——与普通 NPC 的 renderCrowdPrompt / 工具类请求
-        // （system=规则句）风格一致；锚定句与档案均跨请求逐字节稳定，不伤前缀缓存。
+        // Open with the character anchor (SYSTEM layer), then the persona shards (ROLE_PROFILE layer),
+        // matching renderCrowdPrompt and the tool-style requests. Both parts are byte-stable across
+        // calls, so the prefix cache is untouched.
         String name = characterQueryPort.nameOf(memberId);
-        String anchor = (name == null || name.isBlank()) ? "你是一位角色，绝不能跳出角色。\n"
-                : "你是" + name + "，绝不能跳出角色。\n";
-        return anchor + personaShards;
+        String anchor = (name == null || name.isBlank())
+                ? "You are a character in this world. Never break character.\n"
+                : com.holzyn.actor.shared.util.PromptPhrases.stayInCharacter(name) + "\n";
+        return applyCatchphraseQuota(anchor + personaShards, memberId, gameDay, sceneTurns);
+    }
+
+    private String applyCatchphraseQuota(String prompt, Long memberId, long gameDay,
+                                         List<ConversationTurnView> sceneTurns) {
+        if (prompt == null || memberId == null || personaService == null) {
+            return prompt;
+        }
+        List<String> raw;
+        try {
+            raw = personaService.textsOf(memberId, "dims", "voice", "catchphrases");
+        } catch (Exception e) {
+            raw = List.of();
+        }
+        String cleaned = CatchphrasePromptSanitizer.sanitize(prompt).stripTrailing();
+        Set<String> phrases = new LinkedHashSet<>();
+        if (raw != null) {
+            for (String phrase : raw) {
+                if (phrase != null && !phrase.isBlank()) {
+                    phrases.add(phrase.trim());
+                }
+            }
+        }
+        if (phrases.isEmpty()) {
+            return cleaned;
+        }
+        List<String> options = new ArrayList<>(phrases);
+        int index = Math.floorMod(Long.hashCode(memberId) * 31 + Long.hashCode(gameDay), options.size());
+        String chosen = options.get(index);
+        boolean used = false;
+        if (sceneTurns != null) {
+            for (ConversationTurnView turn : sceneTurns) {
+                if (turn != null && "assistant".equals(turn.role())
+                        && memberId.equals(turn.characterId())
+                        && GroupChatContext.containsIgnoreCase(turn.content(), chosen)) {
+                    used = true;
+                    break;
+                }
+            }
+        }
+        if (used) {
+            return cleaned + "\n[Catchphrase used] \"" + chosen
+                    + "\" has already been used in this scene; do not repeat it or its wording.";
+        }
+        return cleaned + "\n[Catchphrase] Occasional catchphrase (use it only when it fits naturally,"
+                + " not in every reply): \"" + chosen + "\"";
     }
 
     /**
-     * 解析成员显示名（成员类型化）。
+     * Member display name (typed member), or null when it cannot be resolved.
      *
-     * @param memberType 成员类型
+     * @param memberType member type
      *
-     * @param memberId 成员对象 ID（恒为 actor_profile.id）
+     * @param memberId member object id (always {@code actor_profile.id})
      *
-     * @return 成员名（解析失败返回 null）
+     * @return member name, or null when unresolvable
      */
     public String characterName(String memberType, Long memberId) {
         if (memberId == null) {
@@ -112,37 +185,65 @@ public class RoleplayContextService {
     }
 
     /**
-     * 普通 NPC 档案渲染（B5，静态可测）：姓名/性别/种族/次级种族/年龄/归属/职业/所在地/详情 + 世界观片段。
+     * Resident profile renderer: name, gender, race, sub-race, age, affiliation, occupation, location,
+     * detail, plus an optional world excerpt.
      *
-     * @param npc 普通 NPC 档案
+     * @param npc resident profile
      *
-     * @param worldSnippet 世界观片段（可空=省略）
+     * @param worldSnippet world excerpt (nullable, omitted when blank)
      *
-     * @return 渲染后的角色 system_prompt
+     * @return rendered character system prompt
      */
     public static String renderCrowdPrompt(CharacterProfileView npc, String worldSnippet) {
+        return renderCrowdPrompt(npc, worldSnippet, null);
+    }
+
+    /**
+     * Resident profile renderer with persona shards.
+     *
+     * Profile columns answer "who he is"; the shards answer "how he talks, what he cares about, what he
+     * has lived through". Both sit in the same system message: columns first (short, byte-stable
+     * anchor), shards second, world snippet and behaviour constraint last.
+     *
+     * @param npc resident profile
+     *
+     * @param worldSnippet world excerpt (nullable, omitted when blank)
+     *
+     * @param personaShards persona shard text (nullable; falls back to the structural version)
+     *
+     * @return rendered character system prompt
+     */
+    public static String renderCrowdPrompt(CharacterProfileView npc, String worldSnippet, String personaShards) {
         if (npc == null) {
-            return "你是这个世界中的一位普通居民，请保持角色身份与世界观一致地进行对话。";
+            return "You are an ordinary resident of this world. Stay in character and consistent with"
+                    + " the world setting.";
         }
-        StringBuilder sb = new StringBuilder("你是").append(nameOf(npc)).append("——");
-        // 身份要素：性别/种族（含次级种族）/年龄/归属/职业/所在地，存在才拼，避免空字段堆砌
+        StringBuilder sb = new StringBuilder("You are ").append(nameOf(npc)).append(" - ");
+        // Identity facts: gender, race (with sub-race), age, affiliation, occupation, location. Only
+        // present fields are joined, so a half-built profile never renders as a row of empty labels.
         List<String> bits = identityBits(npc);
-        sb.append(String.join("，", bits));
-        // 角色详情（本人背景/性格/谋生方式等）
+        sb.append(String.join(", ", bits)).append('.');
+        // Persona shards: identity, persona values, voice fingerprint, history, mask.
+        if (personaShards != null && !personaShards.isBlank()) {
+            sb.append("\n").append(personaShards.trim());
+        }
+        // Profile detail: background, temperament, how this person makes a living.
         if (npc.detail() != null && !npc.detail().isBlank()) {
-            sb.append("。\n关于你：").append(npc.detail().trim());
+            sb.append("\nAbout you: ").append(npc.detail().trim());
         }
-        // 世界观片段（防 OOC 的背景约束，节选）
+        // World excerpt: background constraint against going off-character.
         if (worldSnippet != null && !worldSnippet.isBlank()) {
-            sb.append("\n世界观背景：").append(worldSnippet.trim());
+            sb.append("\nWorld background: ").append(worldSnippet.trim());
         }
-        sb.append("\n请以这个普通居民的身份自然地与对方对话：说符合你身份、性格和处境的话，"
-                + "可以闲聊、询问、抱怨、分享见闻，但不要编造与你的身份/经历无关的超纲设定。");
+        sb.append("\nSpeak with the other person naturally, as this ordinary resident: say what fits"
+                + " your identity, temperament and situation. Small talk, questions, complaints and"
+                + " local news are all fine; never invent setting beyond who you are or what you have"
+                + " lived through.");
         return sb.toString();
     }
 
     /**
-     * 身份要素列表：性别/种族（含次级种族）/年龄/归属/职业/所在地（空值跳过）。
+     * Identity facts in render order: gender, race, age, affiliation, occupation, location.
      */
     private static List<String> identityBits(CharacterProfileView npc) {
         List<String> bits = new ArrayList<>();
@@ -154,29 +255,29 @@ public class RoleplayContextService {
             bits.add(race);
         }
         if (npc.age() != null) {
-            bits.add(npc.age() + "岁");
+            bits.add(npc.age() + " years old");
         }
         if (npc.affiliation() != null && !npc.affiliation().isBlank()) {
-            bits.add("隶属" + npc.affiliation().trim());
+            bits.add("affiliated with " + npc.affiliation().trim());
         }
         if (npc.occupation() != null && !npc.occupation().isBlank()) {
-            bits.add("职业为" + npc.occupation().trim());
+            bits.add("works as " + npc.occupation().trim());
         }
         if (npc.location() != null && !npc.location().isBlank()) {
-            bits.add("现居" + npc.location().trim());
+            bits.add("lives in " + npc.location().trim());
         }
         if (bits.isEmpty()) {
-            bits.add("一位普通居民");
+            bits.add("an ordinary resident");
         }
         return bits;
     }
 
     /**
-     * 世界观片段：项目概要 summary 前 N 字（无概要/空白返回 null）。
+     * World excerpt: the first {@link #WORLD_SNIPPET} characters of the project summary.
      *
-     * @param projectId 项目 ID
+     * @param projectId project id
      *
-     * @return 世界观片段（可空）
+     * @return excerpt, or null when the project has no summary
      */
     String worldSnippet(Long projectId) {
         if (projectId == null) {
@@ -191,7 +292,7 @@ public class RoleplayContextService {
     }
 
     /**
-     * 种族全称（含次级种族：人族→汉族 拼为「汉族」；无次级种族用一级种族）。
+     * Full race name: sub-race wins when it differs from the race (human -> Han reads as Han).
      */
     private static String raceOf(CharacterProfileView npc) {
         String race = npc.race() == null ? null : npc.race().trim();
@@ -203,16 +304,17 @@ public class RoleplayContextService {
     }
 
     /**
-     * 名称兜底（无姓名显示「一位居民」）。
+     * Name fallback for a profile without one.
      */
     private static String nameOf(CharacterProfileView npc) {
-        return npc.name() == null || npc.name().isBlank() ? "一位居民" : npc.name().trim();
+        return npc.name() == null || npc.name().isBlank() ? "a resident" : npc.name().trim();
     }
 
     /**
-     * 降级提示（成员解析失败）。
+     * Fallback prompt used when the member cannot be resolved.
      */
     private static String fallback() {
-        return "你是这个世界中的一位角色，请保持角色身份与世界观一致地进行对话。";
+        return "You are a character in this world. Stay in character and consistent with the world"
+                + " setting.";
     }
 }

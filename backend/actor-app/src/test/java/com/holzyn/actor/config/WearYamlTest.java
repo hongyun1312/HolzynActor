@@ -37,18 +37,15 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 损耗配置校验（V1.2 I4，2026-11-08）。
+ * Validation of the wear configuration.
  *
- * <p>本仓库没有任何 {@code @SpringBootTest}，yml 键名拼错不会被既有套件发现，
- * 只会在真实启动时炸（AGENTS §8.4.3）。本测试直载 yml、不启 Spring 上下文。</p>
+ * This repository has no test that loads the whole context, so a mistyped yml key is not discovered by the existing
+ * suites and only fails on a real start. This test loads the yml directly and starts no Spring context.
  *
- * <p>锁定内容：</p>
- * <ol>
- *   <li>损耗段挂在 {@code holzyn.actor.wear}（不是 {@code item.wear}）；</li>
- *   <li>默认值与设计一致：<b>默认关</b>、每次挥砍 2 点、卷刃阈值 25、修理 25、基准伤害 8；</li>
- *   <li>关键项可被 {@code HOLOZYN_ACTOR_WEAR_*} 覆盖（占位符名精确匹配）；</li>
- *   <li>装备事实同步默认开、可见性默认 location。</li>
- * </ol>
+ * The locked content is as follows. The wear section hangs off the actor wear key rather than under the item section.
+ * The defaults match the design: disabled by default, two points of wear per swing, a blunt threshold of 25, 25
+ * points restored per repair, and 8 base damage. The key entries can be overridden by the wear environment
+ * variables. Equipment fact synchronisation is on by default and equip visibility defaults to the location scope.
  */
 class WearYamlTest {
 

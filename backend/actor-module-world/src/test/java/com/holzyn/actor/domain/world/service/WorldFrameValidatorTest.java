@@ -1,9 +1,9 @@
 package com.holzyn.actor.domain.world.service;
 
-import com.holzyn.actor.shared.dto.WorldFrameSnapshot;
-import com.holzyn.actor.shared.dto.WorldFrameSnapshot.InfoPackage;
-import com.holzyn.actor.shared.dto.WorldFrameSnapshot.MacroEvent;
-import com.holzyn.actor.shared.dto.WorldFrameSnapshot.WeatherEntry;
+import com.holzyn.actor.shared.dto.world.WorldFrameSnapshot;
+import com.holzyn.actor.shared.dto.world.WorldFrameSnapshot.InfoPackage;
+import com.holzyn.actor.shared.dto.world.WorldFrameSnapshot.MacroEvent;
+import com.holzyn.actor.shared.dto.world.WorldFrameSnapshot.WeatherEntry;
 import com.holzyn.actor.domain.world.service.WorldFrameValidator.ValidationResult;
 import org.junit.jupiter.api.Test;
 
@@ -16,7 +16,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 世界帧边界校验器单元测试（世界演化与游戏时间系统 M4，纯静态）。
+ * 世界帧边界校验器单元测试（世界演化与游戏时间系统，纯静态）。
  * <p>职责：验证——规则① 禁 NPC 行为（帧文本命中项目 NPC 名称 → 校验失败；单字名/空名单跳过）；
  * 规则② 世界观越界关键词（命中 → 失败；空关键词不校验）；规则③ 归一化（severity 钳制 1~5、
  * 信息包扩散参数缺省补全[spread_speed=1.0/valid_until=当日+3/reliability=0.8 钳制 0~1]、

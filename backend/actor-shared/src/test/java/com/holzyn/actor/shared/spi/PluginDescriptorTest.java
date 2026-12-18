@@ -29,7 +29,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 插件描述符的归一化与包归属（R4a）。
+ * 插件描述符的归一化与包归属。
  *
  * <p><b>为什么这段逻辑值得单测</b>：{@link PluginDescriptor#owns(String)} 是「这个 Bean 属于哪个模块」
  * 的唯一判定，而它最容易错的地方是<b>包边界</b>：{@code com.a.map} 与 {@code com.a.mapgen}

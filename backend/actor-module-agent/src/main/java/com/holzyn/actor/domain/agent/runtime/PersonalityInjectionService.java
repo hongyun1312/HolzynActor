@@ -18,12 +18,13 @@
 
 package com.holzyn.actor.domain.agent.runtime;
 
-import com.holzyn.actor.shared.port.MemoryQueryPort;
-import com.holzyn.actor.shared.dto.CharacterProfileView;
-import com.holzyn.actor.shared.dto.CharacterRelationView;
-import com.holzyn.actor.shared.dto.SandboxStateView;
+import com.holzyn.actor.shared.port.memory.MemoryQueryPort;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
+import com.holzyn.actor.shared.dto.character.CharacterRelationView;
+import com.holzyn.actor.shared.dto.map.SandboxStateView;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
-import com.holzyn.actor.shared.port.WorldClockReadPort;
+import com.holzyn.actor.shared.port.world.WorldClockReadPort;
+import com.holzyn.actor.shared.util.PromptSections;
 import com.holzyn.actor.shared.view.EnvironmentContextVO;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -53,9 +54,10 @@ import java.util.Set;
  * OCEAN 五维数值直接进提示词（对齐 ETASR OCEAN 驱动 NPC 决策研究）；关系注入支撑社交差异化
  * （MoltNet arXiv 2602.13458：社会互动中意图/态度随关系分化）；RPLA（arXiv 2601.10122）
  * 验收口径=同一刺激不同性格角色给出不同但各自合理的反应（LIFECHOICE）。</p>
- * <p>成本：纯文本组装零 AI 调用；各段长度预算 + 全段总长上限（personality-max-length 默认 600）
- * 防止撑爆决策 Prompt。失败逐段降级（服务未装配/数据缺失自动跳过该段），全段为空返回空串
- * 。</p>
+ * <p>Cost: plain text assembly with no AI call. Each section has its own length budget and
+ * the whole section is capped by personality-max-length, so a rich persona cannot bloat the
+ * decision prompt. Every section degrades on its own (missing service or data skips it), and
+ * an empty result means no personality section at all.</p>
  */
 @Slf4j
 @Service
@@ -76,7 +78,7 @@ public class PersonalityInjectionService {
     private static final int DURATION_DISPLAY_MAX = 720;
 
     /**
-     * 角色档案 + 关系读面（原 {@code ActorCharacterRepository} 与
+ * 角色档案 + 关系读面（原 {@code ActorCharacterRepository} 与
      * {@code ActorCharacterRelationRepository} 两个 npc 依赖合并为一个端口——两段注入读的是
      * 同一批角色的「我是谁」与「我跟谁有什么关系」）。
      */
@@ -89,34 +91,36 @@ public class PersonalityInjectionService {
      * <p>取代历史 {@code ActorCharacterCardRepository}：角色卡表已废弃，11 维档案并入
      * {@code actor_profile.persona_json}，并由本服务按场景渲染分片（信息密度取最优）。</p>
      */
-    @Autowired(required = false)
-    private com.holzyn.actor.shared.port.PersonaPort personaService;
+    @Autowired
+    private com.holzyn.actor.shared.port.growth.PersonaPort personaService;
 
-    /** L3 核心记忆服务（renderCoreSegment；null=未装配跳过 L3 段，不阻断个性注入） */
-    @Autowired(required = false)
+    /**
+     * L3 核心记忆服务（renderCoreSegment）。
+     */
+    @Autowired
     private MemoryQueryPort coreMemoryService;
 
-    /** 世界时钟（当前游戏时刻/世界历文本；null=未装配跳过时间感时刻部分） */
-    @Autowired(required = false)
+    /**
+     * 世界时钟（当前游戏时刻/世界历文本）。
+     */
+    @Autowired
     private WorldClockReadPort worldClockService;
 
     /**
-     * 沙盘状态读口（类型改为 {@code MapQueryPort}（P11），字段名沿用 legacy）。
-     *
-     * <p>「当前行动开始时刻」= 状态行 {@code game_second}；null=跳过时长部分。</p>
+ * 沙盘状态读口（类型改为 {@code MapQueryPort}（P11），字段名沿用 legacy）。「当前行动开始时刻」= 状态行 {@code game_second}。
      */
-    @Autowired(required = false)
-    private com.holzyn.actor.shared.port.MapQueryPort sandboxStateRepository;
+    @Autowired
+    private com.holzyn.actor.shared.port.map.MapQueryPort sandboxStateRepository;
 
     /**
-     * 世界感知端口（环境上下文/环境段/极值阈值；字段注入保持构造器不变，null=跳过环境相关段）
+     * 世界感知端口（环境上下文/环境段/极值阈值）。
      */
-    @Autowired(required = false)
-    private com.holzyn.actor.shared.port.WorldPerceptionPort worldPerceptionPort;
+    @Autowired
+    private com.holzyn.actor.shared.port.world.WorldPerceptionPort worldPerceptionPort;
 
     /** NPC 状态服务 */
-    @Autowired(required = false)
-    private com.holzyn.actor.shared.port.NpcStatePort npcStateService;
+    @Autowired
+    private com.holzyn.actor.shared.port.character.NpcStatePort npcStateService;
 
     // ==================== 个性段组装（即时决策/恢复决策共用） ====================
 
@@ -144,7 +148,13 @@ public class PersonalityInjectionService {
                 || characterRef == null || characterRef.isBlank()) {
             return "";
         }
-        CharacterProfileView ch = characterQueryPort.profileOf(specialIdOf(characterRef));
+        Long roleId = specialIdOf(characterRef);
+        if (roleId == null) {
+            // 位置形态引用（loc:N）没有角色档案：个性段本就无内容，直接返回空串，
+            // 不能让 null 流进 profileOf 去拆箱（实测 NPE 443 次）
+            return "";
+        }
+        CharacterProfileView ch = characterQueryPort.profileOf(roleId);
         if (ch == null || ch.projectId() == null) {
             return "";
         }
@@ -158,8 +168,7 @@ public class PersonalityInjectionService {
         // ② 分片内容来自 11 维档案 + 各模块投影（身份列/状态模块生理/计划模块日程…），
         // 因此"档案"不再是与模块平行的第二份数据；
         // ③ 未装配 PersonaService（单测场景）时回退到身份基线段，保证零阻断。
-        String shards = personaService == null ? ""
-                : personaService.renderShardsForScene(ch.characterId(), "action_gen");
+        String shards = personaService.renderShardsForScene(ch.characterId(), "action_gen");
         if (!shards.isBlank()) {
             parts.add(shards);
         } else {
@@ -189,7 +198,7 @@ public class PersonalityInjectionService {
             parts.add(timeSense);
         }
         // 时间季节系统：设计 §5.3 决策情境注入 + §5.4 影响强度——
-        // ①【当前环境】段（时间感段升级为「时间+环境」：环境状态描述+体感）；
+        // ①【Environment】段（时间感段升级为「时间+环境」：环境状态描述+体感）；
         // ② 性格参数加权段（v2 档案 ④人格/⑧习惯/②体质 词条 + ③生理基线派生词条 六类映射：
         // 怕冷/喜雨/夜猫子/体弱/怕热/恋家/好动）；
         // ③ 极值高权重段（暴雪暴雨出行降权 / 深夜+疲劳回家倾向 / 极端低温户外降权——系统级约束）。
@@ -212,7 +221,7 @@ public class PersonalityInjectionService {
         // 原实现：String.join 后一刀 substring(0, max)（max 默认 600）。
         // 问题： 之后本段**首段就是 11 维档案分片块**（决策场景 S1 S2 S4 S6 S8，实测
         // 1500-2500 字符，远超 600），于是整段被切在分片中间——排在后面的段落
-        // （【核心记忆】/脑力倾向/【关系摘要】/【时间感】/【当前环境】/【环境偏好】/【环境约束】）
+        // （【核心记忆】/脑力倾向/【关系摘要】/【Time sense】/【Environment】/【环境偏好】/【环境约束】）
         // 全部被**静默丢弃**，且没有任何日志。实测证据：interrupt_probe 的"你的人物信息"段
         // 在 S4「身体与生理」中途断句（"能凭气味" 后即止）， 时间季节系统的
         // 性格加权（夜猫子/怕冷…）与极值约束（暴雪降权/深夜疲劳回家）从未进入过 Prompt。
@@ -269,52 +278,56 @@ public class PersonalityInjectionService {
     public static String composeStimulusSituation(String personalitySegment, String stimulusText) {
         StringBuilder sb = new StringBuilder();
         if (personalitySegment != null && !personalitySegment.isBlank()) {
-            sb.append("【角色个性】\n").append(personalitySegment.trim());
+            sb.append(PromptSections.CHARACTER_PROFILE).append('\n').append(personalitySegment.trim());
         }
-        String stimulus = stimulusText == null || stimulusText.isBlank() ? "发生了一起事件" : stimulusText.trim();
+        String stimulus = stimulusText == null || stimulusText.isBlank()
+                ? "something has just happened" : stimulusText.trim();
         if (sb.length() > 0) {
             sb.append("\n\n");
         }
-        sb.append("【本次刺激】\n").append(stimulus);
-        sb.append("\n\n【决策要求】面对此刺激，请按你的性格、经历与价值观，做出最像你自己的决定："
-                + "是否立即反应、以何种方式反应；若刺激与你认识的人有关，注意你们的关系"
-                + "（亲近/信任/疏远/猜忌）会影响你的态度与分寸。你也可以认为这不值得理会，"
-                + "选择继续手头的事。事后是否回去把被打断的事做完，由你自己判断。"
-                + "【时间感】留意现在的时刻与你的处境：若你在等待某人/某件事/某个时辰且时机未到，"
-                + "可以在行动决策中输出 wait_minutes（预计还需等待的游戏分钟数）并在 action 里描述"
-                + "「先等一等，稍后去……」——到点后你还会被问到该做什么；能直接行动就不要无谓等待。"
-                + "禁止违背你的人设（OOC）。");
+        sb.append(PromptSections.STIMULUS).append('\n').append(stimulus);
+        sb.append("\n\n").append(PromptSections.DECISION_REQUEST)
+                .append(" Faced with this stimulus, decide what is most like you, given your"
+                        + " character, your history and your values: whether to react at once and in"
+                        + " what manner. If the stimulus involves someone you know, the state of that"
+                        + " relationship (closeness, trust, distance, suspicion) shapes your manner and"
+                        + " your restraint. You may also judge it unworthy of notice and carry on with"
+                        + " what you were doing. Whether you later return to the interrupted task is"
+                        + " your own call."
+                        + " Watch the hour and your situation: if you are waiting for someone, for"
+                        + " something or for a particular time and it is not due yet, you may emit"
+                        + " wait_minutes (the game minutes still to wait) and say in action that you"
+                        + " wait a while and will go later; you will be asked again once it is due."
+                        + " Do not wait needlessly when you could act."
+                        + " Never act out of character.");
         return sb.toString();
     }
 
-    // ==================== 各段组装（私有 + 静态纯逻辑可单测） ====================
+    // ==================== Section builders (static where the logic is pure) ====================
 
     /**
-     * 身份基线段：姓名（头衔）+ 身份角色 + 背景。
+     * Identity line: name (title) plus the current activity.
      */
     private static String identityBits(CharacterProfileView ch) {
         StringBuilder sb = new StringBuilder();
-        sb.append("我是").append(ch.name() == null || ch.name().isBlank() ? "？" : ch.name().trim());
+        sb.append("I am ").append(ch.name() == null || ch.name().isBlank() ? "?" : ch.name().trim());
         if (ch.title() != null && !ch.title().isBlank()) {
-            sb.append("（").append(ch.title().trim()).append("）");
+            sb.append(" (").append(ch.title().trim()).append(")");
         }
         if (ch.currentActivity() != null && !ch.currentActivity().isBlank()) {
-            sb.append("；此刻正在：").append(ch.currentActivity().trim());
+            sb.append("; right now: ").append(ch.currentActivity().trim());
         }
         return sb.toString();
     }
 
     private String coreSegment(CharacterProfileView ch, String characterRef) {
-        if (coreMemoryService == null) {
-            return "";
-        }
         try {
             String core = coreMemoryService.coreSegmentOf(ch.projectId(), characterRef);
             if (core == null || core.isBlank()) {
                 return "";
             }
-            // 2026-10-10 决策：不设字数硬边界，核心记忆全量注入
-            return "核心信念/经历：" + core;
+            // The core memory is injected in full: there is no character cap on it.
+            return "Core beliefs and experience: " + core;
         } catch (Exception e) {
             log.debug("[个性注入] L3 核心段注入失败（跳过）: ref={} : {}", characterRef, e.getMessage());
             return "";
@@ -329,25 +342,25 @@ public class PersonalityInjectionService {
             return "";
         }
         try {
-            com.holzyn.actor.shared.dto.CharacterBrainView profile =
+            com.holzyn.actor.shared.dto.character.CharacterBrainView profile =
                     characterQueryPort.brainOf(ch.characterId());
             if (profile == null) {
                 return "";
             }
             List<String> bits = new ArrayList<>();
             if (profile.brainLevel() != null && !profile.brainLevel().isBlank()) {
-                bits.add("脑力档=" + profile.brainLevel().trim());
+                bits.add("thinking tier=" + profile.brainLevel().trim());
             }
             if (profile.decisionFrequency() != null && !profile.decisionFrequency().isBlank()) {
-                bits.add("决策频率=" + profile.decisionFrequency().trim());
+                bits.add("decision frequency=" + profile.decisionFrequency().trim());
             }
             if (profile.thinkingEnabled()) {
-                bits.add("多思");
+                bits.add("thinks things through");
             }
             if (profile.planningEnabled()) {
-                bits.add("好做计划");
+                bits.add("plans ahead");
             }
-            return bits.isEmpty() ? "" : "行事倾向：" + String.join("、", bits);
+            return bits.isEmpty() ? "" : "Working style: " + String.join(", ", bits);
         } catch (Exception e) {
             log.debug("[个性注入] 脑力段注入失败（跳过）: ref={} : {}", characterRef, e.getMessage());
             return "";
@@ -362,25 +375,22 @@ public class PersonalityInjectionService {
      * 组合不含 S5），故单独注入。
      */
     private String selfEfficacySegment(CharacterProfileView ch) {
-        if (personaService == null) {
-            return "";
-        }
         try {
-            com.holzyn.actor.shared.dto.AbilityView ab = personaService.abilityOf(ch.characterId());
-            java.util.List<com.holzyn.actor.shared.dto.SelfEfficacyEntryView> se =
+            com.holzyn.actor.shared.dto.growth.AbilityView ab = personaService.abilityOf(ch.characterId());
+            java.util.List<com.holzyn.actor.shared.dto.growth.SelfEfficacyEntryView> se =
                     ab == null ? java.util.List.of() : ab.selfEfficacy();
             String comment = ab == null ? null : ab.selfComment();
             if (se.isEmpty() && (comment == null || comment.isBlank())) {
                 return "";
             }
-            StringBuilder sb = new StringBuilder("【能力自评】");
+            StringBuilder sb = new StringBuilder(PromptSections.SELF_APPRAISAL);
             if (!se.isEmpty()) {
                 List<String> bits = new ArrayList<>();
                 se.forEach(e -> bits.add(e.domain() + "=" + e.value() + "/5"));
-                sb.append(String.join("、", bits));
+                sb.append(String.join(", ", bits));
             }
             if (comment != null && !comment.isBlank()) {
-                sb.append("；整体：").append(comment.trim());
+                sb.append("; overall: ").append(comment.trim());
             }
             return sb.toString();
         } catch (Exception e) {
@@ -461,43 +471,44 @@ public class PersonalityInjectionService {
      * 关系行文本（另一方 + 关系类型 + 好感/信任/状态 + 描述）。
      */
     static String relationLine(CharacterRelationView r, String other) {
-        StringBuilder sb = new StringBuilder("与").append(other == null || other.isBlank() ? "对方" : other.trim())
-                .append("：");
-        sb.append(r.relationType() == null || r.relationType().isBlank() ? "相识" : r.relationType().trim());
+        StringBuilder sb = new StringBuilder("With ")
+                .append(other == null || other.isBlank() ? "the other party" : other.trim())
+                .append(": ");
+        sb.append(r.relationType() == null || r.relationType().isBlank() ? "acquainted" : r.relationType().trim());
         if (r.affinity() != null || r.trust() != null || r.relationState() != null) {
-            sb.append("【好感").append(r.affinity() == null ? 0 : r.affinity())
-                    .append("/信任").append(r.trust() == null ? 0 : r.trust())
-                    .append("/").append(stateLabel(r.relationState())).append("】");
+            sb.append(" [liking ").append(r.affinity() == null ? 0 : r.affinity())
+                    .append(" / trust ").append(r.trust() == null ? 0 : r.trust())
+                    .append(" / ").append(stateLabel(r.relationState())).append(']');
         }
         if (r.description() != null && !r.description().isBlank()) {
-            sb.append("（").append(abbreviate(r.description().trim(), 40)).append("）");
+            sb.append(" (").append(abbreviate(r.description().trim(), 40)).append(")");
         }
         return abbreviate(sb.toString(), RELATION_LINE_MAX);
     }
 
     /**
-     * 关系状态中文标签（null/未知回退「未知」）。
+     * Relationship-state label (unknown states fall back to "unknown").
      */
     static String stateLabel(String state) {
         if (state == null || state.isBlank()) {
-            return "未知";
+            return "unknown";
         }
         return switch (state.trim().toLowerCase()) {
-            case "trust" -> "信任";
-            case "distrust" -> "猜忌";
-            case "neutral" -> "中立";
-            case "friendly" -> "友好";
-            case "hostile" -> "敌对";
-            case "estranged" -> "疏远";
+            case "trust" -> "trusting";
+            case "distrust" -> "suspicious";
+            case "neutral" -> "neutral";
+            case "friendly" -> "friendly";
+            case "hostile" -> "hostile";
+            case "estranged" -> "estranged";
             default -> state.trim();
         };
     }
 
     /**
-     * 关系段拼接（前缀【人际关系】）。
+     * 关系段拼接（前缀【Relations】）。
      */
     private static String joinRelations(List<String> lines) {
-        return lines.isEmpty() ? "" : "【人际关系】" + String.join("；", lines);
+        return lines.isEmpty() ? "" : "【Relations】" + String.join("; ", lines);
     }
 
     /**
@@ -506,48 +517,47 @@ public class PersonalityInjectionService {
     private String timeSenseSegment(CharacterProfileView ch, Long gameSecond) {
         List<String> bits = new ArrayList<>();
         // 当前游戏时刻（世界历文本；失败跳过）
-        if (worldClockService != null) {
-            try {
-                Long gh = gameSecond != null ? gameSecond / 3600L : worldClockService.currentGameHour(ch.projectId());
-                if (gh != null) {
-                    String t = worldClockService.gameTimeTextOf(ch.projectId(), gh);
-                    if (t != null && !t.isBlank()) {
-                        bits.add("现在是" + t.trim());
-                    }
+        try {
+            Long gh = gameSecond != null ? gameSecond / 3600L : worldClockService.currentGameHour(ch.projectId());
+            if (gh != null) {
+                String t = worldClockService.gameTimeTextOf(ch.projectId(), gh);
+                if (t != null && !t.isBlank()) {
+                    bits.add("it is now " + t.trim());
                 }
-            } catch (Exception e) {
-                log.debug("[个性注入] 时间感-时刻注入失败（跳过）: ref={} : {}", ch.characterId(), e.getMessage());
             }
+        } catch (Exception e) {
+            log.debug("[个性注入] 时间感-时刻注入失败（跳过）: ref={} : {}", ch.characterId(), e.getMessage());
         }
         // 已持续时长（沙盘行 game_second 作为当前行动开始时刻；取不到跳过）
-        if (gameSecond != null && sandboxStateRepository != null) {
+        if (gameSecond != null ) {
             try {
                 SandboxStateView st = sandboxStateRepository
                         .sandboxStateOf(ch.projectId(), com.holzyn.actor.shared.util.NpcRefs.of(ch.characterId())).orElse(null);
                 if (st != null && st.gameSecond() != null && st.gameSecond() > 0) {
                     long minutes = Math.max(0, (gameSecond - st.gameSecond()) / 60L);
                     if (minutes > DURATION_DISPLAY_MAX) {
-                        bits.add("当前这件事已持续很久");
+                        bits.add("your current task has been going on for a long time");
                     } else {
-                        bits.add("当前这件事已持续约 " + minutes + " 游戏分钟");
+                        bits.add("your current task has been going on for about " + minutes
+                                + " game minutes");
                     }
                 }
             } catch (Exception e) {
                 log.debug("[个性注入] 时间感-时长注入失败（跳过）: ref={} : {}", ch.characterId(), e.getMessage());
             }
         }
-        return bits.isEmpty() ? "" : "【时间感】" + String.join("；", bits);
+        return bits.isEmpty() ? "" : "【Time sense】" + String.join("; ", bits);
     }
 
     // ==================== 时间季节系统：环境段/性格加权/极值约束 ====================
 
     /**
-     * 【当前环境】段（设计 §5.3 决策情境注入）：季节日时段 + 环境状态描述 + 体感气温
+     * 【Environment】段（设计 §5.3 决策情境注入）：季节日时段 + 环境状态描述 + 体感气温
      * （统一环境服务确定性计算 + 润色缓存读取，零同步 AI）；开关 inject-decision 关/
      * 服务未装配/异常返回空串（静默降级）。
      */
     private String environmentSegment(CharacterProfileView ch, Long gameSecond) {
-        if (worldPerceptionPort == null || !worldPerceptionPort.environmentInjectionEnabled()) {
+        if (!worldPerceptionPort.environmentInjectionEnabled()) {
             return "";
         }
         try {
@@ -566,22 +576,20 @@ public class PersonalityInjectionService {
      * 纯静态逻辑可单测。
      */
     private String personaEnvironmentSegment(CharacterProfileView ch, Long gameSecond) {
-        if (worldPerceptionPort == null || !worldPerceptionPort.environmentInjectionEnabled()) {
+        if (!worldPerceptionPort.environmentInjectionEnabled()) {
             return "";
         }
         try {
             EnvironmentContextVO ctx = worldPerceptionPort.environmentContext(ch.projectId(), gameSecond);
             // ③ 生理基线（怕冷/怕热的量化基线、夜猫子作息相位）权威在状态模块，不在档案里——
             // 经 NpcStateService 取生效系数后转成同一批词条，与档案词条一起参与六类加权。
-            //：档案词条改由 PersonaPort 按 v2 路径取（本类不再自己解析 persona_json）
+            // 档案词条改由 PersonaPort 按 v2 路径取（本类不再自己解析 persona_json）
             List<String> personaTags = new ArrayList<>();
-            if (personaService != null) {
-                personaTags.addAll(personaService.textsOf(ch.characterId(), "dims", "personality", "traits_summary"));
-                personaTags.addAll(personaService.textsOf(ch.characterId(), "dims", "habits", "quirks"));
-                personaTags.addAll(personaService.textsOf(ch.characterId(), "dims", "appearance", "constitution_weaknesses"));
-            }
+            personaTags.addAll(personaService.textsOf(ch.characterId(), "dims", "personality", "traits_summary"));
+            personaTags.addAll(personaService.textsOf(ch.characterId(), "dims", "habits", "quirks"));
+            personaTags.addAll(personaService.textsOf(ch.characterId(), "dims", "appearance", "constitution_weaknesses"));
             List<String> hints = personaEnvironmentHints(personaTags, ctx, physioEnvTags(ch));
-            return hints.isEmpty() ? "" : "【环境偏好】" + String.join("；", hints);
+            return hints.isEmpty() ? "" : PromptSections.PLACE_PREFERENCE + String.join("; ", hints);
         } catch (Exception e) {
             log.debug("[个性注入] 性格加权段注入失败（跳过）: ref={} : {}", ch.characterId(), e.getMessage());
             return "";
@@ -599,7 +607,7 @@ public class PersonalityInjectionService {
      * @return 生理派生词条（未装配状态服务/取数失败返回空列表）
      */
     private List<String> physioEnvTags(CharacterProfileView ch) {
-        if (npcStateService == null || ch == null || ch.characterId() == null || ch.projectId() == null) {
+        if (ch == null || ch.characterId() == null || ch.projectId() == null) {
             return List.of();
         }
         try {
@@ -618,9 +626,6 @@ public class PersonalityInjectionService {
      * （体感 ≤ extreme-cold-c）。纯静态逻辑可单测（energy 由状态服务读取，失败跳过疲劳判定）。
      */
     private String environmentConstraintSegment(CharacterProfileView ch, Long gameSecond) {
-        if (worldPerceptionPort == null) {
-            return "";
-        }
         try {
             var thresholds = worldPerceptionPort.environmentThresholds();
             if (thresholds == null) {
@@ -628,20 +633,18 @@ public class PersonalityInjectionService {
             }
             EnvironmentContextVO ctx = worldPerceptionPort.environmentContext(ch.projectId(), gameSecond);
             Integer energy = null;
-            if (npcStateService != null) {
-                try {
-                    com.holzyn.actor.shared.dto.NpcInnerStateView st =
-                            npcStateService.innerStateOf(ch.projectId(),
-                                    com.holzyn.actor.shared.util.NpcRefs.of(ch.characterId()));
-                    if (st != null && st.energy() != null) {
-                        energy = st.energy();
-                    }
-                } catch (Exception e) {
-                    log.debug("[个性注入] 疲劳判定读取失败（跳过疲劳约束）: ref={} : {}", ch.characterId(), e.getMessage());
+            try {
+                com.holzyn.actor.shared.dto.character.NpcInnerStateView st =
+                        npcStateService.innerStateOf(ch.projectId(),
+                                com.holzyn.actor.shared.util.NpcRefs.of(ch.characterId()));
+                if (st != null && st.energy() != null) {
+                    energy = st.energy();
                 }
+            } catch (Exception e) {
+                log.debug("[个性注入] 疲劳判定读取失败（跳过疲劳约束）: ref={} : {}", ch.characterId(), e.getMessage());
             }
             List<String> hints = environmentConstraints(ctx, energy, thresholds);
-            return hints.isEmpty() ? "" : "【环境约束】" + String.join("；", hints);
+            return hints.isEmpty() ? "" : PromptSections.ENV_CONSTRAINTS + String.join("; ", hints);
         } catch (Exception e) {
             log.debug("[个性注入] 极值约束段注入失败（跳过）: ref={} : {}", ch.characterId(), e.getMessage());
             return "";
@@ -726,31 +729,31 @@ public class PersonalityInjectionService {
         boolean day = "day".equals(phase);
         boolean sunny = "晴".equals(condition) || condition.isBlank();
         if (matched.contains("cold_fearing") && (winter || (feels != null && feels < 5))) {
-            out.add("你素来怕冷，这样的天气你更愿意待在温暖之处，减少外出");
+            out.add("You have always felt the cold; in weather like this you would rather stay somewhere warm and go out less");
         }
         if (matched.contains("heat_fearing") && (summer || (feels != null && feels >= 28))) {
-            out.add("你畏暑，天热时你更愿意躲在阴凉处，避开日头");
+            out.add("The heat wears on you; when it is hot you would rather keep to the shade and stay out of the sun");
         }
         if (matched.contains("rain_loving") && raining) {
-            out.add("你一向喜欢下雨天，这样的雨让你心情舒畅，甚至会想出门走走");
+            out.add("You have always liked the rain; weather like this lifts your mood and may even draw you outside");
         }
         if (matched.contains("night_owl") && night) {
-            out.add("你是夜猫子，夜深了反而精神，不急着歇息");
+            out.add("You are a night owl: the later it gets the more awake you are, and you are in no hurry to rest");
         }
         if (matched.contains("frail") && ((feels != null && (feels < -10 || feels > 32)) || snowing || "雷雨".equals(condition))) {
-            out.add("你身子弱，这样的天气对你影响加倍，务必保重");
+            out.add("Your constitution is weak; weather like this hits you twice as hard, so take care");
         }
         if (matched.contains("home_loving") && (snowing || raining || night)) {
-            out.add("你恋家，天气不好时你更想待在家里");
+            out.add("You are a homebody; when the weather turns you would rather stay indoors");
         }
         if (matched.contains("active") && day && sunny) {
-            out.add("你闲不住，这样的好天气正想出门走动走动");
+            out.add("You cannot sit still; weather this fine makes you want to go out and move about");
         }
         return out;
     }
 
     /**
-     * v2 档案的性格/体质/习惯词条集合（已下沉到 {@code PersonaPort.textsOf}）。
+ * v2 档案的性格/体质/习惯词条集合（已下沉到 {@code PersonaPort.textsOf}）。
      *
      * <p>原实现在本类里按三条 v2 路径解析 {@code persona_json}（④人格特质 / ⑧习惯癖好 /
      * ②体质弱点），与 growth 的 {@code PersonaBits} 是同一套口径的第二份拷贝。
@@ -799,7 +802,7 @@ public class PersonalityInjectionService {
      * @return 约束文本列表（无极值返回空列表）
      */
     static List<String> environmentConstraints(EnvironmentContextVO ctx, Integer energy,
-                                               com.holzyn.actor.shared.dto.EnvironmentThresholds thresholds) {
+                                               com.holzyn.actor.shared.dto.world.EnvironmentThresholds thresholds) {
         List<String> out = new ArrayList<>();
         if (ctx == null || thresholds == null) {
             return out;
@@ -809,15 +812,20 @@ public class PersonalityInjectionService {
         boolean storm = (condition.contains("雪") || condition.contains("雨"))
                 && feels != null && feels <= thresholds.stormTravelFeelslike();
         if (storm) {
-            out.add("今日天气恶劣（体感 " + Math.round(feels) + "℃），出行不便——若非必要不宜远行，远行计划应降权或改期");
+            out.add("The weather is foul today (feels like " + Math.round(feels)
+                    + "°C), so travelling is hard: no long trips unless necessary, and long-trip plans"
+                    + " should be down-weighted or postponed");
         }
         Integer hour = ctx.getHourOfDay();
         if (hour != null && hour >= thresholds.deepNightHour() && energy != null
                 && energy < thresholds.deepNightFatigueEnergy()) {
-            out.add("夜已深（" + hour + " 点后）且你已疲惫——你更倾向收工回家休息，而不是继续在外逗留");
+            out.add("It is late (past " + hour + ":00) and you are tired, so you would rather head home"
+                    + " and rest than stay out");
         }
         if (feels != null && feels <= thresholds.extremeColdC()) {
-            out.add("天气寒冷刺骨（体感 " + Math.round(feels) + "℃）——户外活动应大幅降权，你更倾向待在室内");
+            out.add("The cold is biting (feels like " + Math.round(feels)
+                    + "°C): outdoor activity should be heavily down-weighted and you would rather stay"
+                    + " indoors");
         }
         return out;
     }

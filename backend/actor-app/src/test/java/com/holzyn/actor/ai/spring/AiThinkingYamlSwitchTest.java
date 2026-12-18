@@ -17,7 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * 思考模式开关的「可加载性 + 默认值 + 逃生门可覆盖性」校验
- * （2026-09-27 输出 token 优化轮；2026-09-29 配置文件拆分后适配）。
+ * （输出 token 优化轮； 配置文件拆分后适配）。
  *
  * <p><b>为什么必须有这个测试</b>：本仓库<b>没有任何 {@code @SpringBootTest}</b>（253 个测试类都不加载
  * application.yml）⇒ yml 语法错误、键名拼错、占位符写坏既不会被既有套件发现，也不会被
@@ -27,7 +27,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 这是最危险的失败模式，必须由 yml 级测试兜住。</p>
  *
  * <p>用法与 {@code RoutingYamlMaxTokensTest} 一致：{@link YamlPropertySourceLoader} +
- * {@link StandardEnvironment} 直接加载 application.yml（2026-09-29 拆分后：thinking 属系统底层段，
+ * {@link StandardEnvironment} 直接加载 application.yml（拆分后：thinking 属系统底层段，
  * 在 application.yml 主文件，另合并加载 application-actor.yml 模拟真实启动合并环境），不启 Spring
  * 上下文、不连 H2、不调 AI。</p>
  *
@@ -112,5 +112,25 @@ class AiThinkingYamlSwitchTest {
                 "holzyn.actor.ai 前缀读取异常（yml 缩进可能被破坏）");
         assertNotNull(env.getProperty(P + "mode"));
         assertNotNull(env.getProperty(P + "effort"));
+    }
+
+    @Test
+    @DisplayName("下发通道：channel 默认 both（本地 llama.cpp 只认模板级开关，缺它思考照旧开着）")
+    void channelDefaultsToBoth() throws IOException {
+        String channel = env().getProperty(P + "channel");
+        assertNotNull(channel, "缺失或键名拼错：" + P + "channel —— 本地端点会继续把思考算进输出预算");
+        assertEquals("both", channel.trim(), "默认必须同时下发 thinking 与 chat_template_kwargs");
+    }
+
+    @Test
+    @DisplayName("逃生门：HOLOZYN_ACTOR_AI_THINKING_CHANNEL= 可覆盖（无连字符）")
+    void channelOverridableByEnvName() throws IOException {
+        System.setProperty("HOLOZYN_ACTOR_AI_THINKING_CHANNEL", "deepseek");
+        try {
+            assertEquals("deepseek", env().getProperty(P + "channel"), "环境变量未覆盖下发通道");
+        } finally {
+            System.clearProperty("HOLOZYN_ACTOR_AI_THINKING_CHANNEL");
+        }
+        assertEquals("both", env().getProperty(P + "channel"), "清理后应回到 both");
     }
 }

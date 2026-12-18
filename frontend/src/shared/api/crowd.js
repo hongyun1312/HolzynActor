@@ -17,15 +17,16 @@
  */
 
 // 普通型 NPC 功能域 API（分类体系重构后：单表 CRUD / 标准字段字典 / AI 生成 / 调度 / 环境摘要 / 关系）
-// 传输层=R6-A3 生成客户端：path 前缀/解包/错误语义统一由 client.js 承担，本文件只做参数收口；
+// 传输层= 生成客户端：path 前缀/解包/错误语义统一由 client.js 承担，本文件只做参数收口；
 // AI 批量生成的 SSE 流式通道列入例外清单（只把前缀换成 /api/v1）。
 import { configuration, unwrap } from './client'
+import axios from 'axios'
+import { subscribeTask } from './tasks'
+import { t } from '@/i18n'
 import { CrowdApi } from './generated/api/crowd-api'
 import { AI_TIMEOUT } from './http'
 // 关系生成/入库复用角色功能域（scope=crowd 单普通 NPC / scope=project 全部；关系写 actor_character_relation）
 import { generateCharacterRelations, batchSaveCharacterRelations } from './character'
-// ：SSE 流统一客户端（fetch + ReadableStream 解析/错误分类统一）
-import { streamFetch, SSE_EVENTS } from '@/shared/sse/sseClient'
 
 const crowdApi = new CrowdApi(configuration)
 
@@ -96,25 +97,25 @@ export const deleteFieldDictEntry = (projectId, field, l1, l2) =>
  */
 // 例外：SSE 流式通道不经过 axios 解包，保留手写 URL（只改用版本化前缀）。
 export const generateOrdinaryNpcsStream = async (projectId, count, handlers = {}) => {
-  const { promise } = streamFetch({
-    url: `/api/v1/worlds/${projectId}/ordinary-npcs/generate/stream`,
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ count }),
-    onEvent: (name, data) => {
-      if (name === SSE_EVENTS.START) handlers.onStart?.(data)
-      else if (name === SSE_EVENTS.NPC) handlers.onNpc?.(data)
-      else if (name === SSE_EVENTS.DONE) handlers.onDone?.(data || {})
-    },
-    onError: (err) => {
-      const msg =
-        err && err.kind === 'event' && err.data && err.data.message
-          ? err.data.message
-          : (err && err.message) || 'AI 生成失败'
-      handlers.onError?.(msg)
-    }
+  const task = await unwrap(axios.post(`/api/v1/worlds/${projectId}/ordinary-npcs/generate/runs`, { count }))
+  await new Promise((resolve) => {
+    subscribeTask(
+      task.taskId,
+      {
+        events: ['start', 'npc'],
+        onEvent: (name, data) => {
+          if (name === 'start') handlers.onStart?.(data)
+          else if (name === 'npc') handlers.onNpc?.(data)
+        },
+        onTerminal: (name, data) => {
+          if (name === 'result') handlers.onDone?.(data || {})
+          else handlers.onError?.(data?.message || t('shared.api.aiFailed'))
+          resolve()
+        }
+      },
+      0
+    )
   })
-  await promise
 }
 
 // 预览确认后批量入库（body: [draft...]）

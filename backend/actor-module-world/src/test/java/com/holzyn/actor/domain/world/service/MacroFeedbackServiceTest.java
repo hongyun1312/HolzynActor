@@ -25,7 +25,7 @@ import static org.mockito.Mockito.when;
 import com.holzyn.actor.domain.world.service.MacroStateService;
 
 /**
- * 宏观回灌服务单元测试（宏观社会演化系统 M2，domain/world/service，同包）。
+ * 宏观回灌服务单元测试（宏观社会演化系统，domain/world/service，同包）。
  * <p>职责：验证回灌路①（帧「社会宏观」板块——简报写入 active 帧 + 重大事件即时追加）
  * 与回灌路③（宏观事件 → 信息包：macro: 前缀/3 日有效期/全村皆知/扩散渠道）。</p>
  */

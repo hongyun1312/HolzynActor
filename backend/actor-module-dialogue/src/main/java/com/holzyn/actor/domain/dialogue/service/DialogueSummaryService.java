@@ -19,15 +19,15 @@
 package com.holzyn.actor.domain.dialogue.service;
 
 import com.holzyn.actor.shared.error.AiCallException;
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiChatResult;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
 import com.holzyn.actor.shared.util.TokenEstimator;
 import com.holzyn.actor.shared.port.AiGateway;
 import com.holzyn.actor.shared.util.NpcRefs;
 import com.holzyn.actor.shared.port.PromptCatalog;
 import com.holzyn.actor.shared.port.TraceContextPort;
 import com.holzyn.actor.shared.port.UsageMeter;
-import com.holzyn.actor.shared.dto.AiUsageRecord;
+import com.holzyn.actor.shared.dto.ai.AiUsageRecord;
 import com.holzyn.actor.domain.dialogue.entity.ActorDialogueMessage;
 import com.holzyn.actor.domain.dialogue.entity.ActorDialogueSession;
 import lombok.extern.slf4j.Slf4j;
@@ -79,11 +79,11 @@ public class DialogueSummaryService {
 
     /** AI 网关（非流式摘要调用） */
     @Lazy
-    @Autowired(required = false)
+    @Autowired
     private AiGateway aiChatGateway;
 
     /** 用量日志（scene=dialogue_summary 记账；：P16 契约） */
-    @Autowired(required = false)
+    @Autowired
     private UsageMeter usageLogService;
 
     /** 决策链路上下文（P25） */
@@ -103,7 +103,7 @@ public class DialogueSummaryService {
      * @param sessionId 会话 ID
      */
     public void maybeSummarize(Long projectId, Long userId, Long sessionId) {
-        if (messageService == null || sessionService == null || aiChatGateway == null) {
+        if (messageService == null || sessionService == null ) {
             return;
         }
         List<ActorDialogueMessage> messages;
@@ -135,7 +135,12 @@ public class DialogueSummaryService {
             if (m == null || m.getContent() == null || m.getContent().isBlank()) {
                 continue;
             }
-            batch.add(label(m) + "：" + m.getContent().trim());
+            // Speech only: an inner thought must never be summarised as something said out loud.
+            String spoken = com.holzyn.actor.shared.util.DialogueFormat.speechOnly(m.getContent());
+            if (spoken.isBlank()) {
+                continue;
+            }
+            batch.add(label(m) + "：" + spoken);
         }
         if (batch.isEmpty()) {
             return;
@@ -169,17 +174,19 @@ public class DialogueSummaryService {
      */
     String summarize(Long userId, Long projectId, ActorDialogueSession session, String existing,
                      List<String> batch) {
-        String system = "你是对谈摘要记录员：把对话内容浓缩成简洁的中文摘要（保留关键事实、约定、承诺与情绪变化），"
-                + "作为后续对话的前置记忆使用。只输出摘要正文，不要任何前后缀或解释。";
+        String system = "You keep conversation summaries. Condense the conversation into a concise"
+                + " summary in the world's output language, keeping key facts, agreements, promises and"
+                + " emotional shifts, for use as front-loading memory in later turns. Output the summary"
+                + " body only: no prefix, suffix or explanation.";
         StringBuilder user = new StringBuilder();
         if (existing != null && !existing.isBlank()) {
-            user.append("【既有摘要】\n").append(existing.trim()).append("\n\n");
+            user.append("[Existing summary]\n").append(existing.trim()).append("\n\n");
         }
-        user.append("【新增对话】\n");
+        user.append("[New conversation]\n");
         for (String line : batch) {
             user.append(line).append("\n");
         }
-        user.append("\n请输出合并既有摘要后的完整摘要（≤300 字）。");
+        user.append("\nOutput the full summary with the existing one merged in (300 characters or less).");
         AiChatRequest request = new AiChatRequest(null,
                 List.of(new AiChatRequest.ChatMessage("system", system),
                         new AiChatRequest.ChatMessage("user", user.toString())),
@@ -202,18 +209,16 @@ public class DialogueSummaryService {
             return null;
         }
         // 用量记账（scene=dialogue_summary；供应商未返回 usage 时按本地估算兜底）
-        if (usageLogService != null) {
-            try {
-                Integer in = result.promptTokens() != null ? result.promptTokens()
-                        : TokenEstimator.estimatePromptTokens(request.messages());
-                Integer out = result.completionTokens() != null ? result.completionTokens()
-                        : TokenEstimator.estimateTokens(text);
-                usageLogService.record(new AiUsageRecord(userId, projectId, NpcRefs.idOf(session.getCharacterRef()),
-                        result.providerId(), result.model(), SCENE_SUMMARY, in, out, result.cacheHitTokens(),
-                        result.cacheMissTokens(), null));
-            } catch (Exception e) {
-                log.warn("[对谈摘要] 用量记账失败（忽略）: {}", e.getMessage());
-            }
+        try {
+            Integer in = result.promptTokens() != null ? result.promptTokens()
+                    : TokenEstimator.estimatePromptTokens(request.messages());
+            Integer out = result.completionTokens() != null ? result.completionTokens()
+                    : TokenEstimator.estimateTokens(text);
+            usageLogService.record(new AiUsageRecord(userId, projectId, NpcRefs.idOf(session.getCharacterRef()),
+                    result.providerId(), result.model(), SCENE_SUMMARY, in, out, result.cacheHitTokens(),
+                    result.cacheMissTokens(), null));
+        } catch (Exception e) {
+            log.warn("[对谈摘要] 用量记账失败（忽略）: {}", e.getMessage());
         }
         return text;
     }

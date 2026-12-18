@@ -19,12 +19,12 @@
 package com.holzyn.actor.app.smoke;
 
 import com.holzyn.actor.domain.agent.perception.PerceptionService;
-import com.holzyn.actor.shared.dto.EquipmentView;
+import com.holzyn.actor.shared.dto.item.EquipmentView;
 import com.holzyn.actor.domain.equip.service.EquipmentService;
 import com.holzyn.actor.domain.item.config.ItemProperties;
 import com.holzyn.actor.domain.item.api.ItemController;
-import com.holzyn.actor.shared.dto.ItemView;
-import com.holzyn.actor.shared.port.InventoryPort;
+import com.holzyn.actor.shared.dto.item.ItemView;
+import com.holzyn.actor.shared.port.item.InventoryPort;
 import com.holzyn.actor.domain.item.provision.service.ItemProvisionService;
 import com.holzyn.actor.domain.item.service.InventoryService;
 import com.holzyn.actor.domain.item.wear.WearProperties;
@@ -42,8 +42,8 @@ import com.holzyn.actor.domain.world.effect.model.EffectContext;
 import com.holzyn.actor.domain.world.effect.model.EffectReport;
 import com.holzyn.actor.domain.world.effect.model.EffectResult;
 import com.holzyn.actor.domain.world.effect.service.EffectApplier;
-import com.holzyn.actor.shared.dto.WorldFactView;
-import com.holzyn.actor.shared.port.WorldFactPort;
+import com.holzyn.actor.shared.dto.world.WorldFactView;
+import com.holzyn.actor.shared.port.world.WorldFactPort;
 import com.holzyn.actor.domain.worldstore.WorldContext;
 import com.holzyn.actor.domain.worldstore.WorldLifecycleService;
 import com.holzyn.actor.domain.worldstore.WorldRegistryService;
@@ -69,22 +69,23 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * M×I 对接真库冒烟（仅 {@code i4i-smoke} profile 启用）。
+ * M by I integration smoke test against a real database, enabled only by the i4i-smoke profile.
  *
- * <p><b>验什么</b>：九条闭环里「只有真库能证明」的那几条——</p>
- * <ol>
- *   <li>开局供给真的落到持有栈（V216 定义 + 幂等键 + 穿衣）；</li>
- *   <li>感知段真的读到随身物品（【随身物品】出现在决策提示里）；</li>
- *   <li>吃饭真的吃掉背包里那件（R-REST-01 → inventory.consume → 数量减少）；</li>
- *   <li>拿货真的改写 {@code stock:*} 事实（旁人读到的余量跟着变）；</li>
- *   <li>身上穿的真的减伤（combat.strike 的 armorAbsorbed）；</li>
- *   <li>对话里的「给你」真的转移物品（GIFT claim → inventory.transfer）；</li>
- *   <li>只读 API 真的能读出背包与装备（ItemController）。</li>
- * </ol>
+ * It verifies the closed loops that only a real database can prove:
  *
- * <p><b>安全边界</b>：只在 {@code HOLOZYN_ACTOR_DATA_DIR} 指向的副本上跑（约定
- * {@code tmp/i4i-smoke/data}），绝不碰真实存档；产物写
- * {@code target/assertion-baseline/i4i/smoke-<ts>.json}。</p>
+ * 1. The opening supply really lands in the holder stacks, through the V216 definitions, the idempotency key, and
+ *    dressing.
+ * 2. The perception section really reads the carried items, so the carried items block appears in the decision
+ *    prompt.
+ * 3. Eating really consumes the item from the inventory, from R-REST-01 through inventory.consume to the reduced
+ *    quantity.
+ * 4. Taking stock really rewrites the stock:* facts, so the remaining quantity that others read changes with it.
+ * 5. Worn armour really reduces damage, as armorAbsorbed of combat.strike reports.
+ * 6. A gift offered in dialogue really transfers the item, from the GIFT claim through inventory.transfer.
+ * 7. The read-only API really returns the inventory and the equipment, through ItemController.
+ *
+ * Safety boundary: it runs only on the copy named by HOLOZYN_ACTOR_DATA_DIR, conventionally tmp/i4i-smoke/data, and
+ * never touches a real save. Evidence is written to target/assertion-baseline/i4i/smoke-<ts>.json.
  */
 @Slf4j
 @Component
@@ -96,7 +97,7 @@ public class IntegrationSmokeRunner implements ApplicationRunner {
 
     private static final DateTimeFormatter TS = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss");
 
-    /** 冒烟用的虚拟起点（远离真实时钟，避免与真实存档时间线混淆）。 */
+    /** Virtual starting point for the smoke run, kept far from the real clock so that it never mixes with a real save timeline. */
     private static final long GS = 500_000L;
 
     private final WorldRegistryService registry;
@@ -111,7 +112,7 @@ public class IntegrationSmokeRunner implements ApplicationRunner {
 
     private final EffectApplier effectApplier;
 
-    /** 战斗结算（护具减伤断言要读 CombatResult） */
+    /** Combat resolution, because the armour assertion reads CombatResult. */
     private final com.holzyn.actor.domain.combat.service.CombatService combat;
 
     private final WorldFactPort factQuery;
@@ -135,24 +136,12 @@ public class IntegrationSmokeRunner implements ApplicationRunner {
     private final JdbcTemplate jdbc;
 
     /**
-     * 构造（冒烟 Runner 是新类，允许构造器注入）。
+     * Creates the runner. Constructor injection is allowed here because the smoke runner is a new class.
      *
-     * @param registry            世界索引
-     * @param lifecycle           世界生命周期
-     * @param inventory           物品唯一写入口
-     * @param port                物品端口
-     * @param equipment           装备唯一写入口
-     * @param effectApplier       效果统一入口
-     * @param factQuery           事实查询
-     * @param provisionService    开局供给
-     * @param perceptionService   感知组装
-     * @param adjudicator         规则裁决
-     * @param digestService       对话抽取（GIFT 落地）
-     * @param itemController      只读 API
-     * @param characterRepository 角色仓储
-     * @param itemProperties      物品域配置
-     * @param wearProperties      损耗域配置
-     * @param jdbc                路由数据源
+     * The dependencies cover the world index and lifecycle, the inventory writer and its port, the equipment writer,
+     * the effect entry point, the fact query, the opening supply, perception assembly, rule adjudication, dialogue
+     * extraction that lands gifts, the read-only item API, the character repository, the item and wear configuration,
+     * and the routed datasource.
      */
     public IntegrationSmokeRunner(WorldRegistryService registry, WorldLifecycleService lifecycle,
                                   InventoryService inventory, InventoryPort port, EquipmentService equipment,
@@ -202,7 +191,7 @@ public class IntegrationSmokeRunner implements ApplicationRunner {
         }
     }
 
-    // ==================== 场景 ====================
+    // ==================== Scenarios ====================
 
     private Map<String, Object> runScenarios(long worldId, String worldUid) {
         List<Map<String, Object>> steps = new ArrayList<>();
@@ -217,7 +206,7 @@ public class IntegrationSmokeRunner implements ApplicationRunner {
         String smithPlace = rows.get(0).get("location") == null ? null
                 : String.valueOf(rows.get(0).get("location"));
 
-        // ① 迁移与定义（V216 把供给需要的键登记成正经定义）
+        // 1. Migrations and definitions: V216 registers the keys the supply needs as proper definitions.
         steps.add(check("V216 迁移已应用", 1,
                 count("select count(*) from flyway_schema_history where version = '216' and success = true")));
         steps.add(check("全局定义：coin=currency", "currency",
@@ -225,7 +214,7 @@ public class IntegrationSmokeRunner implements ApplicationRunner {
         steps.add(check("全局定义：水=drink", "drink", defCategory(worldId, "水")));
         steps.add(check("全局定义：铁锤=weapon", "weapon", defCategory(worldId, "铁锤")));
 
-        // ② 开局供给：打开世界时已经跑过一遍；再显式跑一次验幂等
+        // 2. Opening supply: it already ran when the world was opened, and running it again proves idempotency.
         int stacksAfterOpen = count("select count(*) from eco.item_stack where project_id = ?", worldId);
         steps.add(check("开世界后已有持有栈（供给生效）", true, stacksAfterOpen > 0));
         ItemProvisionService.ProvisionReport again = provisionService.provision(worldId, GS);
@@ -243,12 +232,12 @@ public class IntegrationSmokeRunner implements ApplicationRunner {
         steps.add(check("供给账本 reason=spawn", true,
                 count("select count(*) from eco.item_ledger where project_id = ? and reason = 'spawn'", worldId) > 0));
 
-        // ③ 感知：决策提示里真的读到随身物品
+        // 3. Perception: the decision prompt really reads the carried items.
         String perception = perceptionService.buildPerceptionText(worldId, smith, GS);
-        steps.add(check("感知含【随身物品】段", true, perception != null && perception.contains("【随身物品】")));
-        steps.add(check("感知写到「身上：」", true, perception != null && perception.contains("身上：")));
+        steps.add(check("感知含【What you carry】段", true, perception != null && perception.contains("【What you carry】")));
+        steps.add(check("感知写到「worn:」", true, perception != null && perception.contains("worn:")));
 
-        // ④ 吃饭：R-REST-01 点名背包里的面包 → 数量减 1
+        // 4. Eating: R-REST-01 names the bread in the inventory and the quantity drops by one.
         String foodKey = firstFoodOf(smithItems);
         if (foodKey != null) {
             int before = port.quantityOf(worldId, smith, foodKey);
@@ -272,7 +261,7 @@ public class IntegrationSmokeRunner implements ApplicationRunner {
             steps.add(check("铁匠身上有吃的（供给应给面包）", true, false));
         }
 
-        // ⑤ 事实：从货架拿一件，stock:* 事实的余量跟着变
+        // 5. Facts: taking one item from a shelf updates the remaining quantity of the stock:* fact.
         String shelf = jdbc.queryForList("select holder_identity_code from eco.item_stack "
                 + "where project_id = ? and holder_identity_code like 'loc:%' group by holder_identity_code "
                 + "order by count(*) desc limit 1", String.class, worldId).stream().findFirst().orElse(null);
@@ -298,15 +287,16 @@ public class IntegrationSmokeRunner implements ApplicationRunner {
             }
         }
 
-        // ⑥ 护具：目标穿着衣服，挨打时挡掉一部分
+        // 6. Armour: the target is dressed, so a strike absorbs part of the damage.
         if (foodKey != null) {
-            // 给打人者一把刀（幂等键独立）
+            // Give the attacker a knife under its own idempotency key.
             inventory.add(worldId, "柴刀", 1, smith, "initial", null, GS, "i4i:seed:knife");
             equipment.equip(worldId, smith, "hand", "柴刀", GS);
             List<EquipmentView> targetEq = equipment.equipmentOf(worldId, other);
             boolean armored = targetEq.stream().anyMatch(e -> "body".equalsIgnoreCase(e.slot()));
             steps.add(check("被打的人穿着衣服（供给发的粗布衣）", true, armored));
-            // 距离门控：两个人必须在一处才打得着（I4 冒烟踩过这个坑，这里显式摆位）
+            // Distance gate: both characters must be in the same place for a strike to land. The I4 smoke run ran
+            // into this, so the positions are set explicitly here.
             if (smithPlace != null) {
                 jdbc.update("update act.profile set location = ? where id = ?", smithPlace, idOf(other));
             }
@@ -321,7 +311,7 @@ public class IntegrationSmokeRunner implements ApplicationRunner {
             steps.add(check("被打的人记住了这一下", true, memoryCount(worldId, other) > 0));
         }
 
-        // ⑦ 赠予：对话里的「给你」真的转移
+        // 7. Gifts: an offer in dialogue really transfers the item.
         if (foodKey != null) {
             int before = port.quantityOf(worldId, smith, foodKey);
             if (before > 0) {
@@ -343,7 +333,7 @@ public class IntegrationSmokeRunner implements ApplicationRunner {
             }
         }
 
-        // ⑧ 只读 API：面板能读出背包与装备
+        // 8. Read-only API: the panel can read the inventory and the equipment.
         List<Map<String, Object>> holders = itemController.holders(worldId).getData();
         steps.add(check("API holders 非空", true, holders != null && !holders.isEmpty()));
         Map<String, Object> detail = itemController.holder(worldId, smith).getData();
@@ -352,7 +342,7 @@ public class IntegrationSmokeRunner implements ApplicationRunner {
         steps.add(check("API 装备字段存在", true, detail != null && detail.containsKey("equipment")));
         steps.add(check("API 流水可读", true, itemController.ledger(worldId, smith, 20).getData() != null));
 
-        // ⑨ 开关与收口
+        // 9. Switches and closing invariants.
         steps.add(check("物品域开关为真", true, itemProperties.isEnabled()));
         steps.add(check("损耗域开关为真", true, wearProperties.isEnabled()));
         steps.add(check("没有负库存", 0,
@@ -375,7 +365,7 @@ public class IntegrationSmokeRunner implements ApplicationRunner {
         return report;
     }
 
-    // ==================== 工具 ====================
+    // ==================== Utilities ====================
 
     private long resolveWorldId() {
         String forced = System.getenv("HOLOZYN_I4I_SMOKE_WORLD_ID");
@@ -427,7 +417,7 @@ public class IntegrationSmokeRunner implements ApplicationRunner {
         return n == null ? -1 : n;
     }
 
-    /** 目标当前健康（无状态行按 100）。 */
+    /** Current health of the target, where a missing state row counts as 100. */
     private int healthOf(long worldId, String ref) {
         List<Map<String, Object>> rows = jdbc.queryForList(
                 "select health from act.state where project_id = ? and identity_code = ?", worldId, ref);
@@ -437,7 +427,7 @@ public class IntegrationSmokeRunner implements ApplicationRunner {
         return ((Number) rows.get(0).get("health")).intValue();
     }
 
-    /** 某角色记住了多少条（L1 工作记忆 + 长期记忆都算）。 */
+    /** Number of entries a character remembers, counting both L1 working memory and long-term memory. */
     private int memoryCount(long worldId, String ref) {
         return count("select (select count(*) from mnd.memory where project_id = ? and identity_code = ?) "
                 + "+ (select count(*) from mnd.memory_working where project_id = ? and identity_code = ?)",

@@ -24,20 +24,20 @@ import com.holzyn.actor.ai.decision.DecisionState;
 import com.holzyn.actor.ai.decision.gate.DecisionGate;
 import com.holzyn.actor.ai.decision.gate.DecisionScenes;
 import com.holzyn.actor.ai.decision.gate.DecisionTemplates;
-import com.holzyn.actor.shared.dto.BooleanVerdictView;
-import com.holzyn.actor.shared.dto.ChoiceVerdictView;
-import com.holzyn.actor.shared.dto.DecisionChoiceView;
-import com.holzyn.actor.shared.dto.DecisionOptionView;
-import com.holzyn.actor.shared.dto.DecisionSubjectView;
-import com.holzyn.actor.shared.dto.DecisionWeightView;
-import com.holzyn.actor.shared.dto.PersonaShiftVerdictView;
-import com.holzyn.actor.shared.dto.RelationDeltaVerdictView;
-import com.holzyn.actor.shared.dto.ScoreVerdictView;
-import com.holzyn.actor.shared.dto.SpaceSemanticVerdictView;
-import com.holzyn.actor.shared.dto.SubjectBooleanVerdictView;
-import com.holzyn.actor.shared.dto.SubjectChoiceVerdictView;
-import com.holzyn.actor.shared.dto.SubjectScoreVerdictView;
-import com.holzyn.actor.shared.port.DecisionGatePort;
+import com.holzyn.actor.shared.dto.decision.BooleanVerdictView;
+import com.holzyn.actor.shared.dto.decision.ChoiceVerdictView;
+import com.holzyn.actor.shared.dto.decision.DecisionChoiceView;
+import com.holzyn.actor.shared.dto.decision.DecisionOptionView;
+import com.holzyn.actor.shared.dto.decision.DecisionSubjectView;
+import com.holzyn.actor.shared.dto.decision.DecisionWeightView;
+import com.holzyn.actor.shared.dto.decision.PersonaShiftVerdictView;
+import com.holzyn.actor.shared.dto.decision.RelationDeltaVerdictView;
+import com.holzyn.actor.shared.dto.decision.ScoreVerdictView;
+import com.holzyn.actor.shared.dto.decision.SpaceSemanticVerdictView;
+import com.holzyn.actor.shared.dto.decision.SubjectBooleanVerdictView;
+import com.holzyn.actor.shared.dto.decision.SubjectChoiceVerdictView;
+import com.holzyn.actor.shared.dto.decision.SubjectScoreVerdictView;
+import com.holzyn.actor.shared.port.decision.DecisionGatePort;
 import org.springframework.beans.factory.ObjectProvider;
 
 import java.util.ArrayList;
@@ -46,7 +46,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 判定层端口的过渡实现（/P102 起； 加宽为 P116 的九动词；R7 随 decision 构件收口）。
+ * 判定层端口的过渡实现（P102 起； 加宽为 P116 的九动词； 随 decision 构件收口）。
  *
  * <p><b>为什么这里固定用某个模板</b>：本端口的调用方只交「事实」（情境文本、主体、候选项），
  * 「问哪道题」由本层决定。若把模板选择交给调用方，判定层的题型知识与场景注册表就会散落到
@@ -116,7 +116,7 @@ public class DecisionGatePortAdapter implements DecisionGatePort {
     private final ObjectProvider<DecisionGate> gateProvider;
 
     /**
-     * 确定性随机源（R4b-B2）：{@code sample(scene, weights)} 的加权抽样流。
+ * 确定性随机源：{@code sample(scene, weights)} 的加权抽样流。
      *
      * <p><b>为什么种子只能来自「场景 + 权重内容」</b>：P116 的 {@code sample} 签名只收场景与权重，
      * 没有 projectId/characterId/时刻可用来派生种子（改签名等于改冻结契约 + 全部调用点）。
@@ -140,7 +140,7 @@ public class DecisionGatePortAdapter implements DecisionGatePort {
      *
      * @param negotiateProvider 冲突仲裁判定（可能不存在）
      *
-     * @param deterministicRandom 确定性随机源（R4b-B2；{@code null}=未装配，采样退化 argmax）
+ * @param deterministicRandom 确定性随机源（{@code null}=未装配，采样退化 argmax）
      */
     public DecisionGatePortAdapter(ObjectProvider<DecisionGate> gateProvider,
                                    ObjectProvider<com.holzyn.actor.ai.decision.social.SocialWillingnessGate>
@@ -212,7 +212,7 @@ public class DecisionGatePortAdapter implements DecisionGatePort {
         if (probabilities.isEmpty() || sum <= 0) {
             return null;
         }
-        // R4b-B2：抽样流按「场景 + 权重内容」定种子（见字段注释），同一输入永远同一结果
+        // 抽样流按「场景 + 权重内容」定种子（见字段注释），同一输入永远同一结果
         long seed = scene == null ? 0L : scene.hashCode();
         for (Map.Entry<String, Double> e : probabilities.entrySet()) {
             seed = seed * 31L + e.getKey().hashCode() * 31L + Double.hashCode(e.getValue());
@@ -588,12 +588,12 @@ public class DecisionGatePortAdapter implements DecisionGatePort {
      * @return 判定结果（组件缺省时 fail-open 愿意）
      */
     @Override
-    public com.holzyn.actor.shared.dto.SocialWillingnessView evaluateSocialWillingness(
+    public com.holzyn.actor.shared.dto.decision.SocialWillingnessView evaluateSocialWillingness(
             long projectId, Long characterId, String npcName, String stateText) {
         com.holzyn.actor.ai.decision.social.SocialWillingnessGate gate = willingnessProvider.getIfAvailable();
         if (gate == null) {
             // 门控未装配 = 现状「有求必应」：fail-open 愿意，来源标 fail_open 以便审计区分
-            return new com.holzyn.actor.shared.dto.SocialWillingnessView(null, true, "fail_open", "disabled",
+            return new com.holzyn.actor.shared.dto.decision.SocialWillingnessView(null, true, "fail_open", "disabled",
                     null, null, 0);
         }
         return toView(null, gate.evaluate(projectId, characterId, npcName, stateText));
@@ -609,14 +609,14 @@ public class DecisionGatePortAdapter implements DecisionGatePort {
      * @return 与入参等长的结果列表
      */
     @Override
-    public java.util.List<com.holzyn.actor.shared.dto.SocialWillingnessView> evaluateSocialWillingnessBatch(
-            long projectId, java.util.List<com.holzyn.actor.shared.dto.SocialWillingnessQuery> queries) {
+    public java.util.List<com.holzyn.actor.shared.dto.decision.SocialWillingnessView> evaluateSocialWillingnessBatch(
+            long projectId, java.util.List<com.holzyn.actor.shared.dto.decision.SocialWillingnessQuery> queries) {
         if (queries == null || queries.isEmpty()) {
             return java.util.List.of();
         }
         java.util.Map<String, com.holzyn.actor.ai.decision.social.SocialWillingnessGate.SocialContext> items =
                 new java.util.LinkedHashMap<>();
-        for (com.holzyn.actor.shared.dto.SocialWillingnessQuery q : queries) {
+        for (com.holzyn.actor.shared.dto.decision.SocialWillingnessQuery q : queries) {
             if (q == null || q.key() == null) {
                 continue;
             }
@@ -625,10 +625,10 @@ public class DecisionGatePortAdapter implements DecisionGatePort {
         }
         com.holzyn.actor.ai.decision.social.SocialWillingnessGate gate = willingnessProvider.getIfAvailable();
         java.util.Map<String, Boolean> willing = gate == null ? null : gate.evaluateBatch(projectId, items);
-        java.util.List<com.holzyn.actor.shared.dto.SocialWillingnessView> out = new java.util.ArrayList<>(items.size());
+        java.util.List<com.holzyn.actor.shared.dto.decision.SocialWillingnessView> out = new java.util.ArrayList<>(items.size());
         for (String key : items.keySet()) {
             Boolean value = willing == null ? null : willing.get(key);
-            out.add(new com.holzyn.actor.shared.dto.SocialWillingnessView(key,
+            out.add(new com.holzyn.actor.shared.dto.decision.SocialWillingnessView(key,
                     value == null || value, "fail_open", "disabled", null, null, 0));
         }
         return out;
@@ -650,13 +650,13 @@ public class DecisionGatePortAdapter implements DecisionGatePort {
     }
 
     /** 判定结果 → 契约视图。 */
-    private static com.holzyn.actor.shared.dto.SocialWillingnessView toView(
+    private static com.holzyn.actor.shared.dto.decision.SocialWillingnessView toView(
             String key, com.holzyn.actor.ai.decision.social.SocialWillingnessGate.WillingnessResult r) {
         if (r == null) {
-            return new com.holzyn.actor.shared.dto.SocialWillingnessView(key, true, "fail_open", "failed",
+            return new com.holzyn.actor.shared.dto.decision.SocialWillingnessView(key, true, "fail_open", "failed",
                     null, null, 0);
         }
-        return new com.holzyn.actor.shared.dto.SocialWillingnessView(key, r.willing(), r.source(),
+        return new com.holzyn.actor.shared.dto.decision.SocialWillingnessView(key, r.willing(), r.source(),
                 r.disposition(), r.top1Prob(), r.entropy(), r.latencyMs());
     }
 

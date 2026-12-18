@@ -22,7 +22,7 @@ import org.springframework.stereotype.Component;
 import com.holzyn.actor.shared.spi.ActorModule;
 
 /**
- * 判定模块声明（R4a；15 个 {@code @ActorModule} 之一）。
+ * 判定模块声明（15 个 {@code @ActorModule} 之一）。
  *
  * <p><b>它是唯一一个根包在 {@code ai} 下的业务模块</b>（{@code com.holzyn.actor.ai.decision} +
  * {@code ai.guard}）——判定层历史上就是按「AI 能力」而不是「领域」组织的， 保持原样搬家。

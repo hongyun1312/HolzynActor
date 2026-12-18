@@ -27,7 +27,7 @@ import java.lang.annotation.Target;
 import com.holzyn.actor.shared.contract.FrozenApi;
 
 /**
- * 插件声明（R4a；设计文档 §4.3、施工图 §5.4/§5.5）。
+ * 插件声明（设计文档 §4.3、施工图 §5.4/§5.5）。
  *
  * <p><b>它是什么</b>：一个构件对自己「叫什么、装在哪、需要谁」的<b>唯一自述</b>。容器
  * （{@code actor-runtime}）只读这些字段，不反射模块内部、不猜包名——插件化最容易退化成
@@ -93,9 +93,9 @@ public @interface ActorModule {
     /**
      * 本模块拥有的包前缀（用于「这个 Bean 属于哪个模块」的唯一判定）。
      *
-     * <p><b>按最长前缀匹配</b>：R3–R8 过渡期同一个 5 段命名空间曾被两个构件共用
+ * <p><b>按最长前缀匹配</b>： 过渡期同一个 5 段命名空间曾被两个构件共用
      * （如 {@code com.holzyn.actor.domain.conversation} 归对话、
-     * {@code com.holzyn.actor.domain.conversation.controller} 归智体）；R8 收口后
+ * {@code com.holzyn.actor.domain.conversation.controller} 归智体）； 收口后
      * 每个命名空间只剩一个主人，这条规则保留为防回归——两个模块声明完全相同的包才算配置错误。</p>
      *
      * @return 包前缀（不带 {@code .*}，如 {@code com.holzyn.actor.domain.world}）
@@ -105,7 +105,7 @@ public @interface ActorModule {
     /**
      * 过渡适配器包（{@code com.holzyn.actor.app.plugin.<x>}）的认领声明。
      *
-     * <p>R3 把 110 个端口适配器留在 {@code transition} 下（它们不能搬进构件，否则会重建刚清掉的
+ * <p> 把 110 个端口适配器留在 {@code transition} 下（它们不能搬进构件，否则会重建刚清掉的
      * 入边）。这些 Bean 的包名里没有模块标识，只能由模块显式认领；同一 transition 包被两个模块
      * 认领是配置错误（容器 fail-fast）。</p>
      *

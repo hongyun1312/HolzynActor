@@ -24,14 +24,14 @@ import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 /**
- * AI 调用上下文的**兼容门面**（R4b-B3 起）。
+ * AI 调用上下文的**兼容门面**（起）。
  *
  * <p><b>它现在只做三件事</b>：</p>
  * <ol>
  * <li><b>转发追踪动作</b>到 {@link TraceContext}（{@code run} / {@code withTrace} / {@code beginTrace} /
  * {@code endTrace} / {@code currentTraceId} / {@code recordStep} / {@code markDegraded} /
  * {@code addDataSource}）——追踪状态的唯一存放处已经搬到 {@code actor-support}；</li>
- * <li><b>转发两个业务语义段</b>：{@code holdProactiveSegment} 等六个方法在 R7 已随
+ * <li><b>转发两个业务语义段</b>：{@code holdProactiveSegment} 等六个方法在 已随
  * {@code AgentCallContext} 落位 agent 域而变为**空实现**（保留签名只为不打断存量测试），
  * 新代码一律用 {@code com.holzyn.actor.domain.agent.context.AgentCallContext}；</li>
  * <li><b>把载荷翻译成落库实体</b>：{@link #setSink(Consumer)} 仍收 {@code Consumer<AiCallTrace>}
@@ -42,7 +42,7 @@ import java.util.function.Supplier;
  * <p><b>为什么不做成 {@code @Deprecated} 强制下线</b>：{@code actor_ai_call_log} 的写入方
  * （{@code AiCallTraceService}）和 13 个测试仍以它注册 sink；标 `@Deprecated` 只会制造一片
  * 「已知但无人能修」的编译告警。真正的下线判据是 R19 守卫：**新代码不得 import 本类**
- * （{@code TraceContextGuardTest} 守），存量随 R7 的 ops 收口一起走。</p>
+ * （{@code TraceContextGuardTest} 守），存量随 的 ops 收口一起走。</p>
  *
  * @see TraceContext
  */
@@ -67,7 +67,7 @@ public final class AiCallContext {
      *
      * @param sink 接收 trace 的消费者（通常=异步写库；{@code null}=注销）
      *
-     * @deprecated 新代码请直接用 {@code TraceContext.setSink}（R4b-B3）；本入口只为既有调用点保留
+ * @deprecated 新代码请直接用 {@code TraceContext.setSink}；本入口只为既有调用点保留
      */
     @Deprecated
     public static void setSink(Consumer<AiCallTrace> sink) {
@@ -110,7 +110,7 @@ public final class AiCallContext {
      *
      * @return 块内动作返回值
      *
-     * @deprecated 新代码请用 {@code TraceContext.run}（R4b-B3 / R19）
+ * @deprecated 新代码请用 {@code TraceContext.run}（R19）
      */
     @Deprecated
     public static <T> T run(String scene, Long characterId, Supplier<T> action) {
@@ -263,18 +263,18 @@ public final class AiCallContext {
      * 持有主动记忆检索结果段（【主动想起】段文本；空白忽略）。
      *
      * @param segment 主动检索段文本（可空/空白=不持有）
-     * @deprecated R7 起业务语义段归 {@code AgentCallContext}（agent 域）；本方法仅为兼容旧测试保留的空实现，
+ * @deprecated 起业务语义段归 {@code AgentCallContext}（agent 域）；本方法仅为兼容旧测试保留的空实现，
      *             新代码禁止调用。
      */
     @Deprecated
     public static void holdProactiveSegment(String segment) {
-        // R7：实现已搬到 com.holzyn.actor.domain.agent.context.AgentCallContext
+        // 实现已搬到 com.holzyn.actor.domain.agent.context.AgentCallContext
     }
 
     /**
      * 读取当前线程主动记忆检索结果段（可空；不消费）。
      *
-     * @return 恒为 {@code null}（R7 起实现归 {@code AgentCallContext}）
+ * @return 恒为 {@code null}（起实现归 {@code AgentCallContext}）
      * @deprecated 同 {@link #holdProactiveSegment(String)}
      */
     @Deprecated
@@ -289,7 +289,7 @@ public final class AiCallContext {
      */
     @Deprecated
     public static void clearProactiveSegment() {
-        // R7：实现已搬到 com.holzyn.actor.domain.agent.context.AgentCallContext
+        // 实现已搬到 com.holzyn.actor.domain.agent.context.AgentCallContext
     }
 
     /**
@@ -300,13 +300,13 @@ public final class AiCallContext {
      */
     @Deprecated
     public static void holdStrategyPreference(String segment) {
-        // R7：实现已搬到 com.holzyn.actor.domain.agent.context.AgentCallContext
+        // 实现已搬到 com.holzyn.actor.domain.agent.context.AgentCallContext
     }
 
     /**
      * 读取当前线程 MUSE 策略切换结果段（可空；不消费）。
      *
-     * @return 恒为 {@code null}（R7 起实现归 {@code AgentCallContext}）
+ * @return 恒为 {@code null}（起实现归 {@code AgentCallContext}）
      * @deprecated 同 {@link #holdProactiveSegment(String)}
      */
     @Deprecated
@@ -321,7 +321,7 @@ public final class AiCallContext {
      */
     @Deprecated
     public static void clearStrategyPreference() {
-        // R7：实现已搬到 com.holzyn.actor.domain.agent.context.AgentCallContext
+        // 实现已搬到 com.holzyn.actor.domain.agent.context.AgentCallContext
     }
 
     /**

@@ -1,15 +1,17 @@
 package com.holzyn.actor.domain.worldgen.service;
 
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiChatResult;
-import com.holzyn.actor.shared.dto.AiUsageRecord;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
+import com.holzyn.actor.shared.dto.ai.AiUsageRecord;
 import com.holzyn.actor.shared.port.AiGateway;
 import com.holzyn.actor.shared.port.IdentityPort;
 import com.holzyn.actor.shared.port.PromptCatalog;
 import com.holzyn.actor.shared.port.TraceContextPort;
 import com.holzyn.actor.shared.port.UsageMeter;
 import com.holzyn.actor.domain.worldgen.config.WorldGenProperties;
+import com.holzyn.actor.domain.worldgen.model.WorkflowDefinition;
 import com.holzyn.actor.domain.worldgen.model.WorkflowNode;
+import com.holzyn.actor.domain.worldgen.model.WorldGenDimensions;
 import com.holzyn.actor.domain.worldgen.model.WorldGenStatus;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -18,12 +20,16 @@ import org.mockito.Mockito;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -33,7 +39,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * WorldGenAiNodeExecutor（M2：真实 Agent 节点执行——模板+首消息合并 / json_mode / Schema 校验 /
+ * WorldGenAiNodeExecutor（真实 Agent 节点执行——模板+首消息合并 / json_mode / Schema 校验 /
  * 定向重试 / 检查点写盘 / 桩回退 / 模拟失败钩子）单元测试。
  * <p>说明：AiSpringChatGateway/PromptTemplateService 等依赖 Mockito mock；校验器用真实实现；
  * 检查点写盘用临时目录。</p>
@@ -143,7 +149,8 @@ class WorldGenAiNodeExecutorTest {
         // 重试提示已带上次错误回传
         ArgumentCaptor<AiChatRequest> captor = ArgumentCaptor.forClass(AiChatRequest.class);
         verify(aiChatGateway, times(2)).chatCompletion(anyLong(), anyLong(), any(), captor.capture());
-        assertTrue(captor.getAllValues().get(1).messages().get(1).content().contains("上次输出未通过校验"));
+        assertTrue(captor.getAllValues().get(1).messages().get(1).content()
+                .contains("Previous output failed validation"));
     }
 
     @Test
@@ -189,5 +196,156 @@ class WorldGenAiNodeExecutorTest {
         NodeExecutionResult result = executor.execute(ctx);
         assertEquals(WorldGenStatus.FAILED, result.status());
         assertTrue(result.error().contains("未配置维度提示词模板"));
+    }
+
+    /**
+     * 工作流里出现的每个 agentType 都必须能落到提示词模板与维度键。
+     *
+     * <p>为什么要在工作流定义上做全量扫描：模板映射与工作流定义分居两个模块，新增一档维度时
+     * 只加工作流节点、忘掉执行器映射，编译与单测都不会报错，只有在真实生成跑到那个节点时才
+     * 会以「未配置维度提示词模板」失败。这类漏配必须由定义文件本身兜住。</p>
+     */
+    @Test
+    void everyWorkflowAgentTypeHasPromptTemplate() throws IOException {
+        String[][] workflows = {
+                {"worldgen/worldgen_build_v1.json", "worldgen_build_v1"},
+                {"worldgen/worldgen_build_daily_v1.json", "worldgen_build_daily_v1"}
+        };
+        java.util.regex.Pattern agentTypePattern = java.util.regex.Pattern.compile("\"agentType\"\\s*:\\s*\"([^\"]+)\"");
+        for (String[] workflow : workflows) {
+            String resource = workflow[0];
+            String workflowCode = workflow[1];
+            String json;
+            try (var in = getClass().getClassLoader().getResourceAsStream(resource)) {
+                assertNotNull(in, "工作流定义缺失：" + resource);
+                json = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+            }
+            var matcher = agentTypePattern.matcher(json);
+            int seen = 0;
+            while (matcher.find()) {
+                seen++;
+                String agentType = matcher.group(1);
+                assertNotNull(WorldGenAiNodeExecutor.promptCodeOf(workflowCode, agentType),
+                        resource + " 的 agentType 没有提示词模板映射：" + agentType);
+                assertNotNull(WorldGenDimensions.dimKeyOf(agentType), "维度键映射缺失：" + agentType);
+            }
+            assertTrue(seen >= 6, resource + " 未解析到 agentType（至少应有 6 个维度节点）");
+        }
+        // 两档同名槽位的模板不能是同一份：日常版校验的是 common_sense/festivals/daily_supplies，
+        // 共用正常版模板会让模型按 power_system 那套字段产出，必然校验失败。
+        assertNotEquals(WorldGenAiNodeExecutor.promptCodeOf("worldgen_build_v1", "novel-worldbuilder-corelaws"),
+                WorldGenAiNodeExecutor.promptCodeOf("worldgen_build_daily_v1", "novel-worldbuilder-corelaws"),
+                "核心法则两档必须各用一份模板");
+    }
+
+    /**
+     * 开跑前的模板预检：缺配的 Agent 节点一次列全（带标签与 agentType），已配齐的不误报。
+     *
+     * <p>为什么单独守这条：预检漏报等于回到「跑到该维度才失败、前面的维度已经付过费」；
+     * 误报则会把一个本来能跑的工作流整条拦住。</p>
+     */
+    @Test
+    void relationWebThinAnchorSpendsOneRetry() {
+        String roster = "{\"characters\":["
+                + "{\"name\":\"陈阿桂\",\"role\":\"船行东家\",\"gender\":\"女\",\"age\":\"25\"},"
+                + "{\"name\":\"陈阿福\",\"role\":\"船工头\",\"gender\":\"男\",\"age\":\"24\"}]}";
+        // The first sample leaves one character with a single tie: that costs one retry.
+        String thin = "{\"relations\":[],\"attached\":[{\"anchor\":\"陈阿桂\",\"type\":\"PARENT\"}]}";
+        String complete = "{\"relations\":[{\"from\":\"陈阿桂\",\"to\":\"陈阿福\",\"type\":\"FRIEND\","
+                + "\"label\":\"旧识\",\"note\":\"一条船上的搭档\"}],\"attached\":["
+                + "{\"anchor\":\"陈阿桂\",\"type\":\"PARENT\"},"
+                + "{\"anchor\":\"陈阿福\",\"type\":\"FRIEND\"}]}";
+        when(aiChatGateway.chatCompletion(anyLong(), anyLong(), any(), any()))
+                .thenReturn(new AiChatResult(thin, "doubao", 10, 10, 20, null, null, 9L))
+                .thenReturn(new AiChatResult(complete, "doubao", 20, 20, 40, null, null, 9L));
+
+        NodeExecutionResult result = executor.execute(relationWebCtx(roster));
+
+        assertEquals(WorldGenStatus.SUCCEEDED, result.status());
+        verify(aiChatGateway, times(2)).chatCompletion(anyLong(), anyLong(), any(), any());
+        ArgumentCaptor<AiChatRequest> captor = ArgumentCaptor.forClass(AiChatRequest.class);
+        verify(aiChatGateway, times(2)).chatCompletion(anyLong(), anyLong(), any(), captor.capture());
+        String retryPrompt = captor.getAllValues().get(1).messages().get(1).content();
+        assertTrue(retryPrompt.contains("不足"), "重试提示必须说明谁不足几条：" + retryPrompt);
+        assertTrue(result.outputJson().contains("\"attached\""), result.outputJson());
+    }
+
+    @Test
+    void relationWebWithoutCastTiesSpendsOneRetry() {
+        String roster = "{\"characters\":["
+                + "{\"name\":\"陈阿桂\",\"role\":\"船行东家\",\"gender\":\"女\",\"age\":\"25\"},"
+                + "{\"name\":\"陈阿福\",\"role\":\"船工头\",\"gender\":\"男\",\"age\":\"24\"}]}";
+        // Two ties per character, all of them attached: the slots are full, yet the cast is isolated.
+        String split = "{\"relations\":[],\"attached\":["
+                + "{\"anchor\":\"陈阿桂\",\"type\":\"PARENT\"},{\"anchor\":\"陈阿桂\",\"type\":\"FRIEND\"},"
+                + "{\"anchor\":\"陈阿福\",\"type\":\"PARENT\"},{\"anchor\":\"陈阿福\",\"type\":\"FRIEND\"}]}";
+        String tied = "{\"relations\":[{\"from\":\"陈阿桂\",\"to\":\"陈阿福\",\"type\":\"FRIEND\","
+                + "\"label\":\"旧识\",\"note\":\"一条船上的搭档\"}],\"attached\":["
+                + "{\"anchor\":\"陈阿桂\",\"type\":\"PARENT\"},"
+                + "{\"anchor\":\"陈阿福\",\"type\":\"PARENT\"}]}";
+        when(aiChatGateway.chatCompletion(anyLong(), anyLong(), any(), any()))
+                .thenReturn(new AiChatResult(split, "doubao", 10, 10, 20, null, null, 9L))
+                .thenReturn(new AiChatResult(tied, "doubao", 20, 20, 40, null, null, 9L));
+
+        NodeExecutionResult result = executor.execute(relationWebCtx(roster));
+
+        assertEquals(WorldGenStatus.SUCCEEDED, result.status());
+        verify(aiChatGateway, times(2)).chatCompletion(anyLong(), anyLong(), any(), any());
+        ArgumentCaptor<AiChatRequest> captor = ArgumentCaptor.forClass(AiChatRequest.class);
+        verify(aiChatGateway, times(2)).chatCompletion(anyLong(), anyLong(), any(), captor.capture());
+        String retryPrompt = captor.getAllValues().get(1).messages().get(1).content();
+        assertTrue(retryPrompt.contains("核心角色之间只有 0 条关系"), retryPrompt);
+        assertTrue(result.outputJson().contains("\"relations\""), result.outputJson());
+    }
+
+    /** 关系网节点的上下文：上游带已生成的阵容，供「每人 2-4 条」判定使用。 */
+    private NodeExecutionContext relationWebCtx(String rosterJson) {
+        WorkflowNode node = new WorkflowNode();
+        node.setId("agent_relation_web");
+        node.setLabel("核心角色关系网设计");
+        node.setNodeType("agent");
+        node.setAgentType(WorldGenAiNodeExecutor.AGENT_RELATION_WEB);
+        node.setFirstMessage("【Cast】\n{{agent_roster_output}}\n\n选择关系并输出 JSON。");
+        node.setOutputVariable("agent_relation_web_output");
+        return new NodeExecutionContext(10L, 5L, WorldGenCharacterService.CODE_CHARACTER_V1, node,
+                "【Cast】\n" + rosterJson + "\n\n选择关系并输出 JSON。",
+                Map.of("language", "中文"),
+                Map.of(WorldGenCharacterService.VAR_ROSTER_OUTPUT, rosterJson), Set.of());
+    }
+
+    @Test
+    void relationWebAgentTypeHasPromptTemplate() {
+        // 关系网节点与阵容/深度同属 character 工作流：漏映射只会在跑到该节点时才失败，
+        // 而阵容与深度的 AI 费用已经花掉了。
+        assertEquals(PromptCatalog.CODE_WORLDGEN_RELATION_WEB,
+                WorldGenAiNodeExecutor.promptCodeOf(WorldGenCharacterService.CODE_CHARACTER_V1,
+                        WorldGenAiNodeExecutor.AGENT_RELATION_WEB));
+    }
+
+    @Test
+    void missingPromptTemplatesListsEveryUnmappedAgentNode() {
+        WorkflowDefinition def = new WorkflowDefinition();
+        def.setCode("worldgen_build_daily_v1");
+        def.setNodes(List.of(
+                agentNode("agent_a", "维度一：人际与营生", "novel-worldbuilder-dailylife"),
+                agentNode("agent_b", "维度二：未知维度", "novel-worldbuilder-unknown"),
+                agentNode("agent_c", "维度三：同一缺配维度", "novel-worldbuilder-unknown"),
+                agentNode("script_x", "脚本节点", null)));
+
+        List<String> missing = WorldGenAiNodeExecutor.missingPromptTemplates(def);
+        assertEquals(1, missing.size(), "同一 agentType 只报一次：" + missing);
+        assertTrue(missing.get(0).contains("维度二：未知维度"), missing.get(0));
+        assertTrue(missing.get(0).contains("novel-worldbuilder-unknown"), missing.get(0));
+        assertTrue(WorldGenAiNodeExecutor.missingPromptTemplates(null).isEmpty(), "空定义不产生缺失项");
+    }
+
+    /** 构造预检用例的节点（agentType 为空即脚本节点，预检应跳过） */
+    private static WorkflowNode agentNode(String id, String label, String agentType) {
+        WorkflowNode node = new WorkflowNode();
+        node.setId(id);
+        node.setLabel(label);
+        node.setNodeType(agentType == null ? "script" : "agent");
+        node.setAgentType(agentType);
+        return node;
     }
 }

@@ -28,7 +28,7 @@ import com.holzyn.actor.domain.sandbox.service.ScenePresetService;
 
 /**
  * 场景预设服务单元测试（世界沙盘 S3 补全，domain/sandbox/service，同包）。
- * <p>职责：验证——内置预设（青禾村 qinghe-village-v1）应用到场景：layout_json 写回
+ * <p>职责：验证——内置预设（青禾村 village-v1）应用到场景：layout_json 写回
  * （scene 元信息 + rivers/roads + placements）、摆放表重建（先清空再插入）、幂等重跑不重复、
  * 归属校验 404、预设名/预设缺失 404、非法尺寸/越界摆放/缺 assetId/河流越界 400。</p>
  * <p>设计依据：主方案 §8.1 坐标口径 + SC5 示例村庄一键创建入口 + S3 摆放表。</p>
@@ -102,7 +102,7 @@ class ScenePresetServiceTest {
     void applyPreset_qingheVillage_writesLayoutAndRebuildsPlacements() {
         sceneStore.add(newScene(SCENE_ID, PROJECT_ID));
 
-        ScenePresetApplyVO vo = service.applyPreset(PROJECT_ID, SCENE_ID, "qinghe-village-v1");
+        ScenePresetApplyVO vo = service.applyPreset(PROJECT_ID, SCENE_ID, "village-v1");
 
         assertEquals(SCENE_ID, vo.getSceneId());
         assertEquals(500, vo.getSceneSize());
@@ -135,8 +135,8 @@ class ScenePresetServiceTest {
     void applyPreset_isIdempotent_reapplyKeepsSingleSet() {
         sceneStore.add(newScene(SCENE_ID, PROJECT_ID));
 
-        ScenePresetApplyVO first = service.applyPreset(PROJECT_ID, SCENE_ID, "qinghe-village-v1");
-        ScenePresetApplyVO second = service.applyPreset(PROJECT_ID, SCENE_ID, "qinghe-village-v1");
+        ScenePresetApplyVO first = service.applyPreset(PROJECT_ID, SCENE_ID, "village-v1");
+        ScenePresetApplyVO second = service.applyPreset(PROJECT_ID, SCENE_ID, "village-v1");
 
         assertEquals(first.getPlacementCount(), second.getPlacementCount());
         assertEquals(first.getPlacementCount(), placementStore.size(), "重跑不产生重复摆放");
@@ -146,7 +146,7 @@ class ScenePresetServiceTest {
     void applyPreset_sceneNotInProject_returns404() {
         sceneStore.add(newScene(SCENE_ID, 99L));
         BizException ex = assertThrows(BizException.class,
-                () -> service.applyPreset(PROJECT_ID, SCENE_ID, "qinghe-village-v1"));
+                () -> service.applyPreset(PROJECT_ID, SCENE_ID, "village-v1"));
         assertEquals(404, ex.getCode());
     }
 
@@ -201,7 +201,7 @@ class ScenePresetServiceTest {
     void applyPreset_qingheVillageV100_writes100mCompactLayout() {
         sceneStore.add(newScene(SCENE_ID, PROJECT_ID));
 
-        ScenePresetApplyVO vo = service.applyPreset(PROJECT_ID, SCENE_ID, "qinghe-village-v100");
+        ScenePresetApplyVO vo = service.applyPreset(PROJECT_ID, SCENE_ID, "village-v100");
 
         assertEquals(SCENE_ID, vo.getSceneId());
         assertEquals(100, vo.getSceneSize(), "100m 测试规模应合法（尺寸校验已放宽到 100 的整数倍）");
@@ -234,8 +234,8 @@ class ScenePresetServiceTest {
     void applyPreset_v100_isIdempotent_reapplyKeepsSingleSet() {
         sceneStore.add(newScene(SCENE_ID, PROJECT_ID));
 
-        ScenePresetApplyVO first = service.applyPreset(PROJECT_ID, SCENE_ID, "qinghe-village-v100");
-        ScenePresetApplyVO second = service.applyPreset(PROJECT_ID, SCENE_ID, "qinghe-village-v100");
+        ScenePresetApplyVO first = service.applyPreset(PROJECT_ID, SCENE_ID, "village-v100");
+        ScenePresetApplyVO second = service.applyPreset(PROJECT_ID, SCENE_ID, "village-v100");
 
         assertEquals(first.getPlacementCount(), second.getPlacementCount());
         assertEquals(first.getPlacementCount(), placementStore.size(), "重跑不产生重复摆放");
@@ -244,7 +244,7 @@ class ScenePresetServiceTest {
     @Test
     void listPresets_containsQingheVillage() {
         List<Map<String, Object>> presets = service.listPresets();
-        assertTrue(presets.stream().anyMatch(p -> "qinghe-village-v1".equals(p.get("name"))),
+        assertTrue(presets.stream().anyMatch(p -> "village-v1".equals(p.get("name"))),
                 "内置预设应包含青禾村（清单：" + presets + "）");
     }
 }

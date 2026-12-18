@@ -18,7 +18,7 @@
 
 package com.holzyn.actor.shared.util;
 
-import com.holzyn.actor.shared.dto.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
 
 import java.util.List;
 

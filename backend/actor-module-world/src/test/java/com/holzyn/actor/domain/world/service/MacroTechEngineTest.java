@@ -9,7 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 科技演进引擎单元测试（宏观社会演化系统 M4，domain/world/service，同包）。
+ * 科技演进引擎单元测试（宏观社会演化系统，domain/world/service，同包）。
  * <p>职责：验证缓慢累积（时间+入账+人才）、平台期放缓、里程碑突破判定（50/70/90）、
  * 联动效果事件格式、衰退失传（无投入 ≥3 月衰退、&lt;10 失传重置）。</p>
  */

@@ -9,8 +9,8 @@ import com.holzyn.actor.domain.worldmap.config.WorldMapProperties;
 import com.holzyn.actor.domain.worldmap.entity.ActorMovement;
 import com.holzyn.actor.domain.worldmap.repository.ActorMovementRepository;
 import com.holzyn.actor.domain.worldmap.vo.MovementVO;
-import com.holzyn.actor.shared.dto.WorldLocationView;
-import com.holzyn.actor.shared.port.LocationQueryPort;
+import com.holzyn.actor.shared.dto.world.WorldLocationView;
+import com.holzyn.actor.shared.port.world.LocationQueryPort;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -32,7 +32,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * MovementService 单元测试（位置移动与地图生成系统 · M2，仓库全 mock）。
+ * MovementService 单元测试（位置移动与地图生成系统 ·，仓库全 mock）。
  * <p>职责：路程换算/插值/进度静态纯逻辑；移动发起（walking + SSE + 沙盘 moveState）；
  * 已在目标直接到达；tick 未到点插值 / 到点 arrived 落位 + 到达挂钩 + moveState 复位；
  * 打断 cancelled 坐标停打断点；在途判定；列表；就寝回家（goHome 已在家不发/离家发起）。</p>
@@ -207,8 +207,8 @@ class MovementServiceTest {
                 .thenReturn(List.of(m));
         ActorSandboxState st = state(1L, "npc:1", 0d, 0d);
         when(sandboxStateRepository.findByProjectIdAndNpcRef(1L, "npc:1")).thenReturn(Optional.of(st));
-        com.holzyn.actor.shared.port.NpcArrivalPort arrivalPort =
-                mock(com.holzyn.actor.shared.port.NpcArrivalPort.class);
+        com.holzyn.actor.shared.port.map.NpcArrivalPort arrivalPort =
+                mock(com.holzyn.actor.shared.port.map.NpcArrivalPort.class);
         ReflectionTestUtils.setField(service, "npcArrivalPort", arrivalPort);
 
         service.tick(1L, 1000L);
@@ -310,20 +310,20 @@ class MovementServiceTest {
         assertEquals(ActorMovement.REASON_PLAN, vos.get(0).getReason());
     }
 
-    // ==================== 偶遇/途经事件在场当事人（2026-10-08：相关度只评估在场 NPC） ====================
+    // ==================== 偶遇/途经事件在场当事人（相关度只评估在场 NPC） ====================
 
     @Test
     void publishEncounterEvent_recordsBothPartiesAsPresent() {
-        com.holzyn.actor.shared.port.WorldEventPublishPort bus =
-                mock(com.holzyn.actor.shared.port.WorldEventPublishPort.class);
+        com.holzyn.actor.shared.port.world.WorldEventPublishPort bus =
+                mock(com.holzyn.actor.shared.port.world.WorldEventPublishPort.class);
         ReflectionTestUtils.setField(service, "worldEventPublishPort", bus);
 
         service.publishEncounterEvent(1L, "npc:1", "npc:7", "王阿婆", "早啊", true, 1000L);
 
-        org.mockito.ArgumentCaptor<com.holzyn.actor.shared.dto.WorldEventCommand> captor =
-                org.mockito.ArgumentCaptor.forClass(com.holzyn.actor.shared.dto.WorldEventCommand.class);
+        org.mockito.ArgumentCaptor<com.holzyn.actor.shared.dto.world.WorldEventCommand> captor =
+                org.mockito.ArgumentCaptor.forClass(com.holzyn.actor.shared.dto.world.WorldEventCommand.class);
         verify(bus).publish(anyLong(), eq(1L), captor.capture());
-        com.holzyn.actor.shared.dto.WorldEventCommand spec = captor.getValue();
+        com.holzyn.actor.shared.dto.world.WorldEventCommand spec = captor.getValue();
         assertEquals(java.util.List.of("npc:1", "npc:7"), spec.characterRefs(),
                 "偶遇双方当事人都记录为在场（此前只记录移动者）");
         assertEquals("move_encounter", spec.kind());
@@ -332,16 +332,16 @@ class MovementServiceTest {
 
     @Test
     void publishPassBy_recordsBothPartiesAsPresent() {
-        com.holzyn.actor.shared.port.WorldEventPublishPort bus =
-                mock(com.holzyn.actor.shared.port.WorldEventPublishPort.class);
+        com.holzyn.actor.shared.port.world.WorldEventPublishPort bus =
+                mock(com.holzyn.actor.shared.port.world.WorldEventPublishPort.class);
         ReflectionTestUtils.setField(service, "worldEventPublishPort", bus);
 
         service.publishPassBy(1L, "npc:1", 5L, "npc:7", "王阿婆", 1000L);
 
-        org.mockito.ArgumentCaptor<com.holzyn.actor.shared.dto.WorldEventCommand> captor =
-                org.mockito.ArgumentCaptor.forClass(com.holzyn.actor.shared.dto.WorldEventCommand.class);
+        org.mockito.ArgumentCaptor<com.holzyn.actor.shared.dto.world.WorldEventCommand> captor =
+                org.mockito.ArgumentCaptor.forClass(com.holzyn.actor.shared.dto.world.WorldEventCommand.class);
         verify(bus).publish(anyLong(), eq(1L), captor.capture());
-        com.holzyn.actor.shared.dto.WorldEventCommand spec = captor.getValue();
+        com.holzyn.actor.shared.dto.world.WorldEventCommand spec = captor.getValue();
         assertEquals(java.util.List.of("npc:1", "npc:7"), spec.characterRefs(),
                 "迎面相遇双方当事人都记录为在场（此前只记录移动者）");
         assertEquals("pass_by", spec.kind());
@@ -350,19 +350,47 @@ class MovementServiceTest {
 
     @Test
     void publishEncounterEvent_titleUsesCharacterNameInsteadOfInternalRef() {
-        com.holzyn.actor.shared.port.WorldEventPublishPort bus =
-                mock(com.holzyn.actor.shared.port.WorldEventPublishPort.class);
+        com.holzyn.actor.shared.port.world.WorldEventPublishPort bus =
+                mock(com.holzyn.actor.shared.port.world.WorldEventPublishPort.class);
         ReflectionTestUtils.setField(service, "worldEventPublishPort", bus);
         when(characterQueryPort.nameOf(1L)).thenReturn("郑老栓");
 
         service.publishEncounterEvent(1L, "npc:1", "npc:7", "王阿婆", "早啊", true, 1000L);
 
-        org.mockito.ArgumentCaptor<com.holzyn.actor.shared.dto.WorldEventCommand> captor =
-                org.mockito.ArgumentCaptor.forClass(com.holzyn.actor.shared.dto.WorldEventCommand.class);
+        org.mockito.ArgumentCaptor<com.holzyn.actor.shared.dto.world.WorldEventCommand> captor =
+                org.mockito.ArgumentCaptor.forClass(com.holzyn.actor.shared.dto.world.WorldEventCommand.class);
         verify(bus).publish(anyLong(), eq(1L), captor.capture());
         String title = captor.getValue().title();
-        assertTrue(title.startsWith("郑老栓：途中交互"), "标题用角色名开头: " + title);
+        assertTrue(title.startsWith("郑老栓：半路遇见王阿婆"), "标题用角色名开头并写成场景: " + title);
+        assertTrue(title.contains("停下搭话"), "停下来搭话要写进标题: " + title);
+        assertFalse(title.contains("途中交互"), "不得再出现日志式标签: " + title);
         assertFalse(title.contains("npc:1"), "标题不得泄露内部引用: " + title);
+    }
+
+    /**
+     * A greeting without stopping must still name both parties in the title, and the body must stay
+     * speech-only: title and body are concatenated by the sandbox thought bubble, the world feed and
+     * the memory text, so a body that restates "停下与某人搭话" makes every reader say it twice (D-09).
+     */
+    @Test
+    void publishEncounterEvent_keepsBodySpeechOnlyAndCounterpartInTitle() {
+        com.holzyn.actor.shared.port.world.WorldEventPublishPort bus =
+                mock(com.holzyn.actor.shared.port.world.WorldEventPublishPort.class);
+        ReflectionTestUtils.setField(service, "worldEventPublishPort", bus);
+        when(characterQueryPort.nameOf(1L)).thenReturn("郑老栓");
+
+        service.publishEncounterEvent(1L, "npc:1", "npc:7", "王阿婆", "早啊", false, 1000L);
+
+        org.mockito.ArgumentCaptor<com.holzyn.actor.shared.dto.world.WorldEventCommand> captor =
+                org.mockito.ArgumentCaptor.forClass(com.holzyn.actor.shared.dto.world.WorldEventCommand.class);
+        verify(bus).publish(anyLong(), eq(1L), captor.capture());
+        com.holzyn.actor.shared.dto.world.WorldEventCommand spec = captor.getValue();
+        assertTrue(spec.title().contains("半路遇见王阿婆"), "迎面照面也要写清对方是谁: " + spec.title());
+        assertTrue(spec.title().contains("点头招呼"), "没停下时写招呼而不是搭话: " + spec.title());
+        assertEquals("「早啊」", spec.content(), "正文只保留说的话，避免标题+正文复读");
+        assertFalse(spec.content().contains("搭话"), "正文不得重复标题里的动作: " + spec.content());
+        assertEquals("encounter:1:npc:1:npc:7:d0", spec.sourceKey(),
+                "同一游戏日同一对只落一条（每日相遇 41 条里 51-68% 是重复行）");
     }
 
     // ==================== 工具 ====================
@@ -388,7 +416,7 @@ class MovementServiceTest {
     /**
      * 地点视图（P11 契约）：中心坐标是地图域坐标，服务内部按场景尺寸中心化。
      *
-     * <p>B6 之前这里造的是 {@code ActorWorldLocation} 实体（本模块现在看不到 world 的实体），
+ * <p> 之前这里造的是 {@code ActorWorldLocation} 实体（本模块现在看不到 world 的实体），
      * 断言口径不变：只用到 id/name/centerX/centerZ。</p>
      */
     private WorldLocationView loc(Long id, String name, double cx, double cz) {

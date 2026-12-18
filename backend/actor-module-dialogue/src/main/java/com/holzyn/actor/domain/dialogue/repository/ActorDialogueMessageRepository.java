@@ -27,7 +27,7 @@ import java.util.Optional;
 /**
  * 对谈消息仓库。
  * <p><b>纪律</b>：多轮上下文窗口一律普通查询 + Java 侧 subList 截窗
- * （对齐 assistant 域 M5 抓修——Spring Data 派生 Top/Pageable limit 实测恒返回 1 条）。</p>
+ * （对齐 assistant 域 抓修——Spring Data 派生 Top/Pageable limit 实测恒返回 1 条）。</p>
  */
 public interface ActorDialogueMessageRepository extends JpaRepository<ActorDialogueMessage, Long> {
 

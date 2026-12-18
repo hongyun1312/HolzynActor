@@ -42,7 +42,7 @@ import org.springframework.beans.factory.SmartInitializingSingleton;
 import org.springframework.stereotype.Component;
 
 /**
- * R5 标准列的运行时填充器：{@code game_second} / {@code created_at} / {@code updated_at}。
+ * 标准列的运行时填充器：{@code game_second} / {@code created_at} / {@code updated_at}。
  *
  * <p><b>为什么需要两个监听器，而不是一个 {@code @PrePersist}</b>：新增与更新在 Hibernate 里走的是
  * 两条完全不同的路径——</p>
@@ -82,7 +82,7 @@ import org.springframework.stereotype.Component;
 public class WorldTimeFiller extends DefaultFlushEntityEventListener
         implements PreInsertEventListener, SmartInitializingSingleton {
 
-    /** 世界时间轴列（R5 标准列）。 */
+    /** 世界时间轴列（标准列）。 */
     static final String GAME_SECOND = "gameSecond";
 
     /** 创建时间列。 */

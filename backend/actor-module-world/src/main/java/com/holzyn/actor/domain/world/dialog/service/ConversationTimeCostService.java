@@ -26,7 +26,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 /**
- * 会话时间成本（V1.2 M1 R9 / A11）。
+ * 会话时间成本（V1.2 R9 / A11）。
  * <p>世界处于暂停/停止态时，对话轮次按 {@code world-loop.dialog.time-cost-minutes-per-round}
  * （默认 2 游戏分钟）拨动世界钟；世界正在运行时<b>不额外拨钟</b>——真实流逝已经在推进世界，
  * 再叠加会跳过 NPC 的 tick 模拟（时钟是「已消费位置」，不能凭空跨过未模拟的时段）。</p>

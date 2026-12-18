@@ -28,7 +28,7 @@ import java.util.List;
  *
  * <p><b>为什么需要协议层</b>：不同开源决策模型的服务端接口形状并不一致，实测可归为两族：</p>
  * <ul>
- *   <li><b>{@code nanojev-batch}</b>：一次请求携带多个 state（{@code {"states":[...]}}），
+ *   <li><b>{@code local-eval-batch}</b>：一次请求携带多个 state（{@code {"states":[...]}}），
  *       响应含 {@code execution} 元数据，天然批量；</li>
  *   <li><b>{@code jev-systemone}</b>：一次请求只带一个 state
  *       （{@code {"state":..., "questions":{...}}}），boolean 题型名为 {@code noul}，
@@ -48,7 +48,7 @@ public interface DecisionProtocol {
     /**
      * 默认 evaluate 路径（相对 base-url；空串表示直接 POST 到 base-url）。
      * <p>可被 {@code holzyn.actor.ai.decision.evaluate-path} 覆盖（同协议不同服务端路径差异，
-     * 例如自托管网关 {@code /nanojev/evaluate} vs 官方脚本 {@code /api/evaluate}）。</p>
+     * 例如自托管网关 {@code /local-eval/evaluate} vs 官方脚本 {@code /api/evaluate}）。</p>
      */
     String defaultEvaluatePath();
 

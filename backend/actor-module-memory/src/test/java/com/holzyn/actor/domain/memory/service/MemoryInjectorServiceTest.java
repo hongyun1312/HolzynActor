@@ -30,12 +30,12 @@ import com.holzyn.actor.domain.memory.service.CoreMemoryService;
 import com.holzyn.actor.domain.memory.service.MemoryWorkingService;
 
 /**
- * 记忆注入器单元测试（M5，domain/memory/service，同包）。
+ * 记忆注入器单元测试（domain/memory/service，同包）。
  * <p>职责：验证——开关/参数校验（关/空项目/空角色引用 → 空结果）、分场景注入组合
  * （dialog=core+working+l2+project+summary / decision=core+l2 / perception=core+working+l2 /
  * reflection=core+反思输入）、L2 统一评分制（§6.3 分层权重：episodic 侧重 recency、semantic 侧重
  * relevance、reflection 侧重 importance；plan 不参与评分）、top-K 截断 + token 预算（超预算从低分丢起）、
- * C-16 注入去重、R3 staleness 标记、special 双轨合并（存量 character_id 行）、
+ * C-16 注入去重、 staleness 标记、special 双轨合并（存量 character_id 行）、
  * recency/relevance 评分、rankForInjection 降级兜底、render 拼接。</p>
  * <p>设计依据：《记忆系统分层重构 L1/L2/L3/归档 设计方案 V1.0》§6.3/§9/§9.5。</p>
  */
@@ -281,7 +281,7 @@ class MemoryInjectorServiceTest {
     }
 
     /**
-     * L2 注入：不设 token 预算（2026-10-10 决策），条数由 top-K 配额控制——两条都在 top-K 内则全量保留。
+ * L2 注入：不设 token 预算（决策），条数由 top-K 配额控制——两条都在 top-K 内则全量保留。
      */
     @Test
     void l2KeepsAllWithinTopKWithoutTokenBudget() {
@@ -290,7 +290,7 @@ class MemoryInjectorServiceTest {
                 .thenReturn(List.of(
                         mem(1L, "npc:3", ActorMemoryTypes.TYPE_SEMANTIC, "第一段较长的事实内容值得记住", 5, base, base),
                         mem(2L, "npc:3", ActorMemoryTypes.TYPE_SEMANTIC, "第二段较长的事实内容也值得记住", 3, base, base)));
-        // 2026-10-10 决策：budgetL2Tokens 不再作为截断预算（全量注入），top-K 仍生效（默认 8 ≥ 2）
+        // 决策：budgetL2Tokens 不再作为截断预算（全量注入），top-K 仍生效（默认 8 ≥ 2）
         ReflectionTestUtils.setField(service, "budgetL2Tokens", 10);
         MemoryInjectorService.InjectionResult r = service.build(100L, "npc:3", "dialog", null, null);
         MemoryInjectorService.Segment l2 = r.segments().get("l2");
@@ -344,7 +344,7 @@ class MemoryInjectorServiceTest {
     }
 
     /**
-     * R3 staleness 标记：重要度<3 / 非 semantic·episodic / 游戏日未超阈值 → false；超阈值 → true。
+ * staleness 标记：重要度<3 / 非 semantic·episodic / 游戏日未超阈值 → false；超阈值 → true。
      */
     @Test
     void staleFlagRespectsImportanceTypeAndGameDays() {
@@ -365,7 +365,7 @@ class MemoryInjectorServiceTest {
     }
 
     /**
-     * 2026-10-10 决策：不设字数硬边界——trimToBudget 恒等返回原文（不再按 token 截断）。
+ * 决策：不设字数硬边界——trimToBudget 恒等返回原文（不再按 token 截断）。
      */
     @Test
     void trimToBudgetReturnsFullText() {
@@ -414,7 +414,7 @@ class MemoryInjectorServiceTest {
      */
     @Test
     void renderJoinsSegments() {
-        MemoryInjectorService.Segment a = new MemoryInjectorService.Segment("core", "【核心记忆】L3", "核心段", 3, List.of());
+        MemoryInjectorService.Segment a = new MemoryInjectorService.Segment("core", "【Core memory】L3", "核心段", 3, List.of());
         MemoryInjectorService.Segment b = new MemoryInjectorService.Segment("l2", "【长期记忆】L2", "长期段", 3, List.of());
         // LinkedHashMap 保证段序（Map.of 迭代序不定）
         Map<String, MemoryInjectorService.Segment> ordered = new java.util.LinkedHashMap<>();

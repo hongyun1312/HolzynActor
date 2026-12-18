@@ -19,9 +19,9 @@
 package com.holzyn.actor.domain.item.service;
 
 import com.holzyn.actor.domain.item.config.ItemDbProviderCondition;
-import com.holzyn.actor.shared.dto.DurabilityChange;
-import com.holzyn.actor.shared.dto.ItemView;
-import com.holzyn.actor.shared.port.InventoryPort;
+import com.holzyn.actor.shared.dto.item.DurabilityChange;
+import com.holzyn.actor.shared.dto.item.ItemView;
+import com.holzyn.actor.shared.port.item.InventoryPort;
 import org.springframework.context.annotation.Conditional;
 import org.springframework.stereotype.Service;
 

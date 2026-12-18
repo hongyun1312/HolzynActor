@@ -41,7 +41,7 @@ import java.util.concurrent.atomic.AtomicLong;
  * 既有失败语义（AiCallException）走业务侧重试/兜底。</p>
  * <p><b>收口位置</b>：本限流器挂在 {@link AiSpringChatGateway}（全部 chat 调用唯一入口：
  * chatCompletion / chatCompletionJson / chatCompletionStream），决策模型 evaluate 与 embedding
- * 走独立通道天然不受影响。与 R1 前瞻预热（小时边界决策异步化）叠加削峰。</p>
+ * 走独立通道天然不受影响。与 前瞻预热（小时边界决策异步化）叠加削峰。</p>
  * <p><b>观测</b>：inFlight/maxInFlight/totalWaits/waitTimeouts 计数（{@link #stats()}），
  * 供测试冒烟与调试页观测排队而非超时。</p>
  */

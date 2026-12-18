@@ -22,7 +22,7 @@ import org.springframework.stereotype.Component;
 import com.holzyn.actor.shared.spi.ActorModule;
 
 /**
- * Unity 通道模块声明（R4a；15 个 {@code @ActorModule} 之一）。
+ * Unity 通道模块声明（15 个 {@code @ActorModule} 之一）。
  *
  * <p><b>职责</b>：与 Unity 客户端的实时通道——协议编解码、会话注册、坐标换算、WS 下行中心、
  * 外部时钟、感知上报。它是「世界被外部驱动」的入口：Unity 主导实时推进时，时间由

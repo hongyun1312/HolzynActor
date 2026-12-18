@@ -11,36 +11,33 @@
   limitations under the License.
   SPDX-License-Identifier: Apache-2.0
 
-  CrowdStatsBar：普通型人群统计条（features/crowd/components）。
-  纯提取自 CrowdView.vue 的「统计条（按主/次分类字段分布 + 归属分布）」：
-  结构、class 名、文案与拆分前逐字一致；「字段码 → 中文」的映射是本组件的展示细节，
-  收在这里计算，不再由父级传函数或传标签。
+  Crowd stats bar: total residents, primary/secondary field distributions and affiliation
+  distribution. Labels are resolved inside this component.
 -->
 <template>
   <div class="stats-row">
     <div class="stat-total">
-      <span class="stat-total-label">居民总数</span>
+      <span class="stat-total-label">{{ t('crowd.stats.total') }}</span>
       <span class="stat-total-value">{{ stats.total || 0 }}</span>
     </div>
     <span class="stat-sep"></span>
     <div class="stats-block">
-      <span class="stats-label">{{ primaryFieldLabel }}分布</span>
+      <span class="stats-label">{{ t('crowd.stats.distribution', { label: primaryFieldLabel }) }}</span>
       <span v-for="[v, cnt] in primaryEntries" :key="'p-' + v" class="stat-chip">
         {{ v }}<b>{{ cnt }}</b>
       </span>
-      <span v-if="!primaryEntries.length" class="muted">未配置主分类字段</span>
+      <span v-if="!primaryEntries.length" class="muted">{{ t('crowd.stats.noPrimary') }}</span>
     </div>
     <div class="stats-block">
-      <span class="stats-label">{{ secondaryFieldLabel }}分布</span>
+      <span class="stats-label">{{ t('crowd.stats.distribution', { label: secondaryFieldLabel }) }}</span>
       <span v-for="[v, cnt] in secondaryEntries" :key="'s-' + v" class="stat-chip">
         {{ v }}<b>{{ cnt }}</b>
       </span>
-      <span v-if="!secondaryEntries.length" class="muted">未配置次分类字段</span>
+      <span v-if="!secondaryEntries.length" class="muted">{{ t('crowd.stats.noSecondary') }}</span>
     </div>
-    <!-- 「归属分布」：主分类字段就是「归属」时不重复展示（上面那块已经列过）；
-         主分类是职业/种族的世界里它才补上「人住在哪个势力」。 -->
+    <!-- Affiliation distribution is hidden when affiliation is already the primary field. -->
     <div v-if="showAffiliation" class="stats-block">
-      <span class="stats-label">归属分布</span>
+      <span class="stats-label">{{ t('crowd.stats.affiliationDistribution') }}</span>
       <span v-for="[v, cnt] in affiliationEntries" :key="'a-' + v" class="stat-chip">
         {{ v }}<b>{{ cnt }}</b>
       </span>
@@ -49,34 +46,26 @@
 </template>
 
 <script setup>
-/**
- * 统计条：居民总数 + 主/次分类字段分布 + 归属分布 Top 5。
- * <p>纯展示：不发请求、不持有业务状态；props.stats 与 topAffiliations 均由页面 composable 提供。</p>
- */
+/** Stats bar; display only, with data supplied by the page composable. */
 import { computed } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { fieldLabel } from '../crowdMeta'
 
+const { t } = useI18n()
+
 const props = defineProps({
-  /** 统计 VO：{ total, byPrimary, bySecondary, byAffiliation, primaryField, secondaryField } */
+  /** Stats payload. */
   stats: { type: Object, default: () => ({}) },
-  /** 归属分布 Top 5（[名称, 数量] 对）——主分类字段不是「归属」时，用它补一块归属分布 */
+  /** Top five affiliations as name/count pairs. */
   topAffiliations: { type: Array, default: () => [] }
 })
 
-/** 主分类字段中文标签（字段码未知时原样回显） */
+/** Primary field label; unknown codes stay raw. */
 const primaryFieldLabel = computed(() => fieldLabel(props.stats.primaryField))
-/** 次分类字段中文标签（字段码未知时原样回显） */
+/** Secondary field label; unknown codes stay raw. */
 const secondaryFieldLabel = computed(() => fieldLabel(props.stats.secondaryField))
 
-/**
- * 分布条目 → [名称, 数量] 对，剔除空值。
- *
- * <p>为什么必须剔：未填归属/职业的居民会被统计成空键（服务端按字段值分组，空串和 null 各成一档），
- * 直接渲染就是几个没有文字的彩色空 chip——看起来像页面坏了，实际是「这批人没填这一栏」。</p>
- *
- * @param {object} by 值 → 数量 的分布对象
- * @return {Array<[string, number]>} 非空条目（按数量倒序）
- */
+/** Turn a distribution into non-empty name/count pairs sorted by count. */
 function entriesOf(by) {
   return Object.entries(by || {})
     .filter(([name, cnt]) => name != null && String(name).trim() && Number(cnt) > 0)
@@ -86,13 +75,7 @@ function entriesOf(by) {
 const primaryEntries = computed(() => entriesOf(props.stats.byPrimary))
 const secondaryEntries = computed(() => entriesOf(props.stats.bySecondary))
 
-/**
- * 归属分布（Top 5 优先，缺省回退全量分布）。
- *
- * <p>什么时候显示：主分类字段**不是**归属时才有增量信息。多数世界的主分类字段就是「归属」，
- * 上面那块已经列过一遍——一屏里同一句话出现两次，正是本轮要去掉的冗余；而主分类改成
- * 职业/种族的世界上，这一块仍然补上「人住在哪个势力」，所以不能直接删掉。</p>
- */
+/** Affiliation distribution: top five when present, otherwise the full distribution. */
 const affiliationEntries = computed(() =>
   props.topAffiliations && props.topAffiliations.length
     ? entriesOf(Object.fromEntries(props.topAffiliations))
@@ -104,16 +87,14 @@ const showAffiliation = computed(
 </script>
 
 <style scoped>
-/* 统计条：总数 + 主/次分类分布。原先用 el-tag 呈现，在玻璃主题下标签底色与卡片同色、
-   文字只剩一层浅灰，整块看起来是空的；改成自带底色的圆角 chip，只用主题令牌，
-   亮/暗两套主题都不依赖 el-tag 的 light-9 色阶。 */
+/* Self-contained chips avoid el-tag background blending into the glass theme. */
 .stats-row {
   display: flex;
   align-items: center;
   gap: var(--space-4, 16px);
   padding: 10px 16px;
   border: 1px solid var(--border-l1);
-  border-radius: var(--radius-md, 12px);
+  border-radius: var(--radius-md);
   background: var(--surface-content, var(--bg-layer-1));
   flex-wrap: wrap;
 }
@@ -124,11 +105,11 @@ const showAffiliation = computed(
   flex: none;
 }
 .stat-total-label {
-  font-size: 0.75rem;
+  font-size: var(--fs-body-sm);
   color: var(--text-secondary);
 }
 .stat-total-value {
-  font-size: 1.25rem;
+  font-size: var(--fs-title);
   font-weight: 600;
   line-height: 1.1;
   color: var(--text-primary);
@@ -147,7 +128,7 @@ const showAffiliation = computed(
   min-width: 0;
 }
 .stats-label {
-  font-size: 0.75rem;
+  font-size: var(--fs-body-sm);
   color: var(--text-secondary);
 }
 .stat-chip {
@@ -156,9 +137,9 @@ const showAffiliation = computed(
   gap: 6px;
   padding: 2px 8px;
   border: 1px solid var(--border-l1);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--surface-content-2, var(--bg-layer-2));
-  font-size: 0.78rem;
+  font-size: var(--fs-body-sm);
   line-height: 1.6;
   color: var(--text-primary);
   white-space: nowrap;
@@ -169,6 +150,6 @@ const showAffiliation = computed(
 }
 .muted {
   color: var(--text-secondary);
-  font-size: 0.8rem;
+  font-size: var(--fs-body);
 }
 </style>

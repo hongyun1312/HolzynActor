@@ -18,19 +18,19 @@
 
 package com.holzyn.actor.domain.world.dialog.service;
 
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiChatResult;
-import com.holzyn.actor.shared.dto.AiUsageRecord;
-import com.holzyn.actor.shared.dto.CharacterProfileView;
-import com.holzyn.actor.shared.dto.DialogueRelationUpdate;
-import com.holzyn.actor.shared.dto.DialogueTurnView;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
+import com.holzyn.actor.shared.dto.ai.AiUsageRecord;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
+import com.holzyn.actor.shared.dto.dialogue.DialogueRelationUpdate;
+import com.holzyn.actor.shared.dto.dialogue.DialogueTurnView;
 import com.holzyn.actor.shared.port.AiGateway;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
-import com.holzyn.actor.shared.port.DialoguePort;
+import com.holzyn.actor.shared.port.dialogue.DialoguePort;
 import com.holzyn.actor.shared.port.TraceContextPort;
 import com.holzyn.actor.shared.port.UsageMeter;
 import com.holzyn.actor.shared.util.NpcRefs;
-import com.holzyn.actor.shared.port.MemoryPort;
+import com.holzyn.actor.shared.port.memory.MemoryPort;
 import com.holzyn.actor.shared.util.PromptResources;
 import com.holzyn.actor.shared.port.PromptCatalog;
 import com.holzyn.actor.domain.world.dialog.model.DialogClaim;
@@ -63,14 +63,14 @@ import java.util.Set;
 import java.util.function.Supplier;
 
 /**
- * 对话批量抽取（V1.2 M1 {@code dialog_digest}，一次 AI 双输出：记忆 + 强声明）。
+ * 对话批量抽取（V1.2 {@code dialog_digest}，一次 AI 双输出：记忆 + 强声明）。
  *
  * <p><b>为什么批量</b>：声明抽取与记忆抽取读同一段对话；逐轮各调一次等于把同样 2~3k tokens
  * 付两遍（设计 §5.1/§5.2）。本服务每 6 轮或会话关闭调用一次，输出同时写：
  * ① NPC 记忆（{@link MemoryPort} 通道）；② 新对谈的关系投影；
  * ③ 承诺/已知事实陈述（{@link WorldFactService} + {@link FactKnowledgeService}）。</p>
  *
- * <p><b>事实边界（M1 用户决策）</b>：承诺/约定落 {@code contract} 事实（private）；陈述类只有
+ * <p><b>事实边界（用户决策）</b>：承诺/约定落 {@code contract} 事实（private）；陈述类只有
  * 命中<b>已有 factKey</b> 才更新事实，否则只写“某人说过”的 knowledge——绝不把谎话、猜测、
  * 传言写成世界真相。</p>
  *
@@ -109,11 +109,13 @@ public class DialogDigestService {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
-    @Autowired(required = false)
+    @Autowired
     private AiGateway aiChatGateway;
 
-    /** 对话域端口（读两代消息表 / 玩家名 / 关系写回；null=纯抽取单测上下文）。 */
-    @Autowired(required = false)
+    /**
+     * 对话域端口（读两代消息表 / 玩家名 / 关系写回）。
+     */
+    @Autowired
     private DialoguePort dialoguePort;
 
     /**
@@ -130,7 +132,7 @@ public class DialogDigestService {
      */
     private final PromptCatalog promptCatalog;
 
-    @Autowired(required = false)
+    @Autowired
     private MemoryPort memoryPort;
 
     @Autowired(required = false)
@@ -142,11 +144,11 @@ public class DialogDigestService {
     @Autowired(required = false)
     private FactKnowledgeService factKnowledgeService;
 
-    /** M3：声明类事实统一经效果入口落地（null=旧直写兼容，单测可只装配事实服务）。 */
+    /** 声明类事实统一经效果入口落地（null=旧直写兼容，单测可只装配事实服务）。 */
     @Autowired(required = false)
     private EffectApplier effectApplier;
 
-    @Autowired(required = false)
+    @Autowired
     private UsageMeter usageLogService;
 
     /**
@@ -156,11 +158,11 @@ public class DialogDigestService {
      * 与 I 线之前的行为一致（那时根本没有 GIFT 这一型）。</p>
      */
     @Autowired(required = false)
-    private com.holzyn.actor.shared.port.InventoryPort inventoryPort;
+    private com.holzyn.actor.shared.port.item.InventoryPort inventoryPort;
 
     /** 物品域开关（关着不处理 GIFT，保证关开关=回基线） */
-    @Autowired(required = false)
-    private com.holzyn.actor.shared.port.ItemPolicyPort itemPolicyPort;
+    @Autowired
+    private com.holzyn.actor.shared.port.item.ItemPolicyPort itemPolicyPort;
 
     /**
      * 执行一次批量抽取并落库（失败 fail-open：不落任何“半真”状态）。
@@ -175,7 +177,7 @@ public class DialogDigestService {
             return false;
         }
         List<String> lines = readLines(req);
-        if (lines.size() < 2 || aiChatGateway == null) {
+        if (lines.size() < 2 ) {
             return false;
         }
         String playerName = playerName(req.getUserId());
@@ -184,8 +186,9 @@ public class DialogDigestService {
         String userPrompt = renderUser(req, names, playerName, knownFacts, lines);
         String systemPrompt = PromptResources.system("dialog_digest");
         if (systemPrompt == null || systemPrompt.isBlank()) {
-            systemPrompt = "你是世界记忆记录员：从对话中克制地抽取关系变化、记忆要点与强声明，"
-                    + "严格只输出 JSON，不臆测、不把传言写成世界真相。";
+            systemPrompt = "You are the chronicler of this world's memory. From the conversation, extract "
+                    + "relationship changes, memorable points and strong statements sparingly. Output JSON only, "
+                    + "never speculate, and never turn hearsay into world truth.";
         }
         AiChatRequest request = new AiChatRequest(null, List.of(
                 new AiChatRequest.ChatMessage("system", systemPrompt),
@@ -240,9 +243,6 @@ public class DialogDigestService {
     /** 按链路读取最近 {@value #WINDOW} 条对话（user/assistant/group；system 事件保留首行）。 */
     List<String> readLines(DialogDigestRequest req) {
         try {
-            if (dialoguePort == null) {
-                return List.of();
-            }
             List<DialogueTurnView> rows = dialoguePort.turnsOf(req.getProjectId(), req.getSessionId(),
                     req.getChannel());
             boolean newDialogue = "dialogue".equals(req.getChannel());
@@ -270,7 +270,7 @@ public class DialogDigestService {
             return null;
         }
         if ("system".equals(t.role())) {
-            return "【世界事件】" + oneLine(t.content());
+            return "【World event】" + oneLine(t.content());
         }
         if ("user".equals(t.role())) {
             return "玩家：" + oneLine(t.content());
@@ -311,16 +311,16 @@ public class DialogDigestService {
         return byKey.values().stream().limit(KNOWN_FACTS_CAP).toList();
     }
 
-    /** 渲染 user 模板（占位符精确替换）。 */
+    /** Render the user template by replacing each placeholder exactly once. */
     String renderUser(DialogDigestRequest req, Map<String, String> names, String playerName,
                       List<ActorWorldFactView> facts, List<String> lines) {
         String characters = names.entrySet().stream()
-                .map(e -> "- " + e.getValue() + "（" + e.getKey() + "）")
-                .reduce((a, b) -> a + "\n" + b).orElse("（无）");
-        String factText = facts.isEmpty() ? "（无；本轮所有 STATEMENT 都只能写 knowledge，不得新建/更新事实）"
+                .map(e -> "- " + e.getValue() + " (" + e.getKey() + ")")
+                .reduce((a, b) -> a + "\n" + b).orElse("(none)");
+        String factText = facts.isEmpty() ? "(none; every STATEMENT this round may only go to knowledge)"
                 : facts.stream()
                 .map(f -> "- " + f.factKey() + " | " + nullSafe(f.name()) + " | " + nullSafe(f.stateText()))
-                .reduce((a, b) -> a + "\n" + b).orElse("（无）");
+                .reduce((a, b) -> a + "\n" + b).orElse("(none)");
         String dialog = String.join("\n", lines);
         String template = PromptResources.user("dialog_digest");
         return template
@@ -373,7 +373,7 @@ public class DialogDigestService {
 
     /** 关系投影（仅新对谈；旧对话的关系由既有链路维护，避免双写）。 */
     int applyRelations(DialogDigestRequest req, List<RelationClaim> relations) {
-        if (!req.isNewDialogue() || dialoguePort == null || req.getUserId() == null || relations.isEmpty()) {
+        if (!req.isNewDialogue() || req.getUserId() == null || relations.isEmpty()) {
             return 0;
         }
         int n = 0;
@@ -395,7 +395,7 @@ public class DialogDigestService {
 
     /** NPC 记忆「与玩家的活动/共识/承诺」。 */
     int applyMemory(DialogDigestRequest req, List<RelationClaim> relations, String playerName) {
-        if (memoryPort == null || relations.isEmpty()) {
+        if (relations.isEmpty()) {
             return 0;
         }
         int n = 0;
@@ -408,7 +408,7 @@ public class DialogDigestService {
                     continue;
                 }
                 try {
-                    memoryPort.recordObservation(new com.holzyn.actor.shared.dto.MemoryWrite(req.getProjectId(), r.characterRef(),
+                    memoryPort.recordObservation(new com.holzyn.actor.shared.dto.memory.MemoryWrite(req.getProjectId(), r.characterRef(),
                             "与" + playerName + "：" + point.trim(), MEMORY_IMPORTANCE, null));
                     n++;
                 } catch (Exception e) {
@@ -420,7 +420,7 @@ public class DialogDigestService {
     }
 
     /**
-     * M3：把承诺/已知事实陈述组装成 effect ops，统一经 {@link EffectApplier} 落地。
+ * 把承诺/已知事实陈述组装成 effect ops，统一经 {@link EffectApplier} 落地。
      *
      * <p>一批对话的所有 fact 写入是一次效果批次：任一 op 失败整批回滚；
      * 事实日志的 {@code source_event_id} 取本轮 dialog 事件（A17）。
@@ -489,7 +489,7 @@ public class DialogDigestService {
                 // M×I 对接：对话里说「给你」，东西就得真的过去。
                 // 只用一次 inventory.transfer（幂等键带 :gift 后缀），与既有事实批次同一个
                 // EffectApplier 事务：货没转成，整批回滚，不会出现「话说出去了、东西没动」。
-                if (inventoryPort == null || (itemPolicyPort != null && !itemPolicyPort.itemEnabled())) {
+                if (!com.holzyn.actor.shared.util.ItemAvailability.inventoryAvailable(inventoryPort, itemPolicyPort)) {
                     continue;
                 }
                 String itemKey = c.factKey() == null ? null : c.factKey().trim();
@@ -568,18 +568,15 @@ public class DialogDigestService {
      * 失败只 WARN：记忆写不进去不该把已经转移的物品回滚。</p>
      */
     private void rememberGift(DialogDigestRequest req, GiftEffect g) {
-        if (memoryPort == null) {
-            return;
-        }
         try {
-            memoryPort.recordObservation(new com.holzyn.actor.shared.dto.MemoryWrite(req.getProjectId(), g.toRef(),
+            memoryPort.recordObservation(new com.holzyn.actor.shared.dto.memory.MemoryWrite(req.getProjectId(), g.toRef(),
                     "收到了「" + nameOf(req.getProjectId(), g.claim().speakerRef()) + "」给的 "
                             + g.qty() + " 件" + g.itemKey(), MEMORY_IMPORTANCE, null));
         } catch (RuntimeException e) {
             log.warn("[对话抽取] 收礼记忆写入失败（不影响转移）：ref={} : {}", g.toRef(), e.getMessage());
         }
         try {
-            memoryPort.recordObservation(new com.holzyn.actor.shared.dto.MemoryWrite(req.getProjectId(), g.claim().speakerRef(),
+            memoryPort.recordObservation(new com.holzyn.actor.shared.dto.memory.MemoryWrite(req.getProjectId(), g.claim().speakerRef(),
                     "把 " + g.qty() + " 件" + g.itemKey() + "送给了"
                             + nameOf(req.getProjectId(), g.toRef()), MEMORY_IMPORTANCE, null));
         } catch (RuntimeException e) {
@@ -706,7 +703,7 @@ public class DialogDigestService {
      * @return 1=转移成功；0=未装配/参数不全/货不够
      */
     private int applyGiftDirect(DialogDigestRequest req, DialogClaim c, int index, long gs) {
-        if (inventoryPort == null || (itemPolicyPort != null && !itemPolicyPort.itemEnabled())) {
+        if (!com.holzyn.actor.shared.util.ItemAvailability.inventoryAvailable(inventoryPort, itemPolicyPort)) {
             return 0;
         }
         String itemKey = c.factKey() == null ? null : c.factKey().trim();
@@ -889,7 +886,7 @@ public class DialogDigestService {
     }
 
     private String playerName(Long userId) {
-        if (userId == null || dialoguePort == null) {
+        if (userId == null ) {
             return "玩家";
         }
         try {
@@ -987,9 +984,6 @@ public class DialogDigestService {
 
     private void recordUsage(DialogDigestRequest req, AiChatRequest request, String answer,
                              AiChatResult result, int elapsedMs) {
-        if (usageLogService == null) {
-            return;
-        }
         try {
             Long npcId = req.getParticipantRefs().isEmpty() ? null : NpcRefs.idOf(req.getParticipantRefs().get(0));
             usageLogService.record(new AiUsageRecord(req.getUserId(), req.getProjectId(), npcId,

@@ -196,6 +196,60 @@ public record MapAmbient(String season, String seasonName,
     }
 
     /**
+     * 用权威天气替换本快照的天气与气温（潮汐/季节/日照仍按本层派生）。
+     *
+     * <p><b>为什么需要</b>：本层的天气是「按日序号 + 种子」确定性抽取的，世界帧的天气是
+     * AI/规则生成的<b>另一套</b>事实。两套并存时首页与地图页会各说各的——实测同一屏出现
+     * {@code 晴·18°C} 与 {@code 雾·潮·退潮·-4°C}，玩家会立刻发现世界自相矛盾。
+     * 天气与气温以世界帧为准，本层只补它没有的潮汐、湿度、日照。</p>
+     *
+     * @param weather     天气编码（clear/rain/cloudy/fog/wind；空=沿用原值）
+     *
+     * @param weatherName 天气中文名（空=沿用原值）
+     *
+     * @param tempC       气温（摄氏度；{@code null}=沿用原值）
+     *
+     * @return 替换天气后的新快照
+     */
+    public MapAmbient withWeather(String weather, String weatherName, Double tempC) {
+        String w = weather == null || weather.isBlank() ? this.weather : weather;
+        String wn = weatherName == null || weatherName.isBlank() ? this.weatherName : weatherName;
+        double t = tempC == null ? this.temperatureC : tempC;
+        return new MapAmbient(season, seasonName, w, wn, dayOfYear, dayIndex, minuteOfDay, hour, isNight,
+                tide, tideName, wetness, t, sunAzimuthDeg, sunElevationDeg, groundTint, tintStrength);
+    }
+
+    /**
+     * 中文天气名 → 本层的天气编码（未知一律 {@code clear}）。
+     *
+     * @param weatherName 中文天气名（可空）
+     *
+     * @return 天气编码
+     */
+    public static String codeOf(String weatherName) {
+        if (weatherName == null) {
+            return "clear";
+        }
+        String n = weatherName.trim();
+        if (n.contains("雨")) {
+            return "rain";
+        }
+        if (n.contains("雪")) {
+            return "snow";
+        }
+        if (n.contains("雾") || n.contains("霾")) {
+            return "fog";
+        }
+        if (n.contains("阴") || n.contains("云")) {
+            return "cloudy";
+        }
+        if (n.contains("风")) {
+            return "wind";
+        }
+        return "clear";
+    }
+
+    /**
      * 落库形态（存 {@code actor_world_map.ambient_json}，并原样进 bundle）。
      *
      * @return 可序列化 Map

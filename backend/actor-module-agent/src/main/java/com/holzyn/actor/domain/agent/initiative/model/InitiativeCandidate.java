@@ -19,7 +19,7 @@
 package com.holzyn.actor.domain.agent.initiative.model;
 
 /**
- * 主动性候选（M5）。
+ * 主动性候选。
  *
  * <p>只承载规则扫描产物，不落库；{@link com.holzyn.actor.domain.agent.initiative.service.NpcInitiativeService}
  * 按分数排序后为每个候选建一条 {@code actor_plan(trigger_type=initiative)}。</p>

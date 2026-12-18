@@ -21,9 +21,9 @@ package com.holzyn.actor.app.wiring;
 import com.holzyn.actor.ai.langchain4j.DynamicEmbeddingModelFactory;
 import com.holzyn.actor.ai.langchain4j.VectorStoreService;
 import com.holzyn.actor.domain.settings.service.ModelApiService;
-import com.holzyn.actor.shared.dto.AiProviderConfig;
-import com.holzyn.actor.shared.dto.DocsHit;
-import com.holzyn.actor.shared.port.DocsRagPort;
+import com.holzyn.actor.shared.dto.ai.AiProviderConfig;
+import com.holzyn.actor.shared.dto.platform.DocsHit;
+import com.holzyn.actor.shared.port.platform.DocsRagPort;
 import dev.langchain4j.data.document.Metadata;
 import dev.langchain4j.data.embedding.Embedding;
 import dev.langchain4j.data.segment.TextSegment;
@@ -42,20 +42,23 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * {@link DocsRagPort} 的过渡实现：platform 的文档切片 → infra-ai 的向量库。
+ * Transitional implementation of DocsRagPort that carries platform document chunks into the
+ * infra-ai vector store.
  *
- * <p><b>为什么住在 legacy</b>：实现要直接操作 LangChain4j 的 {@code TextSegment/Embedding} 与
- * {@code InMemoryEmbeddingStore}，这些类型不许进契约；R7 把 {@code transition} 包归位到
- * infra-ai 构件后，本类就是该构件的 {@code plugin/} 实现。</p>
+ * It lives in the legacy tree because the implementation works directly with the LangChain4j TextSegment,
+ * Embedding, and InMemoryEmbeddingStore types, which must not enter the contract. Once moves the transition
+ * package into its proper place under infra-ai, this class becomes the plugin implementation of that artifact.
  *
- * <p><b>行为等价</b>：与迁移前 {@code DocsKnowledgeIndexer/AssistantDocsRagService} 里的
- * 「解析供应商 → 逐切片 embedding → 按 docId 替换 → 元数据过滤检索」逐行同源；
- * 唯一差异是查询向量缓存从消费方搬到了实现侧（同一进程、同一供应商键，命中面不变）。</p>
+ * Behaviour is equivalent to the code it replaces: resolving the provider, embedding every chunk, replacing by
+ * docId, and searching with a metadata filter are line-for-line the same as DocsKnowledgeIndexer and
+ * AssistantDocsRagService. The only difference is that the query vector cache moved from the consumer to the
+ * implementation, and because both run in the same process with the same provider key the cache hit surface
+ * does not change.
  */
 @Slf4j
 public class DocsRagAdapter implements DocsRagPort {
 
-    /** 查询向量复用缓存（文本 + 供应商键 → 向量；防同一 query 反复 embedding）。 */
+    /** Upper bound of the query vector cache, keyed by text and provider, which prevents embedding the same query repeatedly. */
     private static final int QUERY_CACHE_MAX = 2000;
 
     private final ModelApiService modelApiService;
@@ -64,17 +67,12 @@ public class DocsRagAdapter implements DocsRagPort {
 
     private final VectorStoreService vectorStoreService;
 
-    /** 查询向量缓存（键 = providerId|model|query）。 */
+    /** Query vector cache keyed by providerId|model|query. */
     private final Map<String, Embedding> queryVectorCache = new ConcurrentHashMap<>();
 
     /**
-     * 构造。
-     *
-     * @param modelApiService 设置域模型 API 服务（供应商解析）
-     *
-     * @param embeddingModelFactory 动态 embedding 模型工厂
-     *
-     * @param vectorStoreService 向量库
+     * Creates the adapter with the model API service that resolves the provider, the dynamic embedding model
+     * factory, and the vector store service.
      */
     public DocsRagAdapter(ModelApiService modelApiService, DynamicEmbeddingModelFactory embeddingModelFactory,
                           VectorStoreService vectorStoreService) {
@@ -128,7 +126,8 @@ public class DocsRagAdapter implements DocsRagPort {
                 Response<Embedding> resp = model.embed(seg);
                 Embedding emb = resp == null ? null : resp.content();
                 if (emb == null) {
-                    // 与迁移前一致：任一切片失败则整篇不落向量（关键词检索仍可用）
+                    // Matching the earlier behaviour: when any chunk fails, the whole document keeps no
+                    // vectors, while keyword search remains available.
                     log.warn("[docs向量] 切片 embedding 为空，跳过该文档向量：docId={} slice={}", docId, i);
                     return 0;
                 }
@@ -184,13 +183,8 @@ public class DocsRagAdapter implements DocsRagPort {
     }
 
     /**
-     * 解析 embedding 供应商（未配置/异常一律 null：向量是可选增强）。
-     *
-     * @param userId 用户 ID（可空=1）
-     *
-     * @param projectId 项目 ID（可空）
-     *
-     * @return 供应商配置或 null
+     * Resolves the embedding provider, returning null when it is missing or fails, because vectors are an
+     * optional enhancement. A null user id is read as user 1.
      */
     private AiProviderConfig configOf(Long userId, Long projectId) {
         try {
@@ -202,13 +196,7 @@ public class DocsRagAdapter implements DocsRagPort {
     }
 
     /**
-     * 查询向量（同文本复用缓存；失败返回 null）。
-     *
-     * @param cfg 供应商配置
-     *
-     * @param query 查询文本
-     *
-     * @return 向量或 null
+     * Resolves the query vector, reusing the cache for the same text, and returns null on failure.
      */
     private Embedding queryVector(AiProviderConfig cfg, String query) {
         String key = cfg.id() + "|" + cfg.model() + "|" + query;

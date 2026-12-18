@@ -20,21 +20,20 @@ package com.holzyn.actor.domain.dev.service;
 
 import tools.jackson.databind.ObjectMapper;
 import com.holzyn.actor.shared.util.NpcRefs;
-import com.holzyn.actor.shared.dto.MemoryEntryView;
-import com.holzyn.actor.shared.dto.StimulusLogView;
+import com.holzyn.actor.shared.dto.memory.MemoryEntryView;
+import com.holzyn.actor.shared.dto.agent.StimulusLogView;
 import com.holzyn.actor.domain.debug.service.DebugTraceService;
-import com.holzyn.actor.shared.port.AgentRuntimeAdminPort;
-import com.holzyn.actor.shared.port.MemoryInspectionPort;
-import com.holzyn.actor.shared.port.MemoryQueryPort;
-import com.holzyn.actor.shared.port.PerceptionSnapshotPort;
-import com.holzyn.actor.shared.port.StimulusLogPort;
-import com.holzyn.actor.shared.port.WorldRuntimePort;
-import com.holzyn.actor.shared.dto.NpcDiagnosticView;
-import com.holzyn.actor.shared.dto.NpcGoalDiagnosticView;
-import com.holzyn.actor.shared.dto.NpcStateDiagnosticView;
-import com.holzyn.actor.shared.port.NpcDiagnosticsPort;
+import com.holzyn.actor.shared.port.agent.AgentRuntimeAdminPort;
+import com.holzyn.actor.shared.port.memory.MemoryInspectionPort;
+import com.holzyn.actor.shared.port.memory.MemoryQueryPort;
+import com.holzyn.actor.shared.port.agent.PerceptionSnapshotPort;
+import com.holzyn.actor.shared.port.world.WorldRuntimePort;
+import com.holzyn.actor.shared.dto.character.NpcDiagnosticView;
+import com.holzyn.actor.shared.dto.character.NpcGoalDiagnosticView;
+import com.holzyn.actor.shared.dto.character.NpcStateDiagnosticView;
+import com.holzyn.actor.shared.port.character.NpcDiagnosticsPort;
 import com.holzyn.actor.shared.util.NpcNeedText;
-import com.holzyn.actor.shared.port.WorldRuntimePort;
+import com.holzyn.actor.shared.port.world.WorldRuntimePort;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -83,10 +82,8 @@ public class DevNpcHologramService {
 
     /** 诊断只读端口（档案/运行态/目标三张表改用契约，调试台不再直连 npc） */
     private final NpcDiagnosticsPort npcDiagnosticsPort;
-    /** 感知快照（P140，只读无副作用） */
+    /** 感知快照与刺激流水（P140 + P141，同一只读面） */
     private final PerceptionSnapshotPort perceptionSnapshotPort;
-    /** 刺激日志（P141） */
-    private final StimulusLogPort stimulusLogPort;
     /** 记忆自省（P143） */
     private final MemoryInspectionPort memoryInspectionPort;
     /** 角色记忆读取（P116，回退读法用：按 ref 取，含 characterRef 过滤） */
@@ -95,7 +92,7 @@ public class DevNpcHologramService {
     private final AgentRuntimeAdminPort agentRuntimeAdminPort;
     private final DebugTraceService traceService;
     /** 对谈读写面（P54 契约；调试全息图不再直连对谈服务与 VO） */
-    private final com.holzyn.actor.shared.port.DialoguePort dialoguePort;
+    private final com.holzyn.actor.shared.port.dialogue.DialoguePort dialoguePort;
     private final WorldRuntimePort worldRuntimePort;
     private final ObjectMapper objectMapper;
 
@@ -349,7 +346,7 @@ public class DevNpcHologramService {
     /**
      * 感知块（当前感知到的世界：时间/地点/自身状态/可见事件/关系/目标/计划/知识）。
      *
-     * <p>：感知视图由 P140 交出 JSON（形状归 agent 的感知域所有），这里只挑页面要的
+ * <p>：感知视图由 P140 交出 JSON（形状归 agent 的感知域所有），这里只挑页面要的
      * 九个键透出——JSON 里多出来的字段不会自动流到前端，字段名契约仍由本方法钉住。</p>
      */
     private Object perceptionOf(Long projectId, String ref, long gameSecond) {
@@ -410,7 +407,7 @@ public class DevNpcHologramService {
     /**
      * 记忆块（核心块 + L2 长期记忆 + 工作记忆）。
      *
-     * <p>：三块都走 P143（{@link MemoryInspectionPort}）——它给的就是「调试台要的那份报表」
+ * <p>：三块都走 P143（{@link MemoryInspectionPort}）——它给的就是「调试台要的那份报表」
      * （核心块 JSON / 长期记忆分页 JSON / 工作记忆 JSON），字段与记忆管理页表格同源。
      * 越权校验不再存在（端口没有用户上下文），因此「回退直读」只剩最后一道保险。</p>
      */
@@ -478,8 +475,8 @@ public class DevNpcHologramService {
      */
     private Object dialoguesOf(Long projectId, NpcDiagnosticView c, String ref) {
         Map<String, Object> out = new LinkedHashMap<>();
-        List<com.holzyn.actor.shared.dto.DialogueSessionView> sessions = new ArrayList<>();
-        for (com.holzyn.actor.shared.dto.DialogueSessionView s : dialoguePort.sessionsOfProject(projectId)) {
+        List<com.holzyn.actor.shared.dto.dialogue.DialogueSessionView> sessions = new ArrayList<>();
+        for (com.holzyn.actor.shared.dto.dialogue.DialogueSessionView s : dialoguePort.sessionsOfProject(projectId)) {
             String sr = s.characterRef();
             if (sr == null) {
                 continue;
@@ -489,15 +486,15 @@ public class DevNpcHologramService {
                 sessions.add(s);
             }
         }
-        sessions.sort(Comparator.comparing(com.holzyn.actor.shared.dto.DialogueSessionView::updatedAt,
+        sessions.sort(Comparator.comparing(com.holzyn.actor.shared.dto.dialogue.DialogueSessionView::updatedAt,
                 Comparator.nullsLast(Comparator.reverseOrder())));
-        List<com.holzyn.actor.shared.dto.DialogueSessionView> top =
+        List<com.holzyn.actor.shared.dto.dialogue.DialogueSessionView> top =
                 sessions.size() > SESSION_LIMIT ? sessions.subList(0, SESSION_LIMIT) : sessions;
         out.put("sessions", top);
         out.put("sessionCount", sessions.size());
         if (!top.isEmpty()) {
             try {
-                List<com.holzyn.actor.shared.dto.DialogueTurnView> msgs =
+                List<com.holzyn.actor.shared.dto.dialogue.DialogueTurnView> msgs =
                         dialoguePort.turnsOf(projectId, top.get(0).id(), "dialogue");
                 int from = Math.max(0, msgs.size() - 20);
                 out.put("recentMessages", msgs.subList(from, msgs.size()));
@@ -514,7 +511,7 @@ public class DevNpcHologramService {
      * 刺激块（该角色最近收到的刺激与护栏判定结果——「为什么这次没触发 AI」的证据）。
      */
     private Object stimuliOf(Long projectId, String ref) {
-        List<StimulusLogView> all = stimulusLogPort.recent(projectId, 200);
+        List<StimulusLogView> all = perceptionSnapshotPort.recentStimuli(projectId, 200);
         List<Map<String, Object>> rows = new ArrayList<>();
         for (StimulusLogView e : all) {
             if (!ref.equals(e.npcRef())) {

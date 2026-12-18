@@ -8,7 +8,7 @@ import com.holzyn.actor.domain.world.repository.ActorMesoGroupRepository;
 import com.holzyn.actor.domain.world.repository.ActorMesoMembershipRepository;
 import com.holzyn.actor.domain.world.repository.ActorWorldMacroDeltaRepository;
 import com.holzyn.actor.domain.world.repository.ActorWorldSettingRepository;
-import com.holzyn.actor.shared.dto.CharacterProfileView;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -33,7 +33,7 @@ import static org.mockito.Mockito.when;
 import com.holzyn.actor.domain.world.service.WorldClockService;
 
 /**
- * 中观组引擎单元测试（宏观社会演化系统 M6.5a，domain/world/service，同包）。
+ * 中观组引擎单元测试（宏观社会演化系统.5a，domain/world/service，同包）。
  * <p>职责：验证世界观文本通用组织解析（段切分/候选名/后缀类型/去重）、模板骨架兜底、
  * 首领三级解析（全名/姓氏/关键词邻近）、势力派生与写回、自发成组（幂等建组/扩组）、
  * 成员装配工具。</p>

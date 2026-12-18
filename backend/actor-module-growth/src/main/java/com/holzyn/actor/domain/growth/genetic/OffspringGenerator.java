@@ -18,15 +18,15 @@
 
 package com.holzyn.actor.domain.growth.genetic;
 
-import com.holzyn.actor.shared.dto.PhysioDimsView;
-import com.holzyn.actor.shared.dto.WorldEventQuery;
-import com.holzyn.actor.shared.dto.WorldEventView;
+import com.holzyn.actor.shared.dto.character.PhysioDimsView;
+import com.holzyn.actor.shared.dto.world.WorldEventQuery;
+import com.holzyn.actor.shared.dto.world.WorldEventView;
 import com.holzyn.actor.shared.util.NpcRefs;
 import com.holzyn.actor.shared.port.IdentityPort;
-import com.holzyn.actor.shared.dto.WorldEventCommand;
-import com.holzyn.actor.shared.port.WorldEventPublishPort;
-import com.holzyn.actor.shared.port.MemoryPort;
-import com.holzyn.actor.shared.port.MemoryQueryPort;
+import com.holzyn.actor.shared.dto.world.WorldEventCommand;
+import com.holzyn.actor.shared.port.world.WorldEventPublishPort;
+import com.holzyn.actor.shared.port.memory.MemoryPort;
+import com.holzyn.actor.shared.port.memory.MemoryQueryPort;
 import com.holzyn.actor.domain.growth.config.GrowthProperties;
 import com.holzyn.actor.domain.growth.lineage.ActorGrowthLineage;
 import com.holzyn.actor.domain.growth.lineage.LineageService;
@@ -39,20 +39,20 @@ import com.holzyn.actor.domain.growth.persona.PersonaProfile;
 import com.holzyn.actor.domain.growth.persona.PersonaSchema;
 import com.holzyn.actor.domain.growth.persona.service.PersonaService;
 import com.holzyn.actor.domain.growth.romance.AiDecisionSourceSupport;
-import com.holzyn.actor.shared.dto.CoreMemoryView;
-import com.holzyn.actor.shared.dto.CharacterEdgeDraft;
-import com.holzyn.actor.shared.dto.NewbornDraft;
-import com.holzyn.actor.shared.dto.NpcDiagnosticView;
-import com.holzyn.actor.shared.dto.NpcNeedDraft;
-import com.holzyn.actor.shared.dto.NpcStateDiagnosticView;
-import com.holzyn.actor.shared.port.CharacterCommandPort;
-import com.holzyn.actor.shared.port.CharacterEdgePort;
+import com.holzyn.actor.shared.dto.memory.CoreMemoryView;
+import com.holzyn.actor.shared.dto.character.CharacterEdgeDraft;
+import com.holzyn.actor.shared.dto.character.NewbornDraft;
+import com.holzyn.actor.shared.dto.character.NpcDiagnosticView;
+import com.holzyn.actor.shared.dto.character.NpcNeedDraft;
+import com.holzyn.actor.shared.dto.character.NpcStateDiagnosticView;
+import com.holzyn.actor.shared.port.character.CharacterCommandPort;
+import com.holzyn.actor.shared.port.character.CharacterEdgePort;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
-import com.holzyn.actor.shared.port.NpcDiagnosticsPort;
-import com.holzyn.actor.shared.port.NpcStatePort;
-import com.holzyn.actor.shared.port.SandboxSsePort;
-import com.holzyn.actor.shared.dto.WorldEventView;
-import com.holzyn.actor.shared.port.WorldEventQueryPort;
+import com.holzyn.actor.shared.port.character.NpcDiagnosticsPort;
+import com.holzyn.actor.shared.port.character.NpcStatePort;
+import com.holzyn.actor.shared.port.map.SandboxSsePort;
+import com.holzyn.actor.shared.dto.world.WorldEventView;
+import com.holzyn.actor.shared.port.world.WorldEventQueryPort;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -98,7 +98,7 @@ public class OffspringGenerator {
      */
     public static final String SCENE_NEWBORN_PERSONA = "growth_newborn_persona";
 
-    /** 新生儿性别随机源（50/50）——R4b-B2 起改由容器派生，见 {@link #randomStream}。 */
+    /** 新生儿性别随机源（50/50）—— 起改由容器派生，见 {@link #randomStream}。 */
 
     /** 程序化兜底起名（AI 失败时按性别取用；中性常用名，避免重名——各世界文化命名由 AI 优先承担） */
     private static final List<String> GIVEN_NAMES_MALE = List.of(
@@ -119,7 +119,7 @@ public class OffspringGenerator {
     private final MemoryPort agentMemoryService;
     private final WorldEventPublishPort worldEventBus;
     private final SandboxSsePort sandboxSseHub;
-    private final com.holzyn.actor.shared.port.SandboxStatePort sandboxStatePort;
+    private final com.holzyn.actor.shared.port.map.SandboxStatePort sandboxStatePort;
     private final IdentityPort currentUserProvider;
     private final AiDecisionSourceSupport aiSupport;
     /** 档案写面（新生儿登记 {@code registerNewborn} 是 {@code actor_profile} 的唯一新增入口） */
@@ -128,7 +128,7 @@ public class OffspringGenerator {
     private final CharacterQueryPort characterQueryPort;
 
     /**
-     * 确定性随机源（R4b-B2；施工图 §4.6 / P150）。
+ * 确定性随机源（施工图 §4.6 / P150）。
      *
      * <p><b>一次分娩 = 一条流</b>：{@link #createOffspring} 在入口按
      * {@code (projectId, 母亲, 父亲, 分娩时刻)} 派生一次，之后遗传重组、OCEAN 噪声、性别、
@@ -192,7 +192,7 @@ public class OffspringGenerator {
             return null;
         }
         // Step 2 遗传合成（孟德尔重组 + 表观修饰）
-        // R4b-B2：一次分娩一条确定性流（同参重跑得到同一个孩子，失败重试不再掷出第二套基因）
+        // 一次分娩一条确定性流（同参重跑得到同一个孩子，失败重试不再掷出第二套基因）
         Random rng = randomStream("growth.genetic", projectId,
                 "offspring:" + motherRef + "+" + (fatherRef == null ? "-" : fatherRef), gameSecond);
         ActorGrowthGenome genome = synthesizeGenome(projectId, mother, father, gameSecond, rng);
@@ -263,7 +263,7 @@ public class OffspringGenerator {
     }
 
     /**
-     * 确定性随机流（R4b-B2）：{@code (module, 聚合, 游戏秒, 用途)} → 流。
+ * 确定性随机流：{@code (module, 聚合, 游戏秒, 用途)} → 流。
      *
      * <p>聚合引用口径 {@code project:<projectId>:<ref>}（契约 Javadoc 规则 4：需要世界作用域时
      * 固定拼这一种写法）；游戏秒空按 0（纪元起点），让「时钟读不到」暴露成「每次都同一格」。</p>
@@ -344,7 +344,7 @@ public class OffspringGenerator {
             }
         }
         Map<String, Double> ocean = oceanOf(ch);
-        // R4b-B2：父母的未知基因组是一次性推断（推断结果落库），按角色自身派生即可——
+        // 父母的未知基因组是一次性推断（推断结果落库），按角色自身派生即可——
         // 换流也不会让同一个角色的基因随调用顺序漂移。
         GenomeData inferred = MendelianRecombinator.inferGenome(ocean,
                 randomStream("growth.genetic.infer", projectId, refOf(ch), 0L));
@@ -729,7 +729,7 @@ public class OffspringGenerator {
         String stage = com.holzyn.actor.domain.growth.stage.GrowthStage.INFANT.name();
         // 建行语义归提供方（ensure 的默认值 = npc 的判定）；本方法只补齐婴儿基线那几列
         NpcStateDiagnosticView existing = npcStatePort.ensure(projectId, "common", childRef, gameSecond);
-        npcStatePort.applyNeeds(projectId, childRef, new NpcNeedDraft(60, 60, 80, 70, 100, 75));
+        npcStatePort.applyNeeds(projectId, childRef, new NpcNeedDraft(60, 60, 80, 70, 100));
         npcStatePort.markStage(projectId, childRef, stage);
         // 婴儿生理系数（physio_json：高睡眠/高频进食——与 ③ 维口径一致）
         Map<String, Object> physio = new LinkedHashMap<>();

@@ -12,33 +12,38 @@ import java.time.LocalDateTime;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
 /**
- * 架构不变量回归：<b>AI 调用不得在数据库事务内执行</b>（2026-09-21 世界运行测试三轮抓修固化）。
+ * Regression of an architecture invariant: an AI call must never run inside a database transaction, a rule
+ * fixed after three rounds of world run tests.
  *
- * <p>为什么这是一条必须用测试守住的线：H2 的行锁在事务提交前一直持有，而 AI 调用是秒级网络等待
- * （实测 plan_day avg 42s/max 65s、action avg 17.6s、npc_crowd_decision avg 6.2s）。只要事务把
- * AI 包在里面，锁就会持续数十秒，其它线程写同一张表必然撞上 {@code LOCK_TIMEOUT=10000} → 重试
- * 仍失败 → <b>已付费的 AI 结果被丢弃</b>（情绪评估）或世界推进被拖慢。三轮世界运行的现场证据：</p>
- * <ul>
- *   <li>第一轮：56 次 {@code Timeout trying to lock table "actor_state"}，4 次情绪写回丢失
- *       （持有者=AgentActionService.execute 事务里嵌套的 L1 向量化 HTTP）；</li>
- *   <li>第二轮：jstack 实证世界冻结 14 分钟——{@code WorldEngine.dispatchHourlyDecisions} 无上限
- *       {@code Future.get()} 等一个悬挂的 plan_day（其事务由 PlanningService 提供）；</li>
- *   <li>第三轮：17 次锁超时 + 2 次情绪丢失，全部挤在人群调度的 40 秒窗口内
- *       （持有者=OrdinaryNpcService.scheduleProgrammaticByGameHour 的循环级事务，内含多个
- *       npc_crowd_decision AI 调用）。</li>
- * </ul>
+ * The rule needs a test because H2 holds a row lock until the transaction commits, while an AI call is a
+ * network wait measured in seconds. Real measurements gave an average of 42 seconds and a maximum of 65 for
+ * day planning, 17.6 seconds for actions, and 6.2 seconds for crowd decisions. As soon as a transaction wraps
+ * the AI call, the lock is held for tens of seconds, any other thread writing the same table hits the lock
+ * timeout of ten seconds and fails again on retry, and an already paid AI result is discarded, as happened with
+ * emotion evaluation, or world advance is dragged down.
  *
- * <p>本测试用反射直接断言这些方法<b>没有</b> {@code @Transactional}：有人日后顺手加回来时，
- * 这里会立刻红，而不是等到世界运行再花几轮去查锁等待。写阶段的事务由各自的下游短事务承担
- * （recordPlan / applyCrowdAction / setActivities / setDailyPlans / onCrowdSchedule 等）。</p>
+ * The evidence from the three rounds was as follows. The first round logged 56 lock timeouts on the actor state
+ * table and lost 4 emotion write-backs, held by the L1 vectorisation HTTP call nested inside the transaction of
+ * the action execution service. The second round proved with a thread dump that the world froze for 14 minutes,
+ * because the hourly dispatch waited without a bound on a hung day plan whose transaction was provided by the
+ * planning service. The third round logged 17 lock timeouts and 2 lost emotions, all inside the 40 second window
+ * of crowd scheduling, held by the loop-level transaction of the programmatic crowd scheduling method, which
+ * contained several crowd decision AI calls.
  *
- * <p>所属模块：config（跨域架构约束的回归测试，与被约束的域解耦）</p>
+ * This test uses reflection to assert that these methods carry no transactional annotation, so a later
+ * reintroduction turns red here instead of costing several rounds of lock investigation during a world run. The
+ * write phase is served by short downstream transactions such as recording a plan, applying a crowd action,
+ * setting activities, setting daily plans, and crowd schedule notification.
+ *
+ * The class belongs to the config module, which holds regression tests of cross-domain architecture constraints
+ * and stays decoupled from the domains it constrains.
  */
 class AiCallOutsideTransactionTest {
 
     /**
-     * V1.2 M1 对话批量抽取：dialog_digest 是秒级 AI 调用（最近 40 条对话 + 记忆/claims 双输出），
-     * 必须事务外执行；落库由 WorldFactService / AgentMemoryService 等各自短事务承担。
+     * Dialogue batch extraction: the digest call is a seconds-long AI call over the 40 most recent messages,
+     * producing both memory and claims output, so it must run outside a transaction, and persistence is served
+     * by the short transactions of the world fact service and the agent memory service.
      */
     @Test
     @DisplayName("对话批量抽取 dialog_digest 不得带 @Transactional（AI 在事务外）")
@@ -49,8 +54,9 @@ class AiCallOutsideTransactionTest {
     }
 
     /**
-     * V1.2 M2 行为裁决：规则 UNSURE 时会在事务外调一次 action_adjudicate AI，
-     * 再进入 AgentActionService.executeWithVerdict 的短事务。裁决入口本身不得带 @Transactional。
+     * Behaviour adjudication: when the rules are unsure, one adjudication AI call runs outside the transaction
+     * and only then does the short execution transaction start, so the adjudication entry point itself must carry
+     * no transactional annotation.
      */
     @Test
     @DisplayName("行为裁决入口与 AI 裁决不得带 @Transactional（AI 在事务外，执行才进事务）")
@@ -64,7 +70,8 @@ class AiCallOutsideTransactionTest {
     }
 
     /**
-     * 世界推进编排：自走路径 / 外部时钟路径都含大量 AI（决策/规划/世界事件），必须无事务。
+     * World advance orchestration: both the self-driven path and the external clock path contain large amounts
+     * of AI work such as decisions, planning, and world events, so they must carry no transaction.
      */
     @Test
     @DisplayName("世界引擎推进编排不得带 @Transactional（AI 调用在事务内会长期持锁）")
@@ -76,7 +83,8 @@ class AiCallOutsideTransactionTest {
     }
 
     /**
-     * 日计划链路：plan_day 是全场景最慢的 AI 调用（avg 42s/max 65s），事务绝不能跨它存活。
+     * Daily plan chain: day planning is the slowest AI call in the whole system, averaging 42 seconds and
+     * peaking at 65, so a transaction must never stay open across it.
      */
     @Test
     @DisplayName("规划服务（目标/日计划/重排）不得带 @Transactional")
@@ -89,8 +97,8 @@ class AiCallOutsideTransactionTest {
     }
 
     /**
-     * 人群作息调度：一个事务里会串起多个居民的 npc_crowd_decision（每人 6s 级），
-     * 是第三轮 17 次锁超时的直接持有者。
+     * Crowd routine scheduling: one transaction would chain several resident crowd decisions of about six
+     * seconds each, and it was the direct holder of the 17 lock timeouts in the third round.
      */
     @Test
     @DisplayName("人群作息调度不得带 @Transactional（循环内含多次人群 AI 决策）")
@@ -99,13 +107,15 @@ class AiCallOutsideTransactionTest {
         assertNoTransaction(crowd, "scheduleProgrammatic", Long.class);
         assertNoTransaction(crowd, "scheduleProgrammaticByGameHour", Long.class, int.class);
         assertNoTransaction(crowd, "scheduleProgrammaticByGameHour", Long.class, int.class, Long.class);
-        // G1b 追加：批量入库可能触发兜底两段式建档（2 次 AI 调用/人），事务必须去掉
+        // Batch persistence can trigger the two-stage fallback character creation of two AI calls per person,
+        // so the transaction must be removed.
         assertNoTransaction(crowd, "batchSave", Long.class,
                 Class.forName("java.util.List"));
     }
 
     /**
-     * 情绪评估链路：AI 调用与落库分层（AI 在事务外，落库走 persistStateQuietly 的短事务 + 退避重试）。
+     * Emotion evaluation chain: the AI call and persistence are layered, with the AI outside the transaction and
+     * persistence in a short transaction with backoff retries.
      */
     @Test
     @DisplayName("情绪/人群决策核心不得带 @Transactional（AI 在事务外，落库分层）")
@@ -121,9 +131,11 @@ class AiCallOutsideTransactionTest {
     }
 
     /**
-     * 档案生成/补全链路（G1b 追加入网，2026-09-22）：AI 两段式建档（avg 72–96s）与 AI 补全缺失维
-     * 都不得被事务包住——G1a 遗留的 {@code CharacterCardService.generateCard} 等三个 @Transactional
-     * 在本轮移除（其落库由 PersonaService.savePersona 短事务承担，版本历史同事务留痕）。
+     * Persona generation and completion chain, added later: neither the two-stage AI profile creation, which
+     * averages 72 to 96 seconds, nor AI completion of missing dimensions may be wrapped in a transaction. Three
+     * transactional methods inherited from the earlier persona work are removed here, and their persistence is
+     * served by the short transaction of the persona save, which keeps the version history in the same
+     * transaction.
      */
     @Test
     @DisplayName("档案 AI 生成/补全不得带 @Transactional（建档是数十秒级 AI 调用）")
@@ -137,9 +149,10 @@ class AiCallOutsideTransactionTest {
     }
 
     /**
-     * O6 轨道 G2（2026-09-21）追加入网：此刻可发生空间的 AI 生成（growth_space_generate，秒级）
-     * 由 ensureSpace/triggerRegenerate/periodicRecompute 触发，一律不得被事务包住；
-     * 落库由仓储自身的短事务承担（空间行/日志行各自独立提交）。
+     * Spatial generation chain: AI generation of the space available at this moment, a seconds-long call, is
+     * triggered by the space guard, the regeneration trigger, and the periodic recompute, and must never be
+     * wrapped in a transaction. Persistence is served by the short transactions of the repositories themselves,
+     * which commit the space row and the log row independently.
      */
     @Test
     @DisplayName("G2 此刻可发生空间生成链路不得带 @Transactional（空间 AI 生成是秒级调用）")
@@ -152,8 +165,9 @@ class AiCallOutsideTransactionTest {
     }
 
     /**
-     * O6 轨道 G2（2026-09-21）追加入网：阶段机日检/阶段跨越/死亡链路虽把 AI 叙事放异步虚拟线程
-     * （不阻塞主流程），但方法本身仍可能串起多个 AI 触发（空间重算/叙事），一律不得带 @Transactional。
+     * Life stage chain: the daily check, stage transition, and death path move AI narration to an asynchronous
+     * virtual thread so the main flow is not blocked, but the methods themselves can still chain several AI
+     * triggers such as space recompute and narration, so they must carry no transactional annotation.
      */
     @Test
     @DisplayName("G2 阶段机日检/跨越/死亡链路不得带 @Transactional（触发空间重算与 AI 叙事）")
@@ -164,39 +178,47 @@ class AiCallOutsideTransactionTest {
         assertNoTransaction(stage, "checkStageTransitions", Long.class, Long.class);
         assertNoTransaction(stage, "refreshPhysioCoefs", Long.class);
         assertNoTransaction(stage, "executeDeath", Long.class,
-                Class.forName("com.holzyn.actor.shared.dto.NpcDiagnosticView"), Long.class,
+                Class.forName("com.holzyn.actor.shared.dto.character.NpcDiagnosticView"), Long.class,
                 String.class);
         assertNoTransaction(stage, "fastForwardAge", Long.class, Long.class, int.class, Long.class);
         assertNoTransaction(stage, "forceDeath", Long.class, Long.class, Long.class, String.class);
     }
 
     /**
-     * O6 轨道 G2（2026-09-21）追加入网：决策链路（action_gen 秒级 AI）与对话/群聊回复链路
-     * （流式 AI）都是事务外长流程，断言无 @Transactional。
+     * Decision and dialogue chain: the decision path with its seconds-long action generation call and the
+     * dialogue and group chat reply path with a streaming AI call are both long flows outside a transaction, so
+     * the assertion is that they carry no transactional annotation.
      */
     @Test
     @DisplayName("G2 决策与对话/群聊链路不得带 @Transactional（AI 决策与流式回复在事务外）")
     void decisionAndRoleplayAiMethodsAreNotTransactional() throws Exception {
         Class<?> decision = Class.forName("com.holzyn.actor.domain.agent.thinking.DecisionService");
         assertNoTransaction(decision, "generateDecision",
-                Class.forName("com.holzyn.actor.shared.dto.CharacterProfileView"),
+                Class.forName("com.holzyn.actor.shared.dto.character.CharacterProfileView"),
                 Long.class, String.class);
         Class<?> roleplay = Class.forName("com.holzyn.actor.domain.agent.roleplay.service.RoleplayService");
         assertNoTransaction(roleplay, "generateSingleReply",
                 Class.forName("org.springframework.web.servlet.mvc.method.annotation.SseEmitter"),
-                Class.forName("com.holzyn.actor.shared.dto.ConversationView"),
+                Class.forName("com.holzyn.actor.shared.dto.dialogue.ConversationView"),
                 long.class, Long.class, Long.class);
+        // Auto play drives the same single-chat beats without an SSE request; a transaction here would hold
+        // the conversation rows for the whole performance
+        assertNoTransaction(roleplay, "generateSingleReplyHeadless",
+                Class.forName("com.holzyn.actor.shared.dto.dialogue.ConversationView"),
+                long.class, Long.class, Long.class,
+                java.util.concurrent.atomic.AtomicBoolean.class);
         assertNoTransaction(roleplay, "generateGroupMember",
                 Class.forName("org.springframework.web.servlet.mvc.method.annotation.SseEmitter"),
-                Class.forName("com.holzyn.actor.shared.dto.ConversationView"),
-                Class.forName("com.holzyn.actor.shared.dto.ConversationMemberView"),
+                Class.forName("com.holzyn.actor.shared.dto.dialogue.ConversationView"),
+                Class.forName("com.holzyn.actor.shared.dto.dialogue.ConversationMemberView"),
                 Long.class, java.util.concurrent.atomic.AtomicBoolean.class, java.util.Set.class);
     }
 
     /**
-     * O6 轨道 G3（2026-09-22）追加入网：人格偏移评估（growth_persona_shift_eval AI 判定，秒级）与
-     * 社会面具表达 PAD 计算（感知热路径 + 破绽检测委托，内含写回）一律不得被事务包住；
-     * 落库由各仓储短事务承担（shift_log 行 / actor_state 行独立提交）。
+     * Persona and mask chain: the persona shift evaluation, a seconds-long AI verdict, and the social mask PAD
+     * computation, which sits on the perception hot path, delegates to breach detection, and writes back, must
+     * never be wrapped in a transaction. Persistence is served by the short transactions of the repositories,
+     * which commit the shift log row and the state row independently.
      */
     @Test
     @DisplayName("G3 人格偏移评估与面具表达计算不得带 @Transactional（AI 判定与感知热路径在事务外）")
@@ -209,9 +231,11 @@ class AiCallOutsideTransactionTest {
     }
 
     /**
-     * O6 轨道 G4（2026-09-22）追加入网：婚育链路（心动/求婚/生育意愿 AI 判定 + 婚礼叙事 + 新生儿
-     * 起名/外貌 AI）与新生儿七步流程、婴儿档案分阶段揭示（复用 AI 补全缺失维）一律不得被事务包住；
-     * 落库由各仓储短事务承担（ROMANTIC/MARRIAGE 边、谱系边、基因行、新生儿行各自独立提交）。
+     * Reproduction chain: the AI verdicts of attraction, proposal, and fertility, the wedding narrative, and the
+     * newborn naming and appearance calls, together with the seven step newborn flow and the staged reveal of
+     * the infant profile, which reuses AI completion of missing dimensions, must never be wrapped in a
+     * transaction. Persistence is served by the short transactions of the repositories, which commit the
+     * romantic and marriage edges, the pedigree edges, the genome row, and the newborn row independently.
      */
     @Test
     @DisplayName("G4 婚育/新生儿/婴儿揭示链路不得带 @Transactional（AI 判定与叙事在事务外）")
@@ -219,8 +243,8 @@ class AiCallOutsideTransactionTest {
         Class<?> marriage = Class.forName("com.holzyn.actor.domain.growth.romance.MarriageService");
         assertNoTransaction(marriage, "dailyCheck", Long.class, Long.class);
         assertNoTransaction(marriage, "performWedding", Long.class,
-                Class.forName("com.holzyn.actor.shared.dto.NpcDiagnosticView"),
-                Class.forName("com.holzyn.actor.shared.dto.NpcDiagnosticView"), Long.class);
+                Class.forName("com.holzyn.actor.shared.dto.character.NpcDiagnosticView"),
+                Class.forName("com.holzyn.actor.shared.dto.character.NpcDiagnosticView"), Long.class);
         Class<?> offspring = Class.forName("com.holzyn.actor.domain.growth.genetic.OffspringGenerator");
         assertNoTransaction(offspring, "createOffspring", Long.class, String.class, String.class, Long.class);
         Class<?> bootstrap = Class.forName("com.holzyn.actor.domain.growth.persona.PersonaBootstrapService");
@@ -231,9 +255,10 @@ class AiCallOutsideTransactionTest {
     }
 
     /**
-     * N 轨道 N1（2026-09-22）追加入网：决策模型 判定调用同样是 AI 调用（HTTP 秒级/毫秒级网络等待），
-     * 任何含它的公开方法不得带 @Transactional——否则判定调用在事务内同样长期持 actor_state 行锁，
-     * 违反 2026-09-21 固化的架构不变量（含 AI 调用的方法一律无事务，AiCallOutsideTransactionTest 守护）。
+     * Decision model calls are AI calls too, since they wait on the network for milliseconds to seconds, so no
+     * public method that contains one may carry a transactional annotation. Otherwise the call holds the state
+     * row lock for a long time inside the transaction, which violates the architecture invariant that methods
+     * containing an AI call use no transaction.
      */
     @Test
     @DisplayName("N1 决策模型 判定客户端不得带 @Transactional（决策模型 调用同样是 AI 调用）")
@@ -244,12 +269,16 @@ class AiCallOutsideTransactionTest {
         assertNoTransaction(decisionClient, "evaluateOnce",
                 Long.class, Long.class, Long.class, String.class, Class.forName("java.util.List"));
         assertNoTransaction(decisionClient, "healthCheck", Long.class, Long.class);
+        Class<?> textDecision = Class.forName("com.holzyn.actor.ai.decision.text.TextDecisionClient");
+        assertNoTransaction(textDecision, "evaluate",
+                Long.class, Long.class, Long.class, String.class, Class.forName("java.util.List"));
     }
 
     /**
-     * N 轨道 N2（2026-09-22）追加入网：决策模型 A/B 批跑编排（runBatch 内含 决策模型 evaluate +
-     * Qwen 同题型重问 + Judge 评分三路 AI 调用）与 Qwen 重问客户端（chat 网关调用）——
-     * 一律不得带 @Transactional；落库由仓库短事务各自承担（compareOne/judgeOne 内逐样本 save）。
+     * Decision model A/B batch orchestration, which chains the evaluate call of the decision model, a Qwen
+     * re-ask of the same question, and judge scoring, together with the Qwen re-ask client that calls the chat
+     * gateway, must carry no transactional annotation. Persistence is served by the short transactions of the
+     * repositories, which save one sample at a time while comparing and scoring.
      */
     @Test
     @DisplayName("N2 决策模型 A/B 批跑与 Qwen 重问不得带 @Transactional（三路 AI 调用在事务外）")
@@ -263,10 +292,11 @@ class AiCallOutsideTransactionTest {
     }
 
     /**
-     * N 轨道 N3（2026-09-24）追加入网：判定类落地统一框架（ai/decision/decision）——
-     * 判定门三题型/批量（决策模型 evaluate 调用）、社交意愿门控（决策模型 + 升级 Qwen 双 AI 调用）、
-     * 拒绝连锁（情绪异步评估 AI 路径）、G4 三插拔点 + G3 面具两点 + 仲裁 + 护栏判定类
-     * （全部经判定门走 AI）一律不得带 @Transactional；落库由各仓储短事务承担。
+     * Unified decision framework: the three decision question types and the batch form, the social willingness
+     * gate with both the decision model and the Qwen escalation, the rejection cascade with its asynchronous
+     * emotion evaluation, the three reproduction points, the two mask points, arbitration, and the guard rail
+     * verdicts all go through AI, so none of them may carry a transactional annotation, and persistence is
+     * served by the short transactions of the repositories.
      */
     @Test
     @DisplayName("N3 判定类落地全链路不得带 @Transactional（决策模型 判定 + 升级 Qwen + 拒绝连锁）")
@@ -280,8 +310,9 @@ class AiCallOutsideTransactionTest {
                 Class.forName("com.holzyn.actor.ai.decision.DecisionState"), String.class);
         assertNoTransaction(gate, "booleanDecisions", Long.class, String.class, Class.forName("java.util.Map"),
                 String.class);
-        // 归属改判：SocialWillingnessGate 已随判定层搬入 decision 域（ai.decision.social），
-        // 包名跟着改；断言的仍然是「evaluate / evaluateBatch 不得带 @Transactional」。
+        // Ownership changed: the social willingness gate moved into the decision domain together with the
+        // decision layer, so the package name follows, while the assertion is still that evaluate and evaluate
+        // batch carry no transactional annotation.
         Class<?> social = Class.forName("com.holzyn.actor.ai.decision.social.SocialWillingnessGate");
         assertNoTransaction(social, "evaluate", Long.class, Long.class, String.class, String.class);
         assertNoTransaction(social, "evaluateBatch", Long.class, Class.forName("java.util.Map"));
@@ -291,7 +322,7 @@ class AiCallOutsideTransactionTest {
         Class<?> escalation = Class.forName("com.holzyn.actor.ai.decision.gate.DecisionEscalationClient");
         assertNoTransaction(escalation, "ask", Long.class, Long.class, String.class, String.class,
                 String.class, Class.forName("com.holzyn.actor.ai.decision.DecisionQuestion"));
-        // G4 三插拔点判定类（随 growth 收口，判定改走 DecisionGatePort）
+        // The three reproduction verdicts, now routed through the decision gate port.
         Class<?> romance = Class.forName("com.holzyn.actor.domain.growth.romance.RomanceAttractionJudge");
         assertNoTransaction(romance, "decide",
                 Class.forName("com.holzyn.actor.domain.growth.romance.RomanceDecisions$AttractionContext"));
@@ -301,28 +332,29 @@ class AiCallOutsideTransactionTest {
         Class<?> fertility = Class.forName("com.holzyn.actor.domain.growth.romance.FertilityJudge");
         assertNoTransaction(fertility, "decide",
                 Class.forName("com.holzyn.actor.domain.growth.romance.RomanceDecisions$FertilityContext"));
-        // G3 面具两点判定类
+        // The two mask verdicts.
         Class<?> maskCtx = Class.forName("com.holzyn.actor.domain.growth.mask.MaskContextJudge");
         assertNoTransaction(maskCtx, "decide", Long.class, String.class, String.class, String.class);
         Class<?> maskBreach = Class.forName("com.holzyn.actor.domain.growth.mask.MaskBreachJudge");
         assertNoTransaction(maskBreach, "detect", Long.class, String.class, String.class, String.class,
                 String.class);
-        // 仲裁 + 护栏
+        // Arbitration and guard rails.
         Class<?> negotiate = Class.forName("com.holzyn.actor.ai.decision.gate.NegotiateJudge");
         assertNoTransaction(negotiate, "decide", Long.class, Long.class, String.class);
         Class<?> guard = Class.forName("com.holzyn.actor.ai.decision.gate.GuardSemanticJudge");
         assertNoTransaction(guard, "check", Long.class, String.class, String.class);
-        // 既有实现类委托入口（决策模型 判定 + Qwen 判定都在内）
+        // Delegating entry points of the existing implementations, which cover both the decision model verdict
+        // and the Qwen verdict.
         Class<?> aiRomance = Class.forName("com.holzyn.actor.domain.growth.romance.AiRomanceDecisionSource");
         assertNoTransaction(aiRomance, "decide",
                 Class.forName("com.holzyn.actor.domain.growth.romance.RomanceDecisions$AttractionContext"));
     }
 
     /**
-     * N 轨道 N4（2026-09-25）追加入网：空间候选选择链路——判定编排（SpaceDecisionServiceUtils.decide
-     * 内含 precondition 语义 boolean 批量 + 行动 choice 一次前向 = 决策模型 调用）与判定门混合批量
-     * （mixedDecisions）一律不得带 @Transactional；NpcStateService.decideCrowdAction 与
-     * DecisionService.generateDecision 既有断言已覆盖两个接入点的公开入口。
+     * Spatial candidate selection: the decision orchestration, which runs a batch of semantic boolean
+     * preconditions and one forward pass over the action choices through the decision model, and the mixed
+     * decision batch of the gate must carry no transactional annotation. The existing assertions already cover
+     * the public entry points of the crowd action decision and the general decision generation.
      */
     @Test
     @DisplayName("N4 空间候选选择链路不得带 @Transactional（混合批量一次前向 = 决策模型 调用）")
@@ -332,20 +364,20 @@ class AiCallOutsideTransactionTest {
                 Class.forName("com.holzyn.actor.ai.decision.DecisionState"), Class.forName("java.util.Map"));
         Class<?> utils = Class.forName("com.holzyn.actor.domain.growth.space.SpaceDecisionServiceUtils");
         assertNoTransaction(utils, "decide",
-                Class.forName("com.holzyn.actor.shared.port.DecisionGatePort"),
+                Class.forName("com.holzyn.actor.shared.port.decision.DecisionGatePort"),
                 Long.class, Long.class, Class.forName("java.util.List"),
                 Class.forName("com.holzyn.actor.domain.growth.space.SpacePreconditionEvaluator$Context"),
                 String.class);
     }
 
     /**
-     * N 轨道 N5（2026-09-26）追加入网：认知注意力 + 高频微决策全链路——每 tick 全 NPC 批量
-     * （tickAsync 内含 决策模型 判定门 mixedBatchDecisions 两次前向）、事件×NPC 相关度批量
-     * （eventRelevanceAsync）、事件驱动重算触发（SpaceTriggerJudge 三检测点 + 关系变化量评估，
-     * 检测点可能从 @Transactional 栈内异步提交）、意外事件判定（AccidentJudge.onEvent，accident
-     * 场景默认关仅调试开）、persona_shift 初判（PersonalityShiftService.assess 已有断言，补
-     * assessAsync/cycleCheck 入口）与判定门混合批量（mixedBatchDecisions）——一律不得带
-     * @Transactional；落库由各仓储短事务承担。
+     * Cognitive attention and high-frequency micro decisions: the per tick batch for every NPC, which runs two
+     * forward passes of the gate, the event relevance batch, the event-driven recompute trigger with its three
+     * detection points and relationship delta evaluation, where a detection point may be submitted
+     * asynchronously from inside a transactional stack, the accident verdict, which is disabled by default and
+     * opened only for debugging, the persona shift assessment with its asynchronous and cycle check entry points,
+     * and the mixed batch of the gate. None of them may carry a transactional annotation, and persistence is
+     * served by the short transactions of the repositories.
      */
     @Test
     @DisplayName("N5 认知 LOD + 高频微决策 + 事件驱动重算全链路不得带 @Transactional")
@@ -356,7 +388,7 @@ class AiCallOutsideTransactionTest {
         Class<?> attention = Class.forName("com.holzyn.actor.domain.growth.attention.CognitiveAttentionService");
         assertNoTransaction(attention, "tickAsync", Long.class, Long.class);
         assertNoTransaction(attention, "eventRelevanceAsync", Long.class,
-                Class.forName("com.holzyn.actor.shared.dto.WorldEventView"));
+                Class.forName("com.holzyn.actor.shared.dto.world.WorldEventView"));
         Class<?> trigger = Class.forName("com.holzyn.actor.domain.growth.space.SpaceTriggerJudge");
         assertNoTransaction(trigger, "onEmotionEval", Long.class, String.class, String.class,
                 String.class, Double.class, Long.class);
@@ -368,28 +400,31 @@ class AiCallOutsideTransactionTest {
                 String.class, String.class, int.class, Long.class);
         Class<?> accident = Class.forName("com.holzyn.actor.domain.growth.evolution.AccidentJudge");
         assertNoTransaction(accident, "onEvent",
-                Class.forName("com.holzyn.actor.shared.dto.WorldEventView"));
+                Class.forName("com.holzyn.actor.shared.dto.world.WorldEventView"));
         Class<?> shift = Class.forName("com.holzyn.actor.domain.growth.evolution.PersonalityShiftService");
         assertNoTransaction(shift, "assessAsync", Long.class, String.class, String.class, Long.class);
         assertNoTransaction(shift, "cycleCheck", Long.class, Long.class);
     }
 
     /**
-     * P0-2 记忆写并发治理（2026-09-28）追加入网：记忆域与编年史域的 AI 长链路——反思
-     * （reflection 约 48s + 嵌套 L3 自编辑约 82s）、L1→L2/L2→L3 蒸馏、L1 渐进模糊/睡眠清洗/琐事合并、
-     * 编年史即时/每日提炼 + 实体状态判定——一律不得带 @Transactional。旧实现把 AI 包在事务里
-     * （反思事务内嵌套第二轮 AI；蒸馏/模糊/清洗在单事务内跨条目持锁），实测 79 次
-     * {@code Timeout trying to lock table "actor_memory"} + 26 次反思失败（重试再付 AI 费）。
-     * 写阶段改由下游短事务承担（recordReflection/recheckMemories/downgradeEvidence/save 等，
-     * 正向断言见 {@code MemoryWritePhaseShortTransactionTest}）。
+     * Memory write concurrency: the long AI chains of the memory and chronicle domains, namely reflection at
+     * about 48 seconds with a nested L3 self edit at about 82, L1 to L2 and L2 to L3 distillation, L1 gradual
+     * fuzzing with sleep cleanup and trivia merging, and chronicle instant and daily distillation with entity
+     * state verdicts, must carry no transactional annotation. The old implementation wrapped the AI in
+     * transactions, nesting a second AI round inside the reflection transaction and holding locks across entries
+     * during distillation, fuzzing, and cleanup, which produced 79 lock timeouts on the memory table and 26
+     * failed reflections that paid for the AI call again on retry. The write phase is served by short downstream
+     * transactions such as recording a reflection, rechecking memories, downgrading evidence, and saving; the
+     * positive assertions live in the memory write phase short transaction test.
      */
     @Test
     @DisplayName("P0-2 记忆/编年史 AI 链路不得带 @Transactional（反思/蒸馏/模糊/清洗/提炼）")
     void memoryAiChainsAreNotTransactional() throws Exception {
-        // 反思链：AI1 + AI2 都在事务外（AI2 经 AfterCommit 提交后执行）
+        // Reflection chain: both AI rounds run outside the transaction, and the second one runs after commit.
         Class<?> reflection = Class.forName("com.holzyn.actor.domain.agent.learning.ReflectionService");
         assertNoTransaction(reflection, "reflect", Long.class, String.class, Long.class);
-        // 蒸馏链：L1→L2 / L2→L3 扫描与单条（AI 在事务外，写阶段仓库 save 短事务）
+        // Distillation chain: the L1 to L2 and L2 to L3 scans and the single entry variants, with the AI outside
+        // the transaction and a short save transaction in the write phase.
         Class<?> distill = Class.forName("com.holzyn.actor.domain.memory.service.MemoryDistillService");
         assertNoTransaction(distill, "scanL1toL2", Long.class, Long.class);
         assertNoTransaction(distill, "distillL1toL2", Long.class,
@@ -397,7 +432,8 @@ class AiCallOutsideTransactionTest {
         assertNoTransaction(distill, "scanL2toL3", Long.class, Long.class);
         assertNoTransaction(distill, "consolidateL2toL3", Long.class,
                 Class.forName("com.holzyn.actor.domain.memory.entity.ActorMemory"), Long.class);
-        // 模糊/睡眠清洗链：渐进模糊（AI scene=memory_fuzz）、睡眠清洗（蒸馏+琐事合并 AI）、琐事合并（AI）
+        // Fuzz and sleep cleanup chain: gradual fuzzing, sleep cleanup combining distillation and trivia merging,
+        // and trivia merging itself, each with its own AI call.
         Class<?> fuzz = Class.forName("com.holzyn.actor.domain.memory.service.L1FuzzificationService");
         assertNoTransaction(fuzz, "scanDueFuzz", Long.class, Long.class);
         assertNoTransaction(fuzz, "fuzzOne", Long.class,
@@ -407,7 +443,8 @@ class AiCallOutsideTransactionTest {
         assertNoTransaction(fuzz, "sleepCleanup", Long.class, String.class, Long.class);
         assertNoTransaction(fuzz, "mergeTrivia", Long.class, String.class, Class.forName("java.util.List"),
                 Long.class);
-        // 编年史链：即时/每日提炼 + 实体状态判定 + 巩固补漏（AI 在事务外，落库逐条短事务）
+        // Chronicle chain: instant and daily distillation, entity state verdicts, and consolidation backfill,
+        // with the AI outside the transaction and one short transaction per persisted row.
         Class<?> worldMem = Class.forName("com.holzyn.actor.domain.world.service.WorldMemoryService");
         assertNoTransaction(worldMem, "instantDistill", Long.class, Long.class,
                 Class.forName("com.holzyn.actor.domain.world.entity.ActorEvent"));
@@ -418,9 +455,8 @@ class AiCallOutsideTransactionTest {
     }
 
     /**
-     * 位置移动与地图生成系统 M1（2026-10-06）追加入网：世界地图生成编排
-     * （world_map_generate AI 调用，秒级~分钟级）不得带 @Transactional；
-     * 落库由 WorldMapPersistService.persist 短事务承担。
+     * World map generation orchestration, whose AI call takes seconds to minutes, must carry no transactional
+     * annotation, and persistence is served by the short transaction of the world map persistence service.
      */
     @Test
     @DisplayName("M1 世界地图生成编排不得带 @Transactional（AI 生成在事务外，落库分层）")
@@ -432,10 +468,10 @@ class AiCallOutsideTransactionTest {
     }
 
     /**
-     * 位置移动与地图生成系统 M3（2026-10-06）追加入网：途中轻量交互触发
-     * （MoveEncounterService.maybeEncounter——AI 判定 scene=move_encounter 秒级调用）
-     * 不得带 @Transactional（AI 在虚拟线程事务外执行，落库由仓库短事务承担；
-     * MovementService.cancelMove 亦保持零事务供引擎热路径调用）。
+     * Encounter trigger on the way, whose AI verdict is a seconds-long call, must carry no transactional
+     * annotation. The AI runs outside any transaction on a virtual thread, persistence is served by the short
+     * transactions of the repositories, and the movement cancel method keeps no transaction either so that the
+     * engine hot path can call it.
      */
     @Test
     @DisplayName("M3 途中轻量交互不得带 @Transactional（AI 判定在事务外，落库分层）")
@@ -448,10 +484,11 @@ class AiCallOutsideTransactionTest {
     }
 
     /**
-     * M3（2026-10-06）之后新增（2026-10-08）：世界常识摘要（V2.0 段 1A，world_common_knowledge）——
-     * 依最新世界观 AI 提炼 300-500 字精炼常识（chat 网关调用，秒级）由世界观保存提交后
-     * （afterCommit）与定期扫描触发，一律不得带 @Transactional；落库由
-     * {@code worldSettingRepository.saveAndFlush} 短事务承担（对齐世界设定知识同步先例）。
+     * World common knowledge summary: a refined 300 to 500 character summary distilled by AI from the latest
+     * worldview, a seconds-long chat gateway call, is triggered after the worldview save commits and by the
+     * periodic scan, so it must carry no transactional annotation. Persistence is served by the short
+     * transaction of the world setting repository save, following the precedent of the world setting knowledge
+     * synchronisation.
      */
     @Test
     @DisplayName("世界常识摘要生成/定期扫描不得带 @Transactional（AI 提炼在事务外，落库分层）")
@@ -462,11 +499,10 @@ class AiCallOutsideTransactionTest {
     }
 
     /**
-     * 世界初始化重构（2026-10-20）入网：初始化向导的单步执行
-     * （{@code WorldInitService.runStep} 内含角色卡/普通NPC/关系/世界时间等 AI 调用）
-     * 与一键链路 {@code runInit} 一样，一律不得带 {@code @Transactional}；
-     * 世界名/简介建议（{@code WorldMetaSuggestService.suggest}，scene=world_meta_suggest）
-     * 同样不得带事务——落库由 {@code ProjectService.applyWorldMeta} 的短事务承担。
+     * World initialisation: both the single step execution of the setup wizard, which runs the character card,
+     * ordinary NPC, relationship, and world time AI calls, and the one-click chain must carry no transactional
+     * annotation. The world name and introduction suggestion call is equally free of transactions, and
+     * persistence is served by the short transaction that applies the world metadata.
      */
     @Test
     @DisplayName("世界初始化单步执行与世界名生成不得带 @Transactional（AI 在事务外，落库分层）")
@@ -480,9 +516,9 @@ class AiCallOutsideTransactionTest {
     }
 
     /**
-     * 项目级 AI 助手（2026-10-10 · M1+M2）追加入网：对话编排
-     * （AssistantChatService.chat——工具决策 jsonMode 调用 + 最终回答流式调用均为秒级~分钟级 AI）
-     * 一律不得带 @Transactional；落库由 AssistantSessionService 短事务承担。
+     * Project level assistant: the dialogue orchestration, which makes a JSON mode tool decision call and a
+     * streaming final answer call lasting seconds to minutes, must carry no transactional annotation, and
+     * persistence is served by the short transaction of the assistant session service.
      */
     @Test
     @DisplayName("项目级 AI 助手对话编排不得带 @Transactional（工具循环与流式回答在事务外）")
@@ -493,11 +529,11 @@ class AiCallOutsideTransactionTest {
     }
 
     /**
-     * 项目级 AI 助手（2026-10-12 · M3+M4）追加入网：世界干预服务
-     * （AssistantInterventionService.plan/confirm/revise——执行路径会触发 AI：插话回复
-     * RoleplayService.sendMessage 流式生成、触发行动 AgentRuntime.triggerAction 决策；
-     * M5 修改后执行 revise 同样经 execute 触发同类 AI）
-     * 一律不得带 @Transactional；落库由干预计划仓库/会话服务各自短事务承担。
+     * World intervention service of the project level assistant: planning, confirming, and revising all reach AI
+     * on the execution path, since a reply is generated by the streaming roleplay call and an action is triggered
+     * through the agent runtime decision, and revising executes through the same path, so none of them may carry
+     * a transactional annotation. Persistence is served by the short transactions of the intervention plan
+     * repository and the session service.
      */
     @Test
     @DisplayName("项目级 AI 助手世界干预不得带 @Transactional（执行路径触发插话回复与行动决策 AI）")
@@ -512,9 +548,9 @@ class AiCallOutsideTransactionTest {
     }
 
     /**
-     * 对谈模式（2026-10-12 · M1 对谈地基）追加入网：单聊编排
-     * （DialogueChatService.chat——SSE 流式回复 scene=dialogue_reply，秒级 AI）
-     * 一律不得带 @Transactional；落库由 DialogueMessageService 短事务承担。
+     * Dialogue mode: single chat orchestration, which streams the reply over SSE at scene dialogue_reply for
+     * seconds at a time, must carry no transactional annotation, and persistence is served by the short
+     * transaction of the dialogue message service.
      */
     @Test
     @DisplayName("对谈单聊编排不得带 @Transactional（SSE 流式回复 AI 在事务外）")
@@ -525,9 +561,8 @@ class AiCallOutsideTransactionTest {
     }
 
     /**
-     * 对谈模式（2026-10-12 · M1 对谈地基）追加入网：AI 动态开场白
-     * （DialogueGreetingService.generate——scene=dialogue_greeting，秒级 AI）
-     * 一律不得带 @Transactional；落库由 DialogueMessageService 短事务承担。
+     * Dialogue mode: the AI generated opening line, a seconds-long call, must carry no transactional annotation,
+     * and persistence is served by the short transaction of the dialogue message service.
      */
     @Test
     @DisplayName("对谈 AI 动态开场白不得带 @Transactional（开场白 AI 在事务外）")
@@ -537,9 +572,9 @@ class AiCallOutsideTransactionTest {
     }
 
     /**
-     * 对谈模式（2026-10-12 · M2 前端聊天 UI 单聊闭环）追加入网：重写一条角色回复
-     * （DialogueChatService.regenerate——复用 dialogue_reply 流式生成，秒级 AI）
-     * 一律不得带 @Transactional；截断/落库由 DialogueMessageService 短事务承担。
+     * Rewriting one character reply, which reuses the streaming reply generation, must carry no transactional
+     * annotation, and truncation and persistence are served by the short transaction of the dialogue message
+     * service.
      */
     @Test
     @DisplayName("对谈重写回复不得带 @Transactional（重写 AI 在事务外）")
@@ -550,10 +585,9 @@ class AiCallOutsideTransactionTest {
     }
 
     /**
-     * 对谈模式（2026-10-12 · M4 记忆/世界书等价物+上下文管理增强）追加入网：
-     * 滚动窗口自动摘要（DialogueSummaryService.maybeSummarize——scene=dialogue_summary，
-     * 超窗时秒级 AI 摘要）一律不得带 @Transactional；摘要写回由
-     * DialogueSessionService.updateSummary 短事务承担。
+     * Automatic summary of the rolling window, a seconds-long AI summary once the window overflows, must carry no
+     * transactional annotation, and the summary write-back is served by the short transaction of the dialogue
+     * session update.
      */
     @Test
     @DisplayName("对谈滚动窗口自动摘要不得带 @Transactional（摘要 AI 在事务外，写回短事务）")
@@ -563,10 +597,9 @@ class AiCallOutsideTransactionTest {
     }
 
     /**
-     * 对谈模式（2026-10-13 · M5 群聊）追加入网：群聊回复编排
-     * （DialogueGroupChatService.groupChat——scene=dialogue_group_reply，逐角色独立
-     * AI 调用串行流式）一律不得带 @Transactional；玩家/角色消息落库由
-     * DialogueMessageService 短事务承担。
+     * Group chat reply orchestration, which streams one AI call per character in sequence, must carry no
+     * transactional annotation, and persistence of player and character messages is served by the short
+     * transaction of the dialogue message service.
      */
     @Test
     @DisplayName("对谈群聊回复编排不得带 @Transactional（逐角色 AI 在事务外，落库短事务）")
@@ -577,9 +610,9 @@ class AiCallOutsideTransactionTest {
     }
 
     /**
-     * 对谈模式（2026-10-13 · M5 群聊）追加入网：群聊开场白
-     * （DialogueGreetingService.generateGroup——按在场角色逐人生成，秒级 AI）
-     * 一律不得带 @Transactional；开场白落库由 DialogueMessageService 短事务承担。
+     * Group chat opening lines, generated one character at a time for those present, must carry no transactional
+     * annotation, and persistence of the opening lines is served by the short transaction of the dialogue message
+     * service.
      */
     @Test
     @DisplayName("对谈群聊开场白不得带 @Transactional（逐角色开场 AI 在事务外）")
@@ -589,11 +622,9 @@ class AiCallOutsideTransactionTest {
     }
 
     /**
-     * 对谈模式（2026-10-13 · M6 沉淀收尾）追加入网：沉淀确认卡片
-     * （DialogueConsolidationService.preview——scene=dialogue_consolidation，jsonMode
-     * 非流式抽取，秒级 AI）一律不得带 @Transactional；落库由 apply 阶段的
-     * PlayerProfileService.applyConsolidatedRelation / AgentMemoryService.recordObservation /
-     * DialogueSessionService.markConsolidated 各自短事务承担。
+     * Consolidation confirmation card, a non-streaming JSON mode extraction of a few seconds, must carry no
+     * transactional annotation. Persistence is served by the short transactions of the apply stage, namely
+     * applying the consolidated relation, recording the observation, and marking the session consolidated.
      */
     @Test
     @DisplayName("对谈沉淀确认卡片不得带 @Transactional（AI 抽取在事务外，落库分层短事务）")
@@ -603,13 +634,30 @@ class AiCallOutsideTransactionTest {
     }
 
     /**
-     * 世界地图生成管线 V1.1（S0 档案 / S2 资产 / S3 拓扑各一次 AI 调用，秒级~分钟级）追加入网：
-     * 编排器 {@code MapGenOrchestrator#run}（含全部 AI 与数秒的重算）与三个阶段服务必须无事务；
-     * 落库由 {@code MapPersistService} 的短事务承担（每阶段一次，几十毫秒）。
+     * Player reply candidates: one short JSON call per character turn, on both the talk-session and the
+     * chat-page path. The generation entry points must carry no transactional annotation, since the
+     * repository read for context and the two single-row writes are served by the table owners' short
+     * transactions.
+     */
+    @Test
+    @DisplayName("候选回复生成不得带 @Transactional（AI 在事务外，落库交给两个短事务入口）")
+    void replySuggestionIsNotTransactional() throws Exception {
+        Class<?> suggestion = Class.forName("com.holzyn.actor.domain.dialogue.service.ReplySuggestionService");
+        assertNoTransaction(suggestion, "suggestForDialogue", Long.class, Long.class, Long.class);
+        assertNoTransaction(suggestion, "suggestForConversation", Long.class, Long.class);
+    }
+
+    /**
+     * World map generation pipeline, where the profile, asset, and topology stages each make one AI call of
+     * seconds to minutes, added to the guarded set. The orchestrator run method, which contains all AI work plus
+     * a recompute of several seconds, and the three stage services must carry no transaction, and persistence is
+     * served by the short transaction of the map persistence service, one per stage, lasting tens of
+     * milliseconds.
      *
-     * <p>这条断言的环境独特性：{@code run} 是包私有的（只允许经 {@code generate/rerunStage}
-     * 提交到线程池执行），所以这里用 {@code getDeclaredMethod} 取——不能用 {@code getMethod}，
-     * 否则测试会因为「找不到方法」直接红，而不是真的检查了注解。</p>
+     * The environment makes this assertion unusual: the run method is package private and may only be submitted
+     * to the thread pool through the generate and rerun entry points, so it is taken with the declared method
+     * lookup. The ordinary lookup would make the test fail with a missing method instead of really checking the
+     * annotation.
      */
     @Test
     @DisplayName("V1.1 地图管线编排与三个阶段服务不得带 @Transactional（三次 AI 在事务外）")
@@ -626,8 +674,9 @@ class AiCallOutsideTransactionTest {
                 "build", Long.class, long.class);
         assertNoTransaction(Class.forName("com.holzyn.actor.domain.mapgen.service.MapAssetPolicyService"),
                 "build", Long.class, Class.forName("com.holzyn.actor.domain.mapgen.model.MapProfile"));
-        // 注意：MapRoadPlanService#build 在 V1.3 增加了第 8 个参数 townRadius（米）——
-        // 反射签名必须跟着走，否则这里会 NoSuchMethod 而不是「检查通过」，等于把护栏关掉。
+        // The road plan builder gained an eighth parameter carrying the town radius in metres, so the reflective
+        // signature must follow it; otherwise this fails with a missing method instead of a passing check, which
+        // would silently switch the guard off.
         assertNoTransaction(Class.forName("com.holzyn.actor.domain.mapgen.service.MapRoadPlanService"),
                 "build", Long.class,
                 Class.forName("com.holzyn.actor.domain.mapgen.algo.TerrainData"),
@@ -637,8 +686,8 @@ class AiCallOutsideTransactionTest {
     }
 
     /**
-     * V1.1.4 时间性审计：探针逐条调用 AI（temporal_probe），整批与单条都不得带事务；
-     * 唯一写库是 actor_temporal_probe 的短事务 save。
+     * Temporal audit: the probe calls AI once per entry, so neither the batch form nor the single form may carry
+     * a transaction, and the only write is the short transaction that saves the probe row.
      */
     @Test
     @DisplayName("时间性审计服务不得带 @Transactional（探针内含 AI 调用）")
@@ -653,45 +702,19 @@ class AiCallOutsideTransactionTest {
     }
 
     /**
-     * 陪伴对话：一轮里有一次 AI 调用，期间还要按节奏等待（最长十几秒）。这两段都不能在事务里——
-     * 用户消息、她的回复、记忆各自走短事务，AI 与等待发生在它们之间。
+     * Narrative director: the day boundary makes two model calls, one for the beat plan and one for
+     * the day story. Neither half may carry a transaction, because a slow answer would hold the
+     * line and beat rows while the whole world keeps ticking.
      */
     @Test
-    @DisplayName("陪伴对话编排不得带 @Transactional（AI 与节奏等待都在事务外）")
-    void companionChatIsNotTransactional() throws Exception {
-        Class<?> chat = Class.forName("com.holzyn.actor.domain.companion.chat.CompanionChatService");
-        assertNoTransaction(chat, "chat", long.class, String.class,
-                Class.forName("com.holzyn.actor.domain.companion.chat.CompanionChatService$ChatSink"));
-        assertNoTransaction(chat, "regenerate", long.class,
-                Class.forName("com.holzyn.actor.domain.companion.chat.CompanionChatService$ChatSink"));
+    @DisplayName("叙事导演日界编排不得带 @Transactional（节拍计划与今日故事两处 AI 在事务外）")
+    void narrativeDirectorIsNotTransactional() throws Exception {
+        Class<?> director = Class.forName("com.holzyn.actor.domain.world.narrative.service.NarrativeDirector");
+        assertNoTransaction(director, "prepareDay", Long.class, long.class, long.class, long.class);
+        assertNoTransaction(director, "finishDay", Long.class, long.class, long.class);
     }
 
-    /**
-     * 陪伴生活面的三处 AI 调用：心情判定、日记、独处笔记。
-     *
-     * <p>三者的写库都在别的服务里（`CompanionLifeService#applyMood` / `CompanionDiaryRepository` /
-     * `CompanionNoteRepository`），本行只负责"调模型 + 解析 + 交给写入口"。把它们放进事务，
-     * 一次日记生成就会抱着配对角色的行锁等模型返回。</p>
-     */
-    @Test
-    @DisplayName("陪伴生活面的 AI 编排不得带 @Transactional")
-    void companionLifeAiIsNotTransactional() throws Exception {
-        Class<?> profile = Class.forName("com.holzyn.actor.domain.companion.entity.CompanionProfile");
-
-        Class<?> judge = Class.forName("com.holzyn.actor.domain.companion.life.CompanionMoodJudge");
-        assertNoTransaction(judge, "judge", profile, long.class, java.util.List.class, String.class, String.class,
-                Long.class);
-
-        Class<?> diary = Class.forName("com.holzyn.actor.domain.companion.life.CompanionDiaryService");
-        assertNoTransaction(diary, "write", profile, Class.forName("java.time.LocalDate"), long.class);
-        assertNoTransaction(diary, "writeIfDue", profile, long.class);
-
-        Class<?> note = Class.forName("com.holzyn.actor.domain.companion.life.CompanionNoteService");
-        assertNoTransaction(note, "write", profile, long.class);
-        assertNoTransaction(note, "maybeWrite", profile, long.class);
-    }
-
-    /** 断言指定公开方法存在且未标注 @Transactional（方法不存在则测试失败，防止签名漂移后静默放过）。 */
+    /** Asserts that the named public method exists and carries no transactional annotation; a missing method fails the test, so a signature change cannot silently let it through. */
     private void assertNoTransaction(Class<?> type, String name, Class<?>... params) throws Exception {
         Method m = type.getMethod(name, params);
         assertNull(m.getAnnotation(Transactional.class),

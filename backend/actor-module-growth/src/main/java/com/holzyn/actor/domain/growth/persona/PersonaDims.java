@@ -93,16 +93,28 @@ public final class PersonaDims {
     public static class Property {
         /** 房宅描述 */
         private String house;
-        /** 水田亩数 */
-        private Double landMu;
-        /** 存粮（石） */
-        private Double grainShi;
-        /** 现钱（贯） */
-        private Double moneyGuan;
+        /** 田产数量（单位见 landUnit） */
+        private Double land;
+        /** 田产单位（mu / sqm / acre…，由世界时代决定） */
+        private String landUnit;
+        /** 存粮数量（单位见 storesUnit） */
+        private Double stores;
+        /** 存粮单位（shi / kg…） */
+        private String storesUnit;
+        /** 现钱数量（单位见 cashUnit） */
+        private Double cash;
+        /** 货币单位（yuan / guan / credit…） */
+        private String cashUnit;
         /** 传家物/珍贵持有物 */
         private List<String> heirlooms = new ArrayList<>();
         /** 备注 */
         private String notes;
+        /** 旧档字段：水田亩数，只为读回历史档案保留，新档案不再写入 */
+        private Double landMu;
+        /** 旧档字段：存粮（石），只为读回历史档案保留 */
+        private Double grainShi;
+        /** 旧档字段：现钱（贯），只为读回历史档案保留 */
+        private Double moneyGuan;
     }
 
     //

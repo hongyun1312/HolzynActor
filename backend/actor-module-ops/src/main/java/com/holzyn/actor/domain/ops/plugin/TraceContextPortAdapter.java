@@ -20,7 +20,7 @@ package com.holzyn.actor.domain.ops.plugin;
 
 import com.holzyn.actor.domain.debug.service.AiCallContext;
 import com.holzyn.actor.domain.ops.trace.TraceContext;
-import com.holzyn.actor.shared.dto.AiChatResult;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
 import com.holzyn.actor.shared.port.TraceContextPort;
 
 import java.util.function.Supplier;
@@ -41,9 +41,9 @@ import java.util.function.Supplier;
  * <p><b>行为等价性</b>：两个方法都是 1:1 直调，不加工、不吞异常、不补默认值。
  * 追踪未开启时上下文自己静默跳过——本类不得引入第二种「是否记录」的判断。</p>
  *
- * <p><b>R4b-B3</b>：追踪动作已改为直调 {@code domain.ops.trace.TraceContext}（唯一状态源；R8-M5 从 actor-support 归位到 ops）；
+ * <p><b></b>：追踪动作已改为直调 {@code domain.ops.trace.TraceContext}（唯一状态源； 从 actor-support 归位到 ops）；
  * 只有「读当前 trace 的供应商/模型戳」还用 ops 的 {@code AiCallContext.current()}——那是落库实体，
- * 属于 ops 的模型，等 R7 收口。</p>
+ * 属于 ops 的模型，等 收口。</p>
  */
 public class TraceContextPortAdapter implements TraceContextPort {
 
@@ -173,7 +173,7 @@ public class TraceContextPortAdapter implements TraceContextPort {
     }
 
     /**
-     * 当前线程的 trace_id（B5 溯源用；未开启追踪时为空）。
+ * 当前线程的 trace_id（溯源用；未开启追踪时为空）。
      *
      * @return 当前 trace_id，可空
      */
@@ -217,12 +217,12 @@ public class TraceContextPortAdapter implements TraceContextPort {
      * @return 供应商/模型戳；无当前调用时 {@code null}
      */
     @Override
-    public com.holzyn.actor.shared.dto.AiCallStamp currentCall() {
+    public com.holzyn.actor.shared.dto.ai.AiCallStamp currentCall() {
         com.holzyn.actor.domain.debug.service.AiCallTrace trace = AiCallContext.current();
         if (trace == null) {
             return null;
         }
-        return new com.holzyn.actor.shared.dto.AiCallStamp(trace.getProviderId(), trace.getModel());
+        return new com.holzyn.actor.shared.dto.ai.AiCallStamp(trace.getProviderId(), trace.getModel());
     }
 
     /**

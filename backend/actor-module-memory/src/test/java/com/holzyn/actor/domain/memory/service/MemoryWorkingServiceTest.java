@@ -33,7 +33,7 @@ import static org.mockito.Mockito.when;
 import com.holzyn.actor.domain.memory.service.MemoryWorkingService;
 
 /**
- * L1 短期（工作记忆）服务单元测试（M2，domain/memory/service，同包）。
+ * L1 短期（工作记忆）服务单元测试（domain/memory/service，同包）。
  * <p>职责：验证——四类工作项写入（draft 去重 / task 上限淘汰 / context·perception 单槽替换）、
  * 【当前情境】热缓冲注入、会话结束双缓冲巩固（draft→L2 semantic / task→semantic / context·perception→episodic、
  * 重要度阈值门控、与 L2 去重、status 标记）、TTL 清理与定时巩固扫描、列表 API。</p>
@@ -78,6 +78,9 @@ class MemoryWorkingServiceTest {
             return null;
         }).when(workingRepository).deleteAll(anyList());
         when(memoryRepository.save(any(ActorMemory.class))).thenAnswer(inv -> inv.getArgument(0));
+        // The maintenance entry reads the world gate without a null check; the hand-built instance declares
+        // a mounted world so the sweep body runs.
+        ReflectionTestUtils.setField(service, "worldGate", MemoryTestPorts.worldMounted());
     }
 
     // ==================== 构造工作项 ====================
@@ -185,7 +188,7 @@ class MemoryWorkingServiceTest {
     }
 
     /**
-     * 2026-09-21 世界运行抓修：最新 task 与写入内容完全相同 → 视为"同一件事仍在进行"，只刷新过期时间，
+ * 世界运行抓修：最新 task 与写入内容完全相同 → 视为"同一件事仍在进行"，只刷新过期时间，
      * 不新增行（原实现每轮 AI 给出同一行动就新增一行，实测同一句「当前行动：…」重复 4 行、
      * task 行占 23/54，污染注入上下文并让工作记忆表膨胀）。
      */
@@ -263,7 +266,7 @@ class MemoryWorkingServiceTest {
 
         String segment = service.injectWorkingSegment(100L, "npc:3", 5);
 
-        assertTrue(segment.contains("【当前情境】"));
+        assertTrue(segment.contains("【Working focus】"));
         assertTrue(segment.contains("[任务] 当前行动：巡视会馆"));
         assertTrue(segment.contains("[草稿] 玄铁是隐居云雾山的铁匠"));
     }
@@ -479,7 +482,7 @@ class MemoryWorkingServiceTest {
         assertEquals("玄铁是隐居云雾山的铁匠", vo.getContent());
     }
 
-    // ==================== O2 世界运行时门控（2026-09-16 用户需求：启动全静止，进入沙盘才运行） ====================
+    // ==================== O2 世界运行时门控（用户需求：启动全静止，进入沙盘才运行） ====================
 
     /**
      * O2 门控：定时维护只处理运行中世界的工作项——静止世界的 active 工作项不被巩固扫描
@@ -487,10 +490,10 @@ class MemoryWorkingServiceTest {
      */
     @Test
     void maintenanceFiltersByActiveProjects() {
-        var projectPort = Mockito.mock(com.holzyn.actor.shared.port.ProjectPort.class);
+        var projectPort = Mockito.mock(com.holzyn.actor.shared.port.project.ProjectPort.class);
         when(projectPort.allProjectIds()).thenReturn(List.of(100L, 101L));
         ReflectionTestUtils.setField(service, "projectPort", projectPort);
-        var gate = Mockito.mock(com.holzyn.actor.shared.port.DecisionActivationPort.class);
+        var gate = Mockito.mock(com.holzyn.actor.shared.port.decision.DecisionActivationPort.class);
         when(gate.isActive(100L)).thenReturn(true);
         when(gate.isActive(101L)).thenReturn(false);
         ReflectionTestUtils.setField(service, "runtimeGate", gate);

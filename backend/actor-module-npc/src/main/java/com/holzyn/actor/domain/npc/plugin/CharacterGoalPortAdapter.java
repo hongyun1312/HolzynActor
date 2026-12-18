@@ -20,9 +20,9 @@ package com.holzyn.actor.domain.npc.plugin;
 
 import com.holzyn.actor.domain.npc.goal.entity.ActorCharacterGoal;
 import com.holzyn.actor.domain.npc.goal.repository.ActorCharacterGoalRepository;
-import com.holzyn.actor.shared.dto.CharacterGoalView;
+import com.holzyn.actor.shared.dto.character.CharacterGoalView;
 import com.holzyn.actor.shared.error.BizException;
-import com.holzyn.actor.shared.port.CharacterGoalPort;
+import com.holzyn.actor.shared.port.character.CharacterGoalPort;
 import lombok.extern.slf4j.Slf4j;
 
 import java.time.LocalDateTime;

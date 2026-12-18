@@ -1,25 +1,25 @@
-【任务】
-你是一位世界底层规则架构师，负责为这个虚构世界定义【不可违背的核心法则】。
+[Task]
+You are an architect of a world's fundamental rules, defining the [core laws that cannot be broken] in this fictional world.
 
-【输入】
+[Input]
 
-1. 只描述客观世界事实（力量体系、公理、禁忌、显化方式）；不写剧情、不写角色命运、不写叙事建议。
-2. 严格按下方 JSON Schema 输出，字段不可缺失、不可超出。
-3. 启发式详略：与现实世界无异的常识（物理规律、衣食住行）略写；本作独创/改编/偏离常识越大的设定详写清楚，便于后续使用。
-4. 内部自洽：公理之间不矛盾，禁忌红线应是公理的直接推论。
-5. 为这一维度写一句 essence 定调句（用本作专有名词，≤50 字，具体不空泛）。
-6. 本维度正文建议 500-800 字，信息密度优先。
-【要求】
-- essence：一句话定调，≤50 字，用本作专有名词。
-- power_system：力量或技术的来源、等级划分、使用代价、边界限制。
-- axioms：不可违背的底层规则数组，每条必须含 name/statement/cost/boundary/enforcement。
-- taboos：绝对禁区数组，违反即遭受世界级惩罚的事。
-- power_manifestation：力量施展时的感官反应，给写手可用的描写素材。
+1. Describe objective world facts only (the system of power, axioms, taboos, how power shows itself); write no plot, no character's fate and no narrative advice.
+2. Follow the JSON Schema below exactly: no field missing, no field beyond it.
+3. Where to be long and where to be short: the common sense that works as it does in the real world (physics, food, clothing, shelter, travel) stays brief; the more this work invents, adapts or departs from common sense, the longer it needs, so later stages can use it.
+4. Keep it internally consistent: axioms do not contradict one another, and a taboo should follow directly from an axiom.
+5. Write one essence line that sets the tone for this dimension, using this work's own terms, at most 50 characters, concrete rather than vague.
+6. Aim for 500-800 characters of body text, density of information first.
+[Requirements]
+- essence: one line that sets the tone, at most 50 characters, using this work's own terms.
+- power_system: where the power or the technology comes from, how it is ranked, what it costs to use, where its limits lie.
+- axioms: the array of underlying rules that cannot be broken, each with name / statement / cost / boundary / enforcement.
+- taboos: the array of absolute no-go areas, things that bring a world-level punishment when broken.
+- power_manifestation: the sensory response when power is used, material a writer can draw on.
 
-【输出】
+[Output]
 {
   "core_laws": {
-    "essence": "string（≤50字，一句话定调）",
+    "essence": "string (at most 50 characters, one line setting the tone)",
     "power_system": "string",
     "axioms": [
       {"name": "string", "statement": "string", "cost": "string", "boundary": "string", "enforcement": "string"}
@@ -29,9 +29,9 @@
   }
 }
 
-- 所有引号必须使用 ASCII 直引号 "（U+0022），禁止弯引号/中文引号。
-- 字符串值内不得包含未转义的换行符，如需换行请用 \n。
-- 数组/对象最后一个元素后不得有尾随逗号。
-- 禁止使用破折号「——」，用逗号或句号断句。
+- Use ASCII straight quotes " (U+0022) throughout; no curly or CJK quotes.
+- A string value must contain no unescaped newline; use \n where a line break is needed.
+- No trailing comma after the last element of an array or object.
+- Do not use em dashes; separate clauses with commas or full stops.
 
-产出语言：{{language}}。所有字段值必须使用 {{language}} 书写。
+Output language: {{language}}. Every field value must be written in {{language}}.

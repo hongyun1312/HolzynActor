@@ -18,18 +18,19 @@
 
 package com.holzyn.actor.domain.memory.service;
 
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiChatResult;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
 import com.holzyn.actor.shared.port.AiGateway;
 import com.holzyn.actor.shared.util.JsonUtil;
+import com.holzyn.actor.shared.util.PromptPhrases;
 import com.holzyn.actor.shared.port.IdentityPort;
-import com.holzyn.actor.shared.port.ProjectPort;
-import com.holzyn.actor.shared.dto.AiUsageRecord;
+import com.holzyn.actor.shared.port.project.ProjectPort;
+import com.holzyn.actor.shared.dto.ai.AiUsageRecord;
 import com.holzyn.actor.shared.kernel.SimClock;
-import com.holzyn.actor.shared.dto.PromptVars;
-import com.holzyn.actor.shared.port.AfterCommitPort;
-import com.holzyn.actor.shared.port.ContextSegmentPort;
-import com.holzyn.actor.shared.port.AiIntensityPort;
+import com.holzyn.actor.shared.dto.platform.PromptVars;
+import com.holzyn.actor.shared.port.kernel.AfterCommitPort;
+import com.holzyn.actor.shared.port.agent.ContextSegmentPort;
+import com.holzyn.actor.shared.port.ai.AiIntensityPort;
 import com.holzyn.actor.shared.port.PromptCatalog;
 import com.holzyn.actor.shared.port.UsageMeter;
 import com.holzyn.actor.shared.port.TraceContextPort;
@@ -216,19 +217,18 @@ public class L1FuzzificationService {
     private MemoryDistillService distillService;
 
     /** 当前用户（AI 凭据归属） */
-    @Autowired(required = false)
+    @Autowired
     private IdentityPort identityPort;
 
     /** 项目仓库（超清醒兜底按项目遍历） */
-    @Autowired(required = false)
+    @Autowired
     private ProjectPort projectPort;
 
     /**
-     * 世界运行时门控（用户需求：启动全静止，进入沙盘才运行；null=未装配[单测]不过滤——
-     * 未运行世界跳过超清醒兜底/孤儿清理等维护，世界静止=数据静止）
+     * 世界运行时门控（用户需求：启动全静止，进入沙盘才运行）。
      */
-    @Autowired(required = false)
-    private com.holzyn.actor.shared.port.DecisionActivationPort runtimeGate;
+    @Autowired
+    private com.holzyn.actor.shared.port.decision.DecisionActivationPort runtimeGate;
 
 
     /** 每角色最近一次睡眠清洗游戏秒（进程内存态；重启丢失=冷却从 0 起，无副作用） */
@@ -364,7 +364,7 @@ public class L1FuzzificationService {
     /** 当前用户 id（null 回退 1）。 */
     private Long currentUserId() {
         try {
-            return identityPort == null ? 1L : identityPort.currentUserId();
+            return identityPort.currentUserId();
         } catch (Exception e) {
             return 1L;
         }
@@ -809,7 +809,7 @@ public class L1FuzzificationService {
      * @return 强制清洗的角色数
      */
     public int enforceAwakeFallback() {
-        if (!enabled || !sleepCleanupEnabled || projectPort == null) {
+        if (!enabled || !sleepCleanupEnabled ) {
             return 0;
         }
         int forced = 0;
@@ -822,7 +822,7 @@ public class L1FuzzificationService {
         }
         for (Long pid : projects) {
             // 世界运行时门控：未运行世界跳过超清醒兜底（世界静止=数据静止）
-            if (runtimeGate != null && !runtimeGate.isActive(pid)) {
+            if (!runtimeGate.isActive(pid)) {
                 continue;
             }
             Long nowGs = null;
@@ -893,30 +893,22 @@ public class L1FuzzificationService {
     }
 
     /**
-     * 世界闸门（V1.1.2-beta.1 M4）：世界未挂载时维护任务<b>零 DB 写入、零 AI 调用</b>（AC12）。
-     * 未装配（单测直接 {@code new}）时退化为直接执行；字段注入不改构造器（AGENTS §8.1.2）。
+ * 世界闸门（V1.1.2-beta.1）：世界未挂载时维护任务零 DB 写入、零 AI 调用（AC12）。
      */
-    @Autowired(required = false)
-    private com.holzyn.actor.shared.port.WorldGatePort worldGate;
+    @Autowired
+    private com.holzyn.actor.shared.port.project.WorldGatePort worldGate;
 
     /** 经世界闸门执行；未装配闸门（单测）时直接执行 */
     private void gated(String name, Runnable body) {
-        if (worldGate == null) {
-            body.run();
-        } else {
             worldGate.tryMaintenance(name, body);
-        }
     }
 
     /** 孤儿清理：fuzz_state 关联的 working 行不存在/已删 → 清理 fuzz_state（防悬空行膨胀）。 */
     public int cleanupOrphans() {
-        if (projectPort == null) {
-            return 0;
-        }
         int cleaned = 0;
         for (Long pid : projectPort.allProjectIds()) {
             // 世界运行时门控：未运行世界跳过孤儿清理（世界静止=数据静止）
-            if (runtimeGate != null && !runtimeGate.isActive(pid)) {
+            if (!runtimeGate.isActive(pid)) {
                 continue;
             }
             List<ActorMemoryFuzzState> states;
@@ -1055,7 +1047,7 @@ public class L1FuzzificationService {
             }
             String sys = promptCatalog.systemMessage(uid, projectId, templateCode, null);
             if (sys == null || sys.isBlank()) {
-                sys = "你只输出严格的 JSON 对象，不输出任何其他文字。";
+                sys = PromptPhrases.JSON_ONLY;
             }
             final String sysFinal = sys;
             AiChatResult result = traceContextPort.traceAiCall(scene, null, () ->

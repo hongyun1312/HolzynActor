@@ -17,7 +17,7 @@
  */
 
 // 设置功能域 API：AI 模型 API 配置 / Prompt 模板 / AI 用量统计
-// 传输层=R6-A3 生成客户端：path 前缀/解包/错误语义统一由 client.js 承担，本文件只做参数收口。
+// 传输层= 生成客户端：path 前缀/解包/错误语义统一由 client.js 承担，本文件只做参数收口。
 import { configuration, unwrap } from './client'
 import { DecisionLocalApi } from './generated/api/decision-local-api'
 import { ModelApiApi } from './generated/api/model-api-api'

@@ -6,7 +6,7 @@
     <parent>
         <groupId>com.holzyn</groupId>
         <artifactId>holzyn-actor-parent</artifactId>
-        <version>1.1.4-beta.1</version>
+        <version>1.1.5-beta.1</version>
     </parent>
 
     <artifactId>actor-module-dialogue</artifactId>
@@ -22,7 +22,7 @@
       **整域闭合**：60 个主源码全部在本构件
       （42 dialogue + 10 conversation + 8 npc.dialogue；conversation 的 controller 包与
       event.WorldEventService 按归属改判留给 agent，见 module-dependencies.yaml 的 dialogue 段）。
-      施工顺序与 B8 同口径「先清出边、再搬文件」：
+ 施工顺序与 同口径「先清出边、再搬文件」：
         · dialogue -> agent 12 文件 → 0（AgentContextPort 加 3 个上下文动词、
           AgentRelationPort.applyDialogPairDelta、MemoryQueryPort.promptContextOf/ByRef）
         · dialogue -> platform 15 文件 → 0（UsageMeter / IdentityPort（新增 nicknameOf）/

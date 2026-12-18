@@ -18,18 +18,18 @@
 
 package com.holzyn.actor.domain.observability.service;
 
-import com.holzyn.actor.shared.dto.KnowledgeDocBrief;
-import com.holzyn.actor.shared.dto.WorldEventView;
+import com.holzyn.actor.shared.dto.memory.KnowledgeDocBrief;
+import com.holzyn.actor.shared.dto.world.WorldEventView;
 import com.holzyn.actor.shared.error.BizException;
-import com.holzyn.actor.shared.dto.NpcDiagnosticView;
-import com.holzyn.actor.shared.port.CharacterKnowledgePort;
-import com.holzyn.actor.shared.port.NpcDiagnosticsPort;
+import com.holzyn.actor.shared.dto.character.NpcDiagnosticView;
+import com.holzyn.actor.shared.port.memory.CharacterKnowledgePort;
+import com.holzyn.actor.shared.port.character.NpcDiagnosticsPort;
 import com.holzyn.actor.domain.observability.vo.GlobalSearchVO;
-import com.holzyn.actor.shared.port.ProjectPort;
-import com.holzyn.actor.shared.dto.WorldEventView;
-import com.holzyn.actor.shared.dto.WorldLocationView;
-import com.holzyn.actor.shared.port.WorldEventQueryPort;
-import com.holzyn.actor.shared.port.LocationQueryPort;
+import com.holzyn.actor.shared.port.project.ProjectPort;
+import com.holzyn.actor.shared.dto.world.WorldEventView;
+import com.holzyn.actor.shared.dto.world.WorldLocationView;
+import com.holzyn.actor.shared.port.world.WorldEventQueryPort;
+import com.holzyn.actor.shared.port.world.LocationQueryPort;
 
 import org.springframework.stereotype.Service;
 
@@ -74,7 +74,7 @@ public class GlobalSearchService {
     private final WorldEventQueryPort worldEventQueryPort;
     /** 知识文档检索（P119 加宽 searchDocs，不再直连知识仓储与实体） */
     private final CharacterKnowledgePort characterKnowledgePort;
-    private final com.holzyn.actor.shared.port.ProjectPort projectPort;
+    private final com.holzyn.actor.shared.port.project.ProjectPort projectPort;
 
     /**
      * 构造服务。
@@ -93,7 +93,7 @@ public class GlobalSearchService {
                                LocationQueryPort locationRepository,
                                WorldEventQueryPort worldEventQueryPort,
                                CharacterKnowledgePort characterKnowledgePort,
-                               com.holzyn.actor.shared.port.ProjectPort projectPort) {
+                               com.holzyn.actor.shared.port.project.ProjectPort projectPort) {
         this.npcDiagnosticsPort = npcDiagnosticsPort;
         this.locationRepository = locationRepository;
         this.worldEventQueryPort = worldEventQueryPort;
@@ -217,10 +217,10 @@ public class GlobalSearchService {
 
     /** 项目：本次仅检索当前项目本体（name / summary / code），便于从搜索结果回到项目入口 */
     private List<GlobalSearchVO.Hit> searchProjects(Long projectId, String keyword, String base, int limit) {
-        List<com.holzyn.actor.shared.dto.ProjectDetailView> rows =
+        List<com.holzyn.actor.shared.dto.project.ProjectDetailView> rows =
                 projectPort.searchByKeyword(projectId, keyword, limit);
         List<GlobalSearchVO.Hit> out = new ArrayList<>(rows.size());
-        for (com.holzyn.actor.shared.dto.ProjectDetailView p : rows) {
+        for (com.holzyn.actor.shared.dto.project.ProjectDetailView p : rows) {
             out.add(new GlobalSearchVO.Hit(HitType.PROJECT.code(), p.id(), p.name(),
                     snippet(p.summary()), p.code(), base + "/dashboard"));
         }

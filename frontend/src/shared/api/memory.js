@@ -17,7 +17,7 @@
  */
 
 // 记忆功能域 API：长期记忆（角色级/项目级）+ L1 工作记忆 + L3 核心记忆 + 归档
-// 传输层=R6-A3 生成客户端；归档导出为 blob 下载，列入例外清单并保留手写传输。
+// 传输层= 生成客户端；归档导出为 blob 下载，列入例外清单并保留手写传输。
 import { configuration, unwrap } from './client'
 import { MemoryApi } from './generated/api/memory-api'
 import http from './http'

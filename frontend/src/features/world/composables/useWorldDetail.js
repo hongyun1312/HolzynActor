@@ -17,17 +17,13 @@
  */
 
 /**
- * 世界详情页的数据与状态（features/world/composables）。
- *
- * <p><b>为什么抽出来</b>：WorldDetailView 原本 900+ 行，取数与展示混在一起。
- * 本 composable 只承担**页面数据**（世界观全文 / 项目级记忆 / 初始化状态 / 故事规划 / worldgen 预览），
- * 视图只做渲染与装配；子组件只用 props 拿数据、用 emit 上报动作，不发请求。</p>
- *
- * <p><b>纯提取</b>：函数体、默认值、失败策略（谁静默吞掉、谁给重试入口）与拆分前逐字一致。</p>
+ * World detail data: worldview, project memory, initialisation status, story plans and
+ * the worldgen preview. Views only render and assemble.
  */
 import { ref, computed } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { t } from '@/i18n'
 import {
   fetchWorldSetting,
   fetchMemories,
@@ -38,22 +34,17 @@ import {
 } from '@/shared/api'
 
 /**
- * 世界程度（控制世界能力与设定边界）：只做展示，真正的边界判定在后端。
- *
- * <p>老世界的 {@code tone} 是空的 → 按「标准」解释（与后端 {@code WorldTone.ofCode(null)} 一致），
- * 这样历史世界不会被悄悄改成休闲档。</p>
+ * World modes are display-only here; the backend enforces the real gate. Legacy
+ * casual/light and standard/hard codes map to daily and normal like the backend.
  */
-const TONE_META = {
-  casual: {
-    label: '休闲',
-    desc: '生活向：不出现势力斗争、战争、暗杀、背叛与宏观推演；NPC 目标停在日常与个人，超凡上限低。'
-  },
-  light: {
-    label: '轻度',
-    desc: '允许人情往来与小规模摩擦；不出现战争、政权更替与大规模势力吞并，宏观只保留文化/人口这类轻推演。'
-  },
-  standard: { label: '标准', desc: '按题材本身的世界尺度正常推进：该有的冲突、势力与宏观变化都可以发生。' },
-  hard: { label: '硬核', desc: '势力博弈、战争、灾变、政权更替与经济周期都可以发生，后果要落到具体的人身上。' }
+const LEGACY_MODE = { casual: 'daily', light: 'daily', standard: 'normal', hard: 'normal' }
+
+/** Normalize any mode code; empty or unknown values use normal. */
+function modeKeyOf(raw) {
+  const code = String(raw || '').trim()
+  if (!code) return 'normal'
+  if (code === 'daily' || code === 'normal') return code
+  return LEGACY_MODE[code] || 'normal'
 }
 
 export function useWorldDetail() {
@@ -63,20 +54,22 @@ export function useWorldDetail() {
   const world = ref(null)
   const projectMemories = ref([])
   const memLoading = ref(false)
-  /** 读取失败信息（与「没有世界观」区分：失败给重试，空态给创建入口） */
+  /** Load failure message, distinct from the no-worldview empty state. */
   const loadError = ref('')
-  // 左侧导航当前分块（基本信息/地理设定/地点详情/势力阵营/规则体系/文化风俗/历史背景/完整世界观/项目大事记）
+  // Active section in the left navigation
   const activeSection = ref('basic')
 
-  const toneLabel = computed(() => (TONE_META[world.value?.tone] || TONE_META.standard).label)
-  const toneDesc = computed(() => (TONE_META[world.value?.tone] || TONE_META.standard).desc)
+  const modeKey = computed(() => modeKeyOf(world.value?.worldMode ?? world.value?.tone))
+  const modeLabel = computed(() => t(`worldDetail.modes.${modeKey.value}.label`))
+  const modeDesc = computed(() => t(`worldDetail.modes.${modeKey.value}.desc`))
+  const isDaily = computed(() => modeKey.value === 'daily')
 
-  // =====：worldgen 来源标记回看（只读预览弹窗） =====
+  // Read-only worldgen preview dialog
   const wgDialog = ref(false)
   const wgLoading = ref(false)
   const wgPreview = ref(null)
 
-  /** 打开 worldgen 生成产物只读预览（GET /api/worldgen/tasks/{taskId}/preview） */
+  /** Open the read-only worldgen output preview. */
   async function openWorldgenPreview() {
     const taskId = world.value?.worldgenTaskId
     if (!taskId) return
@@ -87,21 +80,21 @@ export function useWorldDetail() {
       wgPreview.value = await fetchWorldgenPreview(taskId)
     } catch (e) {
       wgPreview.value = null
-      ElMessage.warning(e.message || '预览加载失败')
+      ElMessage.warning(e.message || t('worldDetail.messages.previewFailed'))
     } finally {
       wgLoading.value = false
     }
   }
 
-  /** 加载世界观全文 + 项目级记忆 + 故事规划 */
+  /** Load worldview, project memory and story plans. */
   async function loadAll() {
     loadError.value = ''
     try {
       world.value = await fetchWorldSetting(projectId)
     } catch (e) {
-      // 区分「没有世界观（后端返回 null）」与「读取失败」：后者要给重试入口，不能伪装成空态
+      // Distinguish a missing worldview from a load failure.
       world.value = null
-      loadError.value = e?.message || '读取世界观时发生未知错误，请重试'
+      loadError.value = e?.message || t('worldDetail.load.fallbackError')
     }
     memLoading.value = true
     try {
@@ -116,10 +109,10 @@ export function useWorldDetail() {
     loadInitStatus()
   }
 
-  // ==================== 世界初始化状态（横幅） ====================
+  // World initialisation status
   const initStatus = ref(null)
 
-  /** 读初始化状态（失败静默：横幅是增益信息，不能因为它把详情页顶掉） */
+  /** Read initialisation status; failures stay silent because this is optional information. */
   async function loadInitStatus() {
     try {
       initStatus.value = await fetchWorldInitStatus(projectId)
@@ -128,25 +121,29 @@ export function useWorldDetail() {
     }
   }
 
-  /** 删除项目级记忆（软删） */
+  /** Delete a project memory. */
   async function doDeleteMemory(m) {
     try {
-      await ElMessageBox.confirm(`确认删除该条记忆？删除后不再注入所有角色对话。`, '删除确认', { type: 'warning' })
+      await ElMessageBox.confirm(
+        t('worldDetail.memories.deleteConfirm'),
+        t('worldDetail.memories.deleteConfirmTitle'),
+        { type: 'warning' }
+      )
       await deleteMemory(m.id)
-      ElMessage.success('已删除')
+      ElMessage.success(t('worldDetail.memories.deleted'))
       projectMemories.value = projectMemories.value.filter((x) => x.id !== m.id)
     } catch (_) {
-      /* 用户取消 */
+      /* Cancelled. */
     }
   }
 
-  // ==================== story-plan 展示区数据（_06） ====================
+  // Story plan data
   const storyPlans = ref([])
   const storyLoading = ref(false)
   const storyVersionIdx = ref(0)
   const storyOpen = ref(['engine', 'style'])
 
-  /** 加载故事规划版本链（GET /api/worldgen/worlds/{id}/story-plans） */
+  /** Load the story plan version chain. */
   async function loadStoryPlans() {
     storyLoading.value = true
     try {
@@ -166,8 +163,10 @@ export function useWorldDetail() {
     memLoading,
     loadError,
     activeSection,
-    toneLabel,
-    toneDesc,
+    modeKey,
+    modeLabel,
+    modeDesc,
+    isDaily,
     wgDialog,
     wgLoading,
     wgPreview,

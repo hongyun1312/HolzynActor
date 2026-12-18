@@ -19,12 +19,11 @@
 package com.holzyn.actor.domain.agent.plugin;
 
 import com.holzyn.actor.domain.agent.event.ConversationLiveSseHub;
-import com.holzyn.actor.shared.port.ConversationLiveListener;
-import com.holzyn.actor.shared.port.ConversationLivePort;
+import com.holzyn.actor.shared.port.dialogue.ConversationLivePort;
 import org.springframework.beans.factory.ObjectProvider;
 
 /**
- * 对话实时消息订阅端口的过渡实现（写入；R7 随 agent/对话构件收口）。
+ * 对话实时消息订阅端口的过渡实现（写入； 随 agent/对话构件收口）。
  *
  * <p><b>为什么翻译在适配器</b>：{@code ConversationLiveSseHub} 的广播载荷是
  * {@code Map<String,Object>}（messageId/characterId/characterName/role/type/content/gameTimeText），
@@ -58,7 +57,7 @@ public class ConversationLivePortAdapter implements ConversationLivePort {
     }
 
     @Override
-    public void addListener(ConversationLiveListener listener) {
+    public void addListener(ConversationLivePort.Listener listener) {
         if (listener == null) {
             return;
         }

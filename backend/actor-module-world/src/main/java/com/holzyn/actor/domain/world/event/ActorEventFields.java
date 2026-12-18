@@ -45,25 +45,29 @@ public final class ActorEventFields {
      * <p><b>收敛</b>：新写入一律 {@code common}（普通居民活动），历史 {@code crowd}
      * 保留在白名单内以便读取兼容（时间线/事件流按 kind 渲染"居民活动"档位时两种值同义）；
      * 读取侧判定两值等价的口径见 {@code TimelineService}/前端时间线 kind 映射。</p>
-     * <p><b>M3 移动事件</b>（位置移动与地图生成系统）：新增 {@code move_to}（移动开始/到达）、
+ * <p><b> 移动事件</b>（位置移动与地图生成系统）：新增 {@code move_to}（移动开始/到达）、
      * {@code walk}（途中插值）、{@code pass_by}（途中经过他角色/途中可见）、
      * {@code move_encounter}（途中轻量交互）——移动类事件/编年史落库（§4.7）。</p>
      */
     public static final Set<String> KINDS = Set.of("event", "manual", "evolution", "system", "action",
             "crowd", "common", "world", "relation", "roleplay", "world_frame", "macro", "death",
             "world_map", "move_to", "walk", "pass_by", "move_encounter",
-            // V1.2 角色↔世界闭环（M0）：对话成为世界事件、事实变更、传闻扩散
-            "dialog", "fact", "rumor");
+            // V1.2 角色↔世界闭环：对话成为世界事件、事实变更、传闻扩散
+            "dialog", "fact", "rumor",
+            // 叙事导演层：每日节拍（剧情推进）与收束（高潮兑现）
+            "narrative", "narrative_climax");
 
     /** 允许的事件来源（{@code actor_event.source}，列宽 30） */
     public static final Set<String> SOURCES = Set.of("manual", "ai", "simulation", "evolution", "dialog",
             "action", "crowd", "common", "learning", "roleplay", "engine", "macro", "growth",
-            // V1.2 角色↔世界闭环（M0）
+            // V1.2 角色↔世界闭环
             "fact", "rumor",
-            // V1.2 M2 行为裁决：失败/部分成功事件的来源
+            // V1.2 行为裁决：失败/部分成功事件的来源
             "adjudication",
-            // V1.2 M5 NPC 主动性：主动上门事件来源
-            "initiative");
+            // V1.2 NPC 主动性：主动上门事件来源
+            "initiative",
+            // 叙事导演层：节拍事件与收束事件的来源
+            "director");
 
     /** 允许的可见范围（{@code actor_event.visibility}，列宽 20） */
     public static final Set<String> VISIBILITIES = Set.of("global", "location", "private");

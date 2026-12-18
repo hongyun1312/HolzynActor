@@ -45,8 +45,6 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import tools.jackson.databind.ObjectMapper;
 
-import java.time.LocalTime;
-import java.time.format.DateTimeFormatter;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
@@ -117,13 +115,13 @@ public class WorldInitController {
     }
 
     /**
-     * 世界类别 / 世界程度的可选项（新建向导与「修改世界」表单的下拉数据源）。
+     * 世界类别 / 世界模式的可选项（新建向导与「修改世界」表单的数据源）。
      *
      * <p>为什么不把这些标签硬编码在前端：类别是<b>枚举</b>（后端 {@code WorldCategory.require()}
-     * 会拒绝八类之外的任何取值），程度还会驱动宏观调度与提示词边界。前后端各存一份清单，
-     * 只要有人改了后端枚举而忘了前端，用户就会提交一个必然被 400 拒绝的值。</p>
+     * 会拒绝八类之外的任何取值），模式还会决定创意发散走哪套工作流、初始化有哪些步骤、页面是哪一套。
+     * 前后端各存一份清单，只要有人改了后端枚举而忘了前端，用户就会提交一个必然被 400 拒绝的值。</p>
      *
-     * @return {@code {categories:[{code,label}], tones:[{code,label,summary,boundary}]}}
+     * @return {@code {categories:[{code,label}], modes:[{code,label,summary,boundary,workflowCode}]}}
      */
     @GetMapping("/world-options")
     public R<Map<String, Object>> worldOptions() {
@@ -132,19 +130,20 @@ public class WorldInitController {
                 : com.holzyn.actor.shared.view.WorldCategory.values()) {
             categories.add(Map.of("code", c.code(), "label", c.label()));
         }
-        java.util.List<Map<String, String>> tones = new java.util.ArrayList<>();
-        for (com.holzyn.actor.shared.view.WorldTone t
-                : com.holzyn.actor.shared.view.WorldTone.values()) {
+        java.util.List<Map<String, String>> modes = new java.util.ArrayList<>();
+        for (com.holzyn.actor.shared.view.WorldMode m
+                : com.holzyn.actor.shared.view.WorldMode.values()) {
             Map<String, String> row = new LinkedHashMap<>();
-            row.put("code", t.code());
-            row.put("label", t.label());
-            row.put("summary", t.summary());
-            row.put("boundary", t.boundary());
-            tones.add(row);
+            row.put("code", m.code());
+            row.put("label", m.label());
+            row.put("summary", m.summary());
+            row.put("boundary", m.boundary());
+            row.put("workflowCode", m.workflowCode());
+            modes.add(row);
         }
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("categories", categories);
-        out.put("tones", tones);
+        out.put("modes", modes);
         return R.ok(out);
     }
 
@@ -162,7 +161,8 @@ public class WorldInitController {
      */
     @PostMapping(value = "/{id}/init/step/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public SseEmitter runStep(@PathVariable("id") Long id, @RequestBody(required = false) Map<String, Object> body) {
-        SseEmitter emitter = sseLifecycle.create(0L, 0L, null);
+        // 单步也可能跑几分钟（普通 NPC 批量 / 关系拓扑），没有心跳时客户端会先超时断开。
+        SseEmitter emitter = sseLifecycle.create(0L, SseLifecycle.DEFAULT_HEARTBEAT_MS, null);
         Long userId = identityPort.currentUserId();
         String stepCode = text(body, "stepCode");
         boolean rebuild = truthy(body, "rebuild");
@@ -174,7 +174,8 @@ public class WorldInitController {
         }
         stepExecutor.execute(() -> {
             try {
-                WorkflowLog wf = new SseWorkflowLog(emitter);
+                WorkflowLog wf = new com.holzyn.actor.domain.project.support.SseWorkflowLog(
+                        sseLifecycle, objectMapper, emitter, "初始化向导");
                 WorldInitResultVO result = initService.runStep(userId, id, stepCode, rebuild, wf, options);
                 sseLifecycle.sendJson(emitter, SseLifecycle.EVENT_RESULT,
                         objectMapper.writeValueAsString(result));
@@ -330,87 +331,15 @@ public class WorldInitController {
     }
 
     /**
-     * SSE 错误事件推送 + 关闭（统一事件名 error + 终止）。
+     * Push an SSE error event and close the stream. The event shape lives in one place
+     * (`SseWorkflowLog`), because the console parses it once.
      *
-     * @param emitter SSE 发射器
+     * @param emitter stream to close
      *
-     * @param message 错误信息
+     * @param message player-facing message
      */
     private void sendError(SseEmitter emitter, String message) {
-        try {
-            Map<String, Object> err = new LinkedHashMap<>();
-            err.put("message", message);
-            sseLifecycle.sendJson(emitter, SseLifecycle.EVENT_ERROR,
-                    objectMapper.writeValueAsString(err));
-        } catch (Exception e) {
-            log.warn("[初始化向导-SSE] 错误推送失败: {}", e.getMessage());
-        }
-        try {
-            emitter.complete();
-        } catch (Exception ignored) {
-            // 已完成/断开，忽略
-        }
-    }
-
-    /**
-     * SSE 单步日志回调：把每行后端日志与阶段进度推送给前端控制台。
-     */
-    private class SseWorkflowLog implements WorkflowLog {
-
-        private final SseEmitter emitter;
-        private final DateTimeFormatter timeFmt = DateTimeFormatter.ofPattern("HH:mm:ss");
-
-        SseWorkflowLog(SseEmitter emitter) {
-            this.emitter = emitter;
-        }
-
-        @Override
-        public void info(String message) {
-            try {
-                Map<String, Object> data = new LinkedHashMap<>();
-                data.put("level", "info");
-                data.put("message", message);
-                data.put("time", LocalTime.now().format(timeFmt));
-                sseLifecycle.sendJson(emitter, SseLifecycle.EVENT_LOG,
-                        objectMapper.writeValueAsString(data));
-            } catch (Exception e) {
-                log.warn("[初始化向导-SSE] 日志推送失败: {}", e.getMessage());
-            }
-        }
-
-        @Override
-        public void stage(String name, int index, int total) {
-            try {
-                Map<String, Object> data = new LinkedHashMap<>();
-                data.put("name", name);
-                data.put("index", index);
-                data.put("total", total);
-                sseLifecycle.sendJson(emitter, SseLifecycle.EVENT_STAGE,
-                        objectMapper.writeValueAsString(data));
-            } catch (Exception e) {
-                log.warn("[初始化向导-SSE] 阶段推送失败: {}", e.getMessage());
-            }
-        }
-
-        /**
-         * 子进度推送（某一步内部的「已做/目标」）。
-         *
-         * <p>和 stage 分开两种事件：stage 表示「换到哪一大步了」，progress 表示「当前这步做到第几个了」——
-         * 前端的阶段轴与子进度条各自消费，不用互相反解文案。</p>
-         */
-        @Override
-        public void progress(String label, int current, int total) {
-            try {
-                Map<String, Object> data = new LinkedHashMap<>();
-                data.put("label", label);
-                data.put("current", current);
-                data.put("total", total);
-                data.put("time", LocalTime.now().format(timeFmt));
-                sseLifecycle.sendJson(emitter, SseLifecycle.EVENT_PROGRESS,
-                        objectMapper.writeValueAsString(data));
-            } catch (Exception e) {
-                log.warn("[初始化向导-SSE] 子进度推送失败: {}", e.getMessage());
-            }
-        }
+        com.holzyn.actor.domain.project.support.SseWorkflowLog.completeWithError(
+                sseLifecycle, objectMapper, emitter, "初始化向导", message);
     }
 }

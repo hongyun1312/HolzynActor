@@ -25,25 +25,31 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.scheduling.annotation.EnableScheduling;
 
 /**
- * HolzynActor（NPC 角色 AI 驱动模块）启动类。
- * <p>职责：Spring Boot 应用入口，初始化独立后端服务（项目/世界观、角色卡、对话、行动、
- * 普通型 NPC、知识库记忆、模型供应商管理），并承载独立登录注册（复用 Casdoor OIDC 配置）。</p>
+ * Application entry point for HolzynActor, the AI-driven NPC roleplay module.
+ *
+ * Boots the standalone backend service that hosts projects and world settings, character
+ * cards, dialogue, actions, standard NPCs, knowledge-base memory, and model provider
+ * management, together with its own login and registration flow built on the shared
+ * Casdoor OIDC configuration.
  */
 @SpringBootApplication
 @EnableScheduling
 public class HolzynActorApplication {
 
     /**
-     * 应用主入口。
-     * <p>H2LockGuard：Hibernate 初始化前探测本地 H2 文件库是否被另一实例占用，
-     * 命中时给出清晰中文提示并退出（而非一屏 H2 原始堆栈）。</p>
-     * <p>DataDirResolver.normalizeDefaults()：IntelliJ 以 backend 为工作目录运行时
-     * 把数据/上传目录重定向到仓库根 data/、uploads/（克隆即用数据一致性，详见 DataDirResolver）。</p>
+     * Application entry point.
      *
-     * @param args 启动参数
+     * H2LockGuard probes whether the local H2 file database is already held by another
+     * instance before Hibernate initializes and, when it is, reports the conflict in plain
+     * language instead of dumping the raw H2 stack trace. DataDirResolver.normalizeDefaults()
+     * redirects the data and upload directories to data/ and uploads/ at the repository root
+     * when IntelliJ starts with backend as the working directory, so a fresh clone reads the
+     * same data (see DataDirResolver).
      */
     public static void main(String[] args) {
-        // 先归一化数据目录（在 Spring 上下文创建前设置系统属性，数据源 URL 占位符才会解析到重定向路径）
+        // Normalize the data directories first: the system properties must be set before the
+        // Spring context is created, otherwise the datasource URL placeholders resolve to the
+        // original paths.
         DataDirResolver.normalizeDefaults();
         SpringApplication app = new SpringApplication(HolzynActorApplication.class);
         app.addListeners(new H2LockGuard());

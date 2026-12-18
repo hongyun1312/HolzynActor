@@ -14,13 +14,14 @@ import com.holzyn.actor.domain.character.service.CharacterRelationService;
 import com.holzyn.actor.domain.character.service.CharacterService;
 
 /**
- * CharacterRelationService AI 关系输出解析逻辑单元测试。
- * <p>验证 {@link CharacterRelationService#parseDrafts}：顶层数组/对象包裹/Markdown 代码块、
- * 自环过滤、重复去重、类型缺省、字段截断、空输入边界。</p>
+ * Unit tests of the AI relation output parsing in CharacterRelationService.
+ *
+ * They verify parseDrafts across a top-level array, an object wrapper and a Markdown code block, and cover self-loop
+ * filtering, duplicate removal, the default type, field truncation and the empty-input boundary.
  */
 class CharacterRelationServiceTest {
 
-    /** 顶层 JSON 数组 */
+    /** Top-level JSON array. */
     @Test
     void parseDraftsReadsTopLevelArray() {
         List<RelationDraftVO> drafts = CharacterRelationService.parseDrafts(
@@ -33,7 +34,7 @@ class CharacterRelationServiceTest {
         assertEquals("传剑", drafts.get(0).description());
     }
 
-    /** 顶层对象含 relations 数组（兼容某些模型返回 {relations:[...]}） */
+    /** Top-level object holding a relations array, as some models return {relations:[...]}. */
     @Test
     void parseDraftsReadsRelationsFieldObject() {
         List<RelationDraftVO> drafts = CharacterRelationService.parseDrafts(
@@ -42,7 +43,7 @@ class CharacterRelationServiceTest {
         assertEquals("林晚", drafts.get(0).from());
     }
 
-    /** Markdown 代码块包裹 + 首尾说明文字 */
+    /** A Markdown code block wrapper with explanatory text before and after it. */
     @Test
     void parseDraftsStripsCodeFenceAndSurroundingText() {
         List<RelationDraftVO> drafts = CharacterRelationService.parseDrafts(
@@ -51,7 +52,7 @@ class CharacterRelationServiceTest {
         assertEquals("挚友", drafts.get(0).relationType());
     }
 
-    /** 自环（from==to）过滤；from/to 缺失过滤；同对同类型去重 */
+    /** Self-loops where from equals to are filtered, drafts missing from or to are filtered, and duplicates of the same pair and type are removed. */
     @Test
     void parseDraftsFiltersSelfLoopAndDeduplicates() {
         List<RelationDraftVO> drafts = CharacterRelationService.parseDrafts(
@@ -61,13 +62,13 @@ class CharacterRelationServiceTest {
                         + "{\"from\":\"\",\"to\":\"暖阳\",\"relationType\":\"师徒\",\"description\":\"缺from\"},"
                         + "{\"from\":\"雪球\",\"to\":\"暖阳\",\"relationType\":\"\",\"description\":\"缺类型\"}]");
         assertEquals(2, drafts.size());
-        // 去重后保留第一条
+        // After deduplication the first entry is kept
         assertEquals("a", drafts.get(0).description());
-        // 缺类型 → 默认「未知关系」
+        // A missing type falls back to the unknown-relation default
         assertEquals("未知关系", drafts.get(1).relationType());
     }
 
-    /** 关系类型与描述超长截断（type≤50 / desc≤255） */
+    /** Over-long relation types and descriptions are truncated, the type at 50 characters and the description at 255. */
     @Test
     void parseDraftsTruncatesOverlongFields() {
         String longType = "非".repeat(80);
@@ -79,7 +80,7 @@ class CharacterRelationServiceTest {
         assertEquals(255, drafts.get(0).description().length());
     }
 
-    /** 空输入 / 非法 JSON / 空数组 → 空列表 */
+    /** Empty input, illegal JSON and an empty array all yield an empty list. */
     @Test
     void parseDraftsHandlesEmptyAndInvalidInput() {
         assertTrue(CharacterRelationService.parseDrafts(null).isEmpty());
@@ -90,9 +91,9 @@ class CharacterRelationServiceTest {
         assertTrue(CharacterRelationService.parseDrafts("{\"relations\":[]}").isEmpty());
     }
 
-    // ==================== D1 F6 关系 AI 精修输出解析（relation_refine） ====================
+    // ==================== D1 F6: parsing of the relation_refine AI output ====================
 
-    /** 顶层 JSON 对象：affinity/trust/relationState/description 全部解析 */
+    /** Top-level JSON object: affinity, trust, relationState and description are all parsed. */
     @Test
     void parseRefineResultReadsTopLevelObject() {
         tools.jackson.databind.JsonNode node = CharacterRelationService.parseRefineResult(
@@ -103,7 +104,7 @@ class CharacterRelationServiceTest {
         assertEquals("相互扶持的挚友", node.path("description").asText());
     }
 
-    /** 非法 JSON / 非对象输出 → 空对象节点（不抛异常，调用方按缺省钳制） */
+    /** Illegal JSON or a non-object output yields an empty object node without throwing, and the caller clamps the missing fields. */
     @Test
     void parseRefineResultFallsBackToEmptyObject() {
         tools.jackson.databind.JsonNode empty = CharacterRelationService.parseRefineResult("不是 JSON");
@@ -113,17 +114,21 @@ class CharacterRelationServiceTest {
         assertTrue(array.isEmpty(), "顶层数组视为解析失败");
     }
 
-    // ==================== 治理批次 0 · 卡5 亡偶守卫（G-REMARRY-02） ====================
+    // ==================== Governance batch 0, card 5: the widowed-partner guard (G-REMARRY-02) ====================
 
     /**
-     * G-REMARRY-02（卡5 亡偶守卫，起始未知→先跑再定）：AI 精修/draft 入库路径给亡偶设 ROMANTIC 前必须过滤。
-     * <p>被测方法为 {@link CharacterRelationService#batchSave}（AI 草稿应用路径，此前无测试覆盖）。
-     * 输入 draft 含「npc:1→npc:2 ROMANTIC（亡偶）」与「npc:1→npc:3 ROMANTIC（生者）」——
-     * 硬断言：亡偶候选被拒绝（不写 ROMANTIC 行），生者候选正常写入。</p>
+     * G-REMARRY-02, the widowed-partner guard of card 5, whose starting state is unknown and therefore run first and
+     * decided later: a ROMANTIC relation must be filtered before it is set for a widowed character on the AI refine or
+     * draft write path.
+     *
+     * The method under test is CharacterRelationService.batchSave, the path that applies AI drafts, which previously had
+     * no coverage. The drafts hold npc:1 to npc:2 as ROMANTIC for a widowed character and npc:1 to npc:3 as ROMANTIC for
+     * a living one, and the hard assertion is that the widowed candidate is rejected so no ROMANTIC row is written while
+     * the living candidate is stored normally.
      */
     @Test
     void refineDraft_deadSpouseRejectedFromRomanticCandidate() {
-        // ===== 手工构造真实服务（内存关系表 fake）=====
+        // ===== Build the real service by hand over an in-memory relation table fake =====
         com.holzyn.actor.domain.npc.relation.repository.ActorCharacterRelationRepository relationRepository =
                 org.mockito.Mockito.mock(com.holzyn.actor.domain.npc.relation.repository.ActorCharacterRelationRepository.class);
         List<com.holzyn.actor.domain.npc.relation.entity.ActorCharacterRelation> store = new java.util.ArrayList<>();
@@ -156,15 +161,15 @@ class CharacterRelationServiceTest {
                 relationRepository,
                 characterRepository,
                 org.mockito.Mockito.mock(com.holzyn.actor.domain.npc.profile.repository.ActorCharacterRepository.class),
-                org.mockito.Mockito.mock(com.holzyn.actor.shared.port.WorldSeedPort.class),
+                org.mockito.Mockito.mock(com.holzyn.actor.shared.port.worldgen.WorldSeedPort.class),
                 org.mockito.Mockito.mock(com.holzyn.actor.shared.port.IdentityPort.class),
                 org.mockito.Mockito.mock(com.holzyn.actor.ai.spring.AiSpringChatGateway.class),
                 org.mockito.Mockito.mock(com.holzyn.actor.shared.port.UsageMeter.class),
                 org.mockito.Mockito.mock(com.holzyn.actor.shared.port.PromptCatalog.class),
-                org.mockito.Mockito.mock(com.holzyn.actor.shared.port.AgentRelationPort.class),
+                org.mockito.Mockito.mock(com.holzyn.actor.shared.port.agent.AgentRelationPort.class),
                 org.mockito.Mockito.mock(com.holzyn.actor.shared.port.TraceContextPort.class));
 
-        // ===== 触发：AI 草稿入库（含亡偶 ROMANTIC 候选 + 生者候选）=====
+        // ===== Trigger an AI draft import holding both the widowed ROMANTIC candidate and the living one =====
         var dto = new com.holzyn.actor.domain.character.dto.RelationBatchDTO("supplement", null, null,
                 List.of(
                         new com.holzyn.actor.domain.character.vo.RelationDraftVO("npc:1", "npc:2", "ROMANTIC", "旧情难忘"),
@@ -172,15 +177,16 @@ class CharacterRelationServiceTest {
 
         svc.batchSave(1L, dto);
 
-        // 硬断言：亡偶候选被拒绝（不写 ROMANTIC 行），生者候选正常写入
+        // Hard assertion: the widowed candidate is rejected and no ROMANTIC row is written, while the living candidate
+        // is stored normally
         assertEquals(1, store.size(), "亡偶候选被拒绝，生者候选正常");
         assertEquals("npc:3", store.get(0).getToRef(), "仅生者候选落库");
         assertEquals("ROMANTIC", store.get(0).getRelationType());
     }
 
-    // ==================== init 关系幂等（P2-3，2026-10-02：supplement 补充模式去重根治） ====================
+    // ==================== Idempotent init relations: P2-3 removed the duplication in supplement mode ====================
 
-    /** 手工构造真实服务 + 内存关系表（findByProjectId 返回实时 store，供去重比对）。 */
+    /** Builds the real service by hand over an in-memory relation table whose findByProjectId returns the live store, so deduplication can be compared against it. */
     private static class RelationHarness {
         final com.holzyn.actor.domain.npc.relation.repository.ActorCharacterRelationRepository relationRepository;
         final com.holzyn.actor.domain.npc.profile.repository.ActorCharacterRepository characterRepository;
@@ -215,16 +221,16 @@ class CharacterRelationServiceTest {
                     relationRepository,
                     characterRepository,
                     org.mockito.Mockito.mock(com.holzyn.actor.domain.npc.profile.repository.ActorCharacterRepository.class),
-                    org.mockito.Mockito.mock(com.holzyn.actor.shared.port.WorldSeedPort.class),
+                    org.mockito.Mockito.mock(com.holzyn.actor.shared.port.worldgen.WorldSeedPort.class),
                     org.mockito.Mockito.mock(com.holzyn.actor.shared.port.IdentityPort.class),
                     org.mockito.Mockito.mock(com.holzyn.actor.ai.spring.AiSpringChatGateway.class),
                     org.mockito.Mockito.mock(com.holzyn.actor.shared.port.UsageMeter.class),
                     org.mockito.Mockito.mock(com.holzyn.actor.shared.port.PromptCatalog.class),
-                    org.mockito.Mockito.mock(com.holzyn.actor.shared.port.AgentRelationPort.class),
+                    org.mockito.Mockito.mock(com.holzyn.actor.shared.port.agent.AgentRelationPort.class),
                     org.mockito.Mockito.mock(com.holzyn.actor.shared.port.TraceContextPort.class));
         }
 
-        /** 幽灵端点关系行（id=0，仅名称）。 */
+        /** A ghost endpoint relation row: id=0 and a name only. */
         com.holzyn.actor.domain.npc.relation.entity.ActorCharacterRelation ghostRow(
                 String from, String to, String type) {
             com.holzyn.actor.domain.npc.relation.entity.ActorCharacterRelation r =
@@ -239,7 +245,7 @@ class CharacterRelationServiceTest {
             return r;
         }
 
-        /** supplement 入库调用（草稿列表 → {added, skipped, total}）。 */
+        /** Invokes the supplement import with a draft list and receives added, skipped and total. */
         Map<String, Object> batch(List<com.holzyn.actor.domain.character.vo.RelationDraftVO> drafts) {
             return svc.batchSave(1L, new com.holzyn.actor.domain.character.dto.RelationBatchDTO(
                     "supplement", null, null, drafts));
@@ -250,7 +256,7 @@ class CharacterRelationServiceTest {
         }
     }
 
-    /** 补充模式幂等：同端点对+同类型已存在 → 跳过（added=0，skipped=1，库不变）。 */
+    /** Supplement mode is idempotent: an existing pair of the same type and endpoints is skipped, giving added=0, skipped=1 and an unchanged table. */
     @Test
     void batchSaveSupplement_dedupsExistingPairType() {
         RelationHarness h = new RelationHarness();
@@ -263,7 +269,7 @@ class CharacterRelationServiceTest {
         assertEquals(1, h.store.size(), "库中仍 1 条（重跑 init 收敛到同一状态）");
     }
 
-    /** 补充模式幂等：方向翻转容忍（A→B 与 B→A 同键）。 */
+    /** Supplement mode is idempotent across direction: A to B and B to A share the same key. */
     @Test
     void batchSaveSupplement_directionFlipTolerated() {
         RelationHarness h = new RelationHarness();
@@ -275,7 +281,7 @@ class CharacterRelationServiceTest {
         assertEquals(1, result.get("skipped"));
     }
 
-    /** 补充模式幂等：不同类型允许共存（师徒+邻居合法并存）。 */
+    /** Supplement mode is idempotent only per type: different types may coexist, so mentor and neighbour are both legal. */
     @Test
     void batchSaveSupplement_differentTypeKept() {
         RelationHarness h = new RelationHarness();
@@ -288,7 +294,7 @@ class CharacterRelationServiceTest {
         assertEquals(2, h.store.size());
     }
 
-    /** 补充模式幂等：同批内去重（同一草稿出现两次 → 只写 1 条）。 */
+    /** Supplement mode deduplicates within one batch, so the same draft appearing twice writes a single row. */
     @Test
     void batchSaveSupplement_withinBatchDedup() {
         RelationHarness h = new RelationHarness();
@@ -302,12 +308,13 @@ class CharacterRelationServiceTest {
         assertEquals(1, h.store.size());
     }
 
-    /** 补充模式幂等：幽灵行（id=0）与角色建档后正式端点同名同类型 → 跨形态去重。 */
+    /** Supplement mode deduplicates across shapes, so a ghost row with id=0 and a formal endpoint of the same name and type after the character is profiled count as one. */
     @Test
     void batchSaveSupplement_ghostAndSpecialSameNameDedup() {
         RelationHarness h = new RelationHarness();
         h.store.add(h.ghostRow("张三", "李四", "邻居"));
-        // 角色建档：张三=special id=5（同名）→ 草稿解析为正式端点
+        // Profiling the character turns Zhang San into special id=5 with the same name, so the draft resolves to the
+        // formal endpoint
         com.holzyn.actor.domain.npc.profile.entity.ActorCharacter zhangSan =
                 new com.holzyn.actor.domain.npc.profile.entity.ActorCharacter();
         zhangSan.setId(5L);
@@ -324,7 +331,7 @@ class CharacterRelationServiceTest {
         assertEquals(1, h.store.size(), "不产生重复行（角色建档后重跑补充收敛）");
     }
 
-    /** rebuild 模式：先清空相关范围再写入（天然幂等，去重不影响）。 */
+    /** Rebuild mode clears the related range before writing, which is idempotent by nature and unaffected by deduplication. */
     @Test
     void batchSaveRebuild_clearsAndWritesAll() {
         RelationHarness h = new RelationHarness();

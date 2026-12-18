@@ -18,11 +18,11 @@
 
 package com.holzyn.actor.domain.dialogue.service;
 
-import com.holzyn.actor.shared.dto.CharacterProfileView;
-import com.holzyn.actor.shared.dto.NpcInnerStateView;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
+import com.holzyn.actor.shared.dto.character.NpcInnerStateView;
 import com.holzyn.actor.shared.error.BizException;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
-import com.holzyn.actor.shared.port.NpcStatePort;
+import com.holzyn.actor.shared.port.character.NpcStatePort;
 import com.holzyn.actor.shared.util.NpcRefs;
 import com.holzyn.actor.domain.dialogue.entity.ActorDialogueSession;
 import com.holzyn.actor.domain.dialogue.entity.ActorTalkGroupMember;
@@ -43,64 +43,57 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 对谈群聊场景化成员服务（零 AI，短事务）。
- * <p>职责（设计 §6.4/§4）：<b>场景化成员</b>——群聊会话创建（type=group + 场景地点）、
- * 默认成员 = 冻结时刻同一地点在场的角色（present 来源，读角色冻结位置，世界已暂停=冻结）、
- * <b>换场</b>（切地点重算在场，manual 拉人成员保留）、<b>拉人</b>（临时加入，manual 标记）、
- * 移除成员与成员列表。</p>
- * <p><b>写入口纪律</b>：群聊成员（actor_talk_group_member）唯一写入口 = 本服务；
- * 会话行（location_id/location_name）写入口 = {@link DialogueSessionService#updateLocation}
- * （对谈会话写入口不变），本服务只编排两处落点。</p>
- * <p><b>fail-open</b>：角色主表/仓库缺失 → 在场成员为空表（会话仍可创建/换场，可后续拉人）；
- * 地点解析失败 → location 置空。</p>
+ * Location-scoped group chat roster. No AI calls, short transactions only.
+ *
+ * A group session owns a scene location; default members are the characters standing there at
+ * the frozen instant, and switching the scene recomputes them while manual invites survive.
+ * This service is the only writer of actor_talk_group_member; the session row's location is
+ * written through {@link DialogueSessionService#updateLocation}, so both write paths stay single-entry.
+ *
+ * Fail-open throughout: a missing character source yields an empty roster (the session can still
+ * be created or re-scened and members invited later), and an unresolvable location stays null.
  */
 @Slf4j
 @Service
 public class DialogueGroupService {
 
-    /** 成员来源：在场（换场重算） */
+    /** Member found on the scene; recomputed on every scene switch. */
     public static final String SOURCE_PRESENT = "present";
 
-    /** 成员来源：拉人（换场保留） */
+    /** Member invited by hand; kept across scene switches. */
     public static final String SOURCE_MANUAL = "manual";
 
-    /** 入睡关键词（清醒过滤：成员 lastAction 命中任一即视为睡着，复用既有群聊护栏经验） */
+    /** A member whose last action mentions any of these counts as asleep. */
     private static final List<String> SLEEP_KEYWORDS = List.of(
             "入睡", "沉睡", "就寝", "歇息", "卧床", "酣睡", "安睡", "睡着", "睡觉", "睡下", "入眠", "打盹", "小憩");
 
-    /** 会话服务（群聊会话创建 + 场景地点写入口） */
+    /** Session service; also the only writer of the session's scene location. */
     @Lazy
     @Autowired(required = false)
     private DialogueSessionService sessionService;
 
-    /** 群聊成员仓库 */
+    /** Roster rows for every group session. */
     @Autowired(required = false)
     private ActorTalkGroupMemberRepository memberRepository;
 
-    /** 角色只读契约（在场计算/角色名/归属校验全部改走 P01） */
-    @Autowired(required = false)
+    /** Character contract: presence, names and ownership all resolve here. */
+    @Autowired
     private CharacterQueryPort characterQueryPort;
 
-    /** 世界地点仓库（第 61 轮冒烟抓修：地点名主源——换场到无角色在场地点的名称解析） */
-    @Autowired(required = false)
-    private com.holzyn.actor.shared.port.LocationQueryPort worldLocationRepository;
+    /** World location catalog, the primary name source for a scene with no character standing in it. */
+    @Autowired
+    private com.holzyn.actor.shared.port.world.LocationQueryPort worldLocationRepository;
 
-    /** 状态契约（清醒过滤只读；null=不过滤 fail-open） */
+    /** Read-only state contract for the awake filter; null means filter nothing. */
     @Lazy
-    @Autowired(required = false)
+    @Autowired
     private NpcStatePort npcStatePort;
 
     /**
-     * 创建群聊会话（type=group，场景化成员）。
-     * <p>流程：{@link DialogueSessionService#create} 建会话（进入即冻结，含冻结时刻/世界动态行）
-     * → 解析场景地点（显式或自动选在场最多的地点）→ 写会话 location → 计算并落在场成员。</p>
+     * Creates a group session whose roster is the scene it opens on.
      *
-     * @param projectId  项目 ID
-     * @param userId     用户 ID
-     * @param locationId 场景地点 ID（可空=自动选在场最多的地点；无地点则空成员）
-     * @param title      会话标题（可空）
-     *
-     * @return 群聊会话视图（含 locationName）
+     * The session freezes the world on entry, so the scene is picked once (explicitly, or the
+     * location holding most characters) and then written before the roster is recomputed.
      */
     @Transactional
     public DialogueSessionVO createGroup(Long projectId, Long userId, Long locationId, String title) {
@@ -111,14 +104,8 @@ public class DialogueGroupService {
     }
 
     /**
-     * 换场（切地点重算在场成员）。
-     * <p>语义：更新会话 location → 删除既有 present 成员并按新地点重算落库；<b>manual 拉人成员保留</b>。</p>
-     *
-     * @param projectId  项目 ID
-     * @param sessionId  会话 ID（须为群聊）
-     * @param locationId 新地点 ID（可空=自动选在场最多的地点）
-     *
-     * @return 更新后的会话视图
+     * Switches the scene: the location is rewritten and present members are recomputed from it.
+     * Invited (manual) members stay.
      */
     @Transactional
     public DialogueSessionVO changeLocation(Long projectId, Long sessionId, Long locationId) {
@@ -128,15 +115,7 @@ public class DialogueGroupService {
         return sessionService.get(projectId, sessionId);
     }
 
-    /**
-     * 拉人（临时加入，manual 标记；换场保留）。
-     *
-     * @param projectId   项目 ID
-     * @param sessionId   会话 ID（须为群聊）
-     * @param characterRef 角色引用（npc:{id}）
-     *
-     * @return 拉人后的完整成员列表
-     */
+    /** Invites a character by hand; the row survives later scene switches. */
     @Transactional
     public List<DialogueGroupMemberVO> invite(Long projectId, Long sessionId, String characterRef) {
         requireGroup(projectId, sessionId);
@@ -144,7 +123,7 @@ public class DialogueGroupService {
             throw new BizException(400, "请指定要拉入的角色");
         }
         Long id = NpcRefs.idOf(characterRef);
-        if (id == null || characterQueryPort == null) {
+        if (id == null ) {
             throw new BizException(404, "角色不存在");
         }
         CharacterProfileView ch = characterQueryPort.profileInProject(id, projectId);
@@ -164,13 +143,7 @@ public class DialogueGroupService {
         return members(projectId, sessionId);
     }
 
-    /**
-     * 移除成员（在场或拉人均可；在场成员换场时会按地点重算回来）。
-     *
-     * @param projectId   项目 ID
-     * @param sessionId   会话 ID（须为群聊）
-     * @param characterRef 角色引用（npc:{id}）
-     */
+    /** Drops a member; a present member walks back in when the scene is recomputed. */
     @Transactional
     public void removeMember(Long projectId, Long sessionId, String characterRef) {
         requireGroup(projectId, sessionId);
@@ -179,14 +152,7 @@ public class DialogueGroupService {
         memberRepository.delete(m);
     }
 
-    /**
-     * 群聊成员列表（present 在前、manual 在后；各来源内按加入序）。
-     *
-     * @param projectId 项目 ID
-     * @param sessionId 会话 ID
-     *
-     * @return 成员视图列表
-     */
+    /** Roster of a session: present members first, then invites, each group by join order. */
     public List<DialogueGroupMemberVO> members(Long projectId, Long sessionId) {
         requireGroup(projectId, sessionId);
         return memberRepository.findBySessionIdOrderByIdAsc(sessionId).stream()
@@ -199,47 +165,33 @@ public class DialogueGroupService {
     }
 
     /**
-     * 成员是否仍对应一个未删除角色（玩家侧群聊的幽灵过滤）。
-     * <p>非数字 ref（特殊/历史命名）无法核对时保留，避免误杀；能解析出 id 的按
-     * 「存在 + 属于本项目 + 未软删」三条件核对。</p>
-     * <p><b> 口径收紧（有意）</b>：旧实现读的是 {@code findById}，只把 {@code deleted=1} 判成无效，
-     * 于是「指向一个根本不存在的角色 id」的成员行会被<b>保留</b>（{@code ch == null → true}）；
-     * 改走 {@link CharacterQueryPort#existsActive} 后这类行会被过滤掉——那本来就是脏数据
-     * （角色行已物理不存在），留着只会在群里显示一个点不开的成员。同理，指向别的项目角色的行
-     * 也不再出现。</p>
+     * Whether a roster row still points at a live, non-player character of this project.
      *
-     * @param projectId 项目 ID
-     *
-     * @param m 群聊成员行
-     *
-     * @return true=有效成员
+     * Rows whose ref is not numeric are kept: they cannot be checked, and dropping them would
+     * hide legitimately named speakers. Numeric refs must resolve to a profile that exists, belongs
+     * to this project and is not soft-deleted. Player avatars are reported as inactive because a
+     * player is the conversation partner, never a speaker on the roster.
      */
     private boolean isActiveMember(Long projectId, ActorTalkGroupMember m) {
-        if (m == null || characterQueryPort == null) {
+        if (m == null ) {
             return m != null;
         }
         Long cid = NpcRefs.parseLenient(m.getCharacterRef());
         if (cid == null || cid <= 0) {
             return true;
         }
-        return characterQueryPort.existsActive(cid, projectId);
+        CharacterProfileView profile = characterQueryPort.profileInProject(cid, projectId);
+        // Player avatars are a separate party in a conversation, never an NPC speaker.
+        return profile != null && !profile.deleted() && !profile.player();
     }
 
     /**
-     * 清醒成员列表（M5 编排/开场共用；复用既有群聊护栏「清醒过滤」经验）。
-     * <p>过滤：NPC 状态缺失 → 视为清醒（fail-open）；activityState 命中
-     * rest/sleep/睡/休息 或 lastAction 命中入睡关键词 → 视为睡着跳过。</p>
-     *
-     * @param projectId 项目 ID
-     * @param sessionId 会话 ID
-     *
-     * @return 清醒成员视图列表（状态服务未装配=全部成员）
+     * Members that are awake, shared by the reply orchestration and the opening line.
+     * A missing state means awake; a sleep-like activity state or a last action naming sleep
+     * means asleep and the member is skipped.
      */
     public List<DialogueGroupMemberVO> awakeMembers(Long projectId, Long sessionId) {
         List<DialogueGroupMemberVO> all = members(projectId, sessionId);
-        if (npcStatePort == null) {
-            return all;
-        }
         List<DialogueGroupMemberVO> out = new ArrayList<>();
         for (DialogueGroupMemberVO m : all) {
             if (isAwake(projectId, m.characterRef())) {
@@ -249,7 +201,7 @@ public class DialogueGroupService {
         return out;
     }
 
-    /** 成员是否清醒（读取失败视为清醒，fail-open）。 */
+    /** Awake check; a failed read counts as awake. */
     private boolean isAwake(Long projectId, String characterRef) {
         try {
             NpcInnerStateView st = npcStatePort.innerStateOf(projectId, characterRef);
@@ -278,9 +230,9 @@ public class DialogueGroupService {
         }
     }
 
-    // ==================== 内部 ====================
+    // ==================== internals ====================
 
-    /** 会话须为群聊（否则 400）。 */
+    /** Rejects any session that is not a group chat. */
     private void requireGroup(Long projectId, Long sessionId) {
         ActorDialogueSession s = sessionService.require(projectId, sessionId);
         if (!"group".equals(s.getType())) {
@@ -288,13 +240,13 @@ public class DialogueGroupService {
         }
     }
 
-    /** 解析地点并写会话 location（零 AI 短事务写入口 = DialogueSessionService.updateLocation）。 */
+    /** Resolves the scene and writes it through the session service. */
     private void resolveAndApplyLocation(Long projectId, Long sessionId, Long locationId) {
         LocationKey key = resolveLocation(projectId, locationId);
         sessionService.updateLocation(projectId, sessionId, key.locationId(), key.locationName());
     }
 
-    /** 解析场景地点：显式 locationId → 对应地点；null → 自动选在场最多的地点（无 → 空地点）。 */
+    /** Explicit location wins; otherwise the busiest location, and an empty one when nobody is placed. */
     private LocationKey resolveLocation(Long projectId, Long locationId) {
         if (locationId != null) {
             return LocationKey.of(locationId, locationNameOf(projectId, locationId));
@@ -304,14 +256,14 @@ public class DialogueGroupService {
     }
 
     /**
-     * 某地点的地点名（第 61 轮冒烟抓修★：优先按世界地点表解析——旧实现只取「该地点首个角色的 location
-     * 字符串」，换场到<b>无角色在场</b>的地点（如青禾村古井）时返回 null → 会话 location_name 丢失、
-     * 会话搜索按地点名失效；地点表解析失败再回退角色 location；仍无则 null）。
+     * Name of a location, resolved from the world catalog first because an empty scene has no
+     * character to borrow the name from; a stock character location is only the fallback, and a
+     * missing name stays null rather than blanking the session title search.
      */
     private String locationNameOf(Long projectId, Long locationId) {
-        if (worldLocationRepository != null && locationId != null) {
+        if (locationId != null) {
             try {
-                com.holzyn.actor.shared.dto.WorldLocationView loc =
+                com.holzyn.actor.shared.dto.world.WorldLocationView loc =
                         worldLocationRepository.findById(locationId);
                 if (loc != null && loc.name() != null && !loc.name().isBlank()) {
                     return loc.name();
@@ -319,9 +271,6 @@ public class DialogueGroupService {
             } catch (Exception e) {
                 log.debug("[群聊] 地点表名称解析失败（回退角色 location）: {}", e.getMessage());
             }
-        }
-        if (characterQueryPort == null) {
-            return null;
         }
         try {
             for (CharacterProfileView c : allCharacters(projectId)) {
@@ -335,7 +284,7 @@ public class DialogueGroupService {
         return null;
     }
 
-    /** 自动选地点：在场角色最多的地点（平局取角色 id 较小者所在；角色全无地点 → null）。 */
+    /** The location holding most characters; ties break on the smaller id, then on the name. */
     private LocationKey autoPickLocation(Long projectId) {
         List<CharacterProfileView> all = allCharactersSafe(projectId);
         if (all.isEmpty()) {
@@ -360,7 +309,7 @@ public class DialogueGroupService {
                 .orElse(null);
     }
 
-    /** 角色 → 地点键（优先 locationId；缺失回退 location 名）。 */
+    /** Location key of a character, preferring the id over the bare name. */
     private static LocationKey keyOf(CharacterProfileView c) {
         if (c.locationId() != null) {
             return new LocationKey(c.locationId(), c.location());
@@ -368,7 +317,7 @@ public class DialogueGroupService {
         return new LocationKey(null, c.location());
     }
 
-    /** 初始化在场成员（群聊创建：清空后按地点重算插入 present 行）。 */
+    /** Fresh session: the roster starts empty and is rebuilt from the scene. */
     private void initPresentMembers(Long projectId, Long sessionId) {
         if (memberRepository == null) {
             return;
@@ -377,7 +326,7 @@ public class DialogueGroupService {
         insertPresentMembers(projectId, sessionId);
     }
 
-    /** 换场重算在场：删除既有 present 行（manual 保留），按新地点重插。 */
+    /** Scene switch: present rows are dropped and rebuilt, invites are untouched. */
     private void replacePresentMembers(Long projectId, Long sessionId) {
         if (memberRepository == null) {
             return;
@@ -386,9 +335,12 @@ public class DialogueGroupService {
         insertPresentMembers(projectId, sessionId);
     }
 
-    /** 按会话当前地点计算在场角色并落 present 行（零 AI；失败 fail-open 空表）。 */
+    /**
+     * Inserts a present row for every non-player character standing at the session's location.
+     * Characters already invited stay as invites, so nobody is listed twice.
+     */
     private void insertPresentMembers(Long projectId, Long sessionId) {
-        if (memberRepository == null || characterQueryPort == null) {
+        if (memberRepository == null ) {
             return;
         }
         ActorDialogueSession s = sessionService.require(projectId, sessionId);
@@ -397,6 +349,9 @@ public class DialogueGroupService {
         List<ActorTalkGroupMember> rows = new ArrayList<>();
         try {
             for (CharacterProfileView c : allCharacters(projectId)) {
+                if (c.player()) {
+                    continue;
+                }
                 boolean samePlace = (locationId != null && c.locationId() != null && c.locationId().equals(locationId))
                         || (locationName != null && locationName.isBlank() == false
                         && locationName.equals(c.location()));
@@ -408,7 +363,7 @@ public class DialogueGroupService {
                     continue;
                 }
                 if (memberRepository.findBySessionIdAndCharacterRef(sessionId, ref).isPresent()) {
-                    continue; // manual 已存在 → 不重复
+                    continue; // already invited
                 }
                 ActorTalkGroupMember m = new ActorTalkGroupMember();
                 m.setSessionId(sessionId);
@@ -426,12 +381,12 @@ public class DialogueGroupService {
         memberRepository.saveAll(rows);
     }
 
-    /** 项目全部角色（未删除；读取失败空表）。 */
+    /** All live characters of a project. */
     private List<CharacterProfileView> allCharacters(Long projectId) {
         return characterQueryPort.profilesOfProject(projectId);
     }
 
-    /** 项目全部角色（读取失败空表，fail-open）。 */
+    /** Same as {@link #allCharacters}, degrading to an empty list. */
     private List<CharacterProfileView> allCharactersSafe(Long projectId) {
         try {
             return allCharacters(projectId);
@@ -441,13 +396,13 @@ public class DialogueGroupService {
         }
     }
 
-    /** 成员实体 → 视图。 */
+    /** Row to view. */
     private DialogueGroupMemberVO toVO(ActorTalkGroupMember m) {
         return new DialogueGroupMemberVO(m.getId(), m.getSessionId(), m.getCharacterRef(), m.getCharacterName(),
                 m.getSource(), m.getCreatedAt());
     }
 
-    /** 场景地点键（locationId + locationName 双轨）。 */
+    /** Scene key: id and name travel together because either may be the only one known. */
     record LocationKey(Long locationId, String locationName) {
         static LocationKey of(Long locationId, String locationName) {
             return new LocationKey(locationId, locationName);

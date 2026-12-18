@@ -21,7 +21,7 @@ package com.holzyn.actor;
 import com.holzyn.actor.domain.memory.service.AgentMemoryService;
 import com.holzyn.actor.domain.memory.plugin.EphemeralMemoryPort;
 import com.holzyn.actor.domain.memory.plugin.MemoryPluginConfiguration;
-import com.holzyn.actor.shared.port.MemoryPort;
+import com.holzyn.actor.shared.port.memory.MemoryPort;
 import com.holzyn.actor.app.wiring.LegacyMemoryPortAdapter;
 import com.holzyn.actor.app.wiring.memory.MemoryAdapterConfiguration;
 import org.junit.jupiter.api.Test;
@@ -34,43 +34,48 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 记忆插件的<b>双实现可切换</b>验证（R3 · B2 的核心判据）。
+ * Verification that the two memory plugin implementations can be switched, the core criterion of the plugin
+ * contract work.
  *
- * <p><b>为什么放在 actor-app</b>：只有这里同时看得见插件（{@code MemoryPluginConfiguration}）与
- * 过渡适配器（{@code MemoryAdapterConfiguration}）——插件不能依赖 legacy，legacy 也不该为了测试
- * 反向依赖插件。装配点就是唯一能验证"两个实现如何被二选一"的地方（设计文档 §4.3 铁律 2）。</p>
+ * It lives in actor-app because only this artifact sees both the plugin configuration and the transitional
+ * adapter configuration at once. A plugin must not depend on the legacy artifact, and legacy should not depend
+ * on a plugin just for a test, so the assembly point is the only place where the choice between the two
+ * implementations can be verified.
  *
- * <p><b>为什么用 ApplicationContextRunner 而不是再开一个 @SpringBootTest</b>：要验证的只是
- * 条件装配的三种结局（默认 legacy / 指定 ephemeral / 写错值一个都不装），
- * 不需要 H2、不需要 Web 容器、不需要 1,119 个 Bean。用最小上下文跑三次，
- * 毫秒级且失败信息直指条件注解，而不是被一个 30 秒的启动冒烟的堆栈埋掉。</p>
+ * ApplicationContextRunner is used instead of another @SpringBootTest because the only thing to verify is the
+ * three outcomes of conditional wiring: legacy by default, ephemeral when selected, and neither implementation
+ * when the value is wrong. That needs no H2, no web container, and no 1,119 beans. Three runs on a minimal
+ * context take milliseconds and point the failure straight at the condition annotations instead of burying it
+ * under the stack trace of a 30 second startup smoke run.
  *
- * <p>它守的是一条静默失效边界：条件装配写错时应用<b>照样能起</b>，只是 {@code MemoryPort} 消失了；
- * 如果没有本测试，只有真实世界跑够久、发现角色不再记得任何事时才可能察觉。</p>
+ * It guards a boundary of silent failure: when conditional wiring is wrong the application still starts, and
+ * the only symptom is that MemoryPort disappears. Without this test, the problem would surface only after a
+ * real world ran long enough for someone to notice that characters no longer remember anything.
  */
 class MemoryPortSwitchTest {
 
-    /** 与 MemoryPluginConfiguration.IMPL_PROPERTY / MemoryAdapterConfiguration.IMPL_PROPERTY 同值。 */
+    /** Holds the same value as the implementation property declared by the plugin and the adapter configuration. */
     private static final String KEY = "holzyn.actor.plugins.memory.implementation";
 
     /**
-     * 用 mock 顶掉遗留记忆服务。
+     * Replaces the legacy memory service with a mock.
      *
-     * <p><b>为什么是 {@code registerSingleton} 而不是 {@code @Bean}</b>：{@code AgentMemoryService} 有十几个
-     * {@code @Autowired} 字段（仓储/服务），走正常 Bean 生命周期时 Spring 会对这个 mock 实例做字段注入，
-     * 于是「一个条件装配测试」变成「先把整套 JPA 仓储装配起来」。手动注册的单例不经过后处理器，
-     * 正好切断这条依赖链。</p>
+     * The mock is registered as a singleton rather than declared as a bean because AgentMemoryService carries a
+     * dozen autowired repository and service fields, and under the normal bean lifecycle Spring would perform
+     * field injection on the mock instance, which turns a conditional wiring test into assembling the whole
+     * JPA repository stack. A manually registered singleton bypasses the post-processors and cuts that
+     * dependency chain off exactly where needed.
      */
     private static final AgentMemoryService STUB = Mockito.mock(AgentMemoryService.class);
 
     /**
-     * L2 / L3 记忆仓储 mock。
+     * Mocks of the L2 and L3 memory repositories.
      *
-     * <p><b>为什么也要注册</b>： 起 {@code MemoryAdapterConfiguration.memoryQueryPort} 的构造入参
-     * 是这两个仓储（读面契约化后端口要自己查表）。本测试只验证「条件装配二选一」，
-     * 不验证读面行为，所以给空 mock 即可——不注册就会变成
-     * {@code No qualifying bean of type ActorMemoryRepository}，把一个条件装配测试
-     * 变成整套 JPA 装配测试。</p>
+     * They are registered for the same reason: the query port built by the adapter configuration takes these
+     * two repositories as constructor arguments, because the port queries the tables itself once the read
+     * surface is contract based. This test verifies only which of the two conditional implementations is
+     * chosen and not the read behaviour, so empty mocks are enough. Leaving them out would fail with no
+     * qualifying ActorMemoryRepository bean and turn a conditional wiring test into a full JPA assembly test.
      */
     private static final com.holzyn.actor.domain.memory.repository.ActorMemoryRepository MEMORY_REPOSITORY =
             Mockito.mock(com.holzyn.actor.domain.memory.repository.ActorMemoryRepository.class);

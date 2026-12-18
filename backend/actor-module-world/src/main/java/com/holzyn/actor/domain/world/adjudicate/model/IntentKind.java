@@ -19,7 +19,7 @@
 package com.holzyn.actor.domain.world.adjudicate.model;
 
 /**
- * 行动意图闭集（V1.2 M2 §4.7）。
+ * 行动意图闭集（V1.2 §4.7）。
  *
  * <p>只由确定性 {@code IntentClassifier} 从 action_type + action_detail 归类；
  * 未知一律 {@link #OTHER}，保证 AI 新词不会卡死世界（R-DEFAULT fail-open）。</p>

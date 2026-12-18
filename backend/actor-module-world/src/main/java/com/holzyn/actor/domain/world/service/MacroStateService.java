@@ -18,9 +18,10 @@
 
 package com.holzyn.actor.domain.world.service;
 
-import com.holzyn.actor.shared.dto.CharacterProfileView;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
+import com.holzyn.actor.shared.error.BizException;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
-import com.holzyn.actor.shared.port.NpcStatePort;
+import com.holzyn.actor.shared.port.character.NpcStatePort;
 import com.holzyn.actor.shared.util.NpcRefs;
 import com.holzyn.actor.domain.world.config.MacroProperties;
 import com.holzyn.actor.domain.world.config.MacroTemplate;
@@ -97,13 +98,88 @@ public class MacroStateService {
     /** 进程内存态：projectId → 宏观状态（单实例约定，重启从快照恢复） */
     private final Map<Long, MacroState> states = new java.util.concurrent.ConcurrentHashMap<>();
 
+    /**
+     * 世界模式（日常世界没有宏观层：连惰性初始化都不能发生——一次 {@code stateOf} 就会落
+     * 一行 init 快照并派生骨架势力，那样「日常世界零宏观数据」这条验收就废了）。
+     *
+     * <p>为什么用 setter 注入：ArchUnit R03 禁止 {@code @Autowired} 字段注入且冻结库只减不增；
+     * setter 不在判定面内，也不增构造点。未装配（纯单测）时按正常模式放行。</p>
+     */
+    private WorldModeService worldModeService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setWorldModeService(WorldModeService worldModeService) {
+        this.worldModeService = worldModeService;
+    }
+
+    /**
+     * 该项目是否有宏观层（日常世界为 false）。
+     *
+     * <p>读不到模式时 fail-open 到「有宏观」：读不到就把世界当成日常，等于让一次目录库抖动
+     * 悄悄关掉所有世界的宏观演化。</p>
+     *
+     * @param projectId 项目 ID
+     *
+     * @return true=宏观层存在
+     */
+    public boolean macroVisible(Long projectId) {
+        if (worldModeService == null) {
+            return true;
+        }
+        try {
+            return worldModeService.allowMacro(projectId);
+        } catch (RuntimeException e) {
+            log.debug("[宏观] 世界模式读取失败，按正常模式放行: project={} : {}", projectId, e.toString());
+            return true;
+        }
+    }
+
     // ==================== 状态加载/初始化 ====================
 
     /**
      * 获取项目宏观状态（惰性加载 + 跨日自动推进基准；并发安全 computeIfAbsent）。
+     *
+     * <p>日常世界直接返回一份不落库的空状态：宏观层不存在，任何读取都不该在库里留下痕迹。</p>
      */
     public MacroState stateOf(Long projectId) {
+        if (!macroVisible(projectId)) {
+            return emptyState(projectId);
+        }
         return states.computeIfAbsent(projectId, this::loadOrInit);
+    }
+
+    /**
+     * 日常世界的空宏观状态（不落库、不建中观组、不派生骨架势力）。
+     *
+     * <p>数值全零而不是用模板默认值：日常世界没有人口池/粮价这套模型，给个「300 口人、粮价 100」
+     * 的假状态，只要有一条读路径漏了门禁就会把假数字写进提示词。</p>
+     *
+     * @param projectId 项目 ID
+     *
+     * @return 空状态（仅 projectId 有值）
+     */
+    private MacroState emptyState(Long projectId) {
+        MacroState st = new MacroState();
+        st.setProjectId(projectId);
+        st.getPopulation().setTotal(0L);
+        st.getPopulation().setOccupations(new LinkedHashMap<>());
+        MacroState.Economy eco = st.getEconomy();
+        eco.setGrainStock(0.0);
+        eco.setGrainProduction(0.0);
+        eco.setGrainPrice(0.0);
+        eco.setMarketActivity(0.0);
+        eco.setTaxRevenue(0.0);
+        eco.setBankDeposit(0.0);
+        eco.setCurrencySupply(0.0);
+        st.setFactions(new LinkedHashMap<>());
+        st.setIssues(new ArrayList<>());
+        st.setBeliefs(new LinkedHashMap<>());
+        st.setTaboos(new ArrayList<>());
+        st.setFashions(new ArrayList<>());
+        st.setTechLevels(new LinkedHashMap<>());
+        st.setTechPrevLevels(new LinkedHashMap<>());
+        st.setGrievance(0.0);
+        return st;
     }
 
     /** 惰性加载：最新 daily 快照恢复 → 缺失按世界观默认构建 + 落 init 行。 */
@@ -176,6 +252,9 @@ public class MacroStateService {
      */
     @Transactional
     public MacroState initialize(Long projectId, Map<String, Object> overrides) {
+        if (!macroVisible(projectId)) {
+            throw new BizException(400, "日常世界没有宏观社会层，不能初始化宏观状态");
+        }
         MacroState st = defaultState(projectId);
         if (overrides != null) {
             applyOverrides(st, overrides);
@@ -347,8 +426,10 @@ public class MacroStateService {
     }
 
     /**
-     * 世界观设定文本（最新版本多字段拼接：题材/时代/地理/势力/力量体系/文化/历史/自由文本；
-     * 缺省空串——回退默认模板）。
+     * World setting text used to derive the macro template.
+     *
+     * Compact tier: the template reads climate, prices and public opinion off the world, which needs
+     * the declared age and the rules that say what money and goods exist, not the whole backstory.
      */
     private String worldSettingText(Long projectId) {
         if (projectId == null || worldSettingRepository == null) {
@@ -357,32 +438,11 @@ public class MacroStateService {
         try {
             ActorWorldSetting s = worldSettingRepository
                     .findTopByProjectIdOrderByVersionDesc(projectId).orElse(null);
-            if (s == null) {
-                return "";
-            }
-            StringBuilder sb = new StringBuilder();
-            append(sb, s.getName());
-            append(sb, s.getGenre());
-            append(sb, s.getEra());
-            append(sb, s.getGeography());
-            append(sb, s.getFactions());
-            append(sb, s.getMagicSystem());
-            append(sb, s.getCulture());
-            append(sb, s.getHistory());
-            append(sb, s.getFreeText());
-            return sb.toString();
+            return WorldSettingViews.of(s) == null ? "" : com.holzyn.actor.shared.util.WorldSettingDigest
+                    .render(WorldSettingViews.of(s),
+                            com.holzyn.actor.shared.util.WorldSettingDigest.Budget.COMPACT);
         } catch (Exception e) {
             return "";
-        }
-    }
-
-    /** 拼接设定段（空段跳过）。 */
-    private static void append(StringBuilder sb, String part) {
-        if (part != null && !part.isBlank()) {
-            if (sb.length() > 0) {
-                sb.append(" ");
-            }
-            sb.append(part);
         }
     }
 
@@ -408,8 +468,16 @@ public class MacroStateService {
         return tpl;
     }
 
-    /** 模板读接口 VO（当前模板 + 可选模板全集）。 */
+    /** 模板读接口 VO（当前模板 + 可选模板全集；日常世界没有模板可读，返回空结构）。 */
     public Map<String, Object> templateVO(Long projectId) {
+        if (!macroVisible(projectId)) {
+            Map<String, Object> off = new LinkedHashMap<>();
+            off.put("current", null);
+            off.put("manual", false);
+            off.put("available", List.of());
+            off.put("macroEnabled", false);
+            return off;
+        }
         MacroTemplate tpl = templateOf(projectId);
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("current", macroTemplateService.templateVO(tpl));
@@ -740,8 +808,16 @@ public class MacroStateService {
 
     // ==================== 读接口组装 ====================
 
-    /** 当前宏观状态 VO（GET /macro/state）。 */
+    /** 当前宏观状态 VO（GET /macro/state；日常世界返回 {@code macroEnabled=false} 的空结构）。 */
     public MacroStateVO stateVO(Long projectId) {
+        if (!macroVisible(projectId)) {
+            MacroStateVO off = new MacroStateVO();
+            off.setProjectId(projectId);
+            off.setMacroEnabled(false);
+            off.setSummary("日常世界没有宏观社会层：这个尺度上只有人、街坊与日子");
+            off.setIndicators(java.util.Map.of());
+            return off;
+        }
         MacroState st = stateOf(projectId);
         MacroStateVO vo = new MacroStateVO();
         vo.setProjectId(projectId);

@@ -17,67 +17,53 @@
  */
 
 /**
- * 新首页角色实时域（features/home/composables）。
+ * Character realtime domain for the home page.
  *
- * <p><b>为什么抽出来</b>：角色状态表、在途移动表、沙盘 SSE 的 13 事件分发（含 M2 npc:walking /
- * M3 npc:encounter）、以及「断线兜底的总览快照」是一个整体——它们共享同一套 upsert 语义
- * （ensureNpc / mergeInternalState / applyStates / upsertMovement）。原本这些夹在 NewHomeView.vue
- * 的取数与拾取交互之间，抽成单一域后「谁改角色状态」只有这里一处。</p>
- *
- * <p><b>纯提取</b>：事件分支顺序、兜底文案、失败策略与拆分前逐字一致；时钟/天气/事件流只通过
- * useHomeStation 注入的回调落地，本文件不直接改视图状态。</p>
+ * Character state, in-transit movement, the sandbox SSE stream and the overview fallback
+ * share one set of upsert rules, so all writes to character state happen here.
  */
 import { computed, reactive, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import { createSubscription } from '@/shared/sse/sseClient'
 import { toDisplayText } from '@/shared/narrative/displayText'
 import { fetchHomeMovements, fetchSandboxOverview, sandboxStreamUrl } from '@/shared/api/home'
+import { weatherConditionLabel } from '../homeLabels'
 
-/**
- * 角色实时状态、在途移动与 SSE 订阅。
- *
- * @param {number} projectId 项目 id
- * @param {object} deps 跨域依赖（由 useHomeStation 注入）
- * @param {import('vue').Ref<string>} deps.filter 左栏角色类型筛选（空 = 全部）
- * @param {object} deps.clock 世界时钟（**只读**：clock 事件用它判断暂停态是否翻转）
- * @param {(kind: string, badge: string, text: string) => void} deps.pushFeed 写入事件流
- * @param {(data: object) => void} deps.applyClockPayload 时钟载荷落地
- * @param {(data: object) => void} deps.applyWeatherPayload 天气载荷落地
- * @param {() => Promise<void>} deps.refreshWeather 天气重拉（世界帧事件）
- * @returns {object} 角色状态表 / 列表 / 在途移动 / SSE 生命周期
- */
+/** Character state, in-transit movement and the sandbox SSE subscription. */
 export function useHomeNpcStream(
   projectId,
   { filter, clock, pushFeed, applyClockPayload, applyWeatherPayload, refreshWeather }
 ) {
+  const { t } = useI18n()
   const liveConnected = ref(false)
-  /** 世界地图尺度（米）：总览与沙盘初始化事件都会回写 */
+  /** World map size in meters, refreshed by overview and init events. */
   const sceneSize = ref(500)
 
-  /** NPC 状态表：npcRef → 状态对象 */
+  /** Character states keyed by npcRef. */
   const statesMap = reactive({})
 
-  /** 在途移动表（刷新/SSE walking 增量） */
+  /** In-transit movement, refreshed by snapshots and walking events. */
   const movements = ref([])
 
-  /** 选中角色（npcRef） */
+  /** Selected character reference. */
   const selectedRef = ref(null)
 
   let sub = null
 
   // ==================== 派生 ====================
 
-  /** 全部 NPC 状态列表（按引用排序） */
+  /** All visible character states, sorted by reference. */
   const npcList = computed(() =>
     Object.values(statesMap)
       .filter((n) => (filter.value ? n.npcType === filter.value : true))
       .sort((a, b) => (a.npcRef < b.npcRef ? -1 : 1))
   )
 
-  /** 选中 NPC */
+  /** Selected character, or null. */
   const selected = computed(() => (selectedRef.value ? statesMap[selectedRef.value] : null))
 
-  /** 移动表 → 左栏移动中状态映射（npcRef → {targetLocationName, progress}） */
+  /** Movement lookup for the roster. */
   const movingMap = computed(() => {
     const m = {}
     for (const mv of movements.value) {
@@ -88,18 +74,18 @@ export function useHomeNpcStream(
 
   // ==================== 加载 ====================
 
-  /** 初始总览：场景尺寸 + 全部 NPC 状态（SSE 断线兜底） */
+  /** Initial overview: scene size and all character states. */
   async function loadOverview() {
     try {
       const ov = await fetchSandboxOverview(projectId)
       if (ov?.mainScene?.sceneSize) sceneSize.value = ov.mainScene.sceneSize
       applyStates(ov?.states || [])
     } catch (e) {
-      ElMessage.error(e.message || '加载沙盘失败')
+      ElMessage.error(e.message || t('home.toast.sandboxLoadFailed'))
     }
   }
 
-  /** 在途移动列表 */
+  /** In-transit movements. */
   async function loadMovements() {
     try {
       movements.value = await fetchHomeMovements(projectId)
@@ -110,7 +96,7 @@ export function useHomeNpcStream(
 
   // ==================== SSE ====================
 
-  /** 订阅沙盘实时流（13 事件契约，含 M2 npc:walking 与 M3 npc:encounter） */
+  /** Subscribe to the sandbox realtime stream. */
   function connectStream() {
     try {
       sub = createSubscription({
@@ -140,15 +126,15 @@ export function useHomeNpcStream(
         },
         onGiveUp: () => {
           liveConnected.value = false
-          ElMessage.warning('沙盘实时连接重试达上限，请刷新页面重连')
+          ElMessage.warning(t('home.toast.streamGaveUp'))
         }
       })
     } catch (_) {
-      /* 连接失败静默 */
+      /* A failed connection is silent. */
     }
   }
 
-  /** 关闭实时流（页面卸载） */
+  /** Close the stream on unmount. */
   function closeStream() {
     if (sub) {
       sub.close()
@@ -156,7 +142,7 @@ export function useHomeNpcStream(
     }
   }
 
-  /** SSE 统一分发 */
+  /** Dispatch sandbox SSE events. */
   function handleSseEvent(name, data) {
     if (!data) return
     switch (name) {
@@ -173,11 +159,17 @@ export function useHomeNpcStream(
           npc.posX = data.to[0]
           npc.posZ = data.to[2]
         }
-        pushFeed('moved', '移动', `${npcName(npc)} 开始移动`)
+        pushFeed(
+          'moved',
+          'narrative.badge.moved',
+          t('narrative.feed.startedMoving', {
+            name: npcName(npc) || data.npcRef || t('narrative.feed.unknownCharacter')
+          })
+        )
         break
       }
       case 'npc:walking': {
-        // M2：真实移动开始/途中（增量更新坐标 + 移动表）
+        // Movement started or progressed: update coordinates and the movement table.
         const npc = ensureNpc(data.npcRef)
         if (npc) {
           npc.moveState = 'walking'
@@ -187,7 +179,15 @@ export function useHomeNpcStream(
           }
         }
         upsertMovement(data)
-        pushFeed('moved', '移动', `${data.npcName || data.npcRef || ''} 正走向 ${data.targetLocationName || ''}`)
+        pushFeed(
+          'moved',
+          'narrative.badge.walking',
+          t('narrative.feed.walkingTo', {
+            name:
+              data.npcName || data.npcRef || t('narrative.feed.unknownCharacter'),
+            target: data.targetLocationName || t('narrative.feed.somewhere')
+          })
+        )
         break
       }
       case 'npc:arrived': {
@@ -201,7 +201,18 @@ export function useHomeNpcStream(
           }
         }
         removeMovement(data.npcRef)
-        pushFeed('arrived', '到达', `${npcName(npc)} 到达${data.locationName ? `（${data.locationName}）` : ''}`)
+        pushFeed(
+          'arrived',
+          'narrative.badge.arrived',
+          data.locationName
+            ? t('narrative.feed.arrivedAt', {
+                name: npcName(npc) || data.npcRef || t('narrative.feed.unknownCharacter'),
+                place: data.locationName
+              })
+            : t('narrative.feed.arrived', {
+                name: npcName(npc) || data.npcRef || t('narrative.feed.unknownCharacter')
+              })
+        )
         break
       }
       case 'npc:state': {
@@ -221,46 +232,91 @@ export function useHomeNpcStream(
           npc.thoughtText = data.text
           npc.thoughtSource = data.source
         }
-        pushFeed('thought', '想法', `${npcName(npc)}：${data.text}`)
+        pushFeed(
+          'thought',
+          'narrative.badge.thought',
+          t('narrative.feed.spokenLine', {
+            name: npcName(npc) || data.npcRef || t('narrative.feed.unknownCharacter'),
+            text: data.text
+          })
+        )
         break
       }
       case 'npc:talk': {
-        pushFeed('talk', '对话', `${nameOf(data.npcRef)}：${data.text || ''}`)
+        pushFeed(
+          'talk',
+          'narrative.badge.talk',
+          t('narrative.feed.spokenLine', {
+            name: nameOf(data.npcRef) || data.npcRef || t('narrative.feed.unknownCharacter'),
+            text: data.text || ''
+          })
+        )
         break
       }
       case 'npc:encounter': {
-        // M3：途中相遇（移动者 vs 驻留者，greet 文本）
+        // Encounters on the move carry their greeting as world text.
         const text = data.greet || data.message || ''
-        if (text) pushFeed('talk', '相遇', text)
+        if (text) pushFeed('talk', 'narrative.badge.encounter', text)
         break
       }
       case 'npc:join': {
         ensureNpc(data.npcRef, { npcType: data.npcType, npcName: data.name })
-        pushFeed('join', '登场', `${data.name || data.npcRef} 进入场景`)
+        pushFeed(
+          'join',
+          'narrative.badge.join',
+          t('narrative.feed.enteredScene', {
+            name: data.name || data.npcRef || t('narrative.feed.unknownCharacter')
+          })
+        )
         break
       }
       case 'npc:leave': {
         delete statesMap[data.npcRef]
         if (selectedRef.value === data.npcRef) selectedRef.value = null
-        pushFeed('leave', '退场', `${data.name || data.npcRef} 离开场景`)
+        pushFeed(
+          'leave',
+          'narrative.badge.leave',
+          t('narrative.feed.leftScene', {
+            name: data.name || data.npcRef || t('narrative.feed.unknownCharacter')
+          })
+        )
         break
       }
       case 'scene:event': {
         const title = data.title || ''
         const content = data.content || ''
         if (data.kind === 'world_frame' && String(data.sourceKey || '').startsWith('frame:')) refreshWeather()
-        pushFeed('event', '事件', `${title}${content ? ' — ' + content : ''}`)
+        pushFeed(
+          'event',
+          'narrative.badge.event',
+          content ? t('narrative.feed.eventWithContent', { title, content }) : title
+        )
         break
       }
       case 'clock': {
         const wasPaused = clock.paused
         applyClockPayload(data)
-        if (wasPaused !== data.paused) pushFeed('clock', '时钟', data.paused ? '世界暂停' : '世界继续运行')
+        if (wasPaused !== data.paused) {
+          pushFeed(
+            'clock',
+            'narrative.badge.clock',
+            data.paused ? t('narrative.feed.worldPaused') : t('narrative.feed.worldContinued')
+          )
+        }
         break
       }
       case 'weather': {
         applyWeatherPayload(data)
-        pushFeed('clock', '天气', data.message || `天气变化：${data.condition || ''}`)
+        pushFeed(
+          'clock',
+          'narrative.badge.weather',
+          t('narrative.feed.weatherChanged', {
+            condition:
+              weatherConditionLabel(data.condition, t) ||
+              data.condition ||
+              t('home.weather.unknown')
+          })
+        )
         break
       }
       default:

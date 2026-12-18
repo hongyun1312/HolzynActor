@@ -25,11 +25,11 @@ import com.holzyn.actor.domain.world.event.WorldEventWsHub;
 import com.holzyn.actor.domain.world.repository.ActorEventRepository;
 import com.holzyn.actor.domain.world.service.TimelineService;
 import com.holzyn.actor.domain.world.service.WorldClockService;
-import com.holzyn.actor.shared.dto.WorldEventCommand;
+import com.holzyn.actor.shared.dto.world.WorldEventCommand;
 import com.holzyn.actor.shared.kernel.EventJournal;
 import com.holzyn.actor.shared.kernel.JournalEntry;
 import com.holzyn.actor.shared.kernel.SimClock;
-import com.holzyn.actor.shared.port.WorldEventListener;
+import com.holzyn.actor.shared.port.world.WorldEventListener;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -53,7 +53,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * 世界事件 → 账本的<b>双写</b>（R4a-A3；施工图 L4-7 的第一条腿）。
+ * 世界事件 → 账本的<b>双写</b>（施工图 L4-7 的第一条腿）。
  *
  * <p><b>它守的是什么</b>：每一条真正落库的世界事件恰好产生一行账本，且这一行带着
  * 「我是什么、发生在哪一秒、属于哪条因果链、去重键是什么」。这四件事里任何一个错，

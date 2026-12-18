@@ -20,23 +20,23 @@ package com.holzyn.actor.domain.craft.service;
 
 import com.holzyn.actor.domain.craft.config.CraftProperties;
 import com.holzyn.actor.domain.craft.entity.ActorCraftJob;
-import com.holzyn.actor.shared.dto.CraftJobResult;
-import com.holzyn.actor.shared.dto.CraftRecipeView;
+import com.holzyn.actor.shared.dto.item.CraftJobResult;
+import com.holzyn.actor.shared.dto.item.CraftRecipeView;
 import com.holzyn.actor.domain.craft.model.CraftRejectedException;
-import com.holzyn.actor.shared.dto.CraftStartRequest;
+import com.holzyn.actor.shared.dto.item.CraftStartRequest;
 import com.holzyn.actor.domain.craft.model.InsufficientMaterialException;
-import com.holzyn.actor.shared.dto.MaterialGap;
+import com.holzyn.actor.shared.dto.item.MaterialGap;
 import com.holzyn.actor.domain.craft.repository.ActorCraftJobRepository;
 import com.holzyn.actor.domain.item.config.ItemProperties;
 import com.holzyn.actor.domain.item.entity.ActorItemRecipe;
-import com.holzyn.actor.shared.dto.ItemView;
-import com.holzyn.actor.shared.port.InventoryPort;
+import com.holzyn.actor.shared.dto.item.ItemView;
+import com.holzyn.actor.shared.port.item.InventoryPort;
 import com.holzyn.actor.domain.item.repository.ActorItemRecipeRepository;
-import com.holzyn.actor.shared.dto.CharacterProfileView;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
-import com.holzyn.actor.shared.dto.WorldFactCommand;
-import com.holzyn.actor.shared.dto.WorldFactView;
-import com.holzyn.actor.shared.port.WorldFactPort;
+import com.holzyn.actor.shared.dto.world.WorldFactCommand;
+import com.holzyn.actor.shared.dto.world.WorldFactView;
+import com.holzyn.actor.shared.port.world.WorldFactPort;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -495,9 +495,9 @@ class CraftServiceTest {
 
     private static CraftRecipeView view(String recipeKey, String output, String facilityType,
                                         int minutes, Object... pairs) {
-        java.util.List<com.holzyn.actor.shared.dto.RecipeInput> inputs = new java.util.ArrayList<>();
+        java.util.List<com.holzyn.actor.shared.dto.item.RecipeInput> inputs = new java.util.ArrayList<>();
         for (int i = 0; i + 1 < pairs.length; i += 2) {
-            inputs.add(new com.holzyn.actor.shared.dto.RecipeInput(
+            inputs.add(new com.holzyn.actor.shared.dto.item.RecipeInput(
                     String.valueOf(pairs[i]), (Integer) pairs[i + 1]));
         }
         return new CraftRecipeView(recipeKey, output, 1, "item", facilityType, minutes, inputs);

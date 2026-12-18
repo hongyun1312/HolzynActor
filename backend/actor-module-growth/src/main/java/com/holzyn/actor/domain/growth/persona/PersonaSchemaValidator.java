@@ -204,6 +204,9 @@ public class PersonaSchemaValidator {
             });
         }
         if (id.getProperty() != null) {
+            checkNonNegative(errors, "identity.property.land", id.getProperty().getLand());
+            checkNonNegative(errors, "identity.property.stores", id.getProperty().getStores());
+            checkNonNegative(errors, "identity.property.cash", id.getProperty().getCash());
             checkNonNegative(errors, "identity.property.landMu", id.getProperty().getLandMu());
             checkNonNegative(errors, "identity.property.grainShi", id.getProperty().getGrainShi());
             checkNonNegative(errors, "identity.property.moneyGuan", id.getProperty().getMoneyGuan());

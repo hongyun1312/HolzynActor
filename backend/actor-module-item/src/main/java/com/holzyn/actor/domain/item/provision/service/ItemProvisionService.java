@@ -24,11 +24,11 @@ import com.holzyn.actor.domain.item.config.ItemProperties;
 import com.holzyn.actor.domain.item.fact.ItemStockFacts;
 import com.holzyn.actor.shared.util.ItemRefs;
 import com.holzyn.actor.domain.item.service.InventoryService;
-import com.holzyn.actor.shared.dto.CharacterProfileView;
-import com.holzyn.actor.shared.dto.WorldLocationView;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
+import com.holzyn.actor.shared.dto.world.WorldLocationView;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
-import com.holzyn.actor.shared.port.LocationQueryPort;
-import com.holzyn.actor.shared.port.WorldClockReadPort;
+import com.holzyn.actor.shared.port.world.LocationQueryPort;
+import com.holzyn.actor.shared.port.world.WorldClockReadPort;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -75,8 +75,10 @@ public class ItemProvisionService {
 
     private final ProvisionProperties properties;
 
-    /** 世界时钟（取「现在是第几游戏秒」当发放时刻；未装配用 0） */
-    @Autowired(required = false)
+    /**
+     * 世界时钟（取「现在是第几游戏秒」当发放时刻）。
+     */
+    @Autowired
     private WorldClockReadPort worldClockService;
 
     /** 存量事实同步（货架铺完要让人「看得见」） */
@@ -215,7 +217,7 @@ public class ItemProvisionService {
                 }
             }
             // 没有一间「铺子」时，退一步给这个世界最大的聚落铺货。
-            // 真跑一测就发现很多世界的地点全是「青岳主峰 / 青禾村古井 / 临溪镇 / 灵溪渡口」，
+            // 真跑一测就发现很多世界的地点全是「某山主峰 / 某村古井 / 某渡口 / 某镇」，
             // 按「铺/店/集市」一个都命中不了——货架永远空、市场永远没货，等于 I2 白做。
             if (!stockedShop) {
                 WorldLocationView settlement = null;
@@ -270,6 +272,24 @@ public class ItemProvisionService {
         }
     }
 
+    /**
+     * 本世界的货币目录条目改称（委托库存服务，定义表只有它一个写入口）。
+     *
+     * @param projectId 项目/世界 ID
+     *
+     * @param eraLevel  世界声明的时代档
+     */
+    public void relabelCurrency(Long projectId, String eraLevel) {
+        if (projectId == null) {
+            return;
+        }
+        try {
+            inventoryService.relabelCurrency(projectId, eraLevel);
+        } catch (RuntimeException e) {
+            log.warn("[供给] 货币改称失败（不影响供给）：project={} : {}", projectId, e.toString());
+        }
+    }
+
     /** 逐个条目发放（幂等键固定，重复调用不重复发）。 */
     private int grant(Long projectId, String holderRef, List<ProvisionKit.Entry> entries, long gameSecond) {
         int count = 0;
@@ -317,9 +337,6 @@ public class ItemProvisionService {
 
     /** 当前游戏秒（未装配时钟返回 0，供给照样能跑）。 */
     private long currentGameSecond(Long projectId) {
-        if (worldClockService == null) {
-            return 0L;
-        }
         try {
             Long gs = worldClockService.currentEngineGameSecond(projectId);
             return gs == null ? 0L : gs;

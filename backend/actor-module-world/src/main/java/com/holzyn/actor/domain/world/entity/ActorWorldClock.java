@@ -101,9 +101,9 @@ public class ActorWorldClock {
     private LocalDateTime pausedAt;
 
     /**
-     * 世界持续运行常驻开关（B3 世界推进引擎）：0 关 / 1 开（缺省 1=持续运行）。
+ * 世界持续运行常驻开关（世界推进引擎）：0 关 / 1 开（缺省 1=持续运行）。
      * <p>paused 是临时冻结，running 是常驻策略——world_running=0 时引擎完全不推进该项目
-     * （替代旧「活跃窗口」，修 L-02/）；存量行（B3 升级前已存在的时钟）该列为 NULL，
+ * （替代旧「活跃窗口」，修 L-02）；存量行（升级前已存在的时钟）该列为 NULL，
      * 代码统一视为 0（存量默认关，需用户在设置页手动开启，）；
      * 升级后新建的时钟行默认 1（新项目开，无人值守自转前提）。</p>
      */
@@ -112,7 +112,7 @@ public class ActorWorldClock {
     private Integer worldRunning;
 
     /**
-     * 引擎<b>生产者锚点</b>（P0-01 根治后语义；原 B3 回补基准，替代「活跃窗口」判定）。
+ * 引擎<b>生产者锚点</b>（P0-01 根治后语义；原 回补基准，替代「活跃窗口」判定）。
      * <p>tick 队列模型下墙钟只作生产者：本列=「上次把真实流逝换算成游戏秒授权进前沿」的真实时刻，
      * 引擎按自此刻起的真实流逝 × rate 把授权前沿往后推（有界），已消费位置只由消费 tick 前进；
      * 配置侧「暂停恢复/重新打开/校准」会把它重置为当前真实时刻（不补冻结/关闭期的流逝）。
@@ -143,6 +143,17 @@ public class ActorWorldClock {
     @Column(name = "dropped_game_seconds", nullable = false)
     private Long droppedGameSeconds = 0L;
 
+    /**
+     * 运行天数基线（游戏秒）：{@code elapsed = max(0, lastGameSecond - originGameSecond)}。
+     *
+     * <p>为什么需要它：世界历是内部口径（由世界观推断，可能落在第 37 万天），而玩家要看的是
+     * 「这个世界跑了几天」。位置差已经是引擎维护好的事实，补一个基线列即可，不必在引擎热路径上加累加器。
+     * 只有消费 tick 才让差值变大；初始化锚定、设置页校准、测试快进、会话时间成本这四条显式拨钟路径
+     * 都同量平移本列，天数不会因为拨钟跳变。</p>
+     */
+    @Column(name = "origin_game_second", nullable = false)
+    private Long originGameSecond = 0L;
+
     /** 最近推进摘要（供前端展示） */
     @Column(name = "last_summary", length = 500)
     private String lastSummary;
@@ -158,14 +169,31 @@ public class ActorWorldClock {
     /**
      * 插入前回调：填充时间与默认值。
      */
-    /** 世界时间轴（游戏秒）：R5 起由 {@code WorldTimeListener} 统一填充，读不到时钟写 0 并告警。 */
+    /** 世界时间轴（游戏秒）： 起由 {@code WorldTimeListener} 统一填充，读不到时钟写 0 并告警。 */
     @Column(name = "game_second")
     private Long gameSecond;
 
-    /** 乐观锁版本号（R5 标准列）：JPA {@code @Version} 维护，每次更新 +1。 */
+    /** 乐观锁版本号（标准列）：JPA {@code @Version} 维护，每次更新 +1。 */
     @Version
     @Column(name = "row_version", nullable = false)
     private long rowVersion;
+
+    /**
+ * 写入引擎推进位置，并把 标准时间列 {@code game_second} 同步成同一个值。
+     *
+     * <p>为什么要在这里同步：{@code game_second} 由世界时间填充器（{@code WorldTimeFiller}）
+     * 在落库时补值，而本行是「时间源自身」——填充器读到的是刷新前的旧位置，于是这一列的实测值
+     * 长期停在 0，与 {@code last_game_second}（实测 32,634,521,179）在同一条记录里并存。
+     * 任何按 {@code game_second} 排序或核对的读取方都会得出「世界时间没走」的错误结论；
+     * 开发者数据页正是因为这条自相矛盾的记录被判成数据异常。两列从此同源同值，
+     * 读取方不需要再区分「哪个才是真的」。</p>
+     *
+     * @param lastGameSecond 引擎推进到的游戏秒（权威位置）
+     */
+    public void setLastGameSecond(Long lastGameSecond) {
+        this.lastGameSecond = lastGameSecond;
+        this.gameSecond = lastGameSecond;
+    }
 
     @PrePersist
     void prePersist() {
@@ -181,6 +209,7 @@ public class ActorWorldClock {
         if (worldRunning == null) worldRunning = 1;
         if (lastEngineRunAt == null) lastEngineRunAt = now;
         if (droppedGameSeconds == null) droppedGameSeconds = 0L;
+        if (originGameSecond == null) originGameSecond = 0L;
         // 新行一律未锚定：历法起点要等世界初始化推断出来（或用户手工校准）才算确定
         if (timeAnchored == null) timeAnchored = false;
     }

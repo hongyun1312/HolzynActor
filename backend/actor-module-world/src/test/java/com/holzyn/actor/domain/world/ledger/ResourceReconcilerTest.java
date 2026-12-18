@@ -19,9 +19,9 @@
 package com.holzyn.actor.domain.world.ledger;
 
 import com.holzyn.actor.domain.world.vo.ResourceReconcileReport;
-import com.holzyn.actor.shared.dto.ActionPlanView;
-import com.holzyn.actor.shared.port.ActionPlanPort;
-import com.holzyn.actor.shared.port.ResourceLedgerPort;
+import com.holzyn.actor.shared.dto.agent.ActionPlanView;
+import com.holzyn.actor.shared.port.agent.ActionPlanPort;
+import com.holzyn.actor.shared.port.world.ResourceLedgerPort;
 import com.holzyn.actor.shared.view.ItemFlowView;
 import com.holzyn.actor.shared.view.ResourceBalance;
 import org.junit.jupiter.api.BeforeEach;

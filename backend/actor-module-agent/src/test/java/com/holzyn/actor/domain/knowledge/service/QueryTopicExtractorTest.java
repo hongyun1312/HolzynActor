@@ -10,7 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * QueryTopicExtractor 单元测试（知识检索质量深化，2026-09-29_04）。
+ * QueryTopicExtractor 单元测试（知识检索质量深化，_04）。
  * <p>职责：验证话题词索引构建（2~4 字高频窗口 / 标题加权 / 停用词边界过滤 / 纯数字排除 /
  * 低频排除 / 词表上限）与话题词提取（query 包含匹配 / 最长优先 / 去包含 / 上限 / 空输入）。</p>
  */

@@ -18,11 +18,11 @@
 
 package com.holzyn.actor.domain.world.event;
 
-import com.holzyn.actor.shared.dto.WorldEventView;
+import com.holzyn.actor.shared.dto.world.WorldEventView;
 import org.springframework.stereotype.Component;
 
 /**
- * 引擎 WS 事件通道的空实现（B1 预留； 剩余次批随事件总线迁入世界域）。
+ * 引擎 WS 事件通道的空实现（预留； 剩余次批随事件总线迁入世界域）。
  *
  * <p>Unity 的下行通道走 {@code SandboxSsePort}，引擎 WS 尚未接入，因此这里必须是
  * <b>静默 no-op</b>：总线每发布一条事件都会调它，任何日志都会把「尚未实现」变成日志噪音。</p>

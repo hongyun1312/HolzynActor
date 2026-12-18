@@ -17,23 +17,31 @@
  */
 
 /**
- * 世界初始化的运行编排（新建世界与初始化页共用的唯一入口）。
+ * Run orchestration for world initialisation, the single entry point shared by the new world page and the
+ * init page.
  *
- * <p><b>职责</b>：把「5 段 · 11 步」的严格顺序流程跑成一条连续体验——按阶段顺序逐步调用后端单步
- * SSE，实时把日志、子进度、每步状态与耗时收进响应式状态，并处理暂停、跳过可选步、失败就地停住、
- * 完成后刷新世界状态。</p>
+ * It turns the strictly ordered five stages and eleven steps into one continuous experience: it drives the
+ * backend single step SSE endpoints in order and collects logs, sub progress, per step state and timings into
+ * reactive state, handling pause, skipping optional steps, stopping on failure and refreshing the world once
+ * everything is done.
  *
- * <p><b>为什么在前端串行调用单步接口，而不是走后端的「一键跑完」</b>：单步接口每一步都会
- * 落状态行、会推 stage 与 progress 事件，天然满足「随时暂停、哪步失败停哪步、只重跑这一段」；
- * 后端一键链路无法在中途表达「用户按了暂停」，也无法把某一阶段的产物单独重做。
- * 两条路径共用同一个后端严格门禁，所以并不会绕过顺序校验。</p>
+ * Driving single step endpoints from the frontend rather than the backend one shot chain is deliberate. Each
+ * single step call writes a status row and emits stage and progress events, which is what makes pausing at any
+ * time, stopping on the failing step and rerunning just one range possible; the one shot chain cannot express
+ * a mid run pause, nor redo the products of a single stage. Both paths pass the same backend ordering gate, so
+ * nothing here bypasses validation.
  *
- * <p><b>暂停语义</b>：只在「步骤边界」生效——当前这一步会跑完（AI 调用不可中断，硬断会丢掉已付费的结果），
- * 然后不再发起下一步。这就是用户能感知到的最诚实的行为。</p>
+ * Pause only takes effect at step boundaries. The current step finishes, because an AI call cannot be
+ * interrupted without discarding a result already paid for, and no further step starts. That is the most
+ * honest behaviour a user can observe.
  */
-import { computed, onBeforeUnmount, reactive, ref, unref } from 'vue'
+import { computed, onBeforeUnmount, reactive, ref, unref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import { fetchWorldInitStatus, runInitStepStream, skipInitStep } from '@/shared/api'
+import { useI18n } from 'vue-i18n'
+import { fetchWorldInitStatus, skipInitStep } from '@/shared/api'
+import { cancelTask, findActiveWorldInitRun, startWorldInitRun, subscribeTask } from '@/shared/api/worldInitRun'
+// Module level translator, so helpers outside a component still follow the active locale
+import { t as translate } from '@/i18n'
 import {
   INIT_STAGES,
   INIT_STEP_META,
@@ -42,16 +50,27 @@ import {
   isStepSettled,
   normalizeStepState,
   stageState,
-  stepLabel
+  stagesForMode,
+  stepLabel,
+  stepKey
 } from './stages'
+import { worldModeOf } from '@/shared/store/worldMode'
 
-/** 日志行自增 id（用作 key，避免同秒多行被复用） */
+/** Monotonic log line id, usable as a key so two lines in the same second stay distinct */
 let logSeq = 0
 
-/** 默认世界规模（与后端 InitRunOptions 的默认值一致） */
+/**
+ * Default world scale, matching InitRunOptions defaults in the backend.
+ *
+ * The resident count starts equal to the cast size because that is what the backend does when no count is
+ * sent: the relation web leaves open slots for roughly as many people as there are core characters, so a
+ * fixed five residents under-populates every larger world. `npcFollowsCast` records whether the user has
+ * touched the resident count yet; while it is true, changing the cast size moves the resident count with it.
+ */
 export const DEFAULT_RUN_OPTIONS = {
   castCount: 6,
-  npcCount: 5,
+  npcCount: 6,
+  npcFollowsCast: true,
   includeFamily: true,
   includeMap: true,
   includeMacro: false,
@@ -60,15 +79,14 @@ export const DEFAULT_RUN_OPTIONS = {
 }
 
 /**
- * 初始化运行编排。
+ * Build the run orchestration.
  *
- * @param {object} config
- * @param {import('vue').Ref<number>|number|Function} config.projectId 项目 ID（ref / 数字 / 取数函数）
- * @param {Function} [config.onComplete] 全部必需步骤完成后的回调
- * @param {Function} [config.onFailed] 必需步骤失败后的回调（参数：步骤编码、错误文案）
- * @param {boolean} [config.loadOnCreate] 是否创建即读取一次状态（默认 true）
+ * The config takes projectId as a ref, a number or a getter, an onComplete callback for when every required
+ * step is done, an onFailed callback receiving the step code and message, and loadOnCreate to read status
+ * once on creation.
  */
 export function useWorldInitRun(config = {}) {
+  const { t } = useI18n()
   const readProjectId = () => {
     const raw = config.projectId
     const value = typeof raw === 'function' ? raw() : unref(raw)
@@ -76,43 +94,57 @@ export function useWorldInitRun(config = {}) {
     return Number.isFinite(id) && id > 0 ? id : null
   }
 
-  /** 世界状态快照（后端 init-status 的原始 VO） */
+  /** World status snapshot, the raw init-status VO */
   const status = ref(null)
-  /** 步骤状态列表（后端顺序） */
+  /** Step states in backend order */
   const steps = ref([])
-  /** 步骤编码 → 状态对象 */
+  /** Step code to its state object */
   const stepMap = computed(() => new Map(steps.value.map((s) => [s.code, s])))
-  /** 运行参数（世界规模 + 可选步骤开关） */
+  /**
+   * Stages this world runs through, trimmed by world mode.
+   *
+   * A daily world has no macro social template and the status endpoint never returns that step, so every
+   * list derived from stages (rail counts, next stage, the run loop) has to read the same trimmed list;
+   * otherwise the polish stage counts a step it can never satisfy and stays unfinished forever.
+   */
+  const stages = computed(() => stagesForMode(worldModeOf(readProjectId())))
+  /** Run options: world scale plus the optional step switches */
   const options = reactive({ ...DEFAULT_RUN_OPTIONS })
-  /** 是否有一轮运行在进行 */
+  /** Whether a round is in flight */
   const running = ref(false)
-  /** 用户按过暂停（当前步跑完后会停在边界） */
+  /** Whether the user asked to pause; it stops at the boundary after the current step */
   const paused = ref(false)
-  /** 本轮是否因必需步骤失败而停住 */
+  /** Whether this round stopped because a required step failed */
   const failed = ref(false)
-  /** 失败步骤编码（失败时用于把焦点/提示落到具体某步） */
+  /** Code of the failed step, so focus and hints can land on it */
   const failedStepCode = ref('')
-  /** 当前正在执行的步骤编码 */
+  /** Code of the step currently executing */
   const currentStepCode = ref('')
-  /** 当前阶段（运行中跟随，静止时为用户选中） */
+  /** Active stage, following the run while it runs and the user selection when idle */
   const activeStageKey = ref(INIT_STAGES[0].key)
-  /** 步骤内子进度（后端 progress 事件） */
+  /** Sub progress inside a step, from the backend progress event */
   const subProgress = ref(null)
-  /** 日志行（新→旧追加，界面反向滚动到底） */
+  /** Log lines, appended oldest to newest, with the panel staying scrolled to the bottom */
   const logs = ref([])
-  /** 本轮开始时间 */
+  /** Start time of this round */
   const runStartedAt = ref(0)
-  /** 每秒刷新的时钟（用于「已用 1 分 20 秒」这类实时文案） */
+  /** Round counter; bumps on every start or rerun and on world change, fencing stale logs and failures */
+  const runSeq = ref(0)
+  /** Clock ticking once a second, so elapsed time stays live */
   const clock = ref(Date.now())
-  /** 是否正在读取状态 */
+  /** Whether a status read is in flight */
   const loading = ref(false)
 
   let tickTimer = null
   let stopRequested = false
+  let activeTaskId = null
+  let taskSubscription = null
+  let attaching = false
+  let resolveActiveFollow = null
 
-  // ==================== 计算属性 ====================
+  // ==================== Derived state ====================
 
-  /** 总进度百分比：必需步骤完成即 100%，未完成时最多显示 99% */
+  /** Overall percentage: 100 once every required step is done, capped at 99 until then */
   const percent = computed(() => {
     const s = status.value
     if (!s || !s.requiredTotalCount) return 0
@@ -120,27 +152,27 @@ export function useWorldInitRun(config = {}) {
     return Math.min(99, Math.round((s.requiredDoneCount / s.requiredTotalCount) * 100))
   })
 
-  /** 是否全部必需步骤完成 */
+  /** Whether every required step is done */
   const complete = computed(() => !!status.value?.complete)
 
-  /** 当前阶段对象 */
-  const activeStage = computed(() => INIT_STAGES.find((s) => s.key === activeStageKey.value) || INIT_STAGES[0])
+  /** The active stage object */
+  const activeStage = computed(() => stages.value.find((s) => s.key === activeStageKey.value) || stages.value[0])
 
-  /** 当前正在执行的步骤元信息 */
+  /** Metadata of the step currently executing */
   const currentStep = computed(() => {
     if (!currentStepCode.value) return null
     const code = currentStepCode.value
     return {
       code,
-      label: stepLabel(code),
+      label: stepLabel(code, t),
       optional: !!INIT_STEP_META[code]?.optional,
       state: normalizeStepState(stepMap.value.get(code))
     }
   })
 
-  /** 每段的归一状态（供阶段轴渲染） */
+  /** Normalised state of every stage, consumed by the stage rail */
   const stageStates = computed(() =>
-    INIT_STAGES.map((stage) => ({
+    stages.value.map((stage) => ({
       key: stage.key,
       state: stageState(stage, stepMap.value, currentStepCode.value),
       doneCount: stage.steps.filter((code) => isStepSettled(stepMap.value.get(code))).length,
@@ -148,19 +180,19 @@ export function useWorldInitRun(config = {}) {
     }))
   )
 
-  /** 第一段尚未完成的阶段（静止时用于把视线落到「下一步」） */
+  /** First stage that is not done, so an idle console points at the next thing to run */
   const nextStageKey = computed(() => {
     const hit = stageStates.value.find((s) => s.state !== 'done')
-    return hit ? hit.key : INIT_STAGES[INIT_STAGES.length - 1].key
+    return hit ? hit.key : stages.value[stages.value.length - 1].key
   })
 
-  /** 本轮已用时间文案 */
+  /** Elapsed time of this round as text */
   const runElapsedText = computed(() => {
     if (!runStartedAt.value) return ''
-    return fmtDuration(clock.value - runStartedAt.value)
+    return fmtDuration(clock.value - runStartedAt.value, t)
   })
 
-  /** 完成后的产出摘要（读后端步骤 itemCount） */
+  /** Output summary after completion, read from the backend itemCount per step */
   const summary = computed(() => {
     const countOf = (code) => Number(stepMap.value.get(code)?.itemCount || 0)
     return {
@@ -173,19 +205,14 @@ export function useWorldInitRun(config = {}) {
     }
   })
 
-  /** 是否已有任何进度（用于「继续」与「开始」的文案区分） */
+  /** Whether any progress exists, which decides between the resume and the start wording */
   const started = computed(
     () => !!status.value?.initialized || steps.value.some((s) => normalizeStepState(s) !== 'pending')
   )
 
-  // ==================== 日志 ====================
+  // ==================== Log ====================
 
-  /**
-   * 追加一行日志。
-   *
-   * @param {string} message 文本
-   * @param {object} [extra] 附加信息：{ level, stepCode, kind }
-   */
+  /** Append one log line; extra carries level, stepCode and kind */
   function pushLog(message, extra = {}) {
     const text = String(message ?? '').trim()
     if (!text) return
@@ -197,29 +224,47 @@ export function useWorldInitRun(config = {}) {
       stepCode: extra.stepCode || currentStepCode.value || '',
       message: text
     })
-    // 只保留最近 2000 行：本页会连续跑十几分钟，无限追加会让滚动与内存一起变慢
+    // Keep only the last 2000 lines: a round runs for ten minutes or more and unbounded growth slows both
+    // scrolling and memory
     if (logs.value.length > 2000) logs.value.splice(0, logs.value.length - 2000)
   }
 
-  /** 清空日志 */
+  /** Clear every log line */
   function clearLogs() {
     logs.value = []
   }
 
-  /** 分隔线（阶段开始） */
-  function pushStageLine(stage) {
-    pushLog(`━━ ${stage.name} · ${stage.subtitle} ━━`, { kind: 'section' })
+  /** Round prefix, hidden on the first round and used afterwards to mark a fresh pass */
+  function roundPrefix() {
+    return runSeq.value > 1 ? `${t('init.log.roundPrefix', { round: runSeq.value })} · ` : ''
   }
 
-  // ==================== 状态读取 ====================
-
   /**
-   * 读取初始化状态。
+   * Start a new round, first wiping the logs, failure target and sub progress left by the previous one.
    *
-   * @param {boolean} [silent] 静默读取（不弹错误提示）
-   * @returns {Promise<object|null>} 最新状态
+   * Every round has to clear them: after an error, clicking continue would otherwise stack new logs under the
+   * old failure scene, and carrying the failed or paused flag into the next round would stop the run early
+   * from the second step onwards. The round counter only describes this pass; whether a step is done is still
+   * decided by the status endpoint.
    */
-  async function load(silent = false) {
+  function beginRound() {
+    runSeq.value += 1
+    logs.value = []
+    subProgress.value = null
+    currentStepCode.value = ''
+    paused.value = false
+    failed.value = false
+    failedStepCode.value = ''
+    stopRequested = false
+    runStartedAt.value = Date.now()
+    clock.value = Date.now()
+    startTicker()
+  }
+
+  // ==================== Status ====================
+
+  /** Read the init status; silent suppresses the error toast */
+  async function load(silent = false, attach = true) {
     const pid = readProjectId()
     if (!pid) return null
     loading.value = true
@@ -227,260 +272,291 @@ export function useWorldInitRun(config = {}) {
       const vo = await fetchWorldInitStatus(pid)
       status.value = vo
       steps.value = vo?.steps || []
+      if (attach && !running.value) {
+        await attachActiveTask(pid)
+      }
       return vo
     } catch (e) {
-      if (!silent) ElMessage.error(e.message || '读取初始化状态失败')
+      if (!silent) ElMessage.error(e.message || t('init.log.loadFailed'))
       return null
     } finally {
       loading.value = false
     }
   }
 
-  // ==================== 运行控制 ====================
-
-  /** 该步骤在当前设置下是否要执行（可选步骤的开关由 options 决定） */
-  function isStepEnabled(code) {
-    switch (code) {
-      case 'family':
-        return options.includeFamily
-      case 'world_map':
-        return options.includeMap
-      case 'macro':
-        return options.includeMacro
-      case 'knowledge':
-        return options.includeKnowledge
-      default:
-        return true
-    }
-  }
-
-  /** 本轮是否应该收手（暂停 / 失败 / 全部完成） */
-  function shouldStop() {
-    return stopRequested || failed.value
-  }
+  // ==================== Run control ====================
 
   /**
-   * 等一个「已在别处执行中」的步骤结束（刷新页面 / 多标签页时最常见的入口）。
+   * A world change is a new round: logs, sub progress and the failure target of the previous world must not
+   * follow into the new one.
    *
-   * <p>为什么需要它：长步骤（角色阵容、地图）动辄几分钟，用户中途刷新页面后，
-   * 后端线程仍在跑。此时前端若直接重发同一个步骤，就会两遍 AI 同时写同一份数据——
-   * 既烧钱又可能互相覆盖。这里改成「先等它跑完，再按状态决定要不要重做」。</p>
-   *
-   * @param {string} code 步骤编码
-   * @returns {Promise<boolean>} true=该步骤已产出结果
+   * The console component is usually rebuilt per world, but the orchestration cannot rely on callers always
+   * doing so. Whenever the target project changes, the run scene belonging to the old world is cleared here.
    */
-  async function waitForRunningStep(code) {
-    pushLog(`「${stepLabel(code)}」正在后台执行，等待它结束…`, { kind: 'stage', stepCode: code })
-    const deadline = Date.now() + 30 * 60 * 1000
-    while (Date.now() < deadline) {
-      await new Promise((resolve) => setTimeout(resolve, 3000))
-      await load(true)
-      const step = stepMap.value.get(code)
-      const state = normalizeStepState(step)
-      if (state !== 'running') {
-        const ok = state === 'done' || state === 'skipped'
-        pushLog(`「${stepLabel(code)}」${ok ? '已在后台完成' : '已结束（未成功）'}`, { kind: 'stage', stepCode: code })
-        return ok
-      }
-      if (stopRequested) return false
-    }
-    pushLog(`「${stepLabel(code)}」等待超时，请刷新状态后重试`, { level: 'warn', stepCode: code })
-    return false
-  }
-
-  /**
-   * 执行单个步骤（SSE），并把日志与子进度接进本编排。
-   *
-   * @param {string} code 步骤编码
-   * @returns {Promise<boolean>} true=成功（或该步本就不需要执行）
-   */
-  async function execStep(code) {
-    const pid = readProjectId()
-    if (!pid) return false
-    const meta = INIT_STEP_META[code]
-    // 已由别的页面/标签页发起并仍在执行 → 等它，而不是再发一遍
-    if (normalizeStepState(stepMap.value.get(code)) === 'running') {
-      currentStepCode.value = code
-      const stage = STAGE_BY_STEP[code]
-      if (stage) activeStageKey.value = stage.key
-      const ok = await waitForRunningStep(code)
+  watch(
+    () => readProjectId(),
+    () => {
+      runSeq.value += 1
+      logs.value = []
+      subProgress.value = null
       currentStepCode.value = ''
-      return ok
+      paused.value = false
+      failed.value = false
+      failedStepCode.value = ''
+      runStartedAt.value = 0
+      abandonFollow()
+      activeTaskId = null
+      running.value = false
+      stopTicker()
     }
-    currentStepCode.value = code
-    subProgress.value = null
-    // 当前阶段跟随执行的步骤：用户视线不需要自己找「现在跑到哪一段了」
-    const stage = STAGE_BY_STEP[code]
-    if (stage) activeStageKey.value = stage.key
-    pushLog(`开始「${stepLabel(code)}」${meta?.optional ? '（可选步骤）' : ''}`, { kind: 'start', stepCode: code })
-    const stepStart = Date.now()
-    try {
-      await runInitStepStream(
-        pid,
-        code,
-        {
-          onLog: (line) =>
-            pushLog(line?.message || '', {
-              level: line?.level || 'info',
-              stepCode: code
-            }),
-          onStage: (st) => {
-            if (!st?.name) return
-            pushLog(`阶段 ${st.index ?? '?'}/${st.total ?? '?'} · ${st.name}`, { kind: 'stage', stepCode: code })
-          },
-          onProgress: (p) => {
-            if (!p) return
-            subProgress.value = {
-              label: p.label || '进度',
-              current: Number(p.current) || 0,
-              total: Number(p.total) || 0
-            }
+  )
+
+  /** Stop rendering task events; the backend keeps the task alive. */
+  function detachTaskView() {
+    if (taskSubscription) {
+      taskSubscription.close()
+      taskSubscription = null
+    }
+  }
+
+  /** Release a view-only follow when navigation abandons the page; the backend task keeps running. */
+  function abandonFollow() {
+    const resolve = resolveActiveFollow
+    resolveActiveFollow = null
+    detachTaskView()
+    if (resolve) resolve({ kind: 'detached' })
+  }
+
+  /**
+   * Follow a backend task until it reaches a terminal state.
+   *
+   * The subscription belongs to this view only. Unmounting closes it, while the task remains in the
+   * backend buffer and can be followed again by task id or by the active lookup for this world.
+   */
+  function followTask(pid, taskId) {
+    abandonFollow()
+    activeTaskId = taskId
+    running.value = true
+    const stepStartedAt = new Map()
+    return new Promise((resolve) => {
+      let settled = false
+      resolveActiveFollow = resolve
+      const finish = async (kind, data) => {
+        if (settled) return
+        settled = true
+        resolveActiveFollow = null
+        detachTaskView()
+        activeTaskId = null
+        running.value = false
+        currentStepCode.value = ''
+        subProgress.value = null
+        stopTicker()
+        const vo = await load(true, false)
+        if (kind === 'cancelled') {
+          paused.value = true
+          pushLog(t('init.log.paused'), { kind: 'section' })
+        } else if (kind === 'result') {
+          if (complete.value) {
+            pushLog(t('init.log.finished'), { level: 'success', kind: 'section' })
+            config.onComplete?.()
           }
-        },
-        {
-          rebuild: options.rebuild,
-          castCount: options.castCount,
-          npcCount: options.npcCount
+        } else {
+          failed.value = true
+          const code = failedStepCode.value || String(vo?.currentStepCode || '').toLowerCase()
+          failedStepCode.value = code
+          const msg = data?.message || t('init.log.execFailed')
+          pushLog(t('init.log.failedDetail', { step: stepLabel(code, t), message: msg }), {
+            level: 'error',
+            kind: 'error',
+            stepCode: code
+          })
+          config.onFailed?.(code, t('init.log.stepFailedCallback', { step: stepLabel(code, t) }))
         }
-      )
-      await load(true)
-      const cost = fmtDuration(Date.now() - stepStart)
-      pushLog(`「${stepLabel(code)}」完成（耗时 ${cost}）`, { level: 'success', kind: 'done', stepCode: code })
-      return true
-    } catch (e) {
-      const msg = e?.message || '执行失败'
-      // SSE 层断线（刷新/关页）与业务失败要分开说：前者重进页面即可续跑，后者要看后端日志
-      const disconnected = /network|fetch|abort|断开|连接/i.test(msg)
-      pushLog(`「${stepLabel(code)}」${disconnected ? '连接中断' : '失败'}：${msg}`, {
-        level: 'error',
-        kind: 'error',
-        stepCode: code
-      })
-      await load(true)
-      // 后端判定「这一步正在别处执行」→ 转成等待，而不是把整轮运行判失败
-      if (/正在执行/.test(msg)) {
-        return await waitForRunningStep(code)
+        resolve({ kind, data, status: vo })
       }
+      taskSubscription = subscribeTask(
+        taskId,
+        {
+          onEvent(name, data) {
+            if (name === 'log') {
+              pushLog(data?.message || '', {
+                level: data?.level || 'info',
+                stepCode: currentStepCode.value
+              })
+              return
+            }
+            if (name === 'progress') {
+              if (!data) return
+              subProgress.value = {
+                label: data.label || t('common.text.progress'),
+                current: Number(data.current) || 0,
+                total: Number(data.total) || 0
+              }
+              return
+            }
+            if (name !== 'step' || !data?.code) return
+            const code = data.code
+            const stage = STAGE_BY_STEP[code]
+            if (stage) activeStageKey.value = stage.key
+            if (data.state === 'running') {
+              currentStepCode.value = code
+              subProgress.value = null
+              stepStartedAt.set(code, Date.now())
+              const meta = INIT_STEP_META[code]
+              pushLog(
+                meta?.optional
+                  ? t('init.log.startOptional', { step: stepLabel(code, t) })
+                  : t('init.log.startStep', { step: stepLabel(code, t) }),
+                { kind: 'start', stepCode: code }
+              )
+            } else if (data.state === 'done') {
+              if (currentStepCode.value === code) currentStepCode.value = ''
+              subProgress.value = null
+              const startedAt = stepStartedAt.get(code) || Date.now()
+              const cost = fmtDuration(Date.now() - startedAt, t)
+              pushLog(t('init.log.doneWithCost', { step: stepLabel(code, t), cost }), {
+                level: 'success',
+                kind: 'done',
+                stepCode: code
+              })
+              load(true, false)
+            } else if (data.state === 'failed') {
+              failedStepCode.value = code
+              if (currentStepCode.value === code) currentStepCode.value = ''
+              subProgress.value = null
+            }
+          },
+          onTerminal: finish
+        },
+        0
+      )
+    }).catch((e) => {
+      // A transport error only ends this view; the next load finds the active task and reattaches.
+      resolveActiveFollow = null
+      detachTaskView()
+      running.value = false
+      stopTicker()
+      return { kind: 'observer-error', error: e }
+    })
+  }
+
+  /** Reattach a mounted page to an active backend run for this world. */
+  async function attachActiveTask(pid) {
+    if (attaching || running.value) return false
+    attaching = true
+    try {
+      const task = await findActiveWorldInitRun(pid)
+      if (!task || running.value) return false
+      beginRound()
+      const runningStep = (status.value?.steps || []).find((step) => step.status === 'RUNNING')
+      if (runningStep) {
+        const code = String(runningStep.code || '').toLowerCase()
+        currentStepCode.value = code
+        const stage = STAGE_BY_STEP[code]
+        if (stage) activeStageKey.value = stage.key
+        pushLog(t('init.log.waitingBackground', { step: stepLabel(code, t) }), {
+          kind: 'stage',
+          stepCode: code
+        })
+      }
+      void followTask(pid, task.taskId)
+      return true
+    } catch (_) {
       return false
     } finally {
-      currentStepCode.value = ''
-      subProgress.value = null
+      attaching = false
     }
   }
 
   /**
-   * 标记可选步骤为「跳过」（后端落状态，刷新后显示为已跳过而不是未完成）。
-   *
-   * @param {string} code 步骤编码
-   * @param {string} [reason] 跳过原因（写进日志）
+   * Mark an optional step as skipped. The backend stores the state, so a refresh shows it as skipped rather
+   * than outstanding. The reason is written into the log.
    */
   async function markSkipped(code, reason) {
     const pid = readProjectId()
     if (!pid) return
     try {
       await skipInitStep(pid, code)
-      pushLog(`「${stepLabel(code)}」按当前设置跳过${reason ? `：${reason}` : ''}`, { kind: 'skip', stepCode: code })
+      const label = stepLabel(code, t)
+      pushLog(
+        reason ? t('init.log.skipByOption', { step: label, reason }) : t('init.log.skipNoReason', { step: label }),
+        { kind: 'skip', stepCode: code }
+      )
     } catch (e) {
-      // 已经跳过 / 必需步骤不允许跳过：都不该打断整轮运行
-      pushLog(`「${stepLabel(code)}」跳过未生效：${e?.message || '未知原因'}`, { level: 'warn', stepCode: code })
+      // Already skipped, or a required step that cannot be skipped: neither should break the round
+      pushLog(
+        t('init.log.skipRejected', { step: stepLabel(code, t), reason: e?.message || t('init.log.unknownReason') }),
+        {
+          level: 'warn',
+          stepCode: code
+        }
+      )
     }
   }
 
   /**
-   * 从某个阶段开始运行（默认从头），遇到必需步骤失败即停在该步。
+   * Run from a stage, by default from the first one, stopping on the first required step that fails.
    *
-   * @param {object} [runOptions]
-   * @param {string} [runOptions.fromStage] 起始阶段 key（默认第一段）
-   * @param {boolean} [runOptions.force] 是否重跑已完成的步骤（默认 false=跳过已生成）
+   * runOptions takes fromStage to pick the starting stage and force to rerun steps that are already done.
    */
   async function run(runOptions = {}) {
     if (running.value) return
     const pid = readProjectId()
     if (!pid) {
-      ElMessage.warning('还没有选择世界')
+      ElMessage.warning(t('init.log.noWorld'))
       return
     }
-    // 先立起「运行中」再读状态：调用方（按钮）据此立刻切换成暂停/进度视图，
-    // 不会在状态请求的几百毫秒里还显示一个可重复点击的开始按钮
+    // Flip to running before reading status, so the caller can switch the button to a pause and progress view
+    // immediately instead of showing a clickable start button for the few hundred milliseconds of the request
     running.value = true
-    paused.value = false
-    failed.value = false
-    failedStepCode.value = ''
-    stopRequested = false
-    runStartedAt.value = Date.now()
-    clock.value = Date.now()
-    startTicker()
-    await load(true)
+    beginRound()
+    await load(true, false)
     const fromKey = runOptions.fromStage || nextStageKey.value
-    const fromIndex = Math.max(
-      0,
-      INIT_STAGES.findIndex((s) => s.key === fromKey)
-    )
+    const fromStage = stages.value.find((s) => s.key === fromKey) || stages.value[0]
     const force = !!runOptions.force
-    pushLog(force ? '开始全量重建（已完成的内容会被重新生成）' : '开始初始化（已生成的内容会自动跳过）', {
+    pushLog(`${roundPrefix()}${force ? t('init.log.fullRebuild') : t('init.log.startInit')}`, {
       kind: 'section'
     })
     try {
-      for (let i = fromIndex; i < INIT_STAGES.length; i += 1) {
-        const stage = INIT_STAGES[i]
-        if (shouldStop()) break
-        activeStageKey.value = stage.key
-        pushStageLine(stage)
-        for (const code of stage.steps) {
-          if (shouldStop()) break
-          const meta = INIT_STEP_META[code]
-          if (meta?.optional && !isStepEnabled(code)) {
-            await markSkipped(code, '你在创建设置里关闭了这一步')
-            continue
-          }
-          const existing = stepMap.value.get(code)
-          if (!force && isStepSettled(existing)) {
-            pushLog(`「${stepLabel(code)}」已存在，跳过`, { kind: 'skip', stepCode: code })
-            continue
-          }
-          const ok = await execStep(code)
-          if (!ok && !meta?.optional) {
-            failed.value = true
-            failedStepCode.value = code
-            pushLog(`「${stepLabel(code)}」是必需步骤，本轮在此停住。修复后可从这里继续。`, {
-              level: 'error',
-              kind: 'error',
-              stepCode: code
-            })
-            break
-          }
-          if (!ok) {
-            pushLog(`「${stepLabel(code)}」失败但不影响世界运行，继续下一步`, { level: 'warn' })
-          }
-        }
+      const task = await startWorldInitRun(pid, {
+        fromStep: fromStage?.steps?.[0] || null,
+        rebuild: force,
+        castCount: options.castCount,
+        npcCount: options.npcCount,
+        includeFamily: !!options.includeFamily,
+        includeMap: !!options.includeMap,
+        includeMacro: !!options.includeMacro,
+        includeKnowledge: !!options.includeKnowledge
+      })
+      if (stopRequested) {
+        void cancelTask(task.taskId).catch(() => {})
       }
-    } finally {
+      await followTask(pid, task.taskId)
+    } catch (e) {
       running.value = false
-      currentStepCode.value = ''
-      subProgress.value = null
       stopTicker()
-      await load(true)
-      if (stopRequested && !failed.value) {
-        paused.value = true
-        pushLog('已暂停：当前步骤已完成，未开始新的步骤', { kind: 'section' })
-      }
-      if (complete.value) {
-        pushLog('初始化完成，世界已就绪', { level: 'success', kind: 'section' })
-        config.onComplete?.()
-      } else if (failed.value) {
-        config.onFailed?.(failedStepCode.value, `「${stepLabel(failedStepCode.value)}」执行失败`)
-      }
+      pushLog(t('init.log.failedDetail', { step: stepLabel(currentStepCode.value, t), message: e?.message || '' }), {
+        level: 'error',
+        kind: 'error',
+        stepCode: currentStepCode.value
+      })
+      await load(true, false)
     }
   }
 
-  /** 暂停：当前步骤跑完后停在边界 */
+  /** Pause at the boundary after the current step */
   function pause() {
     if (!running.value) return
     stopRequested = true
-    pushLog('已请求暂停：当前步骤结束后停止（AI 调用进行中，无法立即中断）', { kind: 'section' })
+    pushLog(t('init.log.pauseRequested'), { kind: 'section' })
+    if (activeTaskId) {
+      void cancelTask(activeTaskId).catch(() => {
+        pushLog(t('init.log.pauseRequested'), { level: 'warn', kind: 'section' })
+      })
+    }
   }
 
-  /** 继续：从当前未完成的阶段接着跑 */
+  /** Resume from the first stage that is not done */
   function resume() {
     if (running.value) return
     paused.value = false
@@ -488,52 +564,52 @@ export function useWorldInitRun(config = {}) {
     return run({ fromStage: nextStageKey.value })
   }
 
-  /**
-   * 只重跑某一步（已完成时强制重建该步）。
-   *
-   * @param {string} code 步骤编码
-   */
+  /** Rerun one step on its own, forcing a rebuild when it was already done */
   async function rerunStep(code) {
     if (running.value) return
     const pid = readProjectId()
     if (!pid) return
     running.value = true
-    failed.value = false
-    failedStepCode.value = ''
-    stopRequested = false
-    runStartedAt.value = Date.now()
-    clock.value = Date.now()
-    startTicker()
+    beginRound()
     activeStageKey.value = STAGE_BY_STEP[code]?.key || activeStageKey.value
-    pushLog(`单独重跑「${stepLabel(code)}」…`, { kind: 'section', stepCode: code })
+    pushLog(`${roundPrefix()}${t('init.log.rerunStep', { step: stepLabel(code, t) })}`, {
+      kind: 'section',
+      stepCode: code
+    })
     try {
-      const prevRebuild = options.rebuild
-      options.rebuild = true
-      const ok = await execStep(code)
-      options.rebuild = prevRebuild
-      if (!ok) {
-        failed.value = !INIT_STEP_META[code]?.optional
-        failedStepCode.value = code
-      }
-    } finally {
+      const task = await startWorldInitRun(pid, {
+        onlyStep: code,
+        rebuild: true,
+        castCount: options.castCount,
+        npcCount: options.npcCount,
+        includeFamily: !!options.includeFamily,
+        includeMap: !!options.includeMap,
+        includeMacro: !!options.includeMacro,
+        includeKnowledge: !!options.includeKnowledge
+      })
+      await followTask(pid, task.taskId)
+    } catch (e) {
       running.value = false
+      failed.value = !INIT_STEP_META[code]?.optional
+      failedStepCode.value = code
       stopTicker()
-      await load(true)
+      pushLog(t('init.log.failedDetail', { step: stepLabel(code, t), message: e?.message || '' }), {
+        level: 'error',
+        kind: 'error',
+        stepCode: code
+      })
+      await load(true, false)
     }
   }
 
-  /**
-   * 跳过某个可选步骤（从当前阶段往后不再跑它）。
-   *
-   * @param {string} code 步骤编码
-   */
+  /** Skip an optional step so it no longer runs from the current stage onwards */
   async function skip(code) {
     if (running.value) return
-    await markSkipped(code, '手动跳过')
+    await markSkipped(code, t('init.log.manualSkip'))
     await load(true)
   }
 
-  // ==================== 计时器 ====================
+  // ==================== Ticker ====================
 
   function startTicker() {
     stopTicker()
@@ -547,10 +623,13 @@ export function useWorldInitRun(config = {}) {
     tickTimer = null
   }
 
-  onBeforeUnmount(stopTicker)
+  onBeforeUnmount(() => {
+    abandonFollow()
+    stopTicker()
+  })
 
   return {
-    // 状态
+    // State
     status,
     steps,
     stepMap,
@@ -566,14 +645,16 @@ export function useWorldInitRun(config = {}) {
     subProgress,
     logs,
     loading,
+    runSeq,
     started,
     complete,
     percent,
     stageStates,
+    stages,
     nextStageKey,
     runElapsedText,
     summary,
-    // 方法
+    // Methods
     load,
     run,
     pause,
@@ -585,21 +666,21 @@ export function useWorldInitRun(config = {}) {
   }
 }
 
-/** 当前时间 HH:mm:ss */
+/** Current wall clock as HH:mm:ss */
 function nowText() {
   return new Date().toTimeString().slice(0, 8)
 }
 
-/** 毫秒 →「12 秒」「1 分 05 秒」「1 小时 02 分」 */
-export function fmtDuration(ms) {
+/** Format a duration in ms, taking an optional translator for callers outside a component */
+export function fmtDuration(ms, tr = translate) {
   const total = Math.max(0, Math.round(Number(ms) || 0))
   const seconds = Math.floor(total / 1000)
-  if (seconds < 60) return `${Math.max(0, Math.round(total / 100) / 10)} 秒`
+  if (seconds < 60) return tr('init.duration.seconds', { value: Math.max(0, Math.round(total / 100) / 10) })
   const m = Math.floor(seconds / 60)
   const s = seconds % 60
-  if (m < 60) return `${m} 分 ${String(s).padStart(2, '0')} 秒`
-  return `${Math.floor(m / 60)} 小时 ${String(m % 60).padStart(2, '0')} 分`
+  if (m < 60) return tr('init.duration.minutes', { minutes: m, seconds: String(s).padStart(2, '0') })
+  return tr('init.duration.hours', { hours: Math.floor(m / 60), minutes: String(m % 60).padStart(2, '0') })
 }
 
-// 供模板直接用的派生工具（避免每个组件各自 import 一遍）
-export { INIT_STAGES, INIT_STEP_META, INIT_STEP_ORDER, STAGE_BY_STEP, normalizeStepState }
+// Re-exported so templates can reach the derived helpers without importing stages themselves
+export { INIT_STAGES, INIT_STEP_META, INIT_STEP_ORDER, STAGE_BY_STEP, normalizeStepState, stepKey }

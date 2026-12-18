@@ -11,25 +11,22 @@
   limitations under the License.
   SPDX-License-Identifier: Apache-2.0
 
-  TopologyLegend：图例（画布左下角浮动，可收起）。
-
-  与旧实现的区别：图例不再是「给颜色看的装饰」，而是**可直接点击的筛选器**——
-  点一个圈子 = 只看这一拨人，点一个关系类型 = 只看这类关系。
-  图例里同时如实写出每个圈子的判定依据（组织/血缘/社区检测/职业聚合），
-  用户能知道「这个圈是怎么得出来的」，而不是接受一个黑箱分区。
+  TopologyLegend: collapsible legend floating at the canvas lower left.
+  Chips act as filters: click a circle or relationship type to isolate it.
+  Each circle shows its source so the grouping is explainable.
 -->
 <template>
   <div class="topo-legend" :class="{ open }">
     <button type="button" class="legend-toggle" @click="$emit('action', 'toggle-legend')">
       <el-icon><HIcon name="Reading" /></el-icon>
-      <span>图例与筛选</span>
+      <span>{{ t('character.topology.legend.title') }}</span>
       <span class="legend-caret">{{ open ? '▾' : '▴' }}</span>
     </button>
 
     <div v-show="open" class="legend-body">
-      <!-- 圈子：社会结构的入口 -->
+      <!-- Circles: entry points into the social structure -->
       <section v-if="clusters.length" class="legend-sec">
-        <div class="legend-title">圈子（点击只看这一拨人）</div>
+        <div class="legend-title">{{ t('character.topology.legend.clusters') }}</div>
         <div class="legend-chips">
           <button
             v-for="c in clusters"
@@ -38,7 +35,7 @@
             class="legend-chip"
             :class="{ on: activeClusters.includes(c.id) }"
             :style="{ '--chip': c.color }"
-            :title="`${c.label} · ${c.typeLabel} · 判定依据：${c.sourceLabel}${c.size ? ' · ' + c.size + ' 人' : ''}`"
+            :title="clusterTitle(c)"
             @click="$emit('action', { name: 'toggle-cluster', id: c.id })"
           >
             <span class="chip-dot" :style="{ background: c.color }"></span>
@@ -46,45 +43,47 @@
             <span class="chip-size">{{ c.size }}</span>
           </button>
         </div>
-        <div class="legend-note">圈子的来源写在这里：{{ clusterSourceSummary }}</div>
+        <div class="legend-note">{{ t('character.topology.legend.clusterNote', { summary: clusterSourceSummary }) }}</div>
       </section>
 
-      <!-- 关系类型：颜色 + 条数 -->
+      <!-- Relationship types: color and count -->
       <section v-if="types.length" class="legend-sec">
-        <div class="legend-title">关系类型（点击只看这一类）</div>
+        <div class="legend-title">{{ t('character.topology.legend.types') }}</div>
         <div class="legend-chips">
           <button
-            v-for="t in types"
-            :key="t.value"
+            v-for="item in types"
+            :key="item.value"
             type="button"
             class="legend-chip"
-            :class="{ on: activeTypes.includes(t.value) }"
-            @click="$emit('action', { name: 'toggle-type', value: t.value })"
+            :class="{ on: activeTypes.includes(item.value) }"
+            @click="$emit('action', { name: 'toggle-type', value: item.value })"
           >
-            <span class="chip-dot" :style="{ background: t.color }"></span>
-            <span class="chip-name">{{ t.value }}</span>
-            <span class="chip-size">{{ t.count }}</span>
+            <span class="chip-dot" :style="{ background: item.color }"></span>
+            <span class="chip-name">{{ item.value }}</span>
+            <span class="chip-size">{{ item.count }}</span>
           </button>
-          <span v-if="moreTypes > 0" class="legend-more">还有 {{ moreTypes }} 种（用「筛选」查看）</span>
+          <span v-if="moreTypes > 0" class="legend-more">
+            {{ t('character.topology.legend.more', { count: moreTypes }) }}
+          </span>
         </div>
       </section>
 
-      <!-- 编码说明 -->
+      <!-- Encoding reference -->
       <section class="legend-sec">
-        <div class="legend-title">怎么读这张图</div>
+        <div class="legend-title">{{ t('character.topology.legend.howToRead') }}</div>
         <div class="legend-keys">
-          <span class="key"><span class="k-node npc"></span>NPC（实线圆）</span>
-          <span class="key"><span class="k-node crowd"></span>普通人群（细线圆）</span>
-          <span class="key"><span class="k-node ghost"></span>待补充（虚线圆，仅存在于关系表）</span>
-          <span class="key"><span class="k-size"></span>圆越大 = 越重要 / 关系越多</span>
-          <span class="key"><span class="k-edge"></span>线越粗 = 互动越强（深仇与挚爱都粗）</span>
-          <span class="key"><span class="k-edge faint"></span>线越淡 = 越久没往来</span>
-          <span class="key"><span class="k-edge both"></span>双箭头 = 双向关系（已合并为一条线）</span>
+          <span class="key"><span class="k-node npc"></span>{{ t('character.topology.legend.npc') }}</span>
+          <span class="key"><span class="k-node crowd"></span>{{ t('character.topology.legend.crowd') }}</span>
+          <span class="key"><span class="k-node ghost"></span>{{ t('character.topology.legend.ghost') }}</span>
+          <span class="key"><span class="k-size"></span>{{ t('character.topology.legend.size') }}</span>
+          <span class="key"><span class="k-edge"></span>{{ t('character.topology.legend.edgeStrong') }}</span>
+          <span class="key"><span class="k-edge faint"></span>{{ t('character.topology.legend.edgeFaint') }}</span>
+          <span class="key"><span class="k-edge both"></span>{{ t('character.topology.legend.edgeBoth') }}</span>
         </div>
       </section>
 
       <section class="legend-sec legend-tips">
-        拖动平移 · 滚轮缩放 · 单击选中看详情 · 双击定位 · 右键编辑/删除 · Esc 取消选中
+        {{ t('character.topology.legend.tips') }}
       </section>
     </div>
   </div>
@@ -92,38 +91,53 @@
 
 <script setup>
 /**
- * 图例 + 快捷筛选。
- *
- * <p>受控组件：当前筛选状态由工作台传入，点击只发事件（保证画布、图例、计数同源）。</p>
+ * Legend plus quick filters.
+ * Controlled component: filters come from the workbench and clicks emit actions.
  */
 import { computed } from 'vue'
+import { useI18n } from 'vue-i18n'
+
+const { t } = useI18n()
 
 const props = defineProps({
-  /** 圈子（含 label/typeLabel/sourceLabel/size/color） */
+  /** Circles with label, type label, source label, size and color. */
   clusters: { type: Array, default: () => [] },
-  /** 关系类型 [{value,count,color}]（已按条数降序） */
+  /** Relationship types sorted by count. */
   types: { type: Array, default: () => [] },
-  /** 超过展示上限的类型数 */
+  /** Number of types beyond the display limit. */
   moreTypes: { type: Number, default: 0 },
-  /** 已选中的圈子 ID */
+  /** Active circle ids. */
   activeClusters: { type: Array, default: () => [] },
-  /** 已选中的关系类型 */
+  /** Active relationship types. */
   activeTypes: { type: Array, default: () => [] },
-  /** 是否展开 */
+  /** Whether the legend is expanded. */
   open: { type: Boolean, default: true }
 })
 
 defineEmits(['action'])
 
-/** 圈子来源摘要（如「3 个来自组织归属、2 个来自社区检测」） */
+/** Circle source summary, for example three from organizations and two from detection. */
 const clusterSourceSummary = computed(() => {
   const by = new Map()
   for (const c of props.clusters) {
-    const k = c.sourceLabel || '未归类'
+    const k = c.sourceLabel || t('character.topology.clusterSource.unknown')
     by.set(k, (by.get(k) || 0) + 1)
   }
-  return [...by.entries()].map(([k, v]) => `${v} 个${k}`).join(' · ') || '—'
+  return (
+    [...by.entries()]
+      .map(([source, count]) => t('character.topology.legend.sourceItem', { count, source }))
+      .join(' · ') || t('character.topology.legend.noData')
+  )
 })
+
+function clusterTitle(c) {
+  return t('character.topology.legend.clusterTitle', {
+    label: c.label,
+    type: c.typeLabel,
+    source: c.sourceLabel,
+    size: c.size ? t('character.topology.legend.people', { count: c.size }) : ''
+  })
+}
 </script>
 
 <style scoped>
@@ -133,13 +147,13 @@ const clusterSourceSummary = computed(() => {
   gap: 0;
   width: 356px;
   max-width: min(356px, calc(100vw - 48px));
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   background: color-mix(in srgb, var(--bg-layer-1) 92%, transparent);
   backdrop-filter: blur(10px);
   border: 1px solid var(--border-l2);
   box-shadow: var(--shadow-lv2, 0 4px 16px rgba(15, 17, 21, 0.08));
   overflow: hidden;
-  font-size: 0.72rem;
+  font-size: var(--fs-meta);
   color: var(--text-secondary);
 }
 .legend-toggle {
@@ -151,11 +165,11 @@ const clusterSourceSummary = computed(() => {
   border: none;
   background: transparent;
   color: var(--text-regular);
-  font-size: 0.76rem;
+  font-size: var(--fs-body-sm);
   cursor: pointer;
 }
 .legend-toggle:hover { background: var(--bg-layer-2); }
-.legend-caret { margin-left: auto; font-size: 0.62rem; opacity: 0.6; }
+.legend-caret { margin-left: auto; font-size: var(--fs-caption); opacity: 0.6; }
 
 .legend-body {
   display: flex;
@@ -166,7 +180,7 @@ const clusterSourceSummary = computed(() => {
   overflow-y: auto;
 }
 .legend-sec { display: flex; flex-direction: column; gap: 6px; }
-.legend-title { color: var(--text-tertiary); font-size: 0.7rem; }
+.legend-title { color: var(--text-tertiary); font-size: var(--fs-meta); }
 .legend-chips { display: flex; flex-wrap: wrap; gap: 4px; }
 .legend-chip {
   display: inline-flex;
@@ -174,10 +188,10 @@ const clusterSourceSummary = computed(() => {
   gap: 4px;
   padding: 2px 7px;
   border: 1px solid var(--border-light);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: transparent;
   color: var(--text-secondary);
-  font-size: 0.7rem;
+  font-size: var(--fs-meta);
   cursor: pointer;
   max-width: 100%;
 }
@@ -187,21 +201,21 @@ const clusterSourceSummary = computed(() => {
   color: var(--accent);
   background: color-mix(in srgb, var(--accent) 10%, transparent);
 }
-.chip-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+.chip-dot { width: 8px; height: 8px; border-radius: var(--radius-circle); flex-shrink: 0; }
 .chip-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 108px; }
-.chip-size { color: var(--text-placeholder); font-size: 0.64rem; }
-.legend-more { color: var(--text-placeholder); font-size: 0.68rem; align-self: center; }
-.legend-note { color: var(--text-placeholder); font-size: 0.66rem; line-height: 1.6; }
+.chip-size { color: var(--text-placeholder); font-size: var(--fs-caption); }
+.legend-more { color: var(--text-placeholder); font-size: var(--fs-meta); align-self: center; }
+.legend-note { color: var(--text-placeholder); font-size: var(--fs-caption); line-height: 1.6; }
 
 .legend-keys { display: flex; flex-direction: column; gap: 4px; }
-.key { display: inline-flex; align-items: center; gap: 6px; font-size: 0.7rem; }
-.k-node { width: 13px; height: 13px; border-radius: 50%; flex-shrink: 0; }
+.key { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-meta); }
+.k-node { width: 13px; height: 13px; border-radius: var(--radius-circle); flex-shrink: 0; }
 .k-node.npc { background: color-mix(in srgb, var(--accent) 45%, var(--bg-layer-1)); border: 2px solid var(--accent); }
 .k-node.crowd { background: color-mix(in srgb, #0d9488 45%, var(--bg-layer-1)); border: 1px solid #0f766e; }
 .k-node.ghost { background: color-mix(in srgb, var(--text-secondary) 40%, var(--bg-layer-1)); border: 1px dashed var(--text-secondary); }
-.k-size { width: 16px; height: 16px; border-radius: 50%; background: color-mix(in srgb, var(--accent) 30%, var(--bg-layer-1)); border: 2px solid var(--accent); flex-shrink: 0; }
+.k-size { width: 16px; height: 16px; border-radius: var(--radius-circle); background: color-mix(in srgb, var(--accent) 30%, var(--bg-layer-1)); border: 2px solid var(--accent); flex-shrink: 0; }
 .k-edge { width: 22px; height: 0; border-top: 3px solid #8b5cf6; flex-shrink: 0; }
 .k-edge.faint { border-top-width: 3px; opacity: 0.35; }
 .k-edge.both { border-top-width: 2px; border-top-style: solid; }
-.legend-tips { color: var(--text-placeholder); font-size: 0.66rem; line-height: 1.7; }
+.legend-tips { color: var(--text-placeholder); font-size: var(--fs-caption); line-height: 1.7; }
 </style>

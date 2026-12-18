@@ -168,8 +168,8 @@ class AgentMemoryServiceStaticsTest {
     /**
      * 构造一条消息。
      */
-    private static com.holzyn.actor.shared.dto.ConversationTurnView msg(String role, String content) {
-        return new com.holzyn.actor.shared.dto.ConversationTurnView(1L, 1L, null, role,
+    private static com.holzyn.actor.shared.dto.dialogue.ConversationTurnView msg(String role, String content) {
+        return new com.holzyn.actor.shared.dto.dialogue.ConversationTurnView(1L, 1L, null, role,
                 "text", content, null, "done", java.time.LocalDateTime.now());
     }
 
@@ -198,13 +198,13 @@ class AgentMemoryServiceStaticsTest {
     @Test
     void lastRoundHasSubstanceGatesByLatestUser() {
         // 最近一轮寒暄（单聊阈值 20）
-        List<com.holzyn.actor.shared.dto.ConversationTurnView> greeting = List.of(
+        List<com.holzyn.actor.shared.dto.dialogue.ConversationTurnView> greeting = List.of(
                 msg("user", "你好呀"),
                 msg("assistant", "嗯，你好。有什么事情吗？"));
         assertFalse(AgentMemoryService.lastRoundHasSubstance(greeting, false, 20, 8),
                 "单聊寒暄轮应跳过提取");
         // 同一「含寒暄词但 8~20 字之间」的用户消息：单聊（阈值 20）算寒暄，群聊（阈值 8）算实质
-        List<com.holzyn.actor.shared.dto.ConversationTurnView> boundary = List.of(
+        List<com.holzyn.actor.shared.dto.dialogue.ConversationTurnView> boundary = List.of(
                 msg("user", "你好呀，大家都在忙什么"),
                 msg("assistant", "在商量去云雾山的事。"));
         assertFalse(AgentMemoryService.lastRoundHasSubstance(boundary, false, 20, 8),
@@ -212,7 +212,7 @@ class AgentMemoryServiceStaticsTest {
         assertTrue(AgentMemoryService.lastRoundHasSubstance(boundary, true, 20, 8),
                 "群聊阈值 8：10 字含寒暄词算实质（阈值更宽松）");
         // 实质轮
-        List<com.holzyn.actor.shared.dto.ConversationTurnView> substantive = List.of(
+        List<com.holzyn.actor.shared.dto.dialogue.ConversationTurnView> substantive = List.of(
                 msg("user", "我打听到师傅的线索了，他可能在云雾山隐居"),
                 msg("assistant", "是吗！这个消息太重要了。"));
         assertTrue(AgentMemoryService.lastRoundHasSubstance(substantive, false, 20, 8),
@@ -228,7 +228,7 @@ class AgentMemoryServiceStaticsTest {
     @Test
     void segmentHasSubstanceJudgesWholeWindow() {
         // 整段寒暄 → 不补提
-        List<com.holzyn.actor.shared.dto.ConversationTurnView> allGreeting = List.of(
+        List<com.holzyn.actor.shared.dto.dialogue.ConversationTurnView> allGreeting = List.of(
                 msg("user", "你好"),
                 msg("assistant", "嗯。"),
                 msg("user", "在吗"),
@@ -236,7 +236,7 @@ class AgentMemoryServiceStaticsTest {
         assertFalse(AgentMemoryService.segmentHasSubstance(allGreeting, false, 20, 8),
                 "整段寒暄不应补提");
         // 中间有实质、结尾寒暄 → 应补提（结尾「再见」不影响整段价值）
-        List<com.holzyn.actor.shared.dto.ConversationTurnView> mixed = List.of(
+        List<com.holzyn.actor.shared.dto.dialogue.ConversationTurnView> mixed = List.of(
                 msg("user", "我找到了师傅的藏身之处，在云雾山"),
                 msg("assistant", "太好了，我们明天出发吧。"),
                 msg("user", "好的，再见"));
@@ -246,10 +246,10 @@ class AgentMemoryServiceStaticsTest {
         assertFalse(AgentMemoryService.segmentHasSubstance(List.of(), false, 20, 8));
     }
 
-    // ==================== D2 R3 staleness + C-16 注入去重（静态纯逻辑） ====================
+    // ==================== D2 staleness + C-16 注入去重（静态纯逻辑） ====================
 
     /**
-     * R3 staleness 纯逻辑：超 N 游戏日未复核判「可能过时」；未超/同日内不判。
+ * staleness 纯逻辑：超 N 游戏日未复核判「可能过时」；未超/同日内不判。
      */
     @Test
     void staleByGameDaysJudgesAge() {

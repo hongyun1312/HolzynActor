@@ -7,10 +7,10 @@ import com.holzyn.actor.domain.growth.persona.PersonaDims;
 import com.holzyn.actor.domain.growth.persona.PersonaJson;
 import com.holzyn.actor.domain.growth.persona.PersonaProfile;
 import com.holzyn.actor.domain.growth.stage.GrowthStage;
-import com.holzyn.actor.shared.dto.NpcDiagnosticView;
-import com.holzyn.actor.shared.dto.NpcStateDiagnosticView;
-import com.holzyn.actor.shared.port.NpcDiagnosticsPort;
-import com.holzyn.actor.shared.port.NpcStatePort;
+import com.holzyn.actor.shared.dto.character.NpcDiagnosticView;
+import com.holzyn.actor.shared.dto.character.NpcStateDiagnosticView;
+import com.holzyn.actor.shared.port.character.NpcDiagnosticsPort;
+import com.holzyn.actor.shared.port.character.NpcStatePort;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -68,7 +68,7 @@ class MaskServiceTest {
     @Mock
     private GrowthMetricsService growthMetrics;
     @Mock
-    private com.holzyn.actor.shared.port.SandboxSsePort sandboxSseHub;
+    private com.holzyn.actor.shared.port.map.SandboxSsePort sandboxSseHub;
 
     private GrowthProperties properties;
     private MaskService service;
@@ -197,18 +197,18 @@ class MaskServiceTest {
 
         String seg = service.dualSegment(1L, "npc:6", 1000L, List.of("npc:7"), "对话文本");
 
-        // 抑制 0.8 → 表达 PAD = 真实 × 0.2
-        assertTrue(seg.contains("【内心与表达】"));
-        assertTrue(seg.contains("内心真实情绪"));
-        assertTrue(seg.contains("愉悦 +0.80"));
-        assertTrue(seg.contains("表达情绪"));
-        assertTrue(seg.contains("愉悦 +0.16"));
-        assertTrue(seg.contains("唤醒 +0.12"));
-        assertTrue(seg.contains("支配 +0.10"));
-        assertTrue(seg.contains("抑制强度 80%"));
-        assertTrue(seg.contains("禁止表达"));
+        // Suppression 0.8 means expressed PAD equals the real PAD times 0.2.
+        assertTrue(seg.contains("【Inside vs shown】"));
+        assertTrue(seg.contains("Feeling inside"));
+        assertTrue(seg.contains("pleasure +0.80"));
+        assertTrue(seg.contains("Feeling shown"));
+        assertTrue(seg.contains("pleasure +0.16"));
+        assertTrue(seg.contains("arousal +0.12"));
+        assertTrue(seg.contains("dominance +0.10"));
+        assertTrue(seg.contains("suppression 80%"));
+        assertTrue(seg.contains("Must not show"));
         assertTrue(seg.contains("顶撞上官"));
-        assertTrue(seg.contains("允许表达"));
+        assertTrue(seg.contains("Allowed to show"));
         assertTrue(seg.contains("恭敬应答"));
         // 表达 PAD 经端口一次写回（表达入口现算 + 写回持久化）
         ArgumentCaptor<String> snapshot = ArgumentCaptor.forClass(String.class);

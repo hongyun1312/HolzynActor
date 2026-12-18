@@ -1,6 +1,6 @@
 package com.holzyn.actor.domain.knowledge.service;
 
-import com.holzyn.actor.shared.port.KnowledgeVectorPort;
+import com.holzyn.actor.shared.port.memory.KnowledgeVectorPort;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.test.util.ReflectionTestUtils;

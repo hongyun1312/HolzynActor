@@ -1,6 +1,6 @@
 package com.holzyn.actor.shared.util;
 
-import com.holzyn.actor.shared.dto.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -9,7 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * TokenEstimator 本地 token 估算单元测试（AI 接入层重构 M5：随旧 {@code OpenAiCompatibleProvider}
+ * TokenEstimator 本地 token 估算单元测试（AI 接入层重构：随旧 {@code OpenAiCompatibleProvider}
  * 物理删除，原 OpenAiCompatibleProviderTokenEstimateTest 迁移至本公共工具——口径与旧路径完全一致）。
  * <p>职责：验证流式用量兜底的启发式估算（CJK 按 0.55/字符、ASCII 按 0.28/字符 + 单词开销），
  * 保证供应商未返回 usage 时估算值非 0 且量级合理。</p>

@@ -19,8 +19,8 @@
 package com.holzyn.actor.domain.world.engine;
 
 import com.holzyn.actor.domain.world.engine.entity.ActorWorldEngine;
-import com.holzyn.actor.shared.dto.WorldEngineConfigView;
-import com.holzyn.actor.shared.port.WorldEngineConfigPort;
+import com.holzyn.actor.shared.dto.world.WorldEngineConfigView;
+import com.holzyn.actor.shared.port.world.WorldEngineConfigPort;
 import com.holzyn.actor.shared.util.RunModes;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;

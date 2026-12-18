@@ -19,8 +19,8 @@
 package com.holzyn.actor.domain.agent.plugin;
 
 import com.holzyn.actor.domain.agent.roleplay.AutonomousChatService;
-import com.holzyn.actor.shared.dto.ProjectView;
-import com.holzyn.actor.shared.port.AutonomousChatPort;
+import com.holzyn.actor.shared.dto.project.ProjectView;
+import com.holzyn.actor.shared.port.dialogue.AutonomousChatPort;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.ObjectMapper;

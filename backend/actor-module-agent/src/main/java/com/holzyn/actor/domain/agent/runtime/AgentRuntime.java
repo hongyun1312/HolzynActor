@@ -20,22 +20,22 @@ package com.holzyn.actor.domain.agent.runtime;
 
 import com.holzyn.actor.support.tick.TickBarrier;
 import com.holzyn.actor.shared.util.NpcRefs;
-import com.holzyn.actor.shared.dto.ActionPlanBrief;
+import com.holzyn.actor.shared.dto.agent.ActionPlanBrief;
 import com.holzyn.actor.domain.agent.action.service.AgentActionService;
-import com.holzyn.actor.shared.dto.AgentProfileView;
+import com.holzyn.actor.shared.dto.character.AgentProfileView;
 import com.holzyn.actor.domain.agent.brain.service.BrainProfileService;
 import com.holzyn.actor.domain.agent.learning.LearningService;
-import com.holzyn.actor.shared.dto.MemoryEntryView;
+import com.holzyn.actor.shared.dto.memory.MemoryEntryView;
 import com.holzyn.actor.domain.agent.perception.PerceptionService;
 import com.holzyn.actor.domain.agent.thinking.DecisionService;
-import com.holzyn.actor.shared.port.ConversationPort;
-import com.holzyn.actor.shared.dto.ActionPlanView;
-import com.holzyn.actor.shared.port.ActionPlanCommandPort;
-import com.holzyn.actor.shared.port.ActionPlanPort;
-import com.holzyn.actor.shared.dto.CharacterProfileView;
+import com.holzyn.actor.shared.port.dialogue.ConversationPort;
+import com.holzyn.actor.shared.dto.agent.ActionPlanView;
+import com.holzyn.actor.shared.port.character.ActionPlanCommandPort;
+import com.holzyn.actor.shared.port.agent.ActionPlanPort;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
 import com.holzyn.actor.domain.agent.context.AgentCallContext;
-import com.holzyn.actor.shared.dto.MemoryEntryView;
+import com.holzyn.actor.shared.dto.memory.MemoryEntryView;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -63,13 +63,13 @@ import com.holzyn.actor.domain.agent.runtime.service.DecisionLedgerService;
  * 旧服务（ActionEngine/ChatService/GroupChatService/WorldEvolutionService/MemoryService）物理删除。</p>
  * <p>管线五步：</p>
  * <ol>
- * <li>① 感知：真实调用 {@link PerceptionService#buildPerception}（B2 已落地，不变）；</li>
- * <li>② 记忆：真实调用 {@link AgentMemoryService#retrieve}（B4 已落地，不变）；</li>
+ * <li>① 感知：真实调用 {@link PerceptionService#buildPerception}（已落地，不变）；</li>
+ * <li>② 记忆：真实调用 {@link AgentMemoryService#retrieve}（已落地，不变）；</li>
  * <li>③ 思考：<b>委托 {@link DecisionService#generateDecision}</b>（thinking 组件，
  * brainProfile 门控 programmatic/full/light；预算 tryConsume 门控，用尽/纯程序化档走
  * {@link DecisionService#generateProgrammaticDecision} 程序化兜底不冻结，修）；</li>
- * <li>④ 行动：<b>委托 {@link AgentActionService#execute}</b>（行动组件执行决策计划——
- * 改状态/写日志/SSE/发布事件/沉记忆）；计划经 {@link ActorActionPlanRepository} 持久化；</li>
+ * <li>④ 行动：<b>委托裁决入口 {@link com.holzyn.actor.shared.port.agent.ActionAdjudicationPort#executeGated}</b>
+ * （裁决门执行决策计划——改状态/写日志/SSE/发布事件/沉记忆）；计划经 {@link ActorActionPlanRepository} 持久化；</li>
  * <li>⑤ 学习：<b>委托 {@link LearningService#scheduleConsolidation}</b>（骨架，实现留 D 阶段）。</li>
  * </ol>
  * <p><b>行动复合入口</b>：{@link #triggerAction}（等同旧 ActionEngine.trigger——归属校验/情境组装/
@@ -97,17 +97,17 @@ public class AgentRuntime {
     private static final String DECISION_JSON_FALLBACK = "{\"type\":\"custom\",\"action\":\"日常活动\",\"target\":\"驻地附近\",\"reason\":\"序列化失败\",\"urgency\":3}";
 
     private final PerceptionService perceptionService;
-    private final com.holzyn.actor.shared.port.MemoryQueryPort agentMemoryService;    private final DecisionService decisionService;
+    private final com.holzyn.actor.shared.port.memory.MemoryQueryPort agentMemoryService;    private final DecisionService decisionService;
     private final AgentActionService agentActionService;
     private final LearningService learningService;
 
-    /** 行动裁决入口（V1.2 M2；字段注入保持构造器不变；null/关闭时透传旧执行） */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.holzyn.actor.shared.port.ActionAdjudicationPort actionAdjudicationService;
+    /** 行动裁决入口（V1.2；字段注入保持构造器不变；null/关闭时透传旧执行） */
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.holzyn.actor.shared.port.agent.ActionAdjudicationPort actionAdjudicationService;
     private final BudgetGuard budgetGuard;
     private final BrainProfileService brainProfileService;
     /**
-     * 角色档案读面（原 {@code CharacterProfileViewRepository} + {@code CharacterService} 两个
+ * 角色档案读面（原 {@code CharacterProfileViewRepository} + {@code CharacterService} 两个
      * npc 依赖合并成一个端口——它们读的是同一张 {@code actor_profile}，
      * 「按 id 取记录」与「按 id 取记录 + 校验归属」只差一条判定，不需要两个入口）。
      */
@@ -115,7 +115,7 @@ public class AgentRuntime {
     private final ActionPlanPort actionPlanPort;
     private final ActionPlanCommandPort actionPlanCommandPort;
     /** 旧对话成员读面（P125 契约，评估会话成员不再直连成员仓储） */
-    private final com.holzyn.actor.shared.port.ConversationPort conversationPort;
+    private final com.holzyn.actor.shared.port.dialogue.ConversationPort conversationPort;
     private final ObjectMapper objectMapper;
 
     /**
@@ -130,7 +130,7 @@ public class AgentRuntime {
      * 「去杂货铺买碗热茶」——世界一眼就假。日程是这块世界的既定事实，睡眠段内不该再派活；
      * 读口由 mapnav 提供，避免 agent 自己读第二份日程表。</p>
      */
-    private final org.springframework.beans.factory.ObjectProvider<com.holzyn.actor.shared.port.NpcMovementPort>
+    private final org.springframework.beans.factory.ObjectProvider<com.holzyn.actor.shared.port.map.NpcMovementPort>
             npcMovementPort;
 
     /** 决策循环总开关（默认 true；false=触发直接跳过不执行管线） */
@@ -191,11 +191,10 @@ public class AgentRuntime {
     private AiIntensityGate aiIntensityGate;
 
     /**
-     * 行为多样性注入器（：AI 决策路径注入【状态涟漪】段——OCEAN 偏好波动/情绪干扰/
-     * 社会参照，同一情境不同角色行动有差异；字段注入保持构造器不变，null=未装配跳过）
+     * 行为多样性注入器（：AI 决策路径注入【状态涟漪】段——OCEAN 偏好波动/情绪干扰/ 社会参照，同一情境不同角色行动有差异）。
      */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.holzyn.actor.shared.port.WorldPerceptionPort behaviorDiversityService;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.holzyn.actor.shared.port.world.WorldPerceptionPort behaviorDiversityService;
 
     /**
      * 冲突协调服务（决策执行前冲突检测/资源登记/AI 协商[scene=negotiate，
@@ -205,26 +204,24 @@ public class AgentRuntime {
     private com.holzyn.actor.domain.agent.runtime.ActionCoordinatorService actionCoordinatorService;
 
     /**
-     * 生命周期配置（dispatch.all-npc-hourly 决定普通 NPC 是否逐人走引擎决策；
-     * null=未装配[单测]按 行为[仅特殊型]）
+     * 生命周期配置（dispatch.all-npc-hourly 决定普通 NPC 是否逐人走引擎决策）。
      */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.holzyn.actor.shared.port.GrowthRuntimePort growthProperties;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.holzyn.actor.shared.port.growth.GrowthRuntimePort growthProperties;
 
     /**
-     * 此刻可发生空间（情境组装前空间保障——感知注入的空间段为最新生成结果；
-     *：类型改为契约 {@code GrowthSpacePort}；null=未装配[单测]跳过）
+ * 此刻可发生空间（情境组装前空间保障——感知注入的空间段为最新生成结果；：类型改为契约 {@code GrowthSpacePort}）。
      */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.holzyn.actor.shared.port.GrowthSpacePort growthSpacePort;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.holzyn.actor.shared.port.growth.GrowthSpacePort growthSpacePort;
 
     /** 世界时钟服务 */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.holzyn.actor.shared.port.WorldClockReadPort worldClockService;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.holzyn.actor.shared.port.world.WorldClockReadPort worldClockService;
 
-    /** 轮末对话情境缓冲（V1.2 M1：after_dialog 注入本轮摘要/事实/在场者） */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.holzyn.actor.shared.port.WorldDialogPort dialogSituationBuffer;
+    /** 轮末对话情境缓冲（V1.2：after_dialog 注入本轮摘要/事实/在场者） */
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.holzyn.actor.shared.port.world.WorldDialogPort dialogSituationBuffer;
 
     /**
      * 决策循环防重入。
@@ -254,11 +251,11 @@ public class AgentRuntime {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private TickBarrier tickBarrier;
 
-    // ==================== R1 引擎 AI 异步化/前瞻缓冲：异步批次线程标志 ====================
+    // ==================== 引擎 AI 异步化/前瞻缓冲：异步批次线程标志 ====================
     // WorldEngine 的预热/边界补发批次在池线程上异步执行本决策链。两个语义与普通触发不同：
     // ① 不进 tick 屏障——批次任务跨多个引擎 tick/扫描运行，若登记在途会让每个 tick 的
     // awaitQuiescence 白等，把「小时边界停顿」变成「小时末段全程变慢」；
-    // R1 （第 5 问）：边界到达时在途任务跳过不等待、跑完照常落库；
+    // （第 5 问）：边界到达时在途任务跳过不等待、跑完照常落库；
     // ② 预算走独立批次命名空间（BudgetGuard.beginBatch/tryConsumeBatch）——引擎 tick 窗口随
     // 推进结束关闭，批次任务跨窗口消费会饿死（见 BudgetGuard 批次命名空间注释）。
     // 两者语义天然绑定（「本线程正在引擎异步批次内执行」），故合并为一个线程标志。
@@ -383,12 +380,12 @@ public class AgentRuntime {
      * @return 行动计划（status=planned 表示待定时执行 / done 表示已执行）
      */
     /**
-     * 触发一轮行动决策，只回投影（入边批次）。
+ * 触发一轮行动决策，只回投影（入边批次）。
      *
      * <p><b>为什么加一个「brief 版」而不是改原方法签名</b>：原 {@link #triggerAction} 返回
      * 计划实体，assistant 侧只需要 planId / characterId / status /
      * triggerType 四个字段就能渲染回执。改返回类型会牵动全部既有调用点与夹具；加一个投影方法
-     * 是<b>加法</b>，让「不需要实体」的消费方先搬过来，等 R7 收口时再把旧方法删掉。</p>
+ * 是<b>加法</b>，让「不需要实体」的消费方先搬过来，等 收口时再把旧方法删掉。</p>
      *
      * @param characterId 角色 ID
      *
@@ -490,7 +487,7 @@ public class AgentRuntime {
             return results;
         }
         // 长跑抓修：全角色决策入口排除已故角色
-        // V1.2 M0：玩家同构进 actor_profile，但不参与 NPC 自主决策
+        // V1.2：玩家同构进 actor_profile，但不参与 NPC 自主决策
         List<CharacterProfileView> characters = characterQueryPort.profilesOfProject(projectId)
                 .stream().filter(ch -> ch != null && !ch.deceased() && !ch.player()).toList();
         for (CharacterProfileView ch : characters) {
@@ -515,7 +512,7 @@ public class AgentRuntime {
      */
     private boolean isScheduledSleepNow(Long projectId, String characterRef, DecisionContext ctx) {
         Long gameSecond = ctx == null ? null : ctx.gameSecond();
-        if (gameSecond == null && worldClockService != null) {
+        if (gameSecond == null ) {
             try {
                 gameSecond = worldClockService.currentEngineGameSecond(projectId);
             } catch (Exception e) {
@@ -539,7 +536,7 @@ public class AgentRuntime {
             return;
         }
         Long gameSecond = ctx == null ? null : ctx.gameSecond();
-        if (gameSecond == null && worldClockService != null) {
+        if (gameSecond == null ) {
             try {
                 gameSecond = worldClockService.currentEngineGameSecond(projectId);
             } catch (Exception ignored) {
@@ -655,16 +652,16 @@ public class AgentRuntime {
      * <p>包内可见（供异步包装调用与同包单测确定性验证）。</p>
      */
     void evaluateMembers(Long conversationId, Long userId, String triggerType) {
-        List<com.holzyn.actor.shared.dto.ConversationMemberView> members =
+        List<com.holzyn.actor.shared.dto.dialogue.ConversationMemberView> members =
                 conversationPort.activeMembersOf(conversationId);
-        for (com.holzyn.actor.shared.dto.ConversationMemberView m : members) {
+        for (com.holzyn.actor.shared.dto.dialogue.ConversationMemberView m : members) {
             CharacterProfileView ch = characterQueryPort.profileOf(m.characterId());
             // 迁移修正：旧 ActionEngine 用 Integer.valueOf(0).equals(deleted) 把「未删除（deleted=0）」
             // 误判为跳过 → after_dialog/event 自动评估从不触发（no-op）；按意图跳过已删除（deleted=1）
             if (ch == null) {
                 continue;
             }
-            // V1.2 M0：玩家不做 after_dialog/event 的自动行动评估（玩家行动由人驱动）
+            // V1.2：玩家不做 after_dialog/event 的自动行动评估（玩家行动由人驱动）
             if (ch.player()) {
                 continue;
             }
@@ -672,13 +669,12 @@ public class AgentRuntime {
                 continue;
             }
             try {
-                // V1.2 M1 R6：after_dialog 情境前置「本轮对话摘要 + 已知事实 Top-8 + 在场者」，
+                // V1.2：after_dialog 情境前置「本轮对话摘要 + 已知事实 Top-8 + 在场者」，
                 // 再拼既有状态情境（时间/地点/状态段不丢）。
                 String situation = null;
-                if ("after_dialog".equals(triggerType) && dialogSituationBuffer != null) {
+                if ("after_dialog".equals(triggerType) ) {
                     try {
-                        Long gs = worldClockService == null ? null
-                                : worldClockService.currentEngineGameSecond(ch.projectId());
+                        Long gs = worldClockService.currentEngineGameSecond(ch.projectId());
                         String extra = dialogSituationBuffer.situationFor(ch.projectId(),
                                 com.holzyn.actor.shared.util.NpcRefs.of(ch.characterId()), conversationId, gs);
                         if (extra != null && !extra.isBlank()) {
@@ -718,12 +714,12 @@ public class AgentRuntime {
         // 决策调度 ——
         // dispatch.all-npc-hourly=true 时普通 NPC 也走引擎决策（逐人感知/思考/行动，空间全量消费）；
         // false=回退 行为（特殊型 AI 决策 + 普通型程序化作息 0 AI）
-        boolean engineDecision = special || (growthProperties != null && growthProperties.growthEnabled()
+        boolean engineDecision = special || (growthProperties.growthEnabled()
                 && growthProperties.allNpcHourly());
         boolean programmatic = "programmatic".equals(brainLevel);
         boolean dialogue = trigger != null && trigger.isDialogue();
 
-        // ① 感知（真实调用现有 agent 服务，B2 已落地；时间口径=ctx.gameSecond 或世界时钟当前值）
+        // ① 感知（真实调用现有 agent 服务， 已落地；时间口径=ctx.gameSecond 或世界时钟当前值）
         try {
             if (projectId != null && characterRef != null) {
                 perceptionService.buildPerception(projectId, characterRef,
@@ -736,7 +732,7 @@ public class AgentRuntime {
             log.warn("[AgentRuntime] 感知失败（降级继续）: ref={} : {}", characterRef, e.getMessage());
         }
 
-        // ② 记忆（真实调用现有 agent 服务，B4 已落地；Smallville 评分检索）
+        // ② 记忆（真实调用现有 agent 服务， 已落地；Smallville 评分检索）
         try {
             if (projectId != null && characterRef != null) {
                 List<MemoryEntryView> memories = agentMemoryService.retrieve(projectId, characterRef,
@@ -977,7 +973,7 @@ public class AgentRuntime {
         Long projectId = ch.projectId();
         // 微层接线：AI 强度档位与 brainProfile/预算正交——programmatic 档强制程序化决策
         // （零 AI，不消耗预算）；max 档预算耗尽也放行 AI（全 AI 必调，无预算限制）
-        // R1：异步批次（预热/补发）内预算走独立批次命名空间（tryConsumeBatch），
+        // 异步批次（预热/补发）内预算走独立批次命名空间（tryConsumeBatch），
         // 与引擎 tick 窗口隔离——批次任务跨窗口运行时不会被窗口关闭/其它消费饿死。
         boolean intensityProgrammatic = aiIntensityGate != null && !aiIntensityGate.allowsAi(projectId);
         boolean aiBudget = !programmatic && !intensityProgrammatic
@@ -1002,16 +998,14 @@ public class AgentRuntime {
                         + "）", 0);
         // ：行为多样性注入（AI 决策路径——同一情境不同角色行动有差异；
         // 注入【状态涟漪】段到情境；服务未装配/失败跳过零阻断）
-        if (behaviorDiversityService != null) {
-            try {
-                String ripple = behaviorDiversityService.behaviorRipple(
-                        projectId, com.holzyn.actor.shared.util.NpcRefs.of(ch.characterId()), null);
-                if (ripple != null && !ripple.isBlank()) {
-                    situation = situation == null || situation.isBlank() ? ripple : situation + "\n" + ripple;
-                }
-            } catch (Exception e) {
-                log.warn("[AgentRuntime] 行为多样性注入失败（跳过）: ref={} : {}", com.holzyn.actor.shared.util.NpcRefs.of(ch.characterId()), e.getMessage());
+        try {
+            String ripple = behaviorDiversityService.behaviorRipple(
+                    projectId, com.holzyn.actor.shared.util.NpcRefs.of(ch.characterId()), null);
+            if (ripple != null && !ripple.isBlank()) {
+                situation = situation == null || situation.isBlank() ? ripple : situation + "\n" + ripple;
             }
+        } catch (Exception e) {
+            log.warn("[AgentRuntime] 行为多样性注入失败（跳过）: ref={} : {}", com.holzyn.actor.shared.util.NpcRefs.of(ch.characterId()), e.getMessage());
         }
         // O6 发育演化：外部刺激标记传给决策链（STIMULUS 即时通道=true——阶段门控让路；
         // 引擎主决策/手动触发=false——即使 situation 带感知情境文本也视为空闲，阶段门控接管）
@@ -1040,12 +1034,11 @@ public class AgentRuntime {
      * 「决策/对话情境组装时空间恒有效」——任何失败零阻断（情境照常组装）。</p>
      */
     private void ensureDecisionSpace(CharacterProfileView ch) {
-        if (growthSpacePort == null || ch == null || ch.projectId() == null) {
+        if (ch == null || ch.projectId() == null) {
             return;
         }
         try {
-            Long gameSecond = worldClockService == null ? null
-                    : worldClockService.currentEngineGameSecond(ch.projectId());
+            Long gameSecond = worldClockService.currentEngineGameSecond(ch.projectId());
             growthSpacePort.ensureSpace(ch.projectId(), com.holzyn.actor.shared.util.NpcRefs.of(ch.characterId()),
                     gameSecond);
         } catch (Exception e) {
@@ -1107,17 +1100,13 @@ public class AgentRuntime {
         }
     }
 
-    /** M2：有裁决入口时走裁决（规则/AI 事务外），否则透传旧执行。 */
+    /** 有裁决入口时走裁决（规则/AI 事务外），否则透传旧执行。 */
     private void agentAdjudicatedExecute(ActionPlanView plan) {
-        if (actionAdjudicationService != null) {
-            actionAdjudicationService.executeGated(plan.planId());
-        } else {
-            agentActionService.execute(plan);
-        }
+        actionAdjudicationService.executeGated(plan.planId());
     }
 
     /**
-     * 延迟生成计划（V1.2 M3 {@code schedule.plan} 效果）。
+ * 延迟生成计划（V1.2 {@code schedule.plan} 效果）。
      *
      * <p>写入 {@code planned_game_second} 而非真实时间：由 {@code WaitPlanService}
      * 在世界游戏时刻到点时标记原计划 done 并触发一次重新决策，避免真实时间定时器
@@ -1146,7 +1135,7 @@ public class AgentRuntime {
             return null;
         }
         Long base = gameSecond;
-        if (base == null && worldClockService != null) {
+        if (base == null ) {
             base = worldClockService.currentEngineGameSecond(projectId);
         }
         if (base == null) {

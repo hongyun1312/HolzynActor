@@ -19,9 +19,9 @@
 package com.holzyn.actor.domain.npc.plugin;
 
 import com.holzyn.actor.domain.npc.state.service.NpcActivityStateService;
-import com.holzyn.actor.shared.dto.ActivitySnapshot;
-import com.holzyn.actor.shared.dto.ActivityUpdateView;
-import com.holzyn.actor.shared.port.NpcActivityPort;
+import com.holzyn.actor.shared.dto.character.ActivitySnapshot;
+import com.holzyn.actor.shared.dto.character.ActivityUpdateView;
+import com.holzyn.actor.shared.port.character.NpcActivityPort;
 import com.holzyn.actor.shared.util.NpcRefs;
 import org.springframework.beans.factory.ObjectProvider;
 
@@ -32,7 +32,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 活动状态语义端口的过渡实现（写入；R7 随 npc 构件收口）。
+ * 活动状态语义端口的过渡实现（写入； 随 npc 构件收口）。
  *
  * <p><b>为什么映射表只转发静态方法</b>：{@code toActivityState}/{@code toMoveState} 是
  * 「走路」这件事在系统里的唯一判定（哪些行动文本算移动、移动状态怎么命名）。契约暴露的是

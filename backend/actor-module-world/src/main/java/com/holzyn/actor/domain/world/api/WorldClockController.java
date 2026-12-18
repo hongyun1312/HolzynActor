@@ -20,7 +20,7 @@ package com.holzyn.actor.domain.world.api;
 
 import com.holzyn.actor.shared.port.IdentityPort;
 import com.holzyn.actor.shared.error.R;
-import com.holzyn.actor.shared.port.WorldAdvancePort;
+import com.holzyn.actor.shared.port.world.WorldAdvancePort;
 import com.holzyn.actor.shared.util.ModeCapabilities;
 import com.holzyn.actor.support.web.RequiresModeCapability;
 import com.holzyn.actor.domain.world.dto.WorldClockDTO;
@@ -94,7 +94,7 @@ public class WorldClockController {
      */
     @PutMapping("/worlds/{projectId}/world-clock")
     @RequiresModeCapability(value = ModeCapabilities.WORLD_ADVANCE,
-            reason = "聊天/陪伴模式下世界不推进，恢复世界请切回世界模式")
+            reason = "聊天模式下世界不推进，恢复世界请切回世界模式")
     public R<WorldClockVO> update(@PathVariable("projectId") Long projectId, @Valid @RequestBody WorldClockDTO dto) {
         return R.ok(worldClockService.updateClock(projectId, currentUserProvider.currentUserId(), dto));
     }
@@ -110,7 +110,7 @@ public class WorldClockController {
      */
     @PostMapping("/worlds/{projectId}/world-clock/advance")
     @RequiresModeCapability(value = ModeCapabilities.WORLD_ADVANCE,
-            reason = "聊天/陪伴模式下世界不推进；手动补推也要先切回世界模式")
+            reason = "聊天模式下世界不推进；手动补推也要先切回世界模式")
     public R<Map<String, Object>> advance(@PathVariable("projectId") Long projectId) {
         // 归属校验（同时懒创建时钟行），随后执行推进（强制模式绕过激活闸门）
         worldClockService.getClock(projectId, currentUserProvider.currentUserId());

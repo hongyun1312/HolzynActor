@@ -18,8 +18,8 @@
 
 package com.holzyn.actor.domain.debug.service;
 
-import com.holzyn.actor.shared.dto.UsageLogBrief;
-import com.holzyn.actor.shared.port.UsageQueryPort;
+import com.holzyn.actor.shared.dto.platform.UsageLogBrief;
+import com.holzyn.actor.shared.port.platform.UsageQueryPort;
 import com.holzyn.actor.shared.util.AiUsageTexts;
 import org.springframework.stereotype.Service;
 

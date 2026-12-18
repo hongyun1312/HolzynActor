@@ -23,34 +23,30 @@ import com.holzyn.actor.domain.agent.plugin.KnowledgeIngestPortAdapter;
 
 import com.holzyn.actor.domain.knowledge.repository.ActorKnowledgeDocRepository;
 import com.holzyn.actor.domain.knowledge.service.CharacterKnowledgeCardSyncService;
-import com.holzyn.actor.shared.port.CharacterKnowledgePort;
+import com.holzyn.actor.shared.port.memory.CharacterKnowledgePort;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 /**
- * 知识契约的过渡装配（P119，；R7 随 knowledge 构件收口）。
+ * Transitional assembly of the knowledge contracts (P119, finalized when the knowledge artifact is completed 
+
  *
- * <p><b>为什么单独一个包</b>：{@code transition} 下的子包按<b>提供方</b>组织
- * （{@code npc/}、{@code memory/}、{@code growth/} …），{@link CharacterKnowledgePort}
- * 的提供方是知识域，套进任何现有子包都会让「谁实现了这个契约」读不出来。
- * R7 收口时本包整体搬进 knowledge 构件，其他包不受影响。</p>
+ * A separate package exists because the subpackages under transition are organized by provider, such as npc, memory,
+ * and growth, and the provider of CharacterKnowledgePort is the knowledge domain, so folding it into any existing
+ * subpackage would make it impossible to read who implements the contract. When completes the move, this package
+ * goes to the knowledge artifact as a whole and the other packages are unaffected.
  */
 @Configuration(proxyBeanMethods = false)
 public class KnowledgePortConfiguration {
 
     /**
-     * 角色知识文档端口。
+     * Character knowledge document port.
      *
-     * <p>两个依赖都走 {@link ObjectProvider}：知识文档仓储与卡片同步服务都可能因裁剪装配
-     * （单测、无向量化环境的演练）而缺席，缺席时端口退化为「读空、写 no-op」，
-     * 而不是让整个上下文装配失败。</p>
-     *
-     * @param docRepositoryProvider 知识文档仓储（可能不存在）
-     *
-     * @param cardSyncProvider 人物知识卡同步服务（可能不存在）
-     *
-     * @return 角色知识文档端口
+     * Every dependency is resolved through an ObjectProvider because the knowledge document repository, the card sync
+     * service, and the retrieval service may all be absent in trimmed assemblies such as unit tests or drills without
+     * a vectorization environment. In that case the port degrades to reading nothing and writing as a no-op instead of
+     * failing the whole context.
      */
     @Bean
     public CharacterKnowledgePort characterKnowledgePort(
@@ -63,18 +59,11 @@ public class KnowledgePortConfiguration {
     }
 
     /**
-     * 知识库写入端口（P128；：建世界/导入世界观后灌设定与人物卡）。
-     *
-     * @param worldSyncProvider 世界设定同步服务（可能不存在）
-     *
-     * @param cardSyncProvider  人物卡同步服务（可能不存在）
-     *
-     * @param knowledgeServiceProvider 知识文档服务（可能不存在）
-     *
-     * @return 知识库写入端口
+ * Knowledge ingest port (P128) that loads world settings and character cards after a world is created or
+     * a worldview is imported. Every dependency is optional and resolved through an ObjectProvider.
      */
     @Bean
-    public com.holzyn.actor.shared.port.KnowledgeIngestPort knowledgeIngestPort(
+    public com.holzyn.actor.shared.port.memory.KnowledgeIngestPort knowledgeIngestPort(
             ObjectProvider<com.holzyn.actor.domain.knowledge.service.WorldKnowledgeSyncService>
                     worldSyncProvider,
             ObjectProvider<CharacterKnowledgeCardSyncService> cardSyncProvider,

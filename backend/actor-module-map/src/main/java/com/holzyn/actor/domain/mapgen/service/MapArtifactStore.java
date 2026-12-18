@@ -134,7 +134,7 @@ public class MapArtifactStore {
     /**
      * 写高度图（调试用）。
      *
-     * <p>说明：旧的 {@code writeComposite}/{@code writeNight} 已删除——M6 起底图由
+ * <p>说明：旧的 {@code writeComposite}/{@code writeNight} 已删除—— 起底图由
      * {@link #renderAndStoreComposite} 一次画出「4096² 主图 + 三档 LOD + 夜版」，
      * 再单独写一张固定尺寸的 composite 只会留下两份互相矛盾的产物。</p>
      *

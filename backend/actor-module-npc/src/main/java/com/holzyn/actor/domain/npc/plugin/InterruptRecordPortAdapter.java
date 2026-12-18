@@ -20,8 +20,8 @@ package com.holzyn.actor.domain.npc.plugin;
 
 import com.holzyn.actor.domain.npc.goal.entity.ActorInterruptRecord;
 import com.holzyn.actor.domain.npc.goal.repository.ActorInterruptRecordRepository;
-import com.holzyn.actor.shared.dto.InterruptRecordView;
-import com.holzyn.actor.shared.port.InterruptRecordPort;
+import com.holzyn.actor.shared.dto.character.InterruptRecordView;
+import com.holzyn.actor.shared.port.character.InterruptRecordPort;
 import lombok.extern.slf4j.Slf4j;
 
 import java.util.List;

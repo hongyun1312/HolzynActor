@@ -18,7 +18,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 版本号唯一性：R0 的统一口径（设计文档 §14.2 Q10 / 风险 R13）。
+ * 版本号唯一性： 的统一口径（设计文档 §14.2 Q10 / 风险 R13）。
  *
  * <p>重构前实测四处不一致：{@code VERSION}=1.1.3-beta.1、{@code backend/pom.xml}=1.1.3-beta.1、
  * 根 {@code package.json}=1.1.2-beta.1、{@code build.bat}=1.1.2-beta.1、桌面端 {@code extraResources}
@@ -26,7 +26,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *
  * <p>本测试把「版本号」变成单一事实：改版本必须一次改全，少一处就红。
  *
- * <p>重构 R1（2026-11-10）：{@code backend/pom.xml} 由可执行构件变成聚合父 POM
+ * <p>重构：{@code backend/pom.xml} 由可执行构件变成聚合父 POM
  * （{@code holzyn-actor-parent}），版本事实仍取自它；可执行 jar 名由 {@code actor-app} 的
  * {@code finalName} 继承同一个 {@code ${project.version}}，并额外断言每个子构件的
  * {@code <parent><version>} 与父 POM 一致——否则拆构件后会出现「N 份版本号各写各的」。
@@ -86,10 +86,10 @@ public class VersionConsistencyTest {
                 }
             }
         }
-        // 子 POM 数量 = 反应堆里的子构件数（当前 21：actor-shared / actor-support / actor-runtime /
-        // actor-infra-ai / 16 个 actor-module-* / actor-app）。加构件必须同步改这里——数量变了而没改，
+        // 子 POM 数量 = 反应堆里的子构件数（当前 19：actor-shared / actor-support / actor-runtime /
+        // actor-infra-ai / 14 个 actor-module-* / actor-app）。加构件必须同步改这里——数量变了而没改，
         // 说明有人只加了目录没接进反应堆，那种构件既不会被编译也不会被守卫看见。
-        assertEquals(21, checked, "子构件 POM 数量异常（期望 21 个：16 个 actor-module-* + shared/support/runtime/infra-ai/app）");
+        assertEquals(19, checked, "子构件 POM 数量异常（期望 19 个：14 个 actor-module-* + shared/support/runtime/infra-ai/app）");
         assertTrue(drift.isEmpty(), "子构件父版本与 backend/pom.xml（" + pomVersion + "）不一致：" + drift);
     }
 

@@ -1,6 +1,6 @@
 package com.holzyn.actor.domain.world.service;
 
-import com.holzyn.actor.shared.port.NpcStatePort;
+import com.holzyn.actor.shared.port.character.NpcStatePort;
 import tools.jackson.databind.ObjectMapper;
 import com.holzyn.actor.domain.world.config.MacroProperties;
 import com.holzyn.actor.domain.world.config.MacroTemplate;
@@ -32,7 +32,7 @@ import com.holzyn.actor.domain.world.service.MacroStateService;
 
 /**
  * 月度 tick 极端状态回归测试（O1 轮前置修复：月度 tick NPE，D30 极端态复现锁定）。
- * <p>背景（M6 冒烟记录）：段 1 主剧本 D30（首个月度结算日 day%30==0）tickMonthly 反复失败，
+ * <p>背景（冒烟记录）：段 1 主剧本 D30（首个月度结算日 day%30==0）tickMonthly 反复失败，
  * 异常 getMessage()==null 的 NPE 特征（空值解包），疑似 MacroCultureEngine/MacroTechEngine
  * 在某输入分支（舆情满强度/民怨 100/大旱叠加）空值解包；单测未覆盖该状态组合。</p>
  * <p>本文件 = 极端状态组合回归锁定：舆情满强度（议题强度 1.0）+ 民怨 100 + 极端事件叠加 +
@@ -181,7 +181,7 @@ class MacroMonthlyTickExtremeTest {
         when(eventRepository.findByProjectIdAndGameDayBetweenOrderByGameDayAsc(anyLong(), anyLong(), anyLong()))
                 .thenReturn(monthEvents);
         scheduler.tickIfDue(100L, day * 86400L + 15 * 60L); // 月首 00:15
-        scheduler.awaitIdle(2000); // R1 异步化：tickMonthly 在宏执行器线程派发，等待落盘后再断言
+        scheduler.awaitIdle(2000); // 异步化：tickMonthly 在宏执行器线程派发，等待落盘后再断言
     }
 
     private static ActorWorldMacroEvent evt(String type) {

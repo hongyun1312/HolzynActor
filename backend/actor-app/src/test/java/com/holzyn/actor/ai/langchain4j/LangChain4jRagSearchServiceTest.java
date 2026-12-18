@@ -1,7 +1,7 @@
 package com.holzyn.actor.ai.langchain4j;
 
-import com.holzyn.actor.shared.dto.KnowledgeHit;
-import com.holzyn.actor.shared.dto.AiProviderConfig;
+import com.holzyn.actor.shared.dto.memory.KnowledgeHit;
+import com.holzyn.actor.shared.dto.ai.AiProviderConfig;
 import com.holzyn.actor.domain.debug.service.AiCallTrace;
 import com.holzyn.actor.domain.debug.service.AiCallTraceService;
 import com.holzyn.actor.domain.settings.service.ModelApiService;
@@ -38,7 +38,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
- * LangChain4jRagSearchService 单元测试（AI 接入层重构 M4，2026-09-06，方案 §9 M4 / §5.3，用户决策 Q4~Q7）。
+ * LangChain4jRagSearchService 单元测试（AI 接入层重构，方案 §9 / §5.3，用户决策 Q4~Q7）。
  * <p>职责：验证检索侧新路径——①未配置 embedding 供应商 → 空列表（上层文本降级，零调用）；
  * ②成功路径：query 向量化（scene=embedding trace/用量记账）+ 向量库相似度检索 + 双粒度合并
  * （项目级键缺失恒纳入 + 当前角色级）+ 按得分降序 topK；
@@ -147,7 +147,7 @@ class LangChain4jRagSearchServiceTest {
     }
 
     /**
-     * 调用风暴抓修（2026-10-07 实测：同一 query 被 3 个并行 NPC 检索，embedding 重复 3 次）：
+ * 调用风暴抓修（实测：同一 query 被 3 个并行 NPC 检索，embedding 重复 3 次）：
      * 同文本向量复用缓存——同供应商同模型同 query 只调用一次 model.embed，检索仍各自独立。
      */
     @Test

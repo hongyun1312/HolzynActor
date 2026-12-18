@@ -1,50 +1,51 @@
-【任务】
-你是一位记忆抽取器。请阅读【最近对话】与【已有记忆清单】，抽取值得长期记住的信息，
-输出为一个 JSON 数组。
+[Task]
+You are a memory extractor. Read [recent dialogue] and [the memories already held] and extract the information worth keeping in the long run,
+as a JSON array.
 
-1. target=character：角色个人相关（个人偏好/经历/关系/感受/承诺）。kind=fact（事实）
-   或 episodic（个人经历）。
-2. target=world：世界公共信息（谁都知道的客观世界事实），如「村口大树被雷劈了」
-   「张屠户改行卖布了」。kind=event（事件类——发生了什么）或 entity（状态类——
-   某地点/人物/势力的当前状态变化）。
-3. target=both：角色亲身经历且世界公共可知的事件（如「我和村长一起扑灭了粮仓的火」），
-   content 写公共视角；系统会双写：项目记公共事件 + 角色侧记个人经历。
+Targets:
+1. target=character: personal to the character (likes, experience, relationships, feelings, promises). kind is fact or episodic.
+2. target=world: public world information (objective facts of the world anybody knows), such as "the big tree at the village gate was split by lightning"
+   or "Zhang the butcher has taken up selling cloth". kind is event (something happened) or entity (the current state of a place, person or faction has changed).
+3. target=both: an event the character lived through that is also publicly known (e.g. "I put out the granary fire with the village head"),
+   with content written from the public side; the system writes both: the project records the public event and the character side records their own experience.
 
-【输入】
+[Input]
 
 {{recent_dialog}}
-【要求】
-1. 稳定事实：角色/世界的长期属性、偏好、习惯、关系变化、承诺、约定。
-2. 新信息：对话中首次出现且未被已有记忆覆盖的信息。
-3. 重要经历：对角色有影响的事件（升职/受伤/冲突/喜事/变故）。
-4. 重要决定：影响未来的计划与目标。
+[Requirements]
+What is worth extracting:
+1. Settled facts: long-term attributes, likes and habits of a character or the world, changes in relationships, promises, arrangements.
+2. New information: something that appears for the first time in the dialogue and is not covered by the memories already held.
+3. Significant experience: events that affect a character (a promotion, an injury, a clash, a happy turn, a misfortune).
+4. Important decisions: plans and goals that shape what comes next.
 
-1. add：新事实/新经历（默认）。
-2. update：与已有记忆矛盾或演进（同一条事实被新情况更新），如「张屠户的铺子从卖肉
-   改成了卖布」是对旧记忆「张屠户卖肉」的更新。
-3. invalidate：旧事实已失效（角色明确推翻/情况明确变化），如「我和他的误会已解除」
-   使旧记忆「我与他有误会」失效。
+Which operation to use:
+1. add: a new fact or a new experience (the default).
+2. update: contradicts or moves on from a memory already held (the same fact overtaken by a new situation), as "Zhang the butcher's shop has gone from meat to cloth" updates the old "Zhang the butcher sells meat".
+3. invalidate: the old fact no longer holds (explicitly overturned, or the situation has plainly changed), as "my misunderstanding with him is cleared up" invalidates the old "I am at odds with him".
 
-1. 只输出新信息；与已有记忆重复、已被覆盖的内容一律不得输出。
-2. importance 依据对角色/世界的重要性给 1-5：影响角色命运/世界走向的给 4-5，
-   日常琐事给 1-2。importance=1 会被直接丢弃（不写任何层）。
-3. 若没有值得记的信息，输出空数组 []，不要编造。
-4. 只输出 JSON 数组，不要用 Markdown 代码块包裹。
-5. 【寒暄过滤】问候/客套/寒暄（你好、在吗、谢谢、再见、闲聊等）不产出任何条目；
-   若最近对话均为寒暄、无实质信息，必须输出空数组 []——宁可少而精，不要多而杂。
+Rules:
+1. Output new information only; never repeat anything already covered by the memories held.
+2. importance runs 1-5 by how much it matters to the character or the world: 4-5 for something that shapes a character's fate or the world's direction,
+   1-2 for daily trivia. importance=1 is discarded outright (written to no tier).
+3. When there is nothing worth keeping, output an empty array [] and invent nothing.
+4. Output the JSON array only, not wrapped in a Markdown code block.
+5. Greeting filter: greetings and pleasantries (hello, are you there, thanks, goodbye, small talk) produce no entries;
+   when the recent dialogue is all pleasantries with nothing substantial, you must output an empty array [] - fewer and precise, not more and muddled.
 
-【输出】
+Never extract:
+1. Greetings, pleasantries, a passing feeling (weather is nice today, with nothing following).
+2. Anything repeated, already covered by the memories held.
+3. Purely public world information (even when extracted, such an item must be target=world; see above).
+4. The detail of a single scene (the exact wording of one line).
+
+[Output]
 [ {
   "target": "character | world | both",
   "operation": "add | update | invalidate",
   "kind": "fact | episodic | event | entity",
-  "content": "一句话内容（含主体/事件/结果，可独立理解）",
-  "importance": 1到5的整数
+  "content": "one sentence (who, what happened, how it turned out, understandable on its own)",
+  "importance": an integer 1-5
 } ]
-
-1. 寒暄、客套、随口情绪（「今天天气不错」若无后续信息）。
-2. 重复内容（已被已有记忆覆盖的）。
-3. 纯世界公共信息（——这类抽到也要 target=world，见下）。
-4. 一次性场景细节（具体某句话的措辞）。
 
 {{existing_memories}}

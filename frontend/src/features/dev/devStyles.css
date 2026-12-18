@@ -78,7 +78,7 @@
 }
 .dev-toolbar-spacer { flex: 1 1 auto; }
 .dev-toolbar-note {
-  font-size: var(--density-font-sm, 0.82rem);
+  font-size: var(--fs-body);
   color: var(--text-tertiary);
 }
 
@@ -94,7 +94,7 @@
   align-items: baseline;
   gap: var(--space-3, 12px);
   min-width: 0;
-  font-size: var(--density-font-sm, 0.82rem);
+  font-size: var(--fs-body);
   line-height: 1.7;
 }
 .dev-kv-label {
@@ -125,7 +125,7 @@
 /* ===== 等宽小字（ID / traceId / 参数键名） ===== */
 .dev-mono {
   font-family: var(--font-mono, ui-monospace, 'Cascadia Mono', Consolas, monospace);
-  font-size: 0.78rem;
+  font-size: var(--fs-body-sm);
   color: var(--text-secondary);
   word-break: break-all;
 }
@@ -135,7 +135,7 @@
 
 /* ===== 段落小标题（卡片内部再分层时用；不抢卡片标题层级） ===== */
 .dev-subtitle {
-  font-size: 0.8rem;
+  font-size: var(--fs-body);
   font-weight: 700;
   color: var(--text-secondary);
   letter-spacing: .02em;
@@ -149,9 +149,9 @@
   align-items: flex-start;
   gap: var(--space-2, 8px);
   padding: 10px 12px;
-  border-radius: var(--radius-md, 10px);
+  border-radius: var(--radius-md);
   border: 1px dashed var(--border-l2);
-  font-size: var(--density-font-sm, 0.82rem);
+  font-size: var(--fs-body);
   color: var(--text-secondary);
   line-height: 1.7;
 }
@@ -174,7 +174,7 @@
   position: relative;
   flex: 1;
   height: 6px;
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   background: var(--bg-hover);
   overflow: hidden;
   min-width: 40px;
@@ -182,14 +182,14 @@
 .dev-bar-fill {
   position: absolute;
   left: 0; top: 0; bottom: 0;
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   background: var(--accent);
 }
 .dev-bar-fill.is-warn { background: var(--state-warn); }
 .dev-bar-fill.is-danger { background: var(--state-error); }
 .dev-bar-num {
   flex: 0 0 auto;
-  font-size: 0.76rem;
+  font-size: var(--fs-body-sm);
   color: var(--text-secondary);
   font-variant-numeric: tabular-nums;
 }

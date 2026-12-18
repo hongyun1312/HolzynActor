@@ -19,12 +19,12 @@
 package com.holzyn.actor.domain.agent.runtime;
 
 import com.holzyn.actor.shared.port.IdentityPort;
-import com.holzyn.actor.shared.dto.ActionPlanView;
-import com.holzyn.actor.shared.dto.CharacterProfileView;
-import com.holzyn.actor.shared.port.ActionPlanCommandPort;
-import com.holzyn.actor.shared.port.ActionPlanPort;
+import com.holzyn.actor.shared.dto.agent.ActionPlanView;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
+import com.holzyn.actor.shared.port.character.ActionPlanCommandPort;
+import com.holzyn.actor.shared.port.agent.ActionPlanPort;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
-import com.holzyn.actor.shared.port.WorldClockReadPort;
+import com.holzyn.actor.shared.port.world.WorldClockReadPort;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -42,7 +42,7 @@ import java.util.concurrent.Executors;
  * 「时间感」+ / /）：AI 决策输出可选 {@code wait_minutes}（等待游戏分钟数）→
  * 计划按<b>游戏时刻</b>排期（actor_plan 新增列 planned_game_second，与真实时间 planned_time
  * 并存）→ 引擎按推进位置到点触发<b>重新 AI 决策</b>（：动作 Y 仅作提示，AI 再决定做什么，
- * 情境显式注入「你之前决定等到此刻再去：{原动作}，现在时候到了」）。</p>
+ * 情境显式注入「what you put off until now + the moment has come, decide what to do now」）。</p>
  * <p>护栏：等待时长钳制（{@code wait-max-game-minutes} 默认 720=12 游戏小时）；
  * 连续等待上限（{@code wait-max-consecutive} 默认 2：同一角色连续两次等待后， 到期
  * <b>直接执行原动作</b>不再重新决策，防「等待→等待」死循环——24 小时不间断运行健壮性）；
@@ -83,12 +83,16 @@ public class WaitPlanService {
     @Autowired(required = false)
     private AgentRuntime agentRuntime;
 
-    /** 世界时钟（当前游戏时刻基准；null=未知，等待计划创建回退 null 立即执行） */
-    @Autowired(required = false)
+    /**
+     * 世界时钟（当前游戏时刻基准）。
+     */
+    @Autowired
     private WorldClockReadPort worldClockService;
 
-    /** 当前用户解析（本地单用户 id=1；null=回退 1L） */
-    @Autowired(required = false)
+    /**
+     * 当前用户解析（本地单用户 id=1）。
+     */
+    @Autowired
     private IdentityPort currentUserProvider;
 
     /** 实时决策激活闸门 */
@@ -100,18 +104,21 @@ public class WaitPlanService {
     @Autowired(required = false)
     private PersonalityInjectionService personalityInjectionService;
 
-    /** 行动组件（连续等待超限时直接执行原动作；与 AgentRuntime 同依赖，无环） */
+    /**
+     * 行动组件（连续等待超限时直接执行原动作）。裁决入口成为唯一执行出口后本字段不再被调用，
+     * 构造参数保留以免打断既有构造点，清理见 R-1 设计文档 §6 Q8。
+     */
     @Autowired(required = false)
     private com.holzyn.actor.domain.agent.action.service.AgentActionService agentActionService;
 
-    /** 行动裁决入口（V1.2 M2；null/关闭时透传旧执行） */
-    @Autowired(required = false)
-    private com.holzyn.actor.shared.port.ActionAdjudicationPort actionAdjudicationService;
+    /** 行动裁决入口（V1.2；null/关闭时透传旧执行） */
+    @Autowired
+    private com.holzyn.actor.shared.port.agent.ActionAdjudicationPort actionAdjudicationService;
 
-    // ==================== R1 引擎 AI 异步化：到点重决策异步执行器 ====================
+    // ==================== 引擎 AI 异步化：到点重决策异步执行器 ====================
     // 到点重新决策 = 一次完整 STIMULUS 决策链（含 AI，10~40s/次）。长时间冻结/回补后可能有大量
     // 计划同时到期，若在引擎线程同步触发（runDueWaitPlans 在小时边界 tick 内调用），会把调度线程
-    // 占死（与 R1 已修的 reactCrowds 同步空间 AI 同族）。改为虚拟线程异步触发：
+    // 占死（与 已修的 reactCrowds 同步空间 AI 同族）。改为虚拟线程异步触发：
     // AgentRuntime.trigger 内部自带 tick 屏障登记 → 引擎 tick 的 awaitQuiescence 最多等 30s 兜底，
     // 迟到落库可接受（真实的人也不会整点齐刷刷立刻行动）。
     private volatile ExecutorService redeciExecutor;
@@ -220,16 +227,16 @@ public class WaitPlanService {
     // ==================== 到点处理（WorldEngine 每游戏小时边界调用） ====================
 
     /**
-     * 到点等待计划处理：查 planned 且 planned_game_second ≤ 当前游戏秒的计划 → 逐条
-     * ① 激活闸门未通过 → 保持 planned 不触发（世界恢复后自然续走）；
-     * ② 连续等待超限 → 直接执行原动作（AgentActionService，不再重新决策）；
-     * ③ 否则标记原计划 done + 触发一次重新 AI 决策（情境 =【角色个性】+「你之前决定等到此刻再去做：
-     * {原动作}，现在时候到了」+ 决策要求；STIMULUS 触发源直接触发，不经过打断/探针/冷却——
-     * 角色自己的计划到期，非外部刺激）。
+     * Handle due wait plans: planned rows whose planned_game_second has passed, one by one.
+     * ① activation gate closed: leave it planned and untouched, so it resumes with the world;
+     * ② consecutive waits over the limit: run the original action directly, no new decision;
+     * ③ otherwise mark the plan done and trigger one fresh AI decision (situation = character
+     * profile + "what you put off until now / the moment has come" + the decision request).
+     * A STIMULUS trigger fires directly: it skips interruption, probe and cooldown because the
+     * character's own plan came due rather than an outside stimulus.
      *
-     * @param projectId 项目 ID
-     *
-     * @param gameSecond 当前游戏秒（引擎推进位置；null → 跳过）
+     * @param projectId project id
+     * @param gameSecond current game second, the engine position; null skips the run
      */
     public void runDueWaitPlans(Long projectId, Long gameSecond) {
         if (!props.isTimeSenseActionEnabled() || projectId == null || gameSecond == null) {
@@ -263,11 +270,7 @@ public class WaitPlanService {
                     log.info("[等待计划] 连续等待超限，直接执行原动作: plan={} ref={} 动作={}",
                             plan.planId(), ref, abbreviate(originalAction, 40));
                     consecutiveWait.remove(key(projectId, ref));
-                    if (actionAdjudicationService != null) {
-                        actionAdjudicationService.executeGated(plan.planId());
-                    } else {
-                        agentActionService.execute(plan);
-                    }
+                    actionAdjudicationService.executeGated(plan.planId());
                     continue;
                 }
                 // ③ 标记原计划完成 + 到点重新 AI 决策
@@ -283,7 +286,7 @@ public class WaitPlanService {
 
     /**
      * 到点重新 AI 决策（STIMULUS 直接触发：情境 = 个性段 + 等待到期刺激 + 决策要求）。
-     * ⚠️ R1：改异步执行——完整决策链含 AI（10~40s/次），冻结/回补后大量计划同时
+ * ⚠️：改异步执行——完整决策链含 AI（10~40s/次），冻结/回补后大量计划同时
      * 到期时同步触发会占死引擎线程；触发本身注册进 tick 屏障（AgentRuntime 内部），引擎 tick 的
      * awaitQuiescence 最多等 30s 兜底，迟到落库可接受。
      */
@@ -291,10 +294,10 @@ public class WaitPlanService {
                                        String originalAction, Long gameSecond) {
         // P1-5：取不到原动作时不留占位引用（模板字符串会被模型当成「确实有这么件事」记住）。
         String stimulus = originalAction == null || originalAction.isBlank()
-                ? "你先前打算等一等，等到了这个时候再去做某件事。现在时候到了，"
-                + "请决定现在去做什么（按你眼下记得的打算去做即可）。"
-                : "你之前决定等到此刻再去做的事：「" + originalAction + "」。现在时候到了，"
-                + "请决定现在去做什么（可以按原计划去做，也可以根据情况调整）。";
+                ? "You had decided to wait until this moment before doing something. The moment has come: "
+                + "decide what to do now, following whatever you still remember of that plan."
+                : "What you put off until now: \"" + originalAction + "\". The moment has come: "
+                + "decide what to do now; you may follow the plan or adjust it to how things stand.";
         String segment = "";
         if (personalityInjectionService != null) {
             try {
@@ -306,7 +309,7 @@ public class WaitPlanService {
         String situation = PersonalityInjectionService.composeStimulusSituation(segment, stimulus);
         DecisionContext ctx = DecisionContext.builder()
                 .projectId(projectId)
-                .userId(currentUserProvider == null ? 1L : currentUserProvider.currentUserId())
+                .userId(currentUserProvider.currentUserId())
                 .gameSecond(gameSecond)
                 .situation(situation)
                 .stimulusType(StimulusType.WAIT_PLAN_DUE.code())
@@ -375,7 +378,7 @@ public class WaitPlanService {
     /** 当前游戏秒（引擎推进位置；失败返回 null）。 */
     private Long currentGameSecond(Long projectId) {
         try {
-            return worldClockService == null ? null : worldClockService.currentEngineGameSecond(projectId);
+            return worldClockService.currentEngineGameSecond(projectId);
         } catch (Exception e) {
             return null;
         }

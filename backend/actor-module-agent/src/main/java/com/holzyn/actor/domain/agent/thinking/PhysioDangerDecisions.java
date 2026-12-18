@@ -18,7 +18,7 @@
 
 package com.holzyn.actor.domain.agent.thinking;
 
-import com.holzyn.actor.shared.dto.SpaceCandidateView;
+import com.holzyn.actor.shared.dto.agent.SpaceCandidateView;
 
 import java.util.List;
 import java.util.Map;

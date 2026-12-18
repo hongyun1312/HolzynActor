@@ -22,7 +22,7 @@ import org.springframework.stereotype.Component;
 import com.holzyn.actor.shared.spi.ActorModule;
 
 /**
- * 世界模块声明（R4a；施工图 §5.4 的 15 个 {@code @ActorModule} 之一）。
+ * 世界模块声明（施工图 §5.4 的 15 个 {@code @ActorModule} 之一）。
  *
  * <p><b>为什么单独一个空类</b>：模块自述必须有一个<b>唯一</b>落点。挂在任意一个业务服务上
  * （例如 {@code WorldEngine}）会让「世界模块」与「世界引擎」这两件事绑死——引擎换实现时

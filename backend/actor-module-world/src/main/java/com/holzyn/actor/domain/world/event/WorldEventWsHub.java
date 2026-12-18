@@ -18,10 +18,10 @@
 
 package com.holzyn.actor.domain.world.event;
 
-import com.holzyn.actor.shared.dto.WorldEventView;
+import com.holzyn.actor.shared.dto.world.WorldEventView;
 
 /**
- * 引擎 WS 事件通道（B1 预留； 剩余次批随事件总线迁入世界域）。
+ * 引擎 WS 事件通道（预留； 剩余次批随事件总线迁入世界域）。
  *
  * <p>当前唯一实现是 {@link NoopWorldEventWsHub}（Unity 走独立的 {@code SandboxSsePort} 通道）。
  * 保留接口而不是直接删掉，是因为事件总线在发布后需要一个「引擎侧下行」的挂点：

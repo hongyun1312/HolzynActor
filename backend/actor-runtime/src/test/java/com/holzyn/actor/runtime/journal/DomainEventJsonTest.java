@@ -30,7 +30,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 域事件 → 账本载荷 JSON（R4a-A3）。
+ * 域事件 → 账本载荷 JSON。
  *
  * <p><b>为什么值得单独测</b>：这是容器里唯一一段「自己写 JSON」的代码。它出错的方式全都
  * 很难看：漏转义会让整行载荷坏掉（回放方解析失败 → 一段回放整体不可读），字段顺序不稳定

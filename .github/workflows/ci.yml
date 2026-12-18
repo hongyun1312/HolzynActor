@@ -61,6 +61,12 @@ jobs:
         with:
           node-version: 20
 
+      # The debug frontend imports shared modules from ../frontend/src, so bare
+      # package imports inside those modules resolve from frontend/node_modules.
+      - name: Install shared frontend dependencies
+        working-directory: frontend
+        run: npm install
+
       - name: npm install + build (debug-frontend)
         working-directory: debug-frontend
         run: |

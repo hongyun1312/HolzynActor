@@ -18,7 +18,7 @@
 
 package com.holzyn.actor.domain.world.authority.service.impl;
 
-import com.holzyn.actor.shared.port.UnitySessionPort;
+import com.holzyn.actor.shared.port.unity.UnitySessionPort;
 import com.holzyn.actor.domain.world.authority.model.WorldAuthorityMode;
 import com.holzyn.actor.domain.world.authority.service.WorldAuthorityResolver;
 import com.holzyn.actor.domain.world.config.WorldLoopProperties;
@@ -48,7 +48,7 @@ public class WorldAuthorityResolverImpl implements WorldAuthorityResolver {
      * `UnitySessionRegistry` 换成契约——`world -> unity` 因此归零，而字段名保持不变
      * （冻结库按「类 + 字段名」记账，改名会凭空多一条违规）。</p>
      */
-    @Autowired(required = false)
+    @Autowired
     private UnitySessionPort unitySessionRegistry;
 
     public WorldAuthorityResolverImpl(WorldLoopProperties properties) {
@@ -94,7 +94,7 @@ public class WorldAuthorityResolverImpl implements WorldAuthorityResolver {
      * @return true=已连接
      */
     private boolean engineConnected(Long projectId) {
-        if (projectId == null || unitySessionRegistry == null) {
+        if (projectId == null ) {
             return false;
         }
         try {

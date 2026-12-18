@@ -19,36 +19,79 @@
     :show-sidebar="false"
     :show-back="phase === 0"
     back-to="/"
-    back-title="返回世界画廊"
+    :back-title="t('gallery.newWorld.back')"
   >
-    <template #topbar-actions>
-      <SettingsButton @click="openSettingsDialog()" />
-    </template>
-
     <div class="create-flow">
-      <!-- 一页一头：标题随阶段变化，右侧是这个世界当前的身份（名字/题材） -->
-      <PageHeader size="sm" :title="phaseTitle" :desc="phaseDesc">
-        <template #actions>
-          <span v-if="worldChip" class="cf-chip">{{ worldChip }}</span>
-        </template>
-      </PageHeader>
+      <!-- One header only: the question of this stage on the left, progress on the right, so
+           "where am I" and "what does this step ask" are read in one glance. -->
+      <header class="cf-head">
+        <div class="cf-head-main">
+          <div class="cf-head-title-line">
+            <h1 class="page-title">{{ phaseTitle }}</h1>
+            <span v-if="worldChip" class="cf-chip">{{ worldChip }}</span>
+          </div>
+          <p class="cf-head-desc">{{ phaseDesc }}</p>
+        </div>
+        <div class="cf-head-side">
+          <CompactStepper
+            :items="phases"
+            :active="phase"
+            clickable
+            :label="t('gallery.newWorld.stagesAria')"
+            @select="goPhase"
+          />
+          <span class="cf-head-tip">{{ phaseTip }}</span>
+        </div>
+      </header>
 
-      <!-- 阶段导航：只允许回到已经到达过的阶段，不能跳到还没发生的未来 -->
-      <nav class="cf-steps tech-card" aria-label="创建阶段">
-        <CompactStepper :items="PHASES" :active="phase" clickable label="创建阶段" @select="goPhase" />
-        <span class="cf-steps-tip">{{ phaseTip }}</span>
-      </nav>
-
-      <!-- 阶段内容 + 右侧档案栏：桌面宽屏用两栏，窄屏自动合并成一栏 -->
-      <div class="cf-body" :class="{ 'is-split': phase < 3 }">
+      <!-- Stage content plus the right rail: two columns on desktop, one on narrow screens -->
+      <div class="cf-body" :class="{ 'is-split': phase < 4 }">
         <div class="cf-body-main">
-          <!-- 阶段内容：横向淡入，切阶段时不会整页闪白 -->
+          <!-- Stage content: horizontal fade so switching stages does not flash the whole page -->
           <Transition name="cf-swap" mode="out-in">
-            <!-- ==================== ① 灵感 ==================== -->
-            <section v-if="phase === 0" key="idea" class="cf-section">
-              <div class="cf-methods" role="radiogroup" aria-label="创建方式">
+            <!-- Stage 1: world mode, fixed for the lifetime of the world -->
+            <section v-if="phase === 0" key="mode" class="cf-section">
+              <div class="cf-panel">
+                <h3 class="cf-h3">{{ t('gallery.newWorld.mode.title') }}</h3>
+                <p class="cf-hint">{{ t('gallery.newWorld.mode.desc') }}</p>
+                <div class="cf-modes" role="radiogroup" :aria-label="t('gallery.newWorld.mode.aria')">
+                  <button
+                    v-for="m in modeCards"
+                    :key="m.code"
+                    type="button"
+                    class="cf-mode"
+                    :class="{ 'is-on': worldMode === m.code }"
+                    role="radio"
+                    :aria-checked="worldMode === m.code"
+                    @click="worldMode = m.code"
+                  >
+                    <span class="cf-mode-head">
+                      <span class="cf-mode-name">{{ m.label }}</span>
+                      <span class="cf-mode-badge">{{ m.badge }}</span>
+                    </span>
+                    <span class="cf-mode-summary">{{ m.summary }}</span>
+                    <span class="cf-mode-list">
+                      <span v-for="line in m.points" :key="line" class="cf-mode-point">{{ line }}</span>
+                    </span>
+                    <span class="cf-mode-check" aria-hidden="true"><HIcon name="Check" /></span>
+                  </button>
+                </div>
+              </div>
+              <!-- Action first, explanation after: the button is the shortest path to the
+                   goal, so it leads and the sentence explains what pressing it commits to. -->
+              <div class="cf-foot">
+                <el-button type="primary" size="large" @click="advance">{{
+                  t('gallery.newWorld.mode.start')
+                }}</el-button>
+                <span class="cf-foot-tip">{{ modeTip }}</span>
+              </div>
+            </section>
+
+            <!-- Stage 2: idea, one of three starting points -->
+            <section v-else-if="phase === 1" key="idea" class="cf-section">
+              <div class="cf-methods" role="radiogroup" :aria-label="t('gallery.newWorld.method.aria')">
                 <button
-                  v-for="m in METHODS"
+                  v-for="m in methods"
                   :key="m.key"
                   type="button"
                   class="cf-method"
@@ -71,55 +114,59 @@
                   v-if="method === 'worldgen'"
                   ref="worldgenRef"
                   embedded
+                  :world-mode="worldMode"
                   @generated="onGenerated"
-                  @open-settings="openSettingsDialog"
+                  @open-settings="openSettings"
                 />
                 <FileParsePanel
                   v-else-if="method === 'file'"
                   embedded
+                  :world-mode="worldMode"
                   @created="onParsed"
-                  @open-settings="openSettingsDialog"
+                  @open-settings="openSettings"
                 />
                 <template v-else>
                   <div class="cf-manual">
                     <div class="cf-field">
                       <div class="cf-field-label">
-                        <span>世界名</span>
-                        <span class="cf-field-tip">画廊显示，2-{{ WORLD_NAME_MAX }} 字</span>
+                        <span>{{ t('gallery.newWorld.manual.name') }}</span>
+                        <span class="cf-field-tip">{{
+                          t('gallery.newWorld.manual.nameTip', { max: WORLD_NAME_MAX })
+                        }}</span>
                       </div>
                       <el-input
                         v-model="manualForm.name"
                         :maxlength="WORLD_NAME_MAX"
                         show-word-limit
                         clearable
-                        placeholder="例：雾隐大陆"
+                        :placeholder="t('gallery.newWorld.manual.namePlaceholder')"
                         @keyup.enter="startManual"
                       />
                     </div>
                     <div class="cf-field">
                       <div class="cf-field-label">
-                        <span>题材类型</span>
-                        <span class="cf-field-tip">可稍后修改</span>
+                        <span>{{ t('gallery.newWorld.manual.genre') }}</span>
+                        <span class="cf-field-tip">{{ t('gallery.newWorld.manual.genreTip') }}</span>
                       </div>
-                      <div class="cf-chips" role="radiogroup" aria-label="题材类型">
+                      <div class="cf-chips" role="radiogroup" :aria-label="t('gallery.newWorld.manual.genreAria')">
                         <button
                           v-for="c in categories"
                           :key="c.code"
                           type="button"
                           class="cf-chip-opt"
-                          :class="{ 'is-on': manualForm.genre === c.label }"
+                          :class="{ 'is-on': manualForm.genre === c.code }"
                           role="radio"
-                          :aria-checked="manualForm.genre === c.label"
-                          @click="manualForm.genre = c.label"
+                          :aria-checked="manualForm.genre === c.code"
+                          @click="manualForm.genre = c.code"
                         >
-                          {{ c.label }}
+                          {{ genreLabel(c.code) }}
                         </button>
                       </div>
                     </div>
                     <div class="cf-field">
                       <div class="cf-field-label">
-                        <span>一句话简介</span>
-                        <span class="cf-field-tip">可留空</span>
+                        <span>{{ t('gallery.newWorld.manual.summary') }}</span>
+                        <span class="cf-field-tip">{{ t('gallery.newWorld.manual.summaryTip') }}</span>
                       </div>
                       <el-input
                         v-model="manualForm.summary"
@@ -127,28 +174,30 @@
                         :rows="2"
                         :maxlength="WORLD_SUMMARY_MAX"
                         show-word-limit
-                        placeholder="一两句话说明这个世界"
+                        :placeholder="t('gallery.newWorld.manual.summaryPlaceholder')"
                       />
                     </div>
                   </div>
                   <div class="cf-foot">
-                    <span class="cf-foot-tip">设定已想清楚时选这个</span>
                     <el-button type="primary" size="large" :loading="creating" @click="startManual">
-                      下一步：填写世界观
+                      {{ t('gallery.newWorld.manual.next') }}
                     </el-button>
+                    <span class="cf-foot-tip">{{ t('gallery.newWorld.manual.foot') }}</span>
                   </div>
                 </template>
               </div>
             </section>
 
-            <!-- ==================== ② 世界观 ==================== -->
-            <section v-else-if="phase === 1" key="world" class="cf-section">
+            <!-- Stage 3: world setting, every section editable before saving -->
+            <section v-else-if="phase === 2" key="world" class="cf-section">
               <div class="cf-panel">
                 <div class="cf-meta">
                   <div class="cf-field">
                     <div class="cf-field-label">
-                      <span>世界名</span>
-                      <span class="cf-field-tip">画廊卡片标题，2-{{ WORLD_NAME_MAX }} 字</span>
+                      <span>{{ t('gallery.newWorld.meta.name') }}</span>
+                      <span class="cf-field-tip">{{
+                        t('gallery.newWorld.meta.nameTip', { max: WORLD_NAME_MAX })
+                      }}</span>
                     </div>
                     <div class="cf-inline">
                       <el-input
@@ -156,17 +205,17 @@
                         :maxlength="WORLD_NAME_MAX"
                         show-word-limit
                         clearable
-                        placeholder="给这个世界起个名字"
+                        :placeholder="t('gallery.newWorld.meta.namePlaceholder')"
                       />
                       <el-button :loading="metaLoading" @click="suggestMeta">
-                        <el-icon><HIcon name="MagicStick" /></el-icon>&nbsp;AI 起名
+                        <el-icon><HIcon name="MagicStick" /></el-icon>&nbsp;{{ t('gallery.newWorld.meta.suggest') }}
                       </el-button>
                     </div>
                   </div>
                   <div class="cf-field">
                     <div class="cf-field-label">
-                      <span>世界简介</span>
-                      <span class="cf-field-tip">画廊卡片上的一两句话</span>
+                      <span>{{ t('gallery.newWorld.meta.summary') }}</span>
+                      <span class="cf-field-tip">{{ t('gallery.newWorld.meta.summaryTip') }}</span>
                     </div>
                     <el-input
                       v-model="metaForm.summary"
@@ -174,36 +223,38 @@
                       :rows="2"
                       :maxlength="WORLD_SUMMARY_MAX"
                       show-word-limit
-                      placeholder="一句话说明设定与冲突"
+                      :placeholder="t('gallery.newWorld.meta.summaryPlaceholder')"
                     />
                   </div>
                 </div>
 
                 <div class="cf-sections">
-                  <span class="cf-sections-label">已填写分节</span>
+                  <span class="cf-sections-label">{{ t('gallery.newWorld.meta.sections') }}</span>
                   <span
-                    v-for="s in SECTION_CHECKS"
-                    :key="s.key"
+                    v-for="key in SECTION_CHECKS"
+                    :key="key"
                     class="cf-section-pill"
-                    :class="{ 'is-on': hasSection(s.key) }"
-                    >{{ s.label }}</span
+                    :class="{ 'is-on': hasSection(key) }"
+                    >{{ t(`gallery.newWorld.meta.section.${key}`) }}</span
                   >
-                  <span class="cf-sections-hint">{{ filledSectionCount }}/6 · 至少 3 个分节非空</span>
+                  <span class="cf-sections-hint">
+                    {{ t('gallery.newWorld.meta.sectionsHint', { filled: filledSectionCount }) }}
+                  </span>
                 </div>
 
                 <WorldSettingForm
                   :model="worldForm"
                   :project-id="projectId"
-                  title="世界观设定"
-                  desc="生成的内容已回填，可逐节修改"
+                  :title="t('gallery.newWorld.meta.formTitle')"
+                  :desc="t('gallery.newWorld.meta.formDesc')"
                 />
               </div>
 
               <div class="cf-foot cf-foot--sticky">
-                <span v-if="metaLoading" class="cf-foot-tip is-busy">AI 起名中…</span>
-                <span v-else class="cf-foot-tip">{{ sectionHint }}</span>
                 <div class="cf-foot-ops">
-                  <el-button size="large" :disabled="saving" @click="goPhase(0)">上一步</el-button>
+                  <el-button size="large" :disabled="saving" @click="goPhase(0)">
+                    {{ t('gallery.newWorld.meta.previous') }}
+                  </el-button>
                   <el-button
                     type="primary"
                     size="large"
@@ -211,49 +262,51 @@
                     :disabled="saving || metaLoading || !metaForm.name.trim()"
                     @click="saveAndNext"
                   >
-                    保存并继续
+                    {{ t('gallery.newWorld.meta.saveNext') }}
                   </el-button>
                 </div>
+                <span v-if="metaLoading" class="cf-foot-tip is-busy">{{ t('gallery.newWorld.meta.suggesting') }}</span>
+                <span v-else class="cf-foot-tip">{{ sectionHint }}</span>
               </div>
             </section>
 
-            <!-- ==================== ③ 创建参数 ==================== -->
-            <section v-else-if="phase === 2" key="plan" class="cf-section">
+            <!-- Stage 4: setup scale and pipeline switches -->
+            <section v-else-if="phase === 3" key="plan" class="cf-section">
               <div class="cf-panel">
-                <h3 class="cf-h3">这个世界要造多少人</h3>
-                <p class="cf-hint">人数越多，AI 耗时与费用越高；之后可在世界里补充。</p>
+                <h3 class="cf-h3">{{ t('gallery.newWorld.scale.title') }}</h3>
+                <p class="cf-hint">{{ t('gallery.newWorld.scale.desc') }}</p>
 
                 <div class="cf-scale">
                   <CountStepper
                     v-model="runOptions.castCount"
-                    label="核心角色"
+                    :label="t('gallery.newWorld.scale.cast')"
                     :min="3"
                     :max="20"
-                    unit="位"
+                    :unit="t('gallery.newWorld.scale.unit')"
                     :presets="[4, 6, 10, 14]"
-                    hint="主角与重要配角"
-                    tip="每位单独生成深度档案与角色卡"
+                    :hint="t('gallery.newWorld.scale.castHint')"
+                    :tip="t('gallery.newWorld.scale.castTip')"
                   />
                   <CountStepper
                     v-model="runOptions.npcCount"
-                    label="普通居民"
-                    :min="0"
+                    :label="t('gallery.newWorld.scale.npc')"
+                    :min="1"
                     :max="40"
-                    unit="位"
-                    :presets="[0, 5, 10, 20]"
-                    hint="路人、守卫、商贩等"
-                    tip="0 = 不生成居民"
+                    :unit="t('gallery.newWorld.scale.unit')"
+                    :presets="[1, 5, 10, 20]"
+                    :hint="t('gallery.newWorld.scale.npcHint')"
+                    :tip="t('gallery.newWorld.scale.npcTip')"
                   />
                 </div>
 
-                <h3 class="cf-h3 cf-h3--gap">创建流程</h3>
+                <h3 class="cf-h3 cf-h3--gap">{{ t('gallery.newWorld.scale.flow') }}</h3>
                 <ol class="cf-plan">
-                  <li v-for="(stage, i) in INIT_STAGES" :key="stage.key" class="cf-plan-stage">
+                  <li v-for="(stage, i) in stagesForMode(worldMode)" :key="stage.key" class="cf-plan-stage">
                     <span class="cf-plan-idx">{{ i + 1 }}</span>
                     <div class="cf-plan-main">
                       <div class="cf-plan-head">
-                        <span class="cf-plan-name">{{ stage.name }}</span>
-                        <span class="cf-plan-sub">{{ stage.subtitle }}</span>
+                        <span class="cf-plan-name">{{ stageName(stage, t) }}</span>
+                        <span class="cf-plan-sub">{{ stageSubtitle(stage, t) }}</span>
                       </div>
                       <div class="cf-plan-steps">
                         <span
@@ -262,8 +315,8 @@
                           class="cf-plan-step"
                           :class="{ 'is-off': !isStepEnabled(code) }"
                         >
-                          {{ INIT_STEP_META[code]?.short || code }}
-                          <em v-if="INIT_STEP_META[code]?.optional">可选</em>
+                          {{ stepShort(code, t) }}
+                          <em v-if="INIT_STEP_META[code]?.optional">{{ t('gallery.newWorld.scale.optional') }}</em>
                         </span>
                       </div>
                     </div>
@@ -274,35 +327,49 @@
                       :disabled="!stage.steps.some((c) => !INIT_STEP_META[c]?.optional)"
                       @update:model-value="(v) => toggleStage(stage, v)"
                     />
-                    <span v-else class="cf-plan-always">必做</span>
+                    <span v-else class="cf-plan-always">{{ t('gallery.newWorld.scale.required') }}</span>
                   </li>
                 </ol>
                 <p class="cf-estimate">
-                  预计耗时约 <b>{{ estimate.min }}–{{ estimate.max }} 分钟</b>，可随时暂停。
+                  {{ t('gallery.newWorld.scale.estimatePrefix') }}<b>{{ estimate.min }}–{{ estimate.max }}</b
+                  >{{ t('gallery.newWorld.scale.estimateSuffix') }}
                 </p>
               </div>
 
               <div class="cf-foot cf-foot--sticky">
-                <span class="cf-foot-tip">进度与日志在下一页</span>
                 <div class="cf-foot-ops">
-                  <el-button size="large" @click="goPhase(1)">上一步</el-button>
+                  <el-button size="large" @click="goPhase(2)">{{ t('gallery.newWorld.meta.previous') }}</el-button>
                   <el-button type="primary" size="large" @click="startCreating">
-                    <el-icon><HIcon name="VideoPlay" /></el-icon>&nbsp;开始创建世界
+                    <el-icon><HIcon name="VideoPlay" /></el-icon>&nbsp;{{ t('gallery.newWorld.scale.start') }}
                   </el-button>
                 </div>
+                <span class="cf-foot-tip">{{ t('gallery.newWorld.scale.foot') }}</span>
               </div>
             </section>
 
-            <!-- ==================== ④ 创建 / 完成 ==================== -->
+            <!-- Stage 5: generation. A half finished run never resumes on its own -->
             <section v-else key="build" class="cf-section">
+              <div v-if="showResumeBar" class="cf-resume">
+                <div class="cf-resume-text">
+                  <strong>{{ t('gallery.newWorld.build.resumeTitle') }}</strong>
+                  <span>{{ t('gallery.newWorld.build.resumeDesc') }}</span>
+                </div>
+                <el-button size="small" @click="restartCreation">{{
+                  t('gallery.newWorld.build.resumeAction')
+                }}</el-button>
+              </div>
               <WorldInitConsole
                 v-if="projectId"
+                :key="projectId"
                 ref="initRef"
                 :project-id="projectId"
                 :world-name="worldName"
-                eyebrow="世界创建"
-                auto-start
+                :eyebrow="t('gallery.newWorld.build.eyebrow')"
+                :auto-start="autoStartConsole"
                 :initial-options="runOptions"
+                @loaded="onConsoleLoaded"
+                @started="onConsoleStarted"
+                @auto-started="onConsoleStarted"
                 @enter-world="enterWorld"
                 @completed="onInitCompleted"
               />
@@ -310,39 +377,43 @@
           </Transition>
         </div>
 
-        <!-- 右侧档案栏：前 3 个阶段常驻，回答「我建的是什么世界、还要多久」 -->
-        <aside v-if="phase < 3" class="cf-aside" aria-label="世界档案">
+        <!-- Right rail: answers what am I building and how long will it take -->
+        <aside v-if="phase < 4" class="cf-aside" :aria-label="t('gallery.newWorld.aside.aria')">
           <section class="cf-aside-card">
-            <p class="cf-aside-eyebrow">这个世界</p>
-            <h3 class="cf-aside-name">{{ worldName || '还没有名字' }}</h3>
+            <p class="cf-aside-eyebrow">{{ t('gallery.newWorld.aside.current') }}</p>
+            <h3 class="cf-aside-name">{{ worldName || t('gallery.newWorld.aside.noName') }}</h3>
             <dl class="cf-aside-list">
               <div>
-                <dt>题材</dt>
-                <dd>{{ worldForm.genre || '待定' }}</dd>
+                <dt>{{ t('gallery.newWorld.aside.mode') }}</dt>
+                <dd>{{ tBackend('worldMode', worldMode) }}</dd>
               </div>
               <div>
-                <dt>分节</dt>
+                <dt>{{ t('gallery.newWorld.aside.genre') }}</dt>
+                <dd>{{ genreLabel(worldForm.genre) || t('gallery.newWorld.aside.pending') }}</dd>
+              </div>
+              <div>
+                <dt>{{ t('gallery.newWorld.aside.sections') }}</dt>
                 <dd>{{ filledSectionCount }}/6</dd>
               </div>
               <div>
-                <dt>核心角色</dt>
-                <dd>{{ runOptions.castCount }} 位</dd>
+                <dt>{{ t('gallery.newWorld.aside.cast') }}</dt>
+                <dd>{{ runOptions.castCount }} {{ t('gallery.newWorld.aside.unit') }}</dd>
               </div>
               <div>
-                <dt>普通居民</dt>
-                <dd>{{ runOptions.npcCount }} 位</dd>
+                <dt>{{ t('gallery.newWorld.aside.npc') }}</dt>
+                <dd>{{ runOptions.npcCount }} {{ t('gallery.newWorld.aside.unit') }}</dd>
               </div>
               <div>
-                <dt>预计耗时</dt>
-                <dd>约 {{ estimate.min }}–{{ estimate.max }} 分钟</dd>
+                <dt>{{ t('gallery.newWorld.aside.estimate') }}</dt>
+                <dd>{{ t('gallery.newWorld.aside.minutes', { min: estimate.min, max: estimate.max }) }}</dd>
               </div>
             </dl>
           </section>
 
           <section class="cf-aside-card">
-            <p class="cf-aside-eyebrow">接下来</p>
+            <p class="cf-aside-eyebrow">{{ t('gallery.newWorld.aside.next') }}</p>
             <ol class="cf-aside-steps">
-              <li v-for="(p, i) in PHASES" :key="p.key" :class="{ 'is-current': i === phase, 'is-past': i < phase }">
+              <li v-for="(p, i) in phases" :key="p.key" :class="{ 'is-current': i === phase, 'is-past': i < phase }">
                 <span class="cf-aside-step-dot">{{ i < phase ? '✓' : i + 1 }}</span>
                 <span class="cf-aside-step-text">
                   <strong>{{ p.title }}</strong>
@@ -354,53 +425,59 @@
         </aside>
       </div>
 
-      <!-- 离开确认：正在创建时返回画廊会让用户以为「世界建好了」 -->
-      <el-dialog v-model="leaveVisible" title="世界还在创建中" width="420px" align-center :close-on-click-modal="false">
-        <p class="cf-leave-text">离开本页会中断后续步骤，当前这一步会在后台跑完。已生成的内容会保留。</p>
+      <!-- Leave guard: going back mid-run would look like the world is already built -->
+      <el-dialog
+        v-model="leaveVisible"
+        :title="t('gallery.newWorld.leave.title')"
+        width="420px"
+        align-center
+        :close-on-click-modal="false"
+      >
+        <p class="cf-leave-text">{{ t('gallery.newWorld.leave.desc') }}</p>
         <template #footer>
-          <el-button @click="leaveVisible = false">留在这里</el-button>
-          <el-button type="primary" @click="confirmLeave">离开并保留进度</el-button>
+          <el-button @click="leaveVisible = false">{{ t('gallery.newWorld.leave.stay') }}</el-button>
+          <el-button type="primary" @click="confirmLeave">{{ t('gallery.newWorld.leave.confirm') }}</el-button>
         </template>
       </el-dialog>
     </div>
-
-    <!-- 全局设置弹窗（项目空间外统一弹窗，零路由依赖） -->
-    <GlobalSettingsDialog ref="settingsRef" />
   </AppShell>
 </template>
 
 <script setup>
 /**
- * 新建世界（一页到底的四阶段向导）。
+ * New world: a single page wizard that runs from mode selection to world generation.
  *
- * <p><b>为什么收成一页</b>：改前「新建世界」与「世界初始化」是两个页面、三套落库口径——
- * 手动添加自己建项目、创意发散自己建项目再跳详情、文件解析自己建再弹「是否初始化」，
- * 用户根本不知道该走哪条；而且每换一个页面就要重新理解一次「我现在在哪一步」。
- * 现在一条流水线：选方式 → 确认世界观 → 设规模 → 看它把世界造出来 → 进入世界。</p>
- *
- * <p><b>三条路径收口</b>：手动 / 创意发散 / 文件解析最终都落到「同一个 projectId + 同一份
- * {@link WorldSettingForm} + 同一个初始化控制台」。区别只在「世界观从哪来」，
- * 之后的体验完全一致——这是这一版最重要的简化。</p>
- *
- * <p>初始化本身不在这里实现：视图与运行编排分别由 {@link WorldInitConsole} 与
- * {@code useWorldInitRun} 提供，初始化页（/world/:id/init）复用同一套。</p>
+ * The three starting points (creative draft, manual, file parsing) all converge on one projectId,
+ * one setting form and one init console, so only the origin of the setting differs. Initialization
+ * itself lives in WorldInitConsole and useWorldInitRun, which the standalone init page reuses.
  */
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import AppShell from '@/shared/layout/AppShell.vue'
-import PageHeader from '@/shared/layout/PageHeader.vue'
 import CompactStepper from '@/shared/components/CompactStepper.vue'
 import CountStepper from '@/shared/components/CountStepper.vue'
-import SettingsButton from '@/shared/components/SettingsButton.vue'
-import GlobalSettingsDialog from '@/features/settings/views/GlobalSettingsDialog.vue'
 import WorldSettingForm from '@/shared/components/WorldSettingForm.vue'
 import WorldgenPanel from '../components/WorldgenPanel.vue'
 import FileParsePanel from '../components/FileParsePanel.vue'
 import WorldInitConsole from '@/features/project/init/WorldInitConsole.vue'
-import { INIT_STAGES, INIT_STEP_META, estimateMinutes } from '@/features/project/init/stages'
+import {
+  INIT_STEP_META,
+  estimateMinutes,
+  stageName,
+  stageSubtitle,
+  stagesForMode,
+  stepShort
+} from '@/features/project/init/stages'
 import { DEFAULT_RUN_OPTIONS } from '@/features/project/init/useWorldInitRun'
+import { clearCreateFlowDraft, readCreateFlowDraft, saveCreateFlowDraft } from '../composables/useCreateFlowDraft'
 import { ensureWorldOpen } from '@/shared/worldSession'
+import { openSettings } from '@/shared/layout/settingsEntry'
+import { setWorldMode } from '@/shared/store/worldMode'
+import { WORLD_GENRES, genreLabel } from '@/shared/worldGenres'
+import { routeTitle } from '@/shared/router/titles'
+import { tBackend } from '@/i18n/resolve'
 import {
   createProject,
   fetchProject,
@@ -415,69 +492,101 @@ import {
   WORLD_SUMMARY_MAX
 } from '@/shared/api'
 
+const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
 
-// ==================== 阶段 ====================
-/** 四个阶段（顺序即唯一允许的推进方向） */
-const PHASES = [
-  { key: 'idea', title: '灵感', desc: '选择一种开始方式' },
-  { key: 'world', title: '世界观', desc: '确认并修改设定' },
-  { key: 'plan', title: '创建', desc: '设定世界规模' },
-  { key: 'build', title: '完成', desc: '生成并进入世界' }
-]
+// ==================== Stages ====================
+/** The five stages, in the only order they may be entered: mode first, it shapes everything after */
+const phases = computed(() => [
+  { key: 'mode', ...localeBlock('phase.mode') },
+  { key: 'idea', ...localeBlock('phase.idea') },
+  { key: 'world', ...localeBlock('phase.world') },
+  { key: 'plan', ...localeBlock('phase.plan') },
+  { key: 'build', ...localeBlock('phase.build') }
+])
 
-const PHASE_TITLES = ['新建世界', '确认设定', '世界规模', '世界生成']
-const PHASE_DESCS = ['选一种方式开始', '逐节修改后保存', '设定角色与居民数量', '进度与日志在此页']
+/** Header block of one stage, resolved on every language switch */
+function localeBlock(key) {
+  return { title: t(`gallery.newWorld.${key}.title`), desc: t(`gallery.newWorld.${key}.desc`) }
+}
 
 const phase = ref(0)
-/** 已经到达过的最远阶段（阶段导航只能回到这里） */
+/** Furthest stage reached so far; the stage navigation can only return here */
 const maxPhase = ref(0)
 
-const phaseTitle = computed(() => PHASE_TITLES[phase.value])
-const phaseDesc = computed(() => PHASE_DESCS[phase.value])
-const phaseTip = computed(() => {
-  if (phase.value === 3) return '生成中，进度与日志实时更新'
-  if (phase.value === 2) return '下一步开始生成'
-  if (phase.value === 1) return '保存后仍可在世界详情修改'
-  return '第 1 / 4 步'
-})
+const phaseTitle = computed(() => t(`gallery.newWorld.head.${phases.value[phase.value].key}.title`))
+const phaseDesc = computed(() => t(`gallery.newWorld.head.${phases.value[phase.value].key}.desc`))
+const phaseTip = computed(() => t(`gallery.newWorld.tip.${phases.value[phase.value].key}`))
 
-/** 阶段切换：只能回退或前进一步（前进由各自的主按钮推动） */
+/** Stage switch: only backwards, since each main button drives its own forward step */
 function goPhase(index) {
   const target = Number(index)
   if (!Number.isFinite(target) || target === phase.value) return
   if (target > maxPhase.value) return
-  if (target === 3 && !projectId.value) return
+  if (target === 4 && !projectId.value) return
   phase.value = target
 }
 
-/** 进入下一阶段（主按钮用） */
+/** Move to the next stage, called by the main button of each stage */
 function advance() {
   phase.value += 1
   maxPhase.value = Math.max(maxPhase.value, phase.value)
 }
 
-// ==================== 创建方式 ====================
-const METHODS = [
-  { key: 'worldgen', name: '创意发散', icon: 'MagicStick', desc: '写一段创意，生成完整世界观' },
-  { key: 'manual', name: '手动填写', icon: 'Edit', desc: '自己写七个分节' },
-  { key: 'file', name: '文件解析', icon: 'Upload', desc: '上传 txt / md，AI 拆成分节' }
-]
+// ==================== World mode ====================
+/**
+ * Two modes, worded around what daily life contains rather than what a war needs.
+ *
+ * Kept in the frontend so the first paint needs no request; the authoritative check is the backend
+ * WorldMode, which decides the macro layer, the setup steps and the workflow.
+ */
+function modeCard(code) {
+  const k = (suffix) => t(`gallery.newWorld.mode.${code}.${suffix}`)
+  return {
+    code,
+    label: k('label'),
+    badge: k('badge'),
+    summary: k('summary'),
+    points: [k('point1'), k('point2'), k('point3')]
+  }
+}
+
+const modeCards = computed(() => [modeCard('daily'), modeCard('normal')])
+const modeTip = computed(() => t(`gallery.newWorld.mode.${worldMode.value === 'daily' ? 'tipDaily' : 'tipNormal'}`))
+
+/** Selected mode (normal by default, matching the backend default and the previous behaviour) */
+const worldMode = ref('normal')
+
+// ==================== Creation method ====================
+/** Icon names stay language independent; only the wording is translated */
+const METHOD_ICONS = { worldgen: 'MagicStick', manual: 'Edit', file: 'Upload' }
+
+/**
+ * Available methods. All three start a world of the mode picked in step one: the file path now takes a
+ * world mode too, so a daily world can begin from an uploaded setting just like a normal one, and the
+ * difference stays in what the mode does with it rather than in which entries exist.
+ */
+const methods = computed(() =>
+  ['worldgen', 'manual', 'file'].map((key) => {
+    const k = (suffix) => t(`gallery.newWorld.method.${key}.${suffix}`)
+    return { key, icon: METHOD_ICONS[key], name: k('name'), desc: k('desc') }
+  })
+)
 
 const method = ref('worldgen')
 const creating = ref(false)
 
-/** 切换创建方式：已建草稿时明确告知（避免用户以为切换会删掉世界） */
+/** Switch method: an existing draft is called out so switching does not look like a silent delete */
 async function selectMethod(key) {
   if (key === method.value) return
   if (projectId.value) {
     try {
-      await ElMessageBox.confirm(
-        '切换创建方式会丢掉当前未保存的世界观内容；已创建的草稿世界仍会留在画廊里，可稍后删除。',
-        '切换创建方式',
-        { confirmButtonText: '继续切换', cancelButtonText: '留在当前方式', type: 'warning' }
-      )
+      await ElMessageBox.confirm(t('gallery.newWorld.method.switchConfirm'), t('gallery.newWorld.method.switchTitle'), {
+        confirmButtonText: t('gallery.newWorld.method.switchOk'),
+        cancelButtonText: t('gallery.newWorld.method.switchCancel'),
+        type: 'warning'
+      })
     } catch (_) {
       return
     }
@@ -486,17 +595,16 @@ async function selectMethod(key) {
   method.value = key
 }
 
-// ==================== 项目与世界 ====================
+// ==================== Project and world ====================
 const projectId = ref(null)
 const pendingTaskId = ref(null)
-/** 用户手填的世界名（创意发散里填了就不再让 AI 覆盖） */
+/** Name typed by the user, which a creative draft must not overwrite afterwards */
 const preferredName = ref('')
 const worldTitle = ref('')
 
 const worldForm = reactive({
   name: '',
   genre: '',
-  tone: 'standard',
   era: '',
   geography: '',
   factions: '',
@@ -508,20 +616,10 @@ const worldForm = reactive({
 const metaForm = reactive({ name: '', summary: '' })
 const manualForm = reactive({ name: '', summary: '', genre: '' })
 
-/** 题材类型可选项（后端枚举的兜底副本：接口失败时下拉仍有东西可选） */
-const CATEGORY_FALLBACK = [
-  { code: 'qihuan', label: '奇幻' },
-  { code: 'kehuan', label: '科幻' },
-  { code: 'dushi', label: '都市' },
-  { code: 'lishi', label: '历史' },
-  { code: 'moshi', label: '末世' },
-  { code: 'xianxia', label: '仙侠' },
-  { code: 'richang', label: '日常' },
-  { code: 'xuanyi', label: '悬疑' }
-]
-const categories = ref(CATEGORY_FALLBACK)
+/** Genre options: the backend catalog replaces this copy, which keeps the picker usable offline */
+const categories = ref(WORLD_GENRES)
 
-/** 世界名：以画廊里显示的那个名为准（metaForm），历史草稿名兜底 */
+/** The name shown in the gallery wins, with the stored world title as the fallback */
 const worldName = computed(() => metaForm.name || worldTitle.value || '')
 
 const saving = ref(false)
@@ -529,26 +627,52 @@ const metaLoading = ref(false)
 const initRef = ref(null)
 const worldgenRef = ref(null)
 
-/** 运行参数（第 3 阶段设定，第 4 阶段交给初始化控制台） */
+/** Whether the console starts by itself on entering stage 4: true only after an explicit start */
+const autoStartConsole = ref(false)
+/** Whether stage 4 was restored from an unfinished draft, which asks the user to continue or restart */
+const restoredCreation = ref(false)
+/** Last init state the console reported, used to tell whether the previous run already finished */
+const consoleStatus = ref(null)
+
+/** Run options set in stage 3 and handed to the init console in stage 4 */
 const runOptions = reactive({ ...DEFAULT_RUN_OPTIONS })
 
-/** 页头右侧的身份标签 */
+/** Identity chip in the page header */
 const worldChip = computed(() => {
   if (!worldName.value) return ''
-  const genre = worldForm.genre || ''
+  const genre = genreLabel(worldForm.genre)
   return genre ? `${worldName.value} · ${genre}` : worldName.value
 })
 
-const breadcrumb = computed(() => (route.meta?.title || '').replace(' · HolzynActor', '') || '新建世界')
+const breadcrumb = computed(() => routeTitle(route) || t('gallery.newWorld.breadcrumb'))
 
-// 全局设置弹窗
-const settingsRef = ref(null)
-function openSettingsDialog(tab = 'general') {
-  settingsRef.value?.open(tab)
+/**
+ * Whether to show the "the last run stopped halfway" bar.
+ *
+ * It only appears when stage 4 was restored from a draft and that world is not finished, because
+ * resuming on its own would let the previous world look like a new run.
+ */
+const showResumeBar = computed(() => phase.value === 4 && restoredCreation.value && !consoleStatus.value?.complete)
+
+/** Console reported its state: remember the progress so the bar can collapse */
+function onConsoleLoaded(vo) {
+  consoleStatus.value = vo || null
 }
 
-/** 清空草稿引用（不删库：草稿世界留在画廊，用户自己决定去留） */
+/**
+ * This run was started by the user: either the start button was pressed or the auto start fired.
+ *
+ * Auto start is consumed once, because returning from an earlier stage rebuilds the console but
+ * must not run the pipeline again.
+ */
+function onConsoleStarted() {
+  autoStartConsole.value = false
+  restoredCreation.value = false
+}
+
+/** Drop the draft reference without deleting the world: it stays in the gallery for the user */
 function resetDraft() {
+  clearCreateFlowDraft()
   projectId.value = null
   pendingTaskId.value = null
   preferredName.value = ''
@@ -556,25 +680,35 @@ function resetDraft() {
   Object.keys(worldForm).forEach((k) => {
     worldForm[k] = ''
   })
-  worldForm.tone = 'standard'
+  worldMode.value = 'normal'
   metaForm.name = ''
   metaForm.summary = ''
+  manualForm.name = ''
+  manualForm.summary = ''
+  manualForm.genre = ''
+  // Scale and console state belong to the previous world; keeping them would leak into the new one
+  Object.assign(runOptions, DEFAULT_RUN_OPTIONS)
+  autoStartConsole.value = false
+  restoredCreation.value = false
+  consoleStatus.value = null
   maxPhase.value = 0
   phase.value = 0
 }
 
-// ==================== ① 手动 ====================
+// ==================== Manual ====================
 async function startManual() {
   if (!manualForm.name.trim()) {
-    ElMessage.warning('先给这个世界起个名字')
+    ElMessage.warning(t('gallery.newWorld.manual.nameRequired'))
     return
   }
   creating.value = true
   try {
     const p = await createProject({
       name: manualForm.name.trim().slice(0, WORLD_NAME_MAX),
-      summary: manualForm.summary.trim() || ''
+      summary: manualForm.summary.trim() || '',
+      worldMode: worldMode.value
     })
+    setWorldMode(p.id, worldMode.value)
     projectId.value = p.id
     worldTitle.value = p.name || manualForm.name.trim()
     metaForm.name = worldTitle.value.slice(0, WORLD_NAME_MAX)
@@ -584,23 +718,26 @@ async function startManual() {
     await ensureWorldOpen(p.id)
     advance()
   } catch (e) {
-    ElMessage.error(e.message || '创建世界失败')
+    ElMessage.error(e.message || t('gallery.newWorld.manual.createFailed'))
   } finally {
     creating.value = false
   }
 }
 
-// ==================== ② 文件解析 ====================
+// ==================== File parsing ====================
 async function onParsed(payload) {
   if (!payload?.projectId) return
   projectId.value = payload.projectId
-  worldTitle.value = payload.worldName || payload.projectName || '未命名世界'
+  // The parse created the world with the mode picked in step one; seed the cache so every later stage
+  // reads the same mode without a round trip (a daily world must not draw macro stages from here on)
+  setWorldMode(payload.projectId, worldMode.value)
+  worldTitle.value = payload.worldName || payload.projectName || t('gallery.newWorld.untitled')
   await loadSetting()
   advance()
-  ElMessage.success('文件已解析，世界观已载入')
+  ElMessage.success(t('gallery.newWorld.message.parsed'))
 }
 
-/** 读回项目与既有世界观（文件解析 / 回退重进时用） */
+/** Read the project and its stored setting back, used by file parsing and by draft restore */
 async function loadSetting() {
   if (!projectId.value) return
   try {
@@ -613,20 +750,20 @@ async function loadSetting() {
         worldForm[k] = w[k] == null ? '' : String(w[k])
       })
     }
-    if (!worldForm.tone) worldForm.tone = 'standard'
     metaForm.name = (p?.name || w?.name || '').slice(0, WORLD_NAME_MAX)
     metaForm.summary = p?.summary || ''
   } catch (_) {
-    /* 读不到就让用户手填 */
+    /* Unreadable means the user fills the form by hand */
   }
 }
 
-// ==================== ③ 创意发散回填 ====================
+// ==================== Creative draft fill back ====================
 /**
- * 世界观分节的字符上限（与表单 maxlength、后端校验、世界库列宽同源）。
+ * Character limits of the setting sections, shared with the form maxlength, the backend validation
+ * and the world column widths.
  *
- * <p>AI 生成的「时代」经常写成半句话，直接塞进表单再保存会被后端 400 拒绝，
- * 而界面只会弹一句「保存失败」——所以回填时先按上限截断，尽量断在句读处。</p>
+ * Generated text is often cut mid sentence, and an over long value is rejected with a plain save
+ * failure, so the fill back truncates to the limit and prefers a punctuation break.
  */
 const WORLD_FIELD_MAX = {
   name: 100,
@@ -647,7 +784,7 @@ function clampText(raw, max) {
   return lastBreak >= max * 0.6 ? cut.slice(0, lastBreak) : cut
 }
 
-/** 创意发散完成：回填分节 → 决定世界名 → 进入第 2 阶段 */
+/** Creative draft finished: fill the sections, settle the name, move to stage 2 */
 async function onGenerated(payload) {
   if (!payload?.projectId) return
   projectId.value = payload.projectId
@@ -658,28 +795,28 @@ async function onGenerated(payload) {
     if (k === 'name' || secs[k] == null) return
     worldForm[k] = clampText(secs[k], WORLD_FIELD_MAX[k])
   })
-  worldTitle.value = payload.projectName || '未命名世界'
+  worldTitle.value = payload.projectName || t('gallery.newWorld.untitled')
   metaForm.name = ''
   metaForm.summary = ''
   advance()
   if (preferredName.value) {
-    // 用户自己起过名：直接用，不再让 AI 覆盖（这是明确的用户意图）
+    // The user already named the world: keep it instead of letting the AI overwrite a stated intent
     metaForm.name = preferredName.value.slice(0, WORLD_NAME_MAX)
     worldForm.name = metaForm.name
-    ElMessage.success('世界观已生成并回填')
+    ElMessage.success(t('gallery.newWorld.message.generated'))
     await fillMetaSummary(secs)
   } else {
-    ElMessage.success('世界观已生成，AI 起名中')
+    ElMessage.success(t('gallery.newWorld.message.generatedNaming'))
     await fillMetaFromDraft(secs)
   }
 }
 
-/** 让 AI 读「已落库的设定」起名 + 写简介 */
+/** Ask the AI for a name and summary, reading the stored setting when it is already saved */
 function draftOf(secs = {}) {
   const pick = (k) => secs[k] || worldForm[k] || ''
   return {
     genre: pick('genre'),
-    tone: worldForm.tone || '',
+    worldMode: worldMode.value,
     era: pick('era'),
     geography: pick('geography'),
     factions: pick('factions'),
@@ -690,7 +827,7 @@ function draftOf(secs = {}) {
   }
 }
 
-/** 读草稿起名（设定还没 confirm 落库时走这条；name 留空避免 AI 回声拼接名） */
+/** Name a draft that is not confirmed yet; the name stays empty so the AI does not echo a prefix */
 async function fillMetaFromDraft(secs) {
   metaLoading.value = true
   try {
@@ -701,15 +838,15 @@ async function fillMetaFromDraft(secs) {
       worldTitle.value = metaForm.name
     }
     if (out?.summary) metaForm.summary = String(out.summary).slice(0, WORLD_SUMMARY_MAX)
-    ElMessage.success('已生成名称与简介')
+    ElMessage.success(t('gallery.newWorld.message.metaGenerated'))
   } catch (e) {
-    ElMessage.warning(e.message || 'AI 起名失败，请手动填写世界名')
+    ElMessage.warning(e.message || t('gallery.newWorld.message.metaFailed'))
   } finally {
     metaLoading.value = false
   }
 }
 
-/** 只补简介（用户已手填名字时用，避免把名字也交给 AI） */
+/** Fill only the summary, used when the user already typed a name */
 async function fillMetaSummary(secs) {
   if (metaForm.summary) return
   metaLoading.value = true
@@ -717,13 +854,13 @@ async function fillMetaSummary(secs) {
     const out = await suggestWorldMetaFromDraft(draftOf(secs))
     if (out?.summary) metaForm.summary = String(out.summary).slice(0, WORLD_SUMMARY_MAX)
   } catch (_) {
-    /* 简介是可选信息，失败不打扰用户 */
+    /* The summary is optional, so a failure stays silent */
   } finally {
     metaLoading.value = false
   }
 }
 
-/** 手动触发 AI 起名（第 2 阶段按钮） */
+/** Naming button of stage 2 */
 async function suggestMeta() {
   if (!projectId.value) return
   metaLoading.value = true
@@ -732,7 +869,7 @@ async function suggestMeta() {
     try {
       out = await suggestWorldMeta(projectId.value)
     } catch (e) {
-      // 世界观还没落库时后端会 400：退到「草稿起名」，用表单里已填的设定去问
+      // The backend rejects an unsaved setting with 400, so fall back to naming from the form
       const draft = draftOf()
       if (!Object.values(draft).some((v) => String(v || '').trim())) throw e
       out = await suggestWorldMetaFromDraft(draft)
@@ -742,15 +879,15 @@ async function suggestMeta() {
       worldForm.name = metaForm.name
     }
     if (out?.summary) metaForm.summary = String(out.summary).slice(0, WORLD_SUMMARY_MAX)
-    ElMessage.success('已生成建议')
+    ElMessage.success(t('gallery.newWorld.message.metaSuggested'))
   } catch (e) {
-    ElMessage.error(e.message || 'AI 起名失败')
+    ElMessage.error(e.message || t('gallery.newWorld.message.metaSuggestFailed'))
   } finally {
     metaLoading.value = false
   }
 }
 
-/** 世界名与「世界观名称」是同一个东西：这里单向同步，避免两处输入框各写各的 */
+/** The world name and the setting name are one field: keep the one way sync so neither drifts */
 watch(
   () => metaForm.name,
   (v) => {
@@ -758,45 +895,58 @@ watch(
   }
 )
 
-// ==================== 分节完成度 ====================
-const SECTION_CHECKS = [
-  { key: 'geography', label: '地理' },
-  { key: 'factions', label: '势力' },
-  { key: 'magicSystem', label: '规则' },
-  { key: 'culture', label: '文化' },
-  { key: 'history', label: '历史' },
-  { key: 'freeText', label: '补充' }
-]
+/**
+ * Resident count follows the cast size until the user picks one.
+ *
+ * The backend treats a missing resident count as "same as the cast", and the relation web leaves open slots
+ * for about that many people, so the two counts start equal and stay equal while the user only touches the
+ * cast size. Editing the resident count by hand detaches it; resetting the form re-attaches it.
+ */
+watch(
+  () => runOptions.castCount,
+  (v) => {
+    if (runOptions.npcFollowsCast) runOptions.npcCount = Number(v) || DEFAULT_RUN_OPTIONS.castCount
+  }
+)
+watch(
+  () => runOptions.npcCount,
+  (v) => {
+    if (Number(v) !== Number(runOptions.castCount)) runOptions.npcFollowsCast = false
+  }
+)
+
+// ==================== Section completeness ====================
+const SECTION_CHECKS = ['geography', 'factions', 'magicSystem', 'culture', 'history', 'freeText']
 
 function hasSection(key) {
   return String(worldForm[key] || '').trim().length > 0
 }
 
-const filledSectionCount = computed(() => SECTION_CHECKS.filter((s) => hasSection(s.key)).length)
+const filledSectionCount = computed(() => SECTION_CHECKS.filter((key) => hasSection(key)).length)
 
 const sectionHint = computed(() => {
-  if (filledSectionCount.value >= 3) return '可以保存了'
-  return `还差 ${3 - filledSectionCount.value} 个分节`
+  if (filledSectionCount.value >= 3) return t('gallery.newWorld.meta.sectionReady')
+  return t('gallery.newWorld.meta.sectionMissing', { count: 3 - filledSectionCount.value })
 })
 
-// ==================== 保存并进入第 3 阶段 ====================
+// ==================== Save and continue to stage 3 ====================
 async function saveAndNext() {
   if (!projectId.value) {
-    ElMessage.warning('还没有创建世界，请回到第 1 阶段')
+    ElMessage.warning(t('gallery.newWorld.meta.notCreated'))
     return
   }
   if (!metaForm.name.trim()) {
-    ElMessage.warning('请先填写世界名')
+    ElMessage.warning(t('gallery.newWorld.meta.nameFirst'))
     return
   }
   saving.value = true
   try {
-    // 创意发散：先让后端把 6 维产物落库（保留地点合并逻辑），再用用户改后的表单覆盖
+    // A creative draft is confirmed first so the backend keeps its place merging, then overwritten
     if (pendingTaskId.value) {
       await confirmWorldgenTask(pendingTaskId.value)
       pendingTaskId.value = null
     }
-    // 世界观写在**世界库**里：必须先把这个世界挂载起来，否则写到错误的数据源
+    // The setting lives in the world library, so the world must be mounted before writing
     await ensureWorldOpen(projectId.value)
     const finalName = metaForm.name.trim().slice(0, WORLD_NAME_MAX)
     const payload = { ...worldForm, name: worldForm.name?.trim() || finalName }
@@ -807,22 +957,22 @@ async function saveAndNext() {
     await saveWorldMeta(projectId.value, { name: finalName, summary: metaForm.summary || '' })
     worldForm.name = finalName
     worldTitle.value = finalName
-    ElMessage.success('世界观已保存')
+    ElMessage.success(t('gallery.newWorld.meta.saved'))
     advance()
   } catch (e) {
-    ElMessage.error(e.message || '保存失败')
+    ElMessage.error(e.message || t('gallery.newWorld.meta.saveFailed'))
   } finally {
     saving.value = false
   }
 }
 
-// ==================== 第 3 阶段：规模 ====================
-/** 某阶段是否全部启用（用于阶段级开关） */
+// ==================== Stage 3: scale ====================
+/** Whether every step of a stage is enabled, used by the stage level switch */
 function stageEnabled(stage) {
   return stage.steps.every((code) => isStepEnabled(code))
 }
 
-/** 单个步骤是否启用（可选步骤由 runOptions 的四个开关决定） */
+/** Whether a single step is enabled; the four run options drive the optional ones */
 function isStepEnabled(code) {
   switch (code) {
     case 'family':
@@ -838,7 +988,7 @@ function isStepEnabled(code) {
   }
 }
 
-/** 阶段级开关：把该阶段里的全部可选步骤一起打开/关闭（必需步骤不受影响） */
+/** Stage switch: toggles the optional steps together and leaves required ones untouched */
 function toggleStage(stage, enabled) {
   stage.steps.forEach((code) => {
     if (!INIT_STEP_META[code]?.optional) return
@@ -855,34 +1005,60 @@ const estimate = computed(() =>
     npcCount: runOptions.npcCount,
     includeFamily: runOptions.includeFamily,
     includeMap: runOptions.includeMap,
-    includeMacro: runOptions.includeMacro,
+    // A daily world has no macro template step, so the estimate must not count it
+    includeMacro: runOptions.includeMacro && worldMode.value !== 'daily',
     includeKnowledge: runOptions.includeKnowledge
   })
 )
 
-/** 开始创建：进入第 4 阶段，由控制台挂载后自动开跑 */
+/** Start building: enters stage 4 and the console auto starts once after it mounts */
 function startCreating() {
   if (!projectId.value) {
-    ElMessage.warning('还没有创建世界')
+    ElMessage.warning(t('gallery.newWorld.scale.notCreated'))
     return
   }
+  autoStartConsole.value = true
+  restoredCreation.value = false
   advance()
 }
 
-// ==================== 第 4 阶段 ====================
+/**
+ * Abandon a half finished run and return to the start.
+ *
+ * Only the frontend draft and console state are cleared: generated places and characters stay in
+ * that world, which the user can finish setting up or delete.
+ */
+async function restartCreation() {
+  try {
+    await ElMessageBox.confirm(t('gallery.newWorld.build.restartConfirm'), t('gallery.newWorld.build.restartTitle'), {
+      confirmButtonText: t('gallery.newWorld.build.restartOk'),
+      cancelButtonText: t('gallery.newWorld.build.restartCancel')
+    })
+  } catch (_) {
+    return
+  }
+  resetDraft()
+  ElMessage.info(t('gallery.newWorld.build.restarted'))
+}
+
+// ==================== Stage 4 ====================
 function enterWorld() {
   if (!projectId.value) return
   router.push(`/world/${projectId.value}/sandbox`)
 }
 
 function onInitCompleted() {
-  ElMessage.success('世界已创建完成')
+  // The world is built, so the draft is spent and must not show up on the next visit
+  clearCreateFlowDraft()
+  restoredCreation.value = false
+  consoleStatus.value = null
+  ElMessage.success(t('gallery.newWorld.build.completed'))
 }
 
-// ==================== 离开保护 ====================
+// ==================== Leave guard ====================
 const leaveVisible = ref(false)
 let pendingLeave = null
-/** 用户确认离开后放行一次，避免守卫再次弹窗形成循环 */
+/** Allow exactly one navigation after the user confirms, otherwise the guard loops */
 let bypassLeave = false
 
 onBeforeRouteLeave((to) => {
@@ -904,19 +1080,112 @@ function confirmLeave() {
 }
 
 onMounted(async () => {
-  // 从画廊「导入世界包」等入口带着 name 进来时，直接落在手动创建方式上
+  // Entering from the import archive entry with a name lands straight on the manual method
   if (route.query?.name) {
     manualForm.name = String(route.query.name).slice(0, WORLD_NAME_MAX)
     method.value = 'manual'
   }
-  // 题材清单以后端枚举为准（前端副本只用于接口不可用时兜底）
+  // Restore an unsaved editing session; server state still wins and the draft only fills gaps
+  await restoreDraft()
+  // The genre list comes from the backend enum, the local copy only covers an unreachable API
   try {
     const opt = await fetchWorldOptions()
     if (opt?.categories?.length) categories.value = opt.categories
   } catch (_) {
-    /* 保留兜底清单 */
+    /* Keep the fallback list */
   }
 })
+
+/**
+ * Restore the draft: read the stored setting first, then let the draft fill the empty slots.
+ *
+ * The order matters, because a draft section may be a half edited copy while the stored one is
+ * what the user explicitly saved; a stale draft must never overwrite a saved value.
+ */
+async function restoreDraft() {
+  const draft = readCreateFlowDraft()
+  if (!draft) return
+  if (draft.method) method.value = draft.method
+  if (draft.projectId) projectId.value = draft.projectId
+  if (draft.pendingTaskId) pendingTaskId.value = draft.pendingTaskId
+  if (draft.preferredName) preferredName.value = draft.preferredName
+  if (draft.worldTitle) worldTitle.value = draft.worldTitle
+  if (draft.worldForm && typeof draft.worldForm === 'object') {
+    Object.keys(worldForm).forEach((k) => {
+      const v = draft.worldForm[k]
+      if (v != null && String(v) !== '') worldForm[k] = String(v)
+    })
+  }
+  if (draft.worldMode === 'daily' || draft.worldMode === 'normal') {
+    worldMode.value = draft.worldMode
+  }
+  if (draft.metaForm && typeof draft.metaForm === 'object') {
+    if (draft.metaForm.name) metaForm.name = String(draft.metaForm.name).slice(0, WORLD_NAME_MAX)
+    if (draft.metaForm.summary) metaForm.summary = String(draft.metaForm.summary).slice(0, WORLD_SUMMARY_MAX)
+  }
+  if (projectId.value) {
+    // An existing world wins over the draft; the draft only refills sections the store left empty
+    const snapshot = { ...worldForm }
+    await loadSetting()
+    Object.keys(worldForm).forEach((k) => {
+      if (!String(worldForm[k] || '').trim() && String(snapshot[k] || '').trim()) {
+        worldForm[k] = snapshot[k]
+      }
+    })
+  }
+  const restoredPhase = Number(draft.phase)
+  const restoredMax = Number(draft.maxPhase)
+  maxPhase.value = Number.isFinite(restoredMax) ? Math.max(0, Math.min(4, restoredMax)) : 0
+  phase.value = Number.isFinite(restoredPhase) ? Math.max(0, Math.min(maxPhase.value, restoredPhase)) : 0
+  // A restored run never resumes on its own: the user picks continue or start over instead
+  restoredCreation.value = Boolean(draft.projectId)
+  autoStartConsole.value = false
+}
+
+/**
+ * Snapshot the draft (stage, project id, cover fields and the six sections) into sessionStorage.
+ *
+ * Only fields the user can see are watched, because serializing the whole component would store the
+ * running console handle and restore a broken state.
+ */
+watch(
+  () => [
+    phase.value,
+    maxPhase.value,
+    projectId.value,
+    pendingTaskId.value,
+    preferredName.value,
+    worldTitle.value,
+    method.value,
+    worldMode.value,
+    metaForm.name,
+    metaForm.summary,
+    worldForm.name,
+    worldForm.genre,
+    worldForm.era,
+    worldForm.geography,
+    worldForm.factions,
+    worldForm.magicSystem,
+    worldForm.culture,
+    worldForm.history,
+    worldForm.freeText
+  ],
+  () => {
+    if (!projectId.value && phase.value === 0 && !worldForm.name && !worldForm.geography) return
+    saveCreateFlowDraft({
+      phase: phase.value,
+      maxPhase: maxPhase.value,
+      projectId: projectId.value,
+      pendingTaskId: pendingTaskId.value,
+      preferredName: preferredName.value,
+      worldTitle: worldTitle.value,
+      method: method.value,
+      worldMode: worldMode.value,
+      worldForm: { ...worldForm },
+      metaForm: { ...metaForm }
+    })
+  }
+)
 
 onBeforeUnmount(() => {
   pendingLeave = null
@@ -924,33 +1193,65 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-.create-flow {
-  width: 100%;
-  max-width: var(--page-w-content, 1200px);
-  margin: 0 auto;
-  display: flex;
-  flex-direction: column;
+  .create-flow {
+    width: 100%;
+    max-width: var(--content-max-w, 1440px);
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
   gap: 14px;
-  /* 撑满外壳内容区：卡片底边贴到可用高度最低处，页面本身不再出现纵向滚动 */
+  /* Fill the shell content area so the card bottom sits at the lowest usable edge */
   height: 100%;
   min-height: 0;
 }
 
-/* 页头：本页是"新建"入口，标题比常规子页更大一档（桌面 28px 级） */
-.create-flow :deep(.ph-main) {
-  flex: 1;
+/* Top container: title and progress share one card, title left and progress right.
+   A creation entry keeps its title one step larger than a regular subpage. */
+.cf-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding: 14px 16px;
+  border: 1px solid var(--border-l1);
+  border-radius: var(--radius-md);
+  background: var(--bg-layer-1);
+}
+.cf-head-main {
+  flex: 1 1 320px;
   min-width: 0;
 }
-.create-flow :deep(.page-title) {
-  font-size: 1.75rem;
-  letter-spacing: -0.01em;
+.cf-head-title-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
 }
-.create-flow :deep(.page-desc) {
-  max-width: none;
+.cf-head-desc {
+  margin: 4px 0 0;
+  font-size: var(--fs-body);
+  line-height: 1.5;
+  color: var(--text-regular);
+}
+/* Progress side: the step strip on top, the step counter under it, both right aligned so the
+   reading order stays "where am I" then "what does this step ask" */
+.cf-head-side {
+  flex: 0 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+}
+.cf-head-tip {
+  font-size: var(--fs-body-sm);
+  color: var(--text-tertiary);
+  white-space: nowrap;
 }
 
-/* 主体两栏：左内容 / 右世界档案（窄屏合并）
-   高度按「剩余空间」分配：两栏同为一行、底部对齐，不再各自按内容高度收边 */
+/* Two columns: content on the left, world profile on the right, merged when narrow.
+   The height is shared so both columns end on the same baseline instead of hugging their content */
 .cf-body {
   display: flex;
   flex-direction: column;
@@ -986,18 +1287,18 @@ onBeforeUnmount(() => {
   overflow-y: auto;
   padding: 14px 16px;
   border: 1px solid var(--border-l1);
-  border-radius: var(--radius-md, 12px);
+  border-radius: var(--radius-md);
   background: var(--bg-layer-1);
 }
 .cf-aside-eyebrow {
   margin: 0 0 6px;
-  font-size: 0.72rem;
+  font-size: var(--fs-meta);
   letter-spacing: 0.08em;
   color: var(--text-tertiary);
 }
 .cf-aside-name {
   margin: 0 0 10px;
-  font-size: 1.02rem;
+  font-size: var(--fs-subtitle);
   font-weight: 700;
   color: var(--text-primary);
   word-break: break-word;
@@ -1015,12 +1316,12 @@ onBeforeUnmount(() => {
   gap: 10px;
 }
 .cf-aside-list dt {
-  font-size: 0.78rem;
+  font-size: var(--fs-body-sm);
   color: var(--text-tertiary);
 }
 .cf-aside-list dd {
   margin: 0;
-  font-size: 0.8rem;
+  font-size: var(--fs-body);
   color: var(--text-regular);
   font-variant-numeric: tabular-nums;
 }
@@ -1044,11 +1345,11 @@ onBeforeUnmount(() => {
   height: 18px;
   display: inline-grid;
   place-items: center;
-  border-radius: 50%;
+  border-radius: var(--radius-circle);
   border: 1px solid var(--border-l2);
   background: var(--bg-layer-2);
   color: var(--text-secondary);
-  font-size: 0.68rem;
+  font-size: var(--fs-meta);
   font-weight: 700;
 }
 .cf-aside-steps li.is-current .cf-aside-step-dot {
@@ -1068,7 +1369,7 @@ onBeforeUnmount(() => {
   min-width: 0;
 }
 .cf-aside-step-text strong {
-  font-size: 0.8rem;
+  font-size: var(--fs-body);
   font-weight: 600;
   color: var(--text-primary);
 }
@@ -1077,41 +1378,27 @@ onBeforeUnmount(() => {
 }
 .cf-aside-step-text em {
   font-style: normal;
-  font-size: 0.72rem;
+  font-size: var(--fs-meta);
   color: var(--text-tertiary);
 }
 
-/* 页头右侧：世界身份标签 */
+/* World identity chip on the right of the header */
 .cf-chip {
   display: inline-flex;
   align-items: center;
   max-width: 260px;
   padding: 4px 12px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   border: 1px solid var(--border-l1);
   background: var(--bg-layer-1);
-  font-size: 0.78rem;
+  font-size: var(--fs-body-sm);
   color: var(--text-secondary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-/* 阶段导航条 */
-.cf-steps {
-  display: flex;
-  align-items: center;
-  gap: 18px;
-  padding: 10px 16px;
-  flex-wrap: wrap;
-}
-.cf-steps-tip {
-  margin-left: auto;
-  font-size: 0.76rem;
-  color: var(--text-tertiary);
-}
-
-/* 阶段内容：与右侧档案同高，卡片吃满剩余高度（内容不足时留白在卡内） */
+/* Stage content: same height as the profile rail, so short content leaves padding inside the card */
 .cf-section {
   display: flex;
   flex-direction: column;
@@ -1120,7 +1407,38 @@ onBeforeUnmount(() => {
   min-height: 0;
 }
 
-/* 创建方式：三张大卡，选中态用边框 + 勾，不用大面积高饱和填充 */
+/* Unfinished run: never resumes by itself, the user gets an explicit choice instead */
+.cf-resume {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  border: 1px solid var(--border-l1);
+  border-radius: var(--radius-md);
+  background: var(--bg-layer-1);
+}
+.cf-resume-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.cf-resume-text strong {
+  font-size: var(--fs-body);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.cf-resume-text span {
+  font-size: var(--fs-body-sm);
+  line-height: 1.6;
+  color: var(--text-tertiary);
+}
+.cf-resume :deep(.el-button) {
+  flex: 0 0 auto;
+  margin-left: auto;
+}
+
+/* Creation methods: three large cards, selected by border and check mark rather than a fill */
 .cf-methods {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -1134,13 +1452,13 @@ onBeforeUnmount(() => {
   padding: 16px;
   text-align: left;
   border: 1px solid var(--border-l1);
-  border-radius: var(--radius-md, 12px);
+  border-radius: var(--radius-md);
   background: var(--bg-layer-1);
   cursor: pointer;
   transition:
-    border-color 0.18s ease,
-    box-shadow 0.18s ease,
-    transform 0.18s ease;
+    border-color var(--duration-control) var(--ease-standard),
+    box-shadow var(--duration-control) var(--ease-standard),
+    transform var(--duration-control) var(--ease-standard);
 }
 .cf-method:hover {
   border-color: var(--border-l2);
@@ -1163,7 +1481,7 @@ onBeforeUnmount(() => {
   height: 34px;
   display: inline-grid;
   place-items: center;
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   background: var(--accent-soft);
   color: var(--accent-text);
 }
@@ -1178,12 +1496,12 @@ onBeforeUnmount(() => {
   min-width: 0;
 }
 .cf-method-name {
-  font-size: 0.92rem;
+  font-size: var(--fs-subtitle);
   font-weight: 700;
   color: var(--text-primary);
 }
 .cf-method-desc {
-  font-size: 0.78rem;
+  font-size: var(--fs-body-sm);
   line-height: 1.6;
   color: var(--text-tertiary);
 }
@@ -1195,14 +1513,14 @@ onBeforeUnmount(() => {
   height: 18px;
   display: inline-grid;
   place-items: center;
-  border-radius: 50%;
+  border-radius: var(--radius-circle);
   background: var(--accent);
   color: var(--accent-contrast, #fff);
   opacity: 0;
   transform: scale(0.8);
   transition:
-    opacity 0.18s ease,
-    transform 0.18s ease;
+    opacity var(--duration-control) var(--ease-standard),
+    transform var(--duration-control) var(--ease-standard);
 }
 .cf-method-check :deep(svg) {
   width: 11px;
@@ -1213,8 +1531,114 @@ onBeforeUnmount(() => {
   transform: none;
 }
 
-/* 面板容器：把内容收在一张实底卡里，避免文字压在动态背景上。
-   卡片撑满剩余高度，内容超高时在卡内滚动（页面不滚动） */
+/* World mode: two cards about how the days go, not about which war is fought */
+.cf-modes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.cf-mode {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 18px;
+  text-align: left;
+  border: 1px solid var(--border-l1);
+  border-radius: var(--radius-md);
+  background: var(--bg-layer-1);
+  cursor: pointer;
+  transition:
+    border-color var(--duration-control) var(--ease-standard),
+    box-shadow var(--duration-control) var(--ease-standard),
+    transform var(--duration-control) var(--ease-standard);
+}
+.cf-mode:hover {
+  border-color: var(--border-l2);
+}
+.cf-mode:active {
+  transform: scale(0.995);
+}
+.cf-mode.is-on {
+  border-color: var(--accent-border);
+  box-shadow: 0 0 0 3px var(--accent-softer);
+}
+.cf-mode:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.cf-mode-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.cf-mode-name {
+  font-size: var(--fs-subtitle);
+  font-weight: 700;
+  color: var(--text-primary);
+}
+.cf-mode-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: var(--radius-pill);
+  font-size: var(--fs-meta);
+  color: var(--text-secondary);
+  background: var(--fill-quaternary, rgba(120, 120, 140, 0.1));
+}
+.cf-mode-summary {
+  font-size: var(--fs-body);
+  line-height: 1.65;
+  color: var(--text-regular);
+}
+.cf-mode-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.cf-mode-point {
+  font-size: var(--fs-body-sm);
+  line-height: 1.6;
+  color: var(--text-tertiary);
+}
+.cf-mode-point::before {
+  content: '·';
+  margin-right: 6px;
+}
+.cf-mode-check {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  width: 18px;
+  height: 18px;
+  display: inline-grid;
+  place-items: center;
+  border-radius: var(--radius-circle);
+  background: var(--accent);
+  color: var(--accent-contrast, #fff);
+  opacity: 0;
+  transform: scale(0.8);
+  transition:
+    opacity var(--duration-control) var(--ease-standard),
+    transform var(--duration-control) var(--ease-standard);
+}
+.cf-mode-check :deep(svg) {
+  width: 11px;
+  height: 11px;
+}
+.cf-mode.is-on .cf-mode-check {
+  opacity: 1;
+  transform: none;
+}
+@media (max-width: 720px) {
+  .cf-modes {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Panel: solid card so text never sits on the animated background.
+   It fills the remaining height and scrolls inside when the content is taller than the page */
 .cf-panel {
   display: flex;
   flex-direction: column;
@@ -1224,11 +1648,11 @@ onBeforeUnmount(() => {
   overflow-y: auto;
   padding: 18px;
   border: 1px solid var(--border-l1);
-  border-radius: var(--radius-md, 12px);
+  border-radius: var(--radius-lg);
   background: var(--bg-layer-1);
 }
 
-/* 手动填写 */
+/* Manual form */
 .cf-manual {
   display: flex;
   flex-direction: column;
@@ -1236,11 +1660,11 @@ onBeforeUnmount(() => {
   flex: 1 1 auto;
   min-height: 0;
 }
-/* 卡内操作条贴到卡底：卡片撑高后按钮不悬在中间 */
+/* Pin the in-card action bar to the bottom so the buttons do not float mid card */
 .cf-panel > .cf-foot {
   margin-top: auto;
 }
-/* 创意发散 / 文件解析面板同样吃满卡片高度（内部日志区自己撑开） */
+/* The draft and file panels fill the card too, their inner log area grows to take the space */
 .cf-panel :deep(.worldgen-panel),
 .cf-panel :deep(.file-parse-panel) {
   flex: 1 1 auto;
@@ -1260,12 +1684,12 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
 }
 .cf-field-label > span:first-child {
-  font-size: 0.84rem;
+  font-size: var(--fs-body);
   font-weight: 600;
   color: var(--text-primary);
 }
 .cf-field-tip {
-  font-size: 0.74rem;
+  font-size: var(--fs-body-sm);
   color: var(--text-tertiary);
 }
 .cf-inline {
@@ -1274,7 +1698,7 @@ onBeforeUnmount(() => {
   gap: 10px;
 }
 
-/* 题材胶囊（与创意发散面板同一视觉语言） */
+/* Genre chips, sharing the visual language of the creative draft panel */
 .cf-chips {
   display: flex;
   flex-wrap: wrap;
@@ -1284,15 +1708,15 @@ onBeforeUnmount(() => {
   border: 1px solid var(--border-l1);
   background: var(--bg-layer-1);
   color: var(--text-secondary);
-  font-size: 0.82rem;
+  font-size: var(--fs-body);
   padding: 5px 15px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   cursor: pointer;
   transition:
-    color 0.16s ease,
-    border-color 0.16s ease,
-    background 0.16s ease,
-    transform 0.16s ease;
+    color var(--duration-control) var(--ease-standard),
+    border-color var(--duration-control) var(--ease-standard),
+    background var(--duration-control) var(--ease-standard),
+    transform var(--duration-control) var(--ease-standard);
 }
 .cf-chip-opt:hover {
   color: var(--text-primary);
@@ -1312,7 +1736,7 @@ onBeforeUnmount(() => {
   outline-offset: 2px;
 }
 
-/* 第 2 阶段：世界名/简介 + 分节完成度 */
+/* Stage 2: world name and summary plus section completeness */
 .cf-meta {
   display: flex;
   flex-direction: column;
@@ -1324,18 +1748,18 @@ onBeforeUnmount(() => {
   gap: 8px;
   flex-wrap: wrap;
   padding: 10px 12px;
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   background: var(--bg-layer-2);
 }
 .cf-sections-label {
-  font-size: 0.76rem;
+  font-size: var(--fs-body-sm);
   color: var(--text-secondary);
   font-weight: 600;
 }
 .cf-section-pill {
-  font-size: 0.74rem;
+  font-size: var(--fs-body-sm);
   padding: 2px 9px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   color: var(--text-tertiary);
   background: var(--bg-layer-1);
   border: 1px solid var(--border-l1);
@@ -1346,14 +1770,14 @@ onBeforeUnmount(() => {
 }
 .cf-sections-hint {
   margin-left: auto;
-  font-size: 0.74rem;
+  font-size: var(--fs-body-sm);
   color: var(--text-tertiary);
 }
 
-/* 第 3 阶段：规模 + 流程 */
+/* Stage 3: scale and pipeline */
 .cf-h3 {
   margin: 0;
-  font-size: 0.96rem;
+  font-size: var(--fs-subtitle);
   font-weight: 700;
   color: var(--text-primary);
 }
@@ -1362,7 +1786,7 @@ onBeforeUnmount(() => {
 }
 .cf-hint {
   margin: 4px 0 0;
-  font-size: 0.8rem;
+  font-size: var(--fs-body);
   color: var(--text-tertiary);
   line-height: 1.65;
 }
@@ -1396,10 +1820,10 @@ onBeforeUnmount(() => {
   height: 24px;
   display: inline-grid;
   place-items: center;
-  border-radius: 50%;
+  border-radius: var(--radius-circle);
   background: var(--bg-layer-2);
   color: var(--text-secondary);
-  font-size: 0.74rem;
+  font-size: var(--fs-body-sm);
   font-weight: 700;
 }
 .cf-plan-main {
@@ -1416,12 +1840,12 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
 }
 .cf-plan-name {
-  font-size: 0.88rem;
+  font-size: var(--fs-body);
   font-weight: 600;
   color: var(--text-primary);
 }
 .cf-plan-sub {
-  font-size: 0.74rem;
+  font-size: var(--fs-body-sm);
   color: var(--text-tertiary);
 }
 .cf-plan-steps {
@@ -1430,12 +1854,12 @@ onBeforeUnmount(() => {
   gap: 6px;
 }
 .cf-plan-step {
-  font-size: 0.72rem;
+  font-size: var(--fs-meta);
   color: var(--text-secondary);
   background: var(--bg-layer-2);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   padding: 1px 8px;
-  transition: opacity 0.16s ease;
+  transition: opacity var(--duration-control) var(--ease-standard);
 }
 .cf-plan-step em {
   font-style: normal;
@@ -1448,12 +1872,12 @@ onBeforeUnmount(() => {
 }
 .cf-plan-always {
   flex: 0 0 auto;
-  font-size: 0.74rem;
+  font-size: var(--fs-body-sm);
   color: var(--text-tertiary);
 }
 .cf-estimate {
   margin: 14px 0 0;
-  font-size: 0.8rem;
+  font-size: var(--fs-body);
   color: var(--text-secondary);
   line-height: 1.7;
 }
@@ -1461,12 +1885,14 @@ onBeforeUnmount(() => {
   color: var(--accent-text);
 }
 
-/* 底部操作条：贴在内容底部。窄屏时主体区是滚动容器，吸底条必须是实底——
-   规范禁止在滚动容器上用 backdrop-filter，半透明会让下面的正文透上来 */
+/* Bottom action bar pinned to the content edge. Actions lead and the explanation follows,
+   the same order on every stage so the primary button never moves between steps. On narrow
+   screens the main area scrolls, so the bar must be solid: the style guide forbids
+   backdrop-filter inside a scroll container */
 .cf-foot {
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 12px;
   flex-wrap: wrap;
   padding: 4px 2px;
 }
@@ -1474,12 +1900,12 @@ onBeforeUnmount(() => {
   position: sticky;
   bottom: 0;
   padding: 12px 14px;
-  border-radius: var(--radius-md, 12px);
+  border-radius: var(--radius-md);
   border: 1px solid var(--border-l1);
   background: var(--bg-layer-1);
 }
 .cf-foot-tip {
-  font-size: 0.78rem;
+  font-size: var(--fs-body-sm);
   color: var(--text-tertiary);
   line-height: 1.6;
 }
@@ -1487,25 +1913,24 @@ onBeforeUnmount(() => {
   color: var(--accent-text);
 }
 .cf-foot-ops {
-  margin-left: auto;
   display: flex;
   gap: 10px;
 }
 
-/* 离开确认文案 */
+/* Leave confirmation copy */
 .cf-leave-text {
   margin: 0;
-  font-size: 0.86rem;
+  font-size: var(--fs-body);
   line-height: 1.75;
   color: var(--text-regular);
 }
 
-/* 阶段切换动效：只做位移 + 透明度，降级后无动画 */
+/* Stage swap animation: transform and opacity only, gone when reduced motion is requested */
 .cf-swap-enter-active,
 .cf-swap-leave-active {
   transition:
-    opacity 0.2s ease,
-    transform 0.24s cubic-bezier(0.22, 0.8, 0.3, 1);
+    opacity var(--duration-control) var(--ease-standard),
+    transform var(--duration-panel) cubic-bezier(0.22 var(--ease-standard), 0.8, 0.3, 1);
 }
 .cf-swap-enter-from {
   opacity: 0;
@@ -1516,15 +1941,15 @@ onBeforeUnmount(() => {
   transform: translateY(-4px);
 }
 
-/* 窄屏：两栏合并成单列，卡片恢复「内容高度」，纵向滚动交给主体区（外壳仍不滚动）。
-   必须写在这里（基础规则之后）：同权重下后写者生效，写在前面的媒体查询会被
-   .cf-section / .cf-panel 的 flex 与 overflow 覆盖，窄屏就会出现卡内二次滚动。 */
+/* Narrow screens: the two columns merge into one and cards fall back to content height, while the
+   main area takes over the vertical scroll. This block must stay after the base rules, because an
+   earlier media query loses to the flex and overflow of .cf-section and .cf-panel at equal weight */
 @media (max-width: 900px) {
   .cf-body {
     overflow-y: auto;
   }
-  /* 栅格换成纵向 flex：两栏各自按内容高度排，撑开主体区由它滚动，
-     不会再出现「格子被压扁 → 卡内二次滚动」 */
+  /* Switch the grid to a column flex: each column keeps its content height and the main area
+     scrolls, so a squashed grid cell cannot create a second scrollbar inside a card */
   .cf-body.is-split {
     display: flex;
     flex-direction: column;
@@ -1561,21 +1986,18 @@ onBeforeUnmount(() => {
   .cf-scale {
     grid-template-columns: 1fr;
   }
-  .cf-steps-tip {
-    display: none;
-  }
 }
 
-/* 手机竖屏：底部操作条从「提示 + 右侧按钮」改成「提示在上、按钮铺满」，
-   否则 390px 下两颗中文按钮会把提示文字挤成两行、按钮还剩半截 */
+/* Phone portrait: the bottom bar stacks full width buttons with the tip below, because at 390px
+   two buttons in one row squeeze the tip onto two lines and clip the buttons */
 @media (max-width: 560px) {
   .cf-foot {
     flex-direction: column;
     align-items: stretch;
-    gap: 10px;
+    gap: 8px;
   }
   .cf-foot-ops {
-    margin-left: 0;
+    width: 100%;
   }
   .cf-foot-ops :deep(.el-button) {
     flex: 1 1 0;

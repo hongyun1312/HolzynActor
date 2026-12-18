@@ -19,8 +19,8 @@
 package com.holzyn.actor.domain.growth.lineage;
 
 import com.holzyn.actor.domain.growth.config.GrowthProperties;
-import com.holzyn.actor.shared.dto.NpcDiagnosticView;
-import com.holzyn.actor.shared.port.CharacterCommandPort;
+import com.holzyn.actor.shared.dto.character.NpcDiagnosticView;
+import com.holzyn.actor.shared.port.character.CharacterCommandPort;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -37,7 +37,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
 /**
- * 成长档案补齐单测（M1 验收）。
+ * 成长档案补齐单测（验收）。
  *
  * <p>守的是一条很死的东西：<b>同一角色、同一世界，补齐结果必须每次都一样</b>。
  * 否则重复启动补齐会把角色年龄改来改去（今年 34 明年 41），家谱跟着抖动。</p>
@@ -62,7 +62,14 @@ class ProfileCompletionServiceTest {
     /** 27 列投影：只填本测试关心的列，其余 null（未建档口径）。 */
     private static NpcDiagnosticView view(Long id, String name, String title, Integer importance,
                                           String gender, Integer age, Long birth, String stage) {
-        return new NpcDiagnosticView(id, 1L, name, "special", title, null, null, gender, null, null,
+        return viewOfType("special", id, name, title, importance, gender, age, birth, stage);
+    }
+
+    /** 同上，可指定角色类型（special / common）：两类群体的年龄分布不同。 */
+    private static NpcDiagnosticView viewOfType(String type, Long id, String name, String title,
+                                               Integer importance, String gender, Integer age, Long birth,
+                                               String stage) {
+        return new NpcDiagnosticView(id, 1L, name, type, title, null, null, gender, null, null,
                 null, null, age, birth, stage, null, importance, null, null, null, null, null, null, null,
                 null, null, null);
     }
@@ -112,9 +119,40 @@ class ProfileCompletionServiceTest {
     }
 
     @Test
+    @DisplayName("无称谓线索时按群体铺开：核心角色偏年轻，普通居民带老年")
+    void generalPopulationIsYoungWhereThePlayerLooks() {
+        int castYoung = 0;
+        int castTotal = 200;
+        int residentYoung = 0;
+        int residentOld = 0;
+        int residentTotal = 200;
+        for (int i = 0; i < 200; i++) {
+            String name = "村民" + i;
+            int castAge = ProfileCompletionService.inferAge(
+                    viewOfType("special", (long) i, name, null, 3, null, null, null, null), 5L);
+            if (castAge >= 18 && castAge <= 25) {
+                castYoung++;
+            }
+            int residentAge = ProfileCompletionService.inferAge(
+                    viewOfType("common", (long) i, name, null, 3, null, null, null, null), 5L);
+            if (residentAge >= 18 && residentAge <= 28) {
+                residentYoung++;
+            }
+            if (residentAge >= 56) {
+                residentOld++;
+            }
+        }
+        assertTrue(castYoung >= castTotal * 0.55,
+                "核心角色的兜底年龄应以青年为主，实际 " + castYoung + "/" + castTotal);
+        assertTrue(residentYoung >= residentTotal * 0.25 && residentYoung <= residentTotal * 0.6,
+                "普通居民的年轻占比应落在四成附近，实际 " + residentYoung + "/" + residentTotal);
+        assertTrue(residentOld >= residentTotal * 0.05,
+                "普通居民里必须有老人，否则村里没有长辈，实际 " + residentOld + "/" + residentTotal);
+    }
+
+    @Test
     @DisplayName("年龄永远落在合法区间（6~88）")
-    void ageAlwaysInRange() {
-        String[] names = {"王五", "长", "非常非常长的名字", "123", "无名氏"};
+    void ageAlwaysInRange() {        String[] names = {"王五", "长", "非常非常长的名字", "123", "无名氏"};
         for (String n : names) {
             for (int importance = 1; importance <= 5; importance++) {
                 int age = ProfileCompletionService.inferAge(ch(1, n, null, importance), 42L);

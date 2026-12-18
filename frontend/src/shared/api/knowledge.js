@@ -16,7 +16,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-// 知识库功能域 API：文档 / 上传 / 向量化 / RAG 检索（R6-A3：换成生成客户端）
+// 知识库功能域 API：文档 / 上传 / 向量化 / RAG 检索（换成生成客户端）
 import { configuration, unwrap } from './client'
 import http from './http'
 import { KnowledgeApi } from './generated/api/knowledge-api'

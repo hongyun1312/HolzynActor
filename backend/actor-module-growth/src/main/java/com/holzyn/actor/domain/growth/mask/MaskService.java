@@ -19,6 +19,7 @@
 package com.holzyn.actor.domain.growth.mask;
 
 import com.holzyn.actor.shared.util.NpcRefs;
+import com.holzyn.actor.shared.util.PromptSections;
 import com.holzyn.actor.domain.growth.config.GrowthProperties;
 import com.holzyn.actor.domain.growth.evolution.GrowthShiftLog;
 import com.holzyn.actor.domain.growth.evolution.GrowthShiftLogRepository;
@@ -26,11 +27,11 @@ import com.holzyn.actor.domain.growth.metrics.GrowthMetricsService;
 import com.holzyn.actor.domain.growth.persona.PersonaDims;
 import com.holzyn.actor.domain.growth.persona.PersonaJson;
 import com.holzyn.actor.domain.growth.persona.PersonaProfile;
-import com.holzyn.actor.shared.dto.NpcDiagnosticView;
-import com.holzyn.actor.shared.dto.NpcStateDiagnosticView;
-import com.holzyn.actor.shared.port.NpcDiagnosticsPort;
-import com.holzyn.actor.shared.port.NpcStatePort;
-import com.holzyn.actor.shared.port.SandboxSsePort;
+import com.holzyn.actor.shared.dto.character.NpcDiagnosticView;
+import com.holzyn.actor.shared.dto.character.NpcStateDiagnosticView;
+import com.holzyn.actor.shared.port.character.NpcDiagnosticsPort;
+import com.holzyn.actor.shared.port.character.NpcStatePort;
+import com.holzyn.actor.shared.port.map.SandboxSsePort;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -434,40 +435,41 @@ public class MaskService {
             return "";
         }
         StringBuilder sb = new StringBuilder();
-        sb.append("【内心与表达】\n");
-        sb.append("内心真实情绪：愉悦 ").append(fmt(r.realPleasure()))
-                .append(" / 唤醒 ").append(fmt(r.realArousal()))
-                .append(" / 支配 ").append(fmt(r.realDominance()))
-                .append("（内心真实感受，除非破绽，否则不直接外露）\n");
-        sb.append("表达情绪：愉悦 ").append(fmt(r.expressedPleasure()))
-                .append(" / 唤醒 ").append(fmt(r.expressedArousal()))
-                .append(" / 支配 ").append(fmt(r.expressedDominance()))
-                .append("（当前情境下对外呈现，表达应与之相符）\n");
+        sb.append(PromptSections.INSIDE_VS_SHOWN).append('\n');
+        sb.append("Feeling inside: pleasure ").append(fmt(r.realPleasure()))
+                .append(" / arousal ").append(fmt(r.realArousal()))
+                .append(" / dominance ").append(fmt(r.realDominance()))
+                .append(" (the genuine feeling, not shown openly unless the mask slips)\n");
+        sb.append("Feeling shown: pleasure ").append(fmt(r.expressedPleasure()))
+                .append(" / arousal ").append(fmt(r.expressedArousal()))
+                .append(" / dominance ").append(fmt(r.expressedDominance()))
+                .append(" (what is presented in this situation; the expression should match it)\n");
         List<String> names = new ArrayList<>();
         for (String c : r.contexts()) {
             if (MaskContextCode.PUBLIC_PLACE.equals(c) || MaskContextCode.PRIVATE_PLACE.equals(c)) {
-                continue; // 场合码并入情境名展示
+                continue; // setting codes are shown as part of the situation name
             }
             names.add(MaskContextCode.labelOf(c));
         }
         if (names.isEmpty()) {
-            names.add("独处/无对象");
+            names.add("alone, no one to face");
         }
-        sb.append("当前面具情境：").append(String.join("、", names))
-                .append("（").append(MaskContextCode.labelOf(r.contexts().get(0))).append("）")
-                .append("｜抑制强度 ").append(pct(r.suppression()));
+        sb.append("Current mask situation: ").append(String.join(", ", names))
+                .append(" (").append(MaskContextCode.labelOf(r.contexts().get(0))).append(")")
+                .append(" | suppression ").append(pct(r.suppression()));
         if (r.breach()) {
-            sb.append("｜破绽命中：").append(r.breachTrigger()).append("（抑制 −").append(pct(r.breachDrop())).append("）");
+            sb.append(" | mask slipped on: ").append(r.breachTrigger())
+                    .append(" (suppression -").append(pct(r.breachDrop())).append(")");
         }
         sb.append("\n");
         // 允许/禁止表达（当前情境取第一个有效情境码的清单；避免超长——单段 ≤2 行）
         String allow = joinedExpressions(projectId, selfRef, r.contexts(), true);
         String forbid = joinedExpressions(projectId, selfRef, r.contexts(), false);
         if (!allow.isBlank()) {
-            sb.append("允许表达：").append(allow).append("\n");
+            sb.append("Allowed to show: ").append(allow).append("\n");
         }
         if (!forbid.isBlank()) {
-            sb.append("禁止表达：").append(forbid).append("\n");
+            sb.append("Must not show: ").append(forbid).append("\n");
         }
         return sb.toString().trim();
     }

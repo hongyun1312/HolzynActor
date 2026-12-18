@@ -104,4 +104,38 @@ public record WorldInitStepVO(
         return new WorldInitStepVO(step.code(), step.label(), step.index(), step.required(), step.desc(),
                 shown, satisfied, itemCount, shownMessage, attemptCount, finishedAt);
     }
+
+    /**
+     * Same as {@link #of} but with the label and guidance in the given language.
+     *
+     * <p>The wizard rail and the guidance panel render these strings, so an English interface must not
+     * receive the Chinese ones.</p>
+     *
+     * @param step step definition
+     *
+     * @param language language to render in, null treated as the default
+     *
+     * @param status stored status, null treated as pending
+     *
+     * @param satisfied whether live data already satisfies the step
+     *
+     * @param itemCount produced items
+     *
+     * @param message result explanation
+     *
+     * @param attemptCount number of runs
+     *
+     * @param finishedAt completion time
+     *
+     * @return step view
+     */
+    public static WorldInitStepVO of(WorldInitStep step,
+                                     com.holzyn.actor.shared.view.ContentLanguage language,
+                                     String status, boolean satisfied, int itemCount, String message,
+                                     int attemptCount, LocalDateTime finishedAt) {
+        WorldInitStepVO vo = of(step, status, satisfied, itemCount, message, attemptCount, finishedAt);
+        return new WorldInitStepVO(vo.code(), step.label(language), vo.index(), vo.required(),
+                step.desc(language), vo.status(), vo.satisfied(), vo.itemCount(), vo.message(),
+                vo.attemptCount(), vo.finishedAt());
+    }
 }

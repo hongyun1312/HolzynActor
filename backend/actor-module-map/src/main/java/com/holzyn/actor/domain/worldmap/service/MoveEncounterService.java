@@ -18,22 +18,23 @@
 
 package com.holzyn.actor.domain.worldmap.service;
 
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiChatResult;
-import com.holzyn.actor.shared.dto.AiUsageRecord;
-import com.holzyn.actor.shared.dto.CharacterProfileView;
-import com.holzyn.actor.shared.dto.CharacterRelationView;
-import com.holzyn.actor.shared.dto.PromptVars;
-import com.holzyn.actor.shared.port.AgentContextPort;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
+import com.holzyn.actor.shared.dto.ai.AiUsageRecord;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
+import com.holzyn.actor.shared.dto.character.CharacterRelationView;
+import com.holzyn.actor.shared.dto.platform.PromptVars;
+import com.holzyn.actor.shared.port.agent.AgentContextPort;
 import com.holzyn.actor.shared.port.AiGateway;
-import com.holzyn.actor.shared.port.AiRoutePort;
+import com.holzyn.actor.shared.port.ai.AiRoutePort;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
 import com.holzyn.actor.shared.port.IdentityPort;
 import com.holzyn.actor.shared.port.PromptCatalog;
 import com.holzyn.actor.shared.port.TraceContextPort;
 import com.holzyn.actor.shared.port.UsageMeter;
-import com.holzyn.actor.shared.port.WorldRuntimePort;
+import com.holzyn.actor.shared.port.world.WorldRuntimePort;
 import com.holzyn.actor.shared.util.JsonUtil;
+import com.holzyn.actor.shared.util.PromptPhrases;
 import com.holzyn.actor.domain.sandbox.service.WorldSandboxSseHub;
 import com.holzyn.actor.domain.worldmap.config.WorldMapProperties;
 import com.holzyn.actor.domain.worldmap.entity.ActorMovement;
@@ -49,34 +50,42 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 
 /**
- * 途中可遇可交互服务（位置移动与地图生成系统 · M3 §4.6）——途中轻量交互统一入口。
- * <p>职责：移动者途中迎面遇到他角色时，<b>是否停下搭话由 AI 决定</b>——
- * 轻量即时决策 {@code scene=move_encounter}（SCHEMA_JSON，输出 {@code {greet:"一句话", stop:false}}）；
- * <b>冷却</b>（每角色每游戏小时 ≤N 次，{@code holzyn.actor.world-map.encounter-cooldown-game-hours}
- * 默认 1，防刷屏；进程内内存，对齐 {@code RealTimeDecisionService} 冷却模式）；
- * {@code stop=true} 才打断移动进入对话/群聊；<b>失败 fail-open</b>（不交互继续走）；普通 NPC 不主动
- * 发起 AI 交互。</p>
- * <p>⚠️ 本服务<b>含 AI 调用</b>——公开方法一律<b>不带 @Transactional</b>（AiCallOutsideTransactionTest
- * 守护）；AI 判定在虚拟线程异步执行（不阻塞 MovementService.tick 引擎热路径），落库分层由各仓库
- * 短事务承担。冷却存储进程内（ConcurrentHashMap），单实例运行约定下重启丢失可接受（零新表）。</p>
- * <p>触发接线：{@link MovementService#tick} 途中检测（移动者当前位置附近有其他角色，
- * {@code WorldMapQueryService.nearbyRefs} 命中）→ {@link #maybeEncounter}（异步判定）。
- * 交互结果：SSE {@code npc:encounter}（greet 文本）+ 事件落库（kind=move_encounter，§4.7）+ 可打断。</p>
+ * Passing encounters: the single entry point for light interaction while a character is walking.
+ *
+ * <p>When a mover comes across another character, whether to stop and talk is decided by the model
+ * through {@code scene=move_encounter} (SCHEMA_JSON, output {@code {greet:"...", stop:false}}).
+ * Two cooldowns bound the cost and the noise: one per character per game hour
+ * ({@code holzyn.actor.world-map.encounter-cooldown-game-hours}, default 1) and one per unordered
+ * pair per game day, which mirrors the daily idempotency key of the {@code move_encounter} event.
+ * Only {@code stop=true} interrupts a movement; any failure fails open and the character walks on.
+ * Ordinary residents never start an AI interaction.</p>
+ *
+ * <p>This service makes AI calls, so its public methods carry no {@code @Transactional}
+ * (guarded by {@code AiCallOutsideTransactionTest}); the judgement runs on a virtual thread and
+ * never blocks the engine tick. Cooldowns live in process memory
+ * ({@code ConcurrentHashMap}); losing them on restart is acceptable under the single-instance
+ * assumption and needs no extra table.</p>
+ *
+ * <p>Wiring: {@link MovementService#tick} detects a nearby character
+ * ({@code WorldMapQueryService.nearbyRefs}) and calls {@link #maybeEncounter}. The outcome is an
+ * SSE {@code npc:encounter}, an event row of kind {@code move_encounter}, and an optional
+ * movement interrupt.</p>
  */
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class MoveEncounterService {
 
-    /** AI 调用场景（trace/用量记账，对齐内置模板编码） */
+    /** AI scene for tracing and usage metering; mirrors the built-in prompt template code. */
     public static final String SCENE_MOVE_ENCOUNTER = "move_encounter";
 
-    /** SSE 事件名：途中交互（npc:encounter） */
+    /** SSE event name for a passing encounter. */
     public static final String EVENT_NPC_ENCOUNTER = "npc:encounter";
 
-    /** 冷却 Map 条目上限（防长期运行内存膨胀） */
+    /** Upper bound on each cooldown map, so a long run cannot grow them without limit. */
     private static final int COOLDOWN_CACHE_LIMIT = 5000;
 
     private final WorldMapProperties properties;
@@ -90,54 +99,57 @@ public class MoveEncounterService {
     private final TraceContextPort traceContextPort;
     private final ObjectMapper objectMapper;
 
-    /** 沙盘 SSE Hub（npc:encounter 广播；@Lazy 破环——Hub→沙盘服务→MovementService→本服务，null=跳过） */
+    /** Sandbox SSE hub; @Lazy breaks the hub → sandbox service → MovementService → here cycle. Null skips. */
     @org.springframework.context.annotation.Lazy
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private WorldSandboxSseHub sandboxHub;
 
     /**
-     * 世界时钟（冷却时间基准=引擎推进位置；null=未装配冷却按 0 基准防同刻重复）。
+     * Engine clock, used as the cooldown baseline; a null port falls back to a zero baseline so two
+     * encounters in the same tick still collapse.
      *
-     * <p><b>：{@code @Lazy} 破环</b>——{@code WorldRuntimePort} 的实现依赖 {@code WorldEngine}，
-     * 引擎构造链又经 npc 状态服务 → 移动端口 → 本服务。</p>
+ * <p>@Lazy breaks the cycle that bit: the WorldRuntimePort implementation depends 
+     * WorldEngine, whose construction chain runs through the npc state service into the movement
+     * port and then into this service.</p>
      */
     @org.springframework.context.annotation.Lazy
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @org.springframework.beans.factory.annotation.Autowired
     private WorldRuntimePort worldRuntimePort;
 
     /**
-     * 统一 AI 上下文注入端口（途中交互属「角色视角」判定——AI 以移动者视角判断是否停下搭话，
-     * 前置世界观简报 + 移动者角色核心卡；null=未装配跳过注入，不影响原调用）
+     * Shared AI context injection. A passing encounter is judged from the mover's point of view, so
+     * it needs the worldview brief plus the mover's core card. Null or failure adds nothing.
      */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    @org.springframework.beans.factory.annotation.Autowired
     private AgentContextPort agentContextPort;
 
-    /** 场景路由（move_encounter 档位覆盖；null=未装配走默认档位） */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    /** Scene routing, so the move_encounter tier can override the caller's maxTokens. Null uses the default. */
+    @org.springframework.beans.factory.annotation.Autowired
     private AiRoutePort aiRoutePort;
 
-    /** 异步虚拟线程执行器（AI 判定不阻塞引擎热路径） */
+    /** Virtual-thread executor: the AI judgement must never block the engine tick. */
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
 
-    /** 冷却 Map：projectId:npcRef → 上次触发游戏小时（每游戏小时 ≤N 次） */
+    /** projectId:npcRef → the game hour of the last trigger, one meeting per character per hour. */
     private final Map<String, Long> lastEncounterHour = new ConcurrentHashMap<>();
 
-    // ==================== 触发入口 ====================
+    /**
+     * Pair Map: projectId:pairKey → the game day on which that pair already met.
+     *
+     * <p>Why it exists next to {@link #lastEncounterHour}: the mover cooldown is per character, so
+     * two people walking the same road kept meeting once an hour and the reader saw the same
+     * sentence replayed four or five times a day. The event row was already deduplicated per pair
+     * per day, but the AI call, the speech bubble and the movement interrupt were not. This map
+     * makes the trigger agree with the event layer: one meeting per unordered pair per game day.</p>
+     */
+    private final Map<String, Long> lastPairDay = new ConcurrentHashMap<>();
+
+    // ==================== Trigger entry points ====================
 
     /**
-     * 途中遭遇触发（MovementService.tick 挂钩）：移动者当前位置附近有其他角色 → 异步 AI 判定
-     * 是否停下搭话。冷却检查（每角色每游戏小时 ≤N 次）通过才触发；未装配/开关关/无附近角色/
-     * 冷却期内 → 静默跳过（fail-open）。普通 NPC 不主动发起 AI 交互。
-     *
-     * @param projectId 项目 ID
-     *
-     * @param moverRef 移动者引用（统一 npc:{id}）
-     *
-     * @param sandboxX 移动者当前沙盘坐标 X
-     *
-     * @param sandboxZ 移动者当前沙盘坐标 Z
-     *
-     * @param gameSecond 当前游戏秒（引擎推进位置）
+     * Hook called from MovementService.tick: some character is near the mover, so ask the model
+     * whether to stop and talk. Silent skip when disabled, unwired, nobody nearby, or still cooling
+     * down. Ordinary residents never start an AI interaction.
      */
     public void maybeEncounter(Long projectId, String moverRef, double sandboxX, double sandboxZ,
                                Long gameSecond) {
@@ -149,7 +161,7 @@ public class MoveEncounterService {
             return;
         }
         try {
-            // 附近角色（途中可见：移动者经过沿途区域 → 该区域在场角色可见；排除自身）
+            // Nearby characters along the route; the mover is excluded.
             List<String> nearby = worldMapQueryService.nearbyRefs(projectId, sandboxX, sandboxZ, moverRef, 30);
             if (nearby.isEmpty()) {
                 return;
@@ -161,14 +173,15 @@ public class MoveEncounterService {
     }
 
     /**
-     * 途中遭遇（2026-11-05 拆分）：<b>调用方已经知道附近有谁</b>时直接走这里。
+     * Same decision, but the caller already knows who is nearby.
      *
-     * <p>为什么要拆：沙盘移动不再是权威世界的主通道，权威轨迹（{@code actor_npc_path}）
-     * 的推进方（{@code NpcMovementService}）自己就能算出「附近有谁」——那是米制坐标，
-     * 与沙盘 0..500 完全不同的空间。把「找附近」和「判定是否搭话」分开，
-     * 两套移动引擎才能共用同一段冷却/预算/异步判定逻辑，而不是各写一份。</p>
+ * <p>Split out: sandbox movement is no longer the only path into the world.
+     * NpcMovementService advances the authoritative track (actor_npc_path) in metres and can work
+     * out its own neighbours, a space that has nothing in common with the 0..500 sandbox grid.
+     * Separating "find who is nearby" from "decide whether to talk" lets both movement engines share
+     * one cooldown/budget/async path instead of each keeping its own copy.</p>
      *
-     * @param nearby 附近角色 ref（已排除自身；空=不触发）
+     * <p>{@code nearby} is expected to exclude the mover; an empty list does nothing.</p>
      */
     public void maybeEncounterWith(Long projectId, String moverRef, List<String> nearby,
                                    Long gameSecond) {
@@ -183,7 +196,7 @@ public class MoveEncounterService {
             return;
         }
         try {
-            // 冷却检查（每角色每游戏小时 ≤N 次；同刻/冷却期内跳过）
+            // One meeting per character per game hour; same tick or inside the window is skipped.
             Long hour = currentGameHour(projectId, gameSecond);
             String key = cooldownKey(projectId, moverRef);
             Long last = lastEncounterHour.get(key);
@@ -195,24 +208,44 @@ public class MoveEncounterService {
             }
             if (hour != null) {
                 lastEncounterHour.put(key, hour);
-                enforceCooldownLimit();
+                enforceCooldownLimit(lastEncounterHour);
             }
-            // 异步 AI 判定（虚拟线程；不阻塞引擎 tick）
-            String otherRef = nearby.get(0);
-            executor.execute(() -> evaluateAsync(projectId, moverRef, otherRef, gameSecond));
+            // One meeting per unordered pair per game day: pick the first neighbour this mover has
+            // not met today and reserve it before going async, so the reverse direction (B walking
+            // past A) cannot fire a second AI call in the same tick window.
+            Long day = currentGameDay(projectId, gameSecond);
+            String otherRef = reservePair(projectId, moverRef, nearby, day);
+            if (otherRef == null) {
+                log.debug("[途中交互] 附近角色今日均已相遇，跳过: project={} ref={} nearby={}",
+                        projectId, moverRef, nearby.size());
+                return;
+            }
+            // Off the tick thread. A rejected task must give the pair back, otherwise the day is lost.
+            String pairKey = pairKey(projectId, moverRef, otherRef);
+            try {
+                executor.execute(() -> evaluateAsync(projectId, moverRef, otherRef, gameSecond, pairKey, day));
+            } catch (RejectedExecutionException rejected) {
+                releasePair(pairKey, day);
+                log.warn("[途中交互] 执行器拒绝任务，已释放配对预占: ref={} other={}", moverRef, otherRef);
+            }
         } catch (Exception e) {
             log.warn("[途中交互] 触发失败（fail-open 继续走）: ref={} : {}", moverRef, e.getMessage());
         }
     }
 
-    // ==================== 异步 AI 判定 ====================
+    // ==================== Async judgement ====================
 
     /**
-     * 异步轻量 AI 判定（虚拟线程）：渲染 move_encounter 模板 → AI 输出 {greet, stop} →
-     * 结果应用（SSE npc:encounter + 事件落库 kind=move_encounter + stop=true 打断移动）。
-     * <p>⚠️ 全程无事务（AI 在事务外；落库走仓库短事务）；任何失败 → fail-open（不交互继续走）。</p>
+     * One light judgement on a virtual thread: render move_encounter, read {greet, stop} back, then
+     * broadcast the SSE bubble, persist a move_encounter event and interrupt the walk when stop=true.
+     *
+     * <p>No transaction anywhere, because the AI call must stay outside one (see the class comment);
+     * persistence goes through the repository's short transaction. Any failure fails open, and a
+     * judgement that produced nothing hands the pair back so a later hour can retry.</p>
      */
-    private void evaluateAsync(Long projectId, String moverRef, String otherRef, Long gameSecond) {
+    private void evaluateAsync(Long projectId, String moverRef, String otherRef, Long gameSecond,
+                               String pairKey, Long gameDay) {
+        boolean produced = false;
         try {
             Long userId = identityPort == null ? 1L : identityPort.currentUserId();
             CharacterProfileView mover = characterQueryPort
@@ -234,15 +267,11 @@ public class MoveEncounterService {
             ph.put("relation_hint", relationHint);
             String prompt = promptCatalog.render(userId, projectId,
                     PromptCatalog.CODE_MOVE_ENCOUNTER, PromptVars.fromMap(ph));
-            // 上下文注入（2026-10-07）：途中交互属「角色视角」判定——AI 以移动者视角判断
-            // 是否停下搭话，前置世界观简报 + 移动者角色核心卡（未装配/失败零阻断）
-            String injected = agentContextPort == null ? ""
-                    : agentContextPort.worldContextPrefix(projectId, moverRef);
-            // 批3 决策与感知：途中交互补 段2D 当前世界动态 + 段2E 当前状态（移动者此刻
-            // 时节天气与自身生理/情绪——赶时间的、身体不适的、饿着的决定自然不同；
-            // 未装配/无数据 → 空串零阻断，行为与批3 前一致）
-            String decisionPrefix = agentContextPort == null ? ""
-                    : agentContextPort.decisionStatePrefix(projectId, moverRef, gameSecond);
+            // Mover-side context: worldview brief plus the mover's core card, added.
+            String injected = agentContextPort.worldContextPrefix(projectId, moverRef);
+            // Current world dynamics and state, so weather, mood and hunger can sway the answer;
+            // missing data yields an empty string and changes nothing.
+            String decisionPrefix = agentContextPort.decisionStatePrefix(projectId, moverRef, gameSecond);
             String finalPrompt;
             if (injected.isBlank() && decisionPrefix.isBlank()) {
                 finalPrompt = prompt;
@@ -265,16 +294,13 @@ public class MoveEncounterService {
             }
 
             AiChatRequest req = new AiChatRequest(null, List.of(
-                    new AiChatRequest.ChatMessage("system",
-                            "你只输出严格的 JSON，不输出任何其他文字。"),
+                    new AiChatRequest.ChatMessage("system", PromptPhrases.JSON_ONLY),
                     new AiChatRequest.ChatMessage("user", finalPrompt)),
                     promptCatalog.temperatureOf(SCENE_MOVE_ENCOUNTER),
                     promptCatalog.maxOutputTokensOf(SCENE_MOVE_ENCOUNTER), true);
-            // 路由档位应用（scene=move_encounter 覆盖调用方 maxTokens）
+            // Scene tier for move_encounter overrides the caller's maxTokens.
             AiChatRequest finalReq = req;
-            if (aiRoutePort != null) {
-                finalReq = aiRoutePort.applySceneRoute(req, SCENE_MOVE_ENCOUNTER);
-            }
+            finalReq = aiRoutePort.applySceneRoute(req, SCENE_MOVE_ENCOUNTER);
             AiChatRequest chatReq = finalReq;
             long startMs = System.currentTimeMillis();
             AiChatResult result = traceContextPort.traceAiCall(
@@ -295,11 +321,12 @@ public class MoveEncounterService {
             String greet = node.path("greet").asText("");
             boolean stop = node.path("stop").asBoolean(false);
             log.info("[途中交互] {} 途中遇到 {}：greet={} stop={}", mover.name(), otherName, greet, stop);
-            // SSE npc:encounter（greet 文本；失败隔离）
+            // SSE npc:encounter carries the greet text; failures are isolated from persistence.
             publishEncounter(projectId, moverRef, otherRef, otherName, greet, stop, gameSecond);
-            // 事件落库（kind=move_encounter，§4.7；失败隔离）
+            // Event row, kind=move_encounter; failures are isolated from the rest.
             movementService.publishEncounterEvent(projectId, moverRef, otherRef, otherName, greet, stop, gameSecond);
-            // stop=true → 打断移动进入对话/群聊（§4.6：stop 才打断；失败隔离）
+            produced = true;
+            // Only stop=true interrupts the walk; failures are isolated.
             if (stop) {
                 try {
                     movementService.cancelMove(projectId, moverRef, gameSecond);
@@ -310,12 +337,18 @@ public class MoveEncounterService {
             }
         } catch (Exception e) {
             log.warn("[途中交互] AI 判定失败（fail-open 不交互继续走）: ref={} : {}", moverRef, e.getMessage());
+        } finally {
+            // A failed judgement must not spend the pair for the whole day: release the reservation
+            // so the next hour can try again. Only a published meeting keeps it.
+            if (!produced) {
+                releasePair(pairKey, gameDay);
+            }
         }
     }
 
-    // ==================== 内部工具 ====================
+    // ==================== Internals ====================
 
-    /** SSE npc:encounter 广播（失败隔离）。 */
+    /** Broadcast npc:encounter; failures never reach the caller. */
     private void publishEncounter(Long projectId, String moverRef, String otherRef, String otherName,
                                   String greet, boolean stop, Long gameSecond) {
         try {
@@ -334,36 +367,86 @@ public class MoveEncounterService {
         }
     }
 
-    /** 当前游戏小时（引擎推进位置优先；未装配/失败返回 null=按 0 基准防同刻重复）。 */
+    /** Current game hour, from the engine position first; null means unknown (treated as hour 0). */
     private Long currentGameHour(Long projectId, Long gameSecond) {
         if (gameSecond != null) {
             return Math.floorDiv(gameSecond, 3600L);
         }
         try {
-            if (worldRuntimePort != null) {
-                Long sec = worldRuntimePort.currentGameSecond(projectId);
-                return sec == null ? null : Math.floorDiv(sec, 3600L);
-            }
+            Long sec = worldRuntimePort.currentGameSecond(projectId);
+            return sec == null ? null : Math.floorDiv(sec, 3600L);
         } catch (Exception e) {
             log.debug("[途中交互] 引擎时刻读取失败（按未知）: {}", e.getMessage());
         }
         return null;
     }
 
-    /** 冷却键（projectId:npcRef）。 */
+    /**
+     * Current game day, the same divisor the encounter event uses for its daily idempotency key.
+     * Null when the clock cannot be read, and then the pair rule is skipped rather than blocking.
+     */
+    private Long currentGameDay(Long projectId, Long gameSecond) {
+        Long hour = currentGameHour(projectId, gameSecond);
+        return hour == null ? null : Math.floorDiv(hour, 24L);
+    }
+
+    /** Cooldown key: projectId:npcRef. */
     static String cooldownKey(Long projectId, String npcRef) {
         return projectId + ":" + npcRef;
     }
 
-    /** 冷却 Map 上限保护（防长期运行内存膨胀）。 */
-    private void enforceCooldownLimit() {
-        if (lastEncounterHour.size() > COOLDOWN_CACHE_LIMIT) {
-            lastEncounterHour.clear();
+    /**
+     * Unordered pair key shared with {@link MovementService}, so the trigger and the event row agree
+     * on what "the same pair" means. Both refs are sorted, which also collapses A→B and B→A.
+     */
+    static String pairKey(Long projectId, String refA, String refB) {
+        return projectId + ":" + MovementService.encounterPairKey(refA, refB);
+    }
+
+    /**
+     * Reserve the first neighbour this mover has not met today, in preference order.
+     *
+     * <p>A neighbour already met today is skipped rather than treated as the end of the list, so a
+     * spent pair never costs the mover an afternoon of encounters. Null day keeps the old behaviour
+     * (first neighbour wins) because the pair rule needs a clock. Returns null when every neighbour
+     * is spent.</p>
+     */
+    private String reservePair(Long projectId, String moverRef, List<String> nearby, Long day) {
+        for (String candidate : nearby) {
+            if (candidate == null || candidate.isBlank() || candidate.equals(moverRef)) {
+                continue;
+            }
+            String key = pairKey(projectId, moverRef, candidate);
+            if (day == null) {
+                return candidate;
+            }
+            Long met = lastPairDay.get(key);
+            if (met != null && met == day.longValue()) {
+                continue;
+            }
+            lastPairDay.put(key, day);
+            enforceCooldownLimit(lastPairDay);
+            return candidate;
+        }
+        return null;
+    }
+
+    /** Give back a reservation that produced nothing, so a later hour can retry the same pair. */
+    private void releasePair(String key, Long day) {
+        if (key != null && day != null) {
+            lastPairDay.remove(key, day);
+        }
+    }
+
+    /** Cap on a cooldown map so a long run cannot grow it without limit. */
+    private void enforceCooldownLimit(Map<String, Long> map) {
+        if (map.size() > COOLDOWN_CACHE_LIMIT) {
+            map.clear();
             log.warn("[途中交互] 冷却 Map 超上限清空（防膨胀）");
         }
     }
 
-    /** 关系提示（移动者 ↔ 对方的关系类型/好感；无关系返回空串=路人）。 */
+    /** Relation hint for the prompt (type plus description); empty when the two are strangers. */
     String relationHint(Long projectId, Long moverId, CharacterProfileView other) {
         if (moverId == null || other == null || other.characterId() == null) {
             return "";

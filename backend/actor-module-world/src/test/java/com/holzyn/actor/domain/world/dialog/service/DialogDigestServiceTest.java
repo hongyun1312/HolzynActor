@@ -51,7 +51,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * 对话批量抽取的解析与事实边界测试（V1.2 M1 A8）。
+ * 对话批量抽取的解析与事实边界测试（V1.2 A8）。
  *
  * <p>核心不变量：承诺落 private contract 事实并给双方 knowledge；陈述未命中已知事实时
  * <b>绝不</b>创建/更新事实（谎话不能写成世界真相）。</p>
@@ -205,8 +205,8 @@ class DialogDigestServiceTest {
     void giftGoesThroughEffectApplier() {
         com.holzyn.actor.domain.world.effect.service.EffectApplier applier =
                 mock(com.holzyn.actor.domain.world.effect.service.EffectApplier.class);
-        com.holzyn.actor.shared.port.InventoryPort port =
-                mock(com.holzyn.actor.shared.port.InventoryPort.class);
+        com.holzyn.actor.shared.port.item.InventoryPort port =
+                mock(com.holzyn.actor.shared.port.item.InventoryPort.class);
         ReflectionTestUtils.setField(service, "effectApplier", applier);
         ReflectionTestUtils.setField(service, "inventoryPort", port);
         when(applier.applyWithReport(any(), any())).thenReturn(
@@ -236,8 +236,8 @@ class DialogDigestServiceTest {
     @Test
     @DisplayName("M×I：无效果入口时 GIFT 直连转移（reason=gift）")
     void giftDirectTransfer() {
-        com.holzyn.actor.shared.port.InventoryPort port =
-                mock(com.holzyn.actor.shared.port.InventoryPort.class);
+        com.holzyn.actor.shared.port.item.InventoryPort port =
+                mock(com.holzyn.actor.shared.port.item.InventoryPort.class);
         ReflectionTestUtils.setField(service, "inventoryPort", port);
         DialogClaim claim = new DialogClaim("GIFT", "npc:2", "npc:3", "面包",
                 "面包", "把面包递过去", null, null, null);
@@ -252,10 +252,10 @@ class DialogDigestServiceTest {
     @Test
     @DisplayName("M×I：物品域关闭时 GIFT 不转移（关开关=回基线）")
     void giftSkippedWhenItemDisabled() {
-        com.holzyn.actor.shared.port.InventoryPort port =
-                mock(com.holzyn.actor.shared.port.InventoryPort.class);
-        com.holzyn.actor.shared.port.ItemPolicyPort itemPolicyPort =
-                mock(com.holzyn.actor.shared.port.ItemPolicyPort.class);
+        com.holzyn.actor.shared.port.item.InventoryPort port =
+                mock(com.holzyn.actor.shared.port.item.InventoryPort.class);
+        com.holzyn.actor.shared.port.item.ItemPolicyPort itemPolicyPort =
+                mock(com.holzyn.actor.shared.port.item.ItemPolicyPort.class);
         when(itemPolicyPort.itemEnabled()).thenReturn(false);
         ReflectionTestUtils.setField(service, "inventoryPort", port);
         ReflectionTestUtils.setField(service, "itemPolicyPort", itemPolicyPort);

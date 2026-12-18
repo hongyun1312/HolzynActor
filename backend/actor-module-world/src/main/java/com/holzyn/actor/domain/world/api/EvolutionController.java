@@ -81,7 +81,7 @@ public class EvolutionController {
      */
     @PostMapping("/worlds/{projectId}/evolutions")
     @RequiresModeCapability(value = ModeCapabilities.WORLD_ADVANCE,
-            reason = "演化会话会驱动世界推进，聊天/陪伴模式下不能开启")
+            reason = "演化会话会驱动世界推进，聊天模式下不能开启")
     public R<Map<String, Object>> start(@PathVariable("projectId") Long projectId,
                                         @RequestBody(required = false) Map<String, Object> body) {
         Long userId = currentUserProvider.currentUserId();

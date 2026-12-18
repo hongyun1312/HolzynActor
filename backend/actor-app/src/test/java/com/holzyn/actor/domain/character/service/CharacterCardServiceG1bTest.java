@@ -6,12 +6,12 @@ import com.holzyn.actor.domain.growth.persona.PersonaProfile;
 import com.holzyn.actor.domain.growth.persona.PersonaSchemaValidator;
 import com.holzyn.actor.domain.npc.profile.entity.ActorCharacter;
 import com.holzyn.actor.domain.npc.profile.repository.ActorCharacterRepository;
-import com.holzyn.actor.shared.dto.PersonaBootstrapView;
-import com.holzyn.actor.shared.dto.PersonaMetaView;
-import com.holzyn.actor.shared.dto.PersonaRevisionView;
-import com.holzyn.actor.shared.dto.PersonaValidationView;
+import com.holzyn.actor.shared.dto.growth.PersonaBootstrapView;
+import com.holzyn.actor.shared.dto.growth.PersonaMetaView;
+import com.holzyn.actor.shared.dto.growth.PersonaRevisionView;
+import com.holzyn.actor.shared.dto.growth.PersonaValidationView;
 import com.holzyn.actor.shared.error.BizException;
-import com.holzyn.actor.shared.port.PersonaPort;
+import com.holzyn.actor.shared.port.growth.PersonaPort;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -41,18 +41,21 @@ import com.holzyn.actor.domain.character.service.CharacterCardService;
 import com.holzyn.actor.domain.character.service.CharacterService;
 
 /**
- * CharacterCardService G1b 行为测试（O6 轨道 G1b：档案编辑校验 / 真实版本历史 / 回滚 / AI 补全委托）。
- * <p>职责：验证——</p>
- * <ol>
- *   <li><b>编辑校验</b>：非法 JSON → 400；11 维结构化校验不过（OCEAN 缺失等）→ 400 逐条报错；
- *       合法档案 → savePersona(source=edited, generatedBy=manual)；</li>
- *   <li><b>版本历史</b>：无快照行 → 回退最新一版；有快照行 → 逐行构造 VO（升序）；</li>
- *   <li><b>回滚</b>：目标版本不存在 → 404；存在 → savePersona(source=restored)；</li>
- *   <li><b>AI 补全</b>：委托 PersonaPort.completeMissingDims，未产出返回 null。</li>
- * </ol>
- * <p><b> 起被测依赖是契约（{@link PersonaPort}）而不是四个 growth 服务</b>——
- * 断言从「调了哪个服务」变成「契约上收到了什么参数的哪一次调用」，正是这轮契约化的验收点。</p>
- * <p>所属模块：domain/character/service（测试）。</p>
+ * Behaviour tests of CharacterCardService G1b under O6: profile edit validation, real version history, rollback and the
+ * delegation of AI completion.
+ *
+ * They verify the following. Edit validation rejects illegal JSON with 400, rejects a profile failing the 11-dimension
+ * structural validation such as a missing OCEAN dimension with 400 and per-item error reporting, and accepts a legal
+ * profile through savePersona with source=edited and generatedBy=manual. Version history falls back to the latest
+ * version when no snapshot row exists and otherwise builds a VO per row in ascending order. Rollback answers 404 for a
+ * version that does not exist and otherwise calls savePersona with source=restored. AI completion delegates to
+ * PersonaPort.completeMissingDims and returns null when nothing is produced.
+ *
+ * Since the dependency under test is the PersonaPort contract rather than the four growth services, so the
+ * assertions moved from which service was called to which arguments a given call on the contract received, which is
+ * exactly what the contract round was meant to prove.
+ *
+ * Owning module: domain/character/service, on the test side.
  */
 @ExtendWith(MockitoExtension.class)
 class CharacterCardServiceG1bTest {
@@ -68,7 +71,7 @@ class CharacterCardServiceG1bTest {
 
     private static final long CHAR_ID = 42L;
 
-    /** 基准夹具（合法 11 维档案，可通过校验） */
+    /** Baseline fixture, a legal 11-dimension profile that passes validation. */
     private static final String FIXTURE = "growth/persona_sample_shenyanqiu.json";
 
     @BeforeEach
@@ -76,7 +79,7 @@ class CharacterCardServiceG1bTest {
         service = new CharacterCardService(characterRepository, personaPort, characterService);
     }
 
-    /** 读取基准夹具。 */
+    /** Reads the baseline fixture. */
     private String fixtureJson() throws IOException {
         try (InputStream in = getClass().getClassLoader().getResourceAsStream(FIXTURE)) {
             assertNotNull(in, "基准夹具缺失：" + FIXTURE);
@@ -84,7 +87,7 @@ class CharacterCardServiceG1bTest {
         }
     }
 
-    /** 构造角色行（已建档，persona_version=N）。 */
+    /** Builds a character row that already has a profile at persona_version=N. */
     private ActorCharacter character(int version, String personaJson) {
         ActorCharacter ch = new ActorCharacter();
         ch.setId(CHAR_ID);
@@ -96,12 +99,12 @@ class CharacterCardServiceG1bTest {
         return ch;
     }
 
-    /** 校验通过的投影（真实校验器已经验过同一份夹具，这里只造"通过"这个结果）。 */
+    /** A validation result that passes, since the real validator has already accepted the same fixture and only the passing outcome is needed here. */
     private static PersonaValidationView validView() {
         return new PersonaValidationView(true, true, List.of(), List.of(), 11, 1.0, "11/11 维");
     }
 
-    /** 桩好归属校验与 VO 渲染（toVO 依赖；不桩 findById——toVO 不查库）。 */
+    /** Stubs the ownership check and VO rendering, which toVO relies on; findById is not stubbed because toVO never queries the database. */
     private void stubVoBasics(ActorCharacter ch, String personaJson) {
         when(characterService.requireOwned(CHAR_ID)).thenReturn(ch);
         when(personaPort.personaJsonOf(CHAR_ID)).thenReturn(personaJson);
@@ -110,7 +113,7 @@ class CharacterCardServiceG1bTest {
     }
 
     // ==================================================================================
-    // 编辑校验
+    // Edit validation
     // ==================================================================================
 
     @Test
@@ -130,7 +133,7 @@ class CharacterCardServiceG1bTest {
     void editCardRejectsSchemaViolation() {
         ActorCharacter ch = character(1, null);
         when(characterService.requireOwned(CHAR_ID)).thenReturn(ch);
-        // 合法 JSON 但 personality 维存在且缺 ocean（校验器报 error）
+        // Legal JSON whose personality dimension exists but lacks ocean, which the validator reports as an error
         String bad = "{\"schema_version\":2,\"dims\":{\"personality\":{\"traits_summary\":\"沉稳\"}}}";
         when(personaPort.validate(bad)).thenReturn(new PersonaValidationView(true, false,
                 List.of("personality.ocean 缺失"), List.of(), 1, 0.09, "1/11 维"));
@@ -154,12 +157,13 @@ class CharacterCardServiceG1bTest {
 
         assertNotNull(vo);
         assertEquals(2, vo.version());
-        // 契约面收到的两个来源位就是 legacy 里 profile.setGeneratedBy/Scene(manual) 的那两处
+        // The two source slots received on the contract are the same two places that called
+        // profile.setGeneratedBy and setScene(manual) in the legacy code
         verify(personaPort).savePersona(CHAR_ID, json, "edited", "manual", "manual");
     }
 
     // ==================================================================================
-    // 版本历史
+    // Version history
     // ==================================================================================
 
     @Test
@@ -203,7 +207,7 @@ class CharacterCardServiceG1bTest {
     }
 
     // ==================================================================================
-    // 回滚
+    // Rollback
     // ==================================================================================
 
     @Test
@@ -235,7 +239,7 @@ class CharacterCardServiceG1bTest {
     }
 
     // ==================================================================================
-    // AI 补全缺失维
+    // AI completion of missing dimensions
     // ==================================================================================
 
     @Test
@@ -254,7 +258,7 @@ class CharacterCardServiceG1bTest {
     }
 
     // ==================================================================================
-    // 依赖的私有工具（PersonaJson 可解析性）
+    // Private helpers of the dependency: whether PersonaJson can be parsed
     // ==================================================================================
 
     @Test

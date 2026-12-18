@@ -19,8 +19,9 @@
 package com.holzyn.actor.domain.dialogue.service;
 
 import com.holzyn.actor.shared.error.AiCallException;
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiUsage;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiUsage;
+import com.holzyn.actor.shared.util.DialogueFormat;
 import com.holzyn.actor.shared.util.TokenEstimator;
 import com.holzyn.actor.shared.port.AiGateway;
 import com.holzyn.actor.shared.error.BizException;
@@ -32,7 +33,7 @@ import com.holzyn.actor.domain.dialogue.entity.ActorDialogueSession;
 import com.holzyn.actor.domain.dialogue.vo.DialogueGroupMemberVO;
 import com.holzyn.actor.shared.util.MemoryDedup;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
-import com.holzyn.actor.shared.dto.AiUsageRecord;
+import com.holzyn.actor.shared.dto.ai.AiUsageRecord;
 import com.holzyn.actor.shared.port.UsageMeter;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -42,151 +43,172 @@ import org.springframework.stereotype.Service;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import com.holzyn.actor.domain.dialogue.service.DialogueGroupService;
 import com.holzyn.actor.domain.dialogue.service.DialogueMessageService;
 import com.holzyn.actor.domain.dialogue.service.DialogueSessionService;
 
 /**
- * 对谈群聊回复编排（AI 调用，<b>不得带 {@code @Transactional}</b>）。
- * <p>职责（设计 §6.4/§8.2）：玩家发言 → <b>编排在场角色回应</b>——清醒成员按「贡献度」择人
- * （V1.3 修 D15：不再全员固定轮转，可沉默、可乱序、可互相接话），<b>每回应独立 AI 调用</b>
- * （复用单聊回应生成形态，串行流式，各自上下文=本人角色卡 + 场景段 + 刚才的话头（大意）
- * + 本群聊历史）；角色可接玩家的话、也可接其他角色的话（历史自然搭话）。</p>
- * <p><b>护栏（复用既有群聊编排 F1~F5 根治经验）</b>：</p>
- * <ul>
- *   <li>清醒过滤：睡着成员跳过（{@code DialogueGroupService.awakeMembers}，fail-open）；</li>
- *   <li>连选守卫：上一条群聊发言者与本轮成员相同 → 跳过（防自言自语/复读）；</li>
- *   <li>无进展检测：生成内容与最近一条群聊消息 Dice 重叠 ≥ {@value #NO_PROGRESS_DICE} → 跳过不落库；</li>
- *   <li>预算：每轮成员回应上限 {@value #ROUND_MEMBER_CAP}；</li>
- *   <li>失败跳过继续：单成员 AI 失败 → 该成员 error 事件，整轮继续（F2）；</li>
- *   <li>停止语义：流式期间连接断开 → 终止本轮不落库。</li>
- * </ul>
- * <p><b>SSE 事件契约（群聊）</b>：{@code meta(sessionId/type=group/total)} →
- * 每成员 {@code group-member(index/total/characterRef/characterName)} →
- * {@code token(delta/characterRef)*} → {@code group-member-done(messageId/content/characterRef/characterName/seq)}
- * ｜ {@code error(memberRef/message)} → 整轮 {@code done(sessionId/replied/skipped/failed)}。</p>
- * <p><b>架构不变量</b>：本服务含 AI 调用，不得带 {@code @Transactional}
- * （由 {@code AiCallOutsideTransactionTest.dialogueGroupChatIsNotTransactional} 反射断言守护）；
- * 落库全部委托 {@link DialogueMessageService}（短事务）；成员读取走 {@link DialogueGroupService}（零 AI）。</p>
+ * Group chat reply orchestration. Contains AI calls, so it must never carry {@code @Transactional}.
+ *
+ * A player turn is answered by a subset of the awake roster picked by contribution, so members may
+ * stay silent, speak out of order, or answer each other. Every reply is its own AI call with its own
+ * context (own card + scene + gist of the last turn + group history), streamed one after another.
+ *
+ * Guards: asleep members are skipped; the member who spoke last is skipped to prevent monologue
+ * loops; a reply overlapping the previous group message by at least {@value #NO_PROGRESS_DICE} Dice
+ * is dropped instead of stored; a round is capped at {@value #ROUND_MEMBER_CAP} replies; one member
+ * failing only fails that member and the round continues; a dropped connection aborts the round
+ * before anything is stored.
+ *
+ * SSE contract: {@code meta} -> per member {@code group-member} -> {@code token}* ->
+ * {@code group-member-done} or {@code group-member-error} -> one closing {@code done}. A member
+ * error is deliberately not {@code error}: that event is terminal for the client and would abort
+ * the whole round on a single member failure.
+ *
+ * Persisting is delegated to {@link DialogueMessageService} (short transactions) and roster reads
+ * to {@link DialogueGroupService} (no AI).
  */
 @Slf4j
 @Service
 public class DialogueGroupChatService {
 
-    /** 群聊逐角色回复场景码（trace/模板版本留痕）。 */
+    /** Trace scene code for a per-character reply. */
     public static final String SCENE_GROUP_REPLY = "dialogue_group_reply";
 
-    /** 群聊聊天用量记账场景码（UsageMeter 维度；与 trace 场景 dialogue_group_reply 区分） */
+    /** Usage scene code, kept distinct from the trace scene so both dimensions stay readable. */
     public static final String SCENE_USAGE_GROUP = "dialogue_group_chat";
 
-    /** 每轮成员回应上限（护栏预算）。 */
+    /** Hard budget of member replies per round. */
     static final int ROUND_MEMBER_CAP = 6;
 
     /**
-     * 每轮实际发言人数上限（V1.3 修 D15）。
-     * <p>原实现是「清醒成员全员依次」——4 个人永远按同一顺序各说一句，序列恒定，
-     * 玩家看到的是节拍器。真人围桌聊天一轮只有两三个人接话，其余的听。</p>
+     * Upper bound of members that actually speak in one round. A round of four people answering in
+     * the same order every time reads like a metronome; a real table has two or three join in and
+     * the rest simply listen.
      */
     static final int MAX_REPLIES_PER_ROUND = 4;
 
-    /** 每轮发言人数占在场人数的比例（4 人 → 约 3 人开口）。 */
+    /** Share of the roster expected to speak (about three out of four). */
     static final double REPLY_RATIO = 0.65;
 
-    /** 每轮至少发言人数（≥2 人才有「你一言我一语」）。 */
+    /** Floor of speakers per round; two is the least that feels like a back and forth. */
     static final int MIN_REPLIES_PER_ROUND = 2;
 
-    /** 无进展检测阈值：新回复与最近一条群聊消息 Dice 重叠 ≥ 该值 → 跳过不落库。 */
+    /** Dice overlap above which a reply repeats the previous group message and is dropped. */
     static final double NO_PROGRESS_DICE = 0.9;
 
-    /** 跨说话人照抄判定阈值（连续重合字数；与 {@code TextEcho.DEFAULT_MIN_RUN} 同口径）。 */
+    /** Longest verbatim run tolerated across speakers; same scale as {@code TextEcho.DEFAULT_MIN_RUN}. */
     static final int ECHO_MIN_RUN = 12;
 
-    /** 会话服务（会话隔离校验） */
+    /**
+     * Prompt labels the model sometimes echoes back inside brackets. The dialogue format reads a
+     * bracketed unit as a thought, so an echoed {@code [This turn]} would be stored as the whole
+     * reply and reach the player as an empty bubble. These are scaffolding, never dialogue.
+     */
+    static final Set<String> PROMPT_MARKER_LABELS = Set.of(
+            "this turn", "turn", "scene", "current scene", "current state", "reply");
+
+    /** Session service; validates session ownership and type. */
     @Lazy
     @Autowired(required = false)
     private DialogueSessionService sessionService;
 
-    /** 消息服务（短事务落库） */
+    /** Message service; every write goes through its short transactions. */
     @Autowired(required = false)
     private DialogueMessageService messageService;
 
-    /** 群聊成员服务（场景化成员/清醒过滤） */
+    /** Roster service; scene members and the awake filter. */
     @Lazy
     @Autowired(required = false)
     private DialogueGroupService groupService;
 
-    /** 上下文装配器 */
+    /** Context assembler. */
     @Lazy
     @Autowired(required = false)
     private DialogueContextAssembler assembler;
 
-    /** 玩家-角色关系服务（玩家名） */
+    /** Relation service; resolves the player's display name. */
     @Lazy
     @Autowired(required = false)
     private DialogueRelationService relationService;
 
-    /** 滚动窗口自动摘要服务（M4：群聊轮后触发超窗摘要） */
+    /** Rolling window summarizer, fired after a round once history exceeds the window. */
     @Lazy
     @Autowired(required = false)
     private DialogueSummaryService summaryService;
 
-    /** 用量日志（M5：scene=dialogue_group_chat 记账；：P16 契约） */
-    @Autowired(required = false)
+    /** Usage ledger, scene = {@link #SCENE_USAGE_GROUP}. */
+    @Autowired
     private UsageMeter usageLogService;
 
-    /** 决策链路上下文（P25） */
+    /** Decision trace context. */
     @Autowired
     private TraceContextPort traceContextPort;
 
-    /** 提示词目录（P15） */
+    /** Prompt catalog. */
     @Autowired
     private PromptCatalog promptCatalog;
 
-    /** AI 网关（流式） */
+    /** Streaming AI gateway. */
     @Lazy
-    @Autowired(required = false)
+    @Autowired
     private AiGateway aiChatGateway;
 
-    /** 角色名契约（名字走 P01，不再直连 actor_profile 仓储） */
-    @Autowired(required = false)
+    /** Character names, resolved through the character contract instead of the repository. */
+    @Autowired
     private CharacterQueryPort characterQueryPort;
 
-    /** 关系动力学（V1.1 修 P0-3：群聊内 NPC↔NPC 互动需给关系值留增量；空则跳过。：改 P 关系契约） */
-    @Lazy
-    @Autowired(required = false)
-    private com.holzyn.actor.shared.port.AgentRelationPort relationDynamicsService;
+    /** World output language, deciding the bracket shapes of a stored reply; null keeps Chinese. */
+    private com.holzyn.actor.shared.port.world.WorldSettingPort worldSettingPort;
 
-    /** 单轮互动好感增量（有来回的一轮里双方都发过言 → 各 +1，走既有钳制/事件/状态机）。 */
+    /** Required setter: the port is always wired, and a constructor change would break every construction point. */
+    @org.springframework.beans.factory.annotation.Autowired
+    public void setWorldSettingPort(com.holzyn.actor.shared.port.world.WorldSettingPort port) {
+        this.worldSettingPort = port;
+    }
+
+    /** World output language of a project, Chinese when the setting cannot be read. */
+    private com.holzyn.actor.shared.view.ContentLanguage contentLanguageOf(Long projectId) {
+        if (worldSettingPort == null || projectId == null) {
+            return com.holzyn.actor.shared.view.ContentLanguage.DEFAULT;
+        }
+        try {
+            return worldSettingPort.contentLanguage(projectId);
+        } catch (RuntimeException e) {
+            return com.holzyn.actor.shared.view.ContentLanguage.DEFAULT;
+        }
+    }
+
+    /** Relation dynamics; a null port means no relation delta is written. */
+    @Lazy
+    @Autowired
+    private com.holzyn.actor.shared.port.agent.AgentRelationPort relationDynamicsService;
+
+    /** Affinity added to each pair that both spoke in the same round; clamping stays in the port. */
     static final int GROUP_PAIR_DELTA = 1;
 
-    /** 世界回写（V1.2 M1：dialog 事件/位置/时间；开关关时 no-op） */
+    /** World write-back; a no-op while its switch is off. */
     @Lazy
-    @Autowired(required = false)
-    private com.holzyn.actor.shared.port.WorldDialogPort dialogWorldService;
+    @Autowired
+    private com.holzyn.actor.shared.port.world.WorldDialogPort dialogWorldService;
 
-    /**
-     * 一轮群聊（SSE 串行流式逐角色回应）。
-     *
-     * @param projectId 项目 ID
-     * @param userId    用户 ID
-     * @param sessionId 会话 ID（须为群聊）
-     * @param content   玩家发言（非空）
-     * @param sink      SSE 输出口（群聊事件契约见类注释）
-     */
+    /** One group round: members answer in turn, each streamed to the client as it is produced. */
     public void groupChat(Long projectId, Long userId, Long sessionId, String content, DialogueChatService.SseSink sink) {
         ActorDialogueSession session = sessionService.require(projectId, sessionId);
         if (!"group".equals(session.getType())) {
             throw new BizException(400, "仅群聊会话支持群聊发言");
         }
-        // ① 玩家消息落库（短事务）
+        // Player line is stored first, then read back as history.
         messageService.appendUser(projectId, sessionId, content);
-        // ② 历史（剔除刚落库的本轮发言——防「上一条」误判为自身）
+        // Drop the just-stored player line so it cannot be mistaken for the previous speaker.
         List<ActorDialogueMessage> history = messageService.listEntities(projectId, sessionId);
         if (!history.isEmpty() && "user".equals(history.get(history.size() - 1).getRole())) {
             history = history.subList(0, history.size() - 1);
         }
-        // ③ 成员：清醒过滤（全员不清醒 → 仍按原名单 fail-open 兜底）
+        // Awake roster; when everyone is asleep the full roster answers anyway.
         List<DialogueGroupMemberVO> members = groupService.members(projectId, sessionId);
         List<DialogueGroupMemberVO> awake = groupService.awakeMembers(projectId, sessionId);
         List<DialogueGroupMemberVO> roster = awake.isEmpty() ? members : awake;
@@ -194,7 +216,7 @@ public class DialogueGroupChatService {
             sink.send("error", Map.of("message", "群聊里还没有成员，先换场或拉人"));
             return;
         }
-        // ④ 本轮发言计划（V1.3 修 D15）：不再「全员依次」，改为按贡献度择人 + 乱序 + 允许沉默
+        // Speaking plan: contribution-weighted picks, shuffled order, silence allowed.
         List<String> allNames = members.stream().map(m -> m.characterName() == null
                 ? nameOf(m.characterRef()) : m.characterName()).toList();
         String playerName = assembler == null ? "你" : playerNameOf(userId);
@@ -203,12 +225,12 @@ public class DialogueGroupChatService {
             plan = roster.subList(0, Math.min(MIN_REPLIES_PER_ROUND, roster.size()));
         }
         sink.send("meta", Map.of("sessionId", session.getId(), "type", "group", "total", plan.size()));
-        List<ActorDialogueMessage> running = new ArrayList<>(history); // 本轮已产出回复追加，供后续成员看到
+        List<ActorDialogueMessage> running = new ArrayList<>(history); // replies of this round, visible to later members
         int replied = 0, skipped = 0, failed = 0;
         boolean aborted = false;
         for (int i = 0; i < plan.size() && i < ROUND_MEMBER_CAP; i++) {
             DialogueGroupMemberVO member = plan.get(i);
-            // 连选守卫：上一条群聊发言者与本人相同 → 跳过（防自言自语/复读）
+            // Consecutive-speaker guard: the same member cannot answer twice in a row.
             ActorDialogueMessage last = lastGroupMessage(running);
             if (last != null && member.characterRef().equals(last.getCharacterRef())) {
                 skipped++;
@@ -235,9 +257,9 @@ public class DialogueGroupChatService {
         }
         sink.send("done", Map.of("sessionId", session.getId(), "replied", replied,
                 "skipped", skipped, "failed", failed, "aborted", aborted));
-        // V1.1 修 P0-3：本轮真正来回过的 NPC 对 → 好感增量（此前群聊零写入，关系值恒等于种子值）
+        // Affinity delta for pairs that actually exchanged turns this round.
         applyGroupRelationDelta(projectId, history.size(), running);
-        // M4 长对话滚动窗口自动摘要（done 后触发；超窗才发起 AI 摘要，零开销）
+        // Rolling-window summary, only started once the history is over the window.
         if (summaryService != null) {
             try {
                 summaryService.maybeSummarize(projectId, userId, sessionId);
@@ -245,26 +267,27 @@ public class DialogueGroupChatService {
                 log.warn("[群聊] 自动摘要触发失败（fail-open，不影响本轮回复）: {}", e.getMessage());
             }
         }
-        // V1.2 M1：群聊一轮 → 一条 dialog 汇总事件 + 位置/时间（开关开）
+        // One aggregated dialog event for the world write-back.
         onWorldRound(projectId, userId, session, roster, running);
     }
 
-    /** V1.2 M1：把群聊本轮交给世界回写（摘要取本轮最后一条回复）。 */
+    /** Hands the round to the world write-back, summarizing with the last reply of the round. */
     private void onWorldRound(Long projectId, Long userId, ActorDialogueSession session,
                               List<DialogueGroupMemberVO> roster, List<ActorDialogueMessage> running) {
-        if (dialogWorldService == null || !dialogWorldService.enabled() || session == null) {
+        if (!dialogWorldService.enabled() || session == null) {
             return;
         }
         try {
             List<String> refs = roster.stream().map(DialogueGroupMemberVO::characterRef).toList();
             ActorDialogueMessage lastMsg = running == null || running.isEmpty()
                     ? null : running.get(running.size() - 1);
-            String tail = lastMsg == null || lastMsg.getContent() == null ? "" : gistOf(lastMsg.getContent());
+            String tail = lastMsg == null || lastMsg.getContent() == null ? ""
+                    : gistOf(DialogueFormat.speechOnly(lastMsg.getContent()));
             String summary = "群聊（" + roster.size() + " 人在场）"
                     + (session.getLocationName() == null || session.getLocationName().isBlank()
                     ? "" : "于" + session.getLocationName()) + "：" + tail;
-            com.holzyn.actor.shared.dto.WorldDialogRound round =
-                    new com.holzyn.actor.shared.dto.WorldDialogRound("dialogue", projectId, userId,
+            com.holzyn.actor.shared.dto.world.WorldDialogRound round =
+                    new com.holzyn.actor.shared.dto.world.WorldDialogRound("dialogue", projectId, userId,
                             session.getId(), "dialogue:" + session.getId(), session.getLocationId(),
                             session.getLocationName(), refs,
                             null, summary, lastMsg == null ? null : lastMsg.getId(), null,
@@ -278,18 +301,13 @@ public class DialogueGroupChatService {
     }
 
     /**
-     * 群聊互动关系增量（V1.1 修 P0-3）。
-     * <p>缺陷来源：群聊链路此前完全不写 {@code actor_character_relation}，16 对追踪里 14 对 Δ=0，
-     * 「关系亲密度随互动史惯性演化」因此无法成立。此处只对<b>本轮双方都发过言</b>的 NPC 对给小额增量，
-     * 走既有 {@link com.holzyn.actor.shared.port.AgentRelationPort#applyDialogPairDelta}
-     * （双向对称 + 钳制 + 状态机 + 事件），不新增写入口、不新增表、零 AI 调用。</p>
-     *
-     * @param projectId  项目 ID
-     * @param startIndex 历史长度（{@code running} 中下标小于它的属于本轮之前的旧消息）
-     * @param running    本轮结束后的完整消息序列
+     * Affinity delta for group chat. The group path used to write no relation rows at all, so
+     * tracked pairs kept their seed value forever and "affinity drifts with shared history" could
+     * not hold. Only pairs where both sides spoke this round get the delta, applied through the
+     * existing port (symmetric, clamped, event-emitting): no new writer, no new table, no AI call.
      */
     private void applyGroupRelationDelta(Long projectId, int startIndex, List<ActorDialogueMessage> running) {
-        if (relationDynamicsService == null || projectId == null || running == null || running.isEmpty()) {
+        if (projectId == null || running == null || running.isEmpty()) {
             return;
         }
         Map<String, Integer> speaks = new LinkedHashMap<>();
@@ -303,7 +321,7 @@ public class DialogueGroupChatService {
             }
             speaks.merge(m.getCharacterRef(), 1, Integer::sum);
         }
-        // 只有一个人说话 → 没有「互相回应」，不加
+        // A single speaker has nobody to answer, so there is no pair.
         if (speaks.size() < 2) {
             return;
         }
@@ -321,8 +339,9 @@ public class DialogueGroupChatService {
         }
     }
 
-    /** 单成员回复结果。 */
-    private record Outcome(ActorDialogueMessage message, boolean skippedDup, boolean aborted) {        static Outcome saved(ActorDialogueMessage m) {
+    /** Outcome of one member's reply. */
+    private record Outcome(ActorDialogueMessage message, boolean skippedDup, boolean aborted) {
+        static Outcome saved(ActorDialogueMessage m) {
             return new Outcome(m, false, false);
         }
         static Outcome dup() {
@@ -337,25 +356,13 @@ public class DialogueGroupChatService {
     }
 
     /**
-     * 本轮发言计划（V1.3 修 D15：去节拍器）。
+     * Picks who speaks this round, and in what order.
      *
-     * <p>原实现「清醒成员全员依次」，四个人每轮按同一顺序各说一句，序列恒定——四轮下来
-     * 唯一序列数是 1，读起来像打卡。这里改成真人围桌的规则：</p>
-     * <ol>
-     *   <li><b>点名必答</b>：玩家这轮提到谁的名字，谁一定开口，且排第一；</li>
-     *   <li><b>贡献度择人</b>：没开过口的、隔了几轮没说的加权；刚说过、上一条就是他说的减权；</li>
-     *   <li><b>人数有抖动</b>：按在场人数的 {@value #REPLY_RATIO} 取整后上下浮动一人，
-     *       4 人时通常 2~4 人开口，其余人这轮沉默（沉默是正常的社交行为，不是故障）；</li>
-     *   <li><b>顺序打乱</b>：除点名者外随机排序，避免「沈→林→小翠→周先生」的固定轮转。</li>
-     * </ol>
-     *
-     * @param roster  清醒成员
-     *
-     * @param history 本轮之前的历史（用于判断谁刚说过话）
-     *
-     * @param content 玩家本轮发言（用于识别点名）
-     *
-     * @return 本轮计划发言的成员（顺序即发言顺序；至少 1 人）
+     * Rules, mirroring a real table: whoever the player names always answers and answers first;
+     * members who never spoke, or have been quiet for a few turns, are weighted up, while the one who
+     * just spoke is weighted down; the number of speakers wobbles around {@value #REPLY_RATIO} of the
+     * roster, so silence stays normal instead of looking like a fault; and everyone but the addressed
+     * member is shuffled so the same rotation cannot repeat.
      */
     List<DialogueGroupMemberVO> planRound(List<DialogueGroupMemberVO> roster,
                                           List<ActorDialogueMessage> history, String content) {
@@ -365,7 +372,7 @@ public class DialogueGroupChatService {
         if (roster.size() == 1) {
             return List.of(roster.get(0));
         }
-        // ① 每个成员上次开口的位置（history 下标；没说过为 null）
+        // Where each member last spoke, as a history index; absent means never.
         Map<String, Integer> lastSpokeAt = new LinkedHashMap<>();
         for (int i = 0; i < (history == null ? 0 : history.size()); i++) {
             ActorDialogueMessage m = history.get(i);
@@ -376,7 +383,7 @@ public class DialogueGroupChatService {
         int horizon = history == null ? 0 : history.size();
         ActorDialogueMessage last = lastGroupMessage(history);
         String lastRef = last == null ? null : last.getCharacterRef();
-        // ② 点名识别（玩家这轮提到谁）
+        // Who the player addressed by name, if anyone.
         String addressedRef = null;
         for (DialogueGroupMemberVO m : roster) {
             String name = m.characterName() == null ? nameOf(m.characterRef()) : m.characterName();
@@ -385,7 +392,7 @@ public class DialogueGroupChatService {
                 break;
             }
         }
-        // ③ 权重：没说过 > 隔了几轮 > 刚说过；上一条发言者最低
+        // Weights: never spoke beats long quiet beats just spoke; the last speaker ranks lowest.
         TurnRng rng = new TurnRng(turnSeed(content, history, addressedRef));
         List<ScoredMember> scored = new ArrayList<>();
         for (DialogueGroupMemberVO m : roster) {
@@ -405,7 +412,7 @@ public class DialogueGroupChatService {
             scored.add(new ScoredMember(m, w));
         }
         scored.sort((a, b) -> Double.compare(b.weight(), a.weight()));
-        // ④ 人数：比例取整后 ±1，夹在 [2, cap] 内
+        // Speaker count: ratio rounded, then wobbled by one and clamped to the round budget.
         int cap = Math.min(MAX_REPLIES_PER_ROUND, roster.size());
         int base = (int) Math.round(roster.size() * REPLY_RATIO);
         int k = base + rng.nextInt(3) - 1;
@@ -417,7 +424,7 @@ public class DialogueGroupChatService {
         for (int i = 0; i < k && i < scored.size(); i++) {
             picked.add(scored.get(i).member());
         }
-        // ⑤ 顺序：点名者第一，其余打乱（固定轮转正是要被打散的东西）
+        // Order: the addressed member leads, everyone else is shuffled to break the fixed rotation.
         DialogueGroupMemberVO first = null;
         if (addressedRef != null) {
             for (DialogueGroupMemberVO m : picked) {
@@ -441,11 +448,11 @@ public class DialogueGroupChatService {
     }
 
     /**
-     * 本轮随机种子（V1.3）：由「玩家发言 + 历史长度 + 上一条发言者」派生。
+     * Seed for one round, derived from the player line, the history length and who spoke last.
      *
-     * <p>为什么不用 {@code new Random()}：架构守卫（R17）不允许世界推进路径出现无种子随机源；
-     * 用当轮内容派生种子，既保证同一轮可复现（测试稳定），又让每一轮的人数/顺序随对话内容变化
-     * ——这正是要打散的「固定轮转」。</p>
+     * A seeded generator instead of {@code new Random()}: unseeded randomness is not allowed on world
+     * advance paths, and deriving from the turn keeps a round reproducible in tests while still
+     * varying head count and order with the conversation.
      */
     private static int turnSeed(String content, List<ActorDialogueMessage> history, String addressedRef) {
         int h = 17;
@@ -461,7 +468,7 @@ public class DialogueGroupChatService {
         return h;
     }
 
-    /** 就地洗牌（Fisher–Yates，种子来自 {@link TurnRng}）。 */
+    /** In-place Fisher-Yates shuffle driven by {@link TurnRng}. */
     private static <T> void shuffle(List<T> list, TurnRng rng) {
         for (int i = list.size() - 1; i > 0; i--) {
             int j = rng.nextInt(i + 1);
@@ -472,10 +479,10 @@ public class DialogueGroupChatService {
     }
 
     /**
-     * 轮内确定性随机源（线性同余；零依赖、无 {@code java.util.Random}）。
+     * Deterministic per-round generator (linear congruential, no {@code java.util.Random}).
      *
-     * <p>只用于「这一轮让几个人开口、按什么顺序」这种表现层抖动，不参与世界演化，
-     * 因此不需要加密强度，只需要同参同值、可复现。</p>
+     * Only used for presentation-level jitter such as how many members speak and in which order; it
+     * never touches world evolution, so reproducible values matter far more than statistical quality.
      */
     private static final class TurnRng {
         private int state;
@@ -489,7 +496,7 @@ public class DialogueGroupChatService {
             return (nextInt(1 << 24) & 0xFFFFFF) / (double) (1 << 24);
         }
 
-        /** 0 ≤ x &lt; bound（bound ≤ 0 返回 0） */
+        /** 0 ≤ x &lt; bound; a non-positive bound yields 0. */
         int nextInt(int bound) {
             if (bound <= 0) {
                 return 0;
@@ -500,10 +507,11 @@ public class DialogueGroupChatService {
     }
 
     /**
-     * 本轮提示（D15/D13）：告诉上下文装配器「这一轮该接谁」「能不能多说两句」。
+     * Per-turn hint telling the assembler whom this member should answer and whether it may ramble.
      *
-     * <p>首个发言者永远先接玩家；后续发言者有六成概率去接刚说话的那个角色（NPC 互相搭话），
-     * 四成仍回玩家——这比「四个人依次答玩家」更像一桌人在聊天。</p>
+     * The first speaker always picks up the player; later speakers answer the previous character six
+     * times out of ten and the player otherwise, which reads far more like one table talking than
+     * four people answering the player in turn.
      */
     private DialogueContextAssembler.GroupTurnHint turnHint(DialogueGroupMemberVO member, String content,
                                                             List<ActorDialogueMessage> running, boolean first,
@@ -522,24 +530,24 @@ public class DialogueGroupChatService {
                 }
             }
         }
-        // 每轮至多一人可「多说两句」：固定给最后一位，制造长短错落
+        // At most one member per round gets to say more: the last one, for uneven length.
         return new DialogueContextAssembler.GroupTurnHint(addressed, focus, last && !first);
     }
 
-    /** 带权重的候选成员（发言计划用）。 */
+    /** Candidate member with its selection weight. */
     private record ScoredMember(DialogueGroupMemberVO member, double weight) {
     }
 
     /**
-     * 单成员独立 AI 调用（串行流式生成 → 无进展检测 → 用量记账 → 落库）。
-     * <p>失败 fail-open（F2）：单成员 error 事件，整轮继续。</p>
+     * One member's own AI call: stream, then progress check, usage, persist. A failure only fails
+     * this member and the round continues.
      */
     private Outcome streamMemberReply(Long projectId, Long userId, ActorDialogueSession session,
                                       DialogueGroupMemberVO member, String playerName, String content,
                                       List<ActorDialogueMessage> running, List<String> allNames,
                                       DialogueChatService.SseSink sink,
                                       DialogueContextAssembler.GroupTurnHint hint) {
-        // 上下文装配（本人 L0 稳定前缀 + 群聊 L1 动态段 + 本轮「接谁」提示）
+        // Assembled context: the member's stable prefix plus the group's dynamic part and turn hint.
         DialogueContextAssembler.ComposedContext ctx;
         try {
             ctx = hint == null
@@ -550,11 +558,12 @@ public class DialogueGroupChatService {
         } catch (Exception e) {
             log.warn("[群聊] 上下文装配失败，降级最小上下文: {}", e.getMessage());
             ctx = new DialogueContextAssembler.ComposedContext(
-                    "你是" + member.characterName() + "，绝不能跳出角色。", "【本轮】" + content);
+                    com.holzyn.actor.shared.util.PromptPhrases.stayInCharacter(member.characterName()),
+                    "[This turn] " + content);
         }
-        // 2026-11-04 实测（群聊）：ctx.system() 是每角色恒定的角色卡段，按 system 交给网关会被整体
-        // 后置到最后一条 user 末尾——群聊 prompt 末尾 2,250 字符全是卡，可缓存前缀只剩统一 system+契约，
-        // 实测命中率被压到 44%。合并成单条 user 后，卡段进入「static 前缀 + 卡段」的长前缀。
+        // The card is constant per character, so sending it as a separate system message pushes the
+        // whole card behind the last user block and leaves only the shared prefix cacheable. Merging
+        // both into one user message keeps card and prefix in a single long cacheable head.
         String cardPart = ctx.system() == null || ctx.system().isBlank() ? "" : ctx.system() + "\n\n";
         AiChatRequest request = new AiChatRequest(null,
                 List.of(new AiChatRequest.ChatMessage("user", cardPart + (ctx.user() == null ? "" : ctx.user()))),
@@ -563,6 +572,7 @@ public class DialogueGroupChatService {
         StringBuilder answer = new StringBuilder();
         boolean[] broken = {false};
         AiUsage[] usage = {null};
+        long startedAt = System.nanoTime();
         try {
             traceContextPort.traceScope(SCENE_GROUP_REPLY, NpcRefs.idOf(member.characterRef()), () -> {
                 aiChatGateway.chatCompletionStream(userId, projectId, null, request,
@@ -580,10 +590,10 @@ public class DialogueGroupChatService {
             String msg = e instanceof AiCallException ae && ae.getMessage() != null
                     ? ae.getMessage() : "回复生成失败：" + (e.getMessage() == null ? "未知错误" : e.getMessage());
             log.warn("[群聊] 成员回复失败（跳过继续）: ref={} : {}", member.characterRef(), e.getMessage());
-            sink.send("error", Map.of("memberRef", member.characterRef(), "message", msg));
+            sink.send("group-member-error", Map.of("memberRef", member.characterRef(), "message", msg));
             return Outcome.failed();
         }
-        // 停止语义：连接已断开 → 终止整轮（不落库）
+        // Stop semantics: a dropped connection aborts the round and nothing is stored.
         if (broken[0]) {
             log.info("[群聊] 连接已断开（用户停止），本轮终止不落库: session={}", session.getId());
             return Outcome.abort();
@@ -591,34 +601,48 @@ public class DialogueGroupChatService {
         String text = answer.toString().trim();
         if (text.isBlank()) {
             log.warn("[群聊] 成员回复为空（跳过）: ref={}", member.characterRef());
-            sink.send("error", Map.of("memberRef", member.characterRef(), "message", "回复为空"));
+            sink.send("group-member-error", Map.of("memberRef", member.characterRef(), "message", "回复为空"));
             return Outcome.failed();
         }
-        // V1.3 修 D13/D16：生成后二次清洗（照抄别人的子句剪掉、整场动作旁白限量），
-        // 清洗结果与流式内容不同时推 replace 事件让前端替换气泡文本。
+        // Second pass after generation: echoed clauses are cut and repeated action openers are
+        // limited. When the result differs from what was streamed, the client gets a replace event.
         String cleaned = cleanReply(text, running, member, content);
         if (cleaned.isBlank()) {
             log.info("[群聊] 成员回复整句都是照抄他人（剪枝后为空），跳过不落库: ref={} 原文={}",
                     member.characterRef(), text);
             return Outcome.dup();
         }
-        if (!cleaned.equals(text)) {
+        // A bubble with no speech is not a reply: the model sometimes answers with a truncated
+        // gesture or an echoed prompt label instead of a line. Storing it shows an empty bubble to
+        // the player, so the turn is released to another member instead.
+        if (DialogueFormat.speechOnly(cleaned).isBlank()) {
+            log.info("[群聊] 成员回复没有说话内容（只有动作或提示标记），跳过不落库: ref={} 原文={}",
+                    member.characterRef(), DialogueFormat.normalize(cleaned));
+            return Outcome.dup();
+        }
+        // Canonical form on save: one kind of content per line, in the world's bracket shapes.
+        String canonical = DialogueFormat.normalize(cleaned, contentLanguageOf(projectId));
+        if (!canonical.equals(text)) {
             log.info("[群聊] 成员回复已剪去照抄片段/重复旁白: ref={} 原={} 新={}",
-                    member.characterRef(), text, cleaned);
+                    member.characterRef(), text, canonical);
             sink.send("group-member-replace", Map.of("characterRef", member.characterRef(),
                     "characterName", member.characterName() == null ? "" : member.characterName(),
-                    "content", cleaned));
-            text = cleaned;
+                    "content", canonical));
+            text = canonical;
         }
-        // 无进展检测：与最近一条群聊消息 Dice 重叠 ≥ 阈值 → 跳过不落库（防复读/空转）
+        // Progress check: repeating the previous group message too closely is dropped, not stored.
         ActorDialogueMessage last = lastGroupMessage(running);
-        if (last != null && MemoryDedup.overlapScore(text, last.getContent()) >= NO_PROGRESS_DICE) {
+        if (last != null && MemoryDedup.overlapScore(DialogueFormat.speechOnly(text),
+                DialogueFormat.speechOnly(last.getContent())) >= NO_PROGRESS_DICE) {
             log.info("[群聊] 无进展（与上一条高度重复），跳过不落库: ref={}", member.characterRef());
             return Outcome.dup();
         }
-        // M5 用量记账（scene=dialogue_group_chat；失败仅告警不阻断）
-        recordUsage(userId, projectId, member, request, text, usage[0]);
-        // 落库 + 单成员完成
+        // Latency is measured here because the gateway reports tokens only; without it the usage page
+        // would show a zero duration for every group reply.
+        int elapsedMs = (int) Math.min(Integer.MAX_VALUE, (System.nanoTime() - startedAt) / 1_000_000L);
+        // Usage bookkeeping; a failure is logged and never blocks the reply.
+        recordUsage(userId, projectId, member, request, text, usage[0], elapsedMs);
+        // Persist, then close this member.
         try {
             ActorDialogueMessage saved = messageService.appendGroup(projectId, session.getId(),
                     member.characterRef(), text, null);
@@ -639,43 +663,20 @@ public class DialogueGroupChatService {
     }
 
     /**
-     * 回复清洗（V1.3 修 D13/D16，纯文本、零 AI）。
+     * Cleans a reply before it is stored: echoed clauses are dropped and repeated action openers are
+     * limited. Pure text, no AI. A blank result means the whole reply was somebody else's words.
      *
-     * <p>两层：</p>
-     * <ol>
-     *   <li><b>照抄剪枝</b>：与最近其他角色发言存在 ≥ {@value #ECHO_MIN_RUN} 字连续重合的子句整句删掉
-     *       ——prompt 已经禁止复述，但实测模型仍会把上一句换个称呼搬过来；剪掉比留下回声好。</li>
-     *   <li><b>动作旁白限量</b>：若最近两条群聊发言都以「（…）」动作开头，本条的段首动作也去掉，
-     *       避免整场每句都是「（放下茶碗）…」。</li>
-     * </ol>
-     *
-     * @param text    原始生成文本
-     *
-     * @param running 本轮之前 + 本轮已产出的消息
-     *
-     * @param member  当前发言成员
-     *
-     * @return 清洗后的文本（可能为空串=整句都是别人的话）
+     * The prompt already forbids parroting, yet models still restate the previous line under another
+     * name, and leaving the echo in reads worse than cutting it.
      */
     String cleanReply(String text, List<ActorDialogueMessage> running, DialogueGroupMemberVO member) {
         return cleanReply(text, running, member, null);
     }
 
     /**
-     * 回复清洗（带玩家本轮发言版本）。
-     *
-     * <p>把玩家这轮说的话也纳入「不许照抄」的来源：实测有角色开口就是复读玩家的整句
-     * （「几位都在啊，今儿这雨下得怪。」原样搬一遍再加半句自己的），读起来像回声。</p>
-     *
-     * @param text        原始生成文本
-     *
-     * @param running     本轮之前 + 本轮已产出的消息
-     *
-     * @param member      当前发言成员
-     *
-     * @param playerLine  玩家本轮发言（可空）
-     *
-     * @return 清洗后的文本（可能为空串=整句都是别人的话）
+     * Same as above, also treating the player's line as a source that must not be echoed. Characters
+     * that open by repeating the player verbatim and then add half a sentence of their own read like
+     * a tape running behind.
      */
     String cleanReply(String text, List<ActorDialogueMessage> running, DialogueGroupMemberVO member,
                       String playerLine) {
@@ -698,31 +699,58 @@ public class DialogueGroupChatService {
             if (member.characterRef() != null && member.characterRef().equals(m.getCharacterRef())) {
                 continue;
             }
-            others.add(m.getContent());
+            others.add(DialogueFormat.speechOnly(m.getContent()));
         }
-        String out = com.holzyn.actor.shared.util.TextEcho
-                .stripEchoedClauses(text, others, ECHO_MIN_RUN);
-        return stripRecurringAction(out, running);
+        // Echo detection runs on speech only: a shared gesture is not a repeated line.
+        String speech = DialogueFormat.speechOnly(text);
+        String stripped = com.holzyn.actor.shared.util.TextEcho
+                .stripEchoedClauses(speech, others, ECHO_MIN_RUN);
+        String kept = stripped.equals(speech)
+                ? text : DialogueFormat.compose(null, stripped, firstThought(text));
+        return withoutPromptMarkers(stripRecurringAction(kept, running));
     }
 
     /**
-     * 段首动作旁白限量：最近两条群聊发言都带段首「（…）」时，去掉本条段首动作。
+     * Drops bracketed prompt labels such as {@code [This turn]} from a reply. Returns the input
+     * untouched when no label is present, so clean replies keep their exact shape and callers can
+     * still compare before and after to decide whether a replace event is needed.
      */
+    static String withoutPromptMarkers(String text) {
+        if (text == null || text.isBlank()) {
+            return text == null ? "" : text;
+        }
+        boolean marked = false;
+        String action = "";
+        String thought = "";
+        for (DialogueFormat.Segment segment : DialogueFormat.parse(text)) {
+            String value = segment.text().trim();
+            if (segment.kind() != DialogueFormat.Kind.SPEECH
+                    && PROMPT_MARKER_LABELS.contains(value.toLowerCase(Locale.ROOT))) {
+                marked = true;
+                continue;
+            }
+            if (segment.kind() == DialogueFormat.Kind.ACTION && action.isEmpty()) {
+                action = value;
+            } else if (segment.kind() == DialogueFormat.Kind.THOUGHT && thought.isEmpty()) {
+                thought = value;
+            }
+        }
+        if (!marked) {
+            return text;
+        }
+        return DialogueFormat.compose(action.isEmpty() ? null : action,
+                DialogueFormat.speechOnly(text), thought.isEmpty() ? null : thought);
+    }
+
+    /** Drops the action line when the two previous group lines both carried one. */
     private String stripRecurringAction(String text, List<ActorDialogueMessage> running) {
         if (text == null || text.isBlank()) {
             return "";
         }
-        String trimmed = text.trim();
-        if (!trimmed.startsWith("（") && !trimmed.startsWith("(")) {
-            return trimmed;
+        if (firstAction(text).isBlank()) {
+            return text.trim();
         }
-        int close = trimmed.indexOf('）');
-        int closeAscii = trimmed.indexOf(')');
-        int end = close > 0 ? close : closeAscii;
-        if (end <= 0 || end > 40) {
-            return trimmed;
-        }
-        // 最近两条角色发言的段首是否也带动作
+        // Whether the two most recent character lines also carried an action.
         int withAction = 0;
         int seen = 0;
         for (int i = (running == null ? 0 : running.size()) - 1; i >= 0 && seen < 2; i--) {
@@ -734,19 +762,38 @@ public class DialogueGroupChatService {
                 continue;
             }
             seen++;
-            String c = m.getContent().trim();
-            if (c.startsWith("（") || c.startsWith("(")) {
+            if (!firstAction(m.getContent()).isBlank()) {
                 withAction++;
             }
         }
         if (withAction < 2) {
-            return trimmed;
+            return text.trim();
         }
-        String rest = trimmed.substring(end + 1).trim();
-        return rest.length() < 6 ? trimmed : rest;
+        String speech = DialogueFormat.speechOnly(text);
+        return speech.length() < 6 ? text.trim() : DialogueFormat.compose(null, speech, firstThought(text));
     }
 
-    /** 最近一条群聊/角色消息（空返回 null）。 */
+    /** First action line of a reply, or an empty string. */
+    private static String firstAction(String text) {
+        for (DialogueFormat.Segment segment : DialogueFormat.parse(text)) {
+            if (segment.kind() == DialogueFormat.Kind.ACTION) {
+                return segment.text();
+            }
+        }
+        return "";
+    }
+
+    /** First inner thought of a reply, or an empty string. */
+    private static String firstThought(String text) {
+        for (DialogueFormat.Segment segment : DialogueFormat.parse(text)) {
+            if (segment.kind() == DialogueFormat.Kind.THOUGHT) {
+                return segment.text();
+            }
+        }
+        return "";
+    }
+
+    /** Last character line in the list, or null. */
     private ActorDialogueMessage lastGroupMessage(List<ActorDialogueMessage> list) {
         if (list == null) {
             return null;
@@ -763,12 +810,9 @@ public class DialogueGroupChatService {
         return null;
     }
 
-    /** 用量记账（M5：复用 {@link UsageMeter}，scene=dialogue_group_chat；失败仅告警）。 */
+    /** Usage bookkeeping with scene = {@link #SCENE_USAGE_GROUP}; failures are only logged. */
     private void recordUsage(Long userId, Long projectId, DialogueGroupMemberVO member,
-                             AiChatRequest request, String answer, AiUsage usage) {
-        if (usageLogService == null) {
-            return;
-        }
+                             AiChatRequest request, String answer, AiUsage usage, int durationMs) {
         try {
             Integer in = usage != null && usage.promptTokens() != null ? usage.promptTokens()
                     : TokenEstimator.estimatePromptTokens(request.messages());
@@ -776,21 +820,20 @@ public class DialogueGroupChatService {
                     : TokenEstimator.estimateTokens(answer);
             usageLogService.record(new AiUsageRecord(userId, projectId, NpcRefs.idOf(member.characterRef()),
                     null, null, SCENE_USAGE_GROUP, in, out, usage == null ? null : usage.cacheHitTokens(),
-                    usage == null ? null : usage.cacheMissTokens(), null));
+                    usage == null ? null : usage.cacheMissTokens(), durationMs));
         } catch (Exception e) {
             log.warn("[群聊] 用量记账失败（忽略，不影响回复）: {}", e.getMessage());
         }
     }
 
-    /**
-     * 单句大意（≤24 字）：去掉段首动作括号，跳过开头碎句（V1.3 修 D20 / D35）。
-     */
+    /** One-sentence gist, at most 24 characters, without the leading action parenthesis. */
     private static String gistOf(String text) {
         return com.holzyn.actor.shared.util.TextGist.of(text);
     }
 
-    /** 玩家名（关系服务读取失败回退「你」）。 */
-    private String playerNameOf(Long userId) {        if (relationService == null) {
+    /** Player display name, falling back to the second person when it cannot be read. */
+    private String playerNameOf(Long userId) {
+        if (relationService == null) {
             return "你";
         }
         try {
@@ -801,9 +844,9 @@ public class DialogueGroupChatService {
         }
     }
 
-    /** 角色名（主表直查；失败返回「角色」）。 */
+    /** Character name, falling back to the generic word for a character. */
     private String nameOf(String characterRef) {
-        if (characterQueryPort == null || characterRef == null) {
+        if (characterRef == null) {
             return "角色";
         }
         try {

@@ -1,17 +1,17 @@
-【任务】
-作为「{{world_name}}」世界的城市调度中枢，做一次项目级集体调度：判断此刻世界的整体氛围，为每个主分类分组（如按种族的人群）与每个归属下发本时段的调度指令。
-【输入】
+[Task]
+As the city scheduling hub of the world "{{world_name}}", run one project-level collective scheduling pass: read the world's overall mood at this moment, then issue a directive for this period to every primary-classification group (for example the crowd by race) and to every affiliation.
+[Input]
 
-世界设定：{{world_setting}}
-当前时刻：{{hour}} 点
-主分类字段（{{primary_field}}）分组概况：{{primary_overview}}
-次分类字段（{{secondary_field}}）分组概况：{{secondary_overview}}
-各归属的普通平民概况（人数/职业构成/状态）：{{affiliation_overview}}
-【要求】
-1. primaryGroups 只为概况中出现的主分类分组下发指令，affiliations 只为概况中出现的归属下发指令；名称必须与概况逐字一致。
-2. 两种维度并存互补：按人群（某种族因某事件集会游行）与按归属（不同归属立场不同）；归属维度在主次分类之上独立叠加。
-3. 指令必须符合世界观与该分组或归属的职业、身份、立场构成，不敷衍。
-4. summary 会被注入对话环境，要自然、有世界感。
-【输出】
-只输出一个 JSON 对象：
-{ "summary": "项目整体状态的一句话描述（含时刻/氛围/主要活动，100 字内）", "primaryGroups": [ { "group": "主分类分组名（与概况完全一致）", "directive": "该人群本时段的调度指令（50–100 字，须符合世界观与该人群构成）" } ], "affiliations": [ { "affiliation": "势力或归属名（与概况完全一致）", "directive": "该归属本时段的调度指令（50–100 字，须符合其立场与职业构成）" } ] }
+World setting: {{world_setting}}
+Current hour: {{hour}} o'clock
+Overview of the primary field ({{primary_field}}) groups: {{primary_overview}}
+Overview of the secondary field ({{secondary_field}}) groups: {{secondary_overview}}
+Overview of the ordinary commoners in each affiliation (headcount / occupational mix / state): {{affiliation_overview}}
+[Requirements]
+1. primaryGroups only covers groups that appear in the overview and affiliations only covers affiliations that appear in it; names must match the overview character for character.
+2. The two dimensions coexist and complement each other: by crowd (one race gathering or marching over some event) and by affiliation (different affiliations taking different sides); the affiliation dimension layers independently on top of the primary and secondary classification.
+3. A directive must fit the world setting and the occupational, standing and positional mix of that group or affiliation, and must not be perfunctory.
+4. summary is injected into the conversation environment, so it must read naturally and feel like this world.
+[Output]
+Output a single JSON object:
+{ "summary": "one sentence on the project's overall state (hour / mood / main activity, within 100 characters)", "primaryGroups": [ { "group": "primary group name (exactly as in the overview)", "directive": "the directive for this crowd in this period (50-100 characters, fitting the world and the make-up of the crowd)" } ], "affiliations": [ { "affiliation": "power or affiliation name (exactly as in the overview)", "directive": "the directive for this affiliation in this period (50-100 characters, fitting its position and occupational mix)" } ] }

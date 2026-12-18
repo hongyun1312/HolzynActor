@@ -33,8 +33,9 @@ import com.holzyn.actor.domain.mapgen.repository.ActorNpcRoutineRepository;
 import com.holzyn.actor.domain.mapgen.repository.ActorWorldMapRepository;
 import com.holzyn.actor.domain.mapgen.vo.MapBundleVO;
 import com.holzyn.actor.domain.mapgen.vo.WorldMapOverviewVO;
-import com.holzyn.actor.shared.dto.ClockView;
-import com.holzyn.actor.shared.port.WorldRuntimePort;
+import com.holzyn.actor.shared.dto.world.ClockView;
+import com.holzyn.actor.shared.port.world.WorldRuntimePort;
+import com.holzyn.actor.shared.util.WorldProfile;
 import com.holzyn.actor.domain.worldmap.entity.ActorNpcHome;
 import com.holzyn.actor.domain.worldmap.repository.ActorNpcHomeRepository;
 import lombok.RequiredArgsConstructor;
@@ -95,6 +96,16 @@ public class MapBundleQueryService {
     private com.holzyn.actor.domain.mapnav.service.NpcNavigationService navigationService;
 
     /**
+     * 世界帧只读端口的惰性提供者（天气/气温的权威来源）。
+     *
+     * <p>为什么用 {@code ObjectProvider} 而不是 {@code @Autowired(required=false)} 字段：
+     * 字段注入会被 R03 记成新增违规，而冻结库只减不增（AGENTS §8.1.2）；本类构造点只有
+     * Spring 一处（测试全部 mock 本类），所以走构造器注入 + 惰性取用，缺端口时退回本地派生天气。</p>
+     */
+    private final org.springframework.beans.factory.ObjectProvider<com.holzyn.actor.shared.port.world.WorldFramePort>
+            worldFramePortProvider;
+
+    /**
      * 项目当前地图（最新一行；没有则返回 null）。
      *
      * @param projectId 项目 ID
@@ -120,8 +131,11 @@ public class MapBundleQueryService {
         }
         MapBundleVO bundle = new MapBundleVO();
         bundle.setOverview(toOverview(map));
-        bundle.setPalette(palette());
-        bundle.setRoads(roads(map.getId()));
+        bundle.setStatus(map.getStatus());
+        bundle.setStage(map.getStage());
+        bundle.setProgress(map.getProgress());
+        bundle.setPalette(palette(eraLevelOf(map)));
+        bundle.setRoads(roads(map.getId(), eraLevelOf(map)));
         bundle.setFeatures(features(map.getId()));
         bundle.setGroups(groups(map.getId()));
         bundle.setDistricts(districts(map.getProfileJson()));
@@ -198,6 +212,10 @@ public class MapBundleQueryService {
      * <p>为什么查询时算：地图页开着的时候世界时钟还在走，读快照会让「白天」永远停在生成那一刻。
      * 生成时写 {@code ambient_json} 只是为了留档（验收报告里要写「这张图是秋·雨·高潮时生成的」）。</p>
      *
+     * <p><b>天气以世界帧为准</b>：本层自己的天气是按种子抽的，与首页展示的帧天气不是同一份事实，
+     * 两套并存时同一屏会出现「晴·18°C」与「雾·-4°C」。帧可用时用帧的天气与气温覆盖，
+     * 潮汐/湿度/日照仍由本层按时间派生（帧里没有这三样）。</p>
+     *
      * @param map 地图行
      * @return 环境快照
      */
@@ -212,7 +230,41 @@ public class MapBundleQueryService {
         } catch (Exception e) {
             log.debug("[mapgen] 读世界时钟失败：{}", e.getMessage());
         }
-        return MapAmbient.of(sec, map.getSeed() == null ? 0 : map.getSeed());
+        MapAmbient ambient = MapAmbient.of(sec, map.getSeed() == null ? 0 : map.getSeed());
+        return withFrameWeather(map.getProjectId(), ambient);
+    }
+
+    /**
+     * 用当前生效世界帧的天气覆盖环境快照（帧缺失/未装配/解析失败一律保留原值）。
+     *
+     * @param projectId 项目 ID
+     *
+     * @param ambient   原生环境快照
+     *
+     * @return 覆盖后的环境快照
+     */
+    private MapAmbient withFrameWeather(Long projectId, MapAmbient ambient) {
+        com.holzyn.actor.shared.port.world.WorldFramePort worldFramePort =
+                worldFramePortProvider == null ? null : worldFramePortProvider.getIfAvailable();
+        if (worldFramePort == null || projectId == null || ambient == null) {
+            return ambient;
+        }
+        try {
+            com.holzyn.actor.shared.dto.world.WorldFrameSnapshot frame = worldFramePort.activeFrame(projectId);
+            if (frame == null || frame.weather() == null || frame.weather().isEmpty()) {
+                return ambient;
+            }
+            com.holzyn.actor.shared.dto.world.WorldFrameSnapshot.WeatherEntry entry =
+                    frame.weather().values().iterator().next();
+            if (entry == null || entry.condition() == null || entry.condition().isBlank()) {
+                return ambient;
+            }
+            return ambient.withWeather(MapAmbient.codeOf(entry.condition()), entry.condition(),
+                    entry.temperature());
+        } catch (Exception e) {
+            log.debug("[mapgen] 读世界帧天气失败（沿用本地派生）：{}", e.getMessage());
+            return ambient;
+        }
     }
 
     /**
@@ -360,7 +412,7 @@ public class MapBundleQueryService {
     /**
      * 道路（按等级升序，等价于绘制顺序）。
      */
-    private List<MapBundleVO.RoadVO> roads(Long mapId) {
+    private List<MapBundleVO.RoadVO> roads(Long mapId, String eraLevel) {
         List<MapBundleVO.RoadVO> out = new ArrayList<>();
         for (ActorMapRoad r : roadRepository.findByMapIdOrderBySortOrderAsc(mapId)) {
             MapBundleVO.RoadVO vo = new MapBundleVO.RoadVO();
@@ -370,7 +422,9 @@ public class MapBundleQueryService {
             int grade = RoadGrade.ofLevel(r.getLevel());
             vo.setLevel(RoadGrade.level(grade));
             vo.setGrade(grade);
-            vo.setGradeLabel(RoadGrade.label(grade));
+            // Derived per read, not stored: the same grade reads differently in each age, and an old row
+            // written before this rule existed still has to come out in the world's own words.
+            vo.setGradeLabel(RoadGrade.label(grade, eraLevel));
             vo.setWidth(r.getWidth());
             vo.setSurface(r.getSurface());
             vo.setPath(readPath(r.getPathJson()));
@@ -464,8 +518,10 @@ public class MapBundleQueryService {
 
     /**
      * 调色板：道路四级的颜色/宽度/中文名，全部取自算法层同一个函数。
+     *
+     * @param eraLevel 世界声明的时代档（决定图例用词；空按前现代）
      */
-    private MapBundleVO.Palette palette() {
+    private MapBundleVO.Palette palette(String eraLevel) {
         MapBundleVO.Palette p = new MapBundleVO.Palette();
         Map<String, String> colors = new LinkedHashMap<>();
         Map<String, String> shoulders = new LinkedHashMap<>();
@@ -475,7 +531,7 @@ public class MapBundleQueryService {
             String key = String.valueOf(grade);
             colors.put(key, MapCompositePainter.roadColorHex(grade, RoadGrade.defaultSurface(grade)));
             shoulders.put(key, MapCompositePainter.shoulderColorHex(grade));
-            labels.put(key, RoadGrade.label(grade));
+            labels.put(key, RoadGrade.label(grade, eraLevel));
             widths.put(key, RoadGrade.defaultWidth(grade));
         }
         p.setRoadColors(colors);
@@ -483,6 +539,24 @@ public class MapBundleQueryService {
         p.setRoadLabels(labels);
         p.setRoadWidths(widths);
         return p;
+    }
+
+    /**
+     * 从 S0 档案里读世界时代档；地图早于该字段时返回空串（图例退回前现代用词）。
+     *
+     * @param map 地图行
+     * @return 时代档；缺失/解析失败为空串
+     */
+    private String eraLevelOf(ActorWorldMap map) {
+        String profileJson = map.getProfileJson();
+        if (profileJson == null || profileJson.isBlank()) {
+            return "";
+        }
+        try {
+            return WorldProfile.normaliseLevel(MAPPER.readTree(profileJson).path("eraLevel").asText(""));
+        } catch (Exception e) {
+            return "";
+        }
     }
 
     // ==================== JSON 读写 ====================

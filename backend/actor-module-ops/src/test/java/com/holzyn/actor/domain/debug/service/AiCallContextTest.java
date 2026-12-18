@@ -13,7 +13,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * AiCallContext（B5 F19 决策链路立基扩展）单元测试（与实现同包）。
+ * AiCallContext（F19 决策链路立基扩展）单元测试（与实现同包）。
  * <p>职责：验证业务动作级 trace_id 贯穿（withTrace/beginTrace 块内全部 AI 调用共享 trace_id）、
  * 重试 attempt 维度（run(attempt)）、非 AI 环节记录（recordStep 的 step_type/content/耗时）、
  * 降级标记（markDegraded）。</p>
@@ -164,7 +164,7 @@ class AiCallContextTest {
     }
 
     /**
-     * N 轨道 N1（2026-09-22）：决策模型 参数快照写入 detail_json.request_params.params_snapshot
+ * N 轨道 N1：决策模型 参数快照写入 detail_json.request_params.params_snapshot
      * （「调度记录完整」验收项：states/questions/paths 三轴可回溯）。
      */
     @Test

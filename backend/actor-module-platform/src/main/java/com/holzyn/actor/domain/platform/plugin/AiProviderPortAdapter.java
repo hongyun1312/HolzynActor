@@ -19,8 +19,8 @@
 package com.holzyn.actor.domain.platform.plugin;
 
 import com.holzyn.actor.domain.settings.service.ModelApiService;
-import com.holzyn.actor.shared.dto.AiProviderConfig;
-import com.holzyn.actor.shared.port.AiProviderPort;
+import com.holzyn.actor.shared.dto.ai.AiProviderConfig;
+import com.holzyn.actor.shared.port.platform.AiProviderPort;
 
 /**
  * {@link AiProviderPort} 的过渡实现：1:1 转发到 legacy 的 {@code ModelApiService}。
@@ -29,7 +29,7 @@ import com.holzyn.actor.shared.port.AiProviderPort;
  * 不是「顺手改设置语义」。{@code resolveProviderConfig} 里已经有默认供应商回落、项目级覆盖、
  * 解密与可用性校验，任何一处在此重写都会造出第二套口径。</p>
  *
- * <p>B1 本体起 {@code ModelApiService} 直接返回契约记录 {@link AiProviderConfig}
+ * <p> 本体起 {@code ModelApiService} 直接返回契约记录 {@link AiProviderConfig}
  * （legacy 的 {@code ai.ProviderConfig} 已删除，两份同型 record 没有并存理由），
  * 因此本类不再做字段搬运，只剩「端口 → 服务」的转调用。</p>
  */
@@ -59,6 +59,11 @@ public class AiProviderPortAdapter implements AiProviderPort {
     @Override
     public AiProviderConfig decisionProvider(Long userId, Long projectId, Long providerId) {
         return modelApiService.resolveProviderConfig(userId, projectId, providerId, ModelApiService.ROLE_DECISION);
+    }
+
+    @Override
+    public AiProviderConfig decisionEndpointProvider(Long userId, Long projectId) {
+        return modelApiService.decisionEndpointProvider(userId, projectId);
     }
 
     @Override

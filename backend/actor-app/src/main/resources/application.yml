@@ -1,140 +1,130 @@
 # ============================================================
-# HolzynActor 系统底层配置（application.yml 主文件）
-# 用途：项目运行基础底座 —— 服务端口 / 版本 / 数据源 / 上传 / JPA / Jackson /
-#      项目基础目录与密钥 / AI 接入层（网关·超时·思考·检索·缓存·护栏·路由·决策模型）/
-#      embedding / H2 TCP / CORS / 日志级别。
-# 加载：顶部 spring.config.import 引入 application-actor.yml（功能业务配置）。
-#      优先级：本文件 > application-actor.yml > application-{profile}.yml 之上——
-#      ⚠️ 实际优先级链为 application-{profile}.yml（最高）> 本文件 > application-actor.yml，
-#      故远程 profile 仍可覆盖本文件数据源；两文件配置键互斥不重复。
-# 说明：功能业务配置（记忆/世界引擎/成长/宏观/群聊/实时决策等）在 application-actor.yml。
+# HolzynActor base configuration (application.yml).
+# Covers the service port, version, datasource, uploads, JPA, Jackson, data directories and
+# secrets, the AI integration layer (gateway, timeouts, thinking, retrieval, caching, guard
+# rails, routing, decision model), embedding, H2 TCP, CORS, and log levels.
+# Feature configuration (memory, world engine, growth, macro, group chat, realtime decisions)
+# lives in application-actor.yml, imported at the top of this file.
+# Precedence: application-{profile}.yml > this file > application-actor.yml.
 # ============================================================
 
 server:
-  # 后端服务端口（前端 Vite 代理 /api、/uploads 指向此端口）
-  # 单一事实来源：默认 18080 —— 长期固定端口。
-  # 2026-10-14（v1.1.0-beta.1）由 8080 迁移而来：8080 是 Tomcat/Jenkins/各类脚手架与
-  # 本机其他 Java 项目的默认端口，极易被占用（本机即被另一个项目长期监听），
-  # 故改用非 IANA 注册、主流软件不占用的 18080，并作为后期长期端口。
-  # 覆盖方式（优先级从高到低）：--server.port=xxxx > 环境变量 HOLOZYN_ACTOR_SERVER_PORT > 此处默认值。
-  # 注意：桌面安装包（Setup/Portable）不使用本默认值——Electron 主进程用随机空闲端口并
-  #       经 SERVER_PORT 环境变量下发（见 desktop/main.js），与开发者本机实例互不冲突。
-  # 修正（2026-11-10，R1 启动冒烟实测）：此处原写作 HOLZYN_ACTOR_SERVER_PORT（漏 O），与
-  #       AGENTS.md §8.5.1 承诺的 HOLOZYN_ACTOR_SERVER_PORT 不符 —— 该环境变量此前被静默忽略，
-  #       设了也照旧绑 18080（冒烟现场证据见 R1 验收报告）。改成正确拼写后两种写法都生效：
-  #       HOLOZYN_ACTOR_SERVER_PORT 走本占位符，SERVER_PORT 走 Spring 松散绑定（env 优先级更高）。
+  # Backend port; the Vite dev server proxies /api and /uploads here.
+  # The default is the long-lived 18080, moved from 8080 (v1.1.0-beta.1)
+  # because 8080 is the default of Tomcat, Jenkins, and most local Java projects.
+  # Override order, highest first: --server.port, then HOLOZYN_ACTOR_SERVER_PORT, then this default.
+  # Desktop packages ignore this default: Electron picks a free random port and passes it through
+  # SERVER_PORT (see desktop/main.js), so a packaged instance never conflicts with a dev instance.
+  # Spelling fix: the placeholder previously read HOLZYN_ACTOR_SERVER_PORT, which
+  # AGENTS.md section 8.5.1 does not promise, so the variable was silently ignored.
   port: ${HOLOZYN_ACTOR_SERVER_PORT:18080}
+  # Listen address. Loopback by default because the business API carries no authentication: binding
+  # every interface would hand the worlds, the memories and the configured model key to anyone on the
+  # same network, and would let a foreign host spend the owner's model quota. Clients that must reach
+  # the service across a LAN (Unity, HarmonyOS) opt in with HOLOZYN_ACTOR_SERVER_ADDRESS=0.0.0.0.
+  address: ${HOLOZYN_ACTOR_SERVER_ADDRESS:127.0.0.1}
   servlet:
     encoding:
       charset: UTF-8
       force: true
-  # 响应压缩（UI V2.0 §8.3 首屏实测发现）：前端产物由本服务直接提供（static/index.html +
-  # assets/*.js），而 Tomcat 默认**不压缩**——实测同一个包，经本服务首屏 JS 为 1540.8 KB，
-  # 经带压缩的静态服务器只有 519.3 KB（相差约 3 倍，全部是 gzip 的差别）。
-  # 桌面端走 localhost 时影响很小，但本仓库的 static 产物同时用于 web / JAR 部署方式
-  # （见 .gitignore 注释），那条路径上是实打实的带宽与首屏时间。
-  # 刻意**不写 mime-types**：走 Spring Boot 默认表（已含 text/html、text/css、
-  # text/javascript、application/javascript、application/json、application/xml）。
-  # 10-15 实测教训：自己列清单时漏掉 `text/javascript`（现代 Tomcat 给 .js 的 Content-Type
-  # 就是 text/javascript，不是 application/javascript），结果 JS 一个都没被压缩，且没有任何报错。
-  # 默认表不含 woff2（font/woff2）——字体本身已压缩，正好不需要处理。
-  # SSE（text/event-stream）不在默认表内，不会被压缩，因此不影响沙盘实时流。
+  # Response compression: the built frontend is served from this application, and Tomcat does not
+  # compress by default. A measured page transferred 1540.8 KB without compression and 519.3 KB
+  # with it. mime-types is deliberately omitted so that the Spring Boot default table applies,
+  # because a hand-written list once dropped text/javascript and silently disabled compression
+  # for every script. The default table has no woff2, which is already compressed, and no
+  # text/event-stream, so SSE streams are unaffected.
   compression:
     enabled: true
-    # 小响应不值得付压缩开销（本服务的 /api 大多是小 JSON）
+    # Small responses are not worth the compression overhead; most /api responses are small JSON.
     min-response-size: 4096
 
-# Actuator（R4a 新增；施工图 §4.5 / §6.6；P1 增 engines）
-# 只暴露 health + modules + engines 三个端点：
-#   · health   是既有运维面（进程/磁盘/自定义 indicator 的聚合）
-#   · modules  是容器诊断（模块清单 / 端口绑定 / 冲突），见 actor-runtime 的 ModulesEndpoint
-#   · engines  是引擎诊断（世界/角色/共享三层的模块归属），见 actor-runtime 的 EnginesEndpoint
-# 刻意不暴露 mappings / beans / env：它们会把整个应用的内部结构、Bean 名、配置值摊开，
-# 而 mappings 的回归基线已改用上下文快照（施工图 D6），不需要这个端点。
-# 访问面：本服务未配 server.address，默认监听所有网卡，因此 /actuator/modules 与
-# /actuator/engines 的回环限制由 actor-app 的 ActuatorAccessFilter 承担
-# （Boot 4.1 已移除 Boot 3 的请求级 EndpointFilter）。
+# Actuator (blueprint sections 4.5 and 6.6; P1 added engines).
+# Only health, modules, and engines are exposed: health is the existing operational surface,
+# modules reports container diagnostics such as the module list, port bindings, and conflicts,
+# and engines reports engine diagnostics such as module ownership across the world, character,
+# and shared layers. mappings, beans, and env stay closed because they expose internal
+# structure, bean names, and configuration values, and the mappings regression baseline now
+# uses a context snapshot instead. The service has no server.address, so it listens on every
+# interface and ActuatorAccessFilter in actor-app restricts modules and engines to loopback.
 management:
   endpoints:
     web:
       exposure:
-        # 覆盖 Boot 默认值（默认只含 health）；模块/引擎端点必须显式登记，否则 404 而不是报错
+        # Overrides the Boot default of health only; an unregistered endpoint returns 404.
         include: health,modules,engines
   endpoint:
     modules:
       cache:
-        # 容器报告是「启动期扫描 + 读取时刷新 uptime」，本身很轻；1s 缓存只为挡住运维轮询风暴
+        # The container report is a startup scan plus a refresh of uptime, so a one second cache
+        # only absorbs polling storms.
         time-to-live: 1s
     engines:
       cache:
-        # 引擎报告复用容器快照，分组成本可忽略；与 modules 同口径挡住轮询风暴
+        # The engine report reuses the container snapshot, so the same one second cache applies.
         time-to-live: 1s
 
-# Spring AI 版本（banner.txt 占位符解析用，与 backend/pom.xml 保持一致）
+# Spring AI version, resolved by the banner.txt placeholders and kept in sync with backend/pom.xml.
 spring-ai:
   version: ${HOLOZYN_ACTOR_SPRING_AI_VERSION:2.0.1}
 
-# LangChain4j 版本（banner.txt 占位符解析用，与 backend/pom.xml 保持一致）
+# LangChain4j version, resolved by the banner.txt placeholders and kept in sync with backend/pom.xml.
 langchain4j:
   version: ${HOLOZYN_ACTOR_LANGCHAIN4J_VERSION:1.19.0}
 
 spring:
-  # 引入功能业务配置（application-actor.yml；优先级低于本文件与 application-{profile}.yml）
+  # Imports the feature configuration, which has lower precedence than this file and any profile file.
   config:
     import: classpath:application-actor.yml
   application:
     name: holzyn-actor
-  # 关闭阶段上限（2026-10-23 实测补充）：桌面端退出时窗口里仍挂着世界实时 SSE 长连接
-  # （页面在 bfcache/重连状态下服务端请求不结束），Tomcat 优雅停机停在
-  # 「Commencing graceful shutdown. Waiting for active requests to complete」一直等，
-  # 桌面端 8s 超时后 taskkill 进程树 → H2 不是干净落盘（真实日志：20:18:13 请求 → 20:18:21 强杀）。
-  # 把停机阶段上限压到 3s：到点后强制停 Web 层，继续正常销毁 Bean（Hikari 连接池、H2 数据源
-  # 依次关闭 = 干净落盘），JVM 在 ~4s 内退出，桌面端不再触发强杀（实测见设计文档 §7）。
+  # Shutdown phase limit, added from a measurement: on desktop exit the world realtime
+  # SSE connection is still open, so Tomcat waits in graceful shutdown until the desktop timeout
+  # kills the process tree and H2 is not flushed cleanly. A limit of three seconds forces the web
+  # layer down, lets Hikari and the H2 datasource close in order, and exits within about four
+  # seconds.
   lifecycle:
     timeout-per-shutdown-phase: ${HOLOZYN_ACTOR_SHUTDOWN_TIMEOUT:3s}
-  # 数据源：本地 H2 文件库（MySQL 兼容模式，支持 LONGTEXT/JSON/DATETIME 等语法）
+  # Datasource: local H2 file database in MySQL compatibility mode.
   datasource:
-    # ⚠️ V1.1.2-beta.1 起本项是**兜底**，不再是运行期权威：
-    # 目录库的真实位置由 com.holzyn.actor.domain.worldstore.WorldPaths#registryDbUrl() 单一派生
-    # （= <holzyn.actor.data-dir>/<world-store.registry-file>），目录库与世界库都走程序化 Flyway。
-    # 保留本行是为了：① remote/遗留 profile 仍按老方式读它；② 出问题时能一眼看出"默认目录库在哪"。
-    # 环境变量刻意与 holzyn.actor.data-dir 同名——写不同名是历史上"世界在 A 目录、索引库在 B 目录"的根因。
-    # LOCK_TIMEOUT=10000ms：并发写热点表时让竞争者排队而非立即失败（AI 结果不因锁超时丢弃）
+    # Since V1.1.2-beta.1 this value is a fallback rather than the runtime authority: the catalog
+    # database location is derived solely by WorldPaths#registryDbUrl() from the data directory and
+    # the registry file name, and both databases migrate through programmatic Flyway. The line is
+    # kept because remote and legacy profiles still read it and because it documents where the
+    # default catalog database lives. The environment variable intentionally matches
+    # holzyn.actor.data-dir, since separate names once put the world in one directory and the index
+    # database in another. LOCK_TIMEOUT=10000 lets competing writers queue instead of failing, so
+    # an AI result is never lost to a lock timeout.
     url: ${HOLOZYN_ACTOR_DB_URL:jdbc:h2:file:${HOLOZYN_ACTOR_DATA_DIR:./data}/holzyn-registry;MODE=MySQL;DATABASE_TO_LOWER=TRUE;CASE_INSENSITIVE_IDENTIFIERS=TRUE;LOCK_TIMEOUT=10000}
     username: ${HOLOZYN_DB_USER:sa}
     password: ${HOLOZYN_DB_PASSWORD:}
     driver-class-name: org.h2.Driver
   servlet:
     multipart:
-      # 文件上传限制：单文件 2GB、请求 2GB（V1.1.2-beta.1 M6 调整）。
-      # 原值 5MB/20MB 只考虑了头像与图片；存档包（.holzyn = 世界目录 zip）动辄几十 MB 到几 GB
-      # （含世界库 + 向量库 + 地图图块），实测 5MB 上限下导入直接 500 "Maximum upload size exceeded"。
-      # 上限取 2GB 而不是 -1（不限）：容器/内嵌 Tomcat 对超大 multipart 会把临时文件写到磁盘，
-      # 留一个明确的边界比"无上限"更容易排查。
+      # Upload limits of 2 GB per file and per request, raised from 5 MB and 20 MB by V1.1.2-beta.1
+      # a save package is a zip of a world directory that holds the world database, the vector
+      # store, and map tiles, and importing one at 5 MB returned 500 Maximum upload size exceeded.
+      # A finite bound of 2 GB is chosen over unlimited because very large multipart requests spill
+      # temporary files to disk and a clear limit is easier to diagnose.
       max-file-size: 2GB
       max-request-size: 2GB
   jpa:
     hibernate:
-      # U3（2026-10-15）：schema 演进由 Flyway 版本化迁移接管（V1~V7），
-      # ddl-auto 收敛为 none（以迁移为准）：既有库经 baseline-on-migrate 标记为 V1 后原样运行，
-      # 全新库由 V1__baseline.sql 建全表；JPA 不再自动改表，避免「validate 误伤历史库 → 启动失败 → 回滚」。
+      # The schema is owned by the V1 baselines and ddl-auto is none: a fresh database is created by
+      # db/migration/{registry,world}/<schema>/V1__<schema>_baseline.sql, and JPA never alters the schema.
       ddl-auto: none
     show-sql: false
     open-in-view: false
     properties:
       hibernate:
-        # 本地 H2 方言（远程 MySQL 由 application-remote.yml 覆盖为 MySQLDialect）
+        # Local H2 dialect; application-remote.yml overrides it with MySQLDialect.
         dialect: org.hibernate.dialect.H2Dialect
-  # U3（2026-10-15）：Flyway 版本化迁移。
-  # ⚠️ V1.1.2-beta.1 M3 起 **关闭自动装配**，两库都改程序化迁移（同一套做法）：
-  #   目录库 = RegistrySchema（classpath:db/migration/global，建池时立刻执行）
-  #   世界库 = WorldDataSourceFactory（classpath:db/migration/world，挂载时执行）
-  # 原因有两个，都是实测结论：
-  #   ① 自动装配只认 spring.datasource.url，而"目录库在哪"必须由 WorldPaths 单一派生；
-  #      实测两者会分叉（data-dir 有两处独立解析），造出"世界在 A 目录、索引库在 B 目录"。
-  #   ② V100 是**空库基线**（create table / create index 都不是 if not exists），
-  #      在旧单体库上跑会撞 "Index idx_* already exists" 直接启动失败（真实库副本实测复现）。
-  #      基线只允许在全新的 holzyn-registry 上跑，而"全新"这件事只有程序化路径能保证。
+  # Flyway versioned migrations.
+  # Auto-configuration is disabled and both databases migrate programmatically: the catalog database
+  # through RegistrySchema (classpath:db/migration/registry/<schema>) when the pool is built, and a world
+  # database through WorldDataSourceFactory (classpath:db/migration/world/<schema>) when it is mounted.
+  # Auto-configuration reads only spring.datasource.url while the catalog path must be derived by
+  # WorldPaths, and the two diverged in practice. Both use one Flyway instance per schema so a failure
+  # in one module cannot mark another schema as out of order.
   flyway:
     enabled: false
   jackson:
@@ -142,204 +132,279 @@ spring:
     date-format: yyyy-MM-dd HH:mm:ss
     time-zone: Asia/Shanghai
 
-# HolzynActor 模块配置
+# HolzynActor module configuration
 holzyn:
   actor:
-    # 本地数据目录（H2 文件库与上传文件根目录）
+    # Own-site release source placeholder. An empty base URL disables update requests and makes
+    # the settings page report that the update service is not configured.
+    release-source:
+      base-url: ${HOLOZYN_ACTOR_RELEASE_SOURCE_BASE_URL:}
+    # Local data directory for the H2 file database and uploads.
     data-dir: ${HOLOZYN_ACTOR_DATA_DIR:./data}
-    # AI 供应商 api_key 加密密钥（本地默认值仅供开发，生产必须经环境变量注入）
+    # Key that encrypts AI provider api_key values; the local default is for development only.
     api-key-secret: ${HOLOZYN_ACTOR_API_KEY_SECRET:local-dev-secret-change-me}
-    # 上传文件根目录（头像等）
+    # Root of uploaded files such as avatars.
     upload-dir: ${HOLOZYN_ACTOR_UPLOAD_DIR:./uploads}
-    # ---- 运行容器（R4a 起；施工图 §6.7）----
-    # 容器 = actor-runtime：模块登记 / 端口绑定自检 / 域事件总线 / /actuator/modules。
-    # 三个开关都只影响「容器自己的行为」，不改任何业务语义。
+    # --- Runtime container (blueprint section 6.7) ----
+    # The container covers module registration, binding self-checks, the domain event bus, and
+    # /actuator/modules. These switches affect container behaviour only.
     runtime:
-      # 总开关：false 时跳过模块登记（端点仍可访问，状态 DISABLED）。
-      # 只在「容器把启动搞挂了、要先让服务起来排障」时用；默认必须 true，否则等于关掉插件化自检。
+      # Master switch. Disabling it skips module registration while the endpoint stays reachable
+      # in a DISABLED state; it exists only to bring a service up when the container itself is
+      # blocking startup, and must stay enabled otherwise.
       enabled: ${HOLOZYN_ACTOR_RUNTIME_ENABLED:true}
-      # 端口冲突（≥2 实现且无唯一 @Primary）是否 fail-fast。
-      # 默认 true：冲突的运行期表现是「注入到了不想要的那个实现」，行为漂移且不报错，最难查。
+      # Whether a binding conflict, meaning two or more implementations without a unique @Primary,
+      # fails fast. The default is true because a conflict otherwise injects the wrong
+      # implementation without any error, which is the hardest defect to trace.
       strict-bindings: ${HOLOZYN_ACTOR_RUNTIME_STRICT_BINDINGS:true}
-      # /actuator/modules 是否允许非回环地址访问（默认只允许本机）。
+      # Whether /actuator/modules accepts non-loopback callers.
       endpoint-allow-remote: ${HOLOZYN_ACTOR_RUNTIME_ENDPOINT_ALLOW_REMOTE:false}
-    # ---- 模拟账本（A3 落地表与双写；施工图 §6.5 / §6.7）----
-    # 账本是「追加式事实序列」：一次事实一行、与业务同事务落账、按 (game_second, id) 升序可回放。
-    # 它不替代 actor_event（那是给人看的事件流），也不回填历史。
+    # ---- Simulation journal (A3 ledger table and dual write) ----
+    # The journal is an append-only sequence of facts: one fact per row, written in the same
+    # transaction as the business change, and replayable in ascending (game_second, id) order.
+    # It does not replace actor_event, which remains the event stream intended for humans, and it
+    # never backfills history.
     journal:
-      # 总开关：false = 不双写（默认）。开之前必须确认 A3 的 V219 迁移已在世界库执行过，
-      # 否则每条事件都会走 fail-open 并刷 ERROR（端点 journalStatus 会报 DEGRADED）。
+      # Master switch; false means no dual write, which is the default. Before enabling it, confirm
+      # that migration V219 has run on the world database, otherwise every event takes the
+      # fail-open path and logs ERROR, and the journalStatus endpoint reports DEGRADED.
       enabled: ${HOLOZYN_ACTOR_JOURNAL_ENABLED:false}
-      # 保留天数（按真实时间滚动；0=不删）。为什么不用游戏日：游戏倍率会让「30 游戏日」在真实时间里
-      # 长短不一，而运维关心的是「这台机器上留了多少天的证据」。
+      # Retention in real days, rolling; 0 keeps everything. Real days are used because the world
+      # speed multiplier makes a "30 game day" window uneven, while operations care about how many
+      # days of evidence this machine holds.
       retention-days: ${HOLOZYN_ACTOR_JOURNAL_RETENTION_DAYS:30}
-      # 单世界行数上限（超限按 (game_second, id) 删最旧一批，每次最多 10%）。0=不限。
+      # Row cap per world; beyond it the oldest batch, at most 10 percent, is deleted by
+      # (game_second, id). 0 means unlimited.
       max-rows-per-project: ${HOLOZYN_ACTOR_JOURNAL_MAX_ROWS_PER_PROJECT:200000}
-      # 回放端点单次上限（宁可让调用方多请求几次，也不让一次请求把几十万行拉进内存）。
+      # Row cap per replay request. Callers may request several times rather than pull hundreds of
+      # thousands of rows into memory in one call.
       replay-max-rows: ${HOLOZYN_ACTOR_JOURNAL_REPLAY_MAX_ROWS:5000}
-      # 单行载荷字节上限（超限换成可解析的截断信封并 WARN，不新增列）。
+      # Byte cap per row payload; beyond it the payload is replaced by a parseable truncated
+      # envelope and a WARN is logged, so no extra column is needed.
       payload-max-bytes: ${HOLOZYN_ACTOR_JOURNAL_PAYLOAD_MAX_BYTES:32768}
-    # ---- 定时任务线程池（P6 遗留项：维护型 AI 不该堵住世界推进）----
-    # Spring Boot 默认 @Scheduled 是单线程（scheduling-1）。本项目 17 个维护任务里，记忆蒸馏会同步
-    # 调一次 AI（P6 实测 3.3s / 5.3s），期间 12.5s 的世界推进扫描只能排队。给调度器一个池，
-    # 世界推进与维护任务各走一条线程；线程名前缀仍是 scheduling-，既有日志检索口径不变。
+    # ---- Scheduler thread pool (maintenance AI must not block world advance) ----
+    # Spring Boot runs @Scheduled methods on a single thread (scheduling-1) by default. Among the 17
+    # maintenance tasks, memory distillation calls AI synchronously and takes 3.3s to 5.3s, during
+    # which the 12.5s world advance scan can only queue. A pool gives the world advance and the
+    # maintenance tasks their own threads; the thread name prefix stays scheduling-, so existing log
+    # queries keep working.
     scheduling:
       pool-size: ${HOLOZYN_ACTOR_SCHEDULING_POOL_SIZE:4}
-    # ---- 插件实现选择（R3 起；设计文档 §4.7「插件选择配置 holzyn.actor.plugins.*」）----
-    # memory 提供两个 MemoryPort 实现，二选一。键写错不会静默降级：
-    # MemoryImplementationGuard 在启动时直接拒绝（否则两个实现都不装配，记忆写入会静默失效）。
+    # ---- Plugin implementation selection (design document section 4.7) ----
+    # memory has two MemoryPort implementations and exactly one is selected. A wrong key never
+    # degrades silently: MemoryImplementationGuard rejects it at startup, because otherwise neither
+    # implementation is registered and memory writes fail without any error.
     plugins:
       memory:
-        # legacy    = 遗留实现桥接（默认；落库，行为与迁移前逐位一致）
-        # ephemeral = 进程内演练实现（不落库、不调 AI、重启即失；只用于证明契约可替换）
-        # life      = 生活记忆实现（情节/时刻/印象/未完成/日记；写入 mnd.life_* 表，可随时切回 legacy）
+        # legacy    = bridge to the legacy implementation (default; persists, identical behaviour)
+        # ephemeral = in-process drill implementation (no persistence, no AI, lost on restart; used
+        #             only to prove that the contract is replaceable)
         implementation: ${HOLOZYN_ACTOR_PLUGIN_MEMORY:legacy}
-      companion:
-        # 陪伴插件总开关。关闭后：陪伴入口隐藏、陪伴接口不可用、陪伴入场不可用；
-        # 已存在的陪伴角色、消息、日记与记忆一律不删除（关闭 ≠ 清除）。
-        # 关闭不报错，只在启动日志留一行 WARN —— 陪伴是可选能力，不该让服务起不来。
-        enabled: ${HOLOZYN_ACTOR_PLUGIN_COMPANION_ENABLED:true}
-        # 新建陪伴角色时套用的默认人设模板（决定人设骨架与默认参数集：称呼、作息、心情基线、主动频率）。
-        # 留空会被启动守卫拒绝：没有人设骨架的角色在对话里会退化成通用助手，而这种失败不会报错。
-        default-template: ${HOLOZYN_ACTOR_PLUGIN_COMPANION_TEMPLATE:jingjing}
-    # ---- 世界存档存储（V1.1.2-beta.1：一世界一库 + 一张目录库）----    # 目标：每个世界的数据独立落在 data/worlds/<uid>/ 下，像存档一样可整目录搬走；
-    # 目录库 data/holzyn-registry.mv.db 只存世界索引与全局配置，不含任何世界内容。
+    # ---- World save storage: one database per world plus one catalog database ----
+    # Each world keeps its data under data/worlds/<uid>/ so that a world can be moved as a whole
+    # directory like a save. The catalog database data/holzyn-registry.mv.db holds only the world
+    # index and global configuration, never world content.
     world-store:
-      # 世界根目录。留空 = 派生自 data-dir 下的 worlds/（默认 ./data/worlds）。
-      # 一旦写成绝对路径，存档目录就与机器绑定，搬移会失效，故默认派生。
+      # World root directory. Empty means it is derived as worlds/ under data-dir, which defaults to
+      # ./data/worlds. An absolute path would bind the saves to one machine and break on move, so
+      # the value is derived by default.
       root-dir: ${HOLOZYN_ACTOR_WORLD_ROOT:}
-      # 目录库文件名（相对 data-dir，不带 .mv.db 后缀；实际文件为 <name>.mv.db）
+      # Catalog database file name, relative to data-dir and without the .mv.db suffix; the actual
+      # file is <name>.mv.db.
       registry-file: holzyn-registry
-      # 同时只允许挂载一个世界（单活动世界模型：其余世界严格冻结）。
-      # 固定 false，启动期断言兜底；改成 true 会让"丢上下文也不会写错库"的安全前提失效。
+      # Only one world may be mounted at a time: the single active world model keeps every other
+      # world strictly frozen. The value is fixed at false and backed by a startup assertion,
+      # because true would void the safety property that a lost context still cannot write to the
+      # wrong database.
       allow-multi-mount: false
-      # 每次 open 时从目录库重建 12 张全局只读镜像表（模型/提示词/账户等），
-      # 使"全局配置改动在重开世界时生效"，并让搬来的存档自动跟随本机配置。
+      # Rebuild the 12 global read-only mirror tables (models, prompts, accounts, and so on) from
+      # the catalog database on every open. This makes global configuration changes take effect when
+      # a world is reopened and lets an imported save follow the local configuration.
       mirror-refresh-on-open: true
-      # 世界库连接池上限（单活动世界：一个世界库 + 一个目录库，池子不宜大）
-      # D30/D22 实测（2026-11-28）：4 条会被一个 tick 的并行事务吃干——宏观 tick、状态衰减、
-      # 决策、记忆各占一条，Hikari 等满 10s → 「Could not open JPA EntityManager」；
-      # 更糟的是池耗尽期间 SQL 会掉 schema 前缀（日志里 `Table "profile" not found`），
-      # 日检跳过该角色 → 51 岁的王媒婆停在 ANCIENT。H2 文件库是单写多读，读并发给足即可，
-      # 故提到 12（= 12 个角色并行时一人一条）。此处是**生效值**：Java 侧默认值会被本行覆盖，
-      # 上一轮只改 Java 默认，真机仍是 4。
+      # Connection pool size for world databases; one active world means one world database plus
+      # one catalog database, so the pool should stay small.
+      # A run of 30 and 22 game days showed that 4 connections are consumed by the parallel
+      # transactions of a single tick: the macro tick, state decay, decision, and memory each hold
+      # one, Hikari waits the full 10s, and startup reports "Could not open JPA EntityManager".
+      # Worse, while the pool is exhausted, SQL loses its schema prefix (the log shows
+      # `Table "profile" not found`), so the daily check skips that character. An H2 file database
+      # allows one writer and many readers, so read concurrency can be generous; hence 12, one
+      # connection per character when 12 characters run in parallel. This line is the effective
+      # value: the Java-side default is overridden here, and changing only the Java default left
+      # production at 4.
       pool-size: ${HOLOZYN_ACTOR_WORLD_POOL_SIZE:12}
-      # 关世界时执行 SHUTDOWN COMPACT：H2 默认只压缩约 200ms，不显式压缩则 .mv.db 不回收空间
+      # Run SHUTDOWN COMPACT when a world closes. H2 compacts for only about 200ms by default, and
+      # without an explicit compaction the .mv.db file does not release space.
       compact-on-close: true
-      # 旧单库自动迁移开关（M3 新增）：目录库为空且 data/ 下存在旧的 holzyn-actor.mv.db 时，
-      # 启动期自动"先归档、再拆成一个世界一个库"，并逐世界逐表校验 + 出报告。
-      # 设 false 只用于"想先看迁移报告/手工演练"的排障场景（关掉后旧世界在列表里看不到，旧库文件仍在）。
-      migrate-legacy: ${HOLOZYN_ACTOR_WORLD_MIGRATE_LEGACY:true}
-      # 归档根目录（M3 新增）。留空 = 派生 <data-dir>/archive；里面放迁移前的旧库整份拷贝
-      # （pre-worldsplit-<ts>/）与归档删除的世界目录（deleted-worlds/<uid>-<ts>/）。
-      # 一旦写成别的盘，就会出现"世界在 A 盘、备份在 B 盘"，换机只搬走一半。
+      # Archive root directory. Empty derives <data-dir>/archive, which holds a full copy of the
+      # pre-migration database under pre-worldsplit-<ts>/ and archived deleted world directories
+      # under deleted-worlds/<uid>-<ts>/. Pointing it at another disk would leave worlds on one disk
+      # and backups on another, so moving to a new machine would copy only half.
       archive-dir: ${HOLOZYN_ACTOR_WORLD_ARCHIVE_DIR:}
-    # 应用日志落盘：AI 接入层日志（additivity=false）只进此文件不进控制台，
-    # 世界运行测试须把本项指到绝对路径的证据文件
+    # Application log file. The AI integration layer logs with additivity=false, so its output goes
+    # to this file only and never to the console. World run tests must point this at an absolute
+    # path in an evidence directory.
     log:
       file: ${HOLOZYN_ACTOR_LOG_FILE:logs/holzyn-actor.log}
-    # 默认 AI 供应商（OpenAI 兼容服务；为空=按 DB actor_model_provider 配置）
+    # Default AI provider, an OpenAI-compatible service. Empty means the provider is read from the
+    # actor_model_provider table.
     default-provider: ${HOLOZYN_ACTOR_DEFAULT_PROVIDER:}
-    # ---- 调试 / AI 调用日志（P1-5 数据膨胀最小治理）----
+    # ---- Debug AI call log ----
     debug:
       ai-log:
-        # 滚动保留：把 actor_ai_call_log（及 data/ai-call-logs/ 文件副本）按保留期滚动删除，
-        # 阻断"只增不删"的无限膨胀（本表多个 LONGTEXT 列是主库体积增长的最大来源）。
-        # 落地：AiCallLogRetentionService（@Scheduled，独立调度，失败仅告警）。
+        # Full payload retention: the four LONGTEXT columns (system prompt, user prompt, response,
+        # detail JSON) plus the JSON copies under data/ai-call-logs/. Off by default, because one
+        # world reached 746.9 MB after two days with it on, and a public build ships this default.
+        # With it off a row keeps only the summary: scene, trace, model, tokens, cache, duration,
+        # game second, status and error, which is what the call chain and the cost pages read.
+        # Turn it on only while diagnosing a specific call; rows stay in the summary shape.
+        full-payload:
+          enabled: ${HOLOZYN_ACTOR_DEBUG_AI_LOG_FULL_PAYLOAD_ENABLED:false}
+        # Rolling retention deletes rows from actor_ai_call_log and their file copies under
+        # data/ai-call-logs/ once they pass the retention window, which stops the table from growing
+        # without bound; its several LONGTEXT columns are the largest contributor to database size.
+        # Implemented by AiCallLogRetentionService, a @Scheduled job on its own schedule that only
+        # logs a warning on failure.
         retention:
-          # 总开关（false=整项关闭，不删 DB 行也不删文件副本）
+          # Master switch; false disables the whole feature and deletes neither rows nor file copies.
           enabled: ${HOLOZYN_ACTOR_DEBUG_AI_LOG_RETENTION_ENABLED:true}
-          # 保留天数（0=关闭滚动删除，回退"无保留策略"旧行为；默认 7 天）
+          # Retention in days; 0 turns rolling deletion off and restores the previous behaviour of
+          # keeping everything. The default is 7 days.
           days: ${HOLOZYN_ACTOR_DEBUG_AI_LOG_RETENTION_DAYS:7}
-          # 定时维护间隔（毫秒，默认 6 小时，对齐记忆归档/知识生命周期维护周期；
-          # fixedDelay 首次执行在应用启动后立即触发一次，升级后首启即收口历史超期数据）
+          # Maintenance interval in milliseconds, 6 hours by default to match the memory archive and
+          # knowledge lifecycle runs. With fixedDelay the first run happens right after startup, so
+          # an upgrade clears historical expired data immediately.
           maintenance-interval-ms: ${HOLOZYN_ACTOR_DEBUG_AI_LOG_RETENTION_INTERVAL_MS:21600000}
-    # ---- AI 接入层（对话/检索/向量/缓存/护栏/路由/决策模型）----
+    # ---- AI integration layer: dialogue, retrieval, vectors, cache, guard rails, routing, decision model ----
     ai:
-      # 向量库文件根目录（默认空=数据目录下 <data-dir>/vector-store/<projectId>/embeddings.json）
+      # Root directory of vector store files. Empty means <data-dir>/vector-store/<projectId>/embeddings.json.
       vector-store-dir: ${HOLOZYN_ACTOR_VECTOR_STORE_DIR:}
-      # HTTP 调用超时（防网络悬挂的 AI 调用永久阻塞引擎线程）。
-      # ⚠️ 2026-10-02 实测：自托管网关跑重活（story-engine/persona_bootstrap/worldgen 大 prompt）
-      # 生成可达 200s+，原 120s/130s 读超时把慢请求掐断→story-plan 失败、建档反复重试。调大默认值：
-      # read=300s（socket 读）、request=320s（整次硬上限，须 > read）。
+      # HTTP call timeouts, which keep a hung network call from blocking an engine thread forever.
+      # a self-hosted local gateway needs 200s or more for heavy prompts
+      # (story-engine, persona_bootstrap, worldgen), and the former 120s and 130s read
+      # timeouts cut those requests off, so story planning failed and character creation retried
+      # repeatedly. The defaults are raised: read is 300s for a socket read, and request is 320s as
+      # the hard ceiling for the whole call, which must exceed read.
       timeout-read-seconds: ${HOLOZYN_ACTOR_AI_TIMEOUT_READ_SECONDS:300}
       timeout-connect-seconds: ${HOLOZYN_ACTOR_AI_TIMEOUT_CONNECT_SECONDS:30}
       timeout-request-seconds: ${HOLOZYN_ACTOR_AI_TIMEOUT_REQUEST_SECONDS:320}
-      # 思考模式全局开关：disabled=下发 thinking={type:disabled}（默认，省 token）；
-      # enabled=下发 thinking={type:enabled}（推理质量优先）；auto=不下发、跟随端点默认（排障对照用）。
-      # ⚠️ 环境变量 = HOLOZYN_ACTOR_AI_THINKING_MODE（松弛绑定删连字符）；非法值 fail-soft 成 auto
+      # Global thinking mode switch. disabled sends thinking={type:disabled} and is the default
+      # because it saves tokens; enabled sends thinking={type:enabled} to favour reasoning quality;
+      # auto sends nothing and follows the endpoint default, which is useful for comparison runs.
+      # The environment variable is HOLOZYN_ACTOR_AI_THINKING_MODE, where relaxed binding drops the
+      # hyphens. An invalid value fails soft to auto.
       thinking:
         mode: ${HOLOZYN_ACTOR_AI_THINKING_MODE:disabled}
-        # 思考强度（仅 mode=enabled 下发；取值如 high/max；空=不下发跟随端点默认）
+        # Thinking effort, sent only when mode is enabled, for example high or max. Empty sends
+        # nothing and follows the endpoint default.
         effort: ${HOLOZYN_ACTOR_AI_THINKING_EFFORT:}
-      # 知识检索（RAG）参数
+        # Which request field carries the switch. A local llama.cpp endpoint answers
+        # thinking={type:disabled} with reasoning_tokens still above zero (measured 197 of
+        # 372 completion tokens) and only honours chat_template_kwargs.enable_thinking=false, which
+        # cuts the same call to 104 tokens and 4x the speed. both (default) sends the two fields
+        # together: OpenAI-compatible runners ignore the one they do not know, and the field llama.cpp
+        # used to ignore is finally read. Set deepseek or template when a provider rejects unknown
+        # fields, or auto to send nothing and follow the endpoint default.
+        channel: ${HOLOZYN_ACTOR_AI_THINKING_CHANNEL:both}
+      # Knowledge retrieval (RAG) parameters.
       rag:
-        # 检索头部余量倍数（双粒度合并前条数 = topK × headroom）
+        # Headroom multiplier for retrieval; the row count before dual granularity merging is
+        # topK multiplied by headroom.
         headroom: ${HOLOZYN_ACTOR_AI_RAG_HEADROOM:4}
-        # 最低相似度阈值（调高可过滤低相关命中，可能影响召回）
+        # Minimum similarity score. Raising it filters weakly related hits at the cost of recall.
         min-score: ${HOLOZYN_ACTOR_AI_RAG_MIN_SCORE:0}
-      # 语义缓存（仅非流式 chatCompletion 生效）。⚠️ 默认关闭：世界运行的决策/情绪/行动 prompt
-      # 高度相似，开启会导致「旧情境答案回放现在」毁掉世界真实性 + 每次查询先 embed 的隐形成本；
-      # 仅「同一次调用重放」工作流（worldgen 重试/预览/A-B）按场景白名单显式开启
+      # Semantic cache, applied to non-streaming chatCompletion only. It is off by default: the
+      # decision, emotion, and action prompts of world runs are highly similar, so replaying an old
+      # answer in the current situation destroys world plausibility, and every lookup embeds the
+      # query first at hidden cost. Enable it per scene allow list only for replay workflows such as
+      # worldgen retries, previews, and A/B runs.
       semantic-cache-enabled: ${HOLOZYN_ACTOR_AI_SEMANTIC_CACHE_ENABLED:false}
       semantic-cache:
-        # 生效场景白名单（逗号分隔、前缀匹配；* = 全部场景仅供开发临时开启；空=全部不缓存）
+        # Scene allow list, comma separated and prefix matched; * caches every scene and is meant
+        # for temporary development use only; empty caches nothing.
         scene-allow: ${HOLOZYN_ACTOR_AI_SEMANTIC_CACHE_SCENE_ALLOW:}
-        # 相似度阈值（0~1，≥ 视为语义相近）
+        # Similarity threshold in the range 0 to 1; at or above it the entry counts as semantically equal.
         threshold: ${HOLOZYN_ACTOR_AI_SEMANTIC_CACHE_THRESHOLD:0.9}
-        # 缓存容量上限（内存态，FIFO 淘汰最旧）
+        # In-memory capacity; the oldest entry is evicted FIFO.
         max-size: ${HOLOZYN_ACTOR_AI_SEMANTIC_CACHE_MAX_SIZE:200}
-        # 最小参与缓存的 query 长度（字符，过短语义含糊不参与）
+        # Minimum query length in characters for caching; shorter queries are too ambiguous.
         min-query-length: ${HOLOZYN_ACTOR_AI_SEMANTIC_CACHE_MIN_QUERY_LENGTH:8}
-      # 网关并发限流（2026-09-29_07 网关并发错峰观察项）：自托管模型网关（本地 35B 单实例）并发
-      # 排队 → chat 调用 120s 超时；DeepSeek API 主用场景无此问题（官方网关并发容量大）→ 默认关闭
-      # （0=不限流）。max-concurrent>0 启用：超出上限的 chat 调用排队等待空位（与 R1 异步化叠加削峰），
-      # 等待超时按既有失败语义重试/兜底。收口=AiSpringChatGateway（决策模型/embedding 独立通道不受影响）
+      # Gateway concurrency limit. A self-hosted gateway with a single local 35B instance queues
+      # concurrent requests and lets chat calls hit the timeout, while the DeepSeek API used
+      # primarily here has ample capacity, so the limit is off by default with 0 meaning unlimited.
+      # A value above 0 makes chat calls beyond the limit queue for a free slot and stagger the load;
+      # a waiting caller that times out follows the existing retry and fallback semantics.
+      # Enforced in AiSpringChatGateway; the decision model and embedding channels are unaffected.
       gateway-concurrency:
         max-concurrent: ${HOLOZYN_ACTOR_AI_GATEWAY_CONCURRENCY_MAX_CONCURRENT:0}
         wait-timeout-seconds: ${HOLOZYN_ACTOR_AI_GATEWAY_CONCURRENCY_WAIT_TIMEOUT_SECONDS:45}
-      # 统一护栏：全项目 AI 调用唯一策略源（重试/空输出/重复检测/连续失败上限），网关统一执行
+      # Unified guard rails, the single policy source for every AI call in the project (retries,
+      # empty output, duplicate detection, consecutive failure ceiling), enforced by the gateway.
       guard:
-        # 护栏总开关（false=网关不执行空输出/重复检测，业务侧重试上限回退代码默认）
+        # Master switch; false stops the gateway from checking empty output and duplicates, and the
+        # per-scenario retry ceiling falls back to the code default.
         enabled: ${HOLOZYN_ACTOR_AI_GUARD_ENABLED:true}
-        # 默认重试上限（每场景可覆盖）
+        # Default retry ceiling, overridable per scenario.
         default-max-retries: ${HOLOZYN_ACTOR_AI_GUARD_DEFAULT_MAX_RETRIES:2}
-        # 输出最短有效长度（trim 后低于该值视为空输出）
+        # Minimum useful output length; anything shorter after trimming counts as empty output.
         min-output-chars: ${HOLOZYN_ACTOR_AI_GUARD_MIN_OUTPUT_CHARS:1}
-        # 输出重复检测总开关（流式对话豁免硬拦截仅告警）
+        # Master switch for duplicate output detection. Streaming dialogue is exempt from the hard
+        # block and only logs a warning.
         duplicate-enabled: ${HOLOZYN_ACTOR_AI_GUARD_DUPLICATE_ENABLED:true}
-        # 重复窗口（连续 N 次输出全部两两相似才判定复读机）
+        # Duplicate window: a repetition is reported only when the last N outputs are all similar
+        # to one another pairwise.
         duplicate-window: ${HOLOZYN_ACTOR_AI_GUARD_DUPLICATE_WINDOW:3}
-        # 重复判定 Dice 二元组重叠阈值
+        # Dice bigram overlap threshold for the duplicate verdict.
         duplicate-dice-threshold: ${HOLOZYN_ACTOR_AI_GUARD_DUPLICATE_DICE_THRESHOLD:0.9}
-        # 重复检测指纹文本长度上限（字符，超长截断防计算开销）
+        # Character cap of the fingerprinted text used for duplicate detection; longer texts are
+        # truncated to bound the computation.
         duplicate-max-text-chars: ${HOLOZYN_ACTOR_AI_GUARD_DUPLICATE_MAX_TEXT_CHARS:800}
-        # 连续失败硬上限（单链路连续失败 N 次触发告警）
+        # Hard ceiling of consecutive failures; N failures in a row on one path raise a warning.
         max-consecutive-failures: ${HOLOZYN_ACTOR_AI_GUARD_MAX_CONSECUTIVE_FAILURES:10}
-      # 场景-模型路由：按场景类别指定温度与输出上限（优先级：运行时覆盖 > 逐场景表 > 类别档位 > 全局默认）
+        # Structured score JSON from different states is legitimately similar, so the streaming
+        # repetition window must not block text-judge answers. Strict score parsing still validates
+        # every candidate and every batch; other scenes keep duplicate detection.
+        scenes:
+          decision_text_judge:
+            duplicate-enabled: false
+      # Token budget of a world per game day. It sheds by the priority a scene already carries in
+      # routing.category-map instead of stopping the world: at 80% of the cap the memory and crowd
+      # scenes fall back to their local rules, at 100% the world prose scenes join them, and the
+      # dialog and decision scenes are never shed (a character that stops talking or deciding is not
+      # a cheaper character, it is a broken one). The daily world frame and the chronicle are never
+      # shed either; they are the guarantee of the day.
+      budget:
+        # Master switch; false counts nothing and sheds nothing.
+        enabled: ${HOLOZYN_ACTOR_AI_BUDGET_ENABLED:true}
+        # Input tokens allowed per game day. The measured baseline of the two-game-day run is 13.8M,
+        # so this cap sits below it and only bites on heavy days: a cap is a ceiling, not a target.
+        input-tokens-per-game-day: ${HOLOZYN_ACTOR_AI_BUDGET_TOKENS_PER_GAME_DAY:10000000}
+      # Scene to model routing, assigning temperature and output ceiling per scene category.
+      # Precedence, highest first: runtime override, per-scene table, category tier, global default.
       routing:
-        # 路由总开关（false=网关按调用方原样参数与默认供应商调用）
+        # Master switch; false makes the gateway call with the caller parameters and default provider.
         enabled: ${HOLOZYN_ACTOR_AI_ROUTING_ENABLED:true}
         default-tier:
-          # 全局默认温度
+          # Global default temperature.
           temperature: 0.5
-          # 未归类/未覆盖场景兜底输出上限（≥2048 防截断）
+          # Fallback output ceiling for unclassified or unlisted scenes; at least 2048 avoids truncation.
           max-tokens: ${HOLOZYN_ACTOR_AI_ROUTING_DEFAULT_MAX_TOKENS:4096}
-        # 类别默认档位（每个值都可用同名环境变量覆盖，便于云端 reasoning 回合整体抬高）
+        # Category tiers. Every value can be overridden by the environment variable of the same
+        # name, which allows raising all of them together for cloud reasoning turns.
         tiers:
-          # 决策类：主决策/恢复/协商/计划
+          # Decision: main decision, recovery, negotiation, planning.
           decision: { temperature: 0.3, max-tokens: "${HOLOZYN_ACTOR_AI_ROUTING_DECISION_MAX_TOKENS:4096}" }
-          # 对话类：单聊/群聊/标题
+          # Dialogue: single chat, group chat, titles.
           dialog: { temperature: 0.8, max-tokens: "${HOLOZYN_ACTOR_AI_ROUTING_DIALOG_MAX_TOKENS:2048}" }
-          # 记忆类：抽取/蒸馏/反思/编年史（结构化事实条目最多）
+          # Memory: extraction, distillation, reflection, chronicle, which carry the most structured facts.
           memory: { temperature: 0.2, max-tokens: "${HOLOZYN_ACTOR_AI_ROUTING_MEMORY_MAX_TOKENS:3072}" }
-          # 世界类：世界帧/环境润色/宏观叙事
+          # World: world frame, environment polish, macro narrative.
           world: { temperature: 0.7, max-tokens: "${HOLOZYN_ACTOR_AI_ROUTING_WORLD_MAX_TOKENS:4096}" }
-          # 人群类：轻量 AI，输出本就短
+          # Crowd: lightweight AI whose output is short by nature.
           crowd: { temperature: 0.6, max-tokens: "${HOLOZYN_ACTOR_AI_ROUTING_CROWD_MAX_TOKENS:2048}" }
-          # 一次性生成类：worldgen/角色卡/导入（需大上限）
+          # One-off generation: worldgen, character cards, imports, which need a large ceiling.
           tool: { temperature: 0.5, max-tokens: "${HOLOZYN_ACTOR_AI_ROUTING_TOOL_MAX_TOKENS:8192}" }
-        # 场景→类别映射（键=AiCallContext scene；未列出场景=default）
+        # Scene to category mapping, keyed by the AiCallContext scene; an unlisted scene uses default.
         category-map:
           action: decision
           interrupt_resume: decision
@@ -382,27 +447,49 @@ holzyn:
           ordinary_npc_gen: tool
           crowd_category_gen: tool
           import: tool
-        # 逐场景覆盖表（优先级：运行时覆盖 > 本表 > 类别档位 > 全局默认）
+        # Per-scene overrides. Precedence, highest first: runtime override, this table, category
+        # tier, global default.
         scenes:
-          # 两段式建档：AI 生成 11 维角色档案（输出上限给足余量防截断导致建档失败）
+          # Two-stage character creation: AI generates the 11-dimension character profile; the output
+          # ceiling leaves generous headroom so truncation cannot break creation.
           persona_bootstrap_fill_a: { temperature: 0.4, max-tokens: 8192 }
           persona_bootstrap_fill_b: { temperature: 0.5, max-tokens: 8192 }
-          # 普通居民批量生成：每批多位居民的 11 维档案（结构列+档案），tool 档 8192 会被
-          # 多人档案撑爆截断（2026-10-02 云栖镇实证：输出满 8192 只完成 1 人残缺档案→整批 JSON 报废）。
-          # 提到 16384（云端 deepseek-v4-flash / 本地 qwen3.6-35B 均接受），配合批量收窄仍防超限。
+          # Batch generation of ordinary residents, several 11-dimension profiles (structure columns
+          # plus profile) per batch. The 8192 ceiling of the tool tier is exhausted by a multi-person
+          # profile and the batch is truncated: measured in a real town, a full 8192
+          # output completed only one partial profile, so the whole batch JSON was unusable. The
+          # ceiling is raised to 16384, which both the cloud judge model and local qwen3.6-35B
+          # accept, while a narrower batch still guards against overflow.
           ordinary_npc_gen: { temperature: 0.5, max-tokens: 16384 }
-          # 世界地图生成（M1）：完整地图 JSON（15+ 区域/道路/摆放/住所）需大输出窗口；
-          # 本地默认 provider（qwen3.6-35B，上下文 4096）会截断 → 固定路由云端 deepseek-v4-flash（provider 1）。
+          # World map generation: a complete map JSON (more than 15 regions, roads, placements, and
+          # residences) needs a large output window. The default local provider (qwen3.6-35B with a
+          # 4096 context) truncates it, so this scene is fixed to the cloud judge model (provider 1).
           world_map_generate: { temperature: 0.5, max-tokens: 16384, provider-id: 1 }
-          # 人格偏移评估：JSON 判定需低温稳定
+          # Map pipeline stages (S0/S0b/S2/S3). They were unregistered and therefore inherited the
+          # 4096 default tier, which overrode the callers' own ceilings: the asset library asked for
+          # 8192 and got 4096, the endpoint answered structured_output_failed (finish_reason=length)
+          # and the whole stage fell back to the deterministic pre-industrial library, so a modern
+          # town was drawn with granaries, a well pavilion and farm tracks.
+          world_map_profile: { temperature: 0.5, max-tokens: 4096 }
+          world_map_brief: { temperature: 0.5, max-tokens: 4096 }
+          world_map_assets: { temperature: 0.5, max-tokens: 8192 }
+          world_map_roads: { temperature: 0.4, max-tokens: 6144 }
+          # Character sheet, one dimension per call. Unregistered it landed on the 4096 default tier
+          # and the voice dimension still came back truncated (structured_output_failed on
+          #), so the dimension was skipped and the sheet stayed incomplete.
+          persona_dim_generate: { temperature: 0.6, max-tokens: 6144 }
+          # Persona shift evaluation: JSON verdicts need a low, stable temperature.
           growth_persona_shift_eval: { temperature: 0.3, max-tokens: 2048 }
-          # 婚育判定/新生儿档案/婚礼叙事：低温稳定 + 克制输出
+          # Marriage and birth decisions, newborn profiles, wedding narrative: low and stable
+          # temperature with restrained output.
           growth_romance_decision: { temperature: 0.4, max-tokens: 2048 }
           growth_proposal_decision: { temperature: 0.4, max-tokens: 2048 }
           growth_fertility_decision: { temperature: 0.4, max-tokens: 2048 }
           growth_newborn_persona: { temperature: 0.6, max-tokens: 2048 }
           growth_wedding_narrative: { temperature: 0.8, max-tokens: 2048 }
-          # 运行时活跃场景显式登记（未登记会静默回退 default-tier 且调试表不可见；多为短 JSON 判定或走 决策模型）
+          # Runtime scenes registered explicitly. An unregistered scene silently falls back to
+          # default-tier and stays invisible in the debug table; most of these are short JSON
+          # verdicts or go through the decision model.
           agent_decision: { temperature: 0.5, max-tokens: 2048 }
           agent_learning: { temperature: 0.5, max-tokens: 2048 }
           attention: { temperature: 0.5, max-tokens: 2048 }
@@ -414,109 +501,148 @@ holzyn:
           social_willingness: { temperature: 0.5, max-tokens: 2048 }
           space_decision: { temperature: 0.5, max-tokens: 2048 }
           space_trigger: { temperature: 0.5, max-tokens: 2048 }
-          # 对谈五场景（2026-10-13 第 61 轮真实冒烟抓修）：此前未在 scenes 登记 → 落 default-tier 4096，
-          # SceneRouter「路由优先」把 PromptSpec 的 max-tokens（300/160/…）覆盖成 4096 → 回复过长 →
-          # 上下文膨胀 → 生成超上游 ~60s 流式时限 → Stream failed。显式固化输出上限（温度对齐 PromptSpecRegistry；
-          # dialogue_reply 再收紧到 260 配合模板「回复务必简短 1~2 句话」软约束）。
+          # Text-model decision judge: quality-first ceiling for batched per-candidate scores.
+          decision_text_judge: { temperature: 0.3, max-tokens: "${HOLOZYN_ACTOR_AI_ROUTING_DECISION_TEXT_MAX_TOKENS:3072}" }
+          # Dialogue scenes, fixed after a real smoke run. They were not registered
+          # here and fell to default-tier at 4096, and the routing-first policy of SceneRouter
+          # overwrote the PromptSpec max-tokens values (300, 160, and so on) with 4096. Replies grew
+          # too long, the context expanded, generation passed the upstream streaming deadline of
+          # about 60s, and the stream failed. The ceilings are pinned explicitly, with temperatures
+          # aligned to PromptSpecRegistry; dialogue_reply is tightened further to 260 to match the
+          # soft constraint of the template, which asks for a reply of one or two short sentences.
           dialogue_reply: { temperature: 0.7, max-tokens: 260 }
           dialogue_greeting: { temperature: 0.8, max-tokens: 160 }
           dialogue_group_reply: { temperature: 0.7, max-tokens: 300 }
           dialogue_summary: { temperature: 0.4, max-tokens: 300 }
           dialogue_consolidation: { temperature: 0.3, max-tokens: 512 }
-      # 决策模型（System One 判定层：输入 state+questions、输出完整概率分布、零解码）
-      # 三家可选：adapter=nanojev | strands-decider-2b | laya（线协议不同，由适配器 + 协议层抹平）
-      # ⚠️ 决策模型不是 chat 模型：走各家 evaluate/systemone 专用端点；把决策模型名传给
-      #    /chat/completions 会静默回退到文本模型，判定层拿不到概率分布
+      # Decision model, the System One decision layer: it takes state and questions and returns a
+      # full probability distribution without decoding.
+      # Three adapters are available: local-eval, strands-decider-2b, and laya. Their wire protocols
+      # differ, which the adapters and the protocol layer absorb.
+      # The decision model is not a chat model: it uses each vendor's dedicated evaluate or
+      # systemone endpoint. Passing a decision model name to /chat/completions silently falls back to
+      # a text model, and the decision layer never receives a probability distribution.
       decision:
-        # 判定调用总开关（默认 false：未配置端点前一律禁用，调用方回退文本模型/程序化，fail-closed）
+        # Master switch for decision calls. The default of false means no additional manual
+        # enabling, not that the decision layer is off: once a decision model with role=decision is
+        # configured in the settings API page, the decision layer turns on by itself and takes that
+        # provider's base-url, model name, and key without any environment variable. To turn it off,
+        # disable that decision model on the settings page.
         enabled: ${HOLOZYN_ACTOR_AI_DECISION_ENABLED:false}
-        # 运行形态：api=远端/自托管网关；local=本机托管的模型进程（设置页「决策模型本地部署」一键装）
+        # Deployment form: api uses a remote or self-hosted gateway; local runs a model process
+        # hosted on this machine, installed from the decision model local deployment page in settings.
         mode: ${HOLOZYN_ACTOR_AI_DECISION_MODE:api}
-        # 适配器 ID（空=默认 nanojev；可选 nanojev / strands-decider-2b / laya）
+        # Adapter ID. Empty uses local-eval; local-eval, strands-decider-2b, and laya are available.
         adapter: ${HOLOZYN_ACTOR_AI_DECISION_ADAPTER:}
-        # 模型标识（写入 trace/用量日志；空=取适配器默认）
+        # Model identifier recorded in traces and usage logs. Empty uses the adapter default.
         model-id: ${HOLOZYN_ACTOR_AI_DECISION_MODEL_ID:}
-        # evaluate 路径覆盖（空=取适配器默认；如 /evaluate、/systemone）
+        # Override of the evaluate path; empty uses the adapter default, for example /evaluate or /systemone.
         evaluate-path: ${HOLOZYN_ACTOR_AI_DECISION_EVALUATE_PATH:}
-        # 网关 Base URL（已含前缀如 /v1；自托管示例 https://llm.example.com:14443/v1、http://127.0.0.1:9100/v1）
+        # Gateway base URL including the prefix such as /v1, for example
+        # https://llm.example.com:14443/v1 or http://127.0.0.1:8765/v1 for a self-hosted gateway.
         base-url: ${HOLOZYN_ACTOR_AI_DECISION_BASE_URL:}
-        # 决策模型 专用 API Key（空=沿用当前 chat provider Key；非空=专用）
+        # Dedicated API key for the decision model. Empty reuses the current chat provider key.
         api-key: ${HOLOZYN_ACTOR_AI_DECISION_API_KEY:}
-        # 建连超时（秒）
+        # Connection timeout in seconds.
         timeout-connect-seconds: ${HOLOZYN_ACTOR_AI_DECISION_TIMEOUT_CONNECT_SECONDS:10}
-        # 读超时（秒；单次前向数十 ms 级；10s 已足够宽松，超时即视为服务端饱和）
-        timeout-read-seconds: ${HOLOZYN_ACTOR_AI_DECISION_TIMEOUT_READ_SECONDS:10}
-        # 单次请求总时长上限（秒；硬性兜底防悬挂）
+        # Read timeout in seconds. Burst snapshots showed 20 s cutting queued requests short; 60 s keeps
+        # genuine hangs bounded while letting a queued burst finish. Override lower for mode=local.
+        timeout-read-seconds: ${HOLOZYN_ACTOR_AI_DECISION_TIMEOUT_READ_SECONDS:60}
+        # Hard ceiling in seconds for one request, as a guard against a hung connection.
         timeout-request-seconds: ${HOLOZYN_ACTOR_AI_DECISION_TIMEOUT_REQUEST_SECONDS:60}
-        # 失败重试次数（总计最多尝试 N+1 次；仍失败 fail-closed 返回 null；超时一律不重试）
+        # Retry count, so at most N+1 attempts in total. A remaining failure fails closed and returns
+        # null, and a timeout is never retried.
         max-retries: ${HOLOZYN_ACTOR_AI_DECISION_MAX_RETRIES:1}
-        # 并发闸门：全局最多 N 个在途请求（超出排队，而不是灌进服务端队列）
-        # 默认 12：实测 4 个许可下 75 分钟跑测里 5,603 次判定有 2,445 次在闸门排队超时降级（43.6%）、
-        # 另有 536 次请求超时（9.6%）——需求约 1.2 次/秒，而单次判定（远端网关）平均要 6~8 秒，
-        # 4 个许可只能吞吐约 0.6 次/秒，等于一半判定拿不到 AI 结论只能走程序化兜底。
-        # 远端网关请取 8~12；本机托管的单进程小模型（mode=local）吞吐有限，取 2~4。
+        # Concurrency gate: at most N requests in flight globally; the rest queue here rather than
+        # pile up in the server queue.
+        # The default is 12. In a 75-minute run with 4 permits, 2,445 of 5,603 decisions (43.6%)
+        # timed out waiting at the gate and degraded, and another 536 requests timed out (9.6%). The
+        # demand was about 1.2 decisions per second while one decision through a remote gateway takes
+        # 6 to 8 seconds, so 4 permits yield about 0.6 decisions per second and half of all decisions
+        # fell back to the programmatic path without an AI verdict.
+        # Use 8 to 12 for a remote gateway; a single-process small model hosted locally (mode=local)
+        # has limited throughput, so use 2 to 4 there.
         max-concurrent: ${HOLOZYN_ACTOR_AI_DECISION_MAX_CONCURRENT:12}
-        # 闸门排队上限（毫秒；排不到立即 fail-closed 降级，不把请求堆进服务端队列）
+        # Gate queue ceiling in milliseconds. A caller that cannot get a slot fails closed and
+        # degrades immediately instead of pushing the request into the server queue.
         queue-wait-ms: ${HOLOZYN_ACTOR_AI_DECISION_QUEUE_WAIT_MS:12000}
-        # 熔断：连续传输失败 N 次 → 开路 M 毫秒（期间直接降级，给服务端恢复窗口）
+        # Text-model decision route has its own quality-first concurrency guard.
+        text:
+          max-concurrent: ${HOLOZYN_ACTOR_AI_DECISION_TEXT_MAX_CONCURRENT:16}
+          queue-wait-ms: ${HOLOZYN_ACTOR_AI_DECISION_TEXT_QUEUE_WAIT_MS:120000}
+          # Estimated input-token ceiling per judge request; overflow is split before sending.
+          max-estimated-prompt-tokens: ${HOLOZYN_ACTOR_AI_DECISION_TEXT_MAX_ESTIMATED_PROMPT_TOKENS:29000}
+        # Circuit breaker: after N consecutive transport failures the circuit opens for M
+        # milliseconds, during which calls degrade immediately and the server gets time to recover.
         breaker-failure-threshold: ${HOLOZYN_ACTOR_AI_DECISION_BREAKER_FAILURES:5}
         breaker-open-ms: ${HOLOZYN_ACTOR_AI_DECISION_BREAKER_OPEN_MS:15000}
-        # 官方契约批上限（states≤32 / questions≤96 / 候选路径≤256 / 请求体≤2MB）
+        # Request ceilings of the official contract: at most 32 states, 96 questions, 256 candidate
+        # paths, and a 2MB body.
         max-states-per-request: ${HOLOZYN_ACTOR_AI_DECISION_MAX_STATES:32}
         max-questions-per-request: ${HOLOZYN_ACTOR_AI_DECISION_MAX_QUESTIONS:96}
         max-paths-per-request: ${HOLOZYN_ACTOR_AI_DECISION_MAX_PATHS:256}
         max-body-bytes: ${HOLOZYN_ACTOR_AI_DECISION_MAX_BODY_BYTES:2097152}
-        # 采样：sample=按完整概率分布加权随机（真实优先/行为多样）；argmax=取概率最大项（测试与回放确定性）
+        # Sampling. sample draws at random weighted by the full distribution, which favours realism
+        # and behavioural variety; argmax takes the most probable item, which makes tests and replays
+        # deterministic.
         sampling:
           mode: ${HOLOZYN_ACTOR_AI_DECISION_SAMPLING_MODE:sample}
-          # 固定随机种子（空=每次随机；注入后采样可复现，供测试/回放）
+          # Fixed random seed. Empty randomises every call; a seed makes sampling reproducible for
+          # tests and replays.
           seed: ${HOLOZYN_ACTOR_AI_DECISION_SAMPLING_SEED:}
-        # 决策模型 A/B 质量评估（离线批跑设施，不影响世界运行）
+        # Offline A/B quality evaluation of the decision model; it does not affect world runs.
         ab:
-          # A/B 评估总开关（显式开启后才可批跑）
+          # Master switch of A/B evaluation; batch runs are possible only when it is explicitly on.
           enabled: ${HOLOZYN_ACTOR_AI_DECISION_AB_ENABLED:false}
-          # 异步批跑并发路数
+          # Number of concurrent batch runs.
           concurrency: ${HOLOZYN_ACTOR_AI_DECISION_AB_CONCURRENCY:4}
-          # 三类场景样本配额（情绪 75 / 候选选择 75 / 社交意愿 50）
+          # Sample quotas for the three scenarios: emotion 75, candidate choice 75, social willingness 50.
           sample-quotas:
             emotion_eval: ${HOLOZYN_ACTOR_AI_DECISION_AB_QUOTA_EMOTION:75}
             crowd_decision: ${HOLOZYN_ACTOR_AI_DECISION_AB_QUOTA_CROWD:75}
             social_willingness: ${HOLOZYN_ACTOR_AI_DECISION_AB_QUOTA_SOCIAL:50}
-          # Qwen 同题型重问（对照基线）
+          # Baseline that re-asks the same questions to Qwen.
           qwen:
             scene: ${HOLOZYN_ACTOR_AI_DECISION_AB_QWEN_SCENE:decision_ab_qwen}
             temperature: ${HOLOZYN_ACTOR_AI_DECISION_AB_QWEN_TEMPERATURE:0.3}
             max-tokens: ${HOLOZYN_ACTOR_AI_DECISION_AB_QWEN_MAX_TOKENS:512}
-          # Judge 四维合理性评分（复用 LLM-as-Judge）
+          # Four-dimension plausibility scoring by a judge, reusing LLM-as-Judge.
           judge:
             scene: ${HOLOZYN_ACTOR_AI_DECISION_AB_JUDGE_SCENE:decision_ab_judge}
             max-input-chars: ${HOLOZYN_ACTOR_AI_DECISION_AB_JUDGE_MAX_INPUT_CHARS:4000}
-          # 置信度升级阈值（分布不尖锐 → 升 Qwen 同题重问；键=emotion_eval/crowd_decision/social_willingness）
+          # Confidence escalation thresholds: a distribution that is not sharp enough escalates to a
+          # Qwen re-ask. Keys are emotion_eval, crowd_decision, and social_willingness.
           escalation:
             enabled: ${HOLOZYN_ACTOR_AI_DECISION_AB_ESCALATION_ENABLED:false}
-            # ⚠️ 省略配置 → 字段保持 Java 默认空 Map（勿写空 {}——Spring Boot 4.x 宽松绑定会报
-            # ConverterNotFoundException）
-        # 判定类落地统一框架（全部判定场景走「开关 + 回退 + 采样/argmax」；未配置场景=代码默认关）
+            # Omit the threshold map entirely to keep the Java default empty map. Do not write an
+            # empty {} because relaxed binding in Spring Boot 4.x then raises ConverterNotFoundException.
+        # Unified framework for decision scenarios: every scenario uses a switch, a fallback, and
+        # sampling or argmax. A scenario without configuration is off by code default.
         gate:
-          # 判定层总开关（场景级 + 决策模型 client 双重门控后的第三重总闸）
+          # Master switch of the decision layer, the third gate after the per-scene switch and the
+          # decision model client check.
           enabled: ${HOLOZYN_ACTOR_AI_DECISION_GATE_ENABLED:true}
           scenes:
-            # 社交意愿门控：默认开；top-1 < 阈值升 Qwen 同题重问
+            # Social willingness gate, on by default. When the top-1 probability is below the
+            # threshold the call escalates to a Qwen re-ask of the same question.
             social_willingness:
               enabled: ${HOLOZYN_ACTOR_AI_DECISION_GATE_SCENE_SOCIAL:true}
               sampling: ${HOLOZYN_ACTOR_AI_DECISION_GATE_SCENE_SOCIAL_SAMPLING:sample}
               escalation:
                 enabled: ${HOLOZYN_ACTOR_AI_DECISION_GATE_SCENE_SOCIAL_ESCALATION:true}
                 top1-prob: ${HOLOZYN_ACTOR_AI_DECISION_GATE_SCENE_SOCIAL_TOP1:0.5}
-            # 普通 NPC 行动选择：默认开；程序化候选集 + sample 直接采纳（不设升级阈值）
+            # Action choice of ordinary NPCs, on by default. A programmatic candidate set is sampled
+            # and adopted directly, with no escalation threshold.
             crowd_decision:
               enabled: ${HOLOZYN_ACTOR_AI_DECISION_GATE_SCENE_CROWD:true}
               sampling: ${HOLOZYN_ACTOR_AI_DECISION_GATE_SCENE_CROWD_SAMPLING:sample}
-            # 空间候选选择：特殊 NPC action 决策在空间候选集内由 决策模型 选择（sample 直接采纳）
+            # Spatial candidate choice: the decision model picks the action of a special NPC from the
+            # spatial candidate set, and the sampled result is adopted directly.
             space_decision:
               enabled: ${HOLOZYN_ACTOR_AI_DECISION_GATE_SCENE_SPACE:true}
               sampling: ${HOLOZYN_ACTOR_AI_DECISION_GATE_SCENE_SPACE_SAMPLING:sample}
-            # 婚育三插拔点（实现就绪、未过 A/B 评估 → 默认关）
+            # The three marriage and birth points. They are implemented but have not passed A/B
+            # evaluation, so they are off by default.
             romance_attract:
               enabled: ${HOLOZYN_ACTOR_AI_DECISION_GATE_SCENE_ROMANCE:false}
               sampling: ${HOLOZYN_ACTOR_AI_DECISION_GATE_SCENE_ROMANCE_SAMPLING:sample}
@@ -526,182 +652,233 @@ holzyn:
             fertility:
               enabled: ${HOLOZYN_ACTOR_AI_DECISION_GATE_SCENE_FERTILITY:false}
               sampling: ${HOLOZYN_ACTOR_AI_DECISION_GATE_SCENE_FERTILITY_SAMPLING:sample}
-            # 面具情境判定（实现就绪、未过 A/B 评估 → 默认关）
+            # Mask context decision. Implemented but not yet A/B evaluated, so it is off by default.
             mask_context:
               enabled: ${HOLOZYN_ACTOR_AI_DECISION_GATE_SCENE_MASK_CONTEXT:false}
               sampling: ${HOLOZYN_ACTOR_AI_DECISION_GATE_SCENE_MASK_CONTEXT_SAMPLING:sample}
-            # 面具破绽判定（boolean 门控容错高 + 失败回退程序化 → 默认开）
+            # Mask breach decision. The boolean gate tolerates errors well and falls back to the
+            # programmatic path on failure, so it is on by default.
             mask_breach:
               enabled: ${HOLOZYN_ACTOR_AI_DECISION_GATE_SCENE_MASK_BREACH:true}
               sampling: ${HOLOZYN_ACTOR_AI_DECISION_GATE_SCENE_MASK_BREACH_SAMPLING:sample}
-            # 打断仲裁（未过 A/B 评估 → 默认关）
+            # Interruption arbitration. Not yet A/B evaluated, so it is off by default.
             negotiate:
               enabled: ${HOLOZYN_ACTOR_AI_DECISION_GATE_SCENE_NEGOTIATE:false}
               sampling: ${HOLOZYN_ACTOR_AI_DECISION_GATE_SCENE_NEGOTIATE_SAMPLING:sample}
-            # 护栏语义复核（未过 A/B 评估 → 默认关）
+            # Semantic re-check of guard rails. Not yet A/B evaluated, so it is off by default.
             guard_semantic:
               enabled: ${HOLOZYN_ACTOR_AI_DECISION_GATE_SCENE_GUARD:false}
               sampling: ${HOLOZYN_ACTOR_AI_DECISION_GATE_SCENE_GUARD_SAMPLING:sample}
-            # 认知注意力（每 tick 全 NPC 注意力状态批量 + 事件相关度批量）——默认开
+            # Cognitive attention: batched attention state for every NPC and batched event relevance
+            # per tick. On by default.
             attention:
               enabled: ${HOLOZYN_ACTOR_AI_DECISION_GATE_SCENE_ATTENTION:true}
               sampling: ${HOLOZYN_ACTOR_AI_DECISION_GATE_SCENE_ATTENTION_SAMPLING:sample}
-            # 高频微决策（choice 即时意向：继续当下事/放空/张望/小动作/搭话/起身活动）——默认开
+            # High-frequency micro decisions, the immediate intent of a choice such as continuing the
+            # current activity, idling, looking around, a small gesture, striking up a conversation,
+            # or getting up to move. On by default.
             micro_decision:
               enabled: ${HOLOZYN_ACTOR_AI_DECISION_GATE_SCENE_MICRO:true}
               sampling: ${HOLOZYN_ACTOR_AI_DECISION_GATE_SCENE_MICRO_SAMPLING:sample}
-            # 事件驱动重算触发判定（情绪漂移/关系跨档/面具情境切换）——默认开
+            # Event-driven recomputation trigger: emotion drift, a relationship crossing a band, or a
+            # mask context switch. On by default.
             space_trigger:
               enabled: ${HOLOZYN_ACTOR_AI_DECISION_GATE_SCENE_SPACE_TRIGGER:true}
               sampling: ${HOLOZYN_ACTOR_AI_DECISION_GATE_SCENE_SPACE_TRIGGER_SAMPLING:sample}
-            # 人格偏移评估（证据强度 + 偏移方向）——默认开，分布尖锐才采纳否则升 Qwen
+            # Persona shift evaluation, covering evidence strength and shift direction. On by
+            # default; the result is adopted only when the distribution is sharp, otherwise the call
+            # escalates to Qwen.
             persona_shift:
               enabled: ${HOLOZYN_ACTOR_AI_DECISION_GATE_SCENE_PERSONA_SHIFT:true}
               sampling: ${HOLOZYN_ACTOR_AI_DECISION_GATE_SCENE_PERSONA_SHIFT_SAMPLING:sample}
               escalation:
                 enabled: ${HOLOZYN_ACTOR_AI_DECISION_GATE_SCENE_PERSONA_SHIFT_ESCALATION:true}
                 top1-prob: ${HOLOZYN_ACTOR_AI_DECISION_GATE_SCENE_PERSONA_SHIFT_TOP1:0.6}
-            # 关系变化量（幅度 + 方向）——默认开，好感/信任平滑更新
+            # Relationship change, covering magnitude and direction. On by default, with affinity and
+            # trust updated smoothly.
             relation_delta:
               enabled: ${HOLOZYN_ACTOR_AI_DECISION_GATE_SCENE_RELATION_DELTA:true}
               sampling: ${HOLOZYN_ACTOR_AI_DECISION_GATE_SCENE_RELATION_DELTA_SAMPLING:sample}
-            # 意外事件（boolean 低概率采样）——默认关（涉及健康影响/世界事件，仅调试开关开启时生效）
+            # Unexpected events, a low-probability boolean sample. Off by default because they can
+            # affect health and raise world events; they run only with the debug switch enabled.
             accident:
               enabled: ${HOLOZYN_ACTOR_AI_DECISION_GATE_SCENE_ACCIDENT:false}
               sampling: ${HOLOZYN_ACTOR_AI_DECISION_GATE_SCENE_ACCIDENT_SAMPLING:sample}
-        # 决策模型本地部署（mode=local 时生效；设置页「决策模型」页签负责下载/安装/启动）
+        # Local deployment of the decision model, effective when mode is local. The decision model
+        # tab of the settings page handles download, installation, and startup.
         local:
-          # 本地部署总开关（关闭后设置页只读，服务端拒绝安装/启动请求）
+          # Master switch of local deployment. When off, the settings page is read-only and the
+          # server rejects install and start requests.
           enabled: ${HOLOZYN_ACTOR_AI_DECISION_LOCAL_ENABLED:true}
-          # 模型目录（空=数据目录下 decision-models；桌面端不要在安装目录里放 GB 级文件）
+          # Model directory. Empty means decision-models under the data directory; on desktop do not
+          # put gigabyte files inside the installation directory.
           dir: ${HOLOZYN_ACTOR_AI_DECISION_LOCAL_DIR:}
-          # 默认下载源：hf-mirror=国内镜像站；huggingface=官方站（设置页两个按钮可临时覆盖）
+          # Default download source. hf-mirror is a domestic mirror and huggingface is the official
+          # site; the two buttons on the settings page override this temporarily.
           source: ${HOLOZYN_ACTOR_AI_DECISION_LOCAL_SOURCE:hf-mirror}
-          # 期望的 Python 版本（找不到时依次尝试 python3/python/py）
+          # Expected Python version; python3, python, and py are tried in turn when it is missing.
           python-version: ${HOLOZYN_ACTOR_AI_DECISION_LOCAL_PYTHON_VERSION:3.12}
-          # 应用启动时若用户选的是本地形态且已安装 → 自动拉起进程
+          # Start the process automatically at application startup when the local form is selected
+          # and the model is already installed.
           auto-start: ${HOLOZYN_ACTOR_AI_DECISION_LOCAL_AUTO_START:true}
-          # 下载并发文件数（默认 2：单连接已吃满多数家庭带宽，并发过高反而抢带宽）
+          # Number of parallel download files. The default of 2 reflects that one connection already
+          # saturates most home bandwidth and higher parallelism only competes for it.
           download-parallelism: ${HOLOZYN_ACTOR_AI_DECISION_LOCAL_DOWNLOAD_PARALLELISM:2}
-          # 空闲多少分钟自动卸载进程（0=不自动停；桌面端默认常驻，避免每次判定冷启动）
+          # Minutes of idleness after which the process is unloaded; 0 keeps it running. Desktop
+          # defaults to resident so that no decision pays a cold start.
           idle-stop-minutes: ${HOLOZYN_ACTOR_AI_DECISION_LOCAL_IDLE_STOP_MINUTES:0}
-    # embedding 单次请求最多 input 条数（供应商限制；超出自动拆分多次调用）
+    # Maximum number of inputs per embedding request, a provider limit; larger batches are split
+    # into several calls automatically.
     embedding:
       batch-size: ${HOLOZYN_ACTOR_EMBEDDING_BATCH_SIZE:10}
-    # 知识检索（RAG）质量参数（知识检索质量深化 2026-09-29_04）
+    # Knowledge retrieval (RAG) quality parameters.
     knowledge:
-      # 多路召回总开关（默认 true：原 query 向量检索 + 话题词独立向量检索合并去重取 topK；
-      # 话题词 = 项目知识文档标题+正文高频 2~4 字窗口，query 包含匹配提取）
+      # Master switch of multi-path recall, on by default: vector retrieval of the original query is
+      # merged and deduplicated with independent vector retrieval of topic words before taking topK.
+      # A topic word is a frequent 2 to 4 character window from the title and body of project
+      # knowledge documents, extracted when the query contains it.
       multi-recall-enabled: ${HOLOZYN_ACTOR_KNOWLEDGE_MULTI_RECALL_ENABLED:true}
-      # 话题词数量上限（默认 2；每个话题词 = 一次额外 embedding 检索；0=关闭多路）
+      # Maximum number of topic words, 2 by default. Each topic word costs one extra embedding
+      # retrieval; 0 disables multi-path recall.
       topic-limit: ${HOLOZYN_ACTOR_KNOWLEDGE_TOPIC_LIMIT:2}
-      # 话题词索引缓存有效期（真实毫秒；知识库变更经检索缓存 invalidate 显式失效）
+      # Lifetime of the topic index cache in real milliseconds. A knowledge base change invalidates
+      # it explicitly through the retrieval cache.
       topic-index-ttl-ms: ${HOLOZYN_ACTOR_KNOWLEDGE_TOPIC_INDEX_TTL_MS:600000}
-      # 知识层生命周期（P1 ②-2，2026-10-03）：
-      # 知识文档四态状态机（hot/warm/stale/archived）——引用率（access_count + last_access_at，
-      # 检索命中即引用）驱动衰减，按游戏日差判定（世界冻结则知识不衰减）；
-      # @Scheduled 定期扫描（默认 6 小时，对齐记忆归档维护周期）+ 手动端点
-      # （scan-lifecycle / archive / restore）。stale 检索命中标注「可能过时」；
-      # archived 排除检索（可手动还原）。
+      # Knowledge layer lifecycle. A knowledge document moves through the four states hot, warm,
+      # stale, and archived as its citation rate, tracked by access_count and last_access_at and
+      # updated on every retrieval hit, decays over game days; a frozen world decays nothing.
+      # A @Scheduled scan runs every 6 hours by default to match the memory archive cadence, and
+      # manual endpoints (scan-lifecycle, archive, restore) are available. A retrieval hit on a stale
+      # document marks it as possibly outdated, and archived documents are excluded from retrieval
+      # but can be restored by hand.
       lifecycle:
-        # 总开关（false=不评估不计数不归档，检索行为回退现状）
+        # Master switch; false stops evaluation, counting, and archiving, and retrieval keeps its
+        # current behaviour.
         enabled: ${HOLOZYN_ACTOR_KNOWLEDGE_LIFECYCLE_ENABLED:true}
-        # 定期扫描开关（@Scheduled maintenance）
+        # Whether the scheduled maintenance scan runs.
         scan-enabled: ${HOLOZYN_ACTOR_KNOWLEDGE_LIFECYCLE_SCAN_ENABLED:true}
-        # 定期扫描间隔（真实毫秒，默认 6 小时，对齐记忆归档维护周期）
+        # Scheduled scan interval in real milliseconds, 6 hours by default to match the memory
+        # archive cadence.
         maintenance-interval-ms: ${HOLOZYN_ACTOR_KNOWLEDGE_LIFECYCLE_MAINTENANCE_INTERVAL_MS:21600000}
-        # hot→warm 阈值（距上次引用超 N 游戏日）
+        # hot to warm threshold: game days since the last citation.
         hot-days: ${HOLOZYN_ACTOR_KNOWLEDGE_LIFECYCLE_HOT_DAYS:3}
-        # warm→stale 阈值
+        # warm to stale threshold.
         stale-days: ${HOLOZYN_ACTOR_KNOWLEDGE_LIFECYCLE_STALE_DAYS:7}
-        # stale→archived 阈值
+        # stale to archived threshold.
         archive-days: ${HOLOZYN_ACTOR_KNOWLEDGE_LIFECYCLE_ARCHIVE_DAYS:14}
-    # NPC 状态模块 · 生理需求→行动决策耦合（2026-10-02 生理需求耦合轮）：
-    # 低值区候选注入 / 危险区程序化强制 / 三餐窗口 / 轻行动抑制，全部可配 + env 逃生门
+    # NPC state module: coupling from physiological needs to action decisions.
+    # Low-value candidate injection, dangerous-zone programmatic override, meal windows, and light
+    # action suppression are all configurable, with an environment variable escape hatch for each.
     npc-state:
       physio:
-        # 耦合总开关（false=行为回到修复前，仅状态文本注入）
+        # Master switch; false restores the behaviour before the coupling, leaving only state text injection.
         enabled: ${HOLOZYN_ACTOR_NPC_STATE_PHYSIO_ENABLED:true}
-        # 低值注入阈值（低于 → 生理行动候选注入决策候选池）
+        # Low-value injection thresholds; below them physiological actions join the decision candidates.
         low-hunger: ${HOLOZYN_ACTOR_NPC_STATE_PHYSIO_LOW_HUNGER:45}
         low-thirst: ${HOLOZYN_ACTOR_NPC_STATE_PHYSIO_LOW_THIRST:45}
         low-bladder: ${HOLOZYN_ACTOR_NPC_STATE_PHYSIO_LOW_BLADDER:35}
         low-hygiene: ${HOLOZYN_ACTOR_NPC_STATE_PHYSIO_LOW_HYGIENE:50}
-        # 危险强制阈值（低于 → 程序化强制，可实时打断；0 AI）
+        # Dangerous thresholds; below them the programmatic path takes over and can interrupt in
+        # real time without any AI call.
         danger-hunger: ${HOLOZYN_ACTOR_NPC_STATE_PHYSIO_DANGER_HUNGER:20}
         danger-thirst: ${HOLOZYN_ACTOR_NPC_STATE_PHYSIO_DANGER_THIRST:20}
         danger-bladder: ${HOLOZYN_ACTOR_NPC_STATE_PHYSIO_DANGER_BLADDER:15}
         danger-hygiene: ${HOLOZYN_ACTOR_NPC_STATE_PHYSIO_DANGER_HYGIENE:25}
-        # 三餐窗口（仅约束进食；饮水/如厕/清洗不受限；危险区不受窗口限制）
+        # Meal windows, which constrain eating only; drinking, toilet, and washing are unrestricted,
+        # and the dangerous zone ignores the windows.
         meal-windows:
           - { start-hour: 6, end-hour: 9 }
           - { start-hour: 11, end-hour: 14 }
           - { start-hour: 17, end-hour: 20 }
-        # 轻行动抑制（生理候选命中时，候选池「歇一歇/找人说说话」不再注入；continue 恒在）
+        # Light action suppression: while a physiological candidate is present, the candidate pool
+        # no longer offers resting or finding someone to talk to, while continuing stays available.
         light-action-suppress-enabled: ${HOLOZYN_ACTOR_NPC_STATE_PHYSIO_LIGHT_SUPPRESS:true}
-        # 危险区实时打断（核心角色专属：PHYSIOLOGICAL_URGE 刺激放下手头事）
+        # Real-time interruption of the dangerous zone for core characters: a PHYSIOLOGICAL_URGE
+        # stimulus makes them drop what they are doing.
         danger-interrupt-enabled: ${HOLOZYN_ACTOR_NPC_STATE_PHYSIO_DANGER_INTERRUPT:true}
-    # 自省-行为一致性校验（自省漂移检测·候选 A，2026-10-02）：
-    # 决策链命中产出后，把「最近反思洞察 vs 已产出决策」交给 AI 判定一致/漂移，
-    # 漂移写 trace（stepType=self_check）并注入下次反思输入（反思闭环）。
-    # 旁路语义：不产出/不覆盖决策，失败降级 fail-open 零干扰；仅特殊 NPC + 非 programmatic 档。
+    # Introspection and behaviour consistency check. After a decision is produced, the most recent
+    # reflection insights and the produced decision go to AI, which judges consistency or drift.
+    # A drift is written to the trace with stepType self_check and fed into the next reflection, which
+    # closes the loop. The check is side-channel only: it produces and overrides no decision, and a
+    # failure degrades fail-open without interference. It applies only to special NPCs and to
+    # non-programmatic tiers.
     self-check:
-        # 校验总开关
+        # Master switch of the check.
         enabled: ${HOLOZYN_ACTOR_SELF_CHECK_ENABLED:true}
-        # 概率抽样率（0~1；命中才校验——自省漂移是采样观测，非全量审计）
+        # Sampling rate from 0 to 1; only sampled calls are checked, because introspection drift is
+        # observed by sampling rather than audited exhaustively.
         sample-rate: ${HOLOZYN_ACTOR_SELF_CHECK_SAMPLE_RATE:0.3}
-        # 反思洞察取用条数（最近 N 条 reflection 记忆）
+        # Number of reflection insights used, taken from the most recent reflection memories.
         reflection-top-n: ${HOLOZYN_ACTOR_SELF_CHECK_REFLECTION_TOP_N:3}
-        # 反思窗口（近 N 游戏日内有反思才校验；陈旧反思不参与）
+        # Reflection window: only reflections within the last N game days are used, and stale ones
+        # are ignored.
         reflection-window-game-days: ${HOLOZYN_ACTOR_SELF_CHECK_REFLECTION_WINDOW_GAME_DAYS:1}
-    # 主动记忆检索（ProactAgent「Ask Only When Needed」，P1 ②-1，2026-10-03）：
-    # 决策全局（含 SpaceChoice/决策模型 快判；programmatic 档 0 AI 除外）+ 反思双入口，
-    # AI 按情境判定「是否需要主动想起/查证」→ 定向检索三源（角色记忆+世界大事记+知识卡）
-    # → 独立【主动想起】段注入（决策 {{proactive_memory}} / 快判情境文本 / 反思 {{proactive_memory}}）。
-    # 失败降级 fail-open 零阻断；need=true 后冷却期内不再自问（间歇性回忆）。
+    # Proactive memory retrieval, following the ask-only-when-needed pattern. Two entry points, the
+    # global decision path (including SpaceChoice and decision model fast checks, except the
+    # programmatic tier which calls no AI) and reflection, ask AI whether the situation calls for
+    # recalling or verifying something. A positive answer triggers targeted retrieval from three
+    # sources (character memory, world chronicle, knowledge cards) and injects a dedicated
+    # proactively recalled section into the decision prompt through {{proactive_memory}}, into the
+    # fast check situation text, and into reflection through {{proactive_memory}}.
+    # A failure degrades fail-open without blocking anything, and after need=true no further question
+    # is asked until the cooldown expires, which keeps recall intermittent.
     proactive-retrieval:
-        # 总开关
+        # Master switch.
         enabled: ${HOLOZYN_ACTOR_PROACTIVE_RETRIEVAL_ENABLED:true}
-        # 冷却期（游戏小时；need=true 后冷却期内不再自问）
+        # Cooldown in game hours; after need=true no further question is asked before it expires.
         cooldown-game-hours: ${HOLOZYN_ACTOR_PROACTIVE_RETRIEVAL_COOLDOWN_GAME_HOURS:2}
-        # 每源检索条数上限（角色记忆/世界大事记/知识卡各 top-K）
+        # Top-K per source, applied separately to character memory, world chronicle, and knowledge cards.
         top-k: ${HOLOZYN_ACTOR_PROACTIVE_RETRIEVAL_TOP_K:3}
-        # 【主动想起】段 token 预算
+        # Token budget of the proactively recalled section.
         max-tokens: ${HOLOZYN_ACTOR_PROACTIVE_RETRIEVAL_MAX_TOKENS:300}
-        # AI 判定输入情境截断长度（字符）
+        # Truncation length in characters for the situation given to the AI judgement.
         max-situation-length: ${HOLOZYN_ACTOR_PROACTIVE_RETRIEVAL_MAX_SITUATION_LENGTH:600}
-        # query 最大长度（字符，防 AI 输出失控）
+        # Maximum query length in characters, a guard against runaway AI output.
         max-query-length: ${HOLOZYN_ACTOR_PROACTIVE_RETRIEVAL_MAX_QUERY_LENGTH:100}
-    # 潜在世界预测注入（P1 ③-2，2026-10-03）：
-    # 角色「脑内预演世界走向」——程序化趋势摘要（历史快照环比：粮价/民怨/势力/议题方向）
-    # + AI 预测【未来一天世界走向】段（按游戏日缓存，同日不重复 AI）。
-    # 三通道注入：AI 深思 action_gen {{world_outlook}} / 决策模型 快判情境首部（仅程序化趋势，
-    # 零 AI）/ 前瞻推演宏观段升级（【当下时局】+【未来一天世界走向】）。
-    # 失败降级 fail-open：AI 失败回退趋势摘要；未装配/无数据省略段零阻断。
+    # Potential world outlook injection. Characters rehearse where the world is heading from a
+    # programmatic trend summary (period-over-period changes of food prices, public resentment,
+    # factions, and issue direction) plus an AI-predicted outlook for the next day, cached per game
+    # day so the same day never calls AI twice.
+    # It reaches three channels: the deep-reasoning action_gen prompt through {{world_outlook}}, the
+    # head of the decision model fast check situation text (programmatic trend only, no AI), and the
+    # macro section of forward projection, which is upgraded with the current situation plus the
+    # outlook for the next day.
+    # A failure degrades fail-open: AI failure falls back to the trend summary, and a missing
+    # component or missing data omits the section without blocking anything.
     world-outlook:
-        # 总开关
+        # Master switch.
         enabled: ${HOLOZYN_ACTOR_WORLD_OUTLOOK_ENABLED:true}
-    # 记忆-知识桥接层（P1 ②-3，2026-10-03）：
-    # 反思洞察 → 独立 AI 判定（scene=knowledge_bridge）抽取「可复用事实型知识候选」
-    # → 全自动确认（规则，无人工确认端点）→ 写入角色级「经历沉淀」知识文档
-    # （防知识卡僵化，不动模板化人物知识卡）→ 候选留档（promoted/duplicate/rejected）。
-    # 挂载：反思写阶段提交后（AfterCommit，独立 AI 调用）+ 手动端点（冒烟/运维直驱）。
+    # Memory to knowledge bridge. Reflection insights go to a separate AI judgement with scene
+    # knowledge_bridge, which extracts reusable factual knowledge candidates. Candidates are
+    # confirmed automatically by rule with no manual confirmation endpoint and written into the
+    # character-level experience knowledge document, which keeps knowledge cards from growing rigid
+    # while leaving templated character cards untouched; candidates are kept on record as promoted,
+    # duplicate, or rejected.
+    # It runs after the reflection write commits (AfterCommit, a separate AI call) and through a
+    # manual endpoint for smoke tests and operations.
     knowledge-bridge:
-        # 总开关
+        # Master switch.
         enabled: ${HOLOZYN_ACTOR_KNOWLEDGE_BRIDGE_ENABLED:true}
-    # H2 TCP Server：应用运行中外部工具（DataGrip 等）直连同一库实例
-    # ⚠️ V1.1.2-beta.1 起 TCP 只暴露**目录库**（16 张索引/全局表），库名从 holzyn-actor 改为
-    # holzyn-registry；世界库（worlds/<uid>/world）刻意不暴露（设计 U5）：需要只读查看时先关世界、
-    # 停应用，再把 worlds/<uid>/world.mv.db 复制出来用 H2 Shell 打开（避免与应用抢文件锁）。
-    # 连接 URL：jdbc:h2:tcp://localhost:{tcp-port}/holzyn-registry;MODE=MySQL;DATABASE_TO_LOWER=TRUE;CASE_INSENSITIVE_IDENTIFIERS=TRUE
-    # 同 JVM 复用已打开的库实例（不产生第二个文件锁）；应用停止后 TCP 自动关闭
+    # H2 TCP server, which lets external tools such as DataGrip connect to the same database instance
+    # while the application runs.
+    # The TCP server exposes the catalog database only, the 16 index and global tables, and the
+    # database is named holzyn-registry rather than holzyn-actor. World databases
+    # (worlds/<uid>/world) are deliberately not exposed: to inspect one, close the world, stop the
+    # application, copy worlds/<uid>/world.mv.db out, and open it with the H2 shell, which avoids
+    # competing with the application for the file lock.
+    # Connection URL:
+    # jdbc:h2:tcp://localhost:{tcp-port}/holzyn-registry;MODE=MySQL;DATABASE_TO_LOWER=TRUE;CASE_INSENSITIVE_IDENTIFIERS=TRUE
+    # The server reuses the database instance already open in this JVM, so no second file lock is
+    # created, and it closes automatically when the application stops.
     h2:
       tcp-enabled: ${HOLOZYN_ACTOR_H2_TCP_ENABLED:true}
       tcp-port: ${HOLOZYN_ACTOR_H2_TCP_PORT:9092}
-      # 是否允许非本机连接（本库无鉴权，勿公网暴露）
+      # Whether non-loopback connections are accepted. This database has no authentication, so never
+      # expose it to a public network.
       tcp-allow-others: ${HOLOZYN_ACTOR_H2_TCP_ALLOW_OTHERS:false}
   cors:
-    # CORS 允许的来源模式（逗号分隔；* = 允许所有，本地桌面/本地 Web 场景）
+    # CORS allowed origin patterns, comma separated; * allows everything for local desktop and local
+    # web use.
     allowed-origins: ${HOLOZYN_CORS_ORIGINS:*}
 
 logging:

@@ -11,75 +11,93 @@
   limitations under the License.
   SPDX-License-Identifier: Apache-2.0
 
-  角色详情 · 「概览」标签页面板。
+  Character detail · Overview tab.
 
-  为什么单独拆出来（V2.0 §13.4 巨型组件拆分）：
-    CharacterView.vue 原本 2333 行 / 8 个标签页 / 全部状态挤在一个 setup 里，任何一处改动都要在
-    两千行里定位，且 8 个标签页的状态无法分别推理。拆分按「一个标签页 = 一个面板组件」起步，
-    先把耦合最低、边界最清楚的「概览」拿出来：
-      · 它的输入只有两个（角色本身 + 该角色的发育条目），没有任何接口调用；
-      · 它独占的三样东西（详细信息折叠态、思考档位文案、.ov-* 样式）在视图里没有第二个使用者。
-    这是**纯搬迁**：像素、文案、交互一律不变，改动只为让后续拆「状态」「记忆」等重面板有先例可循。
-
-  设计取舍：
-    · 折叠态由面板自己持有（`detailExpanded`），并在角色切换时自动复位——原本这个复位逻辑写在
-      父组件的 selectChar() 里，属于「子组件内部状态被父组件代管」，正是拆分要消除的耦合。
-    · 「详细信息」长文默认折叠：不折叠时一个角色描述就能把概览页撑成一片文字墙。
+  The panel takes only the character and its growth entry. It owns the detail collapse
+  state and resets it when the character changes; long descriptions stay collapsed.
 -->
 <template>
   <div v-if="!character" class="main-empty">
-    <EmptyState size="inline" icon="ic_public_contacts" title="从左侧选择一个角色查看详情" />
+    <EmptyState
+      size="inline"
+      icon="ic_public_contacts"
+      :title="t('character.overview.selectCharacter')"
+    />
   </div>
   <template v-else>
     <div class="ov-grid">
       <div class="ov-item">
-        <span class="k">姓名</span><span class="v">{{ character.name }}</span>
+        <span class="k">{{ t('character.overview.fields.name') }}</span
+        ><span class="v">{{ character.name }}</span>
       </div>
       <div class="ov-item">
-        <span class="k">头衔</span><span class="v">{{ character.title || '—' }}</span>
+        <span class="k">{{ t('character.overview.fields.title') }}</span
+        ><span class="v">{{ character.title || '—' }}</span>
       </div>
       <div class="ov-item">
-        <span class="k">类型</span><span class="v">{{ character.type === 'common' ? '普通型' : '特殊型 NPC' }}</span>
+        <span class="k">{{ t('character.overview.fields.type') }}</span
+        ><span class="v">{{
+          character.type === 'common'
+            ? t('character.overview.commonType')
+            : t('character.overview.specialNpc')
+        }}</span>
       </div>
       <div class="ov-item">
-        <span class="k">是否主角</span><span class="v">{{ character.isProtagonist === 1 ? '是' : '否' }}</span>
+        <span class="k">{{ t('character.overview.fields.protagonist') }}</span
+        ><span class="v">{{
+          character.isProtagonist === 1
+            ? t('character.overview.yes')
+            : t('character.overview.no')
+        }}</span>
       </div>
       <div class="ov-item">
-        <span class="k">位置</span
+        <span class="k">{{ t('character.overview.fields.location') }}</span
         ><span class="v">
           <template v-if="character.location"
             >{{ character.location
-            }}<el-tag v-if="character.locationId" size="small" type="success" effect="plain">已落位</el-tag></template
+            }}<el-tag v-if="character.locationId" size="small" type="success" effect="plain">{{
+              t('character.overview.landed')
+            }}</el-tag></template
           >
           <template v-else>—</template>
         </span>
       </div>
       <div class="ov-item">
-        <span class="k">重要度</span
+        <span class="k">{{ t('character.overview.fields.importance') }}</span
         ><span class="v"><el-rate :model-value="character.importance" disabled size="small" /></span>
       </div>
-      <!-- O6 G2 全生命周期阶段机：年龄 / 发育阶段 / 认知 LOD（数据源 /api/debug/growth/overview；旧 jar 无端点显示 —） -->
+      <!-- Lifecycle data: age, stage and cognition tier -->
       <div class="ov-item">
-        <span class="k">年龄</span
+        <span class="k">{{ t('character.overview.fields.age') }}</span
         ><span class="v">
-          <!-- 年龄缺失时不能渲染成「岁」（实测出现「年龄  岁」空值+量词）；缺失一律显示 — -->
-          <template v-if="hasAge">{{ growth.age }} 岁</template>
+          <!-- Missing ages show a dash rather than a dangling unit. -->
+          <template v-if="hasAge">{{
+            t('character.overview.ageYears', { age: growth.age })
+          }}</template>
           <template v-else>—</template>
         </span>
       </div>
       <div class="ov-item">
-        <span class="k">发育阶段</span
+        <span class="k">{{ t('character.overview.fields.stage') }}</span
         ><span class="v">
           <template v-if="growth">
             {{ growth.stageLabel || growth.stage || '—' }}
-            <el-tag v-if="growth.stage === 'DECEASED'" size="small" type="danger" effect="dark">已故</el-tag>
-            <el-tag v-else-if="growth.stage === 'INFANT'" size="small" type="warning" effect="plain">婴幼儿期</el-tag>
+            <el-tag v-if="growth.stage === 'DECEASED'" size="small" type="danger" effect="dark">{{
+              t('character.overview.deceased')
+            }}</el-tag>
+            <el-tag
+              v-else-if="growth.stage === 'INFANT'"
+              size="small"
+              type="warning"
+              effect="plain"
+              >{{ t('character.overview.infant') }}</el-tag
+            >
           </template>
           <template v-else>—</template>
         </span>
       </div>
       <div class="ov-item">
-        <span class="k">思考档位</span
+        <span class="k">{{ t('character.overview.fields.tier') }}</span
         ><span class="v">
           <template v-if="growth">
             <el-tag size="small" :type="tierTag(growth.tier)" effect="plain">{{ tierLabel(growth.tier) }}</el-tag>
@@ -88,79 +106,86 @@
         </span>
       </div>
       <div class="ov-item">
-        <span class="k">11 维档案</span
+        <span class="k">{{ t('character.overview.fields.profile') }}</span
         ><span class="v">
-          <el-tag v-if="character.hasCard" size="small" type="success">已生成</el-tag>
-          <el-tag v-else size="small" type="info">未生成</el-tag>
+          <el-tag v-if="character.hasCard" size="small" type="success">{{
+            t('character.overview.profileGenerated')
+          }}</el-tag>
+          <el-tag v-else size="small" type="info">{{
+            t('character.overview.profileMissing')
+          }}</el-tag>
         </span>
       </div>
     </div>
     <div class="ov-detail">
       <div class="ov-detail-label">
-        详细信息
+        {{ t('character.overview.detailLabel') }}
         <el-tooltip
           placement="top"
-          content="角色创建时填写的原始描述（自由文本）。结构化的 11 维档案在「角色档案（11 维）」标签页。"
+          :content="t('character.overview.detailTooltip')"
         >
           <span class="ov-detail-info">ⓘ</span>
         </el-tooltip>
       </div>
-      <!-- V2.0：长文不再通栏铺开——① 约束到 CJK 40 字/行的阅读列（WCAG 1.4.8）；
-            ② 默认折叠为 6 行，需要时展开；③ 给出通往结构化 11 维档案的直达入口。 -->
+      <!-- Long text uses a readable measure, stays collapsed and offers a profile entry. -->
       <div class="ov-detail-text prose-measure">
         {{ detailText }}
       </div>
       <div class="ov-detail-ops">
         <button v-if="isDetailLong" type="button" class="ov-detail-btn" @click="detailExpanded = !detailExpanded">
-          {{ detailExpanded ? '收起' : '展开全文' }}
+          {{
+            detailExpanded
+              ? t('character.overview.detailCollapse')
+              : t('character.overview.detailExpand')
+          }}
         </button>
         <button v-if="character.hasCard" type="button" class="ov-detail-btn is-link" @click="emit('open-card')">
-          查看 11 维档案 →
+          {{ t('character.overview.viewProfile') }}
         </button>
       </div>
     </div>
-    <el-button size="small" text type="primary" @click="emit('edit')">编辑档案</el-button>
+    <el-button size="small" text type="primary" @click="emit('edit')">{{
+      t('character.overview.editProfile')
+    }}</el-button>
   </template>
 </template>
 
 <script setup>
-/**
- * 角色概览面板（V2.0 §13.4 巨型组件拆分第一步，纯搬迁）。
- *
- * @see docs/设计文档/HolzynActor_界面布局与IA人性化重构_方案_V2.0.md §13.4
- */
+/** Character overview panel. */
 import { computed, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import EmptyState from '@/shared/components/EmptyState.vue'
 
+const { t } = useI18n()
+
 const props = defineProps({
-  /** 当前选中角色（null = 未选中，显示引导空态） */
+  /** Selected character; null shows the guide empty state */
   character: { type: Object, default: null },
-  /** 该角色的发育条目（/api/debug/growth/overview；无数据 = null，各字段显示 —） */
+  /** Growth entry for the character; null renders dashes */
   growth: { type: Object, default: null }
 })
 
 const emit = defineEmits(['edit', 'open-card'])
 
-/** 「详细信息」是否已展开（默认折叠） */
+/** Whether details are expanded. */
 const detailExpanded = ref(false)
-/** 描述超过 220 字才给展开按钮（短文本折叠无意义） */
+/** Only long descriptions get an expand button. */
 const isDetailLong = computed(() => String(props.character?.detail || '').length > 220)
 
-/** 折叠态展示的字数（约 6 行 × 40 字/行的中日韩文本） */
+/** Visible characters before truncation. */
 const CLAMP_CHARS = 240
 
-/** 折叠态文本：按字数截断并补省略号——不依赖行高，任何字号/密度下都不会切出半行字 */
+/** Truncated text; truncating by characters avoids partial lines at any font size. */
 const detailText = computed(() => {
   const full = String(props.character?.detail || '—')
   if (detailExpanded.value || !isDetailLong.value || full.length <= CLAMP_CHARS) return full
   return full.slice(0, CLAMP_CHARS).replace(/\s+$/, '') + '…'
 })
 
-/** 年龄可显示（0 岁是合法值，只排除 null/undefined） */
+/** Age is displayable when it is not null or undefined. */
 const hasAge = computed(() => props.growth && props.growth.age !== null && props.growth.age !== undefined)
 
-// 切换角色时回到折叠态：原本由父组件 selectChar()（视图里）代管，属跨组件状态耦合，
-// 拆分时收回面板自己处理——上一个角色的「展开」不该带到下一个角色。
+// Reset the expand state when the character changes.
 watch(
   () => props.character?.id,
   () => {
@@ -168,13 +193,14 @@ watch(
   }
 )
 
-/** 认知 LOD 档位中文名（V2.0 §8.1：去开发者语言——「AI 实时」这类内部术语不再上屏，
-    改为用户能懂的结果语言；内部术语保留在 tooltip 与代码注释里） */
-function tierLabel(t) {
-  return { dormant: '休眠（不消耗 AI）', ambient: '偶尔思考', focus: '实时深度思考' }[t] || t || '—'
+/** User-facing cognition tier labels. */
+function tierLabel(tier) {
+  return ['dormant', 'ambient', 'focus'].includes(tier)
+    ? t(`character.overview.tierLabels.${tier}`)
+    : tier || '—'
 }
 
-/** 认知 LOD 档位标签色 */
+/** Tag color for a cognition tier. */
 function tierTag(t) {
   return { dormant: 'info', ambient: 'warning', focus: 'success' }[t] || 'info'
 }
@@ -190,7 +216,7 @@ function tierTag(t) {
   height: 100%;
 }
 
-/* 概览：结构化键值栅格 */
+/* Overview key-value grid */
 .ov-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
@@ -204,38 +230,38 @@ function tierTag(t) {
 }
 .ov-item .k {
   color: var(--text-secondary);
-  font-size: 0.8rem;
+  font-size: var(--fs-body);
   width: 64px;
   flex-shrink: 0;
 }
 .ov-item .v {
   color: var(--text-primary);
-  font-size: 0.85rem;
+  font-size: var(--fs-body);
 }
 .ov-detail {
   margin-bottom: 8px;
 }
 .ov-detail-label {
-  font-size: 0.8rem;
+  font-size: var(--fs-body);
   color: var(--text-secondary);
   margin-bottom: 6px;
 }
 .ov-detail-info {
-  font-size: 0.72rem;
+  font-size: var(--fs-meta);
   color: var(--text-tertiary);
   cursor: help;
 }
 .ov-detail-text {
-  font-size: 0.88rem;
+  font-size: var(--fs-body);
   color: var(--text-regular);
   line-height: 1.8;
   white-space: pre-wrap;
   word-break: break-word;
   background: var(--bg-layer-2);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   padding: 12px;
 }
-/* 折叠态已改为按字数截断（见 detailText），这里只保留长文的阅读排版 */
+/* Truncation happens in detailText; this only keeps the reading layout. */
 .ov-detail-ops {
   display: flex;
   gap: 12px;
@@ -247,7 +273,7 @@ function tierTag(t) {
   cursor: pointer;
   padding: 0;
   color: var(--text-tertiary);
-  font-size: 0.74rem;
+  font-size: var(--fs-body-sm);
 }
 .ov-detail-btn:hover {
   color: var(--accent-text);

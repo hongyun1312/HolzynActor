@@ -11,7 +11,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * WorldMapParser 单元测试（位置移动与地图生成系统 M1，V1.3 第六层：纯静态构造断言）。
+ * WorldMapParser 单元测试（位置移动与地图生成系统，V1.3 第六层：纯静态构造断言）。
  * <p>职责：AI world_map_generate 输出（SCHEMA_JSON）→ WorldMapLayout 的结构还原容错——
  * Markdown 代码块剥离、缺失数组为空、数值宽松、住所 members 同居解析。</p>
  */

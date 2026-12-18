@@ -12,86 +12,113 @@
   SPDX-License-Identifier: Apache-2.0
 -->
 <template>
-  <!--
-    新首页「干预」抽屉（M4，features/home/components）。
-    职责：对选中角色插话/触发行动 + 世界事件注入 + 时钟干预（速率/暂停/推进）。
-    复用既有 sandbox intervene 端点；操作结果经父组件事件上抛（事件流可见）。
-  -->
+  <!-- Intervention drawer: talk to or trigger a character, inject a world event,
+       and adjust speed, pause or advance the clock. -->
   <el-drawer
     v-model="open"
-    title="世界干预"
+    :title="t('home.intervene.title')"
     size="420px"
     :destroy-on-close="false"
     class="iv-drawer"
   >
     <div class="iv-body">
-      <!-- 选中角色干预 -->
+      <!-- Character intervention -->
       <div class="iv-section">
-        <div class="iv-title">角色干预</div>
+        <div class="iv-title">{{ t('home.intervene.character') }}</div>
         <el-select
-          v-model="targetRef" size="small" placeholder="选择角色" filterable clearable style="width: 100%"
+          v-model="targetRef"
+          size="small"
+          :placeholder="t('home.intervene.selectCharacter')"
+          filterable
+          clearable
+          style="width: 100%"
         >
           <el-option v-for="n in npcs" :key="n.npcRef" :label="n.npcName || n.npcRef" :value="n.npcRef">
             <span>{{ n.npcName || n.npcRef }}</span>
-            <el-tag v-if="n.npcType === 'special'" size="small" type="warning" effect="plain" style="margin-left: 8px">特殊</el-tag>
+            <el-tag
+              v-if="n.npcType === 'special'"
+              size="small"
+              type="warning"
+              effect="plain"
+              style="margin-left: 8px"
+              >{{ t('home.intervene.special') }}</el-tag
+            >
           </el-option>
         </el-select>
         <div v-if="target" class="iv-target">
           {{ target.npcName || target.npcRef }} · {{ moveLabel(target.moveState) }} ·
           {{ target.actionText || '—' }}
         </div>
-        <el-input v-model="talkText" size="small" placeholder="对 TA 说一句话…" @keyup.enter="doTalk">
+        <el-input
+          v-model="talkText"
+          size="small"
+          :placeholder="t('home.intervene.sayPlaceholder')"
+          @keyup.enter="doTalk"
+        >
           <template #append>
-            <el-button :disabled="!talkText.trim() || !target" :loading="talking" @click="doTalk">插话</el-button>
+            <el-button :disabled="!talkText.trim() || !target" :loading="talking" @click="doTalk">{{
+              t('home.intervene.interject')
+            }}</el-button>
           </template>
         </el-input>
         <div class="iv-btns">
           <el-button
             v-if="target && target.npcType === 'special'"
             size="small" :loading="acting" @click="doAction"
-          >触发行动</el-button>
-          <el-tag v-else-if="target" size="small" type="info" effect="plain">人群无行动触发</el-tag>
+          >{{ t('home.intervene.triggerAction') }}</el-button>
+          <el-tag v-else-if="target" size="small" type="info" effect="plain">{{
+            t('home.intervene.crowdNoAction')
+          }}</el-tag>
         </div>
       </div>
 
-      <!-- 世界事件注入 -->
+      <!-- World event injection -->
       <div class="iv-section">
-        <div class="iv-title">世界事件注入</div>
-        <el-input v-model="eventText" size="small" type="textarea" :rows="2" placeholder="向世界注入一条事件…" />
-        <el-button size="small" :disabled="!eventText.trim()" :loading="injecting" @click="doEvent">注入事件</el-button>
+        <div class="iv-title">{{ t('home.intervene.eventTitle') }}</div>
+        <el-input
+          v-model="eventText"
+          size="small"
+          type="textarea"
+          :rows="2"
+          :placeholder="t('home.intervene.eventPlaceholder')"
+        />
+        <el-button size="small" :disabled="!eventText.trim()" :loading="injecting" @click="doEvent">{{
+          t('home.intervene.injectEvent')
+        }}</el-button>
       </div>
 
-      <!-- 时钟干预 -->
+      <!-- Clock intervention -->
       <div class="iv-section">
-        <div class="iv-title">时钟干预</div>
+        <div class="iv-title">{{ t('home.intervene.clockTitle') }}</div>
         <div class="iv-clock-row">
           <el-select v-model="rateValue" size="small" style="width: 90px" @change="doRate">
             <el-option v-for="r in [1, 2, 4, 8, 12, 24, 48, 96]" :key="r" :label="`×${r}`" :value="r" />
           </el-select>
           <el-button size="small" :type="clock.paused ? 'success' : 'warning'" :loading="clockBusy" @click="doPause">
-            {{ clock.paused ? '继续' : '暂停' }}
+            {{ clock.paused ? t('home.intervene.resume') : t('home.intervene.pause') }}
           </el-button>
-          <el-button size="small" :loading="advancing" @click="doAdvance">推进一轮</el-button>
+          <el-button size="small" :loading="advancing" @click="doAdvance">{{
+            t('home.intervene.advance')
+          }}</el-button>
         </div>
-        <div class="iv-hint">时钟干预与顶栏同步（世界时钟权威在后端 actor_world_clock）。</div>
+        <div class="iv-hint">{{ t('home.intervene.hint') }}</div>
       </div>
     </div>
   </el-drawer>
 </template>
 
 <script setup>
-/**
- * 新首页「干预」抽屉（M4）。
- * <p>职责：角色插话/触发行动 + 世界事件注入 + 时钟干预。复用既有 sandbox intervene 端点；
- * 操作结果经事件上抛，父组件 pushFeed 可见。</p>
- */
+/** Intervention drawer; events are emitted to the home station. */
 import { computed, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+
+const { t } = useI18n()
 
 const props = defineProps({
   modelValue: { type: Boolean, default: false },
-  /** 角色列表 */
+  /** Character list */
   npcs: { type: Array, default: () => [] },
-  /** 世界时钟 */
+  /** World clock */
   clock: { type: Object, default: () => ({}) }
 })
 const emit = defineEmits(['update:modelValue', 'talk', 'act', 'event-inject', 'rate-change', 'pause', 'advance'])
@@ -117,7 +144,14 @@ watch(() => props.clock.rate, (v) => { if (v != null) rateValue.value = v }, { i
 watch(open, (v) => { if (v && props.clock.rate != null) rateValue.value = props.clock.rate })
 
 function moveLabel(s) {
-  return ({ idle: '空闲', walking: '移动中', acting: '行动中', talking: '交谈中', resting: '歇息中' })[s] || s || '—'
+  const key = {
+    idle: 'idle',
+    walking: 'walking',
+    acting: 'acting',
+    talking: 'talking',
+    resting: 'resting'
+  }[s]
+  return key ? t(`home.activity.move.${key}`) : s || '—'
 }
 
 async function doTalk() {
@@ -160,13 +194,13 @@ async function doAdvance() {
 <style scoped>
 .iv-body { display: flex; flex-direction: column; gap: 16px; }
 .iv-section { display: flex; flex-direction: column; gap: 8px; }
-.iv-title { font-size: 13px; font-weight: 700; color: var(--text-primary, #e8f0ff); }
+.iv-title { font-size: var(--fs-body-sm); font-weight: 700; color: var(--text-primary, #e8f0ff); }
 .iv-target {
-  font-size: 13px; color: var(--text-secondary, #9db8e8);
-  padding: 6px 9px; border-radius: 7px;
+  font-size: var(--fs-body-sm); color: var(--text-secondary, #9db8e8);
+  padding: 6px 9px; border-radius: var(--radius-sm);
   background: var(--brand-gradient-soft, rgba(77,159,255,0.1));
 }
 .iv-btns { display: flex; align-items: center; gap: 8px; }
 .iv-clock-row { display: flex; align-items: center; gap: 8px; }
-.iv-hint { font-size: 12px; color: var(--text-placeholder, #6b7fa8); }
+.iv-hint { font-size: var(--fs-meta); color: var(--text-placeholder, #6b7fa8); }
 </style>

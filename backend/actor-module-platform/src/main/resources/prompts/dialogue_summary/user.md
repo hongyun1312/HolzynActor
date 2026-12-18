@@ -1,10 +1,10 @@
-【任务】
-把既有摘要与新增对话合并成一段摘要，用作后续对话的前置记忆。
-【输入】
+[Task]
+Merge the existing summary and the new messages into one summary that serves as the prior memory of the following conversation.
+[Input]
 
-既有摘要：{{existing_summary}}
-新增对话：{{new_messages}}
-【要求】
-保留关键事实、约定、承诺与情绪变化；合并去重，不逐句复述。
-【输出】
-一段中文摘要，≤300 字，只输出正文。
+Existing summary: {{existing_summary}}
+New messages: {{new_messages}}
+[Requirements]
+Keep the key facts, arrangements, promises and shifts in feeling; merge and de-duplicate instead of retelling line by line.
+[Output]
+One summary, at most 300 characters, body text only.

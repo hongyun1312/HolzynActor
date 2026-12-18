@@ -26,8 +26,8 @@ import com.holzyn.actor.domain.npc.profile.entity.ActorCharacter;
 import com.holzyn.actor.domain.npc.profile.repository.ActorCharacterRepository;
 import com.holzyn.actor.domain.npc.relation.entity.ActorCharacterRelation;
 import com.holzyn.actor.domain.npc.relation.repository.ActorCharacterRelationRepository;
-import com.holzyn.actor.shared.port.ProjectPort;
-import com.holzyn.actor.shared.port.ActionAdjudicationPort;
+import com.holzyn.actor.shared.port.project.ProjectPort;
+import com.holzyn.actor.shared.port.agent.ActionAdjudicationPort;
 import com.holzyn.actor.domain.world.config.WorldLoopProperties;
 import com.holzyn.actor.domain.world.entity.ActorEvent;
 import com.holzyn.actor.domain.world.fact.entity.ActorWorldFact;
@@ -35,8 +35,8 @@ import com.holzyn.actor.domain.world.fact.entity.ActorWorldFactKnowledge;
 import com.holzyn.actor.domain.world.fact.repository.ActorWorldFactKnowledgeRepository;
 import com.holzyn.actor.domain.world.fact.repository.ActorWorldFactRepository;
 import com.holzyn.actor.domain.world.fact.service.WorldFactQuery;
-import com.holzyn.actor.shared.dto.WorldFactView;
-import com.holzyn.actor.shared.port.WorldEventQueryPort;
+import com.holzyn.actor.shared.dto.world.WorldFactView;
+import com.holzyn.actor.shared.port.world.WorldEventQueryPort;
 import com.holzyn.actor.domain.world.service.WorldClockService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -64,15 +64,15 @@ import static org.mockito.Mockito.when;
 class NpcInitiativeServiceTest {
 
     private NpcInitiativeService service;
-    private com.holzyn.actor.shared.port.WorldLoopPolicyPort policy;
+    private com.holzyn.actor.shared.port.world.WorldLoopPolicyPort policy;
     private ActorCharacterRepository characters;
-    private com.holzyn.actor.shared.port.ProjectPort projects;
+    private com.holzyn.actor.shared.port.project.ProjectPort projects;
     private ActorActionPlanRepository plans;
     private ActorCharacterRelationRepository relations;
-    private com.holzyn.actor.shared.port.WorldEventQueryPort events;
-    private com.holzyn.actor.shared.port.WorldFactPort factQuery;
+    private com.holzyn.actor.shared.port.world.WorldEventQueryPort events;
+    private com.holzyn.actor.shared.port.world.WorldFactPort factQuery;
 
-    /** 内态服务桩（端口适配器把它转给被测服务，测试仍按原方法打桩/断言）。 */
+    /** The internal state service stub; the port adapter forwards to the service under test, so the test still stubs and asserts on the original methods. */
     private com.holzyn.actor.domain.npc.state.service.NpcStateService npcStatesMock;
     private WorldEventBus eventBus;
     private ActionAdjudicationPort adjudication;
@@ -83,18 +83,18 @@ class NpcInitiativeServiceTest {
     @BeforeEach
     void setUp() {
         characters = mock(ActorCharacterRepository.class);
-        projects = mock(com.holzyn.actor.shared.port.ProjectPort.class);
+        projects = mock(com.holzyn.actor.shared.port.project.ProjectPort.class);
         plans = mock(ActorActionPlanRepository.class);
         relations = mock(ActorCharacterRelationRepository.class);
         events = mock(WorldEventQueryPort.class);
-        factQuery = mock(com.holzyn.actor.shared.port.WorldFactPort.class);
+        factQuery = mock(com.holzyn.actor.shared.port.world.WorldFactPort.class);
         eventBus = mock(WorldEventBus.class);
-        adjudication = mock(com.holzyn.actor.shared.port.ActionAdjudicationPort.class);
+        adjudication = mock(com.holzyn.actor.shared.port.agent.ActionAdjudicationPort.class);
         worldClock = mock(WorldClockService.class);
         when(worldClock.currentEngineGameSecond(1L)).thenReturn(12_345L);
-        policy = mock(com.holzyn.actor.shared.port.WorldLoopPolicyPort.class);
+        policy = mock(com.holzyn.actor.shared.port.world.WorldLoopPolicyPort.class);
         when(policy.initiativePolicy()).thenReturn(
-                new com.holzyn.actor.shared.dto.InitiativePolicy(true, true, 3, 2, 3, true));
+                new com.holzyn.actor.shared.dto.agent.InitiativePolicy(true, true, 3, 2, 3, true));
 
         service = new NpcInitiativeService(
                 com.holzyn.actor.testsupport.ViewFixtures.queryPort(characters, relations),
@@ -109,10 +109,12 @@ class NpcInitiativeServiceTest {
         when(characters.findFirstByProjectIdAndControllerAndDeletedOrderByIdAsc(1L, "player", 0))
                 .thenReturn(Optional.of(player));
         when(characters.findById(77L)).thenReturn(Optional.of(player));
-        //：玩家查询走契约读面 profilesOfProject（适配器按 deleted=0 列表查），不再单独查 controller
+        // the player query goes through the contract read side profilesOfProject, where the adapter filters 
+        // deleted=0, and the controller is no longer queried separately.
         when(characters.findByProjectIdAndDeletedOrderByIdAsc(1L, 0)).thenReturn(List.of(player));
-        //：项目归属经 P17 投影（id=1 owner=9），不再注入项目仓储
-        when(projects.projectOf(1L)).thenReturn(new com.holzyn.actor.shared.dto.ProjectView(1L, 9L, null, null));
+        // project ownership comes from the P17 projection, id=1 with owner=9, and the project repository is no
+        // longer injected.
+        when(projects.projectOf(1L)).thenReturn(new com.holzyn.actor.shared.dto.project.ProjectView(1L, 9L, null, null));
         when(factQuery.byType(eq(1L), anyString(), anyString(), anyInt())).thenReturn(List.of());
         when(factQuery.knowledgeOf(eq(1L), anyString(), anyInt())).thenReturn(List.of());
         when(relations.findByProjectId(1L)).thenReturn(List.of());
@@ -122,6 +124,7 @@ class NpcInitiativeServiceTest {
             plan.setId(100L);
             return plan;
         });
+        com.holzyn.actor.testsupport.PortStubs.fill(service);
     }
 
     @Test
@@ -175,7 +178,7 @@ class NpcInitiativeServiceTest {
         when(characters.findById(65L)).thenReturn(Optional.of(creditor));
         when(eventBus.publish(anyLong(), anyLong(), any(EventSpec.class)))
                 .thenReturn(new ActorEvent().toView());
-        com.holzyn.actor.shared.dto.ActionPlanView plan = com.holzyn.actor.testsupport.ViewFixtures.plan()
+        com.holzyn.actor.shared.dto.agent.ActionPlanView plan = com.holzyn.actor.testsupport.ViewFixtures.plan()
                 .planId(200L).characterId(65L).triggerType("initiative").status("done")
                 .actionJson("{\"reason\":\"契约快到期了\",\"_initiative\":{\"kind\":\"contract\","
                         + "\"npcRef\":\"npc:65\",\"playerRef\":\"npc:77\",\"destination\":\"A\","
@@ -197,8 +200,9 @@ class NpcInitiativeServiceTest {
         when(characters.findById(65L)).thenReturn(Optional.of(creditor));
         when(eventBus.publish(anyLong(), anyLong(), any(EventSpec.class)))
                 .thenReturn(new ActorEvent().toView());
-        // createdGameSecond=7200 → 2 时；世界时钟是 12345（3 时），应优先用计划扫描时刻
-        com.holzyn.actor.shared.dto.ActionPlanView plan = com.holzyn.actor.testsupport.ViewFixtures.plan()
+        // createdGameSecond=7200 means 2 o'clock while the world clock reads 12345, which is 3 o'clock, so the plan
+        // scan instant takes precedence.
+        com.holzyn.actor.shared.dto.agent.ActionPlanView plan = com.holzyn.actor.testsupport.ViewFixtures.plan()
                 .planId(201L).characterId(65L).triggerType("initiative").status("done")
                 .actionJson("{\"reason\":\"契约快到期了\",\"_initiative\":{\"kind\":\"contract\","
                         + "\"npcRef\":\"npc:65\",\"playerRef\":\"npc:77\",\"destination\":\"A\","
@@ -237,7 +241,7 @@ class NpcInitiativeServiceTest {
     @DisplayName("开关关闭：零查询、零计划")
     void disabledIsNoop() {
         when(policy.initiativePolicy()).thenReturn(
-                new com.holzyn.actor.shared.dto.InitiativePolicy(true, false, 3, 2, 3, true));
+                new com.holzyn.actor.shared.dto.agent.InitiativePolicy(true, false, 3, 2, 3, true));
 
         assertEquals(0, service.scan(1L, 100_000L));
         verify(plans, never()).save(any(ActorActionPlan.class));
@@ -250,8 +254,8 @@ class NpcInitiativeServiceTest {
         ActorCharacter npc = character(66L, "gossip", "B", null);
         when(characters.findById(66L)).thenReturn(Optional.of(npc));
         when(characters.findByProjectIdAndDeletedOrderByIdAsc(1L, 0)).thenReturn(List.of(player, npc));
-        com.holzyn.actor.shared.dto.WorldFactKnowledgeView row =
-                new com.holzyn.actor.shared.dto.WorldFactKnowledgeView(
+        com.holzyn.actor.shared.dto.world.WorldFactKnowledgeView row =
+                new com.holzyn.actor.shared.dto.world.WorldFactKnowledgeView(
                         1L, 1L, 9L, "npc:66", 0L, null, "rumor", null);
         when(factQuery.knowledgeOf(eq(1L), eq("npc:66"), anyInt())).thenReturn(List.of(row));
         var rumor = fact(9L, "reputation", "reputation:9", 15L,
@@ -337,7 +341,7 @@ class NpcInitiativeServiceTest {
         assertTrue(captor.getValue().getActionJson().contains("\"causeEventId\":50"));
     }
 
-    // ==================== M×I 对接：物品类发起 ====================
+    // ==================== M and I integration: item-initiated plans ====================
 
     @Test
     @DisplayName("M×I：饿了又没吃的 → 发起「断粮」（urgency 3）")
@@ -374,7 +378,7 @@ class NpcInitiativeServiceTest {
         st.setHunger(20);
         when(states().stateFor(1L, "npc:65")).thenReturn(st);
         when(port().list(1L, "npc:65")).thenReturn(List.of(
-                new com.holzyn.actor.shared.dto.ItemView("面包", "面包", "food", 1, 100, 100, null)));
+                new com.holzyn.actor.shared.dto.item.ItemView("面包", "面包", "food", 1, 100, 100, null)));
 
         int created = service.scan(1L, 100_000L);
 
@@ -387,7 +391,7 @@ class NpcInitiativeServiceTest {
     void wornToolInitiates() {
         wireItems();
         when(policy.initiativePolicy()).thenReturn(
-                new com.holzyn.actor.shared.dto.InitiativePolicy(true, true, 2, 2, 3, true));
+                new com.holzyn.actor.shared.dto.agent.InitiativePolicy(true, true, 2, 2, 3, true));
         ActorCharacter smith = character(65L, "铁匠", "B", null);
         when(characters.findById(65L)).thenReturn(Optional.of(smith));
         when(characters.findByProjectIdAndDeletedOrderByIdAsc(1L, 0)).thenReturn(List.of(player, smith));
@@ -396,7 +400,7 @@ class NpcInitiativeServiceTest {
         st.setHunger(90);
         when(states().stateFor(1L, "npc:65")).thenReturn(st);
         when(port().list(1L, "npc:65")).thenReturn(List.of(
-                new com.holzyn.actor.shared.dto.ItemView("柴刀", "柴刀", "weapon", 1, 100, 20, "hand")));
+                new com.holzyn.actor.shared.dto.item.ItemView("柴刀", "柴刀", "weapon", 1, 100, 20, "hand")));
 
         int created = service.scan(1L, 100_000L);
 
@@ -411,8 +415,8 @@ class NpcInitiativeServiceTest {
     @DisplayName("M×I：物品域关闭 → 完全不扫物品类发起（关开关=回基线）")
     void itemDisabledSkipsItemTriggers() {
         wireItems();
-        com.holzyn.actor.shared.port.ItemPolicyPort off =
-                mock(com.holzyn.actor.shared.port.ItemPolicyPort.class);
+        com.holzyn.actor.shared.port.item.ItemPolicyPort off =
+                mock(com.holzyn.actor.shared.port.item.ItemPolicyPort.class);
         when(off.itemEnabled()).thenReturn(false);
         ReflectionTestUtils.setField(service, "itemPolicyPort", off);
         ActorCharacter smith = character(65L, "铁匠", "B", null);
@@ -428,16 +432,16 @@ class NpcInitiativeServiceTest {
         verify(port(), never()).list(anyLong(), anyString());
     }
 
-    /** 装配物品类发起所需的三件套（读口/开关/生活物资规则 + 状态门面）。 */
+    /** Wires the three collaborators needed for item-initiated plans: the read port, the switch and the living supplies rules, plus the state facade. */
     private void wireItems() {
-        com.holzyn.actor.shared.port.InventoryPort inventoryPort =
-                mock(com.holzyn.actor.shared.port.InventoryPort.class);
-        com.holzyn.actor.shared.port.ItemQueryPort itemQueryPort =
-                mock(com.holzyn.actor.shared.port.ItemQueryPort.class);
+        com.holzyn.actor.shared.port.item.InventoryPort inventoryPort =
+                mock(com.holzyn.actor.shared.port.item.InventoryPort.class);
+        com.holzyn.actor.shared.port.item.ItemQueryPort itemQueryPort =
+                mock(com.holzyn.actor.shared.port.item.ItemQueryPort.class);
         when(itemQueryPort.stacksOf(anyLong(), anyString()))
                 .thenAnswer(inv -> inventoryPort.list(inv.getArgument(0), inv.getArgument(1)));
-        com.holzyn.actor.shared.port.ItemPolicyPort itemPolicyPort =
-                mock(com.holzyn.actor.shared.port.ItemPolicyPort.class);
+        com.holzyn.actor.shared.port.item.ItemPolicyPort itemPolicyPort =
+                mock(com.holzyn.actor.shared.port.item.ItemPolicyPort.class);
         when(itemPolicyPort.itemEnabled()).thenReturn(true);
         com.holzyn.actor.domain.npc.state.service.NpcStateService npcStates =
                 mock(com.holzyn.actor.domain.npc.state.service.NpcStateService.class);
@@ -452,8 +456,8 @@ class NpcInitiativeServiceTest {
                         mock(com.holzyn.actor.domain.npc.state.repository.ActorNpcStateRepository.class)));
     }
 
-    private com.holzyn.actor.shared.port.InventoryPort port() {
-        return (com.holzyn.actor.shared.port.InventoryPort)
+    private com.holzyn.actor.shared.port.item.InventoryPort port() {
+        return (com.holzyn.actor.shared.port.item.InventoryPort)
                 ReflectionTestUtils.getField(service, "inventoryPort");
     }
 
@@ -474,9 +478,9 @@ class NpcInitiativeServiceTest {
         return ch;
     }
 
-    private com.holzyn.actor.shared.dto.WorldFactView fact(Long id, String type, String key,
+    private com.holzyn.actor.shared.dto.world.WorldFactView fact(Long id, String type, String key,
                                                            Long sourceEventId, String attributes) {
-        return new com.holzyn.actor.shared.dto.WorldFactView(id, 1L, type, key, key, null, attributes,
+        return new com.holzyn.actor.shared.dto.world.WorldFactView(id, 1L, type, key, key, null, attributes,
                 null, null, "private", "brain", 1, null, 100_000L + 3600L, "active", sourceEventId);
     }
 }

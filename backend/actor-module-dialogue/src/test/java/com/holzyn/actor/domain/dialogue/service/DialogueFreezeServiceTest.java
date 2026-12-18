@@ -1,11 +1,11 @@
 package com.holzyn.actor.domain.dialogue.service;
 
-import com.holzyn.actor.shared.port.WorldRuntimePort;import com.holzyn.actor.shared.dto.CharacterProfileView;
-import com.holzyn.actor.shared.dto.NpcInnerStateView;
+import com.holzyn.actor.shared.port.world.WorldRuntimePort;import com.holzyn.actor.shared.dto.character.CharacterProfileView;
+import com.holzyn.actor.shared.dto.character.NpcInnerStateView;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
-import com.holzyn.actor.shared.port.NpcStatePort;
-import com.holzyn.actor.shared.port.WorldRuntimePort;
-import com.holzyn.actor.shared.dto.ClockView;
+import com.holzyn.actor.shared.port.character.NpcStatePort;
+import com.holzyn.actor.shared.port.world.WorldRuntimePort;
+import com.holzyn.actor.shared.dto.world.ClockView;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -32,8 +32,8 @@ import static org.mockito.Mockito.when;
 class DialogueFreezeServiceTest {
 
     private WorldRuntimePort worldClockService;
-    /**：上下文注入换 P120 契约（原 {@code AiContextInjector}） */
-    private com.holzyn.actor.shared.port.AgentContextPort contextInjector;
+    /** 上下文注入换 P120 契约（原 {@code AiContextInjector}） */
+    private com.holzyn.actor.shared.port.agent.AgentContextPort contextInjector;
     private CharacterQueryPort characterQueryPort;
     private NpcStatePort npcStatePort;
     private DialogueFreezeService service;
@@ -41,7 +41,7 @@ class DialogueFreezeServiceTest {
     @BeforeEach
     void setUp() {
         worldClockService = mock(WorldRuntimePort.class);
-        contextInjector = mock(com.holzyn.actor.shared.port.AgentContextPort.class);
+        contextInjector = mock(com.holzyn.actor.shared.port.agent.AgentContextPort.class);
         characterQueryPort = mock(CharacterQueryPort.class);
         npcStatePort = mock(NpcStatePort.class);
         service = new DialogueFreezeService();

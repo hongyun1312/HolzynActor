@@ -10,7 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 实体状态更新判定输出解析单元测试（记忆系统重构 M3，2026-09-12，纯逻辑）。
+ * 实体状态更新判定输出解析单元测试（记忆系统重构，纯逻辑）。
  * <p>职责：验证 entity_state_update 输出解析——changed 判定/current_state 提取/
  * changed=true 但状态空白按未变化保守处理/entity_key 空白丢弃。</p>
  */

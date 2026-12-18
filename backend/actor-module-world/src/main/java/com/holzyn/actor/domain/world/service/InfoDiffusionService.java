@@ -18,14 +18,17 @@
 
 package com.holzyn.actor.domain.world.service;
 
-import com.holzyn.actor.shared.dto.WorldFrameSnapshot;
+import com.holzyn.actor.shared.dto.world.WorldFrameSnapshot;
+import com.holzyn.actor.shared.i18n.LocalizedText;
 import com.holzyn.actor.shared.util.JsonUtil;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
 import com.holzyn.actor.shared.port.IdentityPort;
-import com.holzyn.actor.shared.port.SandboxQueryPort;
-import com.holzyn.actor.shared.dto.CharacterProfileView;
+import com.holzyn.actor.shared.port.map.SandboxQueryPort;
+import com.holzyn.actor.shared.port.world.WorldSettingPort;
+import com.holzyn.actor.shared.view.ContentLanguage;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
 import com.holzyn.actor.shared.util.WorldEventCommands;
-import com.holzyn.actor.shared.port.WorldEventPublishPort;
+import com.holzyn.actor.shared.port.world.WorldEventPublishPort;
 import com.holzyn.actor.domain.world.config.WorldInfoProperties;
 import com.holzyn.actor.domain.world.entity.ActorInfoDiffusion;
 import com.holzyn.actor.domain.world.entity.ActorInfoPacket;
@@ -95,8 +98,10 @@ public class InfoDiffusionService {
     @Autowired(required = false)
     private com.holzyn.actor.domain.world.service.WorldClockService worldClockService;
 
-    /** 当前用户解析（本地单用户 id=1；null=回退 1L） */
-    @Autowired(required = false)
+    /**
+     * 当前用户解析（本地单用户 id=1）。
+     */
+    @Autowired
     private IdentityPort currentUserProvider;
 
     private final ActorInfoPacketRepository packetRepository;
@@ -109,6 +114,7 @@ public class InfoDiffusionService {
     private final InfoDistortionService infoDistortionService;
     private final WorldInfoProperties props;
     private final ObjectMapper objectMapper;
+    private final WorldSettingPort worldSettingPort;
 
     /** 项目地点代表坐标缓存：projectId → {区域名 → [x, z]}（每扩散 tick 刷新，防频繁 DB 查询） */
     private final ConcurrentHashMap<Long, Map<String, double[]>> coordinateCache = new ConcurrentHashMap<>();
@@ -131,7 +137,7 @@ public class InfoDiffusionService {
     }
 
     /**
-     * 直接发布一个信息包（V1.2 M3 {@code info.packet} 效果）。
+ * 直接发布一个信息包（V1.2 {@code info.packet} 效果）。
      *
      * <p>与帧生成的 info_packages 共用同一张表和同一套扩散逻辑；帧 ID 为空
      * （宏观/效果包不挂帧）。{@code sourceEventId} 必填，满足 A20 溯源。</p>
@@ -247,7 +253,7 @@ public class InfoDiffusionService {
         // 帧生成时刻（包所属帧 generatedAtGameSecond，用于到达时间基准）
         Map<Long, Long> frameAtByPacket = frameGeneratedAtBy(packets);
 
-        Long userId = currentUserProvider == null ? 1L : currentUserProvider.currentUserId();
+        Long userId = currentUserProvider.currentUserId();
         // 待发布到达事件快照（事务内只登记不发布：AI 不得在事务内、tick 不得等待 AI）
         List<PendingArrival> pending = new ArrayList<>();
         for (ActorInfoPacket packet : packets) {
@@ -414,13 +420,13 @@ public class InfoDiffusionService {
      */
     private void publishArrivalEvent(PendingArrival item) {
         try {
-            String origin = item.origin() == null || item.origin().isBlank() ? "他处" : item.origin();
-            String spreadContext = "消息经" + item.relayed() + "从" + origin + "传来，距事发地"
-                    + formatLi(item.distKm());
+            ContentLanguage language = contentLanguageOf(item.projectId());
+            String origin = item.origin() == null || item.origin().isBlank() ? "somewhere else" : item.origin();
+            String spreadContext = spreadContext(language, item.relayed(), origin, item.distKm());
             String rumor = infoDistortionService.distortForRegion(item.projectId(), item.region(),
                     item.packetId(), item.content(), parseStringList(item.distortionRulesJson()),
                     spreadContext, item.day());
-            String title = "消息传到了" + item.region();
+            String title = arrivalTitle(rumor, item.content(), language, item.region());
             String content = rumor == null || rumor.isBlank()
                     ? (item.content() == null ? title : item.content()) : rumor;
             int distortionLevel = 1 + Math.min(3, (int) (Math.max(0d, item.distKm()) / 5));
@@ -449,6 +455,86 @@ public class InfoDiffusionService {
             log.warn("[信息扩散] 到达事件发布失败（隔离继续）: project={} packet={} region={} : {}",
                     item.projectId(), item.packetId(), item.region(), e.getMessage());
         }
+    }
+
+    private ContentLanguage contentLanguageOf(Long projectId) {
+        if (worldSettingPort == null || projectId == null) {
+            return ContentLanguage.DEFAULT;
+        }
+        try {
+            ContentLanguage language = worldSettingPort.contentLanguage(projectId);
+            return language == null ? ContentLanguage.DEFAULT : language;
+        } catch (Exception e) {
+            return ContentLanguage.DEFAULT;
+        }
+    }
+
+    private static String spreadContext(ContentLanguage language, String relayed, String origin, double distKm) {
+        String relay = relayed == null || relayed.isBlank()
+                ? LocalizedText.of(language, "信使", "a messenger") : relayed;
+        String from = origin == null || origin.isBlank()
+                ? LocalizedText.of(language, "远方", "somewhere else") : origin;
+        String distance = formatLi(distKm);
+        return LocalizedText.format(language,
+                "消息经%s从%s传到这里，距事发地约 %s",
+                "Word reached you through %s from %s, about %s from where it happened",
+                relay, from, distance);
+    }
+
+    static String arrivalTitle(String rumor, String content, ContentLanguage language, String region) {
+        String first = firstSegment(rumor);
+        if (first.isEmpty()) {
+            first = firstSegment(content);
+        }
+        if (!first.isEmpty()) {
+            return clipTitle(first, 60);
+        }
+        String place = region == null || region.isBlank()
+                ? LocalizedText.of(language, "当地", "somewhere") : region.trim();
+        return LocalizedText.format(language, "消息传到了%s", "Word reached %s", place);
+    }
+
+    private static String firstSegment(String text) {
+        if (text == null || text.isBlank()) {
+            return "";
+        }
+        String value = text.trim();
+        int end = value.length();
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (c == '。' || c == '！' || c == '？' || c == '!' || c == '?' || c == '；' || c == ';'
+                    || c == '\n' || c == '\r') {
+                end = i;
+                break;
+            }
+            if (c == '.' && (i + 1 == value.length() || Character.isWhitespace(value.charAt(i + 1)))) {
+                end = i;
+                break;
+            }
+        }
+        String segment = value.substring(0, end).trim();
+        while (!segment.isEmpty() && "\"'“”‘’「」『』《》".indexOf(segment.charAt(0)) >= 0) {
+            segment = segment.substring(1).trim();
+        }
+        while (!segment.isEmpty() && "\"'“”‘’「」『』《》".indexOf(segment.charAt(segment.length() - 1)) >= 0) {
+            segment = segment.substring(0, segment.length() - 1).trim();
+        }
+        return segment;
+    }
+
+    private static String clipTitle(String text, int max) {
+        if (text.length() <= max) {
+            return text;
+        }
+        int cut = max;
+        for (int i = max; i > Math.max(0, max / 2); i--) {
+            char c = text.charAt(i - 1);
+            if (c == '，' || c == ',' || c == '、' || c == '；' || c == ';' || Character.isWhitespace(c)) {
+                cut = i - 1;
+                break;
+            }
+        }
+        return text.substring(0, Math.max(1, cut)).trim();
     }
 
     // ==================== 区域与坐标（供感知层复用） ====================
@@ -527,9 +613,9 @@ public class InfoDiffusionService {
         // 沙盘状态 → NPC 所在地名 → 位置累加（取均值作为地点代表坐标）
         Map<String, double[]> sums = new LinkedHashMap<>();
         Map<String, Integer> counts = new LinkedHashMap<>();
-        List<com.holzyn.actor.shared.dto.SandboxNpcPosition> states =
+        List<com.holzyn.actor.shared.dto.map.SandboxNpcPosition> states =
                 sandboxQueryPort == null ? List.of() : sandboxQueryPort.npcPositionsOf(projectId);
-        for (com.holzyn.actor.shared.dto.SandboxNpcPosition st : states) {
+        for (com.holzyn.actor.shared.dto.map.SandboxNpcPosition st : states) {
             if (st.posX() == null || st.posZ() == null || st.npcRef() == null) {
                 continue;
             }
@@ -622,7 +708,7 @@ public class InfoDiffusionService {
         return meters / 1000d;
     }
 
-    /** 实例版欧氏距离（兜底取配置 distance-fallback-km）。R7：app 层归位后跨包调用，改为 public。 */
+    /** 实例版欧氏距离（兜底取配置 distance-fallback-km）。：app 层归位后跨包调用，改为 public。 */
     public double distanceKm(double[] a, double[] b) {
         return distanceKm(a, b, props.getDistanceFallbackKm());
     }
@@ -649,12 +735,12 @@ public class InfoDiffusionService {
     public static String formatLi(double km) {
         double li = km * 2d;
         if (li < 0.05d) {
-            return "事发地附近";
+            return "right where it happened";
         }
         if (li < 10d) {
-            return String.format("%.1f 里", li);
+            return String.format("%.1f li", li);
         }
-        return Math.round(li) + " 里";
+        return Math.round(li) + " li";
     }
 
     // ==================== 读接口查询（world-info/packets + world-info/diffusion） ====================

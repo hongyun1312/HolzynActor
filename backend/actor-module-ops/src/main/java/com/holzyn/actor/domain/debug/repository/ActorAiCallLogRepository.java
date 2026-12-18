@@ -53,7 +53,7 @@ public interface ActorAiCallLogRepository extends JpaRepository<ActorAiCallLog, 
     Optional<ActorAiCallLog> findTop1ByProjectIdOrderByIdDesc(Long projectId);
 
     /**
-     * 某项目最近 10 条 AI 调用（W-2 世界引擎快照 dump 用，B3）。
+ * 某项目最近 10 条 AI 调用（W-2 世界引擎快照 dump 用）。
      *
      * @param projectId 项目 ID
      *

@@ -17,7 +17,7 @@
  */
 
 // 世界功能域 API：世界时钟 / 时间线事件 / 场景 / 世界演化
-// 传输层=R6-A3 生成客户端：path 前缀/解包/错误语义统一由 client.js 承担，本文件只做参数收口；
+// 传输层= 生成客户端：path 前缀/解包/错误语义统一由 client.js 承担，本文件只做参数收口；
 // 世界事件总线 SSE 地址构建函数列入例外清单（只把前缀换成 /api/v1）。
 import { configuration, unwrap } from './client'
 import { EnvironmentApi } from './generated/api/environment-api'
@@ -32,6 +32,7 @@ import { WorldEventApi } from './generated/api/world-event-api'
 import { WorldFrameApi } from './generated/api/world-frame-api'
 import { WorldLocationApi } from './generated/api/world-location-api'
 import { AI_TIMEOUT } from './http'
+import { runUnaryTask } from './unaryTasks'
 
 const worldClockApi = new WorldClockApi(configuration)
 const worldFrameApi = new WorldFrameApi(configuration)
@@ -96,9 +97,8 @@ export const fetchProjectTimeline = (projectId, params) =>
 // 手动新增事件（持久化 actor_event，source=manual）
 export const createProjectEvent = (projectId, data) => unwrap(timelineApi.timelineCreateEvent(projectId, data))
 // AI 从世界观/项目概况识别生成事件（source=ai）
-export const aiGenerateProjectEvent = (projectId) =>
-  unwrap(timelineApi.timelineAiGenerate(projectId, { timeout: AI_TIMEOUT }))
-// B1 世界事件总线：项目世界事件查询（params: kind/source/locationId/characterRef/fromGameHour/toGameHour/limit）
+export const aiGenerateProjectEvent = (projectId) => runUnaryTask(`/api/v1/worlds/${projectId}/events/ai-generate/runs`)
+// 世界事件总线：项目世界事件查询（params: kind/source/locationId/characterRef/fromGameHour/toGameHour/limit）
 export const fetchWorldEvents = (projectId, params) =>
   unwrap(
     worldEventApi.worldeventQuery(
@@ -112,10 +112,10 @@ export const fetchWorldEvents = (projectId, params) =>
       params?.limit
     )
   )
-// B1 世界事件总线：项目世界事件流 SSE URL（EventSource 消费；事件名 world-event）
+// 世界事件总线：项目世界事件流 SSE URL（EventSource 消费；事件名 world-event）
 // 例外：原生 EventSource 不接受 axios 配置，保留手写 URL（只改用版本化前缀）。
 export const worldEventsStreamUrl = (projectId) => `/api/v1/worlds/${projectId}/world-events/stream`
-// V1.2 M6 因果链：当前事件 + 父链（root-first）+ 直接子事件；upDepth≤12，childLimit≤50
+// V1.2 因果链：当前事件 + 父链（root-first）+ 直接子事件；upDepth≤12，childLimit≤50
 export const fetchEventCausality = (projectId, eventId, params) =>
   unwrap(worldEventApi.worldeventCausality(projectId, eventId, params?.upDepth, params?.childLimit))
 
@@ -126,7 +126,7 @@ export const updateScene = (id, data) => unwrap(sceneApi.sceneUpdate(id, data))
 export const deleteScene = (id) => unwrap(sceneApi.sceneDelete(id))
 // 场景 AI 自动填充：基于世界观+角色详情自动生成场景（耗时长，覆盖默认超时）
 export const aiGenerateScenes = (projectId, data) =>
-  unwrap(sceneApi.sceneAiGenerate(projectId, data, { timeout: AI_TIMEOUT }))
+  runUnaryTask(`/api/v1/worlds/${projectId}/scenes/ai-generate/runs`, data)
 
 // ==================== 世界演化（场景化演化） ====================
 export const fetchEvolutions = (projectId) => unwrap(evolutionApi.evolutionList(projectId))

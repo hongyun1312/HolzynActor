@@ -54,7 +54,7 @@ import java.util.Set;
  * <ol>
  *   <li><b>不删行</b>：目录可能只是被用户临时挪走/换了个盘挂载，删行等于丢身份（uid 与用量汇总
  *       都在行上）。标 missing 可恢复，删除不可恢复。</li>
- *   <li><b>{@code worlds/} 整个不存在时不做任何"缺失"判定</b>：M2 过渡态里应用还跑在旧的单体库上，
+ * <li><b>{@code worlds/} 整个不存在时不做任何"缺失"判定</b>： 过渡态里应用还跑在旧的单体库上，
  *       此时磁盘上一个世界目录都没有，若无脑把所有行标成 missing，用户会在升级途中看到
  *       "所有存档都不见了"。只有在"这个部署确实启用了分档（worlds/ 存在）"时才做缺失比对。</li>
  * </ol>
@@ -114,7 +114,7 @@ public class WorldAdoptService {
         LocalDateTime now = LocalDateTime.now();
         List<String> problems = new ArrayList<>();
 
-        // 0. 索引列未迁移（M2 过渡态/迁移失败）：什么都不做。
+        // 0. 索引列未迁移（过渡态/迁移失败）：什么都不做。
         //    放在最前面而不是"先尝试归零再跳过"——后者会在每次启动打一条
         //    「归零失败」WARN，把"正常过渡态"伪装成"出故障"，日志一乱就没人看了。
         Set<String> missingColumns = indexDao.missingColumns();

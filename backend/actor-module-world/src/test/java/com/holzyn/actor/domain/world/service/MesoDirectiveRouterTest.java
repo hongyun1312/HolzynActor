@@ -23,7 +23,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.when;
 
 /**
- * 中观指令路由器单元测试（宏观社会演化系统 M6.5a，domain/world/service，同包）。
+ * 中观指令路由器单元测试（宏观社会演化系统.5a，domain/world/service，同包）。
  * <p>职责：验证目标成员解析（组指令/全局指令）、有效指令 ttl 到期过滤、【组织处境】段组装
  * （角色/影响力/指令三通道摘要、长度预算）、指令摘要与角色显示名。</p>
  */
@@ -150,10 +150,10 @@ class MesoDirectiveRouterTest {
         when(directiveRepository.findByProjectIdAndGroupIdIsNullAndStatusOrderByIdDesc(100L, "active"))
                 .thenReturn(List.of());
         String seg = router.composePerceptionSegment(100L, "special:1", 900L);
-        assertTrue(seg.startsWith("【组织处境】"));
+        assertTrue(seg.startsWith("【Group standing】"));
         assertTrue(seg.contains("王氏宗族"));
-        assertTrue(seg.contains("首领"), "leader 角色显示名");
-        assertTrue(seg.contains("影响力 60"));
+        assertTrue(seg.contains("the leader"), "leader 角色显示名");
+        assertTrue(seg.contains("group influence 60"));
         assertTrue(seg.contains("囤积粮食"), "指令倾向摘要");
         assertTrue(seg.contains("贱卖粮食"), "约束摘要");
         assertTrue(seg.length() <= props.getPerceptionBudget());
@@ -180,7 +180,7 @@ class MesoDirectiveRouterTest {
                 .thenReturn(List.of());
         String seg = router.composeDecisionContext(100L, "special:1", 900L);
         assertTrue(seg.contains("同业行会"));
-        assertFalse(seg.contains("影响力"), "决策段不注入影响力行");
+        assertFalse(seg.contains("group influence"), "决策段不注入影响力行");
         assertTrue(seg.length() <= props.getDecisionBudget());
     }
 
@@ -205,12 +205,12 @@ class MesoDirectiveRouterTest {
     /** 角色显示名映射。 */
     @Test
     void roleLabelMapping() {
-        assertEquals("首领", MesoDirectiveRouter.roleLabel("leader"));
-        assertEquals("长老", MesoDirectiveRouter.roleLabel("elder"));
-        assertEquals("核心成员", MesoDirectiveRouter.roleLabel("core"));
-        assertEquals("外围成员", MesoDirectiveRouter.roleLabel("affiliate"));
-        assertEquals("成员", MesoDirectiveRouter.roleLabel(null));
-        assertEquals("成员", MesoDirectiveRouter.roleLabel("unknown"));
+        assertEquals("the leader", MesoDirectiveRouter.roleLabel("leader"));
+        assertEquals("an elder", MesoDirectiveRouter.roleLabel("elder"));
+        assertEquals("a core member", MesoDirectiveRouter.roleLabel("core"));
+        assertEquals("an outer member", MesoDirectiveRouter.roleLabel("affiliate"));
+        assertEquals("a member", MesoDirectiveRouter.roleLabel(null));
+        assertEquals("a member", MesoDirectiveRouter.roleLabel("unknown"));
     }
 
     /** 参数防御：null 入参不抛。 */

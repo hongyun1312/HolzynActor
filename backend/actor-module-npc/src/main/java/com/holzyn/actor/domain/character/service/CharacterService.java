@@ -58,10 +58,10 @@ public class CharacterService {
 
     private final ActorCharacterRepository characterRepository;
     /**
-     * 人格档案契约（类型由 {@code PersonaService} 换成 {@code PersonaPort}，字段名沿用 legacy ——
+ * 人格档案契约（类型由 {@code PersonaService} 换成 {@code PersonaPort}，字段名沿用 legacy ——
      * 冻结库按「类 + 字段名」记账）。本类只用到「这个角色有没有档案」。
      *
-     * <p><b>为什么 {@code @Lazy}</b>：R3 契约化后出现一条真实 Bean 环
+ * <p><b>为什么 {@code @Lazy}</b>： 契约化后出现一条真实 Bean 环
      * {@code characterService → personaPort → personaService → characterCommandPort → characterService}
      * （{@code personaService} 经 {@code CharacterCommandPort} 回写角色档案）。本字段是「可选 + 只读」
      * 依赖，注入代理即可破环；不加会让整个应用上下文起不来（实测
@@ -69,50 +69,52 @@ public class CharacterService {
      * 口径对齐 AGENTS §8.1.5：跨模块回指一律 {@code @Lazy}。</p>
      */
     @org.springframework.context.annotation.Lazy
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.holzyn.actor.shared.port.PersonaPort personaService;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.holzyn.actor.shared.port.growth.PersonaPort personaService;
     private final ActorCharacterRelationRepository relationRepository;
     private final ActorCharacterRepository ordinaryNpcRepository;
 
     /** 项目归属判据（类型由 {@code ActorProjectRepository} 换成 {@code ProjectPort}） */
-    private final com.holzyn.actor.shared.port.ProjectPort projectRepository;
+    private final com.holzyn.actor.shared.port.project.ProjectPort projectRepository;
 
     /** 当前身份（类型由 {@code CurrentUserProvider} 换成 {@code IdentityPort}） */
     private final com.holzyn.actor.shared.port.IdentityPort currentUserProvider;
 
     /**
-     * 脑力配置建行入口（类型由 {@code BrainProfileService} 换成 {@code AgentBrainPort}；
+ * 脑力配置建行入口（类型由 {@code BrainProfileService} 换成 {@code AgentBrainPort}；
      * 新建角色自动建配置行，失败仅告警，不阻断创建）。
      */
-    private final com.holzyn.actor.shared.port.AgentBrainPort brainProfileService;
+    private final com.holzyn.actor.shared.port.agent.AgentBrainPort brainProfileService;
 
     /**
-     * 关系状态中文标签（关系拓扑的静态构造器要用它，而 {@code buildGraph} 是纯静态函数、
+ * 关系状态中文标签（关系拓扑的静态构造器要用它，而 {@code buildGraph} 是纯静态函数、
      * 拿不到实例字段——映射表已搬进 {@code shared.util.RelationStates}，与 agent 侧同一份实现）
      */
     private static String stateLabelOf(String state) {
         return com.holzyn.actor.shared.util.RelationStates.label(state);
     }
 
-    /** 位置归一（字段注入保持构造器不变；null=归一关闭，不落 location_id） */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.holzyn.actor.shared.port.LocationQueryPort locationNormalizationService;
+    /**
+     * 位置归一（）。
+     */
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.holzyn.actor.shared.port.world.LocationQueryPort locationNormalizationService;
 
     /** 沙盘状态端口（S2 npc:join/leave：角色创建/删除挂钩；字段注入保持构造器不变，存量单测零改动） */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.holzyn.actor.shared.port.SandboxStatePort sandboxStateService;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.holzyn.actor.shared.port.map.SandboxStatePort sandboxStateService;
 
     /**
-     * 玩家侧群聊成员清理（类型由 {@code ActorTalkGroupMemberRepository} 换成
+ * 玩家侧群聊成员清理（类型由 {@code ActorTalkGroupMemberRepository} 换成
      * {@code DialoguePort}，字段名沿用 legacy —— 冻结库按「类 + 字段名」记账）。
      *
-     * <p><b>补记</b>：这里原来还挂着一个 {@code ActorConversationMemberRepository} 字段
+ * <p><b>补记</b>：这里原来还挂着一个 {@code ActorConversationMemberRepository} 字段
      * （直接删会话成员行）。搬进 npc 构件时它成了唯一的 {@code npc -> dialogue} 引用——
      * 而 {@code DialoguePort.forgetCharacter} 的实现本来就同时删「会话成员 + 话题组成员」两张表，
      * 所以直接删掉那个字段即可：一张表的删除入口从此只有 dialogue 侧一处。</p>
      */
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    private com.holzyn.actor.shared.port.DialoguePort talkGroupMemberRepository;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.holzyn.actor.shared.port.dialogue.DialoguePort talkGroupMemberRepository;
 
     /** 行动计划仓库（删除角色时取消未执行计划，避免删除前排下的计划继续落地） */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -162,7 +164,7 @@ public class CharacterService {
         // 一次性批量查询哪些角色已生成角色卡，避免 N+1
         Set<Long> hasCard = chars.stream()
                 .map(ActorCharacter::getId)
-                .filter(id -> (personaService != null && personaService.latestPersonaJson(id).isPresent()))
+                .filter(id -> (personaService.latestPersonaJson(id).isPresent()))
                 .collect(Collectors.toSet());
         return chars.stream().map(c -> CharacterVO.of(c, hasCard.contains(c.getId()))).toList();
     }
@@ -197,9 +199,7 @@ public class CharacterService {
         backfillRelationIdsByName(projectId, saved.getId(), saved.getName());
         // S2 沙盘 npc:join：新角色进入场景（字段注入，失败静默不阻断创建）
         try {
-            if (sandboxStateService != null) {
-                sandboxStateService.publishJoin(projectId, com.holzyn.actor.shared.util.NpcRefs.of(saved.getId()), "special", saved.getName());
-            }
+            sandboxStateService.publishJoin(projectId, com.holzyn.actor.shared.util.NpcRefs.of(saved.getId()), "special", saved.getName());
         } catch (Exception e) {
             log.debug("[角色] 沙盘 join 广播失败（静默）: char={} : {}", saved.getId(), e.getMessage());
         }
@@ -251,7 +251,7 @@ public class CharacterService {
     @Transactional(readOnly = true)
     public CharacterVO detail(Long id) {
         ActorCharacter c = requireOwned(id);
-        boolean hasCard = (personaService != null && personaService.latestPersonaJson(id).isPresent());
+        boolean hasCard = (personaService.latestPersonaJson(id).isPresent());
         return CharacterVO.of(c, hasCard);
     }
 
@@ -271,7 +271,7 @@ public class CharacterService {
         ActorCharacter saved = characterRepository.save(c);
         // 角色改名后同样按新名称回填关联（幂等，仅匹配 id=0 的幽灵行）
         backfillRelationIdsByName(saved.getProjectId(), saved.getId(), saved.getName());
-        boolean hasCard = (personaService != null && personaService.latestPersonaJson(id).isPresent());
+        boolean hasCard = (personaService.latestPersonaJson(id).isPresent());
         return CharacterVO.of(saved, hasCard);
     }
 
@@ -290,18 +290,14 @@ public class CharacterService {
         if (actionPlanRepository != null) {
             cancelPendingPlans(id);
         }
-        if (talkGroupMemberRepository != null) {
-            //：两张成员表（会话成员 + 话题组成员）的清理由 dialogue 自己的契约方法一并承担，
-            // npc 不再直接持有那两张表的仓储——`forgetCharacter` 的实现里已经同时删两张表，
-            // 只留「一张表一个删除入口」这一条路径（否则删除角色会留下一半悬挂行）。
-            talkGroupMemberRepository.forgetCharacter(id, NpcRefs.of(id));
-        }
+        // 两张成员表（会话成员 + 话题组成员）的清理由 dialogue 自己的契约方法一并承担，
+        // npc 不再直接持有那两张表的仓储——`forgetCharacter` 的实现里已经同时删两张表，
+        // 只留「一张表一个删除入口」这一条路径（否则删除角色会留下一半悬挂行）。
+        talkGroupMemberRepository.forgetCharacter(id, NpcRefs.of(id));
         purgeRelationsOf(c.getProjectId(), id);
         // S2 沙盘 npc:leave：角色离开场景（并移除状态行；字段注入，失败静默不阻断删除）
         try {
-            if (sandboxStateService != null) {
-                sandboxStateService.publishLeave(c.getProjectId(), com.holzyn.actor.shared.util.NpcRefs.of(id), "special", c.getName());
-            }
+            sandboxStateService.publishLeave(c.getProjectId(), com.holzyn.actor.shared.util.NpcRefs.of(id), "special", c.getName());
         } catch (Exception e) {
             log.debug("[角色] 沙盘 leave 广播失败（静默）: char={} : {}", id, e.getMessage());
         }
@@ -779,7 +775,7 @@ public class CharacterService {
      * @return 地点表 ID 或 null
      */
     private Long normalizeLocationId(Long projectId, String location) {
-        if (locationNormalizationService == null || projectId == null || location == null || location.isBlank()) {
+        if (projectId == null || location == null || location.isBlank()) {
             return null;
         }
         try {

@@ -118,7 +118,7 @@ import { ref, computed, onMounted } from 'vue'
 import { get, put, del } from '../api'
 
 /**
- * 护栏与路由 O3 调试页（2026-09-21，P2-4 统一护栏 + P2-5 场景-模型路由一屏总览）。
+ * 护栏与路由 O3 调试页（P2-4 统一护栏 + P2-5 场景-模型路由一屏总览）。
  * 职责：① 路由生效表（场景/类别/温度/长度/供应商 + 来源标记）+ 运行时覆盖热更新；
  * ② 护栏状态（开关/生效默认参数/每场景统计/最近告警）+ 运行时覆盖热更新。
  * 数据源：/api/debug/scene-routing/effective|overrides + /api/debug/guard-rails/status|overrides。

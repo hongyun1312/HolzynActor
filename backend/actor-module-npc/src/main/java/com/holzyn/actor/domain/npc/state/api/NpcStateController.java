@@ -26,7 +26,7 @@ import com.holzyn.actor.domain.npc.state.service.NpcStateHistoryService;
 import com.holzyn.actor.domain.npc.state.service.NpcStateService;
 import com.holzyn.actor.domain.npc.state.vo.NpcStateHistoryVO;
 import com.holzyn.actor.domain.npc.state.vo.NpcStateVO;
-import com.holzyn.actor.shared.port.ProjectPort;
+import com.holzyn.actor.shared.port.project.ProjectPort;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.GetMapping;

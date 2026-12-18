@@ -31,7 +31,7 @@ import java.lang.annotation.Target;
  * {@code owner} 必填——它是「这个契约坏了找谁」的唯一答案。{@code ContractGuardTest} 逐类断言，
  * 漏标即构建失败。</p>
  *
- * <p><b>状态怎么演进</b>：V1.1 全 {@link Status#DRAFT}（R3 允许改签名）；提供方模块通过该批 DoD 后翻
+ * <p><b>状态怎么演进</b>：V1.1 全 {@link Status#DRAFT}（允许改签名）；提供方模块通过该批 DoD 后翻
  * {@link Status#STABLE}（只加可选）；F1 关闭时一次性翻 {@link Status#FROZEN}（删改走 MAJOR）；
  * 有替代且已发一个 MINOR 才可 {@link Status#DEPRECATED}。</p>
  *
@@ -57,7 +57,7 @@ public @interface FrozenApi {
 
     /** 冻结状态机（V1.2.0 §4.3）。 */
     enum Status {
-        /** V1.1 R2 定义时；允许改，须在批次验收报告写明理由。 */
+        /** V1.1 定义时；允许改，须在批次验收报告写明理由。 */
         DRAFT,
         /** 提供方模块已通过该批 DoD；只允许加可选。 */
         STABLE,

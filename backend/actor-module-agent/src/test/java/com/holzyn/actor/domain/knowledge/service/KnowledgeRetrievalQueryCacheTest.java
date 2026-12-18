@@ -1,9 +1,9 @@
 package com.holzyn.actor.domain.knowledge.service;
 
-import com.holzyn.actor.shared.dto.KnowledgeHit;
-import com.holzyn.actor.shared.port.KnowledgeVectorPort;
+import com.holzyn.actor.shared.dto.memory.KnowledgeHit;
+import com.holzyn.actor.shared.port.memory.KnowledgeVectorPort;
 import com.holzyn.actor.domain.knowledge.repository.ActorKnowledgeDocRepository;
-import com.holzyn.actor.shared.port.AiProviderPort;
+import com.holzyn.actor.shared.port.platform.AiProviderPort;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -23,7 +23,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * KnowledgeRetrievalService 检索结果缓存单元测试（2026-09-21 世界运行抓修）。
+ * KnowledgeRetrievalService 检索结果缓存单元测试（世界运行抓修）。
  *
  * <p>抓修背景：感知侧（D3 F8）每次组装感知文本都会以「所在地 + 当前活动」检索一次知识，而该 query 在
  * 角色没换地点/没换活动时逐游戏小时完全相同——实测 15 分钟内 240 次检索只有 53 条不同 query（4.5 倍重复），

@@ -19,10 +19,10 @@
 package com.holzyn.actor.domain.agent.memory;
 
 import com.holzyn.actor.domain.agent.event.WorldEventBus;
-import com.holzyn.actor.shared.port.WorldEventListener;
-import com.holzyn.actor.shared.dto.WorldEventView;
-import com.holzyn.actor.shared.dto.MemoryWrite;
-import com.holzyn.actor.shared.port.MemoryPort;
+import com.holzyn.actor.shared.port.world.WorldEventListener;
+import com.holzyn.actor.shared.dto.world.WorldEventView;
+import com.holzyn.actor.shared.dto.memory.MemoryWrite;
+import com.holzyn.actor.shared.port.memory.MemoryPort;
 import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -30,9 +30,9 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 /**
- * 事件→记忆沉淀订阅者（B4 /，domain/agent/memory）——世界事件总线的记忆钩子。
+ * 事件→记忆沉淀订阅者（，domain/agent/memory）——世界事件总线的记忆钩子。
  * <p>设计：{@code WorldEventBus.publish} 的「记忆沉淀钩子」
- * 以<b>订阅者</b>实现（而非事件总线反向依赖记忆服务，遵守 R1 依赖方向 runtime → 组件 → event）：
+ * 以<b>订阅者</b>实现（而非事件总线反向依赖记忆服务，遵守 依赖方向 runtime → 组件 → event）：
  * 每次 publish 后由本订阅者旁路消费，事件落库与记忆写入同事务、异常隔离不阻断主广播。</p>
  * <p>两条写入通道：</p>
  * <ul>
@@ -55,7 +55,7 @@ public class AgentMemoryEventSubscriber implements WorldEventListener {
     private final WorldEventBus worldEventBus;
 
     /**
-     * 记忆契约（R3 · B2 起）：两条沉淀通道改走 {@link MemoryPort}，不再直接依赖记忆实现。
+ * 记忆契约（起）：两条沉淀通道改走 {@link MemoryPort}，不再直接依赖记忆实现。
      *
      * <p><b>为什么这次敢改构造器</b>：AGENTS.md §8.1.2 禁止改既有服务的构造器签名，是为了避免
      * 「一改就打断一批测试构造点」。本类全仓只有 1 个构造点（{@code AgentMemoryEventSubscriberTest}），
@@ -64,7 +64,7 @@ public class AgentMemoryEventSubscriber implements WorldEventListener {
      * （冻结库只减不增，等于把债往上加），而构造器注入是 R03 要求的方向。
      * 两条纪律冲突时，有守卫的那条胜出。</p>
      *
-     * <p>B2b 把记忆实现搬进插件后，本字段的类型不用再变——它已经是契约了。</p>
+ * <p> 把记忆实现搬进插件后，本字段的类型不用再变——它已经是契约了。</p>
      */
     private final MemoryPort memoryPort;
 
@@ -139,6 +139,13 @@ public class AgentMemoryEventSubscriber implements WorldEventListener {
             return;
         }
         String content = experienceText(event);
+        if (content.isBlank()
+                || com.holzyn.actor.shared.util.NarrativeTexts.isNonExperience(content)) {
+            // 事件正文本身就是实现层/未发生的东西（兜底文案、未成事件、意图句）——不写成经历，
+            // 否则角色之后每次检索都会读到「我打算…」「未成」这类没发生过的事。
+            log.debug("[事件记忆] 事件正文不是经历，跳过沉淀: event={}", event.getId());
+            return;
+        }
         for (String raw : event.getCharacterIds().split(",")) {
             String ref = raw.trim();
             if (ref.isEmpty()) {
@@ -149,21 +156,25 @@ public class AgentMemoryEventSubscriber implements WorldEventListener {
     }
 
     /**
-     * 经历记忆内容：『【事件经历】标题：内容首行』（精炼，前缀对齐演化归档的【演化事件】约定）。
+     * Experience memory text: the transport marker, the title, then the first line of the body. The
+     * marker matches the convention used by the evolution archive.
      */
     static String experienceText(WorldEventView event) {
         String title = event.getTitle() == null || event.getTitle().isBlank()
-                ? "事件" : event.getTitle().trim();
-        String body = firstLine(event.getContent());
-        String text = "【事件经历】" + title + (body.isBlank() || body.equals(title) ? "" : "：" + body);
+                ? "Event" : event.getTitle().trim();
+        String body = com.holzyn.actor.shared.util.NarrativeTexts.firstLine(
+                com.holzyn.actor.shared.util.NarrativeTexts.scrub(event.getContent()));
+        String text = com.holzyn.actor.shared.util.PromptSections.EXPERIENCE_MARK + title
+                + (body.isBlank() || body.equals(title) ? "" : ": " + body);
         return truncate(text, CONTENT_MAX);
     }
 
-    // ==================== 项目级大事记（，修） ====================
+    // ==================== Project-level chronicle ====================
 
     /**
-     * 项目级大事记：重大世界事件（kind=world/evolution）重要度≥阈值 → 写 characterId=null 项目级记忆
-     * （经既有 memoryContext 项目级注入【世界大事记】出现，所有角色知晓）。
+     * Project-level chronicle: a major world event (kind=world/evolution) at or above the threshold
+     * is written as a project memory with characterId=null, so every character sees it through the
+     * chronicle block of the memory context.
      */
     private void recordProjectChronicle(WorldEventView event) {
         int importance = event.getImportance() == null ? 3 : event.getImportance();
@@ -177,23 +188,21 @@ public class AgentMemoryEventSubscriber implements WorldEventListener {
         recordChronicle(event.getProjectId(), chronicleText(event), importance);
     }
 
-    /**
-     * 大事记内容：『标题：内容』（完整事件正文，供【世界大事记】叙述；截断控制 token）。
-     */
+    /** Chronicle content, title plus body, kept whole so the chronicle reads as a narrative. */
     static String chronicleText(WorldEventView event) {
         String title = event.getTitle() == null || event.getTitle().isBlank()
-                ? "世界事件" : event.getTitle().trim();
+                ? "world event" : event.getTitle().trim();
         String content = event.getContent() == null || event.getContent().isBlank()
                 ? "" : event.getContent().trim();
         String text = content.isBlank() ? title
-                : (content.startsWith(title) ? content : title + "：" + content);
+                : (content.startsWith(title) ? content : title + ": " + content);
         return truncate(text, CONTENT_MAX);
     }
 
     // ==================== 私有辅助 ====================
 
     /**
-     * 写一条当事人经历：优先走 {@link MemoryPort}（B2 起），未装配时退回遗留服务。
+ * 写一条当事人经历：优先走 {@link MemoryPort}（起），未装配时退回遗留服务。
      *
      * @param projectId 项目 ID
      * @param characterRef 当事人引用

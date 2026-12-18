@@ -19,10 +19,10 @@
 package com.holzyn.actor.domain.worldmap.service;
 
 import com.holzyn.actor.shared.error.BizException;
-import com.holzyn.actor.shared.dto.RegionGeometry;
-import com.holzyn.actor.shared.dto.WorldLocationView;
-import com.holzyn.actor.shared.port.WorldEventPublishPort;
-import com.holzyn.actor.shared.port.WorldSeedPort;
+import com.holzyn.actor.shared.dto.world.RegionGeometry;
+import com.holzyn.actor.shared.dto.world.WorldLocationView;
+import com.holzyn.actor.shared.port.world.WorldEventPublishPort;
+import com.holzyn.actor.shared.port.worldgen.WorldSeedPort;
 import com.holzyn.actor.domain.sandbox.entity.ActorSandboxScene;
 import com.holzyn.actor.domain.sandbox.entity.ActorScenePlacement;
 import com.holzyn.actor.domain.sandbox.repository.ActorSandboxSceneRepository;
@@ -271,7 +271,7 @@ public class WorldMapPersistService {
         if (publishEvent) {
             try {
                 worldEventPublishPort.publish(userId, projectId,
-                        new com.holzyn.actor.shared.dto.WorldEventCommand("world_map",
+                        new com.holzyn.actor.shared.dto.world.WorldEventCommand("world_map",
                                 "ai".equals(layout.getSource()) ? "ai" : "simulation", "global",
                                 "世界地图" + ("ai".equals(layout.getSource()) ? "（AI 生成）" : "（机制生成）"),
                                 String.format("地图「%s」已生成：%d 个地点区域 / %d 条道路 / %d 个建筑摆放 / %d 间住所（%d 人入住）",

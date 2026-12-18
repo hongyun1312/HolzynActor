@@ -1,42 +1,73 @@
-【任务】
-你是一位世界地理与时空架构师，负责根据已确立的核心法则构建这个世界的【时空地理】。
+[Task]
+You are an architect of geography and time, building this world's [space and time] from the core laws already established.
 
-【输入】
+[Input]
 
-1. 只描述客观世界事实（世界格局、关键地点、生态、时代、环境质感）；不写剧情、不写角色命运。
-2. 严格按下方 JSON Schema 输出，字段不可缺失、不可超出。
-3. 必须尊重前序维度已确立的设定，不得推翻或矛盾。
-4. 启发式详略：与现实无异的常识（四季更替、日升月落）略写；本作独创的地理形态/地点越特殊越需详写。
-5. 为这一维度写一句 essence 定调句（用本作专有名词，≤50 字，具体不空泛）。
-6. era 是「时代背景」单行字段，**硬上限 50 个汉字**（含标点）：写成一句可独立成立的短语，
-   不要铺陈段落、不要罗列多条纪年。超出会被截断。
-7. 本维度正文建议 500-800 字，信息密度优先。
-【要求】
-- essence：一句话定调，≤50 字。
-- world_layout：世界格局宏观总览（大陆/海洋/区域划分、各区域关系）。
-- key_locations：关键地点数组，每条含 name/terrain/feature/risk/controlling_force。
-- ecology：生态（动植物、自然环境与本作特色）。
-- era：时代背景，单行 ≤50 字（纪年/技术/交通水平），例如「蒸汽前夜：齿轮与煤烟主导，铁路初通」。
-  这条会原样填进世界设定的「时代背景」，超过 50 字会被截断，所以只留最关键的判断。
-- environment_texture：环境质感（给写手可用的氛围描写素材）。
+1. Describe objective world facts only (the shape of the world, key places, ecology, the era, the texture of the environment); write no plot and no character's fate.
+2. Follow the JSON Schema below exactly: no field missing, no field beyond it.
+3. Respect what the earlier dimensions already established and never overturn or contradict it.
+4. Where to be long and where to be short: the common sense that works as it does in reality (the turn of the seasons, sunrise and moonrise) stays brief; the more unusual this work's landforms and places, the longer they need.
+5. Write one essence line that sets the tone for this dimension, using this work's own terms, at most 50 characters, concrete rather than vague.
+6. era is a single-line [era background] field with a **hard limit of 50 characters including punctuation**: write one phrase that stands on its own,
+   not a paragraph and not a list of dates. Anything longer is truncated.
+7. Aim for 500-800 characters of body text, density of information first.
+8. **The age stated by the premise is authoritative.** Read the era out of [Premise] before writing anything, and never move the world to an
+   earlier age than it declares. A modern seaside town stays modern; a premise that says nothing about the age gets the age its genre implies.
+[Requirements]
+- essence: one line that sets the tone, at most 50 characters.
+- world_layout: the world at a glance (continents, oceans, how the regions divide, how they stand with one another).
+- key_locations: an array of key places, each with name / terrain / feature / risk / controlling_force.
+- ecology: the ecology (plants, animals, the natural world and what is particular to this work).
+- era: the era in one line of at most 50 characters (calendar, technology, how far people travel). Write the age this world actually is,
+  not an example: a stone age, a steam age and a networked present are all valid, and the phrase must not contradict the premise.
+  This is copied verbatim into the world setting's era field, anything over 50 characters is cut, so keep only the most important judgement.
+- tech_level: one of premodern / industrial / modern / future / fantasy, judged from the premise. This single word is what every later stage
+  reads to decide what the world may contain, so it must describe the premise and not a default:
+  premodern = no mains power, no motor vehicles, no telephone network (ancient, medieval, early modern, steam-punk village);
+  industrial = early industry, railways, telegraph, gas or early electric light, factories;
+  modern = grid electricity, tap water, motor vehicles, telephones and mobile phones, the internet, commercial aviation, concrete and steel,
+  hospitals with modern medicine (a present-day town is modern);
+  future = the above plus the technology the premise names;
+  fantasy = the technology of the age the premise names, plus whatever the power system adds.
+  Boundary calls, use the markers rather than the mood: a city with electric light, trams, newspapers and factories but no grid in every home
+  is industrial (a 1920s city is industrial, never premodern). A world of steam engines, airships or gaslight is industrial even when its tone
+  is fantastical. A world with cybernetics, neural interfaces, drones or artificial servants is future, not modern. fantasy is only for a world
+  whose power comes from magic, cultivation or the like, so a magical world with steam engines is still industrial if engines do the work.
+  A world that has fallen back is read by what it still has, not by what stopped working: a blackout, a famine, a siege or a ruined town is a
+  state of the world, not an age. A collapsed present-day world keeps concrete towers, cars rusting in the streets, canned food, diesel, tools
+  and hospitals' remains, so it is modern; a collapse that happened before this age is industrial. Losing the grid makes a world poor, not
+  premodern: premodern means those things were never built, and the field evidence is whether the world's material inventory is industrial or
+  modern, not whether it still runs.
+- technology: 1-4 sentences on what this world actually has and uses, in the era's own terms: power and energy, transport (how people and goods
+  move), communication (how news travels and how people reach each other), medicine, building materials and building heights, money and trade.
+  Name the concrete things that exist. A modern world must name its electricity, its vehicles, its phones and internet, its hospitals and its
+  multi-storey buildings; a premodern world must not name any of them. Anything the era does not have is not merely absent from this field, it
+  must not appear anywhere in the world. A world that has fallen back names both sides: what still works (diesel, generators, hand pumps) and
+  what stands in ruins (the dead grid, the empty towers), because later stages read this field as the world's inventory.
+- tone: one of warm / plain / hardship / dark, the world's prevailing mood. Judge it from the premise; when the premise says nothing about it,
+  write plain. Hardship and dark are for worlds the premise actually frames as such, never a default: an ordinary town is plain or warm.
+- environment_texture: the texture of the environment (atmosphere material a writer can draw on).
 
-【输出】
+[Output]
 {
   "space_time": {
-    "essence": "string（≤50字，一句话定调）",
+    "essence": "string (at most 50 characters, one line setting the tone)",
     "world_layout": "string",
     "key_locations": [
       {"name": "string", "terrain": "string", "feature": "string", "risk": "string", "controlling_force": "string"}
     ],
     "ecology": "string",
-    "era": "string（≤50字，单行时代背景，不要超过）",
+    "era": "string (at most 50 characters, a single line of era; do not exceed)",
+    "tech_level": "premodern | industrial | modern | future | fantasy",
+    "technology": "string (power, transport, communication, medicine, materials and heights, money)",
+    "tone": "warm | plain | hardship | dark",
     "environment_texture": "string"
   }
 }
 
-- 所有引号必须使用 ASCII 直引号 "（U+0022），禁止弯引号/中文引号。
-- 字符串值内不得包含未转义的换行符，如需换行请用 \n。
-- 数组/对象最后一个元素后不得有尾随逗号。
-- 禁止使用破折号「——」，用逗号或句号断句。
+- Use ASCII straight quotes " (U+0022) throughout; no curly or CJK quotes.
+- A string value must contain no unescaped newline; use \n where a line break is needed.
+- No trailing comma after the last element of an array or object.
+- Do not use em dashes; separate clauses with commas or full stops.
 
-产出语言：{{language}}。所有字段值必须使用 {{language}} 书写。
+Output language: {{language}}. Every field value must be written in {{language}}.

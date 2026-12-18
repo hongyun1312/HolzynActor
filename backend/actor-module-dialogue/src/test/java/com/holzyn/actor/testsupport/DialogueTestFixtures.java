@@ -18,9 +18,9 @@
 
 package com.holzyn.actor.testsupport;
 
-import com.holzyn.actor.shared.dto.AiCallStamp;
-import com.holzyn.actor.shared.dto.AiChatResult;
-import com.holzyn.actor.shared.dto.PromptVars;
+import com.holzyn.actor.shared.dto.ai.AiCallStamp;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
+import com.holzyn.actor.shared.dto.platform.PromptVars;
 import com.holzyn.actor.shared.port.PromptCatalog;
 import com.holzyn.actor.shared.port.TraceContextPort;
 
@@ -77,7 +77,7 @@ public final class DialogueTestFixtures {
             }
 
             /**
-             * 内置模板编码全集（B12 加宽）：本替身无模板资产，返回空集。
+ * 内置模板编码全集（加宽）：本替身无模板资产，返回空集。
              *
              * @return 空集
              */
@@ -87,7 +87,7 @@ public final class DialogueTestFixtures {
             }
 
             /**
-             * 内置模板名（B12 加宽）：本替身不区分名称，返回空串。
+ * 内置模板名（加宽）：本替身不区分名称，返回空串。
              *
              * @param code 模板编码
              *
@@ -99,7 +99,7 @@ public final class DialogueTestFixtures {
             }
 
             /**
-             * 模板分类（B12 加宽）：本替身不区分分类，统一返回空串。
+ * 模板分类（加宽）：本替身不区分分类，统一返回空串。
              *
              * @param code 模板编码
              *
@@ -147,7 +147,7 @@ public final class DialogueTestFixtures {
             }
 
             /**
-             * 带重试序号的 trace 包裹（B13 加宽）：直通执行。
+ * 带重试序号的 trace 包裹（加宽）：直通执行。
              *
              * @param scene 场景
              *
@@ -163,7 +163,7 @@ public final class DialogueTestFixtures {
             }
 
             /**
-             * 当前调用戳（B13 加宽）：替身不模拟供应商/模型，恒为空。
+ * 当前调用戳（加宽）：替身不模拟供应商/模型，恒为空。
              *
              * @return {@code null}
              */
@@ -173,7 +173,7 @@ public final class DialogueTestFixtures {
             }
 
             /**
-             * 标记降级（B13 加宽）：无 sink，no-op。
+ * 标记降级（加宽）：无 sink，no-op。
              */
             @Override
             public void markDegraded() {
@@ -181,7 +181,7 @@ public final class DialogueTestFixtures {
             }
 
             /**
-             * 累积数据源（B13 加宽）：无 sink，no-op。
+ * 累积数据源（加宽）：无 sink，no-op。
              *
              * @param source 数据源描述
              */
@@ -191,7 +191,7 @@ public final class DialogueTestFixtures {
             }
 
             /**
-             * 带角色与决策输入快照的环节行（B13 加宽）：无 sink，不记录。
+ * 带角色与决策输入快照的环节行（加宽）：无 sink，不记录。
              *
              * @param projectId 项目 ID
              *

@@ -22,12 +22,12 @@ import com.holzyn.actor.domain.item.wear.WearProperties;
 import com.holzyn.actor.domain.combat.model.CombatRequest;
 import com.holzyn.actor.domain.combat.model.CombatResult;
 import com.holzyn.actor.domain.combat.service.CombatService;
-import com.holzyn.actor.shared.dto.EquipmentView;
+import com.holzyn.actor.shared.dto.item.EquipmentView;
 import com.holzyn.actor.domain.equip.service.EquipmentService;
 import com.holzyn.actor.domain.item.config.ItemDbProviderCondition;
-import com.holzyn.actor.shared.dto.DurabilityChange;
-import com.holzyn.actor.shared.dto.ItemView;
-import com.holzyn.actor.shared.port.InventoryPort;
+import com.holzyn.actor.shared.dto.item.DurabilityChange;
+import com.holzyn.actor.shared.dto.item.ItemView;
+import com.holzyn.actor.shared.port.item.InventoryPort;
 import com.holzyn.actor.domain.item.service.InventoryService;
 import com.holzyn.actor.domain.world.adjudicate.model.EffectOp;
 import com.holzyn.actor.domain.world.effect.model.EffectContext;
@@ -35,8 +35,8 @@ import com.holzyn.actor.domain.world.effect.model.EffectReport;
 import com.holzyn.actor.domain.world.effect.model.EffectResult;
 import com.holzyn.actor.domain.world.effect.model.EffectOps;
 import com.holzyn.actor.domain.world.effect.service.EffectApplier;
-import com.holzyn.actor.shared.dto.WorldFactView;
-import com.holzyn.actor.shared.port.WorldFactPort;
+import com.holzyn.actor.shared.dto.world.WorldFactView;
+import com.holzyn.actor.shared.port.world.WorldFactPort;
 import com.holzyn.actor.domain.worldstore.WorldContext;
 import com.holzyn.actor.domain.worldstore.WorldLifecycleService;
 import com.holzyn.actor.domain.worldstore.WorldRegistryService;
@@ -65,23 +65,20 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * I4 真库冒烟（仅 {@code i4-smoke} profile 启用）。
+ * I4 smoke test against a real database, enabled only by the i4-smoke profile.
  *
- * <p><b>验什么</b>：真实 H2 文件库 + 真实 Flyway 下的耐久分层（唯一索引含 durability）、
- * 磨损/断裂/修复、按 {@code decay_hours} 的腐坏推进、装备行与 {@code equip:*} 事实、
- * 一击的「扣血 + 磨损 + 顺手抽刀」全链路、以及效果层的幂等重放——这些都不是 Mockito
- * 能证明的（唯一索引、迁移播种、事实台账、事务边界都要真库）。</p>
+ * It verifies what only a real database can prove: durability layering through unique indexes that include durability,
+ * wear, breaking, and repair, decay driven by decay_hours, equipment rows and the equip:* facts, the whole strike chain
+ * of damage, wear, and drawing the weapon, and idempotent replay at the effect layer, all under a real H2 file database
+ * and real Flyway. Unique indexes, seeded migrations, the fact ledger, and transaction boundaries all need a real
+ * database.
  *
- * <p><b>安全边界</b>：只在 {@code HOLOZYN_ACTOR_DATA_DIR} 指向的副本上跑
- * （约定 {@code tmp/i4-smoke/data}），绝不碰真实存档；产物写
- * {@code target/assertion-baseline/i4/smoke-<ts>.json}。</p>
+ * Safety boundary: it runs only on the copy named by HOLOZYN_ACTOR_DATA_DIR, conventionally tmp/i4-smoke/data, and
+ * never touches a real save. Evidence is written to target/assertion-baseline/i4/smoke-<ts>.json.
  *
- * <p>启用方式：</p>
- * <pre>
- * mvn spring-boot:run -Dspring-boot.run.profiles=i4-smoke
- *   （env：HOLOZYN_ACTOR_DATA_DIR=绝对路径\tmp\i4-smoke\data、HOLOZYN_ACTOR_ITEM_ENABLED=true、
- *     HOLOZYN_ACTOR_WEAR_ENABLED=true、HOLOZYN_ACTOR_SERVER_PORT=18085）
- * </pre>
+ * To enable it, run mvn spring-boot:run -Dspring-boot.run.profiles=i4-smoke with HOLOZYN_ACTOR_DATA_DIR pointing at
+ * that copy, HOLOZYN_ACTOR_ITEM_ENABLED=true, HOLOZYN_ACTOR_WEAR_ENABLED=true, and
+ * HOLOZYN_ACTOR_SERVER_PORT=18085.
  */
 @Slf4j
 @Component
@@ -94,29 +91,29 @@ public class WearSmokeRunner implements ApplicationRunner {
 
     private static final DateTimeFormatter TS = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss");
 
-    /** 冒烟用的虚拟起点（远离真实时钟，避免与真实存档的时间线混淆）。 */
+    /** Virtual starting point for the smoke run, kept far from the real clock so that its timeline never mixes with a real save. */
     private static final long GS = 300_000L;
 
-    /** 一小时多少游戏秒 */
+    /** Number of game seconds in one hour. */
     private static final long HOUR = 3600L;
 
     private final WorldRegistryService registry;
 
     private final WorldLifecycleService lifecycle;
 
-    /** 物品唯一写入口（备料/腐坏结算用） */
+    /** Single inventory write entry point, used to stock items and to settle decay. */
     private final InventoryService inventory;
 
-    /** 生产链路走端口（效果/裁决读的就是它） */
+    /** Production goes through the port, which effects and adjudication read. */
     private final InventoryPort port;
 
-    /** 装备唯一写入口 */
+    /** Single equipment write entry point. */
     private final EquipmentService equipment;
 
-    /** 战斗结算 */
+    /** Combat resolution. */
     private final CombatService combat;
 
-    /** 效果统一入口（验 combat.strike 的真实落地与幂等） */
+    /** Single effect entry point, used to verify that combat.strike really lands and that replay is idempotent. */
     private final EffectApplier effectApplier;
 
     private final WearProperties wearProperties;
@@ -126,18 +123,10 @@ public class WearSmokeRunner implements ApplicationRunner {
     private final JdbcTemplate jdbc;
 
     /**
-     * 构造。
-     *
-     * @param registry       世界索引
-     * @param lifecycle      世界生命周期（打开/关闭唯一入口）
-     * @param inventory      物品唯一写入口
-     * @param port           物品端口
-     * @param equipment      装备唯一写入口
-     * @param combat         战斗结算
-     * @param effectApplier  效果统一入口
-     * @param wearProperties 损耗配置（断言开关已生效）
-     * @param factQuery      事实查询（装备事实断言）
-     * @param jdbc           路由数据源（打开世界后指向世界库）
+     * Creates the runner with the world index, the lifecycle open and close entry point, the inventory writer, the
+     * inventory port, the equipment writer, combat resolution, the effect entry point, the wear configuration whose
+     * switch is asserted to be effective, the fact query used for the equipment fact assertion, and the routed
+     * JdbcTemplate.
      */
     public WearSmokeRunner(WorldRegistryService registry, WorldLifecycleService lifecycle,
                            InventoryService inventory, InventoryPort port, EquipmentService equipment,
@@ -175,7 +164,7 @@ public class WearSmokeRunner implements ApplicationRunner {
         }
     }
 
-    // ==================== 场景 ====================
+    // ==================== Scenarios ====================
 
     private Map<String, Object> runScenarios(long worldId, String worldUid) {
         List<Map<String, Object>> rows = jdbc.queryForList(
@@ -196,7 +185,8 @@ public class WearSmokeRunner implements ApplicationRunner {
 
         List<Map<String, Object>> steps = new ArrayList<>();
 
-        // ① 迁移与目录：V215 建了装备表，并把柴刀/面包升级成真定义
+        // 1. Migrations and catalog: V215 created the equipment table and upgraded the knife and the bread into real
+        // definitions.
         steps.add(check("V215 迁移已应用", 1,
                 count("select count(*) from flyway_schema_history where version = '215' and success = true")));
         steps.add(check("装备表存在", 1,
@@ -207,14 +197,15 @@ public class WearSmokeRunner implements ApplicationRunner {
         steps.add(check("耐久列已收紧为 not null", "NO",
                 columnNullable("ITEM_STACK", "DURABILITY")));
 
-        // ② 备料：铁匠 2 把柴刀（同一状态层），另一个角色 3 个面包
+        // 2. Stock: two knives for the smith at the same state layer, and three loaves of bread for the other
+        // character.
         inventory.add(worldId, "柴刀", 2, smith, "initial", null, GS, "i4:seed:knife");
         inventory.add(worldId, "面包", 3, other, "initial", null, GS, "i4:seed:bread");
         steps.add(check("备料：柴刀 2 把", 2, port.quantityOf(worldId, smith, "柴刀")));
         steps.add(check("备料：面包 3 个", 3, port.quantityOf(worldId, other, "面包")));
         steps.add(check("新刀耐久 100", 100, maxDurability(worldId, smith, "柴刀")));
 
-        // ③ 磨损：只磨一件，层分裂成 100 / 98 两层，总数不变
+        // 3. Wear: only one knife is worn, so the layer splits into 100 and 98 while the total stays the same.
         DurabilityChange worn = port.wear(worldId, smith, "柴刀", 2, null, GS + 10, "i4:wear:1");
         steps.add(check("磨损前耐久 100", 100, worn.before()));
         steps.add(check("磨损后耐久 98", 98, worn.after()));
@@ -226,7 +217,7 @@ public class WearSmokeRunner implements ApplicationRunner {
                 count("select count(*) from eco.item_ledger where project_id = ? "
                         + "and idempotency_key = 'i4:wear:1' and qty_delta = 0 and reason = 'wear'", worldId)));
 
-        // ④ 磨损到断：最完好那把（100）被打断，总数 2 → 1
+        // 4. Wear until it breaks: the freshest knife at 100 is broken and the total falls from two to one.
         DurabilityChange broke = port.wear(worldId, smith, "柴刀", 200, null, GS + 20, "i4:wear:2");
         steps.add(check("打断前耐久 100", 100, broke.before()));
         steps.add(check("打断后耐久 0", 0, broke.after()));
@@ -236,12 +227,12 @@ public class WearSmokeRunner implements ApplicationRunner {
                 count("select count(*) from eco.item_ledger where project_id = ? "
                         + "and idempotency_key = 'i4:wear:2' and qty_delta = -1 and reason = 'break'", worldId)));
 
-        // ⑤ 磨损幂等：同一键重放不再扣耐久
+        // 5. Wear idempotency: replaying the same key deducts no further durability.
         DurabilityChange replay = port.wear(worldId, smith, "柴刀", 2, null, GS + 30, "i4:wear:1");
         steps.add(check("重放被识别", true, replay.replayed()));
         steps.add(check("重放后耐久不变（仍 98）", 98, maxDurability(worldId, smith, "柴刀")));
 
-        // ⑥ 装备：拿刀 → 一行装备 + 一条 equip:* 事实
+        // 6. Equipping: taking the knife produces one equipment row and one equip:* fact.
         EquipmentView equipped = equipment.equip(worldId, smith, "hand", "柴刀", GS + 40);
         steps.add(check("装备槽位 hand", "hand", equipped.slot()));
         steps.add(check("装备成色 98", 98, equipped.condition()));
@@ -255,13 +246,13 @@ public class WearSmokeRunner implements ApplicationRunner {
         steps.add(check("装备事实类型 equip", "equip",
                 equipFact == null ? "-" : equipFact.getFactType()));
 
-        // ⑦ 换装：同一槽位只有一行（唯一索引兜住）
+        // 7. Re-equipping: a slot keeps a single row, which the unique index enforces.
         equipment.equip(worldId, smith, "hand", "柴刀", GS + 50);
         steps.add(check("同槽位仍只有 1 行", 1,
                 count("select count(*) from eco.item_equipment where project_id = ? and holder_identity_code = ?",
                         worldId, smith)));
 
-        // ⑧ 修复：耐久 98 → 100（封顶），账本记 repair
+        // 8. Repair: durability goes from 98 to 100, which is the cap, and the ledger records a repair.
         DurabilityChange fixed = port.restore(worldId, smith, "柴刀", 25, null, GS + 60, "i4:fix:1");
         steps.add(check("修复前 98", 98, fixed.before()));
         steps.add(check("修复后 100（封顶）", 100, fixed.after()));
@@ -269,7 +260,7 @@ public class WearSmokeRunner implements ApplicationRunner {
                 count("select count(*) from eco.item_ledger where project_id = ? "
                         + "and idempotency_key = 'i4:fix:1' and reason = 'repair'", worldId)));
 
-        // ⑨ 腐坏：面包 3 个，36 小时后品质掉一半，72 小时后烂透消失
+        // 9. Decay: three loaves lose half their quality after 36 hours and disappear once spoiled after 72 hours.
         InventoryService.DecayReport half = inventory.decayTick(worldId, GS + 36 * HOUR);
         steps.add(check("腐坏 36 小时：有降质层", true, half.movedLayers() >= 1));
         steps.add(check("面包品质掉到 50", 50, qualityOf(worldId, other, "面包")));
@@ -280,7 +271,8 @@ public class WearSmokeRunner implements ApplicationRunner {
                 count("select count(*) from eco.item_ledger where project_id = ? "
                         + "and reason = 'decay' and qty_delta < 0", worldId) >= 1));
 
-        // ⑩ 一击（走效果层真实链路）：先摆位——两人同处才打得到（不依赖存档里恰好同处）
+        // 10. One strike through the real effect path: both characters are first placed together, because the strike
+        // only lands when they share a location and the save cannot be assumed to have them there.
         long otherId = ((Number) rows.get(1).get("id")).longValue();
         String here = locationName == null || locationName.isBlank() ? "冒烟测试地" : locationName;
         String far = "城外（冒烟摆位）";
@@ -293,7 +285,8 @@ public class WearSmokeRunner implements ApplicationRunner {
         strike.put("target", other);
         EffectContext strikeCtx = new EffectContext(worldId, null, "i4-smoke", smith, null, here, GS + 100);
 
-        // ⑩-1 距离门控：把人挪开 → 打不着，血量不变（R-ATTACK-01 的「距离≤1 格」）
+        // 10-1. Distance gate: moving the target away makes the strike miss and the health stays the same, which is
+        // the "within one tile" rule of R-ATTACK-01.
         jdbc.update("update act.profile set location = ? where id = ?", far, otherId);
         EffectReport tooFar = effectApplier.applyWithReport(
                 List.of(new EffectOp(EffectOps.COMBAT_STRIKE, strike, "i4:strike:far")), strikeCtx);
@@ -301,7 +294,7 @@ public class WearSmokeRunner implements ApplicationRunner {
                 tooFar.results().get(0).status()));
         steps.add(check("不在跟前打不着（血量未变）", healthBefore, healthOf(worldId, other)));
 
-        // ⑩-2 摆回来 → 真打：扣血 + 磨损 + 顺手抽刀
+        // 10-2. Move the target back and strike for real: damage, weapon wear, and drawing the weapon.
         jdbc.update("update act.profile set location = ? where id = ?", here, otherId);
         EffectReport report = effectApplier.applyWithReport(
                 List.of(new EffectOp(EffectOps.COMBAT_STRIKE, strike, "i4:strike:1")), strikeCtx);
@@ -310,19 +303,19 @@ public class WearSmokeRunner implements ApplicationRunner {
         steps.add(check("目标掉血了", true, healthAfter < healthBefore));
         steps.add(check("掉血量 = 基准 8（满成色）", 8, healthBefore - healthAfter));
         steps.add(check("武器被磨了（100→98）", 98, maxDurability(worldId, smith, "柴刀")));
-        // 记忆可能落 L2（mnd.memory）也可能先落 L1（mnd.memory_working），两边都认
+        // Memory may land in L2 (mnd.memory) or first in L1 (mnd.memory_working), so both are counted.
         int memoryRows = count("select count(*) from mnd.memory where project_id = ? "
                 + "and identity_code = ? and content like '%砍伤%'", worldId, other)
                 + count("select count(*) from mnd.memory_working where project_id = ? "
                 + "and identity_code = ? and content like '%砍伤%'", worldId, other);
         steps.add(check("被打的人记住了", true, memoryRows >= 1));
 
-        // ⑪ 一击幂等：同一幂等键重放，血不再掉
+        // 11. Strike idempotency: replaying the same key takes no further health.
         effectApplier.applyWithReport(
                 List.of(new EffectOp(EffectOps.COMBAT_STRIKE, strike, "i4:strike:1")), strikeCtx);
         steps.add(check("重放后血量不变", healthAfter, healthOf(worldId, other)));
 
-        // ⑫ 库级不变量
+        // 12. Database-level invariants.
         steps.add(check("全库无负库存", 0,
                 count("select count(*) from eco.item_stack where project_id = ? and quantity < 0", worldId)));
         steps.add(check("耐久都在 0..100", 0,
@@ -351,9 +344,9 @@ public class WearSmokeRunner implements ApplicationRunner {
         return result;
     }
 
-    // ==================== 辅助 ====================
+    // ==================== Helpers ====================
 
-    /** 物品定义的两项关键特征（分类/装备槽 或 分类/腐坏小时）。 */
+    /** The two key traits of an item definition, namely its category with its equipment slot or its decay hours. */
     private String defTraits(long worldId, String itemKey) {
         List<Map<String, Object>> rows = jdbc.queryForList(
                 "select category, equip_slot, decay_hours from eco.item_def "
@@ -366,7 +359,7 @@ public class WearSmokeRunner implements ApplicationRunner {
         return row.get("category") + "/" + (decay != null ? decay : row.get("equip_slot"));
     }
 
-    /** 列的 nullable 标记（YES/NO）。 */
+    /** The nullable marker of a column, which is YES or NO. */
     private String columnNullable(String table, String column) {
         List<Map<String, Object>> rows = jdbc.queryForList(
                 "select is_nullable from information_schema.columns "
@@ -404,7 +397,7 @@ public class WearSmokeRunner implements ApplicationRunner {
     }
 
     private int healthOf(long worldId, String npcRef) {
-        // 状态表的表名是 act.state（实体 ActorNpcState），不是 actor_npc_state
+        // The state table is act.state for the ActorNpcState entity, not actor_npc_state
         List<Map<String, Object>> rows = jdbc.queryForList(
                 "select health from act.state where project_id = ? and identity_code = ?", worldId, npcRef);
         return rows.isEmpty() || rows.get(0).get("health") == null
@@ -412,8 +405,9 @@ public class WearSmokeRunner implements ApplicationRunner {
     }
 
     /**
-     * 计数查询（参数由调用方按占位符顺序给，本方法不自动注入 projectId——
-     * 自动注入会让「没有占位符的查询」多出一个参数，H2 直接报 parameterIndex 非法）。
+     * Runs a counting query. Callers supply the arguments in placeholder order, because this method deliberately does
+     * not inject projectId: injecting it would add a surplus argument to queries without placeholders and H2 would
+     * then fail with an illegal parameterIndex.
      */
     private Integer count(String sql, Object... args) {
         return jdbc.queryForObject(sql, Integer.class, args);

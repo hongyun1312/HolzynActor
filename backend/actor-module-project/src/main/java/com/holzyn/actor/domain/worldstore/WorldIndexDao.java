@@ -57,7 +57,7 @@ import java.util.TreeSet;
  * deleted}；本类只写 {@link #INDEX_COLUMNS} 里那 12 列，两者<b>列集合不相交</b>。
  * {@code updated_at} 两边都会写（它表达的是"这一行最近被动过"，无法归属单方）。</p>
  *
- * <p><b>过渡态兼容</b>：M2/M3 期间目录库可能还是旧的单体库（没有 V101 的列）。读路径对缺失列
+ * <p><b>过渡态兼容</b>：/ 期间目录库可能还是旧的单体库（没有 V101 的列）。读路径对缺失列
  * 回退 {@code null}（列表页照常渲染），写路径则显式报 503 让人去跑迁移——不像"读也炸"
  * 那样把整个存档列表变成 500。</p>
  *
@@ -67,12 +67,12 @@ import java.util.TreeSet;
 @Component
 public class WorldIndexDao {
 
-    /** 本类独占写入的索引列（V101/V201 新增列 + V104 初始化快照三列 + V105 分类两列） */
+    /** 本类独占写入的索引列（V101/V201 新增列 + V104 初始化快照三列 + V105 分类两列 + 运行时长两列） */
     public static final List<String> INDEX_COLUMNS = List.of(
             "data_dir_name", "last_opened_at", "last_closed_at", "game_second", "character_count",
             "size_bytes", "world_status", "manifest_json", "token_in_total", "token_out_total",
             "ai_call_count", "schema_version", "init_status", "init_done", "init_total",
-            "genre", "tone");
+            "genre", "tone", "elapsed_game_second", "calendar_name");
 
     /** 写路径必需的最小列集合（缺一个就没法维护索引） */
     private static final List<String> REQUIRED_FOR_WRITE = List.of("world_status", "data_dir_name", "last_opened_at");
@@ -106,6 +106,10 @@ public class WorldIndexDao {
      * @param initStatus     初始化完成度快照（NOT_STARTED/PARTIAL/DONE/DEGRADED；NULL=未知）
      * @param initDone       已完成步骤数快照
      * @param initTotal      步骤总数快照
+     * @param genre          世界类别快照
+     * @param worldMode      世界模式快照（daily/normal）
+     * @param elapsedGameSecond 已运行游戏秒快照（画廊「第 N 天」的唯一依据；null=未锚定/未回填）
+     * @param calendarName   世界历名快照（悬浮提示用；null=默认「世界历」）
      */
     public record WorldIndexRow(Long id,
                                 String worldUid,
@@ -125,7 +129,9 @@ public class WorldIndexDao {
                                 Integer initDone,
                                 Integer initTotal,
                                 String genre,
-                                String tone) {
+                                String worldMode,
+                                Long elapsedGameSecond,
+                                String calendarName) {
     }
 
     /**
@@ -137,13 +143,17 @@ public class WorldIndexDao {
      * @param sizeBytes      世界目录体积
      * @param manifestJson   清单快照
      * @param schemaVersion  建库版本
+     * @param elapsedGameSecond 已运行游戏秒（null=未锚定，保留旧值）
+     * @param calendarName   世界历名（null=无名，保留旧值）
      */
     public record ClosedSummary(LocalDateTime closedAt,
                                 Long gameSecond,
                                 Long characterCount,
                                 Long sizeBytes,
                                 String manifestJson,
-                                String schemaVersion) {
+                                String schemaVersion,
+                                Long elapsedGameSecond,
+                                String calendarName) {
     }
 
     // ------------------------------------------------------------------ 读
@@ -166,7 +176,9 @@ public class WorldIndexDao {
                 + sel("init_done") + " as idn, "
                 + sel("init_total") + " as itt, "
                 + sel("genre") + " as gn, "
-                + sel("tone") + " as tn "
+                + sel("tone") + " as tn, "
+                + sel("elapsed_game_second") + " as eg, "
+                + sel("calendar_name") + " as cn "
                 + "from sys.project where deleted is null or deleted = false order by id asc";
         List<WorldIndexRow> out = new ArrayList<>();
         try (Connection c = registryDataSource.getConnection();
@@ -311,11 +323,14 @@ public class WorldIndexDao {
                         + "character_count = coalesce(?, character_count), "
                         + "size_bytes = coalesce(?, size_bytes), "
                         + "manifest_json = coalesce(?, manifest_json), "
-                        + "schema_version = coalesce(?, schema_version) "
+                        + "schema_version = coalesce(?, schema_version), "
+                        + "elapsed_game_second = coalesce(?, elapsed_game_second), "
+                        + "calendar_name = coalesce(?, calendar_name) "
                         + "where id = ?",
                 WorldStatus.CLOSED.code(), at, at,
                 summary.gameSecond(), summary.characterCount(), summary.sizeBytes(),
-                summary.manifestJson(), summary.schemaVersion(), id);
+                summary.manifestJson(), summary.schemaVersion(), summary.elapsedGameSecond(),
+                summary.calendarName(), id);
     }
 
     /**
@@ -330,7 +345,7 @@ public class WorldIndexDao {
      *
      * @param id      主键
      * @param uid     世界 uid（写入 data_dir_name）
-     * @param summary 摘要（关闭时间/游戏内时间/角色数/体积/清单快照/版本）
+     * @param summary 摘要（关闭时间/游戏内时间/角色数/体积/清单快照/版本/运行时长/历名）
      * @param now     当前时间（updated_at）
      */
     public void markMigrated(long id, String uid, ClosedSummary summary, LocalDateTime now) {
@@ -341,11 +356,33 @@ public class WorldIndexDao {
                         + "character_count = coalesce(?, character_count), "
                         + "size_bytes = coalesce(?, size_bytes), "
                         + "manifest_json = coalesce(?, manifest_json), "
-                        + "schema_version = coalesce(?, schema_version) "
+                        + "schema_version = coalesce(?, schema_version), "
+                        + "elapsed_game_second = coalesce(?, elapsed_game_second), "
+                        + "calendar_name = coalesce(?, calendar_name) "
                         + "where id = ?",
                 WorldStatus.CLOSED.code(), uid, closedAt, Timestamp.valueOf(now),
                 summary.gameSecond(), summary.characterCount(), summary.sizeBytes(),
-                summary.manifestJson(), summary.schemaVersion(), id);
+                summary.manifestJson(), summary.schemaVersion(), summary.elapsedGameSecond(),
+                summary.calendarName(), id);
+    }
+
+    /**
+     * 回写「已运行游戏秒 + 世界历名」两个画廊快照（打开世界时调用一次）。
+     *
+     * <p>为什么单独一条 update：打开世界时只想刷新这两个展示列，不该顺带改写
+     * {@code last_closed_at}、体积、清单等「关闭那一刻的事实」。旧世界升级后打开一次即完成回填，
+     * 不必等到关闭（否则画廊会一直显示「未开始」）。</p>
+     *
+     * <p>空值用 {@code coalesce} 保留旧值：读世界库失败时不要把已有天数抹掉。</p>
+     *
+     * @param id                主键
+     * @param elapsedGameSecond 已运行游戏秒（null=保持不变）
+     * @param calendarName      世界历名（null=保持不变）
+     */
+    public void updateGameProgress(long id, Long elapsedGameSecond, String calendarName) {
+        execute("update sys.project set elapsed_game_second = coalesce(?, elapsed_game_second), "
+                        + "calendar_name = coalesce(?, calendar_name) where id = ?",
+                elapsedGameSecond, calendarName, id);
     }
 
     /**
@@ -393,7 +430,7 @@ public class WorldIndexDao {
     }
 
     /**
-     * 只写世界分类与程度（画廊卡片标签的展示快照）。
+     * 只写世界分类与模式（画廊卡片标签的展示快照）。
      *
      * <p>为什么单独一个方法而不是并进 {@link #updateMeta}：那两个是展示列、可以在世界还没挂载时
      * 先写；而这个写的值来自世界库的 {@code actor_world_setting}，只有世界观保存成功后才同步，
@@ -401,11 +438,11 @@ public class WorldIndexDao {
      *
      * @param id     主键
      * @param genre  世界类别（中文标签，可空）
-     * @param tone   世界程度编码（casual/light/standard/hard，可空）
+     * @param worldMode 世界模式编码（daily/normal，可空；对应历史列 {@code tone}）
      */
-    public void updateClassification(long id, String genre, String tone) {
+    public void updateClassification(long id, String genre, String worldMode) {
         execute("update sys.project set genre = coalesce(?, genre), tone = coalesce(?, tone), "
-                + "updated_at = ? where id = ?", genre, tone, Timestamp.valueOf(LocalDateTime.now()), id);
+                + "updated_at = ? where id = ?", genre, worldMode, Timestamp.valueOf(LocalDateTime.now()), id);
     }
 
     /**
@@ -562,7 +599,7 @@ public class WorldIndexDao {
                 }
                 actualColumns = Collections.unmodifiableSet(new LinkedHashSet<>(found));
                 if (!actualColumns.containsAll(INDEX_COLUMNS)) {
-                    // INFO 不是 WARN：M2 过渡态（旧单体库尚未迁移）下这是"正常"，每次启动都会出现；
+                    // INFO 不是 WARN： 过渡态（旧单体库尚未迁移）下这是"正常"，每次启动都会出现；
                     // 真正的错误在写路径上以 503 大声报出，不靠这条日志提醒。
                     log.info("[world-store] 目录库 sys.project 缺少存档索引列（迁移未完成，列表只读可用）：缺 {}",
                             missingColumns());
@@ -624,7 +661,9 @@ public class WorldIndexDao {
                 nullableInt(rs, "idn"),
                 nullableInt(rs, "itt"),
                 rs.getString("gn"),
-                rs.getString("tn"));
+                rs.getString("tn"),
+                nullableLong(rs, "eg"),
+                rs.getString("cn"));
     }
 
     private static Long nullableLong(ResultSet rs, String column) throws SQLException {

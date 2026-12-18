@@ -24,7 +24,7 @@ package com.holzyn.actor.domain.world.model;
  * <p><b>为什么从 {@code InfoPerceptionService} 的内嵌 record 提出来</b>：它原本是
  * {@code public record PerceivedPacket}，被 {@code domain.world.vo.NpcVisiblePacketVO#from} 直接引用。
  * 于是 {@code vo} 包对 {@code service} 包产生了<b>唯一一条</b>依赖——一条纯粹由「类型放错位置」
- * 造成的依赖，却让整个 {@code vo} 包无法随 B5 首批迁出 legacy（迁出的前提是本包不 import 本域
+ * 造成的依赖，却让整个 {@code vo} 包无法随 首批迁出 legacy（迁出的前提是本包不 import 本域
  * 其它包）。把它放进 {@code model}（纯数据，零依赖）后：{@code vo → service} 消失，
  * {@code service → model} 与 {@code vo → model} 都是正常方向。</p>
  *

@@ -16,28 +16,23 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 镜像表清单的形状与基线一致（R5：两侧名称已不同）。
+ * Checks that the mirror table list matches the world baselines.
  *
- * <p>为什么不再跟 {@code worldsplit-tables.json} 对表：那份清单是已退役的一次性拆分器的产物，
- * R5 之后世界库表名变成了 {@code schema.table}，两侧不再同名，拿旧 JSON 比会永远失败。
- * 现在真正会咬人的两类错误换成了别的：</p>
- * <ol>
- *   <li><b>名字写错</b>：{@code sys.setting} 写成 {@code sys.settings}，同步时读不到表；</li>
- *   <li><b>基线缺表</b>：世界库基线没有这张表，挂载后任何按 {@code userId} 关联的查询静默返回空。</li>
- * </ol>
- * <p>所以本测试改成"清单自身成对且唯一 + 每张世界库表真的出现在 R5 基线 SQL 里"。</p>
+ * Two kinds of mistakes actually hurt, and this test catches both: a misspelled name (for example
+ * {@code sys.setting} written as {@code sys.settings}, so the sync reads a table that does not exist) and a
+ * table missing from the world baseline (after mount, every query joining on it silently returns empty).
  *
- * <p>所属模块：test/domain/worldstore</p>
+ * Module: test/domain/worldstore.
  */
 class MirrorTablesContractTest {
 
-    /** 世界库基线文件的扫描顺序（每个 schema 一份，文件名即 schema） */
+    /** World baselines, one per schema; the file name is the schema followed by the baseline suffix. */
     private static final List<String> BASELINES = List.of(
-            "act/V2000__act_baseline.sql", "eco/V2001__eco_baseline.sql",
-            "mnd/V2002__mnd_baseline.sql", "ops/V2003__ops_baseline.sql",
-            "per/V2004__per_baseline.sql", "sct/V2005__sct_baseline.sql",
-            "soc/V2006__soc_baseline.sql", "spc/V2007__spc_baseline.sql",
-            "sys/V2008__sys_baseline.sql", "wld/V2009__wld_baseline.sql");
+            "act/V1__act_baseline.sql", "eco/V1__eco_baseline.sql",
+            "mnd/V1__mnd_baseline.sql", "ops/V1__ops_baseline.sql",
+            "per/V1__per_baseline.sql", "sct/V1__sct_baseline.sql",
+            "soc/V1__soc_baseline.sql", "spc/V1__spc_baseline.sql",
+            "sys/V1__sys_baseline.sql", "wld/V1__wld_baseline.sql");
 
     @Test
     @DisplayName("清单成对：12 条、两侧名字各自唯一、世界库表名不带 actor_ 前缀")
@@ -66,7 +61,7 @@ class MirrorTablesContractTest {
         assertEquals(qualified, MirrorTables.ENTRIES.stream()
                 .map(e -> e.worldTable().toLowerCase(Locale.ROOT))
                 .collect(java.util.stream.Collectors.toCollection(TreeSet::new)),
-                "R5 起两侧同名（目录库也进了 10 schema 体系）");
+                "两侧共用同一个限定名（目录库也进了 schema 体系）");
     }
 
     @Test
@@ -84,7 +79,7 @@ class MirrorTablesContractTest {
     }
 
     @Test
-    @DisplayName("actor_project 是『只镜像自己那一行』的特例，且排在最后")
+    @DisplayName("sys.project 是『只镜像自己那一行』的特例，且排在最后")
     void ownRowTableIsPartOfMirrorSet() {
         assertEquals("sys.project", MirrorTables.OWN_ROW.registryTable());
         assertEquals("sys.project", MirrorTables.OWN_ROW.worldTable());
@@ -101,7 +96,7 @@ class MirrorTablesContractTest {
     }
 
     @Test
-    @DisplayName("每张镜像表都出现在世界库 R5 基线里（缺表会让挂载后查询静默为空）")
+    @DisplayName("每张镜像表都出现在世界库 V1 基线里（缺表会让挂载后查询静默为空）")
     void everyMirrorTableExistsInBaseline() throws IOException {
         String sql = baselineSql().toLowerCase(Locale.ROOT);
         for (MirrorTables.Entry e : MirrorTables.ENTRIES) {

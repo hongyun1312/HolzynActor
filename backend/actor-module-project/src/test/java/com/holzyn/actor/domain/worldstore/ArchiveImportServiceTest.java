@@ -55,7 +55,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * 归档导入分派单测：世界包走世界导入、陪伴包走插件导入、陌生内容拒绝。
+ * 归档导入分派单测：世界包走世界导入、插件内容块走对应导入器、陌生内容拒绝。
  */
 class ArchiveImportServiceTest {
 
@@ -89,19 +89,19 @@ class ArchiveImportServiceTest {
     }
 
     @Test
-    @DisplayName("陪伴档案包 → 分派给声明 companion 的导入器，世界导入不参与")
-    void companionPackageGoesToImporter() throws Exception {
-        ArchiveContentImporter companionImporter = mock(ArchiveContentImporter.class);
-        when(companionImporter.kind()).thenReturn("companion");
-        when(companionImporter.importContent(any(ArchiveContent.class), any(Path.class)))
-                .thenReturn(ArchiveImportReport.imported("companion", "小鲸", 77L, "已导入",
+    @DisplayName("插件内容包 → 分派给声明对应类型的导入器，世界导入不参与")
+    void pluginPackageGoesToImporter() throws Exception {
+        ArchiveContentImporter profileImporter = mock(ArchiveContentImporter.class);
+        when(profileImporter.kind()).thenReturn("profile");
+        when(profileImporter.importContent(any(ArchiveContent.class), any(Path.class)))
+                .thenReturn(ArchiveImportReport.imported("profile", "示例", 77L, "已导入",
                         Map.of("messages", 12L)));
-        when(importers.orderedStream()).thenReturn(Stream.of(companionImporter));
+        when(importers.orderedStream()).thenReturn(Stream.of(profileImporter));
 
         ArchiveImportService.ImportOutcome outcome = service.importPackage(
-                streamsOf(companionZip()), "小鲸.holzyn", 1L);
+                streamsOf(profileZip()), "示例.holzyn", 1L);
 
-        assertEquals("companion", outcome.kind());
+        assertEquals("profile", outcome.kind());
         assertNull(outcome.world());
         assertEquals(1, outcome.reports().size());
         assertEquals(77L, outcome.reports().get(0).targetId());
@@ -136,15 +136,15 @@ class ArchiveImportServiceTest {
         return zipOf(Map.of("world.mv.db", "not-a-real-db"));
     }
 
-    /** 陪伴档案包：清单 + 主档 */
-    private static byte[] companionZip() throws Exception {
+    /** 插件内容包：清单 + 主文件 */
+    private static byte[] profileZip() throws Exception {
         return zipOf(Map.of(
                 ArchivePackage.DESCRIPTOR_ENTRY,
                 ArchivePackage.toJson(new ArchiveDescriptor(ArchivePackage.FORMAT,
                         ArchivePackage.FORMAT_VERSION, null, null,
-                        List.of(new ArchiveContent("companion", "1.0", "companion", "小鲸",
+                        List.of(new ArchiveContent("profile", "1.0", "profile", "示例",
                                 Map.of("messages", 12L), null)))),
-                "companion/profile.json", "{\"name\":\"小鲸\",\"companionUid\":\"uid-1\"}"));
+                "profile/profile.json", "{\"name\":\"示例\"}"));
     }
 
     private static byte[] zipOf(Map<String, String> entries) throws Exception {

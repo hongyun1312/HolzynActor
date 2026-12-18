@@ -28,24 +28,25 @@ import com.holzyn.actor.shared.util.WorldTimeText;
 import java.time.LocalDateTime;
 
 /**
- * 测试专用：把「世界时钟服务 mock」转成 {@link SimClock}（剩余次批）。
+ * Test-only helper that turns a mocked world clock service into a SimClock (remaining sub-batch).
  *
- * <p><b>为什么需要它</b>：世界域收尾把 51 个 legacy 服务的时间依赖从
- * {@code WorldClockService}（世界域实体）改成了 {@link SimClock}（契约）。这些服务的单测原本
- * {@code mock(WorldClockService.class)} 并按旧方法名打桩——改名会一次性破坏 51 个测试类。
- * 本适配器把 {@code SimClock} 的 8 个方法<b>一对一映射回旧方法名</b>，于是测试只需把
- * 「构造参数」换成 {@code SimClocks.of(worldClockService)}，所有既有打桩继续生效。</p>
+ * It exists because the world domain wrap-up moved the time dependency of 51 legacy services from
+ * WorldClockService, a world-domain entity, to the SimClock contract. The unit tests of those services used to call
+ * mock(WorldClockService.class) and stub the old method names, and renaming them would have broken all 51 test classes
+ * at once. This adapter maps the eight SimClock methods back onto the old method names one to one, so a test only
+ * replaces its construction argument with SimClocks.of(worldClockService) and every existing stub keeps working.
  *
- * <p><b>为什么 {@code gameHour} 带回退</b>：测试有两种打桩习惯——按秒（40 处
- * {@code currentEngineGameSecond}）或按小时（20 处 {@code currentGameHour}）。生产实现里
- * 两者同源（{@code floorDiv(last_game_second, 3600)}），但 mock 只会响应被显式打桩的那个。
- * 因此按「先用小时、小时为 0 再用秒折小时」取值：两边任一打桩都能得到预期值，
- * 且「未打桩」与「打了 0」在测试语义上本就等价（AGENTS §8.4.4：未打桩的包装类型返回 0）。</p>
+ * The gameHour fallback exists because the tests follow two stubbing habits: by second, through
+ * currentEngineGameSecond in 40 places, or by hour, through currentGameHour in 20. The production implementation
+ * derives both from the same source, floorDiv(last_game_second, 3600), but a mock answers only what was explicitly
+ * stubbed. The value is therefore taken from the hour first and, when that is 0, from the seconds folded into hours, so
+ * either stub yields the expected value, and an unstubbed call is equivalent to a stubbed 0 in test semantics, as noted
+ * in the project rule that an unstubbed wrapper type returns 0.
  *
- * <p><b>为什么放在 legacy 测试源码而不是 shared</b>：它引用世界域实体类，只能住在
- * 「测试期仍看得见 world 构件」的地方——本批收尾时 {@code actor-legacy} 对
- * {@code actor-module-world} 的依赖降为 {@code test}，正好覆盖这里（与
- * {@code AiCallOutsideTransactionTest} 同一处理）。生产代码永远拿不到本类。</p>
+ * The class lives in the legacy test sources rather than in shared because it references world-domain entities and can
+ * only sit where the world artifact is still visible during tests. In this batch actor-legacy depends on
+ * actor-module-world only in test scope, which covers exactly this case, with the same treatment as
+ * AiCallOutsideTransactionTest. Production code never sees this class.
  */
 public final class SimClocks {
 
@@ -53,17 +54,14 @@ public final class SimClocks {
     }
 
     /**
-     * 包装一个世界时钟服务（可为 {@code null}，此时返回「纪元 0、速率 24、运行中」的空时钟）。
-     *
-     * @param worldClockService 既有测试里的 mock（可空）
-     *
-     * @return 契约时钟
+     * Wraps a world clock service, which may be null and then yields an empty clock at epoch 0 with rate 24 while
+     * running. The parameter is the mock of the existing tests and the result is the contract clock.
      */
     public static SimClock of(WorldClockService worldClockService) {
         return worldClockService == null ? new EmptyClock() : new ServiceBackedClock(worldClockService);
     }
 
-    /** 空时钟：用于「服务根本不依赖时间」或测试显式传 null 的构造点。 */
+    /** The empty clock, used where a service does not depend on time at all or where a test passes null explicitly. */
     private static final class EmptyClock implements SimClock {
 
         @Override
@@ -107,7 +105,7 @@ public final class SimClocks {
         }
     }
 
-    /** 把契约方法逐条转发到既有 mock 的旧方法名。 */
+    /** Forwards each contract method to the matching old method name of the existing mock. */
     private static final class ServiceBackedClock implements SimClock {
 
         private final WorldClockService target;

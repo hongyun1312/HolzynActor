@@ -18,15 +18,15 @@
 
 package com.holzyn.actor.domain.world.adjudicate.service;
 
-import com.holzyn.actor.shared.port.ActionExecutionPort;
+import com.holzyn.actor.shared.port.agent.ActionExecutionPort;
 import com.holzyn.actor.domain.npc.goal.entity.ActorActionPlan;
 import com.holzyn.actor.domain.npc.profile.entity.ActorCharacter;
-import com.holzyn.actor.shared.dto.ActionPlanView;
-import com.holzyn.actor.shared.dto.CharacterProfileView;
-import com.holzyn.actor.shared.dto.NpcStateView;
-import com.holzyn.actor.shared.port.ActionPlanPort;
+import com.holzyn.actor.shared.dto.agent.ActionPlanView;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
+import com.holzyn.actor.shared.dto.character.NpcStateView;
+import com.holzyn.actor.shared.port.agent.ActionPlanPort;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
-import com.holzyn.actor.shared.port.NpcStatePort;
+import com.holzyn.actor.shared.port.character.NpcStatePort;
 import com.holzyn.actor.domain.npc.state.service.NpcStateService;
 import com.holzyn.actor.domain.world.adjudicate.model.ActionVerdict;
 import com.holzyn.actor.domain.world.adjudicate.model.IntentKind;
@@ -54,7 +54,8 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * 裁决入口：开关透传、规则优先、UNSURE 按重要度分流、AI 失败降级。
+ * The adjudication entry point: switch pass-through, rules taking priority, UNSURE routed by importance, and the
+ * fallback when the AI call fails.
  */
 class ActionAdjudicationServiceTest {
 
@@ -62,10 +63,10 @@ class ActionAdjudicationServiceTest {
     private ActionPlanPort actionPlanPort;
     private CharacterQueryPort characterQueryPort;
     private NpcStatePort npcStatePort;
-    /** 当前计划行（{@link #plan()} 每次重建；端口按 ID 取行时从这里投影成视图） */
+    /** The current plan row, rebuilt by plan() on every call, which the port projects into a view when it reads the row by id */
     private ActorActionPlan currentPlan;
     private ActionExecutionPort actionExecutionPort;
-    /** P4：结论出口（落地/失败事件/结论三列都在它里面，本测试只断言「判了什么、交出去了没有」） */
+    /** P4 resolution outlet, which carries the landed, failed event and resolution columns; this test only asserts what was decided and whether it was handed over. */
     private ActionResolutionService actionResolutionService;
     private ActionAdjudicator adjudicator;
     private AdjudicationAiService aiService;
@@ -117,6 +118,7 @@ class ActionAdjudicationServiceTest {
         ReflectionTestUtils.setField(service, "locationRepository", locations);
         ReflectionTestUtils.setField(service, "worldFactQuery", facts);
         ReflectionTestUtils.setField(service, "worldClockService", clock);
+        com.holzyn.actor.testsupport.PortStubs.fill(service);
     }
 
     @Test
@@ -249,7 +251,7 @@ class ActionAdjudicationServiceTest {
         com.holzyn.actor.domain.world.adjudicate.model.AdjudicationContext ctx = service.buildContext(plan.getId());
         org.junit.jupiter.api.Assertions.assertNull(ctx.getTargetPresent());
         assertEquals("npc:11", ctx.getTargetRef());
-        // 用真实规则确认 null 不会落到 NOT_PRESENT 分支
+        // A real rule confirms that a null target never falls into the NOT_PRESENT branch
         DefaultActionAdjudicator real = new DefaultActionAdjudicator();
         assertEquals(Verdict.SUCCESS, real.adjudicate(ctx).verdict());
     }
@@ -257,10 +259,10 @@ class ActionAdjudicationServiceTest {
     @Test
     @DisplayName("I1 接线：装配 InventoryPort 时裁决上下文带上真实物品清单")
     void buildContextReadsInventory() {
-        com.holzyn.actor.shared.port.InventoryPort port =
-                mock(com.holzyn.actor.shared.port.InventoryPort.class);
+        com.holzyn.actor.shared.port.item.InventoryPort port =
+                mock(com.holzyn.actor.shared.port.item.InventoryPort.class);
         when(port.list(1L, "npc:10")).thenReturn(List.of(
-                new com.holzyn.actor.shared.dto.ItemView("grain", "麦子", "food", 5, 100, null, null)));
+                new com.holzyn.actor.shared.dto.item.ItemView("grain", "麦子", "food", 5, 100, null, null)));
         ReflectionTestUtils.setField(service, "inventoryPort", port);
 
         com.holzyn.actor.domain.world.adjudicate.model.AdjudicationContext ctx = service.buildContext(plan().getId());
@@ -275,6 +277,9 @@ class ActionAdjudicationServiceTest {
     @Test
     @DisplayName("I1 未装配物品域：裁决上下文维持 inventoryKnown=false（行为回 M2）")
     void buildContextWithoutInventoryPortStaysUnknown() {
+        // InventoryPort is the one contract that may be absent (item provider switched off), so the case
+        // states that absence instead of relying on an unset field.
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "inventoryPort", null);
         com.holzyn.actor.domain.world.adjudicate.model.AdjudicationContext ctx = service.buildContext(plan().getId());
         org.junit.jupiter.api.Assertions.assertFalse(ctx.isInventoryKnown());
         org.junit.jupiter.api.Assertions.assertTrue(ctx.getInventory().isEmpty());
@@ -283,17 +288,17 @@ class ActionAdjudicationServiceTest {
     @Test
     @DisplayName("I2 接线：TRADE 时上下文带柜台库存/单价/资金/买卖双方")
     void buildContextFillsTradeContext() {
-        com.holzyn.actor.shared.port.InventoryPort port =
-                mock(com.holzyn.actor.shared.port.InventoryPort.class);
+        com.holzyn.actor.shared.port.item.InventoryPort port =
+                mock(com.holzyn.actor.shared.port.item.InventoryPort.class);
         when(port.list(1L, "loc:99")).thenReturn(List.of(
-                new com.holzyn.actor.shared.dto.ItemView("bread", "面包", "food", 3, 100, null, null)));
+                new com.holzyn.actor.shared.dto.item.ItemView("bread", "面包", "food", 3, 100, null, null)));
         when(port.quantityOf(1L, "npc:10", "coin")).thenReturn(100);
-        com.holzyn.actor.shared.port.MarketPort market =
-                mock(com.holzyn.actor.shared.port.MarketPort.class);
+        com.holzyn.actor.shared.port.item.MarketPort market =
+                mock(com.holzyn.actor.shared.port.item.MarketPort.class);
         when(market.enabled()).thenReturn(true);
         when(market.currencyKey()).thenReturn("coin");
         when(market.quote(1L, "loc:99", "bread", 1000L)).thenReturn(
-                new com.holzyn.actor.shared.dto.MarketQuote("loc:99", "bread", 10, 15, 3, 0, 1.5, 1000L));
+                new com.holzyn.actor.shared.dto.item.MarketQuote("loc:99", "bread", 10, 15, 3, 0, 1.5, 1000L));
         ReflectionTestUtils.setField(service, "inventoryPort", port);
         ReflectionTestUtils.setField(service, "marketPort", market);
 
@@ -310,29 +315,29 @@ class ActionAdjudicationServiceTest {
         assertEquals(15, ctx.getUnitPrice());
         assertEquals(100, ctx.getFunds());
         org.junit.jupiter.api.Assertions.assertTrue(ctx.isCounterpartyStockKnown());
-        assertEquals(3, com.holzyn.actor.shared.dto.ItemView.totalOf(ctx.getCounterpartyStock(), "bread"));
+        assertEquals(3, com.holzyn.actor.shared.dto.item.ItemView.totalOf(ctx.getCounterpartyStock(), "bread"));
     }
 
     @Test
     @DisplayName("I2 兜底：决策只写自然语言（买两件面包）也能认出货与件数并结算")
     void buildContextResolvesItemFromActionText() {
-        com.holzyn.actor.shared.port.InventoryPort port =
-                mock(com.holzyn.actor.shared.port.InventoryPort.class);
+        com.holzyn.actor.shared.port.item.InventoryPort port =
+                mock(com.holzyn.actor.shared.port.item.InventoryPort.class);
         when(port.list(1L, "loc:99")).thenReturn(List.of(
-                new com.holzyn.actor.shared.dto.ItemView("bread", "面包", "food", 10, 100, null, null),
-                new com.holzyn.actor.shared.dto.ItemView("flour", "面粉", "material", 5, 100, null, null)));
+                new com.holzyn.actor.shared.dto.item.ItemView("bread", "面包", "food", 10, 100, null, null),
+                new com.holzyn.actor.shared.dto.item.ItemView("flour", "面粉", "material", 5, 100, null, null)));
         when(port.quantityOf(1L, "npc:10", "coin")).thenReturn(100);
-        com.holzyn.actor.shared.port.MarketPort market =
-                mock(com.holzyn.actor.shared.port.MarketPort.class);
+        com.holzyn.actor.shared.port.item.MarketPort market =
+                mock(com.holzyn.actor.shared.port.item.MarketPort.class);
         when(market.enabled()).thenReturn(true);
         when(market.currencyKey()).thenReturn("coin");
         when(market.quote(1L, "loc:99", "bread", 1000L)).thenReturn(
-                new com.holzyn.actor.shared.dto.MarketQuote("loc:99", "bread", 10, 15, 10, 0, 1.5, 1000L));
+                new com.holzyn.actor.shared.dto.item.MarketQuote("loc:99", "bread", 10, 15, 10, 0, 1.5, 1000L));
         ReflectionTestUtils.setField(service, "inventoryPort", port);
         ReflectionTestUtils.setField(service, "marketPort", market);
 
         ActorActionPlan plan = plan();
-        // 真实模型输出形状：只有自然语言，没有 params.itemKey
+        // The shape real model output takes: natural language only, with no params.itemKey
         plan.setActionJson("{\"actionType\":\"start_action\",\"type\":\"custom\","
                 + "\"action\":\"去米行买两件面包，再带一袋面粉回去\",\"target\":\"码头\",\"params\":{}}");
         com.holzyn.actor.domain.world.adjudicate.model.AdjudicationContext ctx = service.buildContext(plan.getId());
@@ -342,7 +347,7 @@ class ActionAdjudicationServiceTest {
         assertEquals(2, ctx.getTradeQty(), "「两件」应解析成 2");
         assertEquals(15, ctx.getUnitPrice());
 
-        // 最长名字优先：不能把「买面粉」认成买「面」
+        // The longest name wins, so buying flour must never be read as buying noodles
         ActorActionPlan plan2 = plan();
         plan2.setActionJson("{\"actionType\":\"start_action\",\"type\":\"custom\","
                 + "\"action\":\"去米行买一袋面粉\",\"target\":\"码头\",\"params\":{}}");
@@ -354,17 +359,17 @@ class ActionAdjudicationServiceTest {
     @Test
     @DisplayName("I2 方向：卖出类措辞时卖家=行动者、买家=目标")
     void buildContextFlipsSidesWhenActorSells() {
-        com.holzyn.actor.shared.port.InventoryPort port =
-                mock(com.holzyn.actor.shared.port.InventoryPort.class);
+        com.holzyn.actor.shared.port.item.InventoryPort port =
+                mock(com.holzyn.actor.shared.port.item.InventoryPort.class);
         when(port.list(1L, "npc:10")).thenReturn(List.of(
-                new com.holzyn.actor.shared.dto.ItemView("grain", "麦子", "food", 4, 100, null, null)));
+                new com.holzyn.actor.shared.dto.item.ItemView("grain", "麦子", "food", 4, 100, null, null)));
         when(port.quantityOf(1L, "loc:99", "coin")).thenReturn(50);
-        com.holzyn.actor.shared.port.MarketPort market =
-                mock(com.holzyn.actor.shared.port.MarketPort.class);
+        com.holzyn.actor.shared.port.item.MarketPort market =
+                mock(com.holzyn.actor.shared.port.item.MarketPort.class);
         when(market.enabled()).thenReturn(true);
         when(market.currencyKey()).thenReturn("coin");
         when(market.quote(1L, "npc:10", "grain", 1000L)).thenReturn(
-                new com.holzyn.actor.shared.dto.MarketQuote("npc:10", "grain", 10, 12, 4, 0, 1.2, 1000L));
+                new com.holzyn.actor.shared.dto.item.MarketQuote("npc:10", "grain", 10, 12, 4, 0, 1.2, 1000L));
         ReflectionTestUtils.setField(service, "inventoryPort", port);
         ReflectionTestUtils.setField(service, "marketPort", market);
 
@@ -383,13 +388,14 @@ class ActionAdjudicationServiceTest {
     @Test
     @DisplayName("生产形状回归：actionType=start_action + type=rest → 意图 REST 且真的扣掉随身口粮")
     void productionPlanShapeYieldsRestConsume() {
-        // 真实计划 JSON 的形状（整世界长跑从 actor_plan.action_json 解出来的原文）：
-        // 语义分类在 type，动作类型在 actionType。旧实现只读 type → "rest" 不在词表 → OTHER，
-        // 于是裁决器的 R-REST-01 永远不跑，角色「说吃了」但背包一件不少。
-        com.holzyn.actor.shared.port.InventoryPort port =
-                mock(com.holzyn.actor.shared.port.InventoryPort.class);
+        // The shape of a real plan JSON as extracted from actor_plan.action_json over a long whole world run: the
+        // semantic classification sits in type and the action type in actionType. The old implementation read only type,
+        // where "rest" is not in the vocabulary, so the intent became OTHER, the R-REST-01 rule never ran, and a
+        // character could say it ate without losing a single item from its pack.
+        com.holzyn.actor.shared.port.item.InventoryPort port =
+                mock(com.holzyn.actor.shared.port.item.InventoryPort.class);
         when(port.list(1L, "npc:10")).thenReturn(List.of(
-                new com.holzyn.actor.shared.dto.ItemView("面包", "面包", "food", 2, 100, 100, null)));
+                new com.holzyn.actor.shared.dto.item.ItemView("面包", "面包", "food", 2, 100, 100, null)));
         ReflectionTestUtils.setField(service, "inventoryPort", port);
 
         ActorActionPlan plan = plan();
@@ -410,21 +416,22 @@ class ActionAdjudicationServiceTest {
     @Test
     @DisplayName("旧形态计划（只有 type=rest、没有 actionType）：文本里要买 → 仍按 TRADE 认货")
     void legacyTypePlanFallsBackToActionText() {
-        // 空间候选/发育骨架产出的计划长这样：只有语义 type，没有 actionType。
-        // 旧口径下 "rest" 不在动作词表 → OTHER → R-DEFAULT 放行，于是
-        // 「在集市口歇脚，等对方买完再进镇买吃食」这类计划永远不会成交
-        // （2026-11-08 复测：29 条含「买」的决策 0 笔成交）。
-        com.holzyn.actor.shared.port.InventoryPort port =
-                mock(com.holzyn.actor.shared.port.InventoryPort.class);
+        // Plans produced by the spatial candidates and the developmental skeleton look like this: a semantic type and
+        // no actionType. Under the old reading "rest" was not in the action vocabulary, became OTHER, and R-DEFAULT let
+        // it pass, so plans such as resting at the market gate while the other party finishes shopping before going
+        // into town for food never closed. A retest found none of 29 decisions containing the word buy
+        // ever closed.
+        com.holzyn.actor.shared.port.item.InventoryPort port =
+                mock(com.holzyn.actor.shared.port.item.InventoryPort.class);
         when(port.list(1L, "loc:99")).thenReturn(List.of(
-                new com.holzyn.actor.shared.dto.ItemView("bread", "面包", "food", 10, 100, null, null)));
+                new com.holzyn.actor.shared.dto.item.ItemView("bread", "面包", "food", 10, 100, null, null)));
         when(port.quantityOf(1L, "npc:10", "coin")).thenReturn(20);
-        com.holzyn.actor.shared.port.MarketPort market =
-                mock(com.holzyn.actor.shared.port.MarketPort.class);
+        com.holzyn.actor.shared.port.item.MarketPort market =
+                mock(com.holzyn.actor.shared.port.item.MarketPort.class);
         when(market.enabled()).thenReturn(true);
         when(market.currencyKey()).thenReturn("coin");
         when(market.quote(1L, "loc:99", "bread", 1000L)).thenReturn(
-                new com.holzyn.actor.shared.dto.MarketQuote("loc:99", "bread", 10, 10, 10, 0, 1.0, 1000L));
+                new com.holzyn.actor.shared.dto.item.MarketQuote("loc:99", "bread", 10, 10, 10, 0, 1.0, 1000L));
         ReflectionTestUtils.setField(service, "inventoryPort", port);
         ReflectionTestUtils.setField(service, "marketPort", market);
 
@@ -440,8 +447,9 @@ class ActionAdjudicationServiceTest {
     }
 
     /**
-     * 计划行夹具：世界侧只持有 ID，端口按 ID 取行——所以这里把当前计划登记进端口桩，
-     * 测试后续对返回值（实体）的修改会被 {@link #toView} 在「取行那一刻」重新投影。
+     * Plan row fixture: the world side only holds an id and the port reads the row by that id, so the current plan is
+     * registered in the port stub and later mutations of the returned entity are re-projected by toView at the instant
+     * the row is read.
      */
     private ActorActionPlan plan() {
         currentPlan = new ActorActionPlan();
@@ -458,7 +466,7 @@ class ActionAdjudicationServiceTest {
                 p.getStatus(), null, null, null);
     }
 
-    /** 从结论出口的调用里抓裁决（P4：结论不再以 JSON 跨边界，直接断言对象）。 */
+    /** Captures the verdict from the resolution outlet call; from P4 the verdict crosses the boundary as an object rather than JSON. */
     private ActionVerdict captureVerdict(Long planId) {
         org.mockito.ArgumentCaptor<ActionVerdict> captor =
                 org.mockito.ArgumentCaptor.forClass(ActionVerdict.class);
@@ -466,5 +474,24 @@ class ActionAdjudicationServiceTest {
                 org.mockito.ArgumentMatchers.argThat(p -> p != null && planId.equals(p.planId())),
                 any(), captor.capture());
         return captor.getValue();
+    }
+
+    /**
+     * A relative direction is not a place name, so the "near the station" that the scheduler appends must not be judged
+     * as a destination that does not exist.
+     *
+     * This is the same user visible failure as a character that cannot get back to its own shop: somewhere the
+     * character wants to go is declared missing. An empty target and anything ending in the vicinity or the area pass
+     * as unknown, and only a concrete proper name counts as evidence that a location is missing.
+     */
+    @Test
+    @DisplayName("相对方位（驻地附近/城西一带）不被当作「地点不存在」的证据")
+    void relativePlaceIsNotTreatedAsMissingLocation() {
+        org.junit.jupiter.api.Assertions.assertTrue(ActionAdjudicationService.isRelativePlace(null));
+        org.junit.jupiter.api.Assertions.assertTrue(ActionAdjudicationService.isRelativePlace("  "));
+        org.junit.jupiter.api.Assertions.assertTrue(ActionAdjudicationService.isRelativePlace("驻地附近"));
+        org.junit.jupiter.api.Assertions.assertTrue(ActionAdjudicationService.isRelativePlace(" 城西一带 "));
+        org.junit.jupiter.api.Assertions.assertFalse(ActionAdjudicationService.isRelativePlace("陈家药铺"));
+        org.junit.jupiter.api.Assertions.assertFalse(ActionAdjudicationService.isRelativePlace("北岸老街"));
     }
 }

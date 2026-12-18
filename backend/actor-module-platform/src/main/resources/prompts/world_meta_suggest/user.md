@@ -1,18 +1,18 @@
-【任务】
-为已生成的世界取名，并写一句画廊简介。
-【输入】
+[Task]
+Name the world that has been generated and write one line for its gallery blurb.
+[Input]
 
-题材：{{genre}}
-时代：{{era}}
-地理：{{geography}}
-势力：{{factions}}
-规则：{{magic_system}}
-文化：{{culture}}
-历史：{{history}}
-补充：{{free_text}}
-【要求】
-1. name 为 6-14 个汉字，可带一个短副题（如「雾海纪·浮舟」）；不堆砌标点，不照抄题材类型词。
-2. summary 为 60-100 个汉字，一句话说清「这是什么世界 + 最独特的冲突或张力」；不分点，不换行。
-3. 不编造与世界设定矛盾的内容。
-【输出】
-只输出 JSON：{"name":"世界名","summary":"世界简介"}
+Genre: {{genre}}
+Era: {{era}}
+Geography: {{geography}}
+Factions: {{factions}}
+Rules: {{magic_system}}
+Culture: {{culture}}
+History: {{history}}
+Notes: {{free_text}}
+[Requirements]
+1. name is 6-14 characters in a Chinese world and 2-4 words otherwise; a short subtitle may follow, as in "Mist Sea Chronicle: Drifting Boat"; no pile-up of punctuation and no copying the genre word.
+2. summary is 60-100 characters in a Chinese world and one or two sentences otherwise; in one breath it says what this world is plus its most distinctive conflict or tension; no bullet points, no line breaks.
+3. Invent nothing that contradicts the world setting.
+[Output]
+Output JSON only: {"name":"...","summary":"..."}

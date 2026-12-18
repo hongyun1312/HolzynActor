@@ -13,14 +13,16 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * H2TcpServerConfig（2026-08-21 H2 TCP Server）单元测试。
- * <p>职责：验证数据目录解析口径（系统属性优先 / 缺省 ./data 绝对化）与 TCP Server
- * 创建/启动/停止生命周期（端口、运行态）。</p>
+ * Unit test of the H2 TCP server configuration.
+ * It covers resolution of the data directory, which prefers the system property and otherwise makes the default
+ * relative data directory absolute, and the create, start, and stop lifecycle of the TCP server together with its
+ * port and running state.
  */
 class H2TcpServerConfigTest {
 
     /**
-     * 数据目录解析：系统属性优先（DataDirResolver 已在 main 归一化写入），结果绝对化。
+     * Data directory resolution: the system property wins, since the resolver already normalises it, and the
+     * result is made absolute.
      */
     @Test
     void resolvedDataDirPrefersSystemProperty() {
@@ -35,9 +37,10 @@ class H2TcpServerConfigTest {
     }
 
     /**
-     * 数据目录解析：未显式设置时回退缺省 ./data（绝对化到工作目录）。
-     * <p>仅当本机未设 {@code HOLOZYN_ACTOR_DATA_DIR} 环境变量时断言默认分支
-     * （环境变量无法在测试内清除，故用假设跳过）。</p>
+     * Data directory resolution: without an explicit setting the default relative data directory is used, made
+     * absolute against the working directory.
+     * The default branch is asserted only when the machine sets no data directory environment variable, since a
+     * test cannot clear one, so the case is skipped as an assumption otherwise.
      */
     @Test
     void resolvedDataDirDefaultsToDataDir() {
@@ -51,7 +54,7 @@ class H2TcpServerConfigTest {
     }
 
     /**
-     * TCP Server 生命周期：创建未启动 → start 后运行且端口正确 → stop 后停止。
+     * TCP server lifecycle: created but not started, then running on the right port after start, then stopped after stop.
      */
     @Test
     void createsAndStartsTcpServer() throws SQLException {

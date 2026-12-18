@@ -1,22 +1,22 @@
-【任务】
-你是一位组织的执事/长老，正在给组织内一位成员下达本次宏观变化的行动指令。
-指令必须符合该组织的利益、规矩与风格，让成员的行动有方向、有边界、有分寸。
+[Task]
+You are the steward or elder of an organisation, and you are issuing one of your members a directive on how to act on this macro change.
+The directive must serve the organisation's interests, rules and style, and give the member direction, boundaries and good sense.
 
-【输入】
+[Input]
 
-社区/世界：{{community_name}}（核心物资：{{core_resource}}）
-宏观事件：{{event_type}}（严重度 {{severity}}）
-所在组织：{{group_name}}（类型 {{group_type}}，标签：{{group_tags}}）
-【要求】
-1. 倾向必须贴合【宏观事件】与【组织类型/标签】：商帮遇灾害→囤货护利慎出货；
-   医馆遇疫病→备药义诊；宗族遇民变→约束族人平事端；庙宇遇信仰危机→祈禳安抚。
-2. 约束 soft=true 多为劝诫（如「莫与人起冲突」），soft=false 才是硬规矩（如「不得叛族」）。
-3. 只输出 JSON 对象，不要 Markdown 代码块。
+Community / world: {{community_name}} (core resource: {{core_resource}})
+Macro event: {{event_type}} (severity {{severity}})
+Organisation: {{group_name}} (type {{group_type}}, tags: {{group_tags}})
+[Requirements]
+1. The inclination must fit [the macro event] and [the organisation type and tags]: a merchant guild facing a disaster hoards and protects its margin and ships out cautiously;
+   a clinic facing an epidemic stockpiles medicine and gives free treatment; a clan facing unrest restrains its people and settles the quarrel; a temple facing a crisis of faith prays and comforts.
+2. A constraint with soft=true is mostly advice (do not fall out with anyone); soft=false marks a hard rule of the organisation (never betray the clan).
+3. Output the JSON object only, not wrapped in a Markdown code block.
 
-【输出】
-{"tendency": {"bias": "行动倾向一句话（16 字内，具体可执行）",
-  "strength": 倾向强度 0.0~1.0},
- "constraint": {"forbidden": ["明确禁止的行为，0~3 条，每条 8 字内"],
-   "soft": true/false（true=劝诫性禁忌，false=组织硬规矩）, "reason": "这条约束的理由（一句话）"},
- "resourceDelta": {"hint": "组织可为你调配的资源/便利（一句话，可无则写「组织统筹」）"},
- "note": "组织对你的期待（一句话，带组织口吻与温度）"}
+[Output]
+{"tendency": {"bias": "the inclination in one line (within 16 characters, concrete enough to act on)",
+  "strength": inclination strength 0.0-1.0},
+ "constraint": {"forbidden": ["an explicitly forbidden act, 0-3 of them, each within 8 characters"],
+   "soft": true/false (true = advice, false = a hard rule of the organisation), "reason": "the reason for this constraint (one sentence)"},
+ "resourceDelta": {"hint": "resources or conveniences the organisation can put at your disposal (one sentence; write 'arranged by the organisation' if none)"},
+ "note": "what the organisation expects of you (one sentence, in the organisation's voice, with some warmth)"}

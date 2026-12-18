@@ -3,8 +3,8 @@ package com.holzyn.actor.domain.evaluation;
 import com.holzyn.actor.shared.error.BizException;
 import com.holzyn.actor.domain.debug.entity.ActorAiCallLog;
 import com.holzyn.actor.domain.debug.repository.ActorAiCallLogRepository;
-import com.holzyn.actor.shared.dto.NpcDiagnosticView;
-import com.holzyn.actor.shared.port.NpcDiagnosticsPort;
+import com.holzyn.actor.shared.dto.character.NpcDiagnosticView;
+import com.holzyn.actor.shared.port.character.NpcDiagnosticsPort;
 import com.holzyn.actor.domain.world.entity.ActorWorldClock;
 import com.holzyn.actor.domain.world.service.WorldClockService;
 import org.junit.jupiter.api.BeforeEach;
@@ -30,13 +30,14 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * DecisionSampleSampler 单元测试（O2.5 P2-1 双通道采样：DB 采样 + JSONL 导入）。
+ * Unit tests of DecisionSampleSampler, the O2.5 P2-1 dual sampling channel that reads from the database and imports
+ * from JSONL.
  */
 class DecisionSampleSamplerTest {
 
     private ActorAiCallLogRepository aiCallLogRepository;
     private NpcDiagnosticsPort npcDiagnosticsPort;
-    private com.holzyn.actor.shared.port.WorldRuntimePort worldClockService;
+    private com.holzyn.actor.shared.port.world.WorldRuntimePort worldClockService;
     private EvaluationProperties properties;
     private DecisionSampleSampler sampler;
 
@@ -44,7 +45,7 @@ class DecisionSampleSamplerTest {
     void setUp() {
         aiCallLogRepository = Mockito.mock(ActorAiCallLogRepository.class);
         npcDiagnosticsPort = Mockito.mock(NpcDiagnosticsPort.class);
-        worldClockService = Mockito.mock(com.holzyn.actor.shared.port.WorldRuntimePort.class);
+        worldClockService = Mockito.mock(com.holzyn.actor.shared.port.world.WorldRuntimePort.class);
         properties = new EvaluationProperties();
         ReflectionTestUtils.setField(properties, "scenesCsv", "action_gen,interrupt_resume,dialog,autonomous_chat_beat,negotiate");
         ReflectionTestUtils.setField(properties, "defaultSampleCount", 20);
@@ -53,17 +54,17 @@ class DecisionSampleSamplerTest {
                 worldClockService, properties);
     }
 
-    /** 造一个角色诊断行（项目 1） */
+    /** Builds a character diagnostic row for project 1. */
     private static NpcDiagnosticView user(Long id, String name) {
         return new NpcDiagnosticView(id, 1L, name, "special", null, null, null, null, null, null, null, null,
                 null, null, null, null, null, null, null, null, null, null, null, null, null, null, 0);
     }
 
-    /** DB 采样：Specification 查询 + 角色名/ref 解析 + 样本字段映射。 */
+    /** Database sampling: a specification query with character name and reference resolution and the sample field mapping. */
     @Test
     void sampleFromDbMapsRowsAndResolvesNames() {
         when(worldClockService.findClockView(1L)).thenReturn(
-                new com.holzyn.actor.shared.dto.ClockView(24, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null));
+                new com.holzyn.actor.shared.dto.world.ClockView(24, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null));
         when(npcDiagnosticsPort.characterOf(5L)).thenReturn(user(5L, "沈砚秋"));
         ActorAiCallLog call = new ActorAiCallLog();
         call.setId(10L);
@@ -92,11 +93,11 @@ class DecisionSampleSamplerTest {
         verify(aiCallLogRepository).findAll(any(Specification.class), any(Pageable.class));
     }
 
-    /** DB 采样：普通 NPC 解析为 crowd ref；查询走 Specification 过滤（时间窗折算真实分钟）。 */
+    /** Database sampling resolves an ordinary NPC to a crowd reference, and the query filters through a specification that converts the time window into real minutes. */
     @Test
     void sampleFromDbResolvesCrowdRef() {
         when(worldClockService.findClockView(1L)).thenReturn(
-                new com.holzyn.actor.shared.dto.ClockView(24, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null));
+                new com.holzyn.actor.shared.dto.world.ClockView(24, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null));
         when(npcDiagnosticsPort.characterOf(9L)).thenReturn(user(9L, "王二"));
         ActorAiCallLog call = new ActorAiCallLog();
         call.setId(11L);
@@ -114,7 +115,7 @@ class DecisionSampleSamplerTest {
         assertEquals("王二", out.get(0).npcName());
     }
 
-    /** JSONL 导入：项目过滤 + scene/status 过滤 + 行序倒序取 N 条。 */
+    /** JSONL import applies the project filter and the scene and status filters, then takes N rows in reverse order. */
     @Test
     void sampleFromJsonlFiltersAndTakesNewestFirst(@TempDir Path dir) throws Exception {
         Path file = dir.resolve("ai-calls.jsonl");
@@ -132,14 +133,14 @@ class DecisionSampleSamplerTest {
         assertEquals("jsonl", out.get(0).source());
     }
 
-    /** JSONL 导入：文件不存在 → BizException 400（中文提示）。 */
+    /** JSONL import answers a BizException with status 400 and a localized message when the file does not exist. */
     @Test
     void sampleFromJsonlMissingFileThrows(@TempDir Path dir) {
         Path missing = dir.resolve("not-exist.jsonl");
         assertThrows(BizException.class, () -> sampler.sampleFromJsonl(37L, missing.toString(), 10));
     }
 
-    /** 文本截断工具：超长截断 + 省略号标记。 */
+    /** The text truncation helper cuts over-long text and marks the cut with an ellipsis. */
     @Test
     void shortenTruncates() {
         assertEquals("abc…", DecisionSampleSampler.shorten("abcdefg", 3));

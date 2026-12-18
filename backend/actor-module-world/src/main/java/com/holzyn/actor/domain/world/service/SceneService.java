@@ -20,20 +20,22 @@ package com.holzyn.actor.domain.world.service;
 
 import com.holzyn.actor.shared.error.BizException;
 import com.holzyn.actor.shared.util.JsonUtil;
-import com.holzyn.actor.shared.dto.AiUsageRecord;
-import com.holzyn.actor.shared.dto.PromptVars;
+import com.holzyn.actor.shared.util.PromptPhrases;
+import com.holzyn.actor.shared.util.PromptSections;
+import com.holzyn.actor.shared.dto.ai.AiUsageRecord;
+import com.holzyn.actor.shared.dto.platform.PromptVars;
 import com.holzyn.actor.shared.port.IdentityPort;
 import com.holzyn.actor.shared.port.PromptCatalog;
 import com.holzyn.actor.shared.port.TraceContextPort;
 import com.holzyn.actor.shared.port.UsageMeter;
 import com.holzyn.actor.domain.world.entity.ActorScene;
 import com.holzyn.actor.domain.world.entity.ActorWorldSetting;
-import com.holzyn.actor.shared.dto.CharacterProfileView;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
 import com.holzyn.actor.domain.world.repository.ActorSceneRepository;
 import com.holzyn.actor.domain.world.repository.ActorWorldSettingRepository;
-import com.holzyn.actor.shared.dto.AiChatRequest;
-import com.holzyn.actor.shared.dto.AiChatResult;
+import com.holzyn.actor.shared.dto.ai.AiChatRequest;
+import com.holzyn.actor.shared.dto.ai.AiChatResult;
 import com.holzyn.actor.shared.port.AiGateway;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -64,7 +66,7 @@ public class SceneService {
     private final ActorSceneRepository sceneRepository;
 
     /** 项目仓库 */
-    private final com.holzyn.actor.shared.port.ProjectPort projectRepository;
+    private final com.holzyn.actor.shared.port.project.ProjectPort projectRepository;
 
     /** 世界观设定仓库（AI 自动填充数据源） */
     private final ActorWorldSettingRepository worldSettingRepository;
@@ -201,9 +203,9 @@ public class SceneService {
         String worldSetting = buildWorldSettingText(projectId);
         String charactersText = buildCharactersText(projectId);
         String existingScenes = sceneRepository.findByProjectIdOrderByEnabledDescIdAsc(projectId).stream()
-                .map(ActorScene::getName).collect(Collectors.joining("、"));
+                .map(ActorScene::getName).collect(Collectors.joining(", "));
         if (existingScenes.isBlank()) {
-            existingScenes = "（暂无）";
+            existingScenes = "(none yet)";
         }
 
         // ② 渲染 scene_generate 模板并调用 AI（json_object 结构化输出）
@@ -213,7 +215,7 @@ public class SceneService {
                         "characters", charactersText,
                         "existing_scenes", existingScenes)));
         AiChatRequest req = new AiChatRequest(null, List.of(
-                new AiChatRequest.ChatMessage("system", "你只输出严格的 JSON，不输出任何其他文字。"),
+                new AiChatRequest.ChatMessage("system", PromptPhrases.JSON_ONLY),
                 new AiChatRequest.ChatMessage("user", prompt)), GEN_TEMPERATURE, GEN_MAX_TOKENS, true);
         long startMs = System.currentTimeMillis();
         AiChatResult result;
@@ -258,69 +260,45 @@ public class SceneService {
     }
 
     /**
-     * 组装世界观设定文本（结构化字段 + 完整自由文本，AI 生成场景的数据源）。
-     *
-     * @param projectId 项目 ID
-     *
-     * @return 世界观文本（无设定时返回占位）
+     * Assemble the world-setting text (structured fields plus the free-form remainder) that feeds
+     * scene generation.
      */
     private String buildWorldSettingText(Long projectId) {
         return worldSettingRepository.findTopByProjectIdOrderByVersionDesc(projectId)
                 .map(this::worldText)
-                .orElse("（未提供世界观设定）");
+                .orElse("(no world setting provided)");
     }
 
     /**
-     * 将世界观实体组装为带【分节标签】的文本（便于 AI 引用来源）。
+     * Render the world setting for the scene prompt through the shared digest.
      *
-     * @param w 世界观实体
-     *
-     * @return 世界观文本
+     * The stage used to build its own labelled copy, so a scene could be staged in an age the world
+     * had not declared. Scene tier keeps the place and the customs without the whole backstory.
      */
     private String worldText(ActorWorldSetting w) {
-        StringBuilder sb = new StringBuilder();
-        if (w.getName() != null && !w.getName().isBlank()) sb.append("名称：").append(w.getName()).append("\n");
-        if (w.getGenre() != null && !w.getGenre().isBlank()) sb.append("题材：").append(w.getGenre()).append("\n");
-        if (w.getEra() != null && !w.getEra().isBlank()) sb.append("时代：").append(w.getEra()).append("\n");
-        if (w.getGeography() != null && !w.getGeography().isBlank())
-            sb.append("【地理设定】").append(w.getGeography()).append("\n");
-        if (w.getFactions() != null && !w.getFactions().isBlank())
-            sb.append("【势力阵营】").append(w.getFactions()).append("\n");
-        if (w.getMagicSystem() != null && !w.getMagicSystem().isBlank())
-            sb.append("【规则体系】").append(w.getMagicSystem()).append("\n");
-        if (w.getCulture() != null && !w.getCulture().isBlank())
-            sb.append("【文化风俗】").append(w.getCulture()).append("\n");
-        if (w.getHistory() != null && !w.getHistory().isBlank())
-            sb.append("【历史背景】").append(w.getHistory()).append("\n");
-        if (w.getFreeText() != null && !w.getFreeText().isBlank())
-            sb.append("【完整世界观】").append(w.getFreeText()).append("\n");
-        return sb.toString().trim();
+        String body = com.holzyn.actor.shared.util.WorldSettingDigest.render(
+                WorldSettingViews.of(w), com.holzyn.actor.shared.util.WorldSettingDigest.Budget.SCENE);
+        return body.isEmpty() ? "(no world setting fields are filled in)" : body;
     }
 
-    /**
-     * 组装角色档案文本（姓名/头衔/常驻位置/详细信息，AI 生成场景的数据源）。
-     *
-     * @param projectId 项目 ID
-     *
-     * @return 角色档案文本（无角色时返回占位）
-     */
+    /** Assemble the character roster (name, title, home base, profile excerpt) used by scene generation. */
     private String buildCharactersText(Long projectId) {
         List<CharacterProfileView> chars = characterQueryPort.profilesOfProject(projectId);
         if (chars.isEmpty()) {
-            return "（暂无角色）";
+            return "(no characters yet)";
         }
         StringBuilder sb = new StringBuilder();
         for (CharacterProfileView ch : chars) {
-            sb.append("· ").append(ch.name());
+            sb.append("- ").append(ch.name());
             if (ch.title() != null && !ch.title().isBlank()) {
-                sb.append("（").append(ch.title()).append("）");
+                sb.append(" (").append(ch.title()).append(')');
             }
             if (ch.location() != null && !ch.location().isBlank()) {
-                sb.append("，常驻：").append(ch.location());
+                sb.append(", based at ").append(ch.location());
             }
             String detail = ch.detail();
             if (detail != null && !detail.isBlank()) {
-                sb.append("\n  档案：").append(clip(detail, CHAR_DETAIL_LIMIT));
+                sb.append("\n  profile: ").append(clip(detail, CHAR_DETAIL_LIMIT));
             }
             sb.append("\n");
         }
@@ -374,20 +352,12 @@ public class SceneService {
         }
     }
 
-    /**
-     * 截断长文本（超长加省略号）。
-     *
-     * @param s 原始文本
-     *
-     * @param max 最大长度
-     *
-     * @return 截断后的文本（null 返回空串）
-     */
+    /** Truncate long text (null becomes an empty string). */
     private String clip(String s, int max) {
         if (s == null) {
             return "";
         }
-        return s.length() > max ? s.substring(0, max) + "…" : s;
+        return s.length() > max ? s.substring(0, max) + "..." : s;
     }
 
     /**

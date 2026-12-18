@@ -19,7 +19,7 @@
 package com.holzyn.actor.domain.agent.plugin;
 
 import com.holzyn.actor.domain.agent.context.AiContextInjector;
-import com.holzyn.actor.shared.port.PromptPrefixPort;
+import com.holzyn.actor.shared.port.platform.PromptPrefixPort;
 import org.springframework.beans.factory.ObjectProvider;
 
 /**

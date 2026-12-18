@@ -24,7 +24,7 @@ import lombok.Data;
 import java.time.LocalDateTime;
 
 /**
- * 住所实体（位置移动与地图生成系统 · M1，表 actor_npc_home）——一间房 = 一个家，可住多人。
+ * 住所实体（位置移动与地图生成系统 ·，表 actor_npc_home）——一间房 = 一个家，可住多人。
  * <p>职责：记录<b>一间住所</b>——家名、所属地点（location_id 区域锚）、坐标（pos_x/pos_z，
  * 0..scene_size 地图坐标）、主屋标签/方位/补充。谁住在这由 {@link ActorHomeMember} 表达：
  * 亲密关系（配偶/情侣/亲子/兄弟姐妹/亲属）角色<b>同住一间</b>（决策 #19 同居共宅），
@@ -74,7 +74,7 @@ public class ActorNpcHome {
     private Double posZ;
 
     /**
-     * 已绑定的地图 ID（V5 / M6）。
+ * 已绑定的地图 ID（V5）。
      *
      * <p>「这个住所在哪张图上被画出来了」——重掷地图后旧绑定会失效，所以它必须有值才能
      * 认为 {@link #posX}/{@link #posZ} 可信；为 null 表示还没被任何一张地图落位过。</p>
@@ -123,11 +123,11 @@ public class ActorNpcHome {
     private LocalDateTime updatedAt;
 
     /** 插入前回调：填充时间与默认值。 */
-    /** 世界时间轴（游戏秒）：R5 起由 {@code WorldTimeListener} 统一填充，读不到时钟写 0 并告警。 */
+    /** 世界时间轴（游戏秒）： 起由 {@code WorldTimeListener} 统一填充，读不到时钟写 0 并告警。 */
     @Column(name = "game_second")
     private Long gameSecond;
 
-    /** 乐观锁版本号（R5 标准列）：JPA {@code @Version} 维护，每次更新 +1。 */
+    /** 乐观锁版本号（标准列）：JPA {@code @Version} 维护，每次更新 +1。 */
     @Version
     @Column(name = "row_version", nullable = false)
     private long rowVersion;

@@ -163,12 +163,40 @@ public class WorldGenTaskRunner {
     void runChain(Long taskId, int startOrder) {
         Object lock = taskLocks.computeIfAbsent(taskId, k -> new Object());
         synchronized (lock) {
-            try {
-                runChainLocked(taskId, startOrder);
-            } catch (Exception e) {
-                log.error("[worldgen] 任务执行异常：task={}", taskId, e);
-                failTask(taskId, "任务执行异常：" + (e.getMessage() == null ? "未知错误" : e.getMessage()));
+            // The runner has no request: publish the language frozen into the task inputs so node
+            // labels and progress lines render in the world's language instead of Chinese.
+            try (com.holzyn.actor.shared.i18n.RequestLanguage.Scope ignored =
+                         com.holzyn.actor.shared.i18n.RequestLanguage.scope(taskLanguage(taskId))) {
+                try {
+                    runChainLocked(taskId, startOrder);
+                } catch (Exception e) {
+                    log.error("[worldgen] 任务执行异常：task={}", taskId, e);
+                    failTask(taskId, "任务执行异常：" + (e.getMessage() == null ? "未知错误" : e.getMessage()));
+                }
             }
+        }
+    }
+
+    /**
+     * Language recorded in the task inputs.
+     *
+     * @param taskId task being executed
+     *
+     * @return the language, or the default when the task predates the language input
+     */
+    private com.holzyn.actor.shared.view.ContentLanguage taskLanguage(Long taskId) {
+        try {
+            ActorWorldgenTask task = taskRepository.findById(taskId).orElse(null);
+            if (task == null || task.getInputJson() == null || task.getInputJson().isBlank()) {
+                return com.holzyn.actor.shared.i18n.RequestLanguage.resolve(null);
+            }
+            tools.jackson.databind.JsonNode language =
+                    new tools.jackson.databind.ObjectMapper().readTree(task.getInputJson()).get("language");
+            return language == null || language.asText().isBlank()
+                    ? com.holzyn.actor.shared.i18n.RequestLanguage.resolve(null)
+                    : com.holzyn.actor.shared.view.ContentLanguage.ofCode(language.asText());
+        } catch (Exception e) {
+            return com.holzyn.actor.shared.i18n.RequestLanguage.resolve(null);
         }
     }
 
@@ -192,6 +220,18 @@ public class WorldGenTaskRunner {
         }
         WorkflowDefinition def = definitionParser.parse(workflow.getCode(), workflow.getName(),
                 workflow.getVersion(), workflow.getNodesJson(), workflow.getEdgesJson(), workflow.getVariablesJson());
+        // 提示词模板漏配只会在跑到那个维度时才失败，而此前的维度已经付过 AI 费。
+        // 内置工作流（世界观/角色/故事规划）的真实 AI 模式下开跑前先扫一遍，一次列全缺失项；
+        // 桩模式不读模板，自定义工作流的 agentType 由定义方自担，均不在这里拦。
+        if (props != null && props.isEnabled() && props.isAiEnabled()
+                && WorldGenWorkflowSeeder.BUILTIN_RESOURCES.containsKey(workflow.getCode())) {
+            List<String> missingTemplates = WorldGenAiNodeExecutor.missingPromptTemplates(def);
+            if (!missingTemplates.isEmpty()) {
+                failTask(taskId, "工作流「" + workflow.getCode() + "」缺少提示词模板："
+                        + String.join("、", missingTemplates));
+                return;
+            }
+        }
         List<String> order = def.getExecutionOrder();
         if (startOrder < 0 || startOrder > order.size()) {
             failTask(taskId, "续跑起始序号非法：" + startOrder);
@@ -275,7 +315,7 @@ public class WorldGenTaskRunner {
             NodeExecutionResult result = executeNodeWithAutoRetry(taskId, task, def, node, orderIndex,
                     taskInputs, upstreamOutputs, simulateFail);
             if (!WorldGenStatus.SUCCEEDED.equals(result.status())) {
-                failTask(taskId, "节点「" + node.getLabel() + "」执行失败：" + result.error());
+                failTask(taskId, "节点「" + nodeLabel(node) + "」执行失败：" + result.error());
                 return;
             }
             // 成功：登记上游产物（供下游【前序维度】注入）
@@ -400,7 +440,8 @@ public class WorldGenTaskRunner {
         fresh.setCurrentNodeId(null);
         taskRepository.save(fresh);
         log.info("[worldgen] 任务成功：task={}", taskId);
-        sseHub.log(taskId, "任务执行完成：全部 " + nodeCount + " 个节点成功");
+        sseHub.log(taskId, text("任务执行完成：全部 " + nodeCount + " 个节点成功",
+                "Task finished: all " + nodeCount + " nodes succeeded"));
         sseHub.complete(taskId, SseLifecycle.EVENT_RESULT, Map.of("taskId", taskId,
                 "status", WorldGenStatus.SUCCEEDED, "nodeCount", nodeCount));
     }
@@ -469,7 +510,9 @@ public class WorldGenTaskRunner {
                 int wait = node.getAutoRetryIntervalSeconds() == null ? 0 : node.getAutoRetryIntervalSeconds();
                 log.info("[worldgen] 节点自动重试：task={}, node={}, 第 {}/{} 次失败，等待 {}s",
                         taskId, node.getId(), attempt + 1, autoRetry, wait);
-                sseHub.log(taskId, "节点「" + node.getLabel() + "」第 " + (attempt + 1) + " 次尝试失败，自动重试");
+                sseHub.log(taskId, text("节点「" + nodeLabel(node) + "」第 " + (attempt + 1) + " 次尝试失败，自动重试",
+                        "Node \"" + nodeLabel(node) + "\" attempt " + (attempt + 1)
+                                + " failed, retrying automatically"));
                 if (wait > 0) {
                     try {
                         Thread.sleep(wait * 1000L);
@@ -511,8 +554,10 @@ public class WorldGenTaskRunner {
         log.info("[worldgen] 开始执行节点：task={}, order={}/{}, node={}({}), 第{}次尝试",
                 taskId, orderIndex, def.getExecutionOrder().size(), node.getId(), node.getNodeType(),
                 existing.size() + 1);
-        sseHub.log(taskId, "执行节点 " + orderIndex + "/" + def.getExecutionOrder().size()
-                + "：「" + node.getLabel() + "」(" + node.getNodeType() + ")");
+        sseHub.log(taskId, text("执行节点 " + orderIndex + "/" + def.getExecutionOrder().size()
+                        + "：「" + nodeLabel(node) + "」(" + node.getNodeType() + ")",
+                "Running node " + orderIndex + "/" + def.getExecutionOrder().size()
+                        + ": \"" + nodeLabel(node) + "\" (" + node.getNodeType() + ")"));
 
         // 执行器分发（精确类型 → 兜底）
         WorldGenNodeExecutor executor = executorByType.get(node.getNodeType());
@@ -539,13 +584,42 @@ public class WorldGenTaskRunner {
 
         if (WorldGenStatus.SUCCEEDED.equals(result.status())) {
             log.info("[worldgen] 节点成功：task={}, node={}, {}ms", taskId, node.getId(), result.durationMs());
-            sseHub.log(taskId, "节点「" + node.getLabel() + "」成功（" + result.durationMs() + "ms）");
+            sseHub.log(taskId, text("节点「" + nodeLabel(node) + "」成功（" + result.durationMs() + "ms）",
+                    "Node \"" + nodeLabel(node) + "\" succeeded (" + result.durationMs() + " ms)"));
         } else {
             log.warn("[worldgen] 节点失败：task={}, node={}, error={}", taskId, node.getId(), result.error());
-            sseHub.log(taskId, "节点「" + node.getLabel() + "」失败：" + result.error());
+            sseHub.log(taskId, text("节点「" + nodeLabel(node) + "」失败：" + result.error(),
+                    "Node \"" + nodeLabel(node) + "\" failed: " + result.error()));
         }
-        sseHub.stage(taskId, node.getLabel(), orderIndex, def.getExecutionOrder().size());
+        sseHub.stage(taskId, nodeLabel(node), orderIndex, def.getExecutionOrder().size());
         return result;
+    }
+
+    /**
+     * Console text in the language in scope.
+     *
+     * @param chinese text for Chinese worlds
+     *
+     * @param english text for English worlds
+     *
+     * @return the matching text
+     */
+    private static String text(String chinese, String english) {
+        return com.holzyn.actor.shared.i18n.LocalizedText.current(chinese, english);
+    }
+
+    /**
+     * Node label in the language in scope.
+     *
+     * @param node node definition
+     *
+     * @return the label the console should show
+     */
+    static String nodeLabel(WorkflowNode node) {
+        return com.holzyn.actor.domain.worldgen.model.WorldGenDisplayNames.nodeLabel(
+                com.holzyn.actor.shared.i18n.RequestLanguage.resolve(
+                        com.holzyn.actor.shared.view.ContentLanguage.DEFAULT),
+                node.getId(), node.getLabel());
     }
 
     /**
@@ -570,6 +644,12 @@ public class WorldGenTaskRunner {
         Map<String, String> resolution = new HashMap<>();
         if (taskInputs != null) {
             resolution.putAll(taskInputs);
+        }
+        // The wizard submits the Chinese label; an English run must not put it in front of the model
+        if (resolution.containsKey("genre")) {
+            resolution.put("genre", com.holzyn.actor.shared.view.WorldCategory.labelOf(
+                    resolution.get("genre"), com.holzyn.actor.shared.i18n.RequestLanguage.resolve(
+                            com.holzyn.actor.shared.view.ContentLanguage.DEFAULT)));
         }
         if (projectId != null) {
             resolution.put("projectId", String.valueOf(projectId));
@@ -690,7 +770,7 @@ public class WorldGenTaskRunner {
             taskRepository.save(task);
         }
         log.warn("[worldgen] 任务失败：task={}, reason={}", taskId, message);
-        sseHub.log(taskId, "任务失败：" + message);
+        sseHub.log(taskId, text("任务失败：", "Task failed: ") + message);
         sseHub.fail(taskId, message);
     }
 }

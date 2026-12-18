@@ -19,7 +19,7 @@
 package com.holzyn.actor.domain.world.engine.plugin;
 
 import com.holzyn.actor.domain.world.engine.WorldEngine;
-import com.holzyn.actor.shared.port.WorldAdvancePort;
+import com.holzyn.actor.shared.port.world.WorldAdvancePort;
 import tools.jackson.databind.ObjectMapper;
 
 /**
@@ -53,7 +53,7 @@ public class WorldAdvancePortAdapter implements WorldAdvancePort {
 
     @Override
     public void advanceRunningWorlds() {
-        // 1:1 直调引擎的扫描入口（R4a-A2 迁移前是 EngineScheduler.worldScan 里的同一句），
+        // 1:1 直调引擎的扫描入口（迁移前是 EngineScheduler.worldScan 里的同一句），
         // 不加工、不吞异常：推进失败要炸在定时器日志里，而不是变成「静默少推进一轮」。
         worldEngine.scanAndAdvance();
     }

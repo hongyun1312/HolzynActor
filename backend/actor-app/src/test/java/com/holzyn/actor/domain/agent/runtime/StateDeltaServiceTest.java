@@ -22,10 +22,14 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
- * 决策 state delta 服务单元测试（O2 决策与协调 P1-2，domain/agent/runtime 同包）。
- * <p>职责：验证——落库（changes_json 组装：行动/位置/状态差值）、幂等（decision_id uk）、
- * 时效校验（有效/过期/无 delta）、恢复上下文文本、列表查询。</p>
- * <p>设计依据：现状优化轨道 §7.2 P1-2。</p>
+ * Unit tests for the decision state delta service, from P1-2 of O2 decision and coordination, in the same package
+ * domain/agent/runtime.
+ *
+ * It verifies persistence through the changes_json assembly of the action, position and state deltas; idempotency through
+ * the unique decision_id; the freshness check for valid, expired and absent deltas; the text of the recovery context; and
+ * the list query.
+ *
+ * The design reference is section 7.2 P1-2 of the current-state optimisation track.
  */
 class StateDeltaServiceTest {
 
@@ -44,17 +48,17 @@ class StateDeltaServiceTest {
                 """.formatted(action, target, urgency));
     }
 
-    /** 内态视图夹具（状态差值只认 {@code NpcInnerStateView}）。 */
-    private static com.holzyn.actor.shared.dto.NpcInnerStateView innerState(Integer hunger, Integer mood) {
-        return new com.holzyn.actor.shared.dto.NpcInnerStateView(hunger, null, null, null, null, mood, null, null,
+    /** The inner state view fixture; since state deltas accept only NpcInnerStateView. */
+    private static com.holzyn.actor.shared.dto.character.NpcInnerStateView innerState(Integer hunger, Integer mood) {
+        return new com.holzyn.actor.shared.dto.character.NpcInnerStateView(hunger, null, null, null, null, mood, null, null,
                 null, null, null, null, null, null, null, null);
     }
 
-    /** 落库：changes_json 含行动/位置/状态差值；游戏秒落库。 */
+    /** Persistence: changes_json carries the action, position and state deltas, and the game second is persisted. */
     @Test
     void recordBuildsChanges() throws Exception {
-        com.holzyn.actor.shared.dto.NpcInnerStateView before = innerState(70, 70);
-        com.holzyn.actor.shared.dto.NpcInnerStateView after = innerState(85, 70);
+        com.holzyn.actor.shared.dto.character.NpcInnerStateView before = innerState(70, 70);
+        com.holzyn.actor.shared.dto.character.NpcInnerStateView after = innerState(85, 70);
 
         ActorStateDelta saved = new ActorStateDelta();
         saved.setId(1L);
@@ -67,7 +71,7 @@ class StateDeltaServiceTest {
         verify(repository).save(any());
     }
 
-    /** 幂等：decision_id 已存在 → 返回既有行不重复落库。 */
+    /** Idempotency: an existing decision_id returns the existing row without persisting a second one. */
     @Test
     void recordIdempotentByDecisionId() throws Exception {
         ActorStateDelta existing = new ActorStateDelta();
@@ -83,7 +87,7 @@ class StateDeltaServiceTest {
         verify(repository, never()).save(any());
     }
 
-    /** 开关关闭（state-delta.enabled=false）→ 不落库。 */
+    /** With the switch off, state-delta.enabled=false, nothing is persisted. */
     @Test
     void recordRespectsDisabled() throws Exception {
         RealtimeDecisionProperties props = new RealtimeDecisionProperties();
@@ -96,7 +100,7 @@ class StateDeltaServiceTest {
         verify(repository, never()).save(any());
     }
 
-    /** 时效校验：无 delta → null；未过期 → valid；过期 → expired。 */
+    /** Freshness check: no delta yields null, an unexpired one is valid and an expired one is expired. */
     @Test
     void validityChecksExpiry() {
         ActorStateDelta d = new ActorStateDelta();
@@ -105,7 +109,7 @@ class StateDeltaServiceTest {
         when(repository.findByProjectIdAndNpcRefOrderByIdDesc(100L, "special:3"))
                 .thenReturn(List.of(d));
 
-        // 默认窗口 120 分钟=7200 秒：1000+7200=8200
+        // The default window is 120 minutes, which is 7200 seconds, so 1000 plus 7200 gives 8200.
         StateDeltaService.Validity v1 = service.validityOf(100L, "special:3", 5000L);
         assertNotNull(v1);
         assertTrue(v1.valid());
@@ -117,7 +121,7 @@ class StateDeltaServiceTest {
         assertTrue(v2.expired());
     }
 
-    /** 时效校验：无 delta 记录 → null（调用方不注入上下文）。 */
+    /** Freshness check: no delta record yields null, and the caller injects no context. */
     @Test
     void validityNullWithoutDelta() {
         when(repository.findByProjectIdAndNpcRefOrderByIdDesc(100L, "special:3"))
@@ -125,7 +129,7 @@ class StateDeltaServiceTest {
         assertNull(service.validityOf(100L, "special:3", 5000L));
     }
 
-    /** 恢复上下文文本：含原计划行动/目标 + 时效描述；无 delta → 空串。 */
+    /** The recovery context text carries the originally planned action and target plus the freshness description, and no delta yields an empty string. */
     @Test
     void resumeContextText() throws Exception {
         ActorStateDelta d = new ActorStateDelta();
@@ -149,7 +153,7 @@ class StateDeltaServiceTest {
         assertEquals("", service.resumeContext(100L, "special:9", 5000L));
     }
 
-    /** 列表查询委托仓库（limit 截断；角色空=全项目）。 */
+    /** The list query delegates to the repository, truncating by limit, where an empty character means the whole project. */
     @Test
     void listDelegatesToRepository() {
         ActorStateDelta d = new ActorStateDelta();

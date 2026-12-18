@@ -30,7 +30,7 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * 世界事实台账只读查询（V1.2 M6 事实台账 Tab）。
+ * 世界事实台账只读查询（V1.2 事实台账 Tab）。
  *
  * <p>只做浏览：列表按项目/状态/类型/关键词过滤，版本链读 {@code actor_world_fact_log}。
  * 不写库、不触发感知、零 AI；归属校验在 controller（当前用户只能看自己的世界）。</p>

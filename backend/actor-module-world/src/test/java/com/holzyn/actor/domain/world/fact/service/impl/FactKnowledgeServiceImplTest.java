@@ -21,7 +21,7 @@ package com.holzyn.actor.domain.world.fact.service.impl;
 import com.holzyn.actor.domain.world.fact.entity.ActorWorldFact;
 import com.holzyn.actor.domain.world.fact.entity.ActorWorldFactKnowledge;
 import com.holzyn.actor.domain.world.fact.repository.ActorWorldFactKnowledgeRepository;
-import com.holzyn.actor.shared.dto.CharacterProfileView;
+import com.holzyn.actor.shared.dto.character.CharacterProfileView;
 import com.holzyn.actor.shared.port.CharacterQueryPort;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -44,7 +44,7 @@ import static org.mockito.Mockito.when;
 import com.holzyn.actor.domain.world.fact.service.impl.service.FactKnowledgeServiceImpl;
 
 /**
- * 事实认知写入口（V1.2 §4.6，M0 版在场判定用 actor_profile.location）。
+ * 事实认知写入口（V1.2 §4.6， 版在场判定用 actor_profile.location）。
  */
 class FactKnowledgeServiceImplTest {
 

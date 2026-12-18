@@ -20,15 +20,15 @@ package com.holzyn.actor.app.smoke;
 
 import com.holzyn.actor.domain.item.config.ItemDbProviderCondition;
 import com.holzyn.actor.domain.item.model.InsufficientItemException;
-import com.holzyn.actor.shared.port.InventoryPort;
+import com.holzyn.actor.shared.port.item.InventoryPort;
 import com.holzyn.actor.domain.item.service.InventoryService;
 import com.holzyn.actor.domain.market.model.InsufficientFundsException;
-import com.holzyn.actor.shared.dto.MarketQuote;
-import com.holzyn.actor.shared.dto.TradeRequest;
-import com.holzyn.actor.shared.dto.TradeResult;
+import com.holzyn.actor.shared.dto.item.MarketQuote;
+import com.holzyn.actor.shared.dto.item.TradeRequest;
+import com.holzyn.actor.shared.dto.item.TradeResult;
 import com.holzyn.actor.domain.market.service.MarketService;
-import com.holzyn.actor.shared.dto.WorldFactView;
-import com.holzyn.actor.shared.port.WorldFactPort;
+import com.holzyn.actor.shared.dto.world.WorldFactView;
+import com.holzyn.actor.shared.port.world.WorldFactPort;
 import com.holzyn.actor.domain.worldstore.WorldContext;
 import com.holzyn.actor.domain.worldstore.WorldLifecycleService;
 import com.holzyn.actor.domain.worldstore.WorldRegistryService;
@@ -56,22 +56,17 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * I2 真库冒烟（仅 {@code i2-smoke} profile 启用）。
+ * I2 smoke test against a real database, enabled only by the i2-smoke profile.
  *
- * <p><b>验什么</b>：真实 H2 文件库 + 真实 Flyway 下的报价、成交、幂等、赊账、
- * 价格随供需变化、{@code stock:*} 事实同步——这些都不是 Mockito 能证明的
- * （唯一索引、事务回滚、事实日志都要真库）。</p>
+ * It verifies what only a real database can prove: quotation, settlement, idempotency, credit, price movement with
+ * supply and demand, and synchronisation of the stock:* facts, all under a real H2 file database and real Flyway.
+ * Unique indexes, transaction rollback, and the fact log all need a real database.
  *
- * <p><b>安全边界</b>：只在 {@code HOLOZYN_ACTOR_DATA_DIR} 指向的副本上跑
- * （约定 {@code tmp/i2-smoke/data}），绝不碰真实存档；产物写
- * {@code target/assertion-baseline/i2/smoke-<ts>.json}。</p>
+ * Safety boundary: it runs only on the copy named by HOLOZYN_ACTOR_DATA_DIR, conventionally tmp/i2-smoke/data, and
+ * never touches a real save. Evidence is written to target/assertion-baseline/i2/smoke-<ts>.json.
  *
- * <p>启用方式：</p>
- * <pre>
- * mvn spring-boot:run -Dspring-boot.run.profiles=i2-smoke
- *   （env：HOLOZYN_ACTOR_DATA_DIR=tmp/i2-smoke/data、HOLOZYN_ACTOR_ITEM_ENABLED=true、
- *     HOLZYN_ACTOR_SERVER_PORT=18083）
- * </pre>
+ * To enable it, run mvn spring-boot:run -Dspring-boot.run.profiles=i2-smoke with
+ * HOLOZYN_ACTOR_DATA_DIR=tmp/i2-smoke/data, HOLOZYN_ACTOR_ITEM_ENABLED=true, and HOLOZYN_ACTOR_SERVER_PORT=18083.
  */
 @Slf4j
 @Component
@@ -90,7 +85,7 @@ public class MarketSmokeRunner implements ApplicationRunner {
 
     private final InventoryService inventory;
 
-    /** 生产链路走端口（裁决/效果读的就是它），冒烟也必须走同一条 */
+    /** Production goes through the port, which adjudication and effects read, so the smoke run must use the same path. */
     private final InventoryPort port;
 
     private final MarketService market;
@@ -100,15 +95,9 @@ public class MarketSmokeRunner implements ApplicationRunner {
     private final JdbcTemplate jdbc;
 
     /**
-     * 构造。
-     *
-     * @param registry  世界索引
-     * @param lifecycle 世界生命周期（打开/关闭唯一入口）
-     * @param inventory 物品唯一写入口（备货场景用）
-     * @param port      物品端口（数量断言用）
-     * @param market    市场唯一写入口（报价/成交场景）
-     * @param factQuery 事实查询（stock 事实断言）
-     * @param jdbc      路由数据源（打开世界后指向世界库）
+     * Creates the runner with the world index, the lifecycle entry point, the inventory writer used to stock the
+     * shelf, the inventory port used for quantity assertions, the market writer, the fact query used for the stock
+     * assertion, and the routed JdbcTemplate.
      */
     public MarketSmokeRunner(WorldRegistryService registry, WorldLifecycleService lifecycle,
                              InventoryService inventory, InventoryPort port, MarketService market,
@@ -142,7 +131,7 @@ public class MarketSmokeRunner implements ApplicationRunner {
         }
     }
 
-    // ==================== 场景 ====================
+    // ==================== Scenarios ====================
 
     private Map<String, Object> runScenarios(long worldId, String worldUid) {
         List<Map<String, Object>> rows = jdbc.queryForList(
@@ -166,19 +155,20 @@ public class MarketSmokeRunner implements ApplicationRunner {
         List<Map<String, Object>> steps = new ArrayList<>();
         long gs = 100_000L;
 
-        // ① 备货：货架 10 件面包（正好是中性库存）、买家 100 文
+        // 1. Stock: ten loaves on the shelf, which is exactly the neutral stock, and one hundred coins for the buyer.
         inventory.add(worldId, "bread", 10, shelf, "initial", null, gs, "i2:seed:shelf");
         inventory.add(worldId, "coin", 100, buyer, "initial", null, gs, "i2:seed:buyer");
         steps.add(check("货架备货 10 件面包", 10, port.quantityOf(worldId, shelf, "bread")));
         steps.add(check("买家备钱 100 文", 100, port.quantityOf(worldId, buyer, "coin")));
 
-        // ② 初始报价：无定义 → 默认基准价 10，库存=中性库存 → 单价 10
+        // 2. Initial quote: with no definition the base price defaults to 10, and stock at neutral makes the unit
+        // price 10.
         MarketQuote before = market.quote(worldId, shelf, "bread", gs);
         steps.add(check("初始报价非空", true, before != null));
         steps.add(check("初始单价 = 默认基准价 10", 10, before == null ? -1 : before.unitPrice()));
         steps.add(check("报价记录货架存量 10", 10, before == null ? -1 : before.supplyQty()));
 
-        // ③ 现金成交 3 件
+        // 3. Settle three items in cash.
         TradeResult cash = market.trade(new TradeRequest(worldId, shelf, buyer, "bread", 3,
                 before == null ? null : before.unitPrice(), false, "trade", null, gs, "i2:trade:1"));
         steps.add(check("成交后买家有 3 件", 3, port.quantityOf(worldId, buyer, "bread")));
@@ -188,11 +178,11 @@ public class MarketSmokeRunner implements ApplicationRunner {
         steps.add(check("流水总价 30", 30, cash.totalPrice()));
         steps.add(check("现金流水已付款", true, cash.paid()));
 
-        // ④ 价格随供需变：库存从 10 降到 7 → 单价上涨
+        // 4. The price follows supply and demand: stock fell from ten to seven, so the unit price rises.
         steps.add(check("成交后单价上涨（供需）", true, cash.priceAfter() > (before == null ? 0 : before.unitPrice())));
         steps.add(check("成交后新价可解释（>10）", true, cash.priceAfter() > 10));
 
-        // ⑤ 幂等重放：不重复扣货/收钱
+        // 5. Idempotent replay: no second deduction of goods and no second charge.
         TradeResult replay = market.trade(new TradeRequest(worldId, shelf, buyer, "bread", 3,
                 before == null ? null : before.unitPrice(), false, "trade", null, gs, "i2:trade:1"));
         steps.add(check("同幂等键重放标记 replay", true, replay.replay()));
@@ -200,7 +190,7 @@ public class MarketSmokeRunner implements ApplicationRunner {
         steps.add(check("重放后买家仍 70 文", 70, port.quantityOf(worldId, buyer, "coin")));
         steps.add(check("同幂等键流水只有 1 条", 1, countTrades(worldId, "i2:trade:1")));
 
-        // ⑥ 资金不足：穷买家（0 文）被拒绝，货与钱都不动
+        // 6. Insufficient funds: the poor buyer with zero coins is rejected and neither goods nor money move.
         boolean noFunds = false;
         try {
             market.trade(new TradeRequest(worldId, shelf, poor, "bread", 1, 10, false, "trade",
@@ -211,7 +201,7 @@ public class MarketSmokeRunner implements ApplicationRunner {
         steps.add(check("没钱买家被拒绝（NO_FUNDS）", true, noFunds));
         steps.add(check("拒绝后货架仍 7 件", 7, port.quantityOf(worldId, shelf, "bread")));
 
-        // ⑦ 库存不足：超量被拒绝，无负库存
+        // 7. Insufficient stock: an oversized trade is rejected and no negative stock appears.
         boolean noStock = false;
         try {
             market.trade(new TradeRequest(worldId, shelf, buyer, "bread", 99, 10, false, "trade",
@@ -222,7 +212,7 @@ public class MarketSmokeRunner implements ApplicationRunner {
         steps.add(check("超量成交被拒绝（NO_STOCK）", true, noStock));
         steps.add(check("拒绝后货架仍 7 件（回滚）", 7, port.quantityOf(worldId, shelf, "bread")));
 
-        // ⑧ 赊账：先拿货、不付钱、记欠款
+        // 8. Credit: the buyer takes the goods without paying and the debt is recorded.
         int creditPrice = cash.priceAfter();
         TradeResult credit = market.trade(new TradeRequest(worldId, shelf, buyer, "bread", 1,
                 creditPrice, true, "trade", null, gs, "i2:trade:credit"));
@@ -232,7 +222,7 @@ public class MarketSmokeRunner implements ApplicationRunner {
         steps.add(check("赊账记欠款 = 单价", (long) creditPrice, market.unsettledDebtOf(worldId, buyer)));
         steps.add(check("赊账后货架剩 6 件", 6, port.quantityOf(worldId, shelf, "bread")));
 
-        // ⑨ stock:* 事实同步（旁人能「看见」货变少）
+        // 9. The stock:* fact stays in step, so bystanders can see that the shelf holds less.
         WorldFactView stockFact = factQuery.byKey(worldId, "stock:" + shelf + ":bread");
         steps.add(check("stock 事实已写入", true, stockFact != null));
         steps.add(check("stock 事实可见性=location", "location",
@@ -243,7 +233,7 @@ public class MarketSmokeRunner implements ApplicationRunner {
         steps.add(check("stock 事实带地点名", locationName,
                 stockFact == null ? "-" : stockFact.getLocationName()));
 
-        // ⑩ 库级不变量
+        // 10. Database-level invariants.
         steps.add(check("全库无负库存", 0, count(worldId,
                 "select count(*) from eco.item_stack where project_id = ? and quantity < 0")));
         steps.add(check("报价表只有 1 行（一个卖家一种货一个价）", 1, count(worldId,
@@ -270,7 +260,7 @@ public class MarketSmokeRunner implements ApplicationRunner {
         return report;
     }
 
-    // ==================== 辅助 ====================
+    // ==================== Helpers ====================
 
     private Integer countTrades(long worldId, String idem) {
         return jdbc.queryForObject(

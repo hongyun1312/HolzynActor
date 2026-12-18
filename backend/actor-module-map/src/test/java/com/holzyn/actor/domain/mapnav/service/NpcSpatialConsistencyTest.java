@@ -158,7 +158,7 @@ class NpcSpatialConsistencyTest {
         TargetResolver resolver = new TargetResolver(
                 org.mockito.Mockito.mock(com.holzyn.actor.domain.mapgen.repository.ActorMapFeatureRepository.class),
                 org.mockito.Mockito.mock(com.holzyn.actor.domain.mapgen.repository.ActorWorldMapRepository.class),
-                org.mockito.Mockito.mock(com.holzyn.actor.shared.port.LocationQueryPort.class),
+                org.mockito.Mockito.mock(com.holzyn.actor.shared.port.world.LocationQueryPort.class),
                 org.mockito.Mockito.mock(NpcSpatialView.class),
                 null);
 
@@ -176,7 +176,7 @@ class NpcSpatialConsistencyTest {
         TargetResolver resolver = new TargetResolver(
                 org.mockito.Mockito.mock(com.holzyn.actor.domain.mapgen.repository.ActorMapFeatureRepository.class),
                 org.mockito.Mockito.mock(com.holzyn.actor.domain.mapgen.repository.ActorWorldMapRepository.class),
-                org.mockito.Mockito.mock(com.holzyn.actor.shared.port.LocationQueryPort.class),
+                org.mockito.Mockito.mock(com.holzyn.actor.shared.port.world.LocationQueryPort.class),
                 org.mockito.Mockito.mock(NpcSpatialView.class),
                 null);
         TargetResolver.Resolved r = resolver.resolve(1L, "-50,5000").orElse(null);

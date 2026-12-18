@@ -21,7 +21,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *
  * <p>注意：这里必须用<b>未冻结</b>的原规则（{@code ArchitectureTest.规则_xxx()}）。
  * 对 {@code FreezingArchRule} 跑 fixture 会把它自己的冻结点改写为 fixture 的违规集，
- * 反过来让主规则对真实代码失效——这个坑已经在 R0 踩过一次。
+ * 反过来让主规则对真实代码失效——这个坑已经在 踩过一次。
  */
 public class ArchGuardMetaTest {
 
@@ -41,30 +41,11 @@ public class ArchGuardMetaTest {
                 "H05 没有拦住 @Transactional 的 FakeController，说明规则失效");
     }
 
-    /** T2（R3 最终验证补齐）：适配器内开事务必须被拦下。 */
+    /** T2（最终验证补齐）：适配器内开事务必须被拦下。 */
     @Test
     void T2适配器开事务必须被拦下() {
         assertThrows(AssertionError.class, () -> ArchitectureTest.规则_port实现不得开事务().check(fixtures()),
                 "T2 没有拦住 archfixture.plugin.FakePortAdapter 的 @Transactional，说明规则失效");
-    }
-
-    /**
-     * C01：陪伴域读世界时钟必须被拦下。
-     *
-     * <p>包名写错（{@code ..company..}）、模拟域改名、规则被顺手禁用，三种失效都会让一条永远绿的
-     * 规则看起来像"已经守住了"。fixture 是唯一能在规则失效时才失败的东西。</p>
-     */
-    @Test
-    void C01陪伴域读世界时钟必须被拦下() {
-        assertThrows(AssertionError.class, () -> ArchitectureTest.规则_陪伴域不得读世界时钟().check(fixtures()),
-                "C01 没有拦住 archfixture.companion.FakeCompanionWorldClockUser 对 SimClock 的引用，说明规则失效");
-    }
-
-    /** C02：陪伴域直连 AI 实现必须被拦下。 */
-    @Test
-    void C02陪伴域直连AI实现必须被拦下() {
-        assertThrows(AssertionError.class, () -> ArchitectureTest.规则_陪伴域不得直连AI实现().check(fixtures()),
-                "C02 没有拦住 archfixture.companion.FakeCompanionGatewayBypass 对 AiSpringChatGateway 的引用，说明规则失效");
     }
 
     // =====：ModuleBoundaryTest 的元测试 =====

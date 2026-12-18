@@ -18,8 +18,8 @@
 
 package com.holzyn.actor.domain.world.fact.service.impl;
 
-import com.holzyn.actor.shared.dto.WorldEventCommand;
-import com.holzyn.actor.shared.port.WorldEventPublishPort;
+import com.holzyn.actor.shared.dto.world.WorldEventCommand;
+import com.holzyn.actor.shared.port.world.WorldEventPublishPort;
 import com.holzyn.actor.domain.world.authority.model.AuthorityViolationException;
 import com.holzyn.actor.domain.world.authority.service.AuthorityWriteGuard;
 import com.holzyn.actor.domain.world.fact.entity.ActorWorldFact;
@@ -53,7 +53,7 @@ import static org.mockito.Mockito.when;
 import com.holzyn.actor.domain.world.fact.service.impl.service.WorldFactServiceImpl;
 
 /**
- * 事实写入口单元测试（V1.2 M0 §4.5）。
+ * 事实写入口单元测试（V1.2 §4.5）。
  *
  * <p>覆盖四条不变量：① 新建 version=1、更新 version+1；② 每次变化都写日志且 version 对齐；
  * ③ 幂等键重复命令不落库、不重复写日志；④ 写前过权威守卫（越权被拒）。</p>
